@@ -1,6 +1,6 @@
 use crate::{REPLAY, STREAM_PREFIXES, Statement, Stop, plan};
-use bytes::BytesMut;
 pub use activity_digest::{ActivityDigest, run_activity_digest};
+use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
     Recovered, Recovery, Request, Retried, STREAM_ID_LIMIT, StillBlocked, job::JobPass,

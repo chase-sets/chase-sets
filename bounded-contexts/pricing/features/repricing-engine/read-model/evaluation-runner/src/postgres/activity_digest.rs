@@ -1,7 +1,7 @@
 //! `pricing.repricing-activity-digest`: once a UTC day has closed, one request per
 //! seller for the digest of what repricing did that day, and the compaction of
 //! the listing facts whose days are digested.
-use crate::{CHECKPOINT, EVALUATED};
+use crate::CHECKPOINT;
 use chase_sets_event_core_postgres_read_model::read_gap_safe_event_store_head;
 use chase_sets_projection_runner::{
     postgres::{
@@ -51,7 +51,8 @@ pub(crate) const CLAIM: &str = "INSERT INTO pricing_repricing_digest_windows
              (window_day, kind, assigned_floor, captured_at, updated_at)
            VALUES ($1::text::date, 'day', $2::bigint, $3::text::timestamptz, $3::text::timestamptz)
            ON CONFLICT DO NOTHING";
-pub(crate) const MEMBERS: &str = "INSERT INTO pricing_repricing_digest_window_members (global_position, window_day)
+pub(crate) const MEMBERS: &str =
+    "INSERT INTO pricing_repricing_digest_window_members (global_position, window_day)
            SELECT global_position, $1::text::date FROM event_store_events
            WHERE event_type = 'pricing.repricing-policy.evaluated'
              AND global_position > $2::bigint AND global_position <= $3::bigint
@@ -69,7 +70,8 @@ pub(crate) const LOCK_WINDOW: &str = "SELECT window_day FROM pricing_repricing_d
 pub(crate) const LAST_MEMBER: &str = "SELECT COALESCE(max(global_position), 0)::text AS position
            FROM pricing_repricing_digest_window_members WHERE window_day = $1::text::date";
 /// `loadSubscriptionCheckpoint`.
-pub(crate) const POSITION: &str = "SELECT last_global_position::text FROM event_subscription_checkpoints
+pub(crate) const POSITION: &str =
+    "SELECT last_global_position::text FROM event_subscription_checkpoints
      WHERE checkpoint_key = $1";
 pub(crate) const INCOMPLETE: &str = "SELECT EXISTS (
              SELECT 1 FROM pricing_repricing_digest_window_members AS member
@@ -98,7 +100,8 @@ pub(crate) const COUNTS: &str = "SELECT fact.seller_account_id AS \"sellerAccoun
            WHERE member.window_day = $1::text::date GROUP BY fact.seller_account_id ORDER BY fact.seller_account_id";
 pub(crate) const EMITTED: &str = "UPDATE pricing_repricing_digest_windows SET emitted_at = $2::text::timestamptz, updated_at = $2::text::timestamptz
            WHERE window_day = $1::text::date AND emitted_at IS NULL";
-pub(crate) const HORIZON: &str = "SELECT max(emitted.window_day)::text AS day FROM pricing_repricing_digest_windows AS emitted
+pub(crate) const HORIZON: &str =
+    "SELECT max(emitted.window_day)::text AS day FROM pricing_repricing_digest_windows AS emitted
        WHERE emitted.emitted_at IS NOT NULL AND NOT EXISTS (
          SELECT 1 FROM pricing_repricing_digest_windows AS held
          WHERE held.window_day < emitted.window_day AND held.emitted_at IS NULL)";

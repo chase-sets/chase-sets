@@ -815,9 +815,13 @@ it.skipIf(!config)(
         await project();
         await passes("w-caught-up");
         await reopen();
-        await onBoth("UPDATE pricing_repricing_policy_evaluations SET evaluation_id='gone' WHERE evaluation_id='ev_w11'");
+        await onBoth(
+          "UPDATE pricing_repricing_policy_evaluations SET evaluation_id='gone' WHERE evaluation_id='ev_w11'",
+        );
         await passes("w-missing");
-        await onBoth("UPDATE pricing_repricing_policy_evaluations SET evaluation_id='ev_w11' WHERE evaluation_id='gone'");
+        await onBoth(
+          "UPDATE pricing_repricing_policy_evaluations SET evaluation_id='ev_w11' WHERE evaluation_id='gone'",
+        );
         await passes("w-found");
 
         // Dials the policy refuses end the pass before it does anything.
@@ -979,9 +983,32 @@ const RECEIPTS = [
   "g-replayed=19",
   "g-after=applied 15 0",
   "g-compacted=11",
+  // The digest's receipts are due, ran and acted, how the incumbent's pass ended, then each day back with the
+  // position it was assigned through, a question mark while its digests are not requested, and what is stored.
+  "w-contended=contended",
+  "w-baseline=ran 3 3 2 | done | b1@17 requests 0 facts 1",
+  "w-waits=not due | not due",
+  // The fact of four days back follows one of three days back, so both days start from the floor below the two.
+  "w-days=ran 12 12 11 | done | b6@17 5@103 4@103 3@106 2@106 1@107 requests 5 facts 9",
+  // No request for a day without listings or without facts.
+  'w-requests=[{"ago":5,"named":true,"seller":"acc_a","counts":{"floorClamped":2,"schemaVersion":1,"ceilingClamped":1,"maxMoveClamped":1,"budgetExhausted":1,"listingsChanged":2,"withinTolerance":0,"policiesEvaluated":2,"spiralBreakerTrips":0,"pausedForMissingInput":0}},{"ago":5,"named":true,"seller":"acc_b","counts":{"floorClamped":0,"schemaVersion":1,"ceilingClamped":0,"maxMoveClamped":0,"budgetExhausted":0,"listingsChanged":1,"withinTolerance":1,"policiesEvaluated":1,"spiralBreakerTrips":1,"pausedForMissingInput":1}},{"ago":5,"named":true,"seller":"acc_c","counts":{"floorClamped":0,"schemaVersion":1,"ceilingClamped":0,"maxMoveClamped":0,"budgetExhausted":0,"listingsChanged":1,"withinTolerance":0,"policiesEvaluated":1,"spiralBreakerTrips":0,"pausedForMissingInput":0}},{"ago":3,"named":true,"seller":"acc_b","counts":{"floorClamped":1,"schemaVersion":1,"ceilingClamped":0,"maxMoveClamped":0,"budgetExhausted":0,"listingsChanged":1,"withinTolerance":0,"policiesEvaluated":1,"spiralBreakerTrips":0,"pausedForMissingInput":0}},{"ago":1,"named":true,"seller":"acc_a","counts":{"floorClamped":1,"schemaVersion":1,"ceilingClamped":0,"maxMoveClamped":0,"budgetExhausted":0,"listingsChanged":0,"withinTolerance":1,"policiesEvaluated":1,"spiralBreakerTrips":0,"pausedForMissingInput":0}}]',
+  "w-nothing-new=ran 2 2 0 | done | b6@17 5@103 4@103 3@106 2@106 1@107 requests 5 facts 9",
+  "w-asked-already=ran 6 6 4 | done | b6@17 5@103 4@103 3@106 2@106 1@107 requests 6 facts 10",
+  "w-behind=ran 6 6 2 | done | b6@17 5@103 4@103 3@106 2@106? 1@107? requests 6 facts 10",
+  // The day before last is late once six hours have passed, at any time of this one.
+  "w-late=digest refused | late | b6@17 5@103 4@103 3@106 2@106? 1@107? requests 6 facts 10",
+  "w-caught-up=ran 4 4 2 | done | b6@17 5@103 4@103 3@106 2@106 1@107 requests 7 facts 11",
+  "w-missing=digest refused | late | b6@17 5@103 4@103 3@106 2@106? 1@107? requests 7 facts 11",
+  "w-found=ran 4 4 2 | done | b6@17 5@103 4@103 3@106 2@106 1@107 requests 7 facts 11",
+  "w-refused=digest refused | threw | b6@17 5@103 4@103 3@106 requests 7 facts 11",
+  "w-corrected=ran 6 6 4 | done | b6@17 5@103 4@103 3@106 2@106 1@107 requests 7 facts 11",
+  "w-held=ran 6 6 3 | b6@17 5@103 4@103 3@106 2@106 1@107? requests 7 facts 11",
+  "w-incumbent-waits=not due",
+  "w-goes-on=done | done | b6@17 5@103 4@103 3@106 2@106 1@107 requests 8 facts 11",
+  "w-native-waits=not due",
   // A throw and thirteen PostgreSQL rejections, and a moving stream; q01's second
   // evaluation is deferred behind its refusal.
-  "d=applied 31 16",
+  "d=applied 516 16",
   'd-blocked=[["pricing.repricing-policy-pol_q01",1],["pricing.repricing-policy-pol_q02",0],["pricing.repricing-policy-pol_q03",0],["pricing.repricing-policy-pol_q04",0],["pricing.repricing-policy-pol_q05",0],["pricing.repricing-policy-pol_q06",0],["pricing.repricing-policy-pol_q07",0],["pricing.repricing-policy-pol_q08",0],["pricing.repricing-policy-pol_q09",0],["pricing.repricing-policy-pol_q10",0],["pricing.repricing-policy-pol_q11",0],["pricing.repricing-policy-pol_q12",0],["pricing.repricing-policy-pol_q13",0],["pricing.repricing-policy-pol_q14",0]]',
   "d-retry=still blocked",
   "d-retry-none=already resolved",
@@ -989,17 +1016,17 @@ const RECEIPTS = [
   // Each stall is a refused page on the native side.
   "o-native=page refused",
   "o-incumbent=1",
-  "o-resume=applied 32 0",
+  "o-resume=applied 517 0",
   // The incumbent binds the object's JSON text.
   'o-row=[{"policy_id":"pol_1","policy_revision":"{\\"a\\":1}","listing_id":"lst_o"}]',
   "p-native=page refused",
   "p-incumbent=1",
-  "p-resume=applied 33 0",
+  "p-resume=applied 518 0",
   // The incumbent binds the array literal.
   'p-row=[{"policy_id":"{\\"pol_1\\",NULL}","policy_revision":"1","listing_id":"lst_p"}]',
   "l-native=page refused",
   "l-incumbent=1",
-  "l-resume=applied 34 0",
+  "l-resume=applied 519 0",
   // The fact keeps jsonb's spelling of the id, which the bound text does not match.
   'l-row=[{"policy_id":"pol_1","policy_revision":"1","listing_id":"{\\"b\\": 1}"}]',
   "e-steps=reset,recovery database error",

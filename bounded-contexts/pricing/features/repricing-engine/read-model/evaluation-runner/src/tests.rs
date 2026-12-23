@@ -391,9 +391,14 @@ mod digest {
     /// A statement without the casts that give this port's binds their types.
     fn bare(sql: &str) -> String {
         let flat: Vec<&str> = sql.split_whitespace().collect();
-        ["::text::date", "::text::timestamptz", "::date", "::timestamptz"]
-            .iter()
-            .fold(flat.join(" "), |sql, cast| sql.replace(cast, ""))
+        [
+            "::text::date",
+            "::text::timestamptz",
+            "::date",
+            "::timestamptz",
+        ]
+        .iter()
+        .fold(flat.join(" "), |sql, cast| sql.replace(cast, ""))
     }
 
     #[test]
@@ -467,8 +472,13 @@ mod digest {
         let decode = |value: Value| Dials::decode(&value);
         assert_eq!(decode(json!({})), Some(LAUNCH));
         assert_eq!(
-            decode(json!({ "floorBindingAlertDays": 90, "digestSettleMinutes": 120.0, "digestLagWarnHours": 48 })),
-            Some(Dials { settle_minutes: 120, warn_hours: 48 })
+            decode(
+                json!({ "floorBindingAlertDays": 90, "digestSettleMinutes": 120.0, "digestLagWarnHours": 48 })
+            ),
+            Some(Dials {
+                settle_minutes: 120,
+                warn_hours: 48
+            })
         );
         for refused in [
             json!(null),

@@ -1,12 +1,12 @@
 {
   "dir": "bounded-contexts/pricing/features/repricing-engine/read-model/evaluation-runner",
   "holds": "The Pricing repricing evaluation runner holds Pricing's evaluation insert, the listing outcome facts, their recompute and compaction and the digest windows, reads the shared Fact, and binds the daily activity digest job to the shared runner.",
-  "manifest": "b5ef05c1833d2c071515a96e6fc792ef055f5d127d5f13ac4632d61912208b80",
+  "manifest": "32cf7037a51c770224567a573b40459380a1793087c15bd4fd30a5d3f74e52f2",
   "consumers": {
-    "examples/pricing_repricing_evaluation_runner_parity.rs": "eb02865f86774dd3b4a7ddb9ed48e54380888f0cad0c9fce84d190c997977dfe",
-    "src/lib.rs": "ea6b93bb28315fbcbdc9585bd12db843eda6d86fbf354956ba11fdbe4b1a29d5",
-    "src/postgres.rs": "8d5a9d73fe76133471d6b9033d345dc060c209a54a55deeac7a61721f5809c26",
-    "src/postgres/activity_digest.rs": "0000000000000000000000000000000000000000000000000000000000000000",
-    "src/tests.rs": "0d973e375bcf42c70f09c5c6d41ff36801b0c9686bd20469e53c27b3b6dee53f"
+    "examples/pricing_repricing_evaluation_runner_parity.rs": "debe020aef99f5213f92523616b10277268e31f29f23b8a7a5e27f4513ab7239",
+    "src/lib.rs": "e7cb4110d6e202c5b9005ea748370a60b70347f98c1300c0a24275e9af58a446",
+    "src/postgres.rs": "e1b52624fbc68e96de4006ab12fd36552da7b75dd53d86ecdea1d4bdc2361153",
+    "src/postgres/activity_digest.rs": "411ff1b8ce8dfbc626e43a9fcc8bbb6ec9f008f830f9b5c8bc46975861881b94",
+    "src/tests.rs": "9be597f401601a5bb31b2d0da5acdcf663468e2bd6fdf84245fb7a721f3d7789"
   }
 }
