@@ -135,7 +135,7 @@ Every staging and production deploy runs `agent-grant-revocation-release.mjs pre
 
 The activation step runs `activate` twice at the same commit and digest:
 
-1. The first call freezes admission, captures every serving API and worker pod, and appends the activation once.
+1. The first call freezes admission, captures every serving API and worker pod, and appends the activation once. Pods whose phase is `Failed` or `Succeeded`, such as evicted ones, never run again and are left out; a `Pending` or `Unknown` pod still refuses the activation.
 2. The second call is an in-run replay. It writes `{"replay": true}` and reinstalls the unfrozen floor, and it appends no event.
 
 A refusal prints one `revocation_*` code and fails the run. It never aborts or rolls back the healthy release. The incident is classified `agent-grant-revocation-activation-refused`. A real deploy failure before activation keeps the floor-checked abort and rollback.
