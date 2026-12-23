@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import ts from "@chase-sets/typescript-compiler-api";
-import { isTransactionPooledPgPool } from "@chase-sets/event-core-postgres";
+import { createPgPool, isTransactionPooledPgPool } from "@chase-sets/event-core-postgres";
 import {
   closePlatformWorkerPools,
   createPlatformWorkerPools,
@@ -32,6 +32,21 @@ describe("platform worker database pools", () => {
       expect(config.contextDatabaseUrls.settlement).toBe(queryUrl);
     },
   );
+
+  it("bootstraps Settlement by its ordinary URL where the bootstrap URL is the development host's", () => {
+    const ordinary = "postgresql://localhost:5432/settlement";
+    const hosts = `${ordinary}?sslmode=verify-full&sslrootcert=%2Fdev%2Fca.crt&uselibpqcompat=true`;
+    const config = {
+      deploymentEnvironment: "dev",
+      contextDatabaseUrls: { settlement: ordinary },
+      sharedDatabaseUrl: null,
+      discoveryLocalHost: { binary: "/dev/host", ca: "/dev/ca.crt", deploymentEnvironment: "dev" },
+    } as unknown as PlatformWorkerConfig;
+
+    expect(selectSettlementBootstrapDatabaseUrl(config, { BOOTSTRAP_DATABASE_URL_SETTLEMENT: hosts })).toBe(ordinary);
+    // The worker's own client refuses the development CA.
+    expect(() => createPgPool(hosts)).toThrow("remote-postgres-rootcert-path-unexpected");
+  });
 
   it("uses the resolved staging environment even when the raw environment has different casing", () => {
     const config = {
