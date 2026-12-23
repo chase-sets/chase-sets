@@ -139,6 +139,43 @@ describe("release metadata", () => {
   it("fails instead of recording a release commit it cannot read", async () => {
     await expect(release({ ...repository(), releaseCommit: "a".repeat(40) }, refused)).rejects.toThrow();
   });
+
+  it("resolves the pull request when it runs as the release job's command", () => {
+    const repo = repository();
+    // Only the network is replaced, so the command's own module graph has to load.
+    const network = `globalThis.fetch = async (input) => {
+      const path = new URL(input).pathname;
+      const pull = { id: 1, number: 42, draft: false, created_at: "${queuedAt}", merged_at: "${queuedAt}" };
+      if (path.endsWith("/commits/${repo.releaseCommit}/pulls")) return Response.json([pull]);
+      if (path.endsWith("/pulls/42")) return Response.json(pull);
+      if (path.endsWith("/actions/runs")) return Response.json({ total_count: 0, workflow_runs: [] });
+      return Response.json([]);
+    };`;
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        `data:text/javascript,${encodeURIComponent(network)}`,
+        script,
+        "release",
+        "--release-commit",
+        repo.releaseCommit,
+      ],
+      {
+        cwd: repo.cwd,
+        encoding: "utf8",
+        env: { ...process.env, GITHUB_REPOSITORY: "synthetic/repository", SOURCE_WORKFLOW_CREATED_AT: queuedAt },
+      },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(outputs(result.stdout)).toMatchObject({
+      pr_number: "42",
+      pr_opened_at: queuedAt,
+      queue_merged_at: queuedAt,
+      merge_sha: repo.releaseCommit,
+      drift_commits: "2",
+    });
+  });
 });
 
 describe("CI metadata", () => {

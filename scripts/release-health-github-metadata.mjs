@@ -1,21 +1,7 @@
-#!/usr/bin/env node
-import process from "node:process";
-import { fileURLToPath } from "node:url";
-import { normalizeString, readEnv, readOption } from "./lib/cli-options.mjs";
+import { normalizeString } from "./lib/cli-options.mjs";
 import { validateMergeQualificationCandidate, validateMergeQualificationEvent } from "./merge-qualification.mjs";
 
 const ISO_EVENT_NAMES = new Set(["added_to_merge_queue", "ready_for_review", "merged", "removed_from_merge_queue"]);
-
-export function parseReleaseHealthGithubMetadataArgs(argv, env = process.env) {
-  return {
-    repository: readOption(argv, "--repository") ?? readEnv("GITHUB_REPOSITORY", env),
-    releaseCommit: readOption(argv, "--release-commit") ?? readEnv("RELEASE_COMMIT", env),
-    sourceWorkflowCreatedAt:
-      readOption(argv, "--source-workflow-created-at") ?? readEnv("SOURCE_WORKFLOW_CREATED_AT", env),
-    token: readOption(argv, "--token") ?? readEnv("GH_TOKEN", env) ?? readEnv("GITHUB_TOKEN", env),
-    format: readOption(argv, "--format") ?? "github-output",
-  };
-}
 
 export function buildReleaseHealthGithubMetadata(input) {
   const pull = input.pull ?? null;
@@ -55,6 +41,7 @@ export async function collectReleaseHealthGithubMetadata(options, dependencies =
   }
 
   // The collector imports the pure joins; load its client only for metadata collection.
+  // This module cannot be the entry point: awaiting that import from its own top level never settles.
   const { createGitHubClient } = await import("./release-health-delivery-health.mjs");
   const client = createGitHubClient(
     {
@@ -646,22 +633,6 @@ export function joinQualificationStaging({ repository, events = [], candidates =
   );
 }
 
-async function main(argv, env = process.env) {
-  try {
-    const options = parseReleaseHealthGithubMetadataArgs(argv, env);
-    const metadata = await collectReleaseHealthGithubMetadata(options);
-    if (options.format === "json") {
-      console.log(JSON.stringify(metadata, null, 2));
-    } else {
-      process.stdout.write(formatGithubOutput(metadata));
-    }
-    return 0;
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
-    return 2;
-  }
-}
-
 function readyForReviewAt(pull, timeline) {
   const readyEvent = firstTimelineTimestamp(timeline, "ready_for_review");
   if (readyEvent) {
@@ -729,8 +700,4 @@ function normalizeIso(value) {
 function normalizeCommitSha(value) {
   const normalized = normalizeString(value);
   return normalized && /^[0-9a-f]{40}$/i.test(normalized) ? normalized : null;
-}
-
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  process.exitCode = await main(process.argv.slice(2));
 }
