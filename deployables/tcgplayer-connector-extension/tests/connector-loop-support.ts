@@ -1,23 +1,13 @@
 import { createHash } from "node:crypto";
-import { request as httpRequest } from "node:http";
 import { Socket } from "node:net";
 import { resolve } from "node:path";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { build, type Plugin } from "vite";
 import { vi } from "vitest";
 import { TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels";
-import {
-  marketEvidenceSellerDigest,
-  privateSentinel,
-  reserveSyntheticCanary,
-  row,
-  standInProvider,
-  standInSellerKey,
-  storedLiveBasis,
-  tcgplayerExternalListingId,
-} from "@chase-sets/channels/connector-test-support";
-import { assertConnectorClaim, assertConnectorReport } from "@chase-sets/channels/server";
+import { assertConnectorClaim, assertConnectorReport, reserveReadyToShipCanary } from "@chase-sets/channels/server";
 import { syntheticLiveExportClaim, type Claim } from "../__tests__/harness/claim";
+import { syntheticExportHeader } from "../__tests__/harness/origins";
 import { synthetic } from "../e2e/loopback-platform";
 import { connectorExecutors } from "../src/executors";
 import { connectorViteConfig } from "../vite.config";
@@ -25,10 +15,11 @@ import { chromeFixture, credentialKey, profileKey } from "./chrome-test-support"
 
 // The whole connector loop: the built background script, its registered executors, and stand-ins for Chrome,
 // the platform and TCGplayer. The code between them is what sellers run. Every value here is synthetic, the
-// clock is simulated, and the only socket is a loopback one.
+// clock is simulated, and no socket may open.
 // Issue: https://github.com/chase-sets/chase-sets/issues/9987
 
-export { privateSentinel };
+/** A seller cell that must never reach the journal or a report. */
+export const privateSentinel = "private-sentinel-title";
 export const loopPlatformOrigin = "http://localhost:6182";
 const connectionId = "connection_synthetic";
 const pairingId = "synthetic-pairing";
@@ -36,6 +27,7 @@ const connectionPath = `/channel-connector/oauth/connections/${connectionId}`;
 const providerIdentity = { providerKey: "tcgplayer", environment: "sandbox" } as const;
 const workAlarm = "connector-work";
 const uploadId = 4711;
+const sellerKey = "stand-in-seller-key";
 const tokens = { code: "synthetic-code", access: synthetic.access, refresh: synthetic.refresh };
 
 /** Refuses to start where a provider credential or session is configured. */
@@ -297,9 +289,48 @@ export const work = {
   }),
   canary: (): Work => ({
     kinds: ["ready-to-ship-canary"],
-    reserve: async () => (await reserveSyntheticCanary({ connectionId, pairingId, now: Date.now() })) as Claim,
+    reserve: reserveCanary,
   }),
 };
+/** One sealed Ready to Ship sale, reserved by the server's own reservation code over a synthetic database answer. */
+async function reserveCanary(): Promise<Claim> {
+  const now = Date.now();
+  const at = new Date(now).toISOString();
+  const pageClaim = crypto.randomUUID();
+  const sale = {
+    version: 1,
+    kind: "order",
+    pullId: `ready-to-ship-canary:${pageClaim}`,
+    orderNumber: "SYNTHETIC-CANARY-ORDER",
+    soldAt: at,
+    cancelled: false,
+    lines: [{ productId: "1", skuId: "2", quantity: 1, unitPriceAmount: "1.00" }],
+  };
+  const handoff = {
+    pageClaim,
+    target: { connectionId, pairingId },
+    sealDigest: "a".repeat(64),
+    finishedAt: at,
+    expiresAt: new Date(now + 300_000).toISOString(),
+    sales: [sale],
+  };
+  const answers: unknown[][] = [[{ handoff }], [{ page_claim: pageClaim }]];
+  const query = async () => {
+    const rows = answers.shift();
+    if (!rows) throw new Error("connector-loop-canary-query-refused");
+    return { rows, rowCount: rows.length };
+  };
+  const claim = await reserveReadyToShipCanary({ query } as unknown as Parameters<typeof reserveReadyToShipCanary>[0], {
+    connectionId,
+    claimant: { claimantKind: "connector", claimantId: pairingId },
+    grantId: "synthetic-grant",
+    providerIdentity,
+    reservedAt: at,
+    leaseExpiresAt: new Date(now + 1_800_000).toISOString(),
+  });
+  if (!claim) throw new Error("connector-loop-canary-refused");
+  return claim as Claim;
+}
 function orderOperation(operationKind: OperationKind, externalOrderReference: string, detail: object) {
   const packageId = next("package");
   const recordId = next("record");
@@ -334,10 +365,40 @@ function orderOperation(operationKind: OperationKind, externalOrderReference: st
 const json = (value: unknown, status = 200, headers: Record<string, string> = {}) =>
   Response.json(value, { status, headers });
 
+type Row = Record<string, string>;
+/** One row of a TCGplayer inventory export, with nothing pending. */
+const row = (sku: string, title: string, quantity: number, price: string): Row => ({
+  ...Object.fromEntries(syntheticExportHeader.map((column) => [column, ""])),
+  "TCGplayer Id": sku,
+  "Product Line": "Synthetic Line",
+  "Set Name": "Synthetic Set",
+  "Product Name": `Synthetic Product ${sku}`,
+  Title: title,
+  Number: "001",
+  Rarity: "Common",
+  Condition: "Near Mint",
+  "TCG Market Price": "2.00",
+  "Total Quantity": String(quantity),
+  "Add to Quantity": "0",
+  "TCG Marketplace Price": price,
+});
+/** What the platform answers about a listing from the last full export it stored. */
+function liveBasis(live: readonly Row[], sku: string) {
+  const found = live.find((item) => item["TCGplayer Id"] === sku);
+  if (!found) return { state: "missing" };
+  const { "Add to Quantity": _delta, "TCG Marketplace Price": price, ...referenceColumns } = found;
+  return {
+    state: "fresh",
+    totalQuantity: Number(found["Total Quantity"]),
+    priceAmountMinor: Math.round(Number(price) * 100),
+    referenceColumns,
+  };
+}
+
 const orderUpdates: readonly LoopKind[] = ["tcgplayer-tracking-writeback", "tcgplayer-ship-without-tracking"];
 const nothingSent: readonly string[] = ["abandoned", "not-attempted"];
 /** The platform's connector endpoints, answering from a queue of work and checking each message with its own codec. */
-function standInPlatform(live: () => Parameters<typeof storedLiveBasis>[0]) {
+function standInPlatform(live: () => readonly Row[]) {
   type Queued = { work: Work; claim?: Claim; last?: Claim };
   const queue: Queued[] = [];
   /** One sending window for the whole connection: it reopens ten seconds after the last one was completed. */
@@ -466,14 +527,16 @@ function standInPlatform(live: () => Parameters<typeof storedLiveBasis>[0]) {
           desiredStateSequence: String(operation.desiredStateSequence),
           channelListingId: operation.channelListingId,
           listingRevision: String(operation.listingRevision),
-          externalListingId: tcgplayerExternalListingId(`product:${sku}`, "Near Mint"),
+          externalListingId: `tcgplayer:${sku.length + 8}:product:${sku}:9:Near Mint`,
           current: true,
-          liveBasis: storedLiveBasis(live(), sku),
+          liveBasis: liveBasis(live(), sku),
           chaseSetsPriceAmountMinor: null,
           stagedLeftovers: [],
         };
       });
-      const seller = await marketEvidenceSellerDigest(connectionId, standInSellerKey);
+      const seller = createHash("sha256")
+        .update(JSON.stringify([connectionId, sellerKey]))
+        .digest("hex");
       return json({ dispatch, maxRows: 250, members, seller });
     }
     const body: unknown = await request.json();
@@ -560,22 +623,20 @@ function standInPlatform(live: () => Parameters<typeof storedLiveBasis>[0]) {
   };
 }
 
-/** TCGplayer's hosts: the store and seller identity from the loopback stand-in, orders and messages from memory. */
+/** TCGplayer's hosts, answering from memory in the shapes its pages use. */
 function standInTcgplayer() {
-  const provider = standInProvider();
-  Object.assign(provider.state, {
-    rows: [],
+  const inventory = {
+    /** Staged lists only what an upload changed; a moved row leaves it. */
+    staged: [] as Row[],
     live: [
       row("101", privateSentinel, 3, "1.15"),
       row("102", "synthetic", 1, "1.00"),
       row("103", "synthetic", 2, "2.00"),
       row("104", "synthetic", 5, "3.00"),
     ],
-    initialize: { status: 200, body: JSON.stringify({ StagedPricingUploadId: uploadId }) },
-    finalizeBody: JSON.stringify({ success: true }),
-    moveUploadId: String(uploadId),
-    movedRowsLeaveStaged: true,
-  });
+    /** While true, finalizing an upload is lost on its way: nothing is applied and no answer comes back. */
+    dropFinalize: false,
+  };
   const state = {
     signedIn: true,
     /** Whether TCGplayer still says which seller is signed in, which a staged import must know before it reads. */
@@ -585,63 +646,77 @@ function standInTcgplayer() {
     orders: new Map<string, { orderStatus: string; trackingNumbers: object[] }>(),
     messages: 0,
   };
-  let origin = "";
-  async function forward(request: Request) {
-    const url = new URL(request.url);
-    const sent = Buffer.from(await request.arrayBuffer());
-    const { status, headers, body } = await new Promise<{ status: number; headers: Headers; body: Buffer }>(
-      (settle, reject) => {
-        const outgoing = httpRequest(
-          origin + url.pathname + url.search,
-          {
-            method: request.method,
-            agent: false,
-            headers: { ...Object.fromEntries(request.headers), "content-length": String(sent.byteLength) },
-          },
-          (incoming) => {
-            const chunks: Buffer[] = [];
-            incoming.on("data", (chunk: Buffer) => chunks.push(chunk));
-            incoming.on("error", reject);
-            incoming.on("end", () => {
-              const received = new Headers();
-              for (const [key, value] of Object.entries(incoming.headers)) if (value) received.set(key, String(value));
-              settle({ status: incoming.statusCode ?? 0, headers: received, body: Buffer.concat(chunks) });
-            });
-          },
-        );
-        outgoing.on("error", reject);
-        outgoing.end(sent);
-      },
-    );
-    return new Response(new Uint8Array(body), { status, headers });
+  let uploaded: { sku: string; add: number; price: string }[] = [];
+  /** An export as TCGplayer sends it: a declared length, and CRLF after every record. */
+  function csv(rows: readonly Row[]) {
+    const lines = [
+      syntheticExportHeader.join(","),
+      ...rows.map((item) => syntheticExportHeader.map((column) => item[column]).join(",")),
+    ];
+    const text = lines.map((line) => `${line}\r\n`).join("");
+    return new Response(text, {
+      headers: { "Content-Type": "text/csv", "Content-Length": String(Buffer.byteLength(text)) },
+    });
   }
-  async function store(request: Request) {
-    const { pathname } = new URL(request.url);
-    if (!state.signedIn)
-      return new Response(null, { status: 302, headers: { Location: "https://store.tcgplayer.com/login" } });
-    if (pathname === "/admin/pricing/uploadexportcsv") {
-      const form = new URLSearchParams(await request.clone().text());
-      provider.state.uploadBody = JSON.stringify({
+  const change = (item: Row, add: number, price: string) => {
+    item["Total Quantity"] = String(Number(item["Total Quantity"]) + add);
+    item["TCG Marketplace Price"] = price;
+  };
+  const pages: Record<string, (form: URLSearchParams) => Response> = {
+    "GET /Admin/Pricing/DownloadStagedInventoryExportCSV": () => csv(inventory.staged),
+    "GET /Admin/Pricing/DownloadMyExportCSV": () => csv(inventory.live),
+    "POST /admin/pricing/initializeexportcsv": () => json({ StagedPricingUploadId: uploadId }),
+    "POST /admin/pricing/uploadexportcsv": (form) => {
+      for (let index = 0; form.has(`data[${index}][ProductConditionId]`); index += 1) {
+        const cell = (name: string) => form.get(`data[${index}][${name}]`)!;
+        uploaded.push({ sku: cell("ProductConditionId"), add: Number(cell("AddToQuantity")), price: cell("MyPrice") });
+      }
+      return json({
         Success: true,
         Messages: [],
         StagedPricingUploadId: uploadId,
-        SuccessfulProductCount: [...form.keys()].filter((key) => key.endsWith("[ProductConditionId]")).length,
+        SuccessfulProductCount: uploaded.length,
         DecommissionedProductErrors: [],
       });
-    }
-    if (pathname === "/admin/pricing/movetolive")
-      provider.state.moveBody = JSON.stringify({
+    },
+    "POST /admin/pricing/finalizeexportcsv": () => {
+      // One upload id is one upload: nothing carries over to the next.
+      const rows = uploaded;
+      uploaded = [];
+      if (inventory.dropFinalize) throw Object.assign(new Error("connector-loop-dropped"), { code: "ECONNRESET" });
+      for (const { sku, add, price } of rows) {
+        let staged = inventory.staged.find((item) => item["TCGplayer Id"] === sku);
+        if (!staged) {
+          staged = { ...inventory.live.find((item) => item["TCGplayer Id"] === sku)! };
+          inventory.staged.push(staged);
+        }
+        change(staged, add, price);
+        staged["Add to Quantity"] = String(Number(staged["Add to Quantity"]) + add);
+      }
+      return json({ success: true });
+    },
+    "POST /admin/pricing/movetolive": (form) => {
+      const moved = form.get("stagedPricingUploadId") === String(uploadId) ? inventory.staged : [];
+      if (moved.length) inventory.staged = [];
+      for (const staged of moved)
+        change(
+          inventory.live.find((item) => item["TCGplayer Id"] === staged["TCGplayer Id"])!,
+          Number(staged["Add to Quantity"]),
+          staged["TCG Marketplace Price"]!,
+        );
+      return json({
         Success: [],
         Warning: [],
         Error: [],
-        Update: provider.state.rows.map((item) => ({ ProductConditionId: Number(item["TCGplayer Id"]) })),
+        Update: moved.map((item) => ({ ProductConditionId: Number(item["TCGplayer Id"]) })),
       });
-    try {
-      return await forward(request);
-    } finally {
-      // One upload id is one upload: nothing carries over to the next.
-      if (pathname === "/admin/pricing/finalizeexportcsv") provider.state.uploads.length = 0;
-    }
+    },
+  };
+  async function store(request: Request) {
+    if (!state.signedIn)
+      return new Response(null, { status: 302, headers: { Location: "https://store.tcgplayer.com/login" } });
+    const page = pages[`${request.method} ${new URL(request.url).pathname}`];
+    return page ? page(new URLSearchParams(await request.text())) : json({}, 404);
   }
   async function orders(request: Request) {
     if (!state.signedIn) return json({}, 401);
@@ -660,8 +735,8 @@ function standInTcgplayer() {
   }
   const hosts: Record<string, (request: Request) => Promise<Response>> = {
     "https://store.tcgplayer.com": store,
-    "https://sp-api.tcgplayer.com": async (request) =>
-      state.signedIn && state.sellerNamed ? forward(request) : json({}, 401),
+    "https://sp-api.tcgplayer.com": async () =>
+      state.signedIn && state.sellerNamed ? json({ seller: { sellerKey } }) : json({}, 401),
     "https://order-management-api.tcgplayer.com": orders,
     "https://messages-api.tcgplayer.com": async () => {
       state.messages += 1;
@@ -669,12 +744,8 @@ function standInTcgplayer() {
     },
   };
   return {
-    provider: provider.state,
+    inventory,
     state,
-    start: async () => {
-      origin = await provider.start();
-    },
-    stop: provider.stop,
     answer(request: Request) {
       const url = new URL(request.url);
       const host = hosts[url.origin];
@@ -693,14 +764,11 @@ export async function startConnectorLoop(artifact: string) {
   assertSyntheticEnvironment();
   const clock: Clock = installClock(Date.parse("2026-12-23T12:00:00.000Z"));
   const tcgplayer = standInTcgplayer();
-  await tcgplayer.start();
-  const platform = standInPlatform(() => tcgplayer.provider.live);
+  const platform = standInPlatform(() => tcgplayer.inventory.live);
   const errors: unknown[] = [];
-  // Nothing in this process may open a socket to anywhere but this machine.
-  const connect = vi.spyOn(Socket.prototype, "connect").mockImplementation(function (this: Socket, ...args: unknown[]) {
-    const [target] = args.flat() as [{ host?: string } | undefined];
-    if (target?.host !== "127.0.0.1") throw new Error("connector-loop-socket-refused");
-    return Reflect.apply(original, this, args) as Socket;
+  // Nothing here may open a socket, whatever it is for.
+  const connect = vi.spyOn(Socket.prototype, "connect").mockImplementation(() => {
+    throw new Error("connector-loop-socket-refused");
   });
   const fixture = chromeFixture();
   const indexedDB = new IDBFactory();
@@ -838,7 +906,6 @@ export async function startConnectorLoop(artifact: string) {
     async stop() {
       vi.useRealTimers();
       Object.assign(globalThis, realTimers);
-      await tcgplayer.stop();
       connect.mockRestore();
       vi.unstubAllGlobals();
     },
@@ -846,7 +913,6 @@ export async function startConnectorLoop(artifact: string) {
   await load();
   return loop;
 }
-const original = Socket.prototype.connect;
 export type ConnectorLoop = Awaited<ReturnType<typeof startConnectorLoop>>;
 
 /** The work of one ordinary day: a full export, a listing batch, two shipped orders and one new sale. */

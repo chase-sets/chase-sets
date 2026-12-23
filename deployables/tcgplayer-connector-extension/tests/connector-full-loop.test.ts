@@ -50,7 +50,7 @@ describe("one built connector artifact", { timeout: 60_000 }, () => {
     expect(day.errors).toEqual([]);
     // The listing batch went through one staged upload and one move to Live.
     expect([day.platform.state.binds, day.platform.state.moves]).toEqual([1, 1]);
-    expect(day.tcgplayer.provider.live.map((row) => [row["TCGplayer Id"], row["Total Quantity"]])).toEqual([
+    expect(day.tcgplayer.inventory.live.map((row) => [row["TCGplayer Id"], row["Total Quantity"]])).toEqual([
       ["101", "1"],
       ["102", "4"],
       ["103", "0"],
@@ -80,7 +80,7 @@ describe("one built connector artifact", { timeout: 60_000 }, () => {
     await day.drain();
     expect(settledKinds(day)).toEqual(["ready-to-ship-canary", "tcgplayer-live-export"]);
 
-    day.tcgplayer.provider.dropFinalize = true;
+    day.tcgplayer.inventory.dropFinalize = true;
     day.platform.add(listing());
     await day.wake();
     const uploaded = writes(day);

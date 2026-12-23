@@ -188,10 +188,6 @@ export function standInProvider() {
     moveBody: positiveMoveAcknowledgement,
     dropMove: false,
     applyOnMove: true,
-    /** The upload id a move must name; the continuation the initialize answer gave. */
-    moveUploadId: continuationSentinel,
-    /** Whether a moved row leaves Staged, as the founder-session move window observed. */
-    movedRowsLeaveStaged: false,
     liveReads: 0,
     /** Mutate the Live state when the nth Live read (1-based) is about to be served. */
     beforeLiveRead: new Map<number, (rows: Row[]) => void>(),
@@ -290,8 +286,7 @@ export function standInProvider() {
         return;
       }
       // Named-upload scope and additive quantity at move time, as the qualification must observe them.
-      const moved = new Set<Row>();
-      if (state.applyOnMove && state.moveStatus === 200 && form.get("stagedPricingUploadId") === state.moveUploadId)
+      if (state.applyOnMove && state.moveStatus === 200 && form.get("stagedPricingUploadId") === continuationSentinel)
         for (const staged of state.rows) {
           const delta = Number(staged["Add to Quantity"]);
           const target = state.live.find((item) => item["TCGplayer Id"] === staged["TCGplayer Id"]);
@@ -300,9 +295,7 @@ export function standInProvider() {
           target["TCG Marketplace Price"] = staged["TCG Marketplace Price"] ?? "";
           staged["Add to Quantity"] = "0";
           staged["Total Quantity"] = target["Total Quantity"];
-          moved.add(staged);
         }
-      if (state.movedRowsLeaveStaged) state.rows = state.rows.filter((staged) => !moved.has(staged));
       json(res, state.moveStatus, state.moveBody);
       return;
     }

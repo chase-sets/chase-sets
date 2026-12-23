@@ -23,7 +23,6 @@
     "./context": "./context.json",
     "./server": "./server.ts",
     "./test-support": "./features/connector-feed/tests/settlement-test-support.ts",
-    "./connector-test-support": "./features/connector-client/tests/connector-loop-test-support.ts",
     "./seed-support/*": "./support/seed-support/*.ts"
   },
   "types": "./index.ts",
