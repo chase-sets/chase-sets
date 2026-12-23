@@ -654,8 +654,8 @@ it.skipIf(!config)(
         note("a-reads", await read("a"));
         const appended = await events(native);
         expect(appended.map((e) => [e.event_type, e.stream_version, e.for_account_id])).toEqual([
-          ["channels.order-fulfillment-observation.accepted", 1, "account-1"],
-          ["channels.order-fulfillment-observation.status-changed", 2, "account-1"],
+          ["channels.order-fulfillment-observation.accepted", "1", "account-1"],
+          ["channels.order-fulfillment-observation.status-changed", "2", "account-1"],
         ]);
         // The buyer's address stays with the read.
         expect(JSON.parse(String(appended[0]!.payload))).toMatchObject({ shipTo: null, status: "active" });
