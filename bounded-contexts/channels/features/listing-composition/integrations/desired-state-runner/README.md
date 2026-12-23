@@ -94,8 +94,9 @@ quarantine and the counts of every other table through:
   partitions
 - an eBay listing before and after it is linked, and each reason its last scan
   does not cover it
-- a TCGplayer row the seller already had, linked without an offer: it needs no
-  Catalog name, and it stops once sold out unless the seller left it out
+- a TCGplayer row the seller already had, linked without an offer, which stops
+  once sold out unless the seller left it out. No listing the channel already
+  names needs a Catalog reference
 - a lane with operations that give way, one in flight and a newer one
 - runs of more than two pages, restarted runs and a run whose count is off
 - handback in both directions, the stalling payload, a replay, a refused fact of
