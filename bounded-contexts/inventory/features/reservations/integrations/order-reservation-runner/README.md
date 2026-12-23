@@ -81,7 +81,7 @@ fact. `src/tests.rs` pins the incumbent rules by the hash of their text.
 One thing is the same and wrong on both sides. A cancellation looks its hold up
 in `inventory_holds`. While that projection rebuilds or is behind, the hold looks
 absent: the reservation is released and the hold keeps its stock. Change both
-sides together.
+sides together ([#13398 Release a cancelled order's hold even when the hold read model does not have it yet](https://github.com/chase-sets/chase-sets/issues/13398)).
 
 ## Evidence and cutover
 
@@ -118,3 +118,11 @@ stream is blocked.
 
 A census into an empty target proves nothing about stock, because the items, the
 holds and the reservations the commands read are missing there.
+
+Before cutover, time the `CANDIDATES` read against the tenant with the most stored
+hold events. It scans every hold event of the tenant, as the incumbent's does, but
+here one statement may take 5 seconds and one pass 40.
+
+The spec does not run the quarantine that follows a minute without a terminal, a
+hold stream without a placed event or whose placed event names no item, or an
+order whose second request cannot be settled after its first was.
