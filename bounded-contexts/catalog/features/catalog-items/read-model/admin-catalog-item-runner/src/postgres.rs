@@ -513,7 +513,9 @@ async fn refresh(handler: &Handler<'_>, items: &[String]) -> Result<(), Error> {
         // Another transaction deleted one since the first pass, or changed the
         // records it names: the incumbent reads the rows once.
         if items.len() != chunk.len()
-            || !items.iter().all(|item| names_only(&item.fields, &collected))
+            || !items
+                .iter()
+                .all(|item| names_only(&item.fields, &collected))
         {
             return Err(Error::Source);
         }
