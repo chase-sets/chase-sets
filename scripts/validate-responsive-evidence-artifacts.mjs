@@ -30,6 +30,7 @@ export async function validateResponsiveEvidenceArtifacts({
   repoRoot,
   selectedGreps = [],
   expectedClaimIds = [],
+  skippedClaimIds = [],
   artifactRoot = defaultArtifactRoot,
 }) {
   const violations = [];
@@ -40,19 +41,26 @@ export async function validateResponsiveEvidenceArtifacts({
   }
 
   const expected = source.claims.filter((claim) => {
-    if (claim.kind !== "claim") return false;
+    if (claim.kind !== "claim" || skippedClaimIds.includes(claim.id)) return false;
     if (expectedClaimIds.length > 0) return expectedClaimIds.includes(claim.id);
     if (selectedGreps.length > 0) return selectedGreps.some((grep) => claim.testTitle.includes(grep));
     return true;
   });
-  const outputRoot = path.resolve(repoRoot, artifactRoot);
-  const collectedFiles = (
-    await collectFiles(outputRoot, {
-      extensions: new Set([".json"]),
-      skippedDirectories: defaultSkippedDirectories,
-    })
-  ).filter((file) => file.endsWith(".manifest.json"));
-  const runtimeFiles = await finalAttemptFiles(outputRoot, collectedFiles);
+  // Playwright empties its output directory when a run starts, so runs that share a job each keep their own.
+  const artifactRoots = [artifactRoot].flat();
+  const collectedFiles = [];
+  const runtimeFiles = [];
+  for (const root of artifactRoots) {
+    const outputRoot = path.resolve(repoRoot, root);
+    const files = (
+      await collectFiles(outputRoot, {
+        extensions: new Set([".json"]),
+        skippedDirectories: defaultSkippedDirectories,
+      })
+    ).filter((file) => file.endsWith(".manifest.json"));
+    collectedFiles.push(...files);
+    runtimeFiles.push(...(await finalAttemptFiles(outputRoot, files)));
+  }
   const manifests = [];
 
   for (const runtimeFile of runtimeFiles) {
@@ -228,7 +236,7 @@ export async function validateResponsiveEvidenceArtifacts({
   for (const claim of expected) {
     if (!seenClaimIds.has(claim.id)) {
       violations.push(
-        `${artifactRoot}: required responsive evidence payload for claim '${claim.id}' is missing after the complete run.`,
+        `${artifactRoots.join(", ")}: required responsive evidence payload for claim '${claim.id}' is missing after the complete run.`,
       );
     }
   }
@@ -274,6 +282,9 @@ export async function prepareHostedResponsiveEvidenceArtifact({
   producerLogPath,
   producerReportPath,
   producerReportPaths,
+  // Staging runs kept specs that skip themselves on a deployed target. A claim whose test reported only
+  // skips there owes no payload; one whose test ran, or never appeared in a report, still does.
+  excuseReportedSkips = false,
   gitIdentity,
   artifactRoot = defaultArtifactRoot,
   outputRoot = defaultHostedArtifactRoot,
@@ -292,21 +303,33 @@ export async function prepareHostedResponsiveEvidenceArtifact({
     return { publish: false, violations, expectedClaimIds: [], files: [] };
   }
 
-  const validation = await validateResponsiveEvidenceArtifacts({ repoRoot, selectedGreps, artifactRoot });
+  const source = JSON.parse(await readFile(path.join(repoRoot, sourceManifestPath), "utf8"));
+  const reportPaths = producerReportPaths ?? (producerReportPath ? [producerReportPath] : []);
+  const producerReports = producerLogPath
+    ? []
+    : await Promise.all(reportPaths.map(async (file) => JSON.parse(await readFile(file, "utf8"))));
+  const skippedClaimIds = excuseReportedSkips
+    ? source.claims.filter((claim) => claim.kind === "claim" && onlySkipped(producerReports, claim)).map(({ id }) => id)
+    : [];
+  const validation = await validateResponsiveEvidenceArtifacts({
+    repoRoot,
+    selectedGreps,
+    skippedClaimIds,
+    artifactRoot,
+  });
   if (validation.violations.length > 0) {
     return {
       publish: false,
       violations: validation.violations,
       expectedClaimIds: validation.expectedClaimIds,
+      skippedClaimIds,
       files: [],
     };
   }
   if (validation.expectedClaimIds.length === 0) {
-    return { publish: false, violations: [], expectedClaimIds: [], files: [] };
+    return { publish: false, violations: [], expectedClaimIds: [], skippedClaimIds, files: [] };
   }
 
-  const source = JSON.parse(await readFile(path.join(repoRoot, sourceManifestPath), "utf8"));
-  const reportPaths = producerReportPaths ?? (producerReportPath ? [producerReportPath] : []);
   const producerArtifactPaths = producerLogPath ? [producerLogPath] : reportPaths;
   if (producerArtifactPaths.length === 0) {
     violations.push("responsive evidence producer log or report path is required.");
@@ -314,9 +337,6 @@ export async function prepareHostedResponsiveEvidenceArtifact({
     return { publish: false, violations, expectedClaimIds: validation.expectedClaimIds, files: [] };
   }
   const producerLog = producerLogPath ? stripAnsi(await readFile(producerLogPath, "utf8")) : "";
-  const producerReports = producerLogPath
-    ? []
-    : await Promise.all(reportPaths.map(async (file) => JSON.parse(await readFile(file, "utf8"))));
   const manifestEntries = [];
   for (const runtimeRelativePath of validation.manifests) {
     const runtimeSource = path.join(repoRoot, runtimeRelativePath);
@@ -386,6 +406,7 @@ export async function prepareHostedResponsiveEvidenceArtifact({
     publish: true,
     violations: [],
     expectedClaimIds: validation.expectedClaimIds,
+    skippedClaimIds,
     files: files.map((file) => (path.isAbsolute(file) ? relative(destination, file) : file)).sort(),
     outputRoot: relative(repoRoot, destination),
   };
@@ -503,7 +524,19 @@ function validateProducerIdentity(producer, gitIdentity) {
   return violations;
 }
 
+// A test that passed on a retry is reported "flaky"; as in the console log, its final attempt decides.
 function successfulReportLines(report, claim) {
+  return reportedTests(report, claim)
+    .filter(({ status, final }) => (status === "expected" || status === "flaky") && final === "passed")
+    .map(() => `${claim.testTitle} (reported successful)`);
+}
+
+function onlySkipped(report, claim) {
+  const tests = reportedTests(report, claim);
+  return tests.length > 0 && tests.every(({ status }) => status === "skipped");
+}
+
+function reportedTests(report, claim) {
   const matches = [];
   const walk = (suite, titles = []) => {
     for (const spec of suite?.specs ?? []) {
@@ -513,10 +546,7 @@ function successfulReportLines(report, claim) {
           : [...titles, spec.title, test.title].filter((value) => typeof value === "string");
         const title = titlePath.join(" > ");
         const results = Array.isArray(test.results) ? test.results : [];
-        const final = results.at(-1);
-        if (title.includes(claim.testTitle) && test.status === "expected" && final?.status === "passed") {
-          matches.push(`${claim.testTitle} (reported successful)`);
-        }
+        if (title.includes(claim.testTitle)) matches.push({ status: test.status, final: results.at(-1)?.status });
       }
     }
     const childTitles = suite?.title ? [...titles, suite.title] : titles;
@@ -715,11 +745,11 @@ async function main() {
     .slice(2)
     .filter((arg) => arg.startsWith("--claim="))
     .map((arg) => arg.slice(8));
-  const artifactRoot =
-    process.argv
-      .slice(2)
-      .find((arg) => arg.startsWith("--artifact-root="))
-      ?.slice("--artifact-root=".length) ?? defaultArtifactRoot;
+  const artifactRoots = process.argv
+    .slice(2)
+    .filter((arg) => arg.startsWith("--artifact-root="))
+    .map((arg) => arg.slice("--artifact-root=".length));
+  const artifactRoot = artifactRoots.length > 0 ? artifactRoots : defaultArtifactRoot;
   if (prepareHostedArtifact) {
     if (!suiteBatch) throw new Error("--suite-batch is required when preparing a hosted artifact.");
     const suiteGreps =
@@ -765,10 +795,14 @@ async function main() {
         .split(path.delimiter)
         .map((file) => file.trim())
         .filter(Boolean),
+      excuseReportedSkips: suiteBatch === "staging-advisory",
       gitIdentity: observeGitIdentity(repoRoot, sourceHeadSha),
       artifactRoot,
     });
     if (result.violations.length > 0) throw new Error(result.violations.join("\n"));
+    if (result.skippedClaimIds?.length > 0) {
+      console.log(`Claims whose test was skipped on this target: ${result.skippedClaimIds.join(", ")}.`);
+    }
     if (process.env.GITHUB_OUTPUT) {
       await writeFile(
         process.env.GITHUB_OUTPUT,

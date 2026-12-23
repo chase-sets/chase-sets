@@ -265,7 +265,8 @@ function keptSpecsStepRun() {
 
 // The invocation each Corten browser gate in platform-pr.yml makes, as the advisory must repeat it: the
 // gate's system flag, its ordered spec list and its desktop project, reported as JSON. The advisory adds
-// only its progress reporter, so a list stopped by its budget still shows what ran.
+// its progress reporter, so a list stopped by its budget still shows what ran, and an output directory of
+// its own, because a Playwright run empties the directory the previous list wrote its evidence to.
 function keptSpecGateInvocations() {
   const gates = [
     ["corten-marketplace", "marketplace-chromium", "Run the kept marketplace specs against the Corten marketplace"],
@@ -280,7 +281,13 @@ function keptSpecGateInvocations() {
     expect(gate.env?.CHASE_SETS_BROWSER_E2E_SYSTEM, name).toBe(system);
     expect(gate.run, name).toContain(`--project=${project}`);
     const specs = [...gate.run.matchAll(/^\s+(deployables\/\S+\.spec\.ts)(?:\s+\\)?$/gmu)].map(([, path]) => path);
-    return [system, ...specs, `--project=${project}`, "--reporter=json,./scripts/lib/playwright-progress-reporter.ts"];
+    return [
+      system,
+      ...specs,
+      `--project=${project}`,
+      `--output=artifacts/playwright/test-results/${system}`,
+      "--reporter=json,./scripts/lib/playwright-progress-reporter.ts",
+    ];
   });
 }
 
@@ -294,7 +301,10 @@ function executeKeptSpecsStep(run, { modes = {}, marker = "SYNTHETIC_MARKER" } =
     mkdirSync(bin, { recursive: true });
     mkdirSync(cwd, { recursive: true });
     mkdirSync(join(root, "scripts"), { recursive: true });
-    writeFileSync(join(root, "scripts", "validate-responsive-evidence-artifacts.mjs"), "process.exit(0);\n");
+    writeFileSync(
+      join(root, "scripts", "validate-responsive-evidence-artifacts.mjs"),
+      'console.log(process.argv.filter((arg) => arg.startsWith("--artifact-root=")).join("\\n"));\n',
+    );
     const calls = join(root, "calls.jsonl");
     writeFileSync(
       join(bin, "stub-playwright.mjs"),
@@ -8098,6 +8108,10 @@ cat "$GITHUB_OUTPUT"`,
     expect(result.status, result.output).toBe(0);
     expect(result.output).not.toContain("SYNTHETIC_MARKER");
     expect(result.calls).toEqual(expected);
+    // The evidence check reads exactly the directories the three lists wrote.
+    expect([...result.output.matchAll(/^--artifact-root=(\S+)$/gmu)].map(([, root]) => root)).toEqual(
+      expected.map((call) => call.find((arg) => arg.startsWith("--output=")).slice("--output=".length)),
+    );
     expect(stagingRun).not.toContain("test:e2e:deployed");
 
     // Each mutation must change the invocations the stubbed step actually makes.
@@ -8114,6 +8128,7 @@ cat "$GITHUB_OUTPUT"`,
         '--project="$project" \\\n',
         '--project="$project" --project=admin-web-tablet \\\n',
       ),
+      "shared output directory": stagingRun.replace("test-results/${system}", "test-results"),
       "dropped progress reporter": stagingRun.replace(
         "--reporter=json,./scripts/lib/playwright-progress-reporter.ts",
         "--reporter=json",

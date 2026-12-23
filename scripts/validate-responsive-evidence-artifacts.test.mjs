@@ -214,51 +214,60 @@ describe("responsive evidence artifact validation", () => {
     expect(fence.findings).toEqual([]);
   });
 
-  it("accepts sanitized Playwright JSON reports when the staging boundary has no producer log", async () => {
+  it.each(["expected", "flaky"])(
+    "accepts a sanitized %s Playwright JSON report when the staging boundary has no producer log",
+    async (status) => {
+      const root = await fixture();
+      const result = await prepareHostedResponsiveEvidenceArtifact({
+        repoRoot: root,
+        selectedGreps: ["@admin-platform"],
+        ...dispatchedRelease(),
+        producerReportPaths: [await jsonReport(root, status)],
+      });
+      expect(result).toMatchObject({ publish: true, violations: [], expectedClaimIds: ["claim"] });
+    },
+  );
+
+  it("reads the output directory of every Playwright run that shares a staging job", async () => {
     const root = await fixture();
-    const reportPath = path.join(root, "marketplace.json");
-    await writeFile(
-      reportPath,
-      JSON.stringify({
-        suites: [
-          {
-            specs: [
-              {
-                title: "claim @admin-platform",
-                tests: [{ titlePath: ["claim @admin-platform"], status: "expected", results: [{ status: "passed" }] }],
-              },
-            ],
-          },
-        ],
-      }),
-      "utf8",
-    );
-    const dispatchProducer = {
-      ...successfulProducer(),
-      eventName: "workflow_dispatch",
-      checkoutSha: successfulProducer().sourceHeadSha,
-      checkoutTreeSha: successfulProducer().sourceHeadTreeSha,
-      checkoutParentShas: [successfulProducer().executedBaseSha],
-      sourceHeadSha: successfulProducer().sourceHeadSha,
-      sourceHeadTreeSha: successfulProducer().sourceHeadTreeSha,
-      eventBaseSha: successfulProducer().executedBaseSha,
-    };
-    const dispatchIdentity = {
-      ...syntheticGitIdentity(),
-      checkoutCommit: dispatchProducer.checkoutSha,
-      checkoutTree: dispatchProducer.checkoutTreeSha,
-      checkoutParents: [dispatchProducer.executedBaseSha],
-      sourceHead: dispatchProducer.sourceHeadSha,
-      sourceHeadTree: dispatchProducer.sourceHeadTreeSha,
-    };
-    const result = await prepareHostedResponsiveEvidenceArtifact({
+    const [first, last] = [path.dirname(path.dirname(runtimeManifestPath)), "artifacts/later-list"];
+    await mkdir(path.join(root, last), { recursive: true });
+    const input = {
       repoRoot: root,
       selectedGreps: ["@admin-platform"],
-      producer: dispatchProducer,
-      producerReportPaths: [reportPath],
-      gitIdentity: dispatchIdentity,
+      ...dispatchedRelease(),
+      producerReportPaths: [await jsonReport(root, "expected")],
+      excuseReportedSkips: true,
+    };
+    expect(await prepareHostedResponsiveEvidenceArtifact({ ...input, artifactRoot: [first, last] })).toMatchObject({
+      publish: true,
+      violations: [],
+      expectedClaimIds: ["claim"],
+      skippedClaimIds: [],
     });
-    expect(result).toMatchObject({ publish: true, violations: [], expectedClaimIds: ["claim"] });
+    // The later list's directory alone, as when each run emptied one shared directory, has lost the payload.
+    const lost = await prepareHostedResponsiveEvidenceArtifact({ ...input, artifactRoot: last });
+    expect(lost.publish).toBe(false);
+    expect(lost.violations).toEqual([expect.stringContaining("claim 'claim' is missing after the complete run")]);
+  });
+
+  it("excuses a claim only when its staging test reported a skip", async () => {
+    const root = await fixture();
+    await rm(path.join(root, runtimeManifestPath));
+    const prepare = async (status, excuseReportedSkips = true) =>
+      await prepareHostedResponsiveEvidenceArtifact({
+        repoRoot: root,
+        selectedGreps: ["@admin-platform"],
+        ...dispatchedRelease(),
+        producerReportPaths: [await jsonReport(root, status)],
+        excuseReportedSkips,
+      });
+    expect(await prepare("skipped")).toMatchObject({ violations: [], expectedClaimIds: [], skippedClaimIds: ["claim"] });
+    const missing = [expect.stringContaining("claim 'claim' is missing after the complete run")];
+    expect((await prepare("skipped", false)).violations).toEqual(missing);
+    expect((await prepare("expected")).violations).toEqual(missing);
+    // A test no report mentions did not skip: its spec was dropped or never ran.
+    expect((await prepare(null)).violations).toEqual(missing);
   });
 
   it("rejects canonical-artifact-directory-masks-missing-payload despite a successful producer", async () => {
@@ -913,6 +922,39 @@ function runNode(args, env) {
 const sourceManifestPath = "infrastructure/playwright-evidence/responsive-evidence-manifest.json";
 const runtimeManifestPath = "artifacts/playwright/test-results/run/claim.manifest.json";
 const screenshotPath = "artifacts/playwright/test-results/run/claim.png";
+
+// A workflow_dispatch run on the released commit, as the staging advisory makes.
+function dispatchedRelease() {
+  const base = successfulProducer();
+  const producer = {
+    ...base,
+    eventName: "workflow_dispatch",
+    checkoutSha: base.sourceHeadSha,
+    checkoutTreeSha: base.sourceHeadTreeSha,
+    checkoutParentShas: [base.executedBaseSha],
+    eventBaseSha: base.executedBaseSha,
+  };
+  return {
+    producer,
+    gitIdentity: {
+      ...syntheticGitIdentity(),
+      checkoutCommit: producer.checkoutSha,
+      checkoutTree: producer.checkoutTreeSha,
+      checkoutParents: [producer.executedBaseSha],
+      sourceHead: producer.sourceHeadSha,
+      sourceHeadTree: producer.sourceHeadTreeSha,
+    },
+  };
+}
+
+// Playwright's JSON report of the claim's test with this outcome, or of no test at all.
+async function jsonReport(root, status) {
+  const results = status === "skipped" ? ["skipped"] : status === "flaky" ? ["failed", "passed"] : ["passed"];
+  const test = { titlePath: ["claim @admin-platform"], status, results: results.map((result) => ({ status: result })) };
+  const specs = status === null ? [] : [{ title: "claim @admin-platform", tests: [test] }];
+  await write(root, "marketplace.json", JSON.stringify({ suites: [{ specs }] }));
+  return path.join(root, "marketplace.json");
+}
 
 async function fixture() {
   const root = await mkdtemp(path.join(os.tmpdir(), "responsive-artifacts-"));
