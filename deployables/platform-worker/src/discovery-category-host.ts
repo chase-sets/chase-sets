@@ -1195,6 +1195,10 @@ export function createSharedGroupDispatch(
 /** A job more frequent than this logs a pass only when it found something due. */
 const QUIET_JOB_INTERVAL_MS = 60_000;
 
+async function findsRow(db: PgQueryable, sql: string) {
+  return (await db.query(sql)).rows.length > 0;
+}
+
 /** What a hosted job's socket must attest, and the runner that polls it. */
 export type NativeJobDispatch = Readonly<{ name: NativeJobName; fingerprint: string; runner: WorkerRunner }>;
 
@@ -1235,7 +1239,7 @@ export function createNativeJobDispatch(
   const job = NATIVE_JOBS[name];
   const pendingSql = "pendingSql" in job ? job.pendingSql : undefined;
   const { target } = input;
-  const waiting = async () => pendingSql === undefined || !target || (await target.query(pendingSql)).rows.length > 0;
+  const waiting = async () => pendingSql === undefined || !target || (await findsRow(target, pendingSql));
   const result = (processed: number) => ({ processed, lastGlobalPosition: "0" as never });
   return {
     name,
