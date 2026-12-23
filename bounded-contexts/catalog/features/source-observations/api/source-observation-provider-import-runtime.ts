@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { bindProviderAdapter } from "./providers/provider-send-runtime";
 import { ProviderSendStoppedError } from "./providers/provider-send-admission";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
@@ -8,6 +9,7 @@ import { CatalogDomainError } from "../../../support/runtime-support/common";
 import type { CatalogItemServices } from "../../catalog-items/api/runtime";
 import type { ReferenceDataServices } from "../../reference-data/api/runtime";
 import { isPokemonCardSourceObservationNormalized } from "../domain/domain";
+import { listSourceObservationsRecordedBySyncRun, type SyncRunRecordedObservationRow } from "../read-model/queries";
 import { type TcgdexObservationPayload } from "./providers/tcgdex-client";
 import { ingestTcgdexAliasCandidates } from "./providers/tcgdex-alias-intake";
 import {
@@ -73,6 +75,26 @@ export type SourceObservationProviderImportRuntimeDeps = Readonly<{
   >;
 }>;
 
+// The comparison `decideSourceObservation` makes before it calls a record a refresh of the same revision,
+// and the mapped facts themselves: a release between two attempts may map the same source record differently.
+function isSameSourceRevision(
+  recorded: SyncRunRecordedObservationRow,
+  observation: SourceObservationRecordInput,
+): boolean {
+  return (
+    recorded.source_record_hash === observation.sourceRecordHash &&
+    timestampMs(recorded.source_updated_at) === timestampMs(observation.sourceUpdatedAt) &&
+    recorded.source_profile_key === observation.sourceProfileKey.trim().toLowerCase() &&
+    recorded.source_profile_version === observation.sourceProfileVersion.trim() &&
+    recorded.source_mapping_fingerprint === observation.sourceMappingFingerprint.trim() &&
+    isDeepStrictEqual(recorded.normalized, JSON.parse(JSON.stringify(observation.normalized)))
+  );
+}
+
+function timestampMs(value: string | null | undefined): number | null {
+  return value ? Date.parse(value) : null;
+}
+
 export async function linkReviewedCatalogItemReferences(input: {
   items: CatalogItemServices;
   refresh: ReviewedCatalogItemReferenceRefresh;
@@ -129,6 +151,20 @@ export function createSourceObservationProviderImportRuntime({
       },
       context,
     });
+  }
+
+  // A worker that takes over an interrupted import fetches the whole target again. Recording the
+  // same facts again for the same run changes nothing, and on a large set it can use up the time
+  // the next worker has, so the import would never finish. The rows come from the projection: one
+  // that is not there yet is only recorded again.
+  async function observationsAlreadyRecordedBy(
+    syncRunId: string | null | undefined,
+    providerKey: string,
+  ): Promise<ReadonlyMap<string, SyncRunRecordedObservationRow>> {
+    const runId = syncRunId?.trim();
+    if (!runId) return new Map();
+    const rows = await listSourceObservationsRecordedBySyncRun(deps.db, { syncRunId: runId, providerKey });
+    return new Map(rows.map((row) => [row.observation_id, row]));
   }
 
   async function resolveProviderAdapterImportTargets(
@@ -418,6 +454,7 @@ export function createSourceObservationProviderImportRuntime({
       const contract = requireSourceObservationMappingContract(input.providerProfileVersion);
       const importObservedAt = new Date().toISOString();
       const estimatedPayloads = plan.estimatedPayloads ?? 1;
+      const alreadyRecorded = await observationsAlreadyRecordedBy(input.syncRunId, input.providerProfile.providerKey);
       let observed = 0;
       const payloadFailures: string[] = [];
       const recordedObservations: Array<Readonly<{ observation: SourceObservationRecordInput; payload: JsonValue }>> =
@@ -445,11 +482,17 @@ export function createSourceObservationProviderImportRuntime({
           continue;
         }
         await input.beforeRecordObservation?.();
-        const observation = requireCatalogProviderSourceObservation({
+        const mapped = requireCatalogProviderSourceObservation({
           contract,
           payload: preparedPayload.payload,
           observedAt,
         });
+        const earlier = alreadyRecorded.get(mapped.observationId);
+        const recordedEarlier = earlier !== undefined && isSameSourceRevision(earlier, mapped);
+        // Merge candidates name the revision they were built from, so keep the time it was recorded with.
+        const observation = recordedEarlier
+          ? { ...mapped, observedAt: new Date(earlier.observed_at).toISOString() }
+          : mapped;
         if (observed === 0 && isPokemonCardSourceObservationNormalized(observation.normalized)) {
           await ensurePokemonReferenceHierarchy({
             deps,
@@ -461,10 +504,12 @@ export function createSourceObservationProviderImportRuntime({
         }
         const writeObservation = () =>
           recordObservation({ ...observation, syncRunId: input.syncRunId ?? null }, input.context);
-        if (input.runImportSideEffect) {
-          await input.runImportSideEffect(writeObservation);
-        } else {
-          await writeObservation();
+        if (!recordedEarlier) {
+          if (input.runImportSideEffect) {
+            await input.runImportSideEffect(writeObservation);
+          } else {
+            await writeObservation();
+          }
         }
         recordedObservations.push({
           observation: { ...observation, syncRunId: input.syncRunId ?? null },
