@@ -293,6 +293,31 @@ describeDb("Demand Curve immutable versions and LiquidityEstimated", () => {
     ]);
   });
 
+  it("ends a full page with all of its last Product's tuples", async () => {
+    await syntheticBinding("Near Mint");
+    await pool.query(
+      `INSERT INTO pricing_external_weekly_sale_buckets
+       (provider_key,external_key,catalog_item_id,catalog_product_key,week_start,provider_condition,provider_variant,
+        provider_language,transaction_count,quantity_sold,last_capture_id,last_observed_at,updated_at)
+       SELECT 'tcgplayer','sku:'||variant,$1,product,'2026-08-31','Near Mint',variant,'English',1,1,'synthetic-capture',$3,$3
+       FROM (VALUES ($2,'Foil'),($2,'Reverse'),($2||'-next','Etched')) AS tuple(product,variant)`,
+      [catalogItemId, productId, at],
+    );
+    const page = async (after: Parameters<typeof listDemandCurveCandidates>[1]["after"]) =>
+      (await listDemandCurveCandidates(pool, { since: "2026-08-01T00:00:00Z", asOf: at, limit: 1, after })).candidates.map(
+        (candidate) => candidate.variant,
+      );
+    expect(await page(null)).toEqual(["Foil", "Normal", "Reverse"]);
+    await createDemandCurveCloser({
+      pool,
+      eventStore: createPostgresEventStore({ pool }),
+      policies: stubDemandCurvePolicies(),
+    }).runDemandCurveCloser({ now: at, limit: 1 });
+    const cursor = await getDemandCurveCursor(pool);
+    expect(cursor).toMatchObject({ catalogItemId, productId });
+    expect(await page(cursor)).toEqual(["Etched"]);
+  });
+
   it("skips an unknown bound condition and advances the cursor without persisting a curve", async () => {
     await syntheticBinding("Unopened");
     const result = await createDemandCurveCloser({

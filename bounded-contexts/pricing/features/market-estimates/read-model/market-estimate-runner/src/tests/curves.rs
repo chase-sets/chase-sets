@@ -48,8 +48,8 @@ fn the_pass_and_the_arithmetic_are_the_ones_ported() {
     assert_eq!(
         pinned.map(|text| (text.len(), fnv(&text))),
         [
-            (15263, 0xdea4_354d_11bf_acc8),
-            (4680, 0xc477_9f0d_5454_036d),
+            (15262, 0x96f0_d202_51ca_2626),
+            (4905, 0x3f58_8b80_5151_bc26),
             (11347, 0x18e3_d1ac_c8b2_f639),
             (4560, 0x78dd_f92d_0c09_e030),
             (8266, 0x5835_f2c0_0489_9707),
@@ -64,6 +64,23 @@ fn the_pass_and_the_arithmetic_are_the_ones_ported() {
         ],
         "the demand curve closer changed: revisit the port"
     );
+}
+
+#[test]
+fn the_cursor_stays_before_a_product_with_tuples_left() {
+    let place = |product: &str| (1, "cat".to_owned(), product.to_owned());
+    let start = (0, "cat".to_owned(), "before".to_owned());
+    let page = ["a", "b", "b", "b", "c"].map(place);
+    assert_eq!(
+        settled(start.clone(), &page),
+        ["a", "a", "a", "b", "c"].map(place)
+    );
+    // Nothing is done with until the first product's last tuple is.
+    assert_eq!(
+        settled(start.clone(), &["a", "a"].map(place)),
+        [start.clone(), place("a")]
+    );
+    assert!(settled(start, &[]).is_empty());
 }
 
 #[test]

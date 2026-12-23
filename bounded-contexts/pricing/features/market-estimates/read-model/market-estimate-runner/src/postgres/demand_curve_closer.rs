@@ -32,7 +32,7 @@ pub(crate) const STREAM: &str = "pricing.demand-curve-";
 pub(crate) const BUILT: &str = "pricing.liquidity-estimated";
 pub(crate) const MODEL: &str = "pooled-supply-v2";
 pub(crate) const PROVIDER: &str = "tcgplayer";
-/// How many products one pass considers.
+/// How many tuples one pass considers, beside the rest of its last product's.
 pub(crate) const LIMIT: i64 = 500;
 
 pub(crate) const CURSOR: &str = "SELECT after_priority,after_catalog_item_id,after_product_id,generation FROM pricing_demand_curve_closer_cursors WHERE closer_name='demand-curve'";
@@ -70,13 +70,17 @@ pub(crate) const CANDIDATES: &str = "WITH bindings AS (
                THEN 0 ELSE 1 END AS priority
         FROM identities AS identity
       )
-      SELECT candidate.catalog_item_id,candidate.product_id,candidate.provider_condition,candidate.provider_variant,
-             candidate.provider_language,candidate.priority
-      FROM candidates AS candidate
-      WHERE ($3::integer IS NULL OR (candidate.priority,candidate.catalog_item_id,candidate.product_id)
-        > ($3::integer,$4::text,$5::text))
-      ORDER BY candidate.priority,candidate.catalog_item_id,candidate.product_id,
-               candidate.provider_condition,candidate.provider_variant,candidate.provider_language LIMIT $6";
+      SELECT page.catalog_item_id,page.product_id,page.provider_condition,page.provider_variant,
+             page.provider_language,page.priority
+      FROM (
+        SELECT candidate.* FROM candidates AS candidate
+        WHERE ($3::integer IS NULL OR (candidate.priority,candidate.catalog_item_id,candidate.product_id)
+          > ($3::integer,$4::text,$5::text))
+        ORDER BY candidate.priority,candidate.catalog_item_id,candidate.product_id
+        FETCH FIRST ($6::bigint) ROWS WITH TIES
+      ) AS page
+      ORDER BY page.priority,page.catalog_item_id,page.product_id,
+               page.provider_condition,page.provider_variant,page.provider_language";
 pub(crate) const WEEKLY: &str = "SELECT external_key, week_start::text, catalog_product_key, provider_condition, provider_variant,
             provider_language, transaction_count, quantity_sold, low_sale_amount::text, high_sale_amount::text,
             low_delivered_amount::text, high_delivered_amount::text, provider_market_amount::text,
@@ -143,8 +147,7 @@ pub(crate) const ASKS: &str = "SELECT d.provider_condition, d.delivered_amount::
      FROM pricing_external_listing_ask_depth d
      WHERE d.capture_id = $1
      ORDER BY d.provider_condition, d.delivered_amount, d.anonymous_capture_seller_ordinal";
-/// The served version and the fingerprint the update is fenced by are read in
-/// the same statement.
+/// The incumbent reads the served version first and fences this update by it.
 pub(crate) const SUPERSEDE: &str = "UPDATE pricing_demand_curve_versions AS curve SET superseded_at = $3::text::timestamptz
     WHERE curve.catalog_item_id = $1 AND curve.product_id = $2 AND curve.superseded_at IS NULL
       AND curve.version = (
@@ -220,10 +223,14 @@ pub struct Candidate {
     condition: String,
     variant: String,
     language: String,
-    priority: i32,
     then: Then,
+    /// The last product done with once this tuple is.
+    settled: Place,
     pass: Arc<Pass>,
 }
+
+/// A product in the order of the candidates: its priority, catalog item and id.
+pub(crate) type Place = (i32, String, String);
 
 /// Where the next pass starts once an item is done.
 enum Then {
@@ -266,17 +273,26 @@ impl Job for DemandCurves {
         if page.is_empty() {
             keep(handler, &pass, (0, "", "")).await?;
         }
-        let full = page.len() as i64 == LIMIT;
+        let full = page.len() as i64 >= LIMIT;
+        let start = after.map_or_else(Place::default, |cursor| {
+            let (item, product) = (&cursor.catalog_item, &cursor.product);
+            (cursor.priority, item.clone(), product.clone())
+        });
+        let places = page
+            .iter()
+            .map(|row| Ok((get(row, 5)?, get(row, 0)?, get(row, 1)?)))
+            .collect::<Result<Vec<Place>, Error>>()?;
         page.iter()
+            .zip(settled(start, &places))
             .enumerate()
-            .map(|(index, row)| {
+            .map(|(index, (row, settled))| {
                 Ok(Candidate {
                     catalog_item: get(row, 0)?,
                     product: get(row, 1)?,
                     condition: get(row, 2)?,
                     variant: get(row, 3)?,
                     language: get(row, 4)?,
-                    priority: get(row, 5)?,
+                    settled,
                     then: match (index + 1 == page.len(), full) {
                         (false, _) => Then::Continue,
                         (true, true) => Then::Resume,
@@ -293,21 +309,38 @@ impl Job for DemandCurves {
         let changed = close(handler, item).await?;
         match item.then {
             Then::Continue => {}
-            Then::Resume => keep(handler, &item.pass, item.place()).await?,
+            Then::Resume => item.settle(handler).await?,
             Then::Restart => keep(handler, &item.pass, (0, "", "")).await?,
         }
         Ok(changed)
     }
 
     async fn cut_short(&self, handler: &mut Handler<'_>, last: &Candidate) -> Result<(), Error> {
-        keep(handler, &last.pass, last.place()).await
+        last.settle(handler).await
     }
 }
 
 impl Candidate {
-    fn place(&self) -> (i32, &str, &str) {
-        (self.priority, &self.catalog_item, &self.product)
+    async fn settle(&self, handler: &Handler<'_>) -> Result<(), Error> {
+        let (priority, item, product) = &self.settled;
+        keep(handler, &self.pass, (*priority, item, product)).await
     }
+}
+
+/// For each tuple of a page after `start`, the last product with none left. The
+/// cursor names only products, so one with tuples left must come again.
+pub(crate) fn settled(start: Place, page: &[Place]) -> Vec<Place> {
+    let mut last = &start;
+    let next = page.iter().skip(1).map(Some).chain([None]);
+    page.iter()
+        .zip(next)
+        .map(|(place, next)| {
+            if next != Some(place) {
+                last = place;
+            }
+            last.clone()
+        })
+        .collect()
 }
 
 async fn pass(handler: &Handler<'_>) -> Result<Pass, Error> {
@@ -565,6 +598,8 @@ async fn provider_sales(handler: &Handler<'_>, item: &Candidate) -> Result<Vec<S
         } else {
             unit
         };
+        // False for `NaN` too.
+        let sold = price > 0.0;
         let condition: &str = get(row, 2)?;
         let Some(currency) = get::<Option<&str>>(row, 10)? else {
             continue;
@@ -573,7 +608,7 @@ async fn provider_sales(handler: &Handler<'_>, item: &Candidate) -> Result<Vec<S
             || get::<&str>(row, 4)? != item.language
             || !["ListingWithoutPhotos", "ListingWithPhotos", "All"].contains(&listed)
             || pass.dials.curve.rank(condition).is_none()
-            || price <= 0.0
+            || !sold
         {
             continue;
         }
@@ -707,7 +742,7 @@ async fn write(
         None => (0, Value::Null),
     };
     let built = match fact.get("curveVersion") {
-        None => 0,
+        None | Some(Value::Null) => 0,
         Some(version) => version.as_i64().ok_or(Error::Handler)?,
     };
     let served = rows(handler, NEWEST, &[catalog_item, product]).await?;

@@ -84,8 +84,8 @@ position sequence. Its control role needs SELECT, INSERT and UPDATE on
 above. A pass reads the active policies `pricing.demand-curve`,
 `pricing.market-estimate`, `pricing.market-stat-hygiene` and
 `pricing.provider-observation`, and lists up to 500 products after the stored
-cursor: those a provider's condition, variant and language name alone, and those
-with a served curve. Products that are offered, stocked or held come first. Each
+cursor, and the rest of the last one's tuples: those a provider's condition,
+variant and language name alone, and those with a served curve. Products that are offered, stocked or held come first. Each
 has a transaction of its own:
 
 1. It reads the weekly sales, the latest capture with its asks, the provider's
@@ -110,12 +110,16 @@ It differs from the incumbent in these ways:
   C library and Node on Linux agreed on every one of 600 random curves.
 - Provider sales are ordered by the bytes of their fingerprints. The incumbent
   uses `localeCompare`, which is the same order for lowercase hexadecimal text.
-- A pass has 60 seconds and starts no product after 30, and a statement has 15
-  seconds. The cursor then stays at the last product it finished.
+- A pass has 60 seconds and starts no tuple after 30, and a statement has 15
+  seconds. The cursor then stays at the last product with no tuple left.
+- It knows only the two built-in sources of sales. The incumbent can register
+  others with `registerCurveBuilder`, which nothing in the platform calls.
+- It does not report the incumbent's counters, nor count the tuples that name no
+  product or several.
 
 A stored time enters the fingerprint as PostgreSQL's text for it. The role that
-runs this job must therefore have the `TimeZone` of the incumbent's, or the
-first pass after a handover builds every curve again.
+runs this job must therefore have the `TimeZone` and `DateStyle` of the
+incumbent's, or the first pass after a handover builds every curve again.
 
 A version that its stream does not know, a refused policy or any other failure
 ends the pass, as it does for the incumbent.

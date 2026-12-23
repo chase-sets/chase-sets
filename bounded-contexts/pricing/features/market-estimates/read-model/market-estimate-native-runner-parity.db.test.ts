@@ -1399,6 +1399,8 @@ it.skipIf(!config)(
             FROM generate_series(1,500) AS n`,
           [day(1), ago(1)],
         );
+        // The last product of the page has another tuple, which is not left out.
+        await bound("w_85", "cap_a2", "wp_0085", ["Near Mint", "Reverse"]);
         await draws("v-page");
         await draws("v-next-page");
         await onBoth("DELETE FROM pricing_external_weekly_sale_buckets WHERE catalog_item_id LIKE 'w\\_%'");
@@ -1429,7 +1431,9 @@ it.skipIf(!config)(
         await onBoth("DELETE FROM pricing_demand_curve_versions WHERE product_id='vp_orphan'");
 
         // A pass that uses up its time leaves the cursor on the last product it
-        // finished. The incumbent has no such limit.
+        // finished, here before the one with a tuple left. The incumbent has no
+        // such limit.
+        await bound("v_d", "cap_d", "vp_capped", ["Near Mint", "Reverse"]);
         await ruled();
         await native.query(`CREATE FUNCTION slow_fact() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(11); RETURN NEW; END';
           CREATE TRIGGER slow_fact BEFORE INSERT ON event_store_events FOR EACH ROW EXECUTE FUNCTION slow_fact()`);
@@ -1535,15 +1539,15 @@ it.skipIf(!config)(
         "v-ruled-again=ran 15 15 12 | 12 | served 12 of 40 facts 40",
         "v-refused=closer refused | threw | served 12 of 40 facts 40",
         "v-short-lived=ran 15 15 12 | 12 | served 11 of 51 facts 51",
-        "v-page=ran 500 500 0 | 0 | served 11 of 51 facts 51 after 1wp_0085",
+        "v-page=ran 501 501 0 | 0 | served 11 of 51 facts 51 after 1wp_0085",
         "v-next-page=ran 15 15 0 | 0 | served 11 of 51 facts 51 after 0",
         "v-handed-over=1 | not due | 1",
         "v-handed-back=ran 15 15 1 | not due | 1",
         // The products before the refused one keep their curves.
         "v-orphan=closer refused | threw | served 11 of 55 facts 54 after 0",
         // The offered and stocked products, which come first.
-        "v-cut-short=ran 16 3 3 | served 11 of 57 facts 57 after 0vp_capped",
-        "v-the-rest=ran 13 13 9 | 12",
+        "v-cut-short=ran 17 3 3 | served 11 of 57 facts 57 after 0vp_empty",
+        "v-the-rest=ran 15 15 9 | 12",
         "v-last=ran 12 12 12 | 12 | served 0 of 66 facts 66",
         "v-empty=ran 0 0 0 | 0 | served 0 of 66 facts 66",
       ]);
