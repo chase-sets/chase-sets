@@ -37,6 +37,13 @@ const supportReturnLabelRunner = {
   lease: "job:fulfillment.support-return-labels",
   intervalMs: 5_000,
 };
+const pricingMaintenanceRunners = [
+  "pricing.market-estimates-closer",
+  "pricing.demand-curve-closer",
+  "pricing.repricing-drift-sweep",
+  "pricing.repricing-activity-digest",
+  "pricing.forecast-grading",
+].map((name) => ({ name, lease: `job:${name}`, intervalMs: 43_210 }));
 type RunnerCensus = Record<
   keyof (typeof baseline.profiles)["proof:enabled"],
   { name: string; lease: string; intervalMs: number | null }[]
@@ -71,7 +78,7 @@ function expectedCensus(profile: "landing" | "proof" | "public", enabled = true)
     );
     expected.scheduled.splice(labelsPredecessor + 1, 0, supportReturnLabelRunner);
     const afterRollups = expected.scheduled.findIndex(({ name }) => name === "pricing.market-rollups-closer") + 1;
-    if (afterRollups) expected.scheduled.splice(afterRollups, 0, recoveryRunner);
+    if (afterRollups) expected.scheduled.splice(afterRollups, 0, ...pricingMaintenanceRunners, recoveryRunner);
     else {
       const next = expected.scheduled.findIndex(({ name }) => name === "fulfillment.postage-operation-reconciliation");
       expected.scheduled.splice(next, 0, recoveryRunner);
@@ -90,6 +97,7 @@ async function census(input: ReturnType<typeof censusInput>, entries: Registry =
   expectedIntervals.add(sellerSetupRunner.name);
   expectedIntervals.add(ebayOrdersRunner.name);
   expectedIntervals.add(supportReturnLabelRunner.name);
+  for (const { name } of pricingMaintenanceRunners) expectedIntervals.add(name);
   for (const runner of groups.scheduled) if (expectedIntervals.has(runner.name)) await runner.runOnce();
   const schedules = new Map(input.claims.map((claim) => [claim.runnerName, claim.intervalMs]));
   for (const entry of entries)

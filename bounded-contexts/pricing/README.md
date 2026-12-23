@@ -158,7 +158,7 @@ The existing product cooldown ledger owns both damping and the breaker, with gen
 
 ### Repricing Activity Digest
 
-The daily closer runs the digest after the drift sweep. First installation records one baseline without
+The scheduled `pricing.repricing-activity-digest` job runs the digest. First installation records one baseline without
 notifying sellers. Later passes capture settled, closed UTC days oldest first. Each capture's winning
 transaction alone writes its members and assigned floor. A conflict rereads the latest committed window
 before taking a fresh event-store fence, including across midnight during baseline activation.
