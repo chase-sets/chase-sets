@@ -56,7 +56,7 @@
   "wallet.balance": "Wallet balance",
   "wallet.covers.all": "Your wallet covers the full amount.",
   "purchase.not.found.description": "It may belong to another account. Open your purchases to see what you can pay for.",
-  "maximum.leaves.external.payment": "Using the most you can leaves {amount} to pay by card or bank account.",
+  "maximum.leaves.external.payment": "Using the most you can leaves {amount}, plus the Marketplace Checkout Fee, to pay by card or bank account.",
   "payment.covers.purchases": "This payment covers {count} {purchaseLabel}.",
   "purchase.plural": "purchases",
   "purchase.singular": "purchase",

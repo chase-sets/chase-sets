@@ -101,7 +101,7 @@
   "step.track.payment.state.purchase.coverage.marketplace": "Track payment state, purchase coverage, marketplace sales fees, and seller net from one protected payment surface.",
   "step.updated": "Updated: ",
   "step.waiting.for.provider.event": "Waiting for provider event",
-  "step.wallet.balance": "Wallet Balance",
+  "step.wallet.balance": "Wallet balance",
   "step.wallet.balance.used": "Wallet balance used",
   "step.your.checkout.is.ready.confirm.payment": "Your order is waiting for payment.",
   "step.covers.purchases": "Covers {count} {purchaseLabel}.",

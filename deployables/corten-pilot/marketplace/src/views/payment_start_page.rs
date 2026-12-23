@@ -44,6 +44,13 @@ fn method(t: PaymentStartMsg, category: &str) -> &'static str {
 pub fn PaymentStartPage<'a>(t: PaymentStartMsg, orders: OrdersMsg, screen: &'a StartScreen) -> impl Render {
     let fee = &screen.quote.marketplace_checkout_fee;
     let total_due = money(t, &fee.total_amount);
+    // The wallet alone is a choice in the form, not a method to compare with the others.
+    let quotes = screen
+        .quote
+        .payment_method_quotes
+        .iter()
+        .filter(|quote| quote.payment_method_category != "platform-credit")
+        .collect::<Vec<_>>();
     html! {
         <div class={Page}>
             <header class={Header}>
@@ -64,14 +71,16 @@ pub fn PaymentStartPage<'a>(t: PaymentStartMsg, orders: OrdersMsg, screen: &'a S
             <div class={Flow}>
                 <div class={Main}>
                     <StartCard t={t} screen={screen} />
-                    <section class={Section} aria-labelledby="start-quotes-title">
-                        <h2 id="start-quotes-title" class={PartTitle}>{t.payment_method_fee_preview()}</h2>
-                        <ul class={Quotes}>
-                            for quote in &screen.quote.payment_method_quotes {
-                                <Quote t={t} quote={quote} />
-                            }
-                        </ul>
-                    </section>
+                    if !quotes.is_empty() {
+                        <section class={Section} aria-labelledby="start-quotes-title">
+                            <h2 id="start-quotes-title" class={PartTitle}>{t.payment_method_fee_preview()}</h2>
+                            <ul class={Quotes}>
+                                for quote in quotes {
+                                    <Quote t={t} quote={quote} />
+                                }
+                            </ul>
+                        </section>
+                    }
                     <section class={Section} aria-labelledby="start-purchases-title">
                         <h2 id="start-purchases-title" class={PartTitle}>{t.purchases()}</h2>
                         <ul class={Rows}>
@@ -235,13 +244,14 @@ fn StartCard<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
 fn Summary<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
     let fee = &screen.quote.marketplace_checkout_fee;
     let totals = &screen.totals;
+    let charged = platform::money::cents(&fee.processor_amount).is_some_and(|cents| cents > 0);
     let evidence = screen.orders.iter().flat_map(|o| o.listing_evidence.iter()).collect::<Vec<_>>();
     html! {
         <section class={(Card, SummaryCard)} aria-label={t.checkout_summary()}>
             <dl class={Breakdown}>
                 <div>
                     <dt>{t.purchases()}</dt>
-                    <dd>{money(t, &amount(totals.total))}</dd>
+                    <dd>{money(t, &amount(totals.total - totals.tax))}</dd>
                 </div>
                 if totals.tax > 0 {
                     <div>
@@ -262,10 +272,12 @@ fn Summary<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
                         <dt>{t.wallet_credit_applied()}</dt>
                         <dd>{money(t, &amount(if screen.wallet_withheld() { 0 } else { screen.wallet_credit().0 }))}</dd>
                     </div>
-                    <div>
-                        <dt>{t.payment_method_charge(method(t, &fee.payment_method_category))}</dt>
-                        <dd>{money(t, &fee.processor_amount)}</dd>
-                    </div>
+                    if charged {
+                        <div>
+                            <dt>{t.payment_method_charge(method(t, &fee.payment_method_category))}</dt>
+                            <dd>{money(t, &fee.processor_amount)}</dd>
+                        </div>
+                    }
                 }
             </dl>
             if !evidence.is_empty() {

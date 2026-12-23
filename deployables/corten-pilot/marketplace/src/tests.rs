@@ -1712,9 +1712,10 @@ fn wallet_of(session: &str, path: &str) -> Option<Response> {
 /// no email, and `ord_gone` is not the account's. Payments quotes the card and a bank account, and
 /// refuses a wallet credit of $999.00 and withholds any credit until the terms are accepted, and
 /// `wallet_frozen`'s for a reason other than the terms. The
-/// credit it applies is what was asked, at most the $638.83 total ($500.00 for `held_rich`), and
-/// each method's charge is its total less that credit; a quote's fingerprint names the credit it
-/// applied. Starting a payment (Continue to payment) starts `pay_new`.
+/// credit it applies is what was asked, at most the orders' $620.00 ($500.00 for `held_rich`), and
+/// each method's fee is on what that leaves, as Payments' own policy has it: nothing left has no fee
+/// and is paid by the wallet alone. A quote's fingerprint names the credit it applied. Starting a
+/// payment (Continue to payment) starts `pay_new`.
 fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Option<Response> {
     if *method == Method::POST && uri.path() == "/api/marketplace/account/payments" {
         let sent: Value = serde_json::from_str(body).unwrap_or_default();
@@ -1769,23 +1770,28 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
         let applied = if withheld || frozen {
             0
         } else {
-            requested.min(63_883).min(if session == "held_rich" { 50_000 } else { i64::MAX })
+            requested.min(62_000).min(if session == "held_rich" { 50_000 } else { i64::MAX })
         };
         let money = crate::payment_start::amount;
-        let quote = |category: &str, fee: &str, reduction: &str, total: i64, print: &str| {
+        // What the wallet leaves, and the card's fee on it: 2.9% and $0.30, grossed up.
+        let external = 62_000 - applied;
+        let card_fee = if external == 0 { 0 } else { ((external + 30) * 10_000 + 9_709) / 9_710 - external };
+        let quote = |category: &str, fee: i64, print: &str| {
             json!({
-                "payment_method_category": category, "marketplace_checkout_fee_amount": fee,
-                "marketplace_checkout_fee_reduction_amount": reduction, "total_amount": money(total),
-                "processor_amount": money(total - applied),
+                "payment_method_category": if external == 0 { "platform-credit" } else { category },
+                "marketplace_checkout_fee_amount": money(fee),
+                "marketplace_checkout_fee_reduction_amount": money(card_fee - fee),
+                "total_amount": money(62_000 + fee), "processor_amount": money(external + fee),
                 "quote_fingerprint": if applied == 0 { print.to_owned() } else { format!("{print}+{}", money(applied)) },
             })
         };
-        let quote_card = quote("card", "18.83", "0.00", 63_883, "fp-retry");
-        let bank = quote("bank-account", "6.20", "12.63", 62_620, "fp-bank");
+        let quote_card = quote("card", card_fee, "fp-retry");
+        let bank = quote("bank-account", external / 100, "fp-bank");
+        let credit_only = quote("platform-credit", 0, "fp-credit");
         let wallet_credit = if session == "wallet_garbled" {
             json!({ "requested_amount": money(requested), "applied_amount": "20.00junk", "external_amount": "0.00" })
         } else {
-            json!({ "requested_amount": money(requested), "applied_amount": money(applied), "external_amount": money(63_883 - applied) })
+            json!({ "requested_amount": money(requested), "applied_amount": money(applied), "external_amount": money(external) })
         };
         if waits_for_source(headers, "identity") && waits_for(headers).as_deref() == Some("52") {
             return Some(refusal(
@@ -1806,7 +1812,7 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
         };
         return Some(
             Json(json!({
-                "marketplace_checkout_fee": quote_card, "payment_method_quotes": [quote_card, bank],
+                "marketplace_checkout_fee": quote_card, "payment_method_quotes": [quote_card, bank, credit_only],
                 "wallet_credit": wallet_credit, "unavailable_reason_details": reasons,
             }))
             .into_response(),
@@ -1824,7 +1830,7 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
                     "name": "Demo Collector", "line1": "42 Binder Lane", "line2": null, "city": "Evanston",
                     "state": "IL", "postalCode": "60201", "country": "US", "email": null,
                 },
-                "total_amount": "638.83", "marketplace_sales_fee_amount": "31.00",
+                "total_amount": "620.00", "marketplace_sales_fee_amount": "31.00",
                 "seller_payout_amount": "589.00", "sales_tax_amount": "0.00", "status": "pending-payment",
                 "payment_deadline_at": "2026-10-29T17:00:00.000Z",
                 "listing_evidence": if email.is_some() { json!([{
@@ -19195,6 +19201,8 @@ async fn starting_a_payment_shows_the_orders_quote_and_wallet_and_continue_start
         "{page}"
     );
     assert!(page.contains("Card $18.83 Marketplace Checkout Fee Total: $638.83"), "{page}");
+    // Payments quotes the wallet alone too, which a buyer it cannot pay for is not shown.
+    assert!(!page.contains("Wallet balance only $0.00"), "{page}");
     // The form. Payments withholds the wallet until the terms are accepted, so the page says so
     // and offers no wallet balance (the terms' part is `a_buyer_whose_wallet_awaits_the_terms_..`).
     assert!(html.contains(r#"<form id="#) && html.contains(r#"method="post" action="/account/payments/new""#), "{html}");
@@ -19365,10 +19373,10 @@ fn wallet_choices(html: &str) -> (bool, bool, bool, bool) {
 #[tokio::test]
 async fn shows_withheld_wallet_credit_and_the_authoritative_charge_before_payment() {
     let pilot = Pilot::new().await;
-    // Balances below, at a tenth of and far above the $638.83 total: Payments applies none of any
+    // Balances below, at a tenth of and far above the orders' $620.00: Payments applies none of any
     // while it withholds the wallet, so the page says so and quotes the whole charge.
     for (session, balance, asked) in
-        [("withheld_small", "26.83", "26.83"), ("withheld_ten", "10.00", "10.00"), ("withheld_rich", "99,999.00", "638.83")]
+        [("withheld_small", "26.83", "26.83"), ("withheld_ten", "10.00", "10.00"), ("withheld_rich", "99,999.00", "620.00")]
     {
         let (status, _, html) = pilot.send(get("/account/payments/new?orderIds=ord_pay", Some(session))).await;
         assert_eq!(status, StatusCode::OK, "{session}: {html}");
@@ -19485,14 +19493,14 @@ async fn preserves_eligible_and_no_wallet_payment_paths() {
     let page = text(&html);
     for shown in [
         "Available balance $99,999.00.",
-        "Wallet credit applied $638.83",
-        "Card charge $0.00",
-        "Total due $638.83",
+        "Marketplace Checkout Fee $0.00 Total due $620.00 Wallet credit applied $620.00",
         "Your wallet covers the full amount.",
     ] {
         assert!(page.contains(shown), "{shown}: {page}");
     }
-    assert!(html.contains(r#"<option value="max" selected>Use up to $638.83</option>"#), "{html}");
+    // Nothing is left to charge, so there is no charge and no method to compare.
+    assert!(!page.contains(" charge $") && !page.contains("Compare payment methods"), "{page}");
+    assert!(html.contains(r#"<option value="max" selected>Use up to $620.00</option>"#), "{html}");
     assert_eq!(wallet_choices(&html), (false, false, false, false), "{html}");
     assert!(!page.contains("Accept the current Terms of Service") && !page.contains("Wallet balance is not available"), "{page}");
     let form = "order_ids=ord_pay&payment_method_category=card&balance_credit_mode=max&requested_balance_credit_amount=";
@@ -19501,8 +19509,8 @@ async fn preserves_eligible_and_no_wallet_payment_paths() {
     let calls = pilot.stand.calls.lock().unwrap().clone();
     let started = calls.iter().rev().find(|c| c.method == Method::POST && c.path == "/api/marketplace/account/payments").unwrap();
     let sent: Value = serde_json::from_str(&started.body).unwrap();
-    assert_eq!(sent["requestedBalanceCreditAmount"], "638.83");
-    assert_eq!(sent["marketplaceCheckoutFeeQuoteFingerprint"], "fp-retry+638.83");
+    assert_eq!(sent["requestedBalanceCreditAmount"], "620.00");
+    assert_eq!(sent["marketplaceCheckoutFeeQuoteFingerprint"], "fp-retry+620.00");
 
     // A hold on all but $500.00 of the same balance: Payments applies $500.00, the rest is charged,
     // and platform credit only is not offered.
@@ -19512,8 +19520,8 @@ async fn preserves_eligible_and_no_wallet_payment_paths() {
     for shown in [
         "Available balance $99,999.00.",
         "Wallet credit applied $500.00",
-        "Card charge $138.83",
-        "Using the most you can leaves $138.83 to pay by card or bank account.",
+        "Card charge $123.90",
+        "Using the most you can leaves $120.00, plus the Marketplace Checkout Fee, to pay by card or bank account.",
     ] {
         assert!(page.contains(shown), "{shown}: {page}");
     }

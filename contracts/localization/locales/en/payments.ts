@@ -145,7 +145,7 @@ export const paymentsEnglishTranslations = {
     "Track payment state, purchase coverage, marketplace sales fees, and seller net from one protected payment surface.",
   "payments.routes.marketplace.accountPayment.updated": "Updated: ",
   "payments.routes.marketplace.accountPayment.waiting.for.provider.event": "Waiting for provider event",
-  "payments.routes.marketplace.accountPayment.wallet.balance": "Wallet Balance",
+  "payments.routes.marketplace.accountPayment.wallet.balance": "Wallet balance",
   "payments.routes.marketplace.accountPayment.wallet.balance.used": "Wallet balance used",
   "payments.routes.marketplace.accountPayment.your.checkout.is.ready.confirm.payment":
     "Your order is waiting for payment.",

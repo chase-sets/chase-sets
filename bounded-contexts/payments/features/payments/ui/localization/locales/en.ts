@@ -67,8 +67,7 @@ export const paymentStartAndMethodsEnglishTranslations = {
   "payments.routes.marketplace.accountPaymentNew.wallet.covers.all": "Your wallet covers the full amount.",
   "payments.routes.marketplace.accountPaymentNew.purchase.not.found.description":
     "It may belong to another account. Open your purchases to see what you can pay for.",
-  "payments.routes.marketplace.accountPaymentNew.maximum.leaves.external.payment":
-    "Using the most you can leaves {amount} to pay by card or bank account.",
+  "payments.routes.marketplace.accountPaymentNew.maximum.leaves.external.payment": "Using the most you can leaves {amount}, plus the Marketplace Checkout Fee, to pay by card or bank account.",
   "payments.routes.marketplace.accountPaymentNew.payment.covers.purchases":
     "This payment covers {count} {purchaseLabel}.",
   "payments.routes.marketplace.accountPaymentNew.purchase.plural": "purchases",
