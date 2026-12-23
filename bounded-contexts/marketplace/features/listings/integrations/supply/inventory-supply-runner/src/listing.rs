@@ -22,7 +22,9 @@ fn stalled<T>(value: Option<T>) -> Result<T, Stop> {
 
 /// `inventoryListingCapacityStreamId`, for an id its `trim` leaves as it is.
 pub fn capacity_stream(item: &str) -> Result<String, Stop> {
-    stalled((js::trim(item) == item).then(|| format!("marketplace.inventory-listing-capacity-{item}")))
+    stalled(
+        (js::trim(item) == item).then(|| format!("marketplace.inventory-listing-capacity-{item}")),
+    )
 }
 
 /// `evolveInventoryListingCapacity` over the registry's stream: the listings
@@ -234,8 +236,7 @@ impl Listing {
     /// where it already says so.
     pub fn blocked(&self, block: &str) -> Option<Value> {
         let standing = self.block.as_ref().and_then(Value::as_str) == Some(block);
-        (!standing)
-            .then(|| json!({ "reason": CAPACITY, "inventoryCapacityRecoveryBlock": block }))
+        (!standing).then(|| json!({ "reason": CAPACITY, "inventoryCapacityRecoveryBlock": block }))
     }
 
     /// The price to publish at, or why there is none.
@@ -263,7 +264,10 @@ impl Listing {
     /// Each selected Dimension and Option.
     pub fn options(&self) -> Result<Vec<(&str, &str)>, Stop> {
         let options = stalled(self.options.as_array())?;
-        options.iter().map(|option| stalled(selected(option))).collect()
+        options
+            .iter()
+            .map(|option| stalled(selected(option)))
+            .collect()
     }
 }
 

@@ -144,7 +144,10 @@ pub fn ready(
     }
     let trusted = requirements.seller_trust_requirements.iter().all(|trust| {
         reviews >= i64::from(trust.minimum_review_count)
-            || trust.accepted_badge_keys.iter().any(|key| badges.contains(key))
+            || trust
+                .accepted_badge_keys
+                .iter()
+                .any(|key| badges.contains(key))
     });
     Ok(covered && trusted)
 }

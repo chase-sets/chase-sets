@@ -222,7 +222,10 @@ impl Shelf {
         let mut unregistered = Vec::new();
         if ids.is_empty() {
             let created = read(handler, CREATED, item).await?;
-            let created = created.iter().map(|row| column(row, 0)).collect::<Result<_, _>>()?;
+            let created = created
+                .iter()
+                .map(|row| column(row, 0))
+                .collect::<Result<_, _>>()?;
             ids = listing::listings(created).map_err(stopped)?;
             unregistered.clone_from(&ids);
         }
@@ -358,7 +361,8 @@ async fn recovery(handler: &Handler<'_>, held: &Held) -> Result<Recovers, Error>
         return Ok(Recovers::Waits("seller-away"));
     }
     let named = |id: &Option<String>| id.clone().filter(|id| !id.is_empty());
-    let (Some(catalog_item), Some(product)) = (named(&listing.catalog_item), named(&listing.product))
+    let (Some(catalog_item), Some(product)) =
+        (named(&listing.catalog_item), named(&listing.product))
     else {
         return Ok(Recovers::Waits("publication-unavailable"));
     };

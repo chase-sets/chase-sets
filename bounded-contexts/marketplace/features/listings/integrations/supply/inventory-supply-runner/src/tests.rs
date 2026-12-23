@@ -196,7 +196,9 @@ fn a_hold_without_a_purpose_has_one_from_its_reason() {
     let source = r#"{"id":"chk_1"}"#;
     assert_eq!(
         placed.first.values,
-        some(&["hold_1", "acc_1", "inv_1", "2", "checkout", source, AT, "7", AT])
+        some(&[
+            "hold_1", "acc_1", "inv_1", "2", "checkout", source, AT, "7", AT
+        ])
     );
     assert_eq!(placed.then, Then::Reconcile(Some("inv_1".into())));
     for (reason, purpose) in [("Ordering commitment", "order"), ("Damaged", "manual")] {
@@ -217,7 +219,8 @@ fn a_hold_without_a_purpose_has_one_from_its_reason() {
 
 #[test]
 fn an_ended_hold_reconciles_the_item_it_held() {
-    let data = json!({ "holdId": "hold_1", "releasedAt": "r", "expiredAt": "e", "releaseReason": "why" });
+    let data =
+        json!({ "holdId": "hold_1", "releasedAt": "r", "expiredAt": "e", "releaseReason": "why" });
     let released = planned("inventory.hold.released", data.clone());
     assert_eq!(
         released.first.values,
@@ -272,7 +275,10 @@ fn listed(extra: Value, after: Vec<Fact>) -> Listing {
 }
 
 fn short(extra: Value) -> Fact {
-    event("paused", with(json!({ "reason": "inventory-capacity" }), extra))
+    event(
+        "paused",
+        with(json!({ "reason": "inventory-capacity" }), extra),
+    )
 }
 
 #[test]
@@ -350,14 +356,15 @@ fn a_listing_that_is_not_the_one_read_stalls() {
         json!({ "quantityCap": 1.5 }),
         json!({ "gradedCard": "PSA 10" }),
     ] {
-        assert_eq!(over(vec![created(extra.clone())]), Err(Stop::Stall), "{extra}");
+        assert_eq!(
+            over(vec![created(extra.clone())]),
+            Err(Stop::Stall),
+            "{extra}"
+        );
     }
     // What the incumbent's own fold throws on.
     let unknown = event("archived", json!({}));
-    assert_eq!(
-        over(vec![created(json!({})), unknown]),
-        Err(Stop::Poison)
-    );
+    assert_eq!(over(vec![created(json!({})), unknown]), Err(Stop::Poison));
 }
 
 #[test]
@@ -384,7 +391,10 @@ fn a_registry_lists_every_listing_once_in_order() {
         registered("inv_2", json!(["lst_a"])),
         registered("inv_1", json!([" lst_a"])),
         registered("inv_1", json!("lst_a")),
-        fact("marketplace.inventory-listing.other", json!({ "inventoryItemId": "inv_1" })),
+        fact(
+            "marketplace.inventory-listing.other",
+            json!({ "inventoryItemId": "inv_1" }),
+        ),
     ] {
         assert_eq!(listing::registry(&[odd], "inv_1"), Err(Stop::Stall));
     }
@@ -392,10 +402,21 @@ fn a_registry_lists_every_listing_once_in_order() {
 
 #[test]
 fn only_the_listings_side_makes_a_seller_away() {
-    let side = |kind: &str| fact(&format!("marketplace.seller-listing-availability.{kind}"), json!({}));
+    let side = |kind: &str| {
+        fact(
+            &format!("marketplace.seller-listing-availability.{kind}"),
+            json!({}),
+        )
+    };
     assert_eq!(listing::away(&[]), Ok(false));
-    assert_eq!(listing::away(&[side("disabled"), side("offers-enabled")]), Ok(true));
-    assert_eq!(listing::away(&[side("disabled"), side("enabled")]), Ok(false));
+    assert_eq!(
+        listing::away(&[side("disabled"), side("offers-enabled")]),
+        Ok(true)
+    );
+    assert_eq!(
+        listing::away(&[side("disabled"), side("enabled")]),
+        Ok(false)
+    );
     assert_eq!(listing::away(&[side("offers-disabled")]), Ok(false));
     assert_eq!(listing::away(&[side("closed")]), Err(Stop::Poison));
 }
@@ -480,7 +501,10 @@ fn the_launch_policy_asks_for_what_a_listing_is() {
     );
     // The hash does not cover when it was evaluated.
     let later = policy.snapshot(&document, &graded, "2027-01-01T00:00:00.000Z");
-    assert_eq!(later.unwrap().stored["requirementHash"], stored["requirementHash"]);
+    assert_eq!(
+        later.unwrap().stored["requirementHash"],
+        stored["requirementHash"]
+    );
 }
 
 /// A policy of rules, each this selector and outcome over an empty one.
@@ -549,13 +573,31 @@ fn each_part_of_a_selector_must_match() {
         (json!({ "options": [option("o"), option("p")] }), false),
         (json!({ "gradedItem": false }), true),
         (json!({ "gradedItem": true }), false),
-        (json!({ "priceBand": { "minimumAmount": "10.00", "maximumAmount": "10.01" } }), true),
-        (json!({ "priceBand": { "minimumAmount": null, "maximumAmount": "10.00" } }), false),
-        (json!({ "seller": { "minimumReviewCount": 5, "badgeKeys": ["trusted-seller"], "riskLevels": [] } }), true),
-        (json!({ "seller": { "minimumReviewCount": 6, "badgeKeys": [], "riskLevels": [] } }), false),
-        (json!({ "seller": { "minimumReviewCount": null, "badgeKeys": ["new"], "riskLevels": [] } }), false),
+        (
+            json!({ "priceBand": { "minimumAmount": "10.00", "maximumAmount": "10.01" } }),
+            true,
+        ),
+        (
+            json!({ "priceBand": { "minimumAmount": null, "maximumAmount": "10.00" } }),
+            false,
+        ),
+        (
+            json!({ "seller": { "minimumReviewCount": 5, "badgeKeys": ["trusted-seller"], "riskLevels": [] } }),
+            true,
+        ),
+        (
+            json!({ "seller": { "minimumReviewCount": 6, "badgeKeys": [], "riskLevels": [] } }),
+            false,
+        ),
+        (
+            json!({ "seller": { "minimumReviewCount": null, "badgeKeys": ["new"], "riskLevels": [] } }),
+            false,
+        ),
         // No evaluation knows a seller's risk.
-        (json!({ "seller": { "minimumReviewCount": null, "badgeKeys": [], "riskLevels": ["low"] } }), false),
+        (
+            json!({ "seller": { "minimumReviewCount": null, "badgeKeys": [], "riskLevels": ["low"] } }),
+            false,
+        ),
     ] {
         assert_eq!(hits(selector.clone()), expected, "{selector}");
     }
@@ -577,7 +619,9 @@ fn rules_that_share_a_slot_ask_for_the_stricter() {
         requirements["requiredSlots"],
         json!([
             slot(json!({ "slotId": "back", "maximumAgeHours": 24 })),
-            slot(json!({ "minimumWidthPixels": 100, "minimumHeightPixels": 80, "maximumAgeHours": 24 })),
+            slot(
+                json!({ "minimumWidthPixels": 100, "minimumHeightPixels": 80, "maximumAgeHours": 24 })
+            ),
         ])
     );
     assert_eq!(requirements["minimumPhotoCount"], 2);
@@ -643,10 +687,12 @@ fn photos_follow_the_listings_history() {
     assert!(proves(front(), &[one(), replaced(json!({}))], -1));
     let moved = replaced(json!({ "slotId": "back" }));
     assert!(!proves(front(), &[one(), moved], -1));
-    let classified = json!({ "photoId": "a", "slotId": "back", "viewKind": null, "capturedAt": null });
+    let classified =
+        json!({ "photoId": "a", "slotId": "back", "viewKind": null, "capturedAt": null });
     let classified = event("photo-classified", classified);
     assert!(!proves(front(), &[one(), classified], -1));
-    let added = json!({ "evidence": [photo("a", json!({ "slotId": null })), photo("c", json!({}))] });
+    let added =
+        json!({ "evidence": [photo("a", json!({ "slotId": null })), photo("c", json!({}))] });
     assert!(proves(front(), &[one(), event("photos-added", added)], -1));
     let odd = created(json!({ "evidence": [{ "photoId": "a" }] }));
     assert_eq!(readiness::photos(&[odd]), Err(Stop::Stall));
@@ -657,25 +703,56 @@ fn a_photo_proves_a_slot_it_fits() {
     let with_photo = |extra: Value| [created(json!({ "evidence": [photo("a", extra)] }))];
     let asks = |extra: Value| json!([slot(extra)]);
     let any = || with_photo(json!({}));
-    assert!(proves(asks(json!({ "minimumWidthPixels": 100, "maximumAgeHours": 1 })), &any(), -1));
-    assert!(!proves(asks(json!({ "minimumWidthPixels": 101 })), &any(), -1));
-    assert!(!proves(asks(json!({ "minimumHeightPixels": 101 })), &any(), -1));
+    assert!(proves(
+        asks(json!({ "minimumWidthPixels": 100, "maximumAgeHours": 1 })),
+        &any(),
+        -1
+    ));
+    assert!(!proves(
+        asks(json!({ "minimumWidthPixels": 101 })),
+        &any(),
+        -1
+    ));
+    assert!(!proves(
+        asks(json!({ "minimumHeightPixels": 101 })),
+        &any(),
+        -1
+    ));
     // Another view does not, and none stated does.
-    assert!(!proves(asks(json!({})), &with_photo(json!({ "viewKind": "back" })), -1));
-    assert!(proves(asks(json!({})), &with_photo(json!({ "viewKind": null })), -1));
+    assert!(!proves(
+        asks(json!({})),
+        &with_photo(json!({ "viewKind": "back" })),
+        -1
+    ));
+    assert!(proves(
+        asks(json!({})),
+        &with_photo(json!({ "viewKind": null })),
+        -1
+    ));
     // Age runs from when it was captured, else uploaded, and a time that is none
     // never expires.
     let day = || asks(json!({ "maximumAgeHours": 24 }));
     let at = |time: &str| with_photo(json!({ "capturedAt": time }));
     assert!(proves(day(), &at("2026-11-30T00:00:00.000Z"), -1));
     assert!(!proves(day(), &at("2026-11-29T23:59:59.999Z"), -1));
-    assert!(proves(day(), &at("whenever"), -1));
+    assert!(proves(day(), &at(""), -1));
+    // One this port cannot read is not guessed at.
+    let policy = policy(json!([{ "outcome": { "requiredSlots": day() } }])).unwrap();
+    let snapshot = policy.snapshot(&Document::default(), &facts(), AT).unwrap();
+    let photos = readiness::photos(&at("whenever")).unwrap();
+    let unread = readiness::ready(&snapshot.requirements, &photos, 0, &[], AT_MS);
+    assert_eq!(unread, Err(Stop::Stall));
     // One image is not two views.
-    let two = json!([slot(json!({ "slotId": "back", "viewKind": "back" })), slot(json!({}))]);
+    let two = json!([
+        slot(json!({ "slotId": "back", "viewKind": "back" })),
+        slot(json!({}))
+    ]);
     let pair = |hash: &str| {
         let set = json!({ "sourceHash": hash, "source": { "width": 1, "height": 1 } });
         let back = json!({ "slotId": "back", "viewKind": "back", "assetSet": set });
-        [created(json!({ "evidence": [photo("a", json!({})), photo("b", back)] }))]
+        [created(
+            json!({ "evidence": [photo("a", json!({})), photo("b", back)] }),
+        )]
     };
     assert!(proves(two.clone(), &pair("b"), -1));
     assert!(!proves(two, &pair("a"), -1));
