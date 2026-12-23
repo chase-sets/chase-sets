@@ -444,6 +444,16 @@ it.skipIf(!config)(
           "LOCK TABLE catalog_provider_option_query_cache,catalog_item_alias_recompute_work IN ACCESS EXCLUSIVE MODE",
         );
         receipts.push("waiting=" + (await probe()));
+        // The other contexts' sweeps have been due longer, so those two no longer
+        // keep them from running.
+        await due([RETENTION_SWEEP_RUNNER_NAME, ...everything]);
+        await native.control!.query(
+          "UPDATE platform_scheduled_runners SET next_run_at=now()-interval '1 minute' WHERE runner_name LIKE 'retention.%' AND runner_name NOT LIKE 'retention.catalog.%'",
+        );
+        receipts.push("turns=" + (await probe()));
+        // The first pass again, for the incumbent to finish.
+        await due([RETENTION_SWEEP_RUNNER_NAME, ...everything]);
+        receipts.push("waiting-again=" + (await probe()));
         await blocker.query("ROLLBACK");
         blocker.release();
         await native.control!.query(

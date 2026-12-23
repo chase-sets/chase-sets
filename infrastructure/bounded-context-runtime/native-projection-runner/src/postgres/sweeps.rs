@@ -8,7 +8,7 @@ use super::{
     lease::held,
 };
 use chase_sets_platform_runtime::WorkerLeaseWork;
-use std::time::Instant;
+use std::{collections::HashMap, time::Instant};
 use tokio_postgres::Client;
 
 /// The control plane's own tables, under the name its sweeps are claimed with.
@@ -17,6 +17,11 @@ pub const CONTROL: &str = "platform-control";
 /// The most batches one sweep deletes in a pass
 /// (`DEFAULT_RETENTION_SWEEP_MAX_BATCHES_PER_RUN`).
 const BATCHES: usize = 10;
+
+/// When each named sweep is next due, in microseconds. One never claimed has no
+/// row.
+const DUE: &str = "SELECT runner_name,(extract(epoch FROM next_run_at)*1000000)::bigint \
+    FROM platform_scheduled_runners WHERE runner_name=ANY($1::text[])";
 
 /// One table's rows a context no longer keeps. Its SQL is the context's own and
 /// is written into the statement, so it is only ever a constant.
@@ -83,6 +88,29 @@ impl Sweep {
     }
 }
 
+/// The contexts and their sweeps, the longest due first and the one never run
+/// before those. A pass that its time cuts short leaves the sweeps it did not
+/// reach longer due than those it claimed, so no slow sweep keeps others from
+/// ever running. Sweeps due at one instant keep the order they are listed in.
+fn longest_due_first(
+    contexts: &[(&'static str, Vec<Sweep>)],
+    due: &HashMap<String, i64>,
+) -> Vec<(&'static str, Vec<Sweep>)> {
+    let since = |context: &str, sweep: &Sweep| {
+        due.get(&sweep.runner(context)).copied().unwrap_or(i64::MIN)
+    };
+    let mut contexts = contexts.to_vec();
+    for (context, sweeps) in &mut contexts {
+        sweeps.sort_by_key(|sweep| since(context, sweep));
+    }
+    contexts.sort_by_key(|(context, sweeps)| {
+        sweeps
+            .first()
+            .map_or(i64::MAX, |sweep| since(context, sweep))
+    });
+    contexts
+}
+
 /// A claimed sweep that failed. Its row stays without a completion and it runs
 /// again at its next interval.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,8 +137,8 @@ impl From<JobPass> for Done {
     }
 }
 
-/// One pass over each context's sweeps in order, claimed at most once in
-/// `interval_ms`. Of the pass it returns, `due` counts the sweeps it claimed,
+/// One pass over each context's sweeps, the longest due first, claimed at most
+/// once in `interval_ms`. Of the pass it returns, `due` counts the sweeps it claimed,
 /// `ran` those that finished and `acted` those that deleted a row.
 ///
 /// `target` is the context the schedule names and `control` the control plane's;
@@ -118,8 +146,9 @@ impl From<JobPass> for Done {
 /// for a sweep that is due. Each batch is one statement, which commits alone.
 ///
 /// A failed sweep, or a context that cannot be opened, does not end the pass.
-/// The pass stops claiming once it has used half its time: the sweeps left are
-/// still due when the job next runs.
+/// The pass stops once it has used half its time: a sweep it is in ends after its
+/// batch, as one that has deleted its most does, and the sweeps left are still
+/// due, and first, when the job next runs.
 pub async fn run_sweeps_fenced(
     schedule: &Schedule,
     contexts: &[(&'static str, Vec<Sweep>)],
@@ -149,6 +178,7 @@ pub async fn run_sweeps_fenced(
                 control,
                 claims: lease.db.client(),
                 active,
+                started: Instant::now(),
             };
             match tokio::time::timeout(schedule.pass_timeout, pass.run(contexts, interval_ms)).await
             {
@@ -167,6 +197,7 @@ struct Pass<'a> {
     control: Endpoint<'a>,
     claims: &'a Client,
     active: &'a dyn Fn() -> bool,
+    started: Instant,
 }
 
 impl Pass<'_> {
@@ -175,16 +206,16 @@ impl Pass<'_> {
         contexts: &[(&'static str, Vec<Sweep>)],
         interval_ms: i32,
     ) -> Result<Done, Error> {
-        let started = Instant::now();
         if !claim(self.claims, self.schedule.name, interval_ms).await? {
             return Ok(JobPass::NotDue.into());
         }
         let (mut due, mut ran, mut acted) = (0, 0, 0);
         let mut failed = Vec::new();
-        'pass: for (context, sweeps) in contexts {
+        let contexts = longest_due_first(contexts, &self.due(contexts).await?);
+        'pass: for (context, sweeps) in &contexts {
             let mut session = None;
             for sweep in sweeps {
-                if started.elapsed() >= self.schedule.pass_timeout / 2 {
+                if self.spent() {
                     break 'pass;
                 }
                 self.held()?;
@@ -218,6 +249,30 @@ impl Pass<'_> {
             pass: JobPass::Ran { due, ran, acted },
             failed,
         })
+    }
+
+    async fn due(
+        &self,
+        contexts: &[(&'static str, Vec<Sweep>)],
+    ) -> Result<HashMap<String, i64>, Error> {
+        let named: Vec<_> = contexts
+            .iter()
+            .flat_map(|(context, sweeps)| sweeps.iter().map(move |sweep| sweep.runner(context)))
+            .collect();
+        let rows = self
+            .claims
+            .query(DUE, &[&named])
+            .await
+            .map_err(|_| Error::Lease)?;
+        rows.iter()
+            .map(|row| Ok((row.try_get(0)?, row.try_get(1)?)))
+            .collect::<Result<_, tokio_postgres::Error>>()
+            .map_err(|_| Error::Lease)
+    }
+
+    /// Whether the pass has used the time it starts work in.
+    fn spent(&self) -> bool {
+        self.started.elapsed() >= self.schedule.pass_timeout / 2
     }
 
     fn held(&self) -> Result<(), Error> {
@@ -262,7 +317,7 @@ impl Pass<'_> {
                 Err(error) => return Ok(Err(error.code().map(|code| code.code().to_owned()))),
             };
             deleted += batch;
-            if i64::try_from(batch).is_ok_and(|batch| batch < sweep.batch) {
+            if self.spent() || i64::try_from(batch).is_ok_and(|batch| batch < sweep.batch) {
                 break;
             }
         }
@@ -295,6 +350,54 @@ mod tests {
              WHERE (SELECT acquired FROM sweep_lock) AND (candidate.expires_at < now() - interval '7 days') \
              ORDER BY candidate.expires_at ASC LIMIT $1 FOR UPDATE SKIP LOCKED) \
              DELETE FROM some_rows AS retained USING candidates WHERE retained.ctid = candidates.ctid"
+        );
+    }
+
+    #[test]
+    fn the_longest_due_sweep_is_first_and_ties_keep_their_order() {
+        let named = |name| Sweep { name, ..SWEEP };
+        let listed = [
+            ("catalog", vec![named("slow"), named("next")]),
+            ("auth", vec![named("one"), named("two")]),
+            ("pricing", vec![named("new")]),
+            ("orders", vec![]),
+        ];
+        let order = |due: &[(&str, i64)]| {
+            let due = due.iter().map(|(name, at)| ((*name).to_owned(), *at)).collect();
+            longest_due_first(&listed, &due)
+                .iter()
+                .flat_map(|(context, sweeps)| sweeps.iter().map(|s| format!("{context}.{}", s.name)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let same = "catalog.slow catalog.next auth.one auth.two pricing.new";
+        assert_eq!(order(&[]), same);
+        let mut due = vec![
+            ("retention.catalog.slow", 5),
+            ("retention.catalog.next", 5),
+            ("retention.auth.one", 5),
+            ("retention.auth.two", 5),
+            ("retention.pricing.new", 5),
+        ];
+        assert_eq!(order(&due), same);
+        // The slow sweep ended the last pass, which claimed nothing else.
+        due[0].1 = 9;
+        assert_eq!(
+            order(&due),
+            "catalog.next catalog.slow auth.one auth.two pricing.new"
+        );
+        // It ended the next one too, after its own context's other sweep.
+        due[1].1 = 14;
+        due[0].1 = 14;
+        assert_eq!(
+            order(&due),
+            "auth.one auth.two pricing.new catalog.slow catalog.next"
+        );
+        // One never claimed is before them all.
+        due.pop();
+        assert_eq!(
+            order(&due),
+            "pricing.new auth.one auth.two catalog.slow catalog.next"
         );
     }
 
