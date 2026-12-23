@@ -1319,6 +1319,39 @@ describe("bracketed staged import through the real coordinator", () => {
       member.claimGeneration = String(Number(member.claimGeneration) + 1);
     }
   }
+  it("runs a re-offered import after its lease ran out when nothing was written", async () => {
+    const f = await executorFixture(origin, provider);
+    const claim = f.claims[0]!;
+    f.settings.bindResponse = () => new Response(null, { status: 503 });
+    expect((await f.run()).outcome).toBe("unknown");
+    expect(posts()).toEqual([]);
+    f.settings.bindResponse = () => Response.json({});
+    f.setNow(Date.parse(f.claim.leaseExpiresAt));
+    reclaim(f, claim);
+    expect((await f.restart()).outcome).toBe("ok");
+    expect(posts()).toHaveLength(3);
+    expect(f.decisions.map((decision) => decision.kind)).toEqual(["staged"]);
+  });
+  it("never repeats an import that may have been written, even when its lease ran out", async () => {
+    const f = await executorFixture(origin, provider);
+    const claim = f.claims[0]!;
+    provider.state.dropUpload = true;
+    expect((await f.run()).outcome).toBe("unknown");
+    // Signed out, so the one reconciliation read cannot settle it either.
+    provider.state.sellerKey = null;
+    const sent = posts();
+    expect(sent.length).toBeGreaterThan(0);
+    f.setNow(Date.parse(f.claim.leaseExpiresAt) - 1);
+    expect((await f.restart()).outcome).toBe("unknown");
+    expect((await f.journal.read(f.input.connectionId)).reservations).toHaveLength(1);
+    f.setNow(Date.parse(f.claim.leaseExpiresAt));
+    expect((await f.restart()).outcome).toBe("ok");
+    expect((await f.journal.read(f.input.connectionId)).reservations).toEqual([]);
+    reclaim(f, claim);
+    provider.state.sellerKey = standInSellerKey;
+    expect((await f.restart()).outcome).toBe("unknown");
+    expect(posts()).toEqual(sent);
+  });
   it.each([
     ["an unavailable prior read", (f: Reclaimable) => provider.state.readStatus.set(2, 503) && f, true],
     [

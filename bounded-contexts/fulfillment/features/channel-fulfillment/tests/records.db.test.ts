@@ -19,7 +19,7 @@ import {
 import { postageBatchId } from "../domain/postage";
 import { channelFulfillmentRecordId } from "../domain/record";
 import { recordDispatchedEvent } from "../integrations/package-events";
-import { accepted, largeObservation, ports } from "./fixtures";
+import { accepted, largeObservation, ports, unlinkedLine } from "./fixtures";
 import { readChannelRecordSnapshot } from "../integrations/snapshot";
 import { unfinishedPostageBatches } from "../read-model/pick-orders";
 
@@ -38,6 +38,44 @@ describe("Channel Fulfillment Record committed authority", () => {
   });
   afterAll(async () => {
     if (pool) await closeMultiContextTestPools({ fulfillment: pool });
+  });
+
+  it("picks an order whose card is not linked to stock and explains one whose size is unknown", async () => {
+    const {
+      channelFulfillment: { picks, observationHandlers },
+    } = fulfillment.createServices(pool, {
+      ...ports(),
+      channelPickSaleResolver: async (_, lines) => lines.map(() => ({ sku: "103", refusedQuantity: 0 })),
+      channelPickReadyResolver: async () => orders,
+      channelPickProductResolver: async () => {
+        throw new Error("No Product is known for these orders.");
+      },
+    });
+    const order = (externalOrderReference: string, singleCard: boolean) => ({
+      ...accepted,
+      externalOrderReference,
+      productAmount: "10.00",
+      lines: [unlinkedLine({ condition: "Near Mint", singleCard })],
+    });
+    const orders = [order("card", true), order("sealed", false)];
+    const type = "channels.order-fulfillment-observation.accepted";
+    for (const data of orders)
+      await observationHandlers[type]!(
+        buildTransportEvent(type, data, {
+          tenantId: "tnt_channels_worker",
+          audit: { performedByUserId: "usr_worker", forAccountId: accepted.accountId },
+        }),
+      );
+    const actor = { accountId: accepted.accountId, tenantId: "tnt_identity" };
+    const recordId = channelFulfillmentRecordId(orders[0]!);
+    expect(await picks.listReady(actor)).toMatchObject({
+      items: [{ recordId, quantity: 1 }],
+      blocked: [{ externalOrderReference: "sealed", nextAction: "Pack and ship this order on TCGplayer." }],
+    });
+    expect(await picks.select(actor, { recordIds: [recordId] })).toMatchObject({
+      status: "ready",
+      rows: [{ unlinked: true, sku: "103", productId: null, condition: "Near Mint" }],
+    });
   });
 
   it("scopes pick reads to resolved seller authority and reflects cancellation without waiting for replay", async () => {
@@ -67,7 +105,7 @@ describe("Channel Fulfillment Record committed authority", () => {
       ...resolvers,
       channelPickSaleResolver: async () => [{ sku: "101", refusedQuantity: 1 }],
       channelPickReadyResolver: async () => [accepted],
-      channelPickProductResolver: async (products) =>
+      channelPickProductResolver: async (_, products) =>
         products.map((product) => ({ ...product, condition: "Near Mint", printing: "Foil", language: "English" })),
     });
     const actor = { accountId: accepted.accountId, tenantId: "tnt_identity" };

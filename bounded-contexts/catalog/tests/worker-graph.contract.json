@@ -663,8 +663,8 @@
       "projectionName": "catalog-product-measure-resolution",
       "sourceContextName": "catalog",
       "targetContextName": "catalog",
-      "subscriptionVersion": 1,
-      "checkpointKey": "catalog-product-measure-resolution:catalog:v1",
+      "subscriptionVersion": 2,
+      "checkpointKey": "catalog-product-measure-resolution:catalog:v2",
       "handlers": {
         "catalog.catalog-item.published": "<function>",
         "catalog.catalog-item.category-assigned": "<function>",
@@ -887,7 +887,7 @@
       "sourceContextName": "catalog",
       "projectionName": "catalog-product-measure-resolution",
       "reactionName": "catalog-product-measure-resolution",
-      "subscriptionVersion": 1,
+      "subscriptionVersion": 2,
       "handlers": {
         "catalog.catalog-item.published": "<function>",
         "catalog.catalog-item.category-assigned": "<function>",

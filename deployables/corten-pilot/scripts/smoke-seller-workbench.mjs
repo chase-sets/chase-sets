@@ -245,9 +245,7 @@ async function sellerStateEvidence(page, account, theme, js) {
   await visit(page, "/account/inventory/locations", 502);
   await expect(page.getByRole("main").locator("h1")).toHaveCount(1);
   await expect(page.getByRole("heading", { level: 1, name: "Something went wrong" })).toBeVisible();
-  await expect(
-    page.getByText("Chase Sets did not respond. Try again in a moment.", { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByText("Chase Sets did not respond. Try again in a moment.", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Try again", exact: true })).toBeVisible();
   await expect(page.getByRole("main").getByRole("link", { name: "Browse items", exact: true })).toBeVisible();
   if (js) await capture(page, "locations-error", theme);

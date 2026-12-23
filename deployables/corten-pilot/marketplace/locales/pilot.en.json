@@ -312,6 +312,7 @@
     "order": "Order {reference}",
     "package": "Package",
     "sku": "SKU {value}",
+    "unlinked": "Not linked to your stock, so its bin may be different.",
     "none": "No items match. Clear the search and update the list.",
     "session": "Counts are saved with this list. Picking does not change stock or mark orders packed.",
     "saved": "Continue a pick list",

@@ -165,8 +165,10 @@ describe("staged-import-journal-day-after (file-serial, synthetic, no provider a
         expect(next.result).toEqual(
           reason === "unpair"
             ? { outcome: "unknown" }
-            : { outcome: "unknown", refusal: "staged-import-outcome-unknown" },
+            : { outcome: "unknown", refusal: "staged-import-outcome-unknown", pollWindowSeconds: 60 },
         );
+        // The newer work is left with the server: leased now, it could only wait out its lease.
+        expect(f.claims).toHaveLength(1);
         expect(next.journal).toEqual(before);
         expect(next.reports).toEqual([]);
       } else if (reason === "unpair") {
@@ -207,10 +209,18 @@ describe("staged-import-journal-day-after (file-serial, synthetic, no provider a
     expect([early.reads, early.starts, last.reads, last.starts]).toEqual([0, 0, 0, 0]);
   });
   it.each(["none", "coordinator", "coordinator+journal"] as const)(
-    "a paused unit is never swept, even a day later; sweep-paused-unit bypass=%s",
+    "a paused unit is never swept before the server's clock passes its lease; sweep-paused-unit bypass=%s",
     async (bypass) => {
       const f = await at("outcome-unknown");
       const before = await f.journal.read(f.input.connectionId);
+      // The browser's clock is two days ahead; the server's is still inside the lease.
+      const serverNow = new Date(Date.parse(before.reservations[0]!.leaseExpiresAt) - 1).toISOString();
+      const request = f.ports.request;
+      f.ports.request = async (req) => {
+        const response = await request(req);
+        if (response.headers.has("X-Channel-Server-Time")) response.headers.set("X-Channel-Server-Time", serverNow);
+        return response;
+      };
       f.advance(86400000 * 2);
       f.claims.push(f.claim("newer"));
       const create =
@@ -222,7 +232,11 @@ describe("staged-import-journal-day-after (file-serial, synthetic, no provider a
             }).createConnectorOperationCoordinator;
       const next = await wake(f, "work", create);
       if (bypass === "none") {
-        expect(next.result).toEqual({ outcome: "unknown", refusal: "staged-import-outcome-unknown" });
+        expect(next.result).toEqual({
+          outcome: "unknown",
+          refusal: "staged-import-outcome-unknown",
+          pollWindowSeconds: 60,
+        });
         expect(next.journal).toEqual(before);
         expect([next.reads, next.starts]).toEqual([0, 0]);
       } else if (bypass === "coordinator") {
@@ -236,6 +250,28 @@ describe("staged-import-journal-day-after (file-serial, synthetic, no provider a
       }
     },
   );
+  it("once the server's clock passes its lease a paused unit is let go, and only newer work runs", async () => {
+    const f = await at("outcome-unknown");
+    const [paused] = (await f.journal.read(f.input.connectionId)).reservations;
+    f.advance(Date.parse(paused!.leaseExpiresAt) - f.now());
+    f.claims.push(f.claim("newer"));
+    const next = await wake(f);
+    expect(next.result).toEqual({ outcome: "ok", pollWindowSeconds: 60 });
+    expect(next.journal.reservations.map((row) => row.reservationId)).toEqual(["reservation-newer"]);
+    expect(next.starts).toBe(2);
+    // The record may have reached TCGplayer, so the same operation is refused if it is ever offered again.
+    f.claims.push({
+      ...f.claim("again"),
+      operations: paused!.memberOperationIds.map((operationId) => ({
+        ...f.claim("again").operations[0]!,
+        operationId,
+        claimGeneration: 2,
+      })),
+    });
+    const again = await wake(f);
+    expect(again.result).toEqual({ outcome: "unknown" });
+    expect(again.starts).toBe(0);
+  });
   it.each(["outcome-unknown", "dispatched"] as const)(
     "a paused %s unit reaches a defined reconcileAmbiguous, and its exact proof acks with released timing",
     async (row) => {
@@ -272,7 +308,11 @@ describe("staged-import-journal-day-after (file-serial, synthetic, no provider a
     f.claims.push(f.claim("newer"));
     const noProof = await wake(f);
     expect(reconcile).toHaveBeenCalledTimes(1);
-    expect(noProof.result).toEqual({ outcome: "unknown", refusal: "staged-import-outcome-unknown" });
+    expect(noProof.result).toEqual({
+      outcome: "unknown",
+      refusal: "staged-import-outcome-unknown",
+      pollWindowSeconds: 60,
+    });
     expect(noProof.journal.reservations[0]).toMatchObject({
       phase: "outcome-unknown",
       stagedImport: { state: "completed" },

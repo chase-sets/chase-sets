@@ -158,7 +158,7 @@ The existing product cooldown ledger owns both damping and the breaker, with gen
 
 ### Repricing Activity Digest
 
-The daily closer runs the digest after the drift sweep. First installation records one baseline without
+The scheduled `pricing.repricing-activity-digest` job runs the digest. First installation records one baseline without
 notifying sellers. Later passes capture settled, closed UTC days oldest first. Each capture's winning
 transaction alone writes its members and assigned floor. A conflict rereads the latest committed window
 before taking a fresh event-store fence, including across midnight during baseline activation.
@@ -266,7 +266,7 @@ trace's `forecasts`. `pricing-forecast-ledger-projection` writes one Forecast Le
 within-tolerance incumbent price a goal read back and per priced shadow trace of each
 `pricing.repricing-policy.evaluated` fact, with those recorded forecasts, so a late or replayed projection
 records the same ones; each entry is written once. Evaluations trace the listing's `quantity`; older
-evaluations without it, or without recorded forecasts, are not graded. The daily closer then grades each
+evaluations without it, or without recorded forecasts, are not graded. `pricing.forecast-grading` then grades each
 goal version and role over the cohorts closed at the start of the UTC day, reading realized sales only from
 the trades tape (excluded trades are not sales) and Own-Sale Observations through the listing's inventory
 item. A scope whose grading rules (grace, horizons and grading implementation) and inputs are unchanged

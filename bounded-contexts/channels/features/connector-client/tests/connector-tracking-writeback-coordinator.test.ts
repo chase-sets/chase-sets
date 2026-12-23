@@ -111,6 +111,47 @@ describe("tracking write-back coordinator fences", () => {
     expect(writes).toHaveLength(1);
   });
 
+  it.each(["TCGplayer would not show the order", "its lease was too short to start"] as const)(
+    "sends an update later when %s, and lets other work go first meanwhile",
+    async (reason) => {
+      const { fixture, writes } = await trackingSetup();
+      fixture.ports.executors.push(fixture.executor);
+      const [first] = fixture.claims as ClaimedOperationReservation<ClaimedTrackingWriteBackOperation>[];
+      const short = reason === "its lease was too short to start";
+      if (short) fixture.claims[0] = { ...first!, leaseExpiresAt: new Date(fixture.now() + 60_000).toISOString() };
+      const original = fixture.request.getMockImplementation()!;
+      let signedOut = !short;
+      const asked: unknown[] = [];
+      fixture.request.mockImplementation(async (request) => {
+        const url = new URL(request.url);
+        if (signedOut && url.origin === "https://order-management-api.tcgplayer.com")
+          return new Response(null, { status: 401 });
+        const body = url.pathname.endsWith("/claim") ? await request.clone().json() : {};
+        if (body.capabilities) asked.push(body.capabilities);
+        return original(request);
+      });
+      expect((await fixture.coordinator().coordinate(fixture.input)).outcome).toBe("ok");
+      expect(writes).toHaveLength(0);
+      expect(asked).toEqual([["tcgplayer-tracking-writeback", "publish"], ["publish"]]);
+
+      signedOut = false;
+      fixture.setNow(fixture.now() + 60_000);
+      fixture.claims.push({
+        ...first!,
+        reservationId: "reservation-2",
+        reservedAt: new Date(fixture.now()).toISOString(),
+        leaseExpiresAt: new Date(fixture.now() + 1_800_000).toISOString(),
+        operations: [{ ...first!.operations[0]!, attemptId: "tracking-attempt-2", claimGeneration: 2 }],
+      });
+      expect((await fixture.coordinator().coordinate(fixture.input)).outcome).toBe("ok");
+      expect(writes).toHaveLength(1);
+      expect(fixture.reports.map((report) => JSON.parse(report).outcomes[0].outcome)).toEqual([
+        { kind: "not-attempted", reason: short ? "not-ready" : "session-unavailable" },
+        { kind: "applied", message: "tracking-url-unavailable" },
+      ]);
+    },
+  );
+
   it("blocks a write when authority pauses between detail and write", async () => {
     const { fixture, writes } = await trackingSetup();
     const original = fixture.request.getMockImplementation()!;
@@ -122,6 +163,65 @@ describe("tracking write-back coordinator fences", () => {
     });
     await fixture.coordinator().coordinate(fixture.input);
     expect(writes).toHaveLength(0);
+  });
+
+  // Issue: https://github.com/chase-sets/chase-sets/issues/13508
+  it.each([true, false])("asks again after the pause only when it sent an update itself: %s", async (sends) => {
+    const { fixture } = await trackingSetup();
+    const [first] = fixture.claims as ClaimedOperationReservation<ClaimedTrackingWriteBackOperation>[];
+    const payload = {
+      ...trackingPayload,
+      packageId: "package-2",
+      recordId: "record-2",
+      externalOrderReference: "order-2",
+    };
+    fixture.claims.push({
+      ...first!,
+      reservationId: "reservation-2",
+      operations: [
+        {
+          ...first!.operations[0]!,
+          operationId: "tracking-operation-2",
+          attemptId: "tracking-attempt-2",
+          packageId: payload.packageId,
+          recordId: payload.recordId,
+          externalOrderReference: payload.externalOrderReference,
+          payload,
+          payloadDigest: await browserPayloadDigest(payload),
+        },
+      ],
+    });
+    const original = fixture.request.getMockImplementation()!;
+    const sent: string[] = [];
+    let opensAt = sends ? 0 : fixture.now() + 10_000;
+    fixture.request.mockImplementation(async (request) => {
+      const url = new URL(request.url);
+      if (url.origin === "https://order-management-api.tcgplayer.com") {
+        const order = /order-\d/.exec(url.pathname)![0];
+        if (request.method === "POST") {
+          sent.push(order);
+          return new Response(null, { status: 200 });
+        }
+        fixture.setNow(fixture.now() + 10_001);
+        const { carrier, trackingIdentifier: trackingNumber } = trackingPayload;
+        return Response.json({ trackingNumbers: sent.includes(order) ? [{ carrier, trackingNumber }] : [] });
+      }
+      const window = url.pathname.endsWith("/claim") ? (await request.clone().json()).providerWindow : undefined;
+      if (window?.phase === "complete") opensAt = fixture.now() + window.cooldownMs;
+      if (window?.phase === "begin" && fixture.now() < opensAt)
+        return Response.json({ reservation: null, pollWindowSeconds: 60 });
+      return original(request);
+    });
+    const waiting = await fixture.coordinator().coordinate(fixture.input);
+    expect(waiting).toEqual({ outcome: "ok", waitingForWindow: true, ...(sends ? { resumeAfterMs: 10_500 } : {}) });
+    expect(sent).toEqual(sends ? ["order-1"] : []);
+    if (!sends) return;
+
+    // A turn that sent nothing leaves the rest to the next wake, so this never becomes a loop.
+    expect(await fixture.coordinator().coordinate(fixture.input)).toEqual({ outcome: "ok", waitingForWindow: true });
+    fixture.setNow(fixture.now() + 10_500);
+    expect(await fixture.coordinator().coordinate(fixture.input)).toEqual({ outcome: "ok", pollWindowSeconds: 60 });
+    expect(sent).toEqual(["order-1", "order-2"]);
   });
 
   it("refuses a tracking claim when no executor advertises the capability", async () => {

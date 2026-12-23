@@ -37,9 +37,9 @@ pub const REPLAY: Replay = Replay {
     projection: "catalog-product-measure-resolution",
     source: "catalog",
     target: "catalog",
-    version: 1,
+    version: 2,
     revision: 1,
-    checkpoint: "catalog-product-measure-resolution:catalog:v1",
+    checkpoint: "catalog-product-measure-resolution:catalog:v2",
     lease: "projection-group:catalog.catalog-product-measure-resolution",
     event_types: &EVENT_TYPES,
     // A reaction applies one event to a transaction.
@@ -88,6 +88,7 @@ pub struct Item {
     pub id: String,
     pub blueprint: String,
     pub categories: Value,
+    pub fields: Value,
     pub rules: Value,
     pub order: Value,
 }
@@ -99,6 +100,7 @@ pub struct Profile {
     pub blueprint: Option<String>,
     pub categories: Value,
     pub options: Value,
+    pub fields: Value,
     pub snapshot: Value,
 }
 
@@ -298,6 +300,20 @@ fn product(item: &Item, order: &[String], selected: &[Selected]) -> Product {
     }
 }
 
+/// `fieldValuesFromUnknown`: an entry without two texts is dropped.
+fn field_values(value: &Value) -> impl Iterator<Item = (&str, &str)> {
+    value
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .filter_map(|entry| {
+            Some((
+                entry.get("fieldId")?.as_str()?,
+                entry.get("value")?.as_str()?,
+            ))
+        })
+}
+
 /// What a profile must match, read once for all the item's Products.
 struct Candidate<'p> {
     options: Vec<(&'p str, &'p str)>,
@@ -315,6 +331,8 @@ fn candidate<'p>(
     if !profile.active
         || blueprint.is_some_and(|id| id != item.blueprint)
         || !required.iter().all(|id| categories.contains(id))
+        || !field_values(&profile.fields)
+            .all(|required| field_values(&item.fields).any(|stored| stored == required))
     {
         return Ok(None);
     }

@@ -3,11 +3,10 @@ import { readFileSync } from "node:fs";
 import { liquidityEstimatedEventType } from "../read-model/demand-curve-writes";
 
 describe("LiquidityEstimated producer guard", () => {
-  it("has a production caller on the existing scheduled rollup ride", () => {
-    const services = readFileSync(new URL("../../../support/runtime-support/services.ts", import.meta.url), "utf8");
+  it("has a production caller in its own scheduled job", () => {
     const worker = readFileSync(new URL("../../../support/runtime-support/worker-jobs.ts", import.meta.url), "utf8");
-    expect(services).toContain("await demandCurves.runDemandCurveCloser(");
-    expect(worker).toContain('"pricing.market-rollups-closer"');
+    expect(worker).toContain("pricing.demandCurves.runDemandCurveCloser(");
+    expect(worker).toContain('"pricing.demand-curve-closer"');
   });
 
   it("no Marketplace or Inventory-writing context subscribes to the summary", () => {

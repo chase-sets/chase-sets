@@ -350,7 +350,7 @@ The official [PostgreSQL fork procedure](https://docs.digitalocean.com/products/
 
 ### 3. Move DOKS To A Recovered Database
 
-This is an incident-only bridge. It preserves the existing database names, users, and passwords from the copied cluster and changes only the managed cluster host/port in the runtime Secret. Do not print the Secret, generated URLs, or the temporary files.
+This is an incident-only bridge. It keeps the database names, users, and passwords already in the runtime Secret and changes only the managed cluster host/port, so it works only while the recovery cluster still has those passwords (see [Managed Postgres Passwords](#managed-postgres-passwords)). Do not print the Secret, generated URLs, or the temporary files.
 
 ```bash
 RECOVERY_HOST="$(doctl databases connection "$RECOVERY_CLUSTER_ID" --format Host --no-header)"
@@ -519,6 +519,40 @@ Keep those artifacts with the issue or PR that requested the drill.
 ## Runtime Secret Rotation
 
 Rotate provider credentials in the protected GitHub Environment first, then run Platform Deploy so the Secret exporter and workloads move atomically. The daily credential health check and its alert levels are in [Credential Rotation](./credential-rotation.md). Verify the Secret checksum changed and all workloads rolled. Do not patch the Kubernetes Secret directly except under an active incident, and reconcile any emergency patch through the workflow immediately.
+
+### Managed Postgres Passwords
+
+Managed Postgres user passwords are not GitHub secrets. DigitalOcean owns them, Terraform reads them into state when Platform Deploy plans, and the deploy exports them from state into the runtime Secret. Running pods keep the passwords they started with, so from the reset until they restart they cannot open new database connections. Expect errors for that whole period and choose a quiet window.
+
+1. Confirm that no Platform Deploy is running for the environment and that you hold approval for this rotation.
+2. Reset each user with `doctl databases user reset`. Discard its output: it contains the new password.
+3. Run Platform Deploy. Its plan reads the new passwords and `Apply <environment> Kubernetes runtime secrets` writes them to the Secret.
+4. If Agent Grant revocation is active in the environment, this deploy stops at `Deploy <environment> Kubernetes release` with `revocation_status_database_auth_failed` or `revocation_status_database_connection_failed`. `prepare` reads its status through a running API pod, and that pod still has the old password. The refusal is correct; do not bypass it.
+5. Once the Secret step has succeeded, restart the API and worker, even when the deploy succeeded. A deploy that reuses the running image can leave the worker's pods, and their old passwords, in place.
+
+   ```bash
+   kubectl --namespace chase-sets-platform rollout restart \
+     deployment/chase-sets-platform-chase-sets-platform-platform-api \
+     deployment/chase-sets-platform-chase-sets-platform-platform-worker
+   kubectl --namespace chase-sets-platform rollout status \
+     deployment/chase-sets-platform-chase-sets-platform-platform-api --timeout=10m
+   kubectl --namespace chase-sets-platform rollout status \
+     deployment/chase-sets-platform-chase-sets-platform-platform-worker --timeout=10m
+   ```
+
+   When `STAGING_ARGO_ROLLOUTS_ENABLED` or `PRODUCTION_ARGO_ROLLOUTS_ENABLED` is `true`, that environment's API is a Rollout, not a Deployment. Leave it out of the commands above and use:
+
+   ```bash
+   kubectl argo rollouts --namespace chase-sets-platform restart \
+     chase-sets-platform-chase-sets-platform-platform-api
+   kubectl argo rollouts --namespace chase-sets-platform status \
+     chase-sets-platform-chase-sets-platform-platform-api --timeout 10m
+   ```
+
+6. If the deploy stopped at step 4, rerun its failed jobs once, or let a newer automatic release deploy.
+7. Verify that every API and worker pod started after the Secret changed, and that smoke passed.
+
+A restore-point fork copies the passwords its source had when it was created. After a rotation, the database recovery bridge above cannot reuse the runtime Secret's passwords with an older fork, or with a fork whose own users were reset.
 
 ## Ingress, Certificates, And Load Balancer
 

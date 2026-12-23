@@ -31,6 +31,7 @@ import {
 } from "@chase-sets/platform-runtime/runtime-profiles";
 import { isAbsolute } from "node:path";
 import { workerContextRegistry } from "./context-registry";
+import { loadNativeJobs, type NativeJobName } from "./native-jobs";
 import {
   contextEnvironmentToken,
   loadNativeProjectionGroups,
@@ -136,10 +137,16 @@ export type PlatformWorkerConfig = Readonly<{
    */
   nativeProjectionGroups: readonly NativeSharedGroupName[];
   /**
+   * The registered scheduled jobs (see native-jobs.ts) handed to the same Rust
+   * host, which must be native, each binding the context it works on. Empty by
+   * default: their TypeScript runners keep them.
+   */
+  nativeJobs: readonly NativeJobName[];
+  /**
    * Direct (session) URLs for the app roles the native host binds, by context.
    * The query URLs go through transaction pools, which the host cannot verify
    * or use. Collections is bound only when the picker projection is native, and
-   * each other context only when a selected shared group reads or writes it.
+   * each other context only when a selected shared group or job reads or writes it.
    */
   discoveryCategoryHostUrls: Readonly<Record<string, string | undefined>>;
   /** A locally built host and the development stack's Postgres CA; never set for a deployed worker. */
@@ -538,6 +545,7 @@ export function loadConfig(): PlatformWorkerConfig {
       process.env.WORKER_NATIVE_PROJECTION_GROUPS,
       discoveryCategoryHost,
     ),
+    nativeJobs: loadNativeJobs(process.env.WORKER_NATIVE_JOBS, discoveryCategoryHost),
     discoveryCategoryHostUrls: loadDiscoveryCategoryHostUrls(process.env),
     ...optionalDiscoveryLocalHost(loadDiscoveryLocalHost(process.env, deploymentEnvironment)),
     paymentReconciliationIntervalMs: getOptionalPositiveNumberEnv("PAYMENT_RECONCILIATION_INTERVAL_MS", 300_000),
@@ -601,7 +609,8 @@ export function loadConfig(): PlatformWorkerConfig {
     liabilityReconciliationIntervalMs: getOptionalPositiveNumberEnv("LIABILITY_RECONCILIATION_INTERVAL_MS", 3_600_000),
     // Daily rollup closer (pricing market rollups): frequent enough that
     // recently-closed days pick up a late refund/cancel exclusion within minutes, cheap
-    // enough (bounded per-pass tuple limit) to run that often.
+    // enough (bounded per-pass tuple limit) to run that often. Pricing's other
+    // maintenance passes share this interval.
     marketRollupsCloserIntervalMs: getOptionalPositiveNumberEnv("MARKET_ROLLUPS_CLOSER_INTERVAL_MS", 300_000),
     // Settlement's linkage closer drives an idempotent aggregate from already-
     // projected risk clusters. A five-minute cadence matches the async risk

@@ -143,7 +143,7 @@ async fn funded(handler: &Handler<'_>) -> Result<String, Error> {
 
 /// Loads the reserve, decides, and appends what was decided with the applied
 /// fact's tenant, audit and trace.
-async fn command(
+pub async fn command(
     handler: &mut Handler<'_>,
     stream: &str,
     decide: impl FnOnce(&Reserve<'_>) -> Result<Option<Decision>, Stop>,

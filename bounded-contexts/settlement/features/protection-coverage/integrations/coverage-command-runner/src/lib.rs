@@ -199,10 +199,26 @@ enum Status {
 }
 
 struct Reservation<'a> {
+    support: &'a Value,
     remedy: &'a Value,
     currency: &'a Value,
     amount: i64,
     status: Status,
+    /// The refund a settled reservation was consumed by.
+    refund: &'a Value,
+}
+
+/// A `SettleProtectionCoverage` command, its amounts in cents.
+#[derive(Clone, Copy, Debug)]
+pub struct Settle<'a> {
+    pub coverage: &'a str,
+    pub refund: &'a str,
+    pub platform: i64,
+    pub seller: i64,
+    pub currency: &'a Value,
+    pub policy: &'a str,
+    pub causation: &'a str,
+    pub at: &'a Value,
 }
 
 /// A currency's reserve as `evolveProtectionCoverage` leaves it, without the
@@ -230,10 +246,12 @@ impl<'a> Reserve<'a> {
                     reserve.currency.get_or_insert(currency);
                     reserve.outstanding = bounded(reserve.outstanding + amount)?;
                     let reservation = Reservation {
+                        support: &data["supportRequestId"],
                         remedy: &data["remedyId"],
                         currency,
                         amount,
                         status: Status::Reserved,
+                        refund: &Value::Null,
                     };
                     reserve.reservations.insert(id("coverageId")?, reservation);
                 }
@@ -252,6 +270,7 @@ impl<'a> Reserve<'a> {
                         let consumed = signed(&data["allocation"]["platformFundedAmount"])?;
                         reserve.consumed = bounded(reserve.consumed + consumed)?;
                         held.status = Status::Settled;
+                        held.refund = &data["refundId"];
                     }
                 }
                 RECOVERY_POSTED => {
@@ -305,6 +324,48 @@ impl<'a> Reserve<'a> {
             return rejected("insufficient-reserve");
         }
         decided(RESERVED, json!({ "reservedAmount": amount }))
+    }
+
+    /// `decideSettle` for a completed refund. `None` when this refund already
+    /// consumed the coverage.
+    pub fn settle(&self, settle: &Settle<'_>) -> Result<Option<Decision>, Stop> {
+        let held = known(&self.reservations, settle.coverage)?.ok_or(Stop::Poison)?;
+        match held.status {
+            Status::Settled if held.refund == settle.refund => return Ok(None),
+            Status::Settled | Status::Ended => return Err(Stop::Poison),
+            Status::Reserved => {}
+        }
+        let currency = currency(settle.currency)?;
+        let same = *held.currency == currency && held.amount == settle.platform;
+        if !same || settle.platform <= 0 || !(0..=LIMIT).contains(&settle.seller) {
+            return Err(Stop::Poison);
+        }
+        let funding = match settle.seller {
+            0 => "platform-funded",
+            _ => "split",
+        };
+        let payload = json!({
+            "factSchemaVersion": 1,
+            "supportRequestId": text(held.support)?,
+            "remedyId": text(held.remedy)?,
+            "idempotencyKey": filled(&format!("coverage-settle:{}", settle.coverage))?,
+            "causationId": filled(settle.causation)?,
+            "policyVersion": filled(settle.policy)?,
+            "coverageId": filled(settle.coverage)?,
+            "refundId": filled(settle.refund)?,
+            "allocation": {
+                "sellerFundedAmount": money(settle.seller),
+                "platformFundedAmount": money(settle.platform),
+                "currencyCode": currency,
+                "fundingKind": funding,
+            },
+            "currencyCode": currency,
+            "occurredAt": moment(text(settle.at)?)?,
+        });
+        Ok(Some(Decision {
+            kind: SETTLED,
+            payload,
+        }))
     }
 
     /// `decideRecovery` for the reported value and the coverage its remedy's row
@@ -385,9 +446,13 @@ fn known<'m, V>(record: &'m HashMap<&str, V>, id: &str) -> Result<Option<&'m V>,
 
 /// Text that is not blank, trimmed.
 fn text(value: &Value) -> Result<&str, Stop> {
-    match value.as_str().map(js::trim) {
-        None | Some("") => Err(Stop::Poison),
-        Some(text) => Ok(text),
+    value.as_str().ok_or(Stop::Poison).and_then(filled)
+}
+
+fn filled(text: &str) -> Result<&str, Stop> {
+    match js::trim(text) {
+        "" => Err(Stop::Poison),
+        text => Ok(text),
     }
 }
 
