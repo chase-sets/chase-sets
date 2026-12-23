@@ -20,7 +20,8 @@ pub(crate) const ITEM: &str = "SELECT item.status,
        EXISTS (SELECT 1 FROM catalog_product_measure_profiles) AS has_product_measure_profiles,
        item.category_ids,
        COALESCE(blueprint.dimension_rules, '[]'::jsonb) AS dimension_rules,
-       COALESCE(blueprint.canonical_dimension_order, '[]'::jsonb) AS canonical_dimension_order
+       COALESCE(blueprint.canonical_dimension_order, '[]'::jsonb) AS canonical_dimension_order,
+       item.field_values
      FROM catalog_items AS item
      LEFT JOIN catalog_blueprints AS blueprint
        ON blueprint.blueprint_id = item.blueprint_id
@@ -30,7 +31,8 @@ pub(crate) const PROFILES: &str = "SELECT status,
        match_blueprint_id,
        match_category_ids,
        match_selected_options,
-       measure_snapshot
+       measure_snapshot,
+       match_field_values
      FROM catalog_product_measure_profiles
      ORDER BY precedence ASC, key ASC";
 
@@ -143,6 +145,7 @@ async fn ready(handler: &Handler<'_>, id: &str) -> Result<Option<Item>, Error> {
         categories: get(row, 4)?,
         rules: get(row, 5)?,
         order: get(row, 6)?,
+        fields: get(row, 7)?,
     }))
 }
 
@@ -152,11 +155,15 @@ async fn profiles(handler: &Handler<'_>) -> Result<Vec<Profile>, Error> {
     rows.iter()
         .map(|row| {
             Ok(Profile {
-                active: get::<String>(row, 0)? == "active",
+                active: matches!(
+                    get::<String>(row, 0)?.as_str(),
+                    "active" | "active-by-field"
+                ),
                 blueprint: get(row, 1)?,
                 categories: get(row, 2)?,
                 options: get(row, 3)?,
                 snapshot: get(row, 4)?,
+                fields: get(row, 5)?,
             })
         })
         .collect()

@@ -5,6 +5,7 @@
 use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
 use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
 use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as seller_availability;
+use chase_sets_pricing_market_rollups_runner::postgres as market_rollups;
 use chase_sets_projection_runner::postgres::{
     Endpoint, Error,
     job::{Job, JobPass, Schedule},
@@ -53,6 +54,7 @@ jobs! {
     "settlement.spend-hold-sweep" => wallets::run_spend_holds, SpendHolds;
     "settlement.seller-funds-release" => wallets::run_seller_funds, SellerFunds;
     "settlement.account-linkage-closer" => wallets::run_account_linkage, AccountLinkage;
+    "pricing.market-rollups-closer" => market_rollups::run_market_rollups, MarketRollups;
     "platform-operations.support-request-deadline-sweep" => support::run_deadlines, Deadlines;
 }
 

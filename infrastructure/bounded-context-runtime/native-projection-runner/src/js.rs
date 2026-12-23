@@ -70,6 +70,35 @@ pub fn sort(items: &mut [String]) {
     items.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
 }
 
+/// `Number.prototype.toFixed(4)` of a finite non-negative double below 1e21:
+/// the integer n nearest to x * 10^4 on the double's exact value, the larger
+/// on a tie, written with four fraction digits.
+pub fn to_fixed_4(x: f64) -> String {
+    debug_assert!((0.0..1e21).contains(&x));
+    let bits = x.to_bits();
+    let exponent = ((bits >> 52) & 0x7ff) as i32;
+    let fraction = bits & ((1 << 52) - 1);
+    // x = mantissa * 2^shift exactly.
+    let (mantissa, shift) = if exponent == 0 {
+        (u128::from(fraction), -1074)
+    } else {
+        (u128::from(fraction | (1 << 52)), exponent - 1075)
+    };
+    let scaled = mantissa * 10_000;
+    let n = if shift >= 0 {
+        scaled << shift
+    } else if -shift >= 120 {
+        // Below 2^-67: nowhere near half of 10^-4.
+        0
+    } else {
+        let s = (-shift) as u32;
+        let q = scaled >> s;
+        let r = scaled - (q << s);
+        if r >= 1u128 << (s - 1) { q + 1 } else { q }
+    };
+    format!("{}.{:04}", n / 10_000, n % 10_000)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,6 +121,9 @@ mod tests {
         assert_eq!(trim("\u{feff}\u{a0} a\u{3000}\n"), "a");
         assert_eq!(trim("\u{85}a"), "\u{85}a");
         assert_eq!(length("a\u{1f600}"), 3);
+        // Exact ties round up, and doubles just below one round down.
+        assert_eq!(to_fixed_4(1.0 / 32.0), "0.0313");
+        assert_eq!(to_fixed_4(3.0 / 20_000.0), "0.0001");
         let mut items = vec!["\u{ff61}".to_owned(), "\u{1f600}".to_owned(), "b".into()];
         sort(&mut items);
         assert_eq!(items, ["b", "\u{1f600}", "\u{ff61}"]);
