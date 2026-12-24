@@ -218,17 +218,27 @@ export async function findReturnShipmentForTracking(
   return result.rows[0] ?? null;
 }
 
+/**
+ * Lapsed returns whose label nobody has failed to void come first, then the ones tried longest ago, so labels the
+ * carrier keeps refusing cannot hold up the rest.
+ */
 export async function listReturnShipmentDeadlineCandidates(
   db: PgQueryable,
   params: Readonly<{ now: string; limit?: number }>,
 ): Promise<readonly string[]> {
   const limit = Math.max(1, Math.min(params.limit ?? 100, 500));
   const result = await db.query<{ return_shipment_id: string }>(
-    `SELECT return_shipment_id
-     FROM fulfillment_return_shipment_operator_pages
-     WHERE status IN ('requested', 'ready-to-ship')
-       AND ship_by_deadline_at <= $1::timestamptz
-     ORDER BY ship_by_deadline_at ASC, return_shipment_id ASC
+    `SELECT page.return_shipment_id
+     FROM fulfillment_return_shipment_operator_pages AS page
+     LEFT JOIN (
+       SELECT return_shipment_id, max(updated_at) AS tried_at
+       FROM fulfillment_return_shipment_label_operations
+       WHERE operation_kind = 'void-label' AND status IN ('pending', 'failed')
+       GROUP BY return_shipment_id
+     ) AS void_attempt USING (return_shipment_id)
+     WHERE page.status IN ('requested', 'ready-to-ship')
+       AND page.ship_by_deadline_at <= $1::timestamptz
+     ORDER BY void_attempt.tried_at ASC NULLS FIRST, page.ship_by_deadline_at ASC, page.return_shipment_id ASC
      LIMIT $2`,
     [params.now, limit],
   );

@@ -419,6 +419,77 @@ describe("issue-7168-ac7-address-provider-order", () => {
   });
 });
 
+describe("acting on someone with a higher role", () => {
+  const manager = { ...actor, roleKey: "manager" };
+  const target = "mbr_01ARZ3NDEKTSV4RRFFQ69G5FAW";
+  async function team(roleKey: string, revoked = false) {
+    const f = fixture();
+    await f.seed(`identity.account-${actor.accountId}`, "identity.account.created", {
+      accountId: actor.accountId,
+      accountType: "personal",
+      name: "Team",
+      displayName: "Team",
+    });
+    await f.memory.eventStore.appendToStream({
+      streamId: `identity.membership-${target}`,
+      expectedVersion: "no_stream",
+      context,
+      events: [
+        {
+          eventType: "identity.membership.granted",
+          payload: {
+            membershipId: target,
+            userId: "usr_01ARZ3NDEKTSV4RRFFQ69G5FAW",
+            accountId: actor.accountId,
+            roleKey,
+          },
+        },
+        ...(revoked ? [{ eventType: "identity.membership.revoked", payload: {} }] : []),
+      ],
+    });
+    return f;
+  }
+  const writes = [
+    ["change-role", { roleKey: "viewer" }, false],
+    ["revoke", {}, false],
+    ["reinstate", {}, true],
+  ] as const;
+
+  // One active owner: the refusal must be about the role, not the last-owner rule.
+  it.each(writes)("refuses a manager's %s of an owner, writing nothing", async (action, body, revoked) => {
+    const f = await team("owner", revoked);
+    const count = f.memory.allEvents.length;
+    await expect(f.runtime.submit({ ...input, actor: manager, action, target, body })).rejects.toThrow(
+      "authorization_forbidden",
+    );
+    expect(f.memory.allEvents).toHaveLength(count);
+  });
+
+  it.each(writes)("records a manager's %s of another manager", async (action, body, revoked) => {
+    const f = await team("manager", revoked);
+    expect(await f.runtime.submit({ ...input, actor: manager, action, target, body })).toMatchObject({
+      outcome: "committed",
+      newlyCommitted: true,
+    });
+  });
+
+  it("still finds a manager's own recorded change after that member becomes an owner", async () => {
+    const f = await team("viewer");
+    const change = { ...input, actor: manager, action: "change-role", target, body: { roleKey: "manager" } };
+    expect(await f.runtime.submit(change)).toMatchObject({ outcome: "committed" });
+    expect(
+      await f.runtime.submit({
+        ...change,
+        actor,
+        key: "f230f01b-7871-420b-9c32-37139f80f749",
+        body: { roleKey: "owner" },
+      }),
+    ).toMatchObject({ outcome: "committed" });
+    expect(await f.runtime.lookup(change)).toMatchObject({ outcome: "committed" });
+    expect(await f.runtime.submit(change)).toMatchObject({ outcome: "committed", newlyCommitted: false });
+  });
+});
+
 describe("issue-10793 validation refusals", () => {
   const invitation = {
     invitationId: "ivt_01ARZ3NDEKTSV4RRFFQ69G5FAV",

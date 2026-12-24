@@ -133,7 +133,7 @@ export async function seedComponents(
     for (const [fieldKey, required] of [
       ["expansion", true],
       ["release-year", false],
-      ["pack-count", true],
+      ["pack-count", false],
     ] as const) {
       await sendSeedCommand(services.components.commandHandler, streamId, {
         type: "AddFieldRuleToComponent",
@@ -247,7 +247,7 @@ export async function seedMagicComponents(
       for (const [fieldKey, required] of [
         ["set", true],
         ["release-year", false],
-        ["pack-count", true],
+        ["pack-count", false],
       ] as const) {
         await sendSeedCommand(services.components.commandHandler, streamId, {
           type: "AddFieldRuleToComponent",
@@ -362,7 +362,7 @@ export async function seedOnePieceComponents(
       for (const [fieldKey, required] of [
         ["set", true],
         ["release-year", false],
-        ["pack-count", true],
+        ["pack-count", false],
       ] as const) {
         await sendSeedCommand(services.components.commandHandler, streamId, {
           type: "AddFieldRuleToComponent",
