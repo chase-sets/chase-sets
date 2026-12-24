@@ -60,6 +60,7 @@ import {
   loadSubscriptionCheckpointRecoveryState,
   markProjectionBlockedStreamBlocked,
   markProjectionBlockedStreamRetrying,
+  readSharedSourceHeadGlobalPosition,
   readSourceHeadGlobalPosition,
   readReceiptApplicationOutputs,
   readOutputApplicationStatus,
@@ -199,6 +200,8 @@ export type ContextSubscriptionRunner = Readonly<{
   runOnce: (context?: ProjectionRunContext) => Promise<ProjectorRunResult>;
   getStatus: () => ContextSubscriptionStatus;
   refreshStatus: () => Promise<ContextSubscriptionStatus>;
+  /** A recent source head shared by every subscription of the source; see readSharedSourceHeadGlobalPosition. */
+  readSharedSourceHead?: () => Promise<GlobalPosition>;
   areReceiptEventsApplied?: (eventIds: readonly string[]) => Promise<boolean>;
   readReceiptApplicationOutputs?: (eventIds: readonly string[]) => Promise<SubscriptionReceiptApplicationOutputs>;
   readOutputApplicationStatus?: (positions: readonly string[]) => Promise<SubscriptionOutputApplicationStatus>;
@@ -816,6 +819,7 @@ export function createSubscriptionRunner(
         subscription.streamPrefixes,
       ),
     getStatus: () => ({ ...status }),
+    readSharedSourceHead: () => readSharedSourceHeadGlobalPosition(sourcePool),
     refreshStatus: async () => {
       const recoveryState = await loadSubscriptionCheckpointRecoveryState(targetPool, checkpointKey);
       const storedCheckpoint = recoveryState.recoveryRequired ? null : recoveryState.checkpoint;

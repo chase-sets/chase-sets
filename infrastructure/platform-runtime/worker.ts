@@ -31,6 +31,7 @@ import {
 import { randomUUID } from "node:crypto";
 import {
   assertDispatchesBound,
+  deadlineSignal,
   describePassFailure,
   dispatchFor,
   ProjectionDispatchBusyError,
@@ -686,11 +687,15 @@ export function createNativeProjectionDispatchRetry(
   };
 }
 
-// Each poll reads the group's checkpoints, writer receipts, source heads and revision,
-// whether or not anything happened, and a worker polls every native group. A group that
-// stays caught up is polled less and less often, down to this. Its first new fact
-// restores the normal cadence, and a wake never waits for a poll.
-const IDLE_POLL_MAX_MS = 5_000;
+// A pass reads the group's checkpoints, writer receipts, source heads and revision and
+// attests the host, whether or not anything happened, and a worker polls every native
+// group each second. So once a pass confirms a group caught up, a poll first compares the
+// shared source heads with the positions it confirmed, and passes only when one moved.
+// A pass still runs this often, since only it sees a group that needs recovery or that
+// another build changed while its sources are quiet.
+const IDLE_PASS_INTERVAL_MS = 5_000;
+// A head read that takes longer leaves the poll to a pass, which has its own time limit.
+const IDLE_HEAD_READ_LIMIT_MS = 5_000;
 
 // This pump owns no lease: the socket host acquires and releases the group. A
 // group that needs recovery is handed to `recover`, which the worker wires to the
@@ -705,22 +710,52 @@ export function startProjectionDispatchPump(
     onFailure: (failure: PassFailure) => void;
     recover?: (signal: AbortSignal) => Promise<boolean>;
     onRecovery?: (outcome: "recovered" | "contended" | "failed", error?: unknown) => void;
-    /** Spreads the idle polls of groups that went quiet together; defaults to Math.random. */
+    /** Spreads the idle passes of groups that went quiet together; defaults to Math.random. */
     random?: () => number;
+    /** Monotonic milliseconds; defaults to performance.now(). */
+    now?: () => number;
   }>,
 ) {
   const random = options.random ?? Math.random;
+  const clock = options.now ?? (() => performance.now());
+  const runners = options.dispatch.group.subscriptionRunners;
   const record = createCheckpointReadinessRecorder(options.workSignalStore);
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let failures = 0;
-  // Polls in a row that found the group caught up.
-  let idle = 0;
+  // Where the last pass confirmed every subscription caught up, and until when a poll may rely on it.
+  let caughtUp: Readonly<{ positions: readonly bigint[]; until: number }> | undefined;
   let current: Promise<void>;
+  async function sourcesUnmoved(positions: readonly bigint[]): Promise<boolean> {
+    const limit = deadlineSignal(IDLE_HEAD_READ_LIMIT_MS);
+    try {
+      const heads = await raceAbort(
+        Promise.all(runners.map((runner) => runner.readSharedSourceHead?.())),
+        AbortSignal.any([controller.signal, limit.signal]),
+        () => new Error("Projection source heads were not read in time."),
+      );
+      return heads.every((head, i) => head !== undefined && BigInt(head) <= positions[i]!);
+    } catch {
+      // The pass that follows reads the same sources and reports why it cannot.
+      return false;
+    } finally {
+      limit.clear();
+    }
+  }
+  function schedule(delay: number) {
+    timer = setTimeout(() => {
+      current = tick();
+    }, delay);
+    timer.unref?.();
+  }
   async function tick() {
     let delay = Math.max(1, options.pollIntervalMs);
-    const quiet = idle;
-    idle = 0;
+    if (caughtUp && clock() < caughtUp.until) {
+      const unmoved = await sourcesUnmoved(caughtUp.positions);
+      if (controller.signal.aborted) return;
+      if (unmoved) return schedule(delay);
+    }
+    caughtUp = undefined;
     let passed = false;
     try {
       const result = await options.dispatch.pass({ signal: controller.signal });
@@ -736,16 +771,13 @@ export function startProjectionDispatchPump(
         );
         failures = 0;
         if (result.processed > 0) delay = 1;
-        // A pass can stop short of the head after facts the group does not read.
-        else if (
-          result.after.snapshot.subscriptions.every(
-            (status) => BigInt(status.sourceHeadGlobalPosition) <= BigInt(status.lastGlobalPosition),
-          )
-        )
-          idle = quiet + 1;
       } else if (result.kind === "satisfied") {
+        // A poll is satisfied only when no source head is past its checkpoint.
         failures = 0;
-        idle = quiet + 1;
+        caughtUp = {
+          positions: result.after.snapshot.subscriptions.map((status) => BigInt(status.lastGlobalPosition)),
+          until: clock() + IDLE_PASS_INTERVAL_MS * (1 - random() / 4),
+        };
       }
       // Contended: another owner holds the group or the host's admission. That is not
       // a failure, so the poll keeps its cadence. Groups that fell behind together and
@@ -778,12 +810,7 @@ export function startProjectionDispatchPump(
     }
     if (controller.signal.aborted) return;
     if (failures) delay = Math.min(60_000, delay * 2 ** Math.min(6, failures - 1));
-    if (idle > 1)
-      delay = Math.max(delay, Math.min(IDLE_POLL_MAX_MS, delay * 2 ** Math.min(6, idle - 1)) * (1 - random() / 4));
-    timer = setTimeout(() => {
-      current = tick();
-    }, delay);
-    timer.unref?.();
+    schedule(delay);
   }
   current = tick();
   return {
