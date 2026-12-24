@@ -349,7 +349,7 @@ const categoryHost = {
     // Clears what the wake scheduler leaves behind in the control plane.
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
-    "examples/work_signal_cleanup_runner_parity.rs": "fe0a1296c1a22ba019ccadceedfe49f68817e7a16bbadd7d9b4b2a54dbb2dfcc",
+    "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
     "src/projections/tests.rs": "6ba949d73bdc0af63def7dc2f5968f24014baf719419ae439927f6568bf38d8d",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "6fab1d8225f485f758d0daef5189b008a65c90fe3f34715c2df18d28cd92b9f9",
