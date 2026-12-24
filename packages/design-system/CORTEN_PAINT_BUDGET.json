@@ -80,10 +80,6 @@
     "deployables/corten-pilot/marketplace/src/views/set_page.css": 5,
     "deployables/corten-pilot/marketplace/src/views/support_list_page.css": 3,
     "deployables/corten-pilot/marketplace/src/views/support_page.css": 3,
-    "deployables/corten-pilot/public/src/not_found.css": 2,
-    "deployables/corten-pilot/public/src/views/compare_page.css": 5,
-    "deployables/corten-pilot/public/src/views/help_hub.css": 2,
-    "deployables/corten-pilot/public/src/views/home_page.css": 15,
-    "deployables/corten-pilot/public/src/views/welcome_page.css": 6
+    "deployables/corten-pilot/public/src/views/home_page.css": 7
   }
 }

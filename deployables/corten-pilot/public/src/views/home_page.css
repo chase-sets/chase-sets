@@ -93,68 +93,13 @@
   font-size: 1rem;
 }
 
-/* Buttons and links that look like them: 44px tall, the design system's tones. */
+/* The landing page's calls to action are the shared Button, drawn heavier: it has no such variant.
+   Every other button here is the shared one as it is. */
 .button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  font: 600 0.875rem/1.25 var(--font-body);
-  text-align: center;
-  text-decoration: none;
-  cursor: pointer;
-}
-.primary {
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-}
-@media (hover: hover) {
-  .primary:hover {
-    background: var(--color-primary-hover);
-  }
-}
-.secondary {
-  border-color: var(--color-border);
-  background: var(--color-surface);
-  color: var(--color-text);
-  box-shadow: var(--shadow-sm);
-}
-@media (hover: hover) {
-  .secondary:hover {
-    border-color: var(--color-border-strong);
-  }
-}
-.small {
-  min-height: 2.25rem;
-  padding: var(--space-1) var(--space-3);
-  font-size: 0.75rem;
-}
-.button-large {
-  min-height: 3rem;
-  font-size: 1rem;
+  font-weight: 600;
 }
 .block {
   width: 100%;
-}
-.icon-button {
-  display: inline-grid;
-  place-items: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-@media (hover: hover) {
-  .icon-button:hover {
-    background: var(--color-surface-3);
-  }
 }
 
 .badge {
@@ -305,7 +250,7 @@
   }
 }
 .nav .button {
-  min-height: 2.75rem;
+  padding-inline: clamp(var(--space-2), 2vw, var(--space-3));
   border-radius: var(--radius-full);
 }
 .full-label {
@@ -346,9 +291,6 @@
   .nav,
   .nav .brand {
     padding: 0;
-  }
-  .nav .button {
-    padding-inline: var(--space-2);
   }
 }
 .footer {
@@ -455,26 +397,13 @@
   flex: none;
 }
 .promo-message > a {
-  border: 0;
-  background: transparent;
-  box-shadow: none;
   padding-inline: 0;
-  color: var(--color-primary);
 }
 .promo-count {
   min-width: 2.5rem;
   color: var(--color-text-secondary);
   font-size: 0.75rem;
   text-align: center;
-}
-@media not (--md) {
-  .promo-message > a {
-    min-height: var(--control-height-sm);
-  }
-  .promo-controls .icon-button {
-    width: var(--control-height);
-    height: var(--control-height);
-  }
 }
 @media (width < 40rem) {
   .promo {
@@ -498,7 +427,6 @@
     grid-area: 2 / 1 / auto / 3;
     justify-self: start;
     min-width: 0;
-    padding-inline: 0;
     overflow-wrap: anywhere;
   }
   .promo-controls {
@@ -562,8 +490,7 @@
   line-height: 1.45;
   text-wrap: pretty;
 }
-.compare svg,
-.panel .button svg {
+.compare svg {
   flex-shrink: 0;
   width: 1.125rem;
 }
@@ -1011,19 +938,19 @@
 .example-body {
   --muted-foreground: var(--color-text-secondary);
 }
+/* Both forms' submit: as tall as the fields, with their text size. */
+.panel .button {
+  font-size: 1rem;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--color-spotlight-foreground) 28%, transparent),
+    var(--shadow-sm);
+}
 .panel-hero {
   gap: var(--space-3);
   padding: 0;
   border: none;
   background: transparent;
   box-shadow: none;
-}
-.panel-hero .button {
-  min-height: 3rem;
-  font-size: 1rem;
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--color-spotlight-foreground) 28%, transparent),
-    var(--shadow-sm);
 }
 .panel-hero .note {
   font-size: 0.8125rem;
@@ -1154,11 +1081,11 @@
 /* Lower-page editorial rhythm: every section gets a clear job and a distinct surface. */
 .section[data-section="game_roster"] .button {
   min-height: 4.75rem;
-  justify-content: space-between;
+  justify-content: start;
   padding: var(--space-4) var(--space-5);
   border-radius: var(--radius-lg);
+  font-size: clamp(0.875rem, 1.4vw, 1rem);
   text-align: start;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-spotlight-foreground) 7%, transparent);
 }
 
 .section[data-section="open_offers"] .card {
@@ -1265,11 +1192,6 @@
 
 .section[data-section="final_cta"] {
   padding: clamp(1.5rem, 5vw, 4rem);
-}
-.section[data-section="final_cta"] .secondary {
-  border-color: color-mix(in srgb, var(--color-spotlight-foreground) 24%, transparent);
-  background: color-mix(in srgb, var(--color-spotlight-foreground) 7%, transparent);
-  color: var(--color-spotlight-foreground);
 }
 .section[data-section="final_cta"] .panel {
   border-color: color-mix(in srgb, var(--color-spotlight-foreground) 11%, transparent);
@@ -1381,12 +1303,6 @@
 @media (width < 64rem) {
   .roster-grid > :first-child:nth-last-child(odd) {
     grid-column: 1 / -1;
-  }
-  .roster-grid .button {
-    padding-inline: var(--space-2);
-    font-size: 0.875rem;
-    overflow-wrap: anywhere;
-    text-wrap: balance;
   }
 }
 @media (min-width: 64rem) {
