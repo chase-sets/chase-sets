@@ -306,6 +306,12 @@ impl CartScreen {
         self.ready() && self.readiness.as_ref().is_some_and(|r| r.declined.optimization.available)
     }
 
+    /// The first line that holds up the checkout of a cart the API presented as not ready.
+    pub fn first_unready(&self) -> Option<&Line> {
+        self.readiness.as_ref().filter(|_| !self.ready())?;
+        self.lines.iter().find(|l| !l.ready())
+    }
+
     pub fn offered_line(&self) -> Option<&Line> {
         let proposed = self.readiness.as_ref()?.declined.optimization.proposed_line_id.as_ref()?;
         self.lines.iter().find(|l| l.line_ids.contains(proposed))
@@ -402,8 +408,8 @@ impl Line {
         None
     }
 
-    /// The name of a listing the line names: its seller's, or the selected listing's.
-    pub fn listing_label<'a>(&'a self, listing_id: &str, fallback: &'a str) -> &'a str {
+    /// The seller of a listing the line names: its option's, or the selected listing's.
+    pub fn listing_seller(&self, listing_id: &str) -> Option<&str> {
         let line = &self.line;
         option(line, Some(listing_id))
             .and_then(|o| o.seller_display_name.as_deref())
@@ -412,7 +418,12 @@ impl Line {
                     .then_some(line.selected_listing_seller_display_name.as_deref())
                     .flatten()
             })
-            .unwrap_or(fallback)
+            .filter(|name| !name.trim().is_empty())
+    }
+
+    /// The API presented the line as ready, with a way to be fulfilled.
+    pub fn ready(&self) -> bool {
+        self.reason == Reason::Ready && self.fulfillment_available == Some(true)
     }
 }
 

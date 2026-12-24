@@ -302,7 +302,9 @@ pub fn PricingHealthPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a HealthScreen
                             <strong>{p.health_failed()}</strong>
                             <p>{p.health_failed_text()}</p>
                             <p class={Row}>
-                                <a class={button(ButtonVariant::Secondary)} href={&screen.here} data-reload>{p.health_reload()}</a>
+                                <a class={button(ButtonVariant::Secondary)} href={&screen.here} data-reload>
+                                    {p.health_reload()}
+                                </a>
                             </p>
                         </Alert>
                     </div>
@@ -334,7 +336,9 @@ fn Outcome<'a>(w: Words, screen: &'a HealthScreen) -> impl Render {
                 <div data-pricing-health-applied>
                     <Alert variant={AlertVariant::Success} emphasis={AlertEmphasis::Soft}>
                         <strong>{p.health_applied()}</strong>
-                        <p>{p.health_applied_text(pilot::HealthAppliedText { revision: &w.count(applied.revision), moves: &moves })}</p>
+                        <p>
+                            {p.health_applied_text(pilot::HealthAppliedText { revision: &w.count(applied.revision), moves: &moves })}
+                        </p>
                     </Alert>
                 </div>
             }
@@ -345,7 +349,9 @@ fn Outcome<'a>(w: Words, screen: &'a HealthScreen) -> impl Render {
                         match receipt {
                             ConfigurationReceipt::SupersededByRevision { replacing_revision, .. } => {
                                 <strong>{p.health_replaced()}</strong>
-                                <p>{p.health_replaced_text(pilot::HealthReplacedText { revision: &revision, replacement: &w.count(*replacing_revision) })}</p>
+                                <p>
+                                    {p.health_replaced_text(pilot::HealthReplacedText { revision: &revision, replacement: &w.count(*replacing_revision) })}
+                                </p>
                             }
                             _ => {
                                 <strong>{p.health_pending()}</strong>
@@ -457,7 +463,10 @@ fn Policy<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -> im
                 <div role="status" data-pricing-health-computing>
                     <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}>
                         <strong>{p.health_checking()}</strong>
-                        <p>{p.health_checking_text()}if checked { " "{p.health_checking_last()} }</p>
+                        <p>
+                            {p.health_checking_text()}
+                            if checked { " "{p.health_checking_last()} }
+                        </p>
                     </Alert>
                 </div>
             }
@@ -914,7 +923,10 @@ fn Comparison<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -
                             </td>
                             <td>
                                 <CellLabel>{p.health_profit()}</CellLabel>
-                                <Each w={w} values={each(Some(now), |cur, c| c.profit_per_day.value.map(|v| w.money_of(v, cur)))} />
+                                <Each
+                                    w={w}
+                                    values={each(Some(now), |cur, c| c.profit_per_day.value.map(|v| w.money_of(v, cur)))}
+                                />
                             </td>
                             <td>
                                 <CellLabel>{p.health_moves()}</CellLabel>
