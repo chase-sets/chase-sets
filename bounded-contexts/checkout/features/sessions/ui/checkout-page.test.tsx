@@ -1661,7 +1661,7 @@ describe("checkout session page", () => {
     // The deferral statement lives only as the total caption — once per
     // responsive summary copy (desktop aside + mobile disclosure), never in a
     // line slot, a subtotal row, and a footer.
-    expect(countText(markup, "This is the full amount, with shipping, tax and fees.")).toBe(2);
+    expect(countText(markup, "The payable total includes shipping, tax and fees.")).toBe(2);
     expect(markup).not.toContain("Price at checkout");
   });
 });

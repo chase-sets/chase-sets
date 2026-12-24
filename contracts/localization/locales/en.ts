@@ -4975,7 +4975,7 @@ export const englishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.secure.checkout": "Secure Checkout",
   "checkout.features.sessions.ui.checkoutPage.secure.checkout.context": "Secure payment starts after this review.",
   "checkout.features.sessions.ui.checkoutPage.secure.payment": "Secure Payment",
-  "checkout.features.sessions.ui.checkoutPage.secure.payment.confirmed.caption": "This is the full amount, with shipping, tax and fees.",
+  "checkout.features.sessions.ui.checkoutPage.secure.payment.confirmed.caption": "The payable total includes shipping, tax and fees.",
   "checkout.features.sessions.ui.checkoutPage.sellers.can.accept.purchase.intent.before.order": "Sellers can accept your offer before an order and payment are created.",
   "checkout.features.sessions.ui.checkoutPage.ship.to": "Ship to",
   "checkout.features.sessions.ui.checkoutPage.shipping": "Shipping",

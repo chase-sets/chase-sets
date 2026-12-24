@@ -367,7 +367,7 @@
   "page.step.payment.description": "How you pay",
   "page.step.review": "Review",
   "page.step.review.description": "Check and pay",
-  "page.secure.payment.confirmed.caption": "This is the full amount, with shipping, tax and fees.",
+  "page.secure.payment.confirmed.caption": "The payable total includes shipping, tax and fees.",
   "page.shipping.2": "Shipping",
   "page.company": "Company",
   "page.phone": "Phone",

@@ -1214,7 +1214,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.step.review": "Review",
   "checkout.features.sessions.ui.checkoutPage.step.review.description": "Check and pay",
   "checkout.features.sessions.ui.checkoutPage.secure.payment.confirmed.caption":
-    "This is the full amount, with shipping, tax and fees.",
+    "The payable total includes shipping, tax and fees.",
   "checkout.features.sessions.ui.checkoutPage.shipping.2": "Shipping",
   "checkout.features.sessions.ui.checkoutPage.company": "Company",
   "checkout.features.sessions.ui.checkoutPage.phone": "Phone",

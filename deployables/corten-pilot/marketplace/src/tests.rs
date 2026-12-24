@@ -18489,7 +18489,10 @@ async fn the_checkout_shows_the_session_payments_quote_the_wallet_and_the_saved_
     let page = text(&html);
     assert!(page.contains("Lugia Neo Genesis 9/111 Holo Rare"), "{page}");
     assert!(page.contains("Subtotal $620.00 Shipping $0.00 Estimated tax $0.00 Checkout service fee $18.83"), "{page}");
-    assert!(page.contains("Available balance $25.00 Payable total $638.83"), "Payments' quote, not one the page makes: {page}");
+    assert!(
+        page.contains("Payable total $638.83 Wallet credit $0.00 Available balance $25.00 The payable total includes"),
+        "Payments' quote, not one the page makes: {page}"
+    );
     assert!(
         html.contains(r#"data-total><span class="numeric-value__amount">$638.83</span></dd>"#),
         "the formatted checkout total gets the numeric role: {html}"
@@ -28954,7 +28957,10 @@ async fn a_purchase_intent_is_the_pilots_page_and_submit_offer_shows_the_offer()
     assert!(page.contains("Sellers can accept your offer before an order and payment are created."), "{page}");
     assert!(page.contains("Your address is saved with your offer."), "{page}");
     // Ordering creates an accepted offer's order with standard shipping, whatever was chosen here.
-    assert!(page.contains("Your address is saved with the offer. If a seller accepts, it ships with standard shipping."), "{page}");
+    assert!(
+        page.contains("Your address is saved with the offer. If a seller accepts, it ships with standard shipping."),
+        "{page}"
+    );
     for absent in ["Checkout service fee", "Payable total", "Pay now", "Totals need refresh", "Available balance"] {
         assert!(!page.contains(absent), "{absent}: {page}");
     }
