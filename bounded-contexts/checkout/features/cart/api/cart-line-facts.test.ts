@@ -133,6 +133,75 @@ const catalogFacts = {
 };
 
 describe("a cart line's words and pictures come from the catalog", () => {
+  it("does not copy a stored picture into the account's cart when a guest's cart is merged", async () => {
+    const memory = createInMemoryEventStore();
+    const guestLine = {
+      buyer_account_id: "anon_synthetic",
+      line_id: "cli_guest",
+      catalog_catalog_item_id: LINE.catalogItemId,
+      product_id: LINE.productId,
+      item_language_code: "en",
+      item_title: CATALOG_WORDS.itemTitle,
+      item_subtitle: CATALOG_WORDS.itemSubtitle,
+      item_image_url: FORGED.itemImageUrl,
+      item_image_srcset: FORGED.itemImageSrcSet,
+      item_image_loading_url: FORGED.itemImageLoadingUrl,
+      item_image_loading_alt: FORGED.itemImageLoadingAlt,
+      item_image_loading_srcset: FORGED.itemImageLoadingSrcSet,
+      selected_options: LINE.selectedOptions,
+      product_summary: CATALOG_WORDS.productSummary,
+      quantity: 1,
+      fulfillment_mode: "optimize",
+      availability_state: "available",
+      seller_options: [],
+    };
+    const cart = createCheckoutCartRuntime({
+      eventStore: memory.eventStore,
+      checkpointStore: {} as never,
+      db: {
+        query: vi.fn(async (sql: string, params?: readonly unknown[]) => ({
+          rows: sql.includes("checkout_cart_line_pages") && params?.[0] === "anon_synthetic" ? [guestLine] : [],
+        })),
+      } as never,
+    });
+
+    const context = {
+      tenantId: "tnt_test",
+      audit: { performedByUserId: "usr_test", forAccountId: "acc_buyer" },
+    } as never;
+    await cart.commandHandler({
+      streamId: "checkout.cart-anon_synthetic",
+      command: {
+        type: "AddCartLine",
+        buyerAccountId: "anon_synthetic" as never,
+        lineId: "cli_guest" as never,
+        ...LINE,
+        ...FORGED,
+        itemLanguageCode: "en",
+        fulfillmentMode: "optimize",
+        lockedListingId: null,
+        sellerPreferenceId: null,
+        selectedListingSnapshot: null,
+        availabilityState: "available",
+      },
+      context,
+    });
+
+    await cart.mergeCartIntoAccount(
+      { sourceOwnerId: "anon_synthetic", targetAccountId: "acc_buyer" as never },
+      context,
+    );
+
+    const added = memory
+      .readAllEvents()
+      .filter(
+        (event) => event.streamId === "checkout.cart-acc_buyer" && event.eventType === "checkout.cart.line-added",
+      );
+    expect(added).toHaveLength(1);
+    expect(added[0]!.payload).toMatchObject({ lineId: "cli_guest", itemTitle: CATALOG_WORDS.itemTitle });
+    expect(JSON.stringify(added[0]!.payload)).not.toContain("evil.test");
+  });
+
   const writes = [
     ["account add", "/account/cart", (line: object) => ({ ...line })],
     ["account bulk add", "/account/cart/bulk", (line: object) => ({ lines: [line] })],

@@ -341,14 +341,17 @@ async function resolveCartLines(
        line.item_language_code,
        line.item_title,
        line.item_subtitle,
-       -- The catalog's current picture wins: older lines kept whatever picture their request sent.
-       COALESCE(picture.image_url, line.item_image_url) AS item_image_url,
-       CASE WHEN picture.image_url IS NULL THEN line.item_image_srcset ELSE picture.asset_srcset END
+       -- Older lines kept whatever picture their request sent, so it shows only while Checkout has
+       -- no picture row for the item. A row without a picture means the catalog has none.
+       CASE WHEN picture.catalog_item_id IS NULL THEN line.item_image_url ELSE picture.image_url END
+         AS item_image_url,
+       CASE WHEN picture.catalog_item_id IS NULL THEN line.item_image_srcset ELSE picture.asset_srcset END
          AS item_image_srcset,
-       COALESCE(picture.fallback_url, line.item_image_loading_url) AS item_image_loading_url,
-       CASE WHEN picture.fallback_url IS NULL THEN line.item_image_loading_alt ELSE picture.fallback_alt END
+       CASE WHEN picture.catalog_item_id IS NULL THEN line.item_image_loading_url ELSE picture.fallback_url END
+         AS item_image_loading_url,
+       CASE WHEN picture.catalog_item_id IS NULL THEN line.item_image_loading_alt ELSE picture.fallback_alt END
          AS item_image_loading_alt,
-       CASE WHEN picture.fallback_url IS NULL THEN line.item_image_loading_srcset ELSE picture.fallback_srcset END
+       CASE WHEN picture.catalog_item_id IS NULL THEN line.item_image_loading_srcset ELSE picture.fallback_srcset END
          AS item_image_loading_srcset,
        line.selected_options,
        line.product_summary,

@@ -12,7 +12,12 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as checkoutModule } from "../../../index";
 import { sellListAttemptCases } from "./sell-list-attempt.test-support";
-import { listSellListLines, loadCheckoutSellListRawReview } from "../../sell-list/read-model/queries";
+import { buildCheckoutSellListProjectionHandlers } from "../../sell-list/read-model/projection";
+import {
+  listSellListLines,
+  listStoredSelectedOfferQuantities,
+  loadCheckoutSellListRawReview,
+} from "../../sell-list/read-model/queries";
 import { checkoutOwnerRuntimeFixture } from "../../sell-list/api/owner-read.fixture";
 import { buildSellListReviewPlan } from "../../sell-list/api/review-plan";
 
@@ -73,7 +78,7 @@ if (!databaseUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is requir
         "Invalid Sell List stream version.",
       );
     });
-    it("reads a selected-offer line at its Offer's quantity until the Offer is accepted", async () => {
+    it("reads a selected-offer line at its Offer's quantity before and after the Offer is accepted", async () => {
       await pools.checkout.query(
         `INSERT INTO checkout_sell_list_line_pages (seller_account_id, line_id, line_type, offer_id, listing_id, catalog_catalog_item_id, product_id, item_title, quantity)
          VALUES ('acc_seller', 'sll_offer', 'selected-offer', 'off_three', 'lst_three', 'cat_attempt', 'cat_attempt::', 'Synthetic Item', 7),
@@ -91,6 +96,12 @@ if (!databaseUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is requir
 
       // The line was stored with 7 before Checkout read the Offer's quantity.
       expect(await quantities()).toEqual({ sll_offer: 3, sll_unread: 5, sll_product: 4 });
+      expect(await listStoredSelectedOfferQuantities(pools.checkout, "acc_seller")).toEqual(
+        new Map([
+          ["sll_offer", 7],
+          ["sll_unread", 5],
+        ]),
+      );
 
       const plan = await buildSellListReviewPlan(
         async () => null,
@@ -102,11 +113,30 @@ if (!databaseUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is requir
         selectedOffer: { offerId: "off_three" },
       });
 
-      // An accepted Offer recorded without a quantity projects 1, so its page is no longer the authority.
-      await pools.checkout.query(
-        "UPDATE checkout_sell_offer_pages SET status = 'accepted', quantity_requested = 1 WHERE offer_id = 'off_three'",
+      // Another seller's acceptance leaves the line in this list. It must not go back to 7.
+      await buildCheckoutSellListProjectionHandlers(pools.checkout)["marketplace.offer.accepted"]!({
+        streamId: "marketplace.offer-off_three",
+        streamVersion: 2,
+        timing: { recordedAt: "2026-12-24T00:00:00.000Z" },
+        data: {
+          offerId: "off_three",
+          sellerAccountId: "acc_other",
+          buyerAccountId: "acc_buyer",
+          catalogItemId: "cat_attempt",
+          productId: "cat_attempt::",
+          itemTitle: "Synthetic Item",
+          selectedOptions: [],
+          priceAmount: "10.00",
+          priceCurrencyCode: "USD",
+          quantityRequested: 3,
+          acceptedAt: "2026-12-24T00:00:00.000Z",
+        },
+      } as never);
+      const accepted = await pools.checkout.query(
+        "SELECT status FROM checkout_sell_offer_pages WHERE offer_id = 'off_three'",
       );
-      expect(await quantities()).toEqual({ sll_offer: 7, sll_unread: 5, sll_product: 4 });
+      expect(accepted.rows).toEqual([{ status: "accepted" }]);
+      expect(await quantities()).toEqual({ sll_offer: 3, sll_unread: 5, sll_product: 4 });
     });
     it("preserves evidence freshness for acceptance refresh in PostgreSQL, while meaningful policy drift advances it", async () => {
       const before = "2026-11-06T00:00:00.000Z";

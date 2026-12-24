@@ -735,14 +735,13 @@ export async function listSellListLines(db: PgQueryable, sellerAccountId: string
        created_at,
        updated_at
      FROM checkout_sell_list_line_pages
-     -- Older selected-offer lines stored the quantity their request sent. An accepted
-     -- Offer recorded without a quantity projects 1, so its page cannot correct them.
+     -- Older selected-offer lines stored the quantity their request sent. The Offer's
+     -- applies whatever its status, so an acceptance does not change a prepared line.
      LEFT JOIN LATERAL (
        SELECT selected_offer.quantity_requested
        FROM checkout_sell_offer_pages AS selected_offer
        WHERE checkout_sell_list_line_pages.line_type = 'selected-offer'
          AND selected_offer.offer_id = checkout_sell_list_line_pages.offer_id
-         AND selected_offer.status <> 'accepted'
      ) AS offer_terms ON true
      WHERE seller_account_id = $1
      ORDER BY updated_at DESC, line_id ASC`,
@@ -750,6 +749,24 @@ export async function listSellListLines(db: PgQueryable, sellerAccountId: string
   );
 
   return result.rows.map(mapSellListLine);
+}
+
+/**
+ * The quantities selected-offer lines were stored with, by line id. Only for comparing the
+ * projection with its stream: `listSellListLines` returns the Offer's quantity instead.
+ */
+export async function listStoredSelectedOfferQuantities(
+  db: PgQueryable,
+  sellerAccountId: string,
+): Promise<ReadonlyMap<string, number>> {
+  const result = await db.query<{ line_id: string; quantity: number }>(
+    `SELECT line_id, quantity
+     FROM checkout_sell_list_line_pages
+     WHERE seller_account_id = $1
+       AND line_type = 'selected-offer'`,
+    [sellerAccountId],
+  );
+  return new Map(result.rows.map((row) => [row.line_id, row.quantity]));
 }
 
 export async function getLatestSellListConfirmation(

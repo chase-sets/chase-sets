@@ -8,7 +8,7 @@ import { asArray, asStringArray, CATALOG_ITEM_STREAM_PREFIX } from "@chase-sets/
  * own columns, and `image_url` picks the first the item has: its thumbnail
  * asset, its first picture, then a fallback Catalog marked permanent.
  */
-export const checkoutCatalogPictureSchemaSql = `CREATE TABLE IF NOT EXISTS checkout_catalog_item_pictures (
+export const checkoutCatalogPictureSchemaSql = `CREATE UNLOGGED TABLE IF NOT EXISTS checkout_catalog_item_pictures (
   catalog_item_id text PRIMARY KEY,
   asset_url text NULL,
   asset_srcset text NULL,

@@ -515,7 +515,7 @@ describeDb("seller-options readiness against the checkout read model", () => {
     expect(snapshot.fulfillmentGroups.map((group) => group.sellerAccountId).sort()).toEqual(["acc_blue", "acc_red"]);
   });
 
-  it("shows the catalog's picture on every line once it has one, and the stored picture until then", async () => {
+  it("shows the catalog's picture, or none, on every line once it has the item's row, and the stored picture until then", async () => {
     await seedReadModel([seededLine({ line_id: "cli_blank" }), seededLine({ line_id: "cli_stored" })], []);
     await pool.query(
       `UPDATE checkout_cart_line_pages
@@ -549,6 +549,12 @@ describeDb("seller-options readiness against the checkout read model", () => {
       "Card back",
     ];
     expect(await pictures()).toEqual({ cli_blank: current, cli_stored: current });
+
+    // A row without a picture means the catalog has none, so the stored one must not come back.
+    await pool.query("UPDATE checkout_catalog_item_pictures SET asset_url = NULL, asset_srcset = NULL");
+    await pool.query("UPDATE checkout_catalog_item_pictures SET fallback_url = NULL, fallback_alt = NULL");
+    const none = [null, null, null, null];
+    expect(await pictures()).toEqual({ cli_blank: none, cli_stored: none });
   });
 
   it("executes the production union query with Account whole-row precedence and distinct same-product lines", async () => {

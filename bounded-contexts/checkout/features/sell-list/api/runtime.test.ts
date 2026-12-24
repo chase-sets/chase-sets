@@ -2257,6 +2257,77 @@ describe("durable API-owned review plans", () => {
       f.memory.allEvents.filter((event) => event.eventType === "checkout.sell-list.handoff-prepared"),
     ).toHaveLength(1);
   });
+  it("prepares, confirms and retries a line stored with 7 units of an Offer for 3", async () => {
+    const f = checkoutOwnerRuntimeFixture();
+    const stored = { ...fixtureLine, quantity: 7 };
+    await seedSellListAggregate(f.services, [stored], f.memory.allEvents);
+    f.setLines([stored]);
+    f.setOfferQuantity(3);
+
+    const ready = await prepareSellerConfirmation(f.services, "slc_offer_quantity", context);
+    expect(ready.status).toBe("ready");
+
+    const request = {
+      sellerAccountId: "acc_seller" as never,
+      confirmationId: "slc_offer_quantity",
+      readinessDecisions: ready.decisions,
+      readinessSnapshotId: ready.snapshotId,
+      readinessSourceRevision: ready.sourceRevision,
+      ...choices,
+    };
+    const marketplace = marketplaceHandoffFixture();
+    const interrupted = createCheckoutSellListRuntime({
+      ...f.deps,
+      eventStore: {
+        ...f.deps.eventStore,
+        appendToStream: async (params) => {
+          if (params.events.some((event) => event.eventType === "checkout.sell-list.checkout-confirmed"))
+            throw new Error("synthetic loss after Marketplace accepted");
+          return f.deps.eventStore.appendToStream(params);
+        },
+      },
+    });
+    await expect(interrupted.confirmSellListCheckout(request, context, marketplace)).rejects.toThrow("synthetic loss");
+    expect(marketplace.acceptOfferMatch).toHaveBeenCalledTimes(1);
+
+    f.setOfferAvailable(false);
+    const confirmed = await f.services.confirmSellListCheckout(request, context, marketplace);
+    expect(confirmed.completedLineIds).toEqual(["sll_fixture"]);
+    expect(confirmed.confirmation.handoff_summary.lineOutcomes).toEqual([
+      expect.objectContaining({ lineId: "sll_fixture", status: "completed", quantity: 3, remainingQuantity: 0 }),
+    ]);
+    const count = f.memory.allEvents.length;
+    await expect(f.services.confirmSellListCheckout(request, context, marketplace)).resolves.toEqual(confirmed);
+    expect(f.memory.allEvents).toHaveLength(count);
+  });
+
+  it("still refuses to prepare a selected-offer line whose stored quantity lags its stream", async () => {
+    const f = checkoutOwnerRuntimeFixture();
+    await seedSellListAggregate(f.services, [{ ...fixtureLine, quantity: 7 }], f.memory.allEvents);
+    f.setLines([{ ...fixtureLine, quantity: 5 }]);
+    f.setOfferQuantity(3);
+
+    await expect(prepareSellerConfirmation(f.services, "slc_lagging", context)).rejects.toThrow(
+      "Sell List confirmation changed.",
+    );
+  });
+
+  it("moves a guest's selected-offer line to the account at the Offer's quantity", async () => {
+    const f = checkoutOwnerRuntimeFixture("anon_sell_1");
+    const stored = { ...fixtureLine, seller_account_id: "anon_sell_1", quantity: 7 };
+    await seedSellListAggregate(f.services, [stored], f.memory.allEvents);
+    f.setLines([stored]);
+    f.setOfferQuantity(3);
+
+    await f.services.mergeSellListIntoAccount(
+      { sourceOwnerId: "anon_sell_1", targetAccountId: "acc_seller" as never },
+      context,
+    );
+
+    const added = f.memory.allEvents.find((event) => event.eventType === "checkout.sell-list.line-added");
+    expect(added?.payload).toMatchObject({ sellerAccountId: "acc_seller", offerId: "off_fixture", quantity: 3 });
+  });
+
   it("refuses a persisted plan whose allocation was altered", async () => {
     const f = checkoutOwnerRuntimeFixture();
     const issued = await f.services.createReviewReadiness({ sellerAccountId: "acc_seller", selections }, context);

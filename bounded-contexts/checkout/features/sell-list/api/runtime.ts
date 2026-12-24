@@ -73,6 +73,7 @@ import {
   getCheckoutSellOfferMatch,
   listSellListLines,
   listSellListReadinessLines,
+  listStoredSelectedOfferQuantities,
   loadCheckoutGuestSellListOfferReviews,
   loadCheckoutGuestSellListCompositeReview,
   loadCheckoutSellListCompositeReview,
@@ -856,6 +857,11 @@ export function createCheckoutSellListRuntime(deps: CheckoutSellListRuntimeDeps)
         throw new CheckoutDomainError("Anonymous seller checkout authority cannot be invalidated.");
       }
       const sourceLines = await listAggregateSellListLines(params.sourceOwnerId);
+      const offerQuantities = new Map(
+        (await listSellListLines(deps.db, params.sourceOwnerId))
+          .filter((line) => line.line_type === "selected-offer")
+          .map((line) => [line.line_id, line.quantity]),
+      );
       let targetAggregate = await repository.load(sellListStreamId(params.targetAccountId));
       const existingTargetLineIds = new Set(targetAggregate.state.lines.map((line) => line.lineId));
       for (const line of sourceLines) {
@@ -887,7 +893,7 @@ export function createCheckoutSellListRuntime(deps: CheckoutSellListRuntimeDeps)
               itemSubtitle: line.itemSubtitle,
               selectedOptions: line.selectedOptions,
               productSummary: line.productSummary,
-              quantity: line.quantity,
+              quantity: offerQuantities.get(line.lineId) ?? line.quantity,
               fallbackMode: line.fallbackMode,
               minimumListingPriceAmount: line.minimumListingPriceAmount,
             },
@@ -1049,9 +1055,18 @@ export function createCheckoutSellListRuntime(deps: CheckoutSellListRuntimeDeps)
       if (params.confirmationId && params.entryReadinessSnapshotId) {
         const byId = (left: CheckoutSellListLine, right: CheckoutSellListLine) =>
           left.lineId.localeCompare(right.lineId);
+        // Lines are read at their Offer's quantity, which an older line may not have been stored with.
+        const storedQuantities = await listStoredSelectedOfferQuantities(deps.db, params.sellerAccountId);
+        const projectedLines = assessed.lines
+          .map(ownedLineFromProjection)
+          .map((line) =>
+            line.lineType === "selected-offer"
+              ? { ...line, quantity: storedQuantities.get(line.lineId) ?? line.quantity }
+              : line,
+          );
         if (
           (await computeCheckoutCommandAttemptRequestHash([...aggregate!.state.lines].sort(byId))) !==
-          (await computeCheckoutCommandAttemptRequestHash(assessed.lines.map(ownedLineFromProjection).sort(byId)))
+          (await computeCheckoutCommandAttemptRequestHash(projectedLines.sort(byId)))
         )
           throw new CheckoutDomainError("Sell List confirmation changed.", "checkout_confirmation_changed");
         const currentEntry = (
