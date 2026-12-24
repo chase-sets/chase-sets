@@ -18857,7 +18857,7 @@ async fn the_list_and_a_policys_page_say_which_requests_pricing_has_not_installe
     // The policy's page says the halt's (the policy's read has none).
     let (status, _, html) = pilot.send(get("/account/desk/repricing/pol_1", Some("price_reader"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(text(&html).contains("Request 2 is pending.") && !text(&html).contains("Request 5"), "{html}");
+    assert!(text(&html).contains("Change 2 is waiting.") && !text(&html).contains("Change 5"), "{html}");
     // Without any, nothing is said.
     let (_, _, html) = pilot.send(get(REPRICING_SCREEN, Some("pricer"))).await;
     assert!(!html.contains("data-repricing-request"), "{html}");
