@@ -188,7 +188,10 @@ async function incumbent(config: Configuration, password: string, runtime: Runti
 const contents = async (db: PgQueryable) =>
   Promise.all(
     TABLES.map((table) =>
-      all(db, `SELECT (to_jsonb(t)-'updated_at')::text AS row FROM ${table} t ORDER BY 1 COLLATE "C"`),
+      all(
+        db,
+        `SELECT (to_jsonb(t)-'updated_at')::text AS row FROM ${table} t ORDER BY (to_jsonb(t)-'updated_at')::text COLLATE "C"`,
+      ),
     ),
   );
 const schedules = (db: PgQueryable) =>
