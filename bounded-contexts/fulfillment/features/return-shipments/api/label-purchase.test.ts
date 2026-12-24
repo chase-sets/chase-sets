@@ -503,6 +503,28 @@ describe("return-shipment label purchase", () => {
     });
   });
 
+  it("keeps the label when the carrier refuses the refund, and voids it once the carrier takes it back", async () => {
+    const refundUspsShipment = vi
+      .fn<NonNullable<PostageLabelProvider["refundUspsShipment"]>>()
+      .mockResolvedValueOnce({ status: "rejected", refundReference: null })
+      .mockResolvedValue({ status: "submitted", refundReference: "refund_1" });
+    const { service, db, readAllEvents } = buildService({ provider: createRecordingProvider({ refundUspsShipment }) });
+    await service.issueReturnLabel(directive(), context);
+
+    expect(await service.voidReturnLabel({ returnShipmentId: "rsh_1" }, context)).toEqual({
+      outcome: "refused",
+      returnShipmentId: "rsh_1",
+      reason: "refund-refused",
+    });
+    expect(db.peek("return-shipment:rsh_1:void-label")?.status).toBe("failed");
+    expect(eventTypes(readAllEvents)).not.toContain("fulfillment.return-shipment.label-voided.v1");
+
+    expect(await service.voidReturnLabel({ returnShipmentId: "rsh_1" }, context)).toMatchObject({
+      outcome: "voided",
+      refundStatus: "submitted",
+    });
+  });
+
   it("keeps reconciling the other purchases when one cannot be read, always as the system", async () => {
     let failing = true;
     const provider = createRecordingProvider({

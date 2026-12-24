@@ -143,6 +143,18 @@ describeDb("return labels queued by support cases", () => {
     ]);
   });
 
+  it("reports a label the carrier will not take back, and does not ask again", async () => {
+    await cancel("sup_1");
+    voidForCancellation.mockResolvedValueOnce({ outcome: "refused", reason: "refund-refused" });
+    expect(await run()).toEqual({
+      checked: 1,
+      problems: [
+        { supportRequestId: "sup_1", operation: "void", attempts: 1, problem: "refused", detail: "refund-refused" },
+      ],
+    });
+    expect(await work()).toEqual([{ id: "sup_1:void", attempts: 1, due_in: null }]);
+  });
+
   it("names Fulfillment's own refusal and no other message", async () => {
     await issue("sup_1");
     issueForResolution.mockRejectedValueOnce(new FulfillmentDomainError("The outbound shipment is missing."));

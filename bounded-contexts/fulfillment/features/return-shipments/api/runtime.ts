@@ -6,6 +6,7 @@ import type { EventStoreContext, ExpectedStreamVersion } from "@chase-sets/event
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { PostageLabelProvider } from "@chase-sets/postage-labels";
+import { FulfillmentDomainError } from "../domain/common";
 import {
   decideReturnShipment,
   evolveReturnShipment,
@@ -200,7 +201,16 @@ export function createFulfillmentReturnShipmentRuntime(
   ): Promise<"expired" | "skipped"> {
     const before = await repository.load(returnShipmentStreamId(returnShipmentId));
     if (before.state.status !== "requested" && before.state.status !== "ready-to-ship") return "skipped";
-    await labelPurchase.voidReturnLabel({ returnShipmentId, reason: "return-shipping-window-lapsed" }, context);
+    const voided = await labelPurchase.voidReturnLabel(
+      { returnShipmentId, reason: "return-shipping-window-lapsed" },
+      context,
+    );
+    if (voided.outcome === "refused") {
+      // An expired return refuses every later carrier scan, so this one stays open for them.
+      throw new FulfillmentDomainError(
+        "The carrier refused to refund this return label, so its parcel may already be on the way.",
+      );
+    }
     const current = await repository.load(returnShipmentStreamId(returnShipmentId));
     if (current.state.status !== "requested" && current.state.status !== "ready-to-ship") return "skipped";
     await commandHandler({

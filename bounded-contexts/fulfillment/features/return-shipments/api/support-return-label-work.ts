@@ -61,6 +61,8 @@ export function createSupportReturnLabelWorker(
         if (result.outcome === "in-progress") continue;
         await finishSupportReturnLabelWork(deps.db, work);
         if (result.outcome === "failed") problems.push({ ...about, problem: "refused", detail: result.failureReason });
+        // The label still stands. The deadline sweep asks the carrier again if the return is never shipped.
+        if (result.outcome === "refused") problems.push({ ...about, problem: "refused", detail: result.reason });
       } catch (error) {
         await postponeSupportReturnLabelWork(deps.db, work);
         problems.push({ ...about, problem: "error", detail: problemOf(error) });

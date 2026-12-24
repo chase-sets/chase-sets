@@ -22,10 +22,12 @@ describe("return shipments whose shipping window lapsed", () => {
   it("expires the others when one label cannot be voided, and that one once it can", async () => {
     const { eventStore, readAllEvents } = createInMemoryEventStore();
     const due = ["rsh_1", "rsh_2", "rsh_3"];
-    const refundUspsShipment = vi.fn(async ({ providerShipmentId }: { providerShipmentId: string }) => {
-      if (providerShipmentId === "ps_rsh_1") throw new Error("2 Market St");
-      return { status: "submitted" as const, refundReference: `refund_${providerShipmentId}` };
-    });
+    const refundUspsShipment = vi.fn<NonNullable<PostageLabelProvider["refundUspsShipment"]>>(
+      async ({ providerShipmentId }) => {
+        if (providerShipmentId === "ps_rsh_1") throw new Error("2 Market St");
+        return { status: "submitted", refundReference: `refund_${providerShipmentId}` };
+      },
+    );
     const services = createFulfillmentReturnShipmentRuntime({
       eventStore,
       db: {
@@ -117,6 +119,26 @@ describe("return shipments whose shipping window lapsed", () => {
       problems: [{ returnShipmentId: "rsh_1", detail: "Error" }],
     });
     expect(expired()).toEqual(["rsh_2", "rsh_3"]);
+
+    // A carrier refuses a label that was used, so the parcel may be on its way without a scan here yet.
+    refundUspsShipment.mockResolvedValue({ status: "rejected", refundReference: null });
+    expect(await services.sweepReturnShipmentDeadlines({ now: lapsed }, context)).toEqual({
+      checked: 3,
+      expired: 0,
+      skipped: 2,
+      problems: [
+        {
+          returnShipmentId: "rsh_1",
+          detail: "The carrier refused to refund this return label, so its parcel may already be on the way.",
+        },
+      ],
+    });
+    expect(expired()).toEqual(["rsh_2", "rsh_3"]);
+    expect(
+      readAllEvents()
+        .filter((event) => event.eventType === "fulfillment.return-shipment.label-voided.v1")
+        .map((event) => (event.payload as { returnShipmentId: string }).returnShipmentId),
+    ).toEqual(["rsh_2"]);
 
     refundUspsShipment.mockResolvedValue({ status: "submitted", refundReference: "refund_ps_rsh_1" });
     expect(await services.sweepReturnShipmentDeadlines({ now: lapsed }, context)).toEqual({

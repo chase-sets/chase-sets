@@ -107,6 +107,8 @@ export type IssueReturnLabelResult =
 
 export type VoidReturnLabelResult =
   | Readonly<{ outcome: "voided"; returnShipmentId: string; version: number; refundStatus: string }>
+  /** The label still stands: a carrier refuses one that was used, so its parcel may be on the way. */
+  | Readonly<{ outcome: "refused"; returnShipmentId: string; reason: "refund-refused" }>
   | Readonly<{ outcome: "noop"; returnShipmentId: string; reason: string }>;
 
 export type ReturnShipmentLabelPurchaseServiceDeps = Readonly<{
@@ -728,6 +730,14 @@ export function createReturnShipmentLabelPurchaseService(
       });
       throw error;
     }
+    if (voided.refundStatus.trim().toLowerCase() === "rejected") {
+      await recordReturnShipmentLabelOperationFailed(deps.db, {
+        operationKey,
+        errorMessage: "The provider rejected the return label refund.",
+        completedAt: voided.voidedAt,
+      });
+      return { outcome: "refused", returnShipmentId, reason: "refund-refused" };
+    }
 
     const result = await commandHandler({
       streamId,
@@ -748,22 +758,13 @@ export function createReturnShipmentLabelPurchaseService(
       expectedVersion: loaded.version,
     });
 
-    const refundStatus = voided.refundStatus.trim().toLowerCase();
-    if (refundStatus === "rejected") {
-      await recordReturnShipmentLabelOperationFailed(deps.db, {
-        operationKey,
-        errorMessage: "The provider rejected the return label refund.",
-        completedAt: voided.voidedAt,
-      });
-    } else {
-      await recordReturnShipmentLabelOperationSucceeded(deps.db, {
-        operationKey,
-        providerShipmentId: state.postageProviderShipmentId,
-        providerLabelId: state.postageProviderLabelId,
-        trackingIdentifier: state.trackingIdentifier,
-        completedAt: voided.voidedAt,
-      });
-    }
+    await recordReturnShipmentLabelOperationSucceeded(deps.db, {
+      operationKey,
+      providerShipmentId: state.postageProviderShipmentId,
+      providerLabelId: state.postageProviderLabelId,
+      trackingIdentifier: state.trackingIdentifier,
+      completedAt: voided.voidedAt,
+    });
 
     return { outcome: "voided", returnShipmentId, version: result.version, refundStatus: voided.refundStatus };
   }
