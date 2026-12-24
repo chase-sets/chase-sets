@@ -13,7 +13,8 @@ export const inventoryEnglishTranslations = {
   "inventory.recovery.confirming": "Checking whether your change was saved. We won't send it again.",
   "inventory.recovery.succeeded": "Your inventory change is saved.",
   "inventory.recovery.reauth": "Sign in with the account you used, so we can check this change.",
-  "inventory.recovery.failedSafe": "Your browser couldn't save this step, so nothing was sent. Try again, or use another browser.",
+  "inventory.recovery.failedSafe":
+    "Your browser couldn't save this step, so nothing was sent. Try again, or use another browser.",
   "inventory.recovery.ambiguous":
     "We couldn't confirm your last change. Check it, or contact support, before you make another.",
   "inventory.recovery.check": "Check again",
@@ -28,8 +29,7 @@ export const inventoryEnglishTranslations = {
     "You can only do this when you're taking stock away.",
   "inventory.features.inventoryItems.api.route.honor.offline.confirmation.required":
     "Confirm that the affected orders will be cancelled and refunded, and that this can lower your reputation.",
-  "inventory.features.inventoryItems.api.route.adjustment.reason.code.invalid":
-    "Choose why the quantity changed.",
+  "inventory.features.inventoryItems.api.route.adjustment.reason.code.invalid": "Choose why the quantity changed.",
   "inventory.features.inventoryItems.api.route.adjustment.note.invalid": "The note must be text.",
   "inventory.features.inventoryItems.api.route.honor.offline.reason.code.invalid":
     "Choose Sold outside Chase Sets to keep this sale.",
@@ -63,11 +63,11 @@ export const inventoryEnglishTranslations = {
   "inventory.features.importBatches.ui.importBatchPage.ebay.hint":
     "Use Item number and Variation details (or Item ID and Variation ID). Include Professional Grader and Certification Number to check for repeated graded cards. This import does not change listings on eBay.",
   "inventory.features.importBatches.api.route.import.row.page.invalid": "Import row page is invalid.",
-  "inventory.features.inventoryItems.api.route.units.committed.to.open.orders":
-    "{count} are set aside for orders.",
+  "inventory.features.inventoryItems.api.route.units.committed.to.open.orders": "{count} are set aside for orders.",
   "inventory.features.inventoryItems.ui.inventoryItemDetailPage.adjustment.reason.code": "Why it changed",
   "inventory.features.inventoryItems.ui.inventoryItemDetailPage.adjustment.reason.placeholder": "Choose a reason",
-  "inventory.features.inventoryItems.ui.inventoryItemDetailPage.adjustment.reason.sold-offline": "Sold outside Chase Sets",
+  "inventory.features.inventoryItems.ui.inventoryItemDetailPage.adjustment.reason.sold-offline":
+    "Sold outside Chase Sets",
   "inventory.features.inventoryItems.ui.inventoryItemDetailPage.adjustment.reason.sold-external-channel":
     "Sold on another sales channel",
   "inventory.features.inventoryItems.ui.inventoryItemDetailPage.adjustment.reason.damaged": "Damaged",
@@ -75,7 +75,8 @@ export const inventoryEnglishTranslations = {
   "inventory.features.inventoryItems.ui.inventoryItemDetailPage.adjustment.reason.found": "Found",
   "inventory.features.inventoryItems.ui.inventoryItemDetailPage.adjustment.reason.correction": "Count was wrong",
   "inventory.features.inventoryItems.ui.inventoryItemDetailPage.adjustment.reason.intake": "Added new stock",
-  "inventory.features.inventoryItems.ui.inventoryItemDetailPage.adjustment.reason.return-restocked": "Returned to stock",
+  "inventory.features.inventoryItems.ui.inventoryItemDetailPage.adjustment.reason.return-restocked":
+    "Returned to stock",
   "inventory.features.inventoryItems.ui.inventoryItemDetailPage.adjustment.reason.sale-consumed": "Sold",
   "inventory.features.inventoryItems.ui.inventoryItemDetailPage.adjustment.note": "Note (optional)",
   "inventory.features.inventoryItems.ui.offlineSaleForm.affected.order": "View affected order {orderId}",
@@ -91,13 +92,14 @@ export const inventoryEnglishTranslations = {
   "inventory.features.inventoryItems.ui.offlineSaleForm.honor.offline": "Keep this sale and cancel the orders",
   "inventory.features.inventoryItems.ui.offlineSaleForm.note": "Note (optional)",
   "inventory.features.inventoryItems.ui.offlineSaleForm.order.commitments": "If an order already needs this stock",
-  "inventory.features.inventoryItems.ui.offlineSaleForm.result.pending":
-    "Checking how many are left.",
-  "inventory.features.inventoryItems.ui.offlineSaleForm.partial": "{applied} recorded as sold. {refused} couldn't be taken out of stock.",
+  "inventory.features.inventoryItems.ui.offlineSaleForm.result.pending": "Checking how many are left.",
+  "inventory.features.inventoryItems.ui.offlineSaleForm.partial":
+    "{applied} recorded as sold. {refused} couldn't be taken out of stock.",
   "inventory.features.inventoryItems.ui.offlineSaleForm.price.per.item": "Sale price per item (optional)",
   "inventory.features.inventoryItems.ui.offlineSaleForm.protect.orders": "Keep the orders",
   "inventory.features.inventoryItems.ui.offlineSaleForm.quantity": "Quantity sold",
-  "inventory.features.inventoryItems.ui.offlineSaleForm.refused": "This sale wasn't recorded. {count} couldn't be taken out of stock.",
+  "inventory.features.inventoryItems.ui.offlineSaleForm.refused":
+    "This sale wasn't recorded. {count} couldn't be taken out of stock.",
   "inventory.features.inventoryItems.ui.offlineSaleForm.result.unverified":
     "We couldn't confirm how many are left. Reload before recording another sale.",
   "inventory.features.inventoryItems.ui.offlineSaleForm.sheet.description":
@@ -144,8 +146,7 @@ export const inventoryEnglishTranslations = {
   "inventory.features.inventoryItems.ui.inventoryItemDetailPage.ledger.hold.released": "Hold released",
   "inventory.features.inventoryItems.ui.inventoryItemDetailPage.ledger.restock.decision": "Return checked",
   "inventory.features.inventoryItems.ui.inventoryItemDetailPage.location": "Location",
-  "inventory.features.inventoryItems.ui.inventoryItemDetailPage.no.holds.have.been.created.for":
-    "Nothing is held.",
+  "inventory.features.inventoryItems.ui.inventoryItemDetailPage.no.holds.have.been.created.for": "Nothing is held.",
   "inventory.features.inventoryItems.ui.inventoryItemDetailPage.no.stock.movements":
     "No stock changes match this filter.",
   "inventory.features.inventoryItems.ui.inventoryItemDetailPage.notes": "Note (optional)",
@@ -229,8 +230,7 @@ export const inventoryEnglishTranslations = {
   "inventory.features.restockDecisions.api.route.unsupported.outcome": "Unsupported restock decision outcome.",
   "inventory.features.restockDecisions.ui.queue.back.to.inventory": "Back to inventory",
   "inventory.features.restockDecisions.ui.queue.damage.note": "Damage note",
-  "inventory.features.restockDecisions.ui.queue.description":
-    "Decide whether each returned item goes back in stock.",
+  "inventory.features.restockDecisions.ui.queue.description": "Decide whether each returned item goes back in stock.",
   "inventory.features.restockDecisions.ui.queue.empty": "No returned stock needs a decision.",
   "inventory.features.restockDecisions.ui.queue.pending": "Waiting for you",
   "inventory.features.restockDecisions.ui.queue.quantity": "{count} returned",
