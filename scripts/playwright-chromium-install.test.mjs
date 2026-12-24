@@ -674,7 +674,7 @@ describe("Playwright Chromium installer primitive", () => {
     });
     expect(runInstallerImpl).toHaveBeenCalledOnce();
     expect(options).toMatchObject({
-      installerArgs: ["exec", "playwright", "install", "--with-deps", "chromium"],
+      installerArgs: ["exec", "playwright", "install", "chromium"],
       requireComplete: false,
       cancelSignal: controller.signal,
     });
@@ -2199,6 +2199,7 @@ describe("E2E bounded acquisition", () => {
     await expect(f.result).resolves.toMatchObject({ status: 0, reason: "success" });
     expect(f.runInstallerImpl.mock.calls.map(([call]) => call.timeoutSeconds)).toEqual([540, 540]);
     expect(f.runInstallerImpl.mock.calls.every(([call]) => call.env.INSTALLER_TIMEOUT_SECONDS === "600")).toBe(true);
+    expect(f.runInstallerImpl.mock.calls.every(([call]) => call.installerArgs.includes("--with-deps"))).toBe(true);
     expect(f.removeCacheImpl).toHaveBeenCalledOnce();
     expect(f.delayImpl.mock.calls).toEqual([[5000]]);
     expect(f.lines.filter((line) => line.startsWith("Playwright Chromium install retry"))).toHaveLength(1);
