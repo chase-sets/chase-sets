@@ -3955,6 +3955,12 @@ describe("platform-worker category host wiring", () => {
     );
   });
 
+  it("logs why a pass was not confirmed", () => {
+    const source = mainSource.replace(/\s+/gu, "");
+    expect(source.match(/onFailure:\(failure\)=>\{/gu)).toHaveLength(4);
+    expect(source.match(/\.pass_unconfirmed["`],\.\.\.failure,?\}\)/gu)).toHaveLength(4);
+  });
+
   it("stops every dispatcher after the runner loops and before the host", () => {
     const drain = mainSource.slice(mainSource.indexOf("onDrainStart:"), mainSource.indexOf("onShutdown:"));
     const loops = drain.indexOf("stopRunnerLoops(");
