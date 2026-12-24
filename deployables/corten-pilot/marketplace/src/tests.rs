@@ -6115,6 +6115,9 @@ async fn anyone_reads_an_item_with_its_best_listing_and_its_market() {
     // The market in one strip, because the card under it leads with the best listing's price.
     assert!(page.contains("Lowest price $389.00 Available 4 Listings 3 Sellers 2"), "{page}");
     assert!(!html.contains("Continue on marketplace"), "the page links to itself: {html}");
+    // Where nothing under it leads with a price, the summary says what its own price covers.
+    let (_, _, watch) = pilot.send(get(&format!("{ITEM_PAGE}?market=watch"), None)).await;
+    assert!(text(&watch).contains("Lowest price $389.00 All active listings Available 4"), "{watch}");
     assert!(
         html.contains(r#"<p class="item-detail__price"><span class="numeric-value__amount">$389.00</span></p>"#),
         "the market summary styles only its price: {html}"
@@ -6465,8 +6468,7 @@ async fn the_rail_buys_the_listing_shown_or_the_product_chosen() {
     let (_, _, html) =
         pilot.send(get(&format!("{ITEM_PAGE}?dimension.dim_form=chc_raw&dimension.dim_form=chc_graded"), Some("buyer"))).await;
     let page = text(&html);
-    assert!(page.contains("Buy this product Choose every option first."), "{html}");
-    assert!(page.contains("Filtered active listings Available"), "the price says what it covers: {html}");
+    assert!(page.contains("Choose every option first. Then you can buy, sell, watch or make an offer."), "{html}");
     assert!(!html.contains("/items/charizard/cart"), "{html}");
     let (_, _, html) = pilot.send(get(&format!("{ITEM_PAGE}?market=sell"), Some("buyer"))).await;
     assert!(!html.contains("/items/charizard/cart"), "{html}");
