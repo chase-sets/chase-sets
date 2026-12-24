@@ -18,14 +18,23 @@ use chase_sets_projection_runner::{
     },
 };
 use serde_json::{Value, json};
-use std::{num::NonZeroU32, time::Duration};
+use std::{
+    num::NonZeroU32,
+    time::{Duration, Instant},
+};
 
 /// The incumbent's page. What a pass does not reach is first at the next one.
 const BATCH: i64 = 100;
-/// No operation starts later in a pass than this. With it, and with statements that end
-/// after two seconds, what the carrier answered last is stored before the host ends the
-/// pass, however long each request and each statement took.
+/// No operation starts later in a pass than this.
 pub(crate) const STARTING: Duration = Duration::from_secs(3);
+/// Nothing is marked as being asked for later in a pass than this, so that a slow
+/// database spends its time before the carrier is asked and not after.
+pub(crate) const ASKING: Duration = Duration::from_secs(5);
+/// How long one attempt to store the carrier's answer may take: four round trips, each
+/// for as long as a statement may run.
+pub(crate) const STORING: Duration = Duration::from_secs(8);
+/// How long an attempt that the database refused is left alone.
+const AGAIN: Duration = Duration::from_millis(500);
 /// How long an operation is claimed for. The incumbent's minute is only a little more
 /// than a purchase may take, and a label bought under a lapsed claim is not recorded.
 pub(crate) const CLAIM_SECONDS: i32 = 120;
@@ -204,8 +213,9 @@ enum Next<'a> {
 /// that applied or closed it.
 async fn settle(steps: &mut Steps<'_>, easypost: &EasyPost, of: &Locator) -> Result<bool, Fault> {
     let at = now()?;
+    let asked_by = Instant::now() + ASKING.saturating_sub(steps.elapsed());
     let taken = steps.on(FULFILLMENT, async |handler: &mut Handler<'_>| {
-        take(handler, easypost, of, &at).await
+        take(handler, easypost, of, &at, asked_by).await
     });
     let mut next = taken.await?;
     if let Next::Ask(claim) = next {
@@ -225,12 +235,14 @@ async fn settle(steps: &mut Steps<'_>, easypost: &EasyPost, of: &Locator) -> Res
     }
 }
 
-/// Reads an operation and its shipment, and claims what can go on.
+/// Reads an operation and its shipment, and claims what can go on. A reservation that
+/// cannot be marked as being asked for by `asked_by` stays as it was.
 async fn take<'a>(
     handler: &mut Handler<'_>,
     easypost: &EasyPost,
     of: &'a Locator,
     at: &str,
+    asked_by: Instant,
 ) -> Result<Next<'a>, Error> {
     let Some(mut operation) = find(handler, of).await? else {
         return Ok(Next::Nothing);
@@ -305,6 +317,7 @@ async fn take<'a>(
             completed: Some(at),
             ..Move::to(FAILED)
         },
+        None if Instant::now() > asked_by => return Err(Error::Database),
         None => Move {
             invoked: Some(true),
             ..Move::to(INVOKING)
@@ -340,11 +353,7 @@ async fn ask<'a>(
                 why: Some(UNKNOWN),
                 ..Move::to(AMBIGUOUS)
             };
-            steps
-                .settle(FULFILLMENT, async |handler: &mut Handler<'_>| {
-                    go(handler, &claim, INVOKING, to, &at).await
-                })
-                .await?;
+            store(steps, &claim, to, &at).await?;
             return Err(Fault::Failed(code));
         }
     };
@@ -361,17 +370,36 @@ async fn ask<'a>(
         result: Some(&text),
         ..Move::to(SUCCEEDED)
     };
-    let stored = steps
-        .settle(FULFILLMENT, async |handler: &mut Handler<'_>| {
-            go(handler, &claim, INVOKING, to, &at).await
-        })
-        .await?;
-    if !stored {
+    if !store(steps, &claim, to, &at).await? {
         return Err(Fault::Failed("answer-unrecorded".into()));
     }
     claim.operation.label = Some(ids[1].clone());
     claim.operation.answer = Some(result);
     Ok(claim)
+}
+
+/// Stores what came of asking the carrier, which nobody can ask again. An attempt that
+/// the database refused, for a lock held too long as much as anything, changed nothing
+/// and is repeated for as long as the pass has time for one. One whose end is not
+/// confirmed ends the pass. False when the claim lapsed.
+async fn store(
+    steps: &mut Steps<'_>,
+    claim: &Claim<'_>,
+    to: Move<'_>,
+    at: &str,
+) -> Result<bool, Error> {
+    let last = PostageOperations::SCHEDULE.pass_timeout - STORING - AGAIN;
+    loop {
+        let stored = steps
+            .settle(FULFILLMENT, async |handler: &mut Handler<'_>| {
+                go(handler, claim, INVOKING, to, at).await
+            })
+            .await;
+        if stored != Err(Error::Database) || steps.elapsed() > last {
+            return stored;
+        }
+        tokio::time::sleep(AGAIN).await;
+    }
 }
 
 /// What the carrier answered, as the incumbent stores it.

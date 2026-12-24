@@ -536,19 +536,19 @@ mod sql {
         assert!(worker.contains(&declared), "{declared}");
         assert!(worker.contains("const staleBefore = new Date(Date.now() - 5 * 60 * 1000)"));
         assert!(STALE.contains("now() - interval '5 minutes'"));
-        // A label bought last in a pass is stored before the pass, the host's limit and
-        // its claim end, when everything on the way takes its longest. The host counts
-        // from before the pass opens its two sessions, for up to five seconds each.
+        // An attempt to store the answer to the last purchase ends before the pass, the
+        // host's limit and the claim do, when the carrier and each round trip on the way
+        // take their longest. Network time comes on top of a round trip's.
         let statement = Duration::from_secs(schedule.statement_seconds.get().into());
-        // FIND, the shipment's stream, its tenant, CLAIM, MOVE and the commit come before
-        // the carrier, and MOVE and its commit after.
-        let stored = shipments::STARTING
-            + statement * 6
-            + chase_sets_easypost::PURCHASE_LIMIT
-            + statement * 2;
-        assert_eq!(stored, Duration::from_secs(64));
-        assert!(stored < schedule.pass_timeout);
-        assert!(stored + 2 * Duration::from_secs(5) < Duration::from_secs(75));
+        // MOVE is prepared, run and committed before the carrier is asked.
+        let answered = shipments::ASKING + statement * 3 + chase_sets_easypost::PURCHASE_LIMIT;
+        assert_eq!(answered, Duration::from_secs(56));
+        // A transaction begins, and MOVE is prepared, run and committed, after.
+        assert_eq!(shipments::STORING, statement * 4);
+        assert!(answered + shipments::STORING < schedule.pass_timeout);
+        assert!(shipments::STARTING < shipments::ASKING);
+        // The host counts from before the pass opens its two sessions and takes its lease.
+        assert!(schedule.pass_timeout < Duration::from_secs(75));
         let claimed = Duration::from_secs(shipments::CLAIM_SECONDS.unsigned_abs().into());
         assert!(schedule.pass_timeout < claimed);
     }

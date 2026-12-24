@@ -10,6 +10,7 @@ native-postgres = [
   "chase-sets-settlement-fulfillment-source-runner/native-postgres",
   "chase-sets-fulfillment-order-source-runner/native-postgres",
   "dep:chase-sets-easypost",
+  "dep:tokio",
 ]
 
 [dependencies]
@@ -20,6 +21,7 @@ chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounde
 # A seller's wallet, which a refunded label's postage goes back to.
 chase-sets-settlement-fulfillment-source-runner = { path = "../../../../../settlement/features/wallets/integrations/fulfillment-source/fulfillment-source-runner" }
 serde_json = "1"
+tokio = { version = "1", features = ["time"], optional = true }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "time"] }

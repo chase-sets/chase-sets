@@ -82,9 +82,13 @@ It differs from the incumbent:
   pass from the others. Each pass names them.
 - It claims an operation for two minutes. The incumbent's minute can end before a slow
   purchase is recorded.
-- A statement of this job ends after two seconds, so that a slow database cannot use up
-  the time to store what the carrier answered. The operation is tried again if the
-  carrier had not been asked.
+- A statement of this job ends after two seconds, and the carrier is asked nothing that
+  was not marked as `invoking` in the pass's first five, so that a slow database does not
+  use up the time to store what the carrier answered. An operation that was not marked in
+  time stays `reserved` and is tried again. One whose mark was not confirmed may be
+  `invoking` although nothing was asked, and ends with an operator.
+- Storing the carrier's answer is tried again while the pass has time, when the database
+  refused it, for a lock held too long for example. The incumbent waits for the lock.
 - An operation that becomes `ambiguous` because its claim lapsed is named as left. The
   incumbent counts it as checked.
 - Both settle the other operations when one cannot be settled. The incumbent fails a pass
