@@ -8,6 +8,7 @@ publish = false
 native-postgres = ["chase-sets-projection-runner/native-postgres"]
 
 [dependencies]
+chase-sets-google-merchant = { path = "../../../../../../infrastructure/google-merchant/native" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 serde_json = "1"
 

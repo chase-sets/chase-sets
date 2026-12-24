@@ -3,9 +3,19 @@
 //! Neither reaches Google itself.
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
+
+#[cfg(test)]
+mod issues;
+#[cfg(test)]
+mod progress;
+#[cfg(test)]
+mod row_tests;
+#[cfg(test)]
+mod rows;
 #[cfg(test)]
 mod tests;
 
+pub use chase_sets_google_merchant::Mode;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -22,22 +32,6 @@ pub(crate) const CLEANUP: &str = "stale-cleanup";
 pub(crate) const REFRESH: &str = "scheduled-refresh";
 pub(crate) const MAINTENANCE_QUEUED: &str = "Google Shopping scheduled maintenance sync queued.";
 pub(crate) const DIAGNOSTICS_QUEUED: &str = "Google Shopping scheduled diagnostics refresh queued.";
-
-/// `GoogleShoppingSyncMode`: a dry run never sends anything to Google.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    DryRun,
-    Live,
-}
-
-impl Mode {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::DryRun => "dry-run",
-            Self::Live => "live",
-        }
-    }
-}
 
 /// What the worker's environment says of both jobs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,17 +124,25 @@ impl Queued {
     }
 }
 
-/// `enqueueIncrementalSyncJob` for the listings maintenance found, None when there are none.
-/// Each list names a listing once, but a row that changed between the two reads is in both.
-pub(crate) fn maintenance(mode: Mode, cleanup: &[String], refresh: &[String]) -> Option<Queued> {
-    let mut listings: Vec<&String> = cleanup.iter().collect();
-    let mut reasons: BTreeMap<_, _> = cleanup.iter().map(|id| (id, vec![CLEANUP])).collect();
-    for listing in refresh {
-        let known = reasons.entry(listing).or_insert_with(|| {
+/// `enqueueIncrementalSyncJob`: a sync of these listings, each named once with all the
+/// reasons it was given with, None when there are none.
+pub(crate) fn incremental<'a>(
+    mode: Mode,
+    requests: impl IntoIterator<Item = (&'a str, Vec<&'a str>)>,
+    message: &'static str,
+) -> Option<Queued> {
+    let mut listings = Vec::new();
+    let mut reasons = BTreeMap::new();
+    for (listing, given) in requests {
+        let known: &mut Vec<_> = reasons.entry(listing).or_insert_with(|| {
             listings.push(listing);
             Vec::new()
         });
-        known.push(REFRESH);
+        for reason in given {
+            if !known.contains(&reason) {
+                known.push(reason);
+            }
+        }
     }
     if listings.is_empty() {
         return None;
@@ -156,8 +158,17 @@ pub(crate) fn maintenance(mode: Mode, cleanup: &[String], refresh: &[String]) ->
             "requestedForAccountId": ACCOUNT,
         }),
         total: listings.len(),
-        message: MAINTENANCE_QUEUED,
+        message,
     })
+}
+
+/// The sync of what maintenance found. Each list names a listing once, but a row that
+/// changed between the two reads is in both.
+pub(crate) fn maintenance(mode: Mode, cleanup: &[String], refresh: &[String]) -> Option<Queued> {
+    let found = [(cleanup, CLEANUP), (refresh, REFRESH)]
+        .into_iter()
+        .flat_map(|(listings, why)| listings.iter().map(move |id| (id.as_str(), vec![why])));
+    incremental(mode, found, MAINTENANCE_QUEUED)
 }
 
 /// `processScheduledDiagnosticsRefresh`'s job for the rows Google was sent, None when there
