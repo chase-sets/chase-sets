@@ -284,6 +284,10 @@ function validChannelsCandidate(
       descriptors: [],
       resumeListings: vi.fn<ChannelsServices["ebayPublication"]["resumeListings"]>(),
     } satisfies ChannelsServices["ebayPublication"],
+    ebayNewListings: {
+      newListings: vi.fn<ChannelsServices["ebayNewListings"]["newListings"]>(),
+      processNewListings: vi.fn(async () => 0),
+    } satisfies ChannelsServices["ebayNewListings"],
     providerRegistry: channelProviderRegistry,
     ebaySellerSetupReconciliation: {
       sweep: vi.fn<ChannelsServices["ebaySellerSetupReconciliation"]["sweep"]>(),

@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
+import { identifyingCertificate } from "./condition";
 import { EbaySetupError } from "./setup-material";
+import { ebaySku, ebayVariation } from "./sku";
 import type { ChannelExistingOffer } from "../../listing-composition/domain/contracts";
 import { deriveChannelListingId } from "../../listing-composition/domain/canonical";
 import {
@@ -43,7 +45,8 @@ export type Stock = Readonly<{
   product: string | null;
   publishQuantity?: number;
   location: string;
-  condition: string;
+  // Null when eBay has no known equivalent: the copy can be recognized, never matched.
+  condition: string | null;
   graded: boolean;
   certificate: string | null;
   quantity: number;
@@ -124,6 +127,35 @@ export function parseMatchCommand(body: unknown): Command {
   return { intent, proof, choices, confirmUnknown: confirmUnknown === true };
 }
 
+// The copies a listing could be selling: the same slab, else the same ePID, else
+// the seller's own SKU. A slab's certificate outranks an ePID, which names a
+// printing. Stock repeats once per ePID it answers to, so each copy counts once.
+function copies(
+  stock: readonly Stock[],
+  listed: Readonly<{ product: string | null; variation: string | null; certificate: string | null }>,
+) {
+  const certificate = identifyingCertificate(listed.certificate);
+  const slab = certificate ? stock.filter((item) => item.certificate === certificate) : [];
+  const found = slab.length
+    ? slab
+    : stock.filter((item) =>
+        listed.product
+          ? item.product === listed.product
+          : [item.itemId, ebaySku(item.itemId)].some((sku) => ebayVariation(sku) === listed.variation),
+      );
+  return distinct(found);
+}
+function distinct(stock: readonly Stock[]) {
+  const key = (item: Stock) => JSON.stringify([item.listingId, item.itemId, item.location, item.condition]);
+  return [...new Map(stock.map((item) => [key(item), item])).values()];
+}
+
+// A listing that states no card condition, such as a sealed box, matches only
+// stock whose condition needs no descriptor either.
+function sameCondition(stocked: string | null, listed: string | null) {
+  return stocked !== null && (listed === null ? !stocked.startsWith("[") : stocked === listed);
+}
+
 // The scan itself is the committed link. A publication identity is installed
 // on the listing stream only after the seller approves the management preview.
 export function matchEbayListings(
@@ -192,13 +224,10 @@ export function matchEbayListings(
       offers.some(
         (other) => other !== offer && other.listingId === offer.listingId && other.variation === offer.variation,
       );
-    const identity = stock.filter((item) =>
-      offer.product
-        ? item.product === offer.product
-        : createHash("sha256").update(item.itemId).digest("hex") === offer.variation,
-    );
+    const identity = copies(stock, offer);
     const candidates = identity.filter(
       (item) =>
+        item.condition !== null &&
         item.condition === offer.condition &&
         (item.location === offer.location || adopted.has(offer.listingId)) &&
         item.quantity === offer.quantity &&
@@ -335,18 +364,16 @@ export function matchEbayListings(
   });
   const moves = new Set(command.intent === "adopt" ? command.choices : []);
   const adopt: string[] = [];
-  const itemHash = (item: Stock) => createHash("sha256").update(item.itemId).digest("hex");
   const legacyFacts = legacy.map((listing) => {
-    const identity = stock.filter((item) =>
-      listing.items.some((entry) =>
-        entry.product ? item.product === entry.product : entry.variation !== null && itemHash(item) === entry.variation,
-      ),
-    );
-    // Only a single-item listing can name one copy: the same quantity, grade and certificate.
+    const identity = distinct(listing.items.flatMap((entry) => copies(stock, entry)));
+    // Only a single-item listing can name one copy: the same quantity, condition,
+    // grade and certificate. A move is one way, so what could not be linked
+    // afterwards is not offered.
     const single = listing.items.length === 1 ? listing.items[0]! : null;
     const candidates = single
       ? identity.filter(
           (item) =>
+            sameCondition(item.condition, single.condition) &&
             item.quantity === single.quantity &&
             item.graded === (single.certificate !== null) &&
             item.certificate === single.certificate,
@@ -388,7 +415,7 @@ export function matchEbayListings(
     // A live listing outside Chase Sets reserves every copy it could be.
     for (const item of identity) heldItems.add(item.itemId);
     for (const entry of listing.items)
-      if (entry.product && !identity.some((item) => item.product === entry.product)) heldProducts.add(entry.product);
+      if (entry.product && !copies(stock, entry).length) heldProducts.add(entry.product);
     // A product eBay names but the inventory does not have is "missing": held,
     // never moved, and not a question about an unknown listing.
     let match: "matched" | "missing" | "unknown" | "unmatched" = identity.length

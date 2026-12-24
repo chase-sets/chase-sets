@@ -36,6 +36,7 @@ import { channelListingEventCodec } from "../../listing-composition/domain/codec
 import { deriveChannelSelectedOptionKey } from "../../listing-composition/domain/canonical";
 import type { ChannelListingDesiredStateChangedData } from "../../listing-composition/domain/contracts";
 import { buildChannelListingStateProjectionHandlers } from "../../listing-composition/read-model/state-projection";
+import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import { buildChannelOutboundOperationReactionHandlers } from "../../outbound-sync/integrations/listing-composition";
 import { createConnectorTransportRoutes, type ConnectorTransportRouteServices } from "../api/transport-routes";
 import { connectorTransportPolicy, type ConnectorPolicy } from "../domain/policy";
@@ -466,6 +467,13 @@ export function transportDatabase(
         if (handler) await handler(toTransportEvent(event));
       }
       return result.documentId;
+    },
+    /** Links an enqueued listing to its row in an export without a Condition column. */
+    async linkTcgplayerRow(listingId: string, externalKey: string) {
+      await pools.channels.query(
+        "UPDATE channels_channel_listing_links SET external_listing_id=$2 WHERE channel_listing_id=$1",
+        [`channel_${listingId}`, tcgplayerExternalListingId(externalKey, null)],
+      );
     },
     async enqueue(
       listingId: string,

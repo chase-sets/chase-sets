@@ -98,7 +98,7 @@ export function createEbayPublicationRuntime(deps: {
           setup: ebaySetupDeclaration(environment),
           publication: {
             execution: "inline",
-            // Chase Sets does not create eBay listings yet, and never composes one.
+            // New listings are created on the seller's request in new-listings.ts; none is ever composed.
             publishListing: async () => ({ kind: "rejected", code: "validation" }),
             updatePriceQuantity: (input) =>
               change(input, async (listing, grant) => {

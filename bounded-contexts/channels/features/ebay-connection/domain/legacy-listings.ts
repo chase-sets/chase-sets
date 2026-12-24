@@ -11,6 +11,9 @@ export type EbayLegacyItem = Readonly<{
   product: string | null;
   quantity: number | null;
   priceUsd: string | null;
+  // Comparable with the condition of stock. Null when the listing states no
+  // card condition, grader or grade.
+  condition: string | null;
   certificate: string | null;
   // A graded card states its grader, grade and certificate together.
   graded: "complete" | "partial" | "none";
@@ -54,7 +57,7 @@ export type LegacyBlocker =
   | "listed-twice"
   // No exact Catalog product with these options is in the seller's inventory.
   | "unmatched"
-  // The inventory has the product but not this copy in the listed quantity and grade.
+  // The inventory has the product but not this copy in the listed quantity, condition and grade.
   | "stock";
 
 // Moves at most this many listings per confirmation (five per eBay request).
