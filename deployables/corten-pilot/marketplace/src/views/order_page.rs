@@ -340,7 +340,7 @@ enum State {
     /// A payment was started and has neither succeeded nor failed yet.
     Confirming,
     Paid,
-    /// Packing began. Ordering says no more than that until a package arrives.
+    /// Paid and past cancelling. Ordering says no more than that until a package arrives.
     Started,
     PartDelivered,
     Delivered,
@@ -688,7 +688,7 @@ fn Now<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
         (_, State::Started) | (Side::Seller, State::Paid) | (Side::Buyer, State::PartDelivered)
     );
     let open = facts.cases().iter().find(|c| !closed(c));
-    // Once packing began, a buyer cancels by asking the seller.
+    // Past cancelling here, a buyer asks the seller to.
     let ask_to_cancel = facts.side == Side::Buyer && facts.state == State::Started;
     let problem = (facts.side == Side::Seller && facts.state != State::Cancelled).then_some("seller-cannot-fulfill");
     html! {
@@ -888,17 +888,20 @@ fn Total<'a>(t: OrdersMsg, p: Pilot, order: &'a OrderDetail) -> impl Render {
     }
 }
 
-/// What the seller is paid, in lines that add up to it. The buyer's shipping charge and the cost of
-/// Order Protection are one line, the difference between the payout and the items after their fee.
+/// What the seller is paid, in lines that add up to it. The seller agreement promises Order
+/// Protection and the shipping allowance each on their own; the allowance is what the buyer was not
+/// charged, so it is said beside the lines and not added to them.
 #[component(css = OrderPage)]
 fn Payout<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
     let o = facts.order;
     let (items, fee) = (cents(&o.item_subtotal_amount), cents(&o.marketplace_sales_fee_amount));
-    let shipping = cents(&o.seller_payout_amount) - (items - fee);
+    let protection = cents(&o.protection_allowance_amount);
+    let shipping = cents(&o.seller_payout_amount) - (items - fee - protection);
     let lines = vec![
         (t.list_items(), from_cents(t, items)),
         (p.order_sales_fee(), from_cents(t, -fee)),
-        (p.order_shipping_and_protection(), from_cents(t, shipping)),
+        (t.detail_buyer_protection(), from_cents(t, -protection)),
+        (p.order_payout_shipping(), from_cents(t, shipping)),
     ];
     html! {
         <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="order-total">
@@ -907,7 +910,12 @@ fn Payout<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
                 <p class={Muted}>{p.order_payout_cancelled()}</p>
             } else {
                 <Sums lines={lines} total={(t.list_seller_payout(), usd(t, &o.seller_payout_amount))} />
-                <p class={Muted}>{p.order_payout_postage()}</p>
+                <p class={Muted}>
+                    if cents(&o.shipping_allowance_amount) > 0 {
+                        {p.order_payout_allowance(usd(t, &o.shipping_allowance_amount))}" "
+                    }
+                    {p.order_payout_postage()}
+                </p>
             }
             if let Some(money) = facts.refunded() {
                 <p>{p.order_buyer_refunded(self::money(t, &money.refunded_amount, &money.currency_code))}</p>

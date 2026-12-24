@@ -9822,7 +9822,7 @@ fn order(id: &str, status: &str, unavailable: Option<&str>) -> Value {
         "order_id": id, "display_reference": format!("ORD-{}", id[4..].to_uppercase()), "source_type": "offer-acceptance",
         "source_reference_id": "off_1", "buyer_account_id": "acc_buyer", "buyer_display_name": "Collector Zero",
         "seller_account_id": "acc_seller", "seller_display_name": "Chase Sets", "shipping_option": "standard",
-        "item_subtotal_amount": "44.50", "shipping_allowance_amount": "1.77", "protection_amount": "0.45",
+        "item_subtotal_amount": "44.50", "shipping_allowance_amount": "1.77", "protection_allowance_amount": "0.45",
         "shipping_charge_amount": "12.82", "sales_tax_amount": "0.00", "total_amount": "57.32",
         "marketplace_sales_fee_amount": "3.17", "seller_item_net_amount": "41.33", "seller_payout_amount": "53.70",
         "terms_schedule_id": "ots_1", "terms_resolved_at": "2026-10-24T03:55:44.970Z",
@@ -10266,7 +10266,7 @@ async fn a_purchase_opens_with_where_it_stands_and_offers_what_fits() {
     assert!(shown.contains("Order paid The seller hasn’t started packing. You can cancel until they do."), "{shown}");
     assert!(html.contains("/account/purchases/ord_paid/cancel") && shown.contains("Paid Oct 25, 2026, 2:12 PM UTC"), "{html}");
     let (shown, html) = page("ord_packed").await;
-    assert!(shown.contains("The seller is working on your order It’s being packed or on its way."), "{shown}");
+    assert!(shown.contains("Order paid You can’t cancel this order now. View shipments"), "{shown}");
     assert!(!html.contains("/cancel\""), "{html}");
     let (shown, html) = page("ord_part").await;
     assert!(shown.contains("1 of 2 packages delivered"), "{shown}");
@@ -10275,7 +10275,12 @@ async fn a_purchase_opens_with_where_it_stands_and_offers_what_fits() {
     assert!(html.contains(r#"href="/account/reviews/rev_1""#), "the pilot's review page: {html}");
     // A delivered order can still be reported, says what was refunded and asks for its review.
     let (shown, html) = page("ord_arrived").await;
-    assert!(shown.contains("Delivered It arrived Oct 28, 2026. View shipments Report a problem"), "{shown}");
+    assert!(
+        shown.contains(
+            "Delivered It arrived Oct 28, 2026. Report most problems within 30 days of delivery. View shipments Report a problem"
+        ),
+        "{shown}"
+    );
     assert_eq!(hrefs(&html, "Report a problem"), ["/account/support?orderId=ord_arrived"], "{html}");
     assert!(shown.contains("Refund requested $5.00") && shown.contains("Refund issued"), "{shown}");
     assert!(shown.contains("Support cases SUP-HASPF77D Closed"), "{shown}");
@@ -10342,11 +10347,11 @@ async fn a_sale_shows_the_sellers_money_holds_and_a_cancel_that_asks_first() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
     assert!(shown.contains("All sales Sale ORD-SOLD Ordered Oct 25, 2026 by Collector Zero"), "{shown}");
-    assert!(shown.contains("You’ve started on this order Your shipments show the next step."), "{shown}");
+    assert!(shown.contains("Order paid The buyer can’t cancel it now. Your shipments show the next step."), "{shown}");
     // What the seller is paid, in lines that add up to it.
     assert!(
         shown.contains(
-            "What you’re paid Items $44.50 Sales fee -$3.17 Shipping and Order Protection $12.37 Your payout $53.70 Postage you buy isn’t included. The buyer was refunded $5.00. The buyer’s total is $57.32, with shipping and tax."
+            "What you’re paid Items $44.50 Sales fee -$3.17 Order Protection -$0.45 Shipping paid to you $12.82 Your payout $53.70 Your shipping allowance took $1.77 off the buyer’s shipping. Postage you buy isn’t included. The buyer was refunded $5.00. The buyer’s total is $57.32, with shipping and tax."
         ),
         "{shown}"
     );

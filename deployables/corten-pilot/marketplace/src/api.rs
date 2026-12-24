@@ -4161,8 +4161,9 @@ pub struct OrderDetail {
     pub seller_display_name: Option<String>,
     pub shipping_option: String,
     pub item_subtotal_amount: String,
+    /// The seller's allowance spent on shipping, and on Order Protection before that.
     pub shipping_allowance_amount: String,
-    pub protection_amount: Option<String>,
+    pub protection_allowance_amount: String,
     pub shipping_charge_amount: String,
     pub sales_tax_amount: String,
     pub total_amount: String,
