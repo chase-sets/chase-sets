@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/fulfillment/features/return-shipments/api/return-label-runner",
+  "holds": "The Fulfillment return label runner holds the label operations' reserve, outcome and put-back statements and the two reads of what is due, appends what follows to the return's stream, and binds both jobs to the shared runner.",
+  "manifest": "76bb47e3206e65fb2310fa5eb5695371ae3347082619820be97e034069f12f2f",
+  "consumers": {
+    "examples/fulfillment_return_label_runner_parity.rs": "f821a3ee7fc0cb86f79f66871dd9c51f6593ddeea1c2c618dd543cdd17a6f50f",
+    "src/lib.rs": "22006808cfdd9d48d63ab2c145175e5371dca2803088b311239e2ef2f78e3fff",
+    "src/postgres.rs": "e13aae71b4f0275738fbd218ee148f234c895748313e132156eac00d40abca94",
+    "src/tests.rs": "38b5f54d0096a62f7abd05b54c9154a063cb1982596a72ac5fd372bcb1ee7672"
+  }
+}
