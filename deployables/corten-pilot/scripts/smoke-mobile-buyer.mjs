@@ -1442,7 +1442,7 @@ async function checkoutAwaitingQuote(js, theme, forcedColors = "none") {
   await assertCheckoutRouteWidths(page);
   if (forcedColors === "active") await assertCheckoutForcedColors(page, "Update totals");
   const bar = page.locator(".checkout-page__bar");
-  const summary = page.locator(".phone-summary");
+  const summary = page.locator("[data-phone-summary]");
   await expect(page.locator('[data-commit="pay"]')).toHaveCount(0);
   await expect(bar.getByRole("button", { name: "Update totals" })).toBeVisible();
   await checkCheckoutInset(page);
@@ -1477,7 +1477,7 @@ async function foldedSummaries(js, theme, forcedColors = "none") {
     await page.context().addCookies([{ name: "chase_sets_session", value: session, url: origin }]);
     await page.setViewportSize({ width: 320, height: 740 });
     await visit(page, path);
-    const fold = page.locator("main .phone-summary");
+    const fold = page.locator("main [data-phone-summary]");
     const toggle = fold.locator(":scope > summary");
     const body = fold.locator(".phone-summary__body");
     await expect(fold).toHaveCount(1);
@@ -1519,7 +1519,7 @@ async function foldedSummaryOutlivesARedraw(theme) {
     await route.fulfill({ response: await route.fetch({ url: paid }) });
   });
   await visit(page, "/account/payments/pay_1");
-  const fold = page.locator("main .phone-summary");
+  const fold = page.locator("main [data-phone-summary]");
   await fold.locator(":scope > summary").tap();
   await expect(fold).toHaveAttribute("open");
   await expect(page.getByRole("heading", { name: "Payment complete" })).toBeVisible({ timeout: 15_000 });
@@ -1536,7 +1536,7 @@ async function checkoutRecordedPayment(js, theme, forcedColors = "none") {
   await assertCheckoutRouteFrame(page, "Continue to payment");
   await assertCheckoutRouteWidths(page);
   if (forcedColors === "active") await assertCheckoutForcedColors(page, "Continue to payment");
-  const summary = page.locator(".phone-summary");
+  const summary = page.locator("[data-phone-summary]");
   await expect(summary.locator("summary")).toContainText("$638.83");
   await summary.locator("summary").tap();
   await expect(summary.locator("[data-total]")).toHaveText("$638.83");
@@ -1726,7 +1726,7 @@ try {
     await visit(page, "/checkout/buy/session/chk_1");
     await page.setViewportSize({ width: 390, height: 844 });
     await checkCheckoutInset(page);
-    const mobileSummary = page.locator(".phone-summary");
+    const mobileSummary = page.locator("[data-phone-summary]");
     const toggle = mobileSummary.locator("summary");
     await expect(toggle.getByText("1 item", { exact: true })).toBeVisible();
     await expect(toggle.locator("svg")).toBeVisible();
@@ -1741,7 +1741,7 @@ try {
     await expect(mobileSummary).not.toHaveAttribute("open");
     await page.setViewportSize({ width: 390, height: 844 });
     await toggle.tap();
-    const quote = page.locator(".phone-summary dl.foil-panel__amounts");
+    const quote = page.locator("[data-phone-summary] dl.foil-panel__amounts");
     await expect(quote).toBeVisible();
     await expect(quote.locator("[data-total]")).toContainText("$638.83");
     await expect(quote.locator("[data-fee]")).toContainText("$18.83");
