@@ -10,7 +10,10 @@ use corten::{
 };
 use platform::{
     buttons::{destructive, outline, primary},
-    ui::table::{CellLabel, Table as KitTable, TableLayout, TableNumeric},
+    ui::{
+        badge::BadgeTone,
+        table::{CellLabel, Table as KitTable, TableLayout, TableNumeric},
+    },
 };
 
 use crate::{
@@ -23,7 +26,7 @@ use crate::{
         },
     },
     text::Com,
-    views::small,
+    views::{small, toned},
 };
 
 fn when(t: Com, at: &str) -> String {
@@ -477,9 +480,9 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
         let here = format!("/commerce/wallet-workbench/{}", segment(id));
         let sign_in = crate::sign_in::url::SignIn { ask: crate::sign_in::Ask::back_to(&here) }.href().to_string();
         let (standing, standing_tone) = match w.negative_balance_status.as_str() {
-            "collections" => (t.ww_standing_collections(), Danger),
-            "negative" => (t.ww_standing_negative(), Warning),
-            _ => (t.ww_standing_good(), Good),
+            "collections" => (t.ww_standing_collections(), BadgeTone::Destructive),
+            "negative" => (t.ww_standing_negative(), BadgeTone::Warning),
+            _ => (t.ww_standing_good(), BadgeTone::Success),
         };
         let restricted = match w.negative_balance_status.as_str() {
             "collections" => Some((Danger, t.ww_payout_restricted_collections_description())),
@@ -589,12 +592,12 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
                                     for row in &screen.adjustments {
                                         let refusal = scoped(row);
                                         let status_tone = match row.status.as_str() {
-                                            "requested" => Warning,
-                                            "approved" => Info,
-                                            "posted" => Good,
-                                            _ => Neutral,
+                                            "requested" => BadgeTone::Warning,
+                                            "approved" => BadgeTone::Info,
+                                            "posted" => BadgeTone::Success,
+                                            _ => BadgeTone::Neutral,
                                         };
-                                        let direction_tone = if row.direction == "credit" { Good } else { Danger };
+                                        let direction_tone = if row.direction == "credit" { BadgeTone::Success } else { BadgeTone::Destructive };
                                         <tr>
                                             <td>
                                                 <CellLabel>{t.ww_status()}</CellLabel>
@@ -697,7 +700,7 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
                                 </thead>
                                 <tbody>
                                     for entry in &screen.ledger {
-                                        let direction_tone = if entry.direction == "credit" { Good } else { Danger };
+                                        let direction_tone = if entry.direction == "credit" { BadgeTone::Success } else { BadgeTone::Destructive };
                                         let link = entry.payout_id.as_deref().and_then(payout);
                                         <tr>
                                             <td>

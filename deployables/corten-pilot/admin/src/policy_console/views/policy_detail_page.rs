@@ -6,14 +6,17 @@
 use corten::{form::DrawZone, prelude::*};
 use platform::{
     buttons::{outline, primary},
-    ui::table::{CellLabel, Table as KitTable, TableLayout},
+    ui::{
+        badge::BadgeTone,
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
 };
 
 use super::{status, when};
 use crate::{
     policy_console::{PolicyScreen, RevisionForm, url},
     text::Ops,
-    views::Here,
+    views::{Here, toned},
 };
 
 /// The runbook admin-web links every policy's page to.

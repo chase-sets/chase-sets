@@ -3,6 +3,7 @@
 //! funnel dashboard's link. The tables stack on a phone, a row a block of labelled lines.
 use corten::prelude::*;
 use platform::ui::{
+    badge::BadgeTone,
     progress::{Progress as KitProgress, ProgressSize, ProgressTone},
     stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
     table::{CellLabel, Table as KitTable, TableLayout},
@@ -11,6 +12,7 @@ use platform::ui::{
 use crate::{
     growth::campaign::{Analytics, FUNNEL_DASHBOARD, INVENTORY_SIZES, progress},
     text::Gro,
+    views::toned,
 };
 
 /// A game's words, or the API's value.

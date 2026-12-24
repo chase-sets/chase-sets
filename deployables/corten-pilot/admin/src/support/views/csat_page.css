@@ -95,15 +95,6 @@
 .nowrap {
   white-space: nowrap;
 }
-.pill {
-  display: inline-flex;
-  padding: 0.125rem 0.5rem;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  font-size: 0.75rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
 .pages {
   display: flex;
   flex-wrap: wrap;

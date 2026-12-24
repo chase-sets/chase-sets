@@ -8,13 +8,16 @@ use corten::{form::DrawZone, prelude::*};
 use jiff::Timestamp;
 use platform::{
     buttons::{destructive, outline, primary},
-    ui::table::{CellLabel, Table as KitTable, TableLayout},
+    ui::{
+        badge::BadgeTone,
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
 };
 
 use crate::{
     growth::promo::{Message, MessageForm, PromoScreen, Status, TONES, url},
     text::Gro,
-    views::small,
+    views::{small, toned},
 };
 
 /// The open sheet's title, which names it.
@@ -37,6 +40,15 @@ fn status_words(t: Gro, status: Status) -> &'static str {
         Status::Scheduled => t.promo_status_scheduled(),
         Status::Expired => t.promo_status_expired(),
         Status::Inactive => t.promo_status_inactive(),
+    }
+}
+
+fn status_tone(status: Status) -> BadgeTone {
+    match status {
+        Status::Active => BadgeTone::Success,
+        Status::Scheduled => BadgeTone::Info,
+        Status::Expired => BadgeTone::Warning,
+        Status::Inactive => BadgeTone::Neutral,
     }
 }
 
@@ -258,7 +270,7 @@ pub fn PromoPage<'a>(t: Gro, screen: &'a PromoScreen, marketplace: Option<&'a st
                                             <td>
                                                 <CellLabel>{t.promo_column_status()}</CellLabel>
                                                 <span
-                                                    class={Pill}
+                                                    class={toned(status_tone(message.status(now)))}
                                                     data-status={format!("{:?}", message.status(now)).to_lowercase()}
                                                 >
                                                     {status_words(t, message.status(now))}

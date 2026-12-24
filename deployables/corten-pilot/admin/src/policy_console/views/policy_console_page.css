@@ -52,16 +52,6 @@
   background: var(--color-danger-soft);
   color: var(--color-danger);
 }
-.tag {
-  display: inline-flex;
-  align-items: center;
-  justify-self: start;
-  padding: 0.125rem 0.5rem;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
 .scroll {
   overflow-x: auto;
   border: 1px solid var(--color-border);
@@ -86,20 +76,6 @@
 }
 .table tr:last-child td {
   border-bottom: 0;
-}
-.tag[data-tone="good"] {
-  border-color: var(--color-success);
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.tag[data-tone="warn"] {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
-}
-.tag[data-tone="neutral"] {
-  background: var(--color-surface);
-  color: var(--color-text-secondary);
 }
 .key {
   min-inline-size: 12rem;

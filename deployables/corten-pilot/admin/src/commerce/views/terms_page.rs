@@ -16,6 +16,7 @@ use crate::{
         usd,
     },
     text::{Com, Pilot},
+    views::toned_by_name,
 };
 
 /// The open sheet's title, which names it.
@@ -50,14 +51,9 @@ fn href(open: url::Open) -> String {
     url::Terms { open }.href()
 }
 
-#[component(css = TermsPage)]
+#[component]
 fn TermsBadge<'a>(words: &'a str, tone: &'static str) -> impl Render {
-    let tone = match tone {
-        "success" => Good,
-        "warning" => Warning,
-        _ => Neutral,
-    };
-    html! { <span class={toned(tone)}>{words}</span> }
+    html! { <span class={toned_by_name(tone)}>{words}</span> }
 }
 
 /// Two sets of terms side by side (`ComparisonModule`).

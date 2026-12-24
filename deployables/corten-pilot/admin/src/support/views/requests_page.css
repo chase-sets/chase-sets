@@ -81,37 +81,6 @@
   border: 1px solid var(--color-info);
   background: var(--color-info-soft);
 }
-.pill {
-  display: inline-flex;
-  align-items: center;
-  max-inline-size: 100%;
-  padding: 0.125rem 0.5rem;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  font-size: 0.75rem;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.danger {
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-  border-color: var(--color-danger);
-}
-.warning {
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
-  border-color: var(--color-warning);
-}
-.success {
-  background: var(--color-success-soft);
-  color: var(--color-success);
-  border-color: var(--color-success);
-}
-.neutral {
-  background: var(--color-surface);
-  color: var(--color-text-secondary);
-  border-color: var(--color-border-strong);
-}
 .tabs {
   display: flex;
   gap: var(--space-1);

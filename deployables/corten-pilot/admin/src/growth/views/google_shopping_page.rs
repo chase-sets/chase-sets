@@ -20,7 +20,7 @@ use platform::{
 use crate::{
     growth::google_shopping::{FILTERS, Job, LIMITS, REFRESH_DAYS, Row, ShoppingScreen, url},
     text::{Gro, Ops},
-    views::{LiveStatus, LiveWords, small},
+    views::{LiveStatus, LiveWords, small, toned_by_name},
 };
 
 /// admin-web's launch gate for live Merchant writes.
@@ -145,9 +145,9 @@ fn live_words(o: Ops) -> LiveWords {
 }
 
 /// A status as a badge: the API's words, in a tone.
-#[component(css = GoogleShoppingPage)]
+#[component]
 fn Badge<'a>(words: &'a str, tone: &'static str) -> impl Render {
-    html! { <span class={Badge} data-tone={tone}>{words}</span> }
+    html! { <span class={toned_by_name(tone)} data-tone={tone}>{words}</span> }
 }
 
 #[component(css = GoogleShoppingPage)]

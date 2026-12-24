@@ -8,7 +8,10 @@ use corten::{
 };
 use platform::{
     buttons::primary,
-    ui::table::{CellLabel, Table as KitTable, TableLayout},
+    ui::{
+        badge::BadgeTone,
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
 };
 
 use crate::{
@@ -17,16 +20,17 @@ use crate::{
         usd,
     },
     text::{Com, Pilot},
+    views::toned,
 };
 
 /// A status's pill, toned as admin-web's `statusTone` tones it.
-#[component(css = RecoveredPage)]
+#[component]
 fn Status<'a>(status: &'a str) -> impl Render {
     let tone = match status {
-        "sellable" | "transferred" => Good,
-        "disposed" | "merged" => Neutral,
-        "authenticity-review" | "awaiting-identification" => Warning,
-        _ => Accent,
+        "sellable" | "transferred" => BadgeTone::Success,
+        "disposed" | "merged" => BadgeTone::Neutral,
+        "authenticity-review" | "awaiting-identification" => BadgeTone::Warning,
+        _ => BadgeTone::Info,
     };
     html! { <span class={toned(tone)}>{status}</span> }
 }

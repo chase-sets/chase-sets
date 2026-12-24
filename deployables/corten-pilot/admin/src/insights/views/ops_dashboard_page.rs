@@ -10,6 +10,7 @@ use corten::{
 use platform::{
     buttons::primary,
     ui::{
+        badge::BadgeTone,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout},
         visually_hidden::VisuallyHidden,
@@ -23,6 +24,7 @@ use crate::{
         ratio_percent,
     },
     text::{Ops, Pilot},
+    views::toned,
 };
 
 /// The chart's box, as admin-web's `TimeSeriesChart` draws it: 640 by 220 with 12 of padding.

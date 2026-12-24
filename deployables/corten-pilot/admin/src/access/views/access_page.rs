@@ -18,8 +18,12 @@ use crate::{
         url::{self, ListQuery},
     },
     text::{Acc, Pilot},
+    views::toned,
 };
-use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
+use platform::ui::{
+    badge::BadgeTone,
+    table::{CellLabel, Table as KitTable, TableLayout},
+};
 
 /// A moment as admin-web's `formatDateTime` writes it, else the date's unavailable words.
 pub(super) fn when(t: Acc, at: Option<&str>) -> String {

@@ -12,12 +12,12 @@ use super::{status, when};
 use crate::{
     policy_console::{ConfirmForm, ConsoleScreen, context_label, url},
     text::Ops,
-    views::{Here, link_to, small},
+    views::{Here, link_to, small, toned_by_name},
 };
 
-#[component(css = PolicyConsolePage)]
+#[component]
 fn Pill(words: &'static str, tone: &'static str) -> impl Render {
-    html! { <span class={Tag} data-tone={tone}>{words}</span> }
+    html! { <span class={toned_by_name(tone)} data-tone={tone}>{words}</span> }
 }
 
 #[component(css)]

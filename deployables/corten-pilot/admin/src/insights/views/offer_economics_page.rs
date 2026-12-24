@@ -4,6 +4,7 @@
 //! block of labelled lines) and the order protection reserve.
 use corten::prelude::*;
 use platform::ui::{
+    badge::BadgeTone,
     stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
     table::{CellLabel, Table as KitTable, TableLayout},
 };
@@ -12,6 +13,7 @@ use super::{date, usd};
 use crate::{
     insights::{Snapshot, ratio_percent},
     text::Ops,
+    views::toned,
 };
 
 #[component(css = OfferEconomicsPage)]

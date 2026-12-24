@@ -10,7 +10,10 @@ use corten::{
 };
 use platform::{
     buttons::{outline, primary},
-    ui::stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+    ui::{
+        badge::BadgeTone,
+        stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+    },
 };
 
 use super::{detail_sheet, ids};
@@ -22,7 +25,7 @@ use crate::{
         url,
     },
     text::Ops,
-    views::{LiveStatus, LiveWords, PageHeader, link_to, small},
+    views::{LiveStatus, LiveWords, PageHeader, link_to, small, toned},
 };
 
 /// The states the State filter offers, in admin-web's order.
@@ -294,7 +297,7 @@ pub(crate) fn Nothing<'a>(title: &'a str, description: &'a str) -> impl Render {
 }
 
 /// A link drawn as a button: `compact` in a table row.
-#[component(css = ConsolePage)]
+#[component]
 pub(crate) fn LinkButton<'a>(href: &'a str, label: &'a str, compact: bool) -> impl Render {
     html! {
         if compact {
@@ -306,14 +309,14 @@ pub(crate) fn LinkButton<'a>(href: &'a str, label: &'a str, compact: bool) -> im
 }
 
 /// A state or a tone, as a pill.
-#[component(css = ConsolePage)]
+#[component]
 pub fn Pill<'a>(hue: Hue, label: &'a str) -> impl Render {
     let tone = match hue {
-        Hue::Danger => Danger,
-        Hue::Warning => Warning,
-        Hue::Accent => Accent,
-        Hue::Success => Success,
-        Hue::Neutral => Neutral,
+        Hue::Danger => BadgeTone::Destructive,
+        Hue::Warning => BadgeTone::Warning,
+        Hue::Accent => BadgeTone::Primary,
+        Hue::Success => BadgeTone::Success,
+        Hue::Neutral => BadgeTone::Neutral,
     };
     html! { <span class={toned(tone)}>{label}</span> }
 }

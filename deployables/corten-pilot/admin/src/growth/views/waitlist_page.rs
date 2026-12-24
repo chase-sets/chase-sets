@@ -9,6 +9,7 @@ use platform::{
     buttons::{outline, primary},
     search::{SearchBox, SearchGlyph},
     ui::{
+        badge::BadgeTone,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout},
     },
@@ -17,6 +18,7 @@ use platform::{
 use crate::{
     growth::waitlist::{INTERESTS, ROLES, WaitlistScreen, url},
     text::Gro,
+    views::toned,
 };
 
 fn when(t: Gro, at: &str) -> String {

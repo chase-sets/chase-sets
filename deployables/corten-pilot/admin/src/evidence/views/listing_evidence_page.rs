@@ -16,7 +16,7 @@ use super::{NONE, ids, kind, lifecycle, view_set, when};
 use crate::{
     evidence::{Choice, EvidenceScreen, KINDS, Posted, Row, Selectors, VIEW_SETS, url},
     text::{Ops, Pilot},
-    views::{Here, small},
+    views::{Here, small, toned_by_name},
 };
 use platform::buttons::{outline, primary};
 
@@ -225,7 +225,7 @@ pub fn ListingEvidencePage<'a>(o: Ops, p: Pilot, here: &'a Here, zone: &'a DrawZ
                             let (words, tone) = lifecycle(o, &document.lifecycle);
                             <li class={Version}>
                                 <div class={Line}>
-                                    <span class={Tag} data-tone={tone}>{words}</span>
+                                    <span class={toned_by_name(tone)} data-tone={tone}>{words}</span>
                                     <span class={Words}>{format!("{} v{}", document.policy_id, document.version)}</span>
                                 </div>
                                 <p class={(Muted, Words)}>{&document.hash}</p>

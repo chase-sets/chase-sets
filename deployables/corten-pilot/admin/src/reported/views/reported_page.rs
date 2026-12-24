@@ -11,6 +11,7 @@ use corten::{
 use platform::{
     buttons::{destructive, outline, primary},
     ui::{
+        badge::BadgeTone,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout},
     },
@@ -24,6 +25,7 @@ use crate::{
         url,
     },
     text::{Ops, Pilot},
+    views::toned,
 };
 
 /// A status's words, else the status as it is (admin-web's `statusLabel`).
@@ -118,7 +120,7 @@ fn reasons(item: &QueueItem) -> String {
 }
 
 /// A status's pill (`statusTone`).
-#[component(css = ReportedPage)]
+#[component]
 fn StatusPill<'a>(t: Ops, value: &'a str) -> impl Render {
     let words = status(t, value);
     html! {
@@ -432,7 +434,7 @@ fn evidence(alert: &RiskAlert) -> String {
     alert.evidence.iter().map(|(key, value)| format!("{key}: {}", shown(value))).collect::<Vec<_>>().join(", ")
 }
 
-#[component(css = ReportedPage)]
+#[component]
 fn RiskPill<'a>(t: Ops, value: &'a str) -> impl Render {
     let words = risk_status(t, value);
     html! {

@@ -10,6 +10,7 @@ use corten::{
 use platform::{
     buttons::{outline, primary},
     ui::{
+        badge::BadgeTone,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout},
     },
@@ -19,6 +20,7 @@ use serde_json::Value;
 use crate::{
     support::csat::{CONSENTS, CsatScreen, EXPORT_REASONS, ExportForm, OUTCOMES, RATINGS, ROLES, STATES, SURVEY, Slice, url},
     text::{Pilot, Sup},
+    views::toned,
 };
 
 /// A rate as admin-web shows it: a whole percent, else why there is none.

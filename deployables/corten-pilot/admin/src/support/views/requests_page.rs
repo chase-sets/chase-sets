@@ -27,6 +27,7 @@ use crate::{
         RemedyWorkflow, Row, STATUSES, attachment_id, countdown, url,
     },
     text::{Pilot, Sup},
+    views::toned_by_name,
 };
 
 /// The sheet's title, which names it.
@@ -112,16 +113,9 @@ fn when(t: Sup, at: Option<&str>) -> String {
 }
 
 /// A pill (`Badge`): its words and its tone.
-#[component(css = RequestsPage)]
+#[component]
 fn Tag<'a>(words: &'a str, tone: &'a str) -> impl Render {
-    html! {
-        match tone {
-            "danger" => <span class={toned(BadgeTone::Destructive)}>{words}</span>,
-            "warning" => <span class={toned(BadgeTone::Warning)}>{words}</span>,
-            "success" => <span class={toned(BadgeTone::Success)}>{words}</span>,
-            _ => <span class={toned(BadgeTone::Neutral)}>{words}</span>,
-        }
-    }
+    html! { <span class={toned_by_name(tone)}>{words}</span> }
 }
 
 /// A deadline's countdown and its time (`SupportDeadlineCountdown`).

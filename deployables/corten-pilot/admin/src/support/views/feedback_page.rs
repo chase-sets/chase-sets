@@ -10,6 +10,7 @@ use corten::{
 use platform::{
     buttons::{outline, primary},
     ui::{
+        badge::BadgeTone,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout},
         visually_hidden::VisuallyHidden,
@@ -19,6 +20,7 @@ use platform::{
 use crate::{
     support::feedback::{BulkForm, Entry, ItemForm, ItemScreen, ListScreen, STATUSES, TOPICS, WORKFLOWS, url},
     text::{Pilot, Sup},
+    views::toned,
 };
 
 /// A topic's words, else the topic as it is (admin-web's `topicLabel`).
@@ -69,7 +71,7 @@ fn when(t: Sup, at: Option<&str>) -> String {
 }
 
 /// A status's pill (`statusTone`).
-#[component(css = FeedbackPage)]
+#[component]
 fn StatusPill<'a>(t: Sup, value: &'a str) -> impl Render {
     let words = status(t, value);
     html! {

@@ -17,6 +17,7 @@ use platform::{
     buttons::{self, destructive, outline, primary},
     theme::gap_3,
     ui::{
+        badge::BadgeTone,
         stack::{Gap, Stack as KitStack},
         table::{CellLabel, Table as KitTable, TableLayout},
     },
@@ -34,7 +35,7 @@ use crate::{
     },
     auth::Viewer,
     text::{Acc, Pilot},
-    views::small,
+    views::{small, toned},
 };
 
 /// The one-time secret, which its Copy button copies.

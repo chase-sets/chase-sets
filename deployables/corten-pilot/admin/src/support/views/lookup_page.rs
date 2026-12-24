@@ -3,9 +3,9 @@
 //! a phone and beside it from 40rem) with a link to its admin page, "no record" when there is
 //! none, or the error banner when the lookup failed.
 use corten::prelude::*;
-use platform::buttons::primary;
+use platform::{buttons::primary, ui::badge::BadgeTone};
 
-use crate::{support::LookupScreen, text::Sup};
+use crate::{support::LookupScreen, text::Sup, views::toned};
 
 #[component(css)]
 pub fn LookupPage<'a>(t: Sup, screen: &'a LookupScreen) -> impl Render {

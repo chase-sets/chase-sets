@@ -6,6 +6,7 @@ use corten::{
     prelude::*,
 };
 use platform::ui::{
+    badge::BadgeTone,
     button::{Button, ButtonSize, ButtonVariant},
     stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
     table::{CellLabel, Table as KitTable, TableLayout},
@@ -14,9 +15,10 @@ use platform::ui::{
 use crate::{
     support::attention::{AttentionScreen, Item, duration, url},
     text::Sup,
+    views::toned,
 };
 
-#[component(css = FeedbackAttentionPage)]
+#[component]
 fn Priority<'a>(value: &'a str) -> impl Render {
     html! {
         match value {
