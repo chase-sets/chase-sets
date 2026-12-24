@@ -49,6 +49,7 @@
 .form {
   display: grid;
   gap: var(--space-4);
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   padding: var(--space-4);
   border: 1px solid var(--color-border);
@@ -112,6 +113,7 @@
 .column {
   display: grid;
   gap: var(--space-3);
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   min-width: 0;
 }
@@ -138,6 +140,8 @@
 .photos {
   display: grid;
   gap: var(--space-2);
+  /* A file input is as wide as its words, so the column must not grow to fit it. */
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -150,7 +154,7 @@
   background: var(--color-surface);
 }
 .photos input[type="file"] {
-  max-width: 100%;
+  width: 100%;
   min-height: var(--control-height);
 }
 .inline {
@@ -165,6 +169,7 @@
 .picker {
   display: grid;
   gap: var(--space-2);
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
 }
 .chosen {

@@ -32,7 +32,13 @@ async function capture(page, name, theme, js = true) {
   await page.evaluate(() => document.fonts.ready);
   const width = page.viewportSize().width;
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-  assert.ok(overflow <= 1, name + " overflows by " + overflow + "px at " + width);
+  const wide = await page.evaluate(() =>
+    Array.from(document.querySelectorAll("main *"))
+      .filter((node) => node.checkVisibility() && node.getBoundingClientRect().right > innerWidth + 1)
+      .slice(0, 5)
+      .map((node) => `${node.localName}.${node.className}`),
+  );
+  assert.ok(overflow <= 1, `${name} overflows by ${overflow}px at ${width}: ${wide.join(", ")}`);
   const forced = await page.evaluate(() => matchMedia("(forced-colors: active)").matches);
   const suffix = (js ? "" : "-no-script") + (forced ? "-forced" : "");
   const file = new URL(`../../../artifacts/corten-pilot/shop-${name}-${theme}-${width}${suffix}.png`, import.meta.url);

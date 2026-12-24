@@ -13626,7 +13626,7 @@ async fn the_fee_preview_draws_the_terms_or_the_apis_refusal() {
         ))
         .await;
     let page = text(&html);
-    assert!(page.contains("At $45.00 you get $40.50 for each one sold, after a $4.50 sales fee and before shipping."), "{page}");
+    assert!(page.contains("At $45.00 you get $40.50 for each one sold, after a $4.50 sales fee, before shipping and order protection."), "{page}");
     assert!(page.contains("If you create the listing now, it keeps this sales fee."), "{page}");
     let (_, _, html) =
         pilot.send(get(&format!("{LISTING_NEW}?inventoryItemId=inv_etb&priceAmount=1.00&preview=1"), Some("lister"))).await;
