@@ -468,8 +468,13 @@ pub const SUBMITTED_OFFERS: &[Component] =
     &[SubmittedOffersPage, submitted_offers_page::handlers::COMPONENT, MarketFollowing, platform::ui::checkbox::Checkbox];
 
 /// The account's orders (`/account/purchases` and `/account/sales`).
-pub const ORDERS: &[Component] =
-    &[OrderPage, OrderReviewPage, order_review_page::draft::COMPONENT, crate::order_history::HistoryPage];
+pub const ORDERS: &[Component] = &[
+    OrderPage,
+    OrderReviewPage,
+    order_review_page::draft::COMPONENT,
+    crate::order_history::HistoryPage,
+    crate::sale_earnings::EarningsPage,
+];
 /// The buyer's shipment pages (Fulfillment's).
 pub const SHIPMENTS: &[Component] = &[
     ShipmentPage,

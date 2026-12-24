@@ -636,6 +636,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // Accounts with no orders yet; `first_sale_channels` may see its channels too.
             "first_sale" => actor(&["orders.view", "listings.view"]),
             "first_sale_channels" => actor(&["orders.view", "listings.view", "channels.view"]),
+            "earner" => actor(&["orders.view", "listings.view", "channels.view", "inventory.view", "payouts.view"]),
             "history_seller" => actor(&["orders.view","orders.manage","listings.view","channels.view","channels.manage"]),
             "sync_hold" | "sync_clear" | "sync_down" | "sync_slow" | "no_channel" | "orders_down" => {
                 actor(&["orders.view", "listings.view", "channels.view"])
@@ -918,6 +919,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     }
     if let Some(answer) = unlisted_stock_api(session, &method, &uri, &body) {
         return answer;
+    }
+    if uri.path() == "/api/channels/sale-earnings" && method == Method::GET {
+        return sale_earnings_api(session, uri.query().unwrap_or_default());
     }
     if uri.path() == "/api/channels/order-history" && method == Method::POST {
         assert_eq!(headers["content-type"], "text/csv");
@@ -11015,6 +11019,84 @@ async fn imported_order_history_is_read_only_and_counts_observed_orders() {
         assert!(answer.contains("Already recorded: 1"), "{answer}");
     }
     assert_eq!(pilot.send(get(uri, Some("looker"))).await.0, StatusCode::FORBIDDEN);
+}
+
+/// The earnings read. One page of a period with a complete, a losing, a waiting and an unknown sale.
+fn sale_earnings_api(session: &str, query: &str) -> Response {
+    if session != "earner" {
+        return refusal(StatusCode::FORBIDDEN, "authorization_forbidden", "authorization_forbidden");
+    }
+    let none = json!({"total":0,"fees":0,"postage":0,"cost":0});
+    let days = if query.contains("days=7&") { 7 } else { 30 };
+    if days == 7 {
+        return Json(json!({"days":7,"limited":false,"orderCount":0,"completeCount":0,"missing":none,"gross":"0.00","refund":"0.00",
+            "fees":"0.00","postage":"0.00","cost":"0.00","earned":"0.00","estimated":false,"items":[],"next":null,"previous":null}))
+        .into_response();
+    }
+    let sale = |number: &str, earned: Value, missing: Value, estimated: bool| {
+        json!({"orderNumber":number,"soldAt":"2026-12-12T12:00:00Z","quantity":2,"gross":"21.50","refund":"0.00","fees":"2.80",
+            "postage":"5.01","cost":"7.00","earned":earned,"missing":missing,"estimated":estimated,"uncostedItemId":null})
+    };
+    Json(json!({"days":90,"limited":false,"orderCount":44,"completeCount":2,"missing":{"total":1,"fees":0,"postage":41,"cost":1},
+        "gross":"43.00","refund":"21.50","fees":"5.60","postage":"10.02","cost":"14.00","earned":"-8.12","estimated":true,
+        "items":[
+            sale("SHOP-1", json!("6.69"), json!([]), false),
+            sale("SHOP-2", json!("-14.81"), json!([]), true),
+            sale("SHOP-3", json!("18.70"), json!(["postage","cost"]), false),
+            sale("SHOP-4", json!(null), json!(["total","postage"]), false),
+        ],"next":40,"previous":0}))
+    .into_response()
+}
+
+#[tokio::test]
+async fn what_sales_earned_leads_with_the_total_and_names_every_missing_part() {
+    let pilot = Pilot::new().await;
+    let (status, _, page) = pilot.send(get("/account/sales/earnings?days=90&offset=20", Some("earner"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(pilot.stand.calls.lock().unwrap().iter().any(|c| c.path == "/api/channels/sale-earnings?days=90&offset=20"));
+    let copy = text(&page);
+    for fact in [
+        "Lost $8.12 From 2 sales Estimate",
+        "Refunds $21.50",
+        "Card cost $14.00",
+        "42 sales are left out",
+        "1 has no order total from TCGplayer",
+        "41 have no label bought here",
+        "1 has a card without a cost",
+        "Order SHOP-1 Dec 12, 2026, items: 2 Earned $6.69",
+        "Lost $14.81 Estimate",
+        "$18.70 so far Not included yet: postage, card cost",
+        "Not known yet Not included yet: order total, postage",
+    ] {
+        assert!(copy.contains(fact), "{fact}: {copy}");
+    }
+    assert!(!copy.contains("waiting for TCGplayer's fees") && !copy.contains("$0.00"), "nothing unknown is zero: {copy}");
+    assert_eq!(hrefs(&page, "Older sales"), ["/account/sales/earnings?days=90&amp;offset=40"]);
+    assert_eq!(hrefs(&page, "Newer sales"), ["/account/sales/earnings?days=90"]);
+    assert_eq!(hrefs(&page, "Last 30 days"), ["/account/sales/earnings"]);
+    assert!(page.contains(r#"aria-current="page">Last 90 days</a>"#), "{page}");
+
+    let (_, _, empty) = pilot.send(get("/account/sales/earnings?days=7", Some("earner"))).await;
+    assert!(text(&empty).contains("No TCGplayer sales in the last 7 days.") && !text(&empty).contains("Earned $"), "{empty}");
+    // A period the page does not offer is the usual one, not an error.
+    let (status, _, _) = pilot.send(get("/account/sales/earnings?days=31", Some("earner"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(pilot.stand.calls.lock().unwrap().iter().any(|c| c.path == "/api/channels/sale-earnings?days=30&offset=0"));
+}
+
+#[tokio::test]
+async fn what_sales_earned_is_offered_only_to_someone_who_may_see_costs_and_fees() {
+    let pilot = Pilot::new().await;
+    let link = r#"href="/account/sales/earnings""#;
+    let (_, _, sales) = pilot.send(get("/account/sales", Some("earner"))).await;
+    assert!(sales.contains(link), "{sales}");
+    for who in ["merchant", "history_seller"] {
+        let (_, _, sales) = pilot.send(get("/account/sales", Some(who))).await;
+        assert!(!sales.contains(link), "{who}: {sales}");
+        assert_eq!(pilot.send(get("/account/sales/earnings", Some(who))).await.0, StatusCode::FORBIDDEN, "{who}");
+    }
+    let (_, _, purchases) = pilot.send(get("/account/purchases", Some("earner"))).await;
+    assert!(!purchases.contains(link), "{purchases}");
 }
 
 #[tokio::test]
