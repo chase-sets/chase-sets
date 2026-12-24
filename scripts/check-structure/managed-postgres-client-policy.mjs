@@ -329,7 +329,7 @@ const categoryHost = {
     "src/projections/shared.rs": "21070230587930c36e1f0b51b7c2f486394b7899f14be6a5bb3a6f5baa7f6e22",
     // The registry of scheduled jobs served through the shared runner's job pass.
     "src/projections/jobs.rs": "3453fa5ad40a2a059133a9bd6b6703d93cd4da699fba6a2e9dbc31fd856af677",
-    "src/projections/tests.rs": "9cdb9ef0d23d901314b929a54fa5cb464161621927005361cdf208a38317f81c",
+    "src/projections/tests.rs": "0237516c65d4e7800bea7bf15d0744400cc127510503ffb0f058bc1737164d95",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "6fab1d8225f485f758d0daef5189b008a65c90fe3f34715c2df18d28cd92b9f9",
   },
