@@ -1,12 +1,23 @@
 //! What a label purchase asks EasyPost for.
 use serde_json::{Value, json};
 
+/// EasyPost's names, in lower case, for the USPS services Fulfillment asks for by another
+/// name (`uspsServices`).
+pub(crate) const SERVICES: [(&str, &str); 6] = [
+    ("usps_ground_advantage", "groundadvantage"),
+    ("usps_priority", "priority"),
+    ("priority_express", "express"),
+    ("media_mail", "mediamail"),
+    ("usps_first", "first"),
+    ("usps_first_class_mail", "first"),
+];
+
 /// One label to buy (`PurchaseUspsLabelRequest`), as EasyPost is asked for it. It holds
 /// two addresses, so nothing prints it.
 pub struct Order {
     pub(crate) shipment: Value,
-    /// The USPS service, in lower case.
-    service: String,
+    /// The USPS service by EasyPost's name, in lower case.
+    pub(crate) service: String,
     pub(crate) insurance: Option<String>,
 }
 
@@ -42,7 +53,7 @@ impl Order {
                 "parcel": parcel,
                 "options": options,
             }),
-            service: required(request, "serviceLevel")?.to_lowercase(),
+            service: service(required(request, "serviceLevel")?),
             insurance: given(request, "insuranceAmount")?.map(str::to_owned),
         })
     }
@@ -65,6 +76,13 @@ impl Order {
         let covered = shipment.get("insurance").and_then(Value::as_str);
         covered.is_some_and(|covered| covers(asked, covered))
     }
+}
+
+/// `uspsService`
+fn service(asked: &str) -> String {
+    let asked = asked.to_lowercase();
+    let known = SERVICES.iter().find(|(name, _)| *name == asked);
+    known.map_or(asked, |(_, name)| (*name).to_owned())
 }
 
 /// `providerInsuranceMatches`: the same amount, with at least two decimals.
