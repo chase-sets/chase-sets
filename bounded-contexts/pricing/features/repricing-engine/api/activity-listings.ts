@@ -27,8 +27,11 @@ export async function withListingNames<Row extends Pick<RepricingActivityRow, "l
       ? await readNames(
           accountId,
           rows.map(({ listingId }) => listingId),
-        ).catch(() => {
-          console.warn("pricing.repricing-activity.listing-names-read-failed");
+        ).catch((error: unknown) => {
+          console.warn("pricing.repricing-activity.listing-names-read-failed", {
+            errorName: error instanceof Error ? error.name : "unknown",
+            errorCode: (error as Readonly<{ code?: unknown }> | null)?.code ?? null,
+          });
           return undefined;
         })
       : undefined;

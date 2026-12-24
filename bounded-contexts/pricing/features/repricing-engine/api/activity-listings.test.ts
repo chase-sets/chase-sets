@@ -34,12 +34,15 @@ describe("the listings a page of repricing activity is about", () => {
   it("keeps the activity without calling a listing missing when the names cannot be read", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const failing: SellerListingNamesReader = async () => {
-      throw new Error("synthetic outage");
+      throw Object.assign(new Error("synthetic outage"), { code: "42703" });
     };
     const unnamed = rows.map((row) => ({ ...row, listing: { status: "unavailable" } }));
 
     expect(await withListingNames("acc_1", rows, failing)).toEqual(unnamed);
-    expect(warn).toHaveBeenCalledExactlyOnceWith("pricing.repricing-activity.listing-names-read-failed");
+    expect(warn).toHaveBeenCalledExactlyOnceWith("pricing.repricing-activity.listing-names-read-failed", {
+      errorName: "Error",
+      errorCode: "42703",
+    });
     expect(await withListingNames("acc_1", rows, undefined)).toEqual(unnamed);
   });
 });
