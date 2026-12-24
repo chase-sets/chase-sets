@@ -636,13 +636,16 @@ pub struct Sources<'a> {
 /// it, and the others ignore it. A reaction, all of whose members are one,
 /// attests that it is, and is served only with the worker's wake decision
 /// (`wakes_variable`); so is a group a member of which signals, which attests
-/// nothing more.
+/// nothing more. A group whose handlers read further databases
+/// (`Projection::READS`) is served only with those contexts' bindings, which it
+/// attests after its target's in that order.
 pub struct MultiGroup {
     pub name: &'static str,
     pub members: &'static [Member],
     pub indexing: bool,
     pub reaction: bool,
     pub signals: bool,
+    pub reads: &'static [&'static str],
     pub verbs: [&'static str; 4],
     pub run: for<'a> fn(&'a Sources<'a>, &'a str, bool) -> Boxed<'a, GroupApplied>,
     pub recover: for<'a> fn(&'a Sources<'a>, &'a str, bool, Request) -> Boxed<'a, GroupRecovered>,
@@ -744,6 +747,10 @@ macro_rules! multi_groups {
             const INDEXING: &[&str] = &[$(stringify!($ty))?];
             const REACTION: &[bool] = &[$(<runner::postgres::$reaction as Projection>::REACTION)?];
             const SIGNALS: &[bool] = &[$(<runner::postgres::$signals as Projection>::SIGNALS)?];
+            const READS: &[&[&str]] = &[
+                $(<runner::postgres::$reaction as Projection>::READS,)?
+                $(<runner::postgres::$signals as Projection>::READS,)?
+            ];
             MultiGroup {
                 name: $name,
                 members: &[$(Member {
@@ -754,6 +761,10 @@ macro_rules! multi_groups {
                 indexing: !INDEXING.is_empty(),
                 reaction: matches!(REACTION, [true]),
                 signals: matches!(SIGNALS, [true]),
+                reads: match READS {
+                    [reads] => reads,
+                    _ => &[],
+                },
                 verbs: [
                     concat!($name, ".run"),
                     concat!($name, ".recover"),
@@ -771,7 +782,7 @@ macro_rules! multi_groups {
 // The same naming rule as GROUPS, and no name in both registries. Each member is
 // one of the runner's subscriptions, in the order its runner replays them. A
 // reaction names one member's type, whose `REACTION` says so for every member (a
-// group is one kind), and a group that signals names the member's type whose
+// group is one kind) and whose `READS` are the group's, and a group that signals names the member's type whose
 // `SIGNALS` says so.
 multi_groups! {
     "affected-line" => chase_sets_support_affected_line_amount_runner,

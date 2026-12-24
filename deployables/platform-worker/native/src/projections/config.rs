@@ -110,6 +110,7 @@ fn optional_contexts() -> Option<Vec<&'static str>> {
         .chain(multi)
         .flat_map(|replay| [replay.source, replay.target])
         .chain(GROUPS.iter().flat_map(|group| group.further()))
+        .chain(MULTI_GROUPS.iter().flat_map(|group| group.reads.iter().copied()))
         .chain(JOBS.iter().flat_map(HostedJob::contexts));
     for context in named {
         if context == "control" {
@@ -139,6 +140,13 @@ fn registry_valid() -> bool {
         shared::valid_name(group.name)
             && !["category", "search", "picker"].contains(&group.name)
             && group.valid()
+            && group.reads.iter().enumerate().all(|(i, context)| {
+                *context != "discovery"
+                    && group.members.iter().all(|member| {
+                        ![member.replay.source, member.replay.target].contains(context)
+                    })
+                    && !group.reads[..i].contains(context)
+            })
             && GROUPS.iter().all(|other| other.name != group.name)
             && MULTI_GROUPS[..i]
                 .iter()
@@ -342,7 +350,8 @@ impl Config {
                 multi
                     .iter()
                     .flat_map(|m| m.group.members)
-                    .flat_map(|member| [member.replay.source, member.replay.target]),
+                    .flat_map(|member| [member.replay.source, member.replay.target])
+                    .chain(multi.iter().flat_map(|m| m.group.reads.iter().copied())),
             )
             .chain(jobs.iter().flat_map(|j| j.job.contexts()))
             .collect();
@@ -423,8 +432,9 @@ impl Config {
     pub fn further(&self) -> Option<Vec<(&'static str, Endpoint<'_>)>> {
         let mut further: Vec<(&str, Endpoint<'_>)> = Vec::new();
         let groups = self.shared.iter().flat_map(|s| s.group.further());
+        let multi = self.multi.iter().flat_map(|m| m.group.reads.iter().copied());
         let jobs = self.jobs.iter().flat_map(|j| j.job.further.iter().copied());
-        for context in groups.chain(jobs) {
+        for context in groups.chain(multi).chain(jobs) {
             if !further.iter().any(|(named, _)| *named == context) {
                 let target = self.bound(context)?;
                 further.push((context, target.endpoint(self.comment.as_deref())));
@@ -534,11 +544,13 @@ impl Config {
     }
 
     /// A selected multi-source group's attested binding: each member's source
-    /// in member order, the group's target, then the control plane, each once.
+    /// in member order, the group's target, the further contexts it reads, then
+    /// the control plane, each once.
     pub fn multi_binding(&self, group: &MultiGroup) -> Option<String> {
         self.multi_socket(group.name)?;
         let mut contexts: Vec<&str> = group.members.iter().map(|m| m.replay.source).collect();
         contexts.push(group.members.first()?.replay.target);
+        contexts.extend(group.reads);
         self.attest_all(&contexts)
     }
 

@@ -50,7 +50,7 @@ pub async fn retry_fenced(
 
 /// `getInventoryItemSupply`, for the quantity alone. An item without its
 /// location has none.
-const SUPPLY: &str = "SELECT (item.total_quantity::bigint - active_holds.held_quantity)::bigint
+pub const SUPPLY: &str = "SELECT (item.total_quantity::bigint - active_holds.held_quantity)::bigint
      FROM marketplace_supply_items AS item
      INNER JOIN marketplace_supply_locations AS location
        ON location.storage_location_id = item.storage_location_id
@@ -64,7 +64,7 @@ const SUPPLY: &str = "SELECT (item.total_quantity::bigint - active_holds.held_qu
 
 /// `discoverInventoryListingIds`: the listings created for an item before any
 /// was registered. Each id is what follows the stream's 20 character prefix.
-const CREATED: &str = "SELECT substr(stream_id, 21) FROM event_store_events
+pub const CREATED: &str = "SELECT substr(stream_id, 21) FROM event_store_events
      WHERE event_type = 'marketplace.listing.created'
        AND starts_with(stream_id, 'marketplace.listing-')
        AND payload->'inventoryItemId' = to_jsonb($1::text)";
@@ -168,7 +168,7 @@ fn stopped(stop: Stop) -> Error {
 
 /// `createMarketplaceSystemContext`: the fact's own tenant, audit and trace are
 /// left behind.
-fn system(account: &str) -> Context {
+pub fn system(account: &str) -> Context {
     Context {
         audit: Audit {
             performed_by_user_id: "usr_marketplace_system".into(),

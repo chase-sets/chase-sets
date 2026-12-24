@@ -18,10 +18,10 @@ import { NATIVE_JOBS, nativeJobFurtherContexts, type NativeJobName } from "./nat
  * worker's decision whether those appends notify the wake relay. A single-source
  * group whose facts the API also applies as it commits them declares
  * `inlineApply`; its runner passes over a fact the API has applied. A
- * single-source group whose runner opens sessions on other databases names their contexts in
+ * group whose runner opens sessions on other databases names their contexts in
  * `furtherContextNames`, in the order the host's registry holds them: first the
- * one whose request terminals its writes settle, then those its handler reads.
- * Its host binds and attests each, and opens one more session at a time for them.
+ * one whose request terminals its writes settle (a single-source group's only),
+ * then those its handlers read. Its host binds and attests each, and opens one more session at a time for them.
  * A single-source group whose TypeScript subscription reads events it has no
  * handler for lists them in `unhandledEventTypes`; its runner passes over them too.
  * A group whose runner creates orders with the zero-tax quote declares
