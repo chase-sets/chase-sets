@@ -2775,7 +2775,6 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright-chromium
           PLAYWRIGHT_INSTALL_SITE: platform-production-deploy-staging
-          PLAYWRIGHT_INSTALL_POLICY: single-attempt
           PLAYWRIGHT_INSTALL_ATTEMPT: "1"
         run: |
           set +e
