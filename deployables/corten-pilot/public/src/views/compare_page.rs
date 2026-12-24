@@ -9,6 +9,8 @@ use corten::{
     prelude::*,
 };
 
+use platform::buttons::{outline, primary};
+
 use super::home_page::{Icon, IconName, WaitlistFormId, handlers};
 use crate::{
     compare::{self, Calculator, Competitor, MAX_CARDS, Schedule},
@@ -129,14 +131,14 @@ pub fn ComparePage<'a>(
                 <p class={Muted}>{c.cta_text()}</p>
                 <div class={Actions}>
                     <a
-                        class={(Button, Primary)}
+                        class={primary()}
                         href={crate::app::url::files::Home.at(WaitlistFormId)}
                         data-cta={&section}
                         data-target="waitlist_form"
                     >
                         {t.nav_waitlist()}
                     </a>
-                    <a class={(Button, Secondary)} href={crate::app::url::sales_fees::SalesFees.href()}>{t.nav_seller_fees()}</a>
+                    <a class={outline()} href={crate::app::url::sales_fees::SalesFees.href()}>{t.nav_seller_fees()}</a>
                 </div>
             </div>
             <p class={Note}>
@@ -215,7 +217,7 @@ pub fn FeeCalculator<'a>(t: HomeMsg, c: CompareMsg, p: Pilot, calculator: &'a Ca
                     </div>
                 </div>
                 <div class={Actions} on:connect={handlers::conceal(target)}>
-                    <button class={(Button, Secondary)} type="submit">{p.compare_calculate()}</button>
+                    <button class={outline()} type="submit">{p.compare_calculate()}</button>
                 </div>
             </form>
             if let (Some((ours, tcgplayer, ebay)), Some(total), Some(price), Some(cards)) =
@@ -267,7 +269,7 @@ pub fn FeeCalculator<'a>(t: HomeMsg, c: CompareMsg, p: Pilot, calculator: &'a Ca
                     if let Some(share) = &calculator.share {
                         <div class={Actions}>
                             <button
-                                class={(Button, Secondary, Small)}
+                                class={outline()}
                                 type="button"
                                 hidden
                                 data-value={share}
@@ -284,7 +286,7 @@ pub fn FeeCalculator<'a>(t: HomeMsg, c: CompareMsg, p: Pilot, calculator: &'a Ca
             <div class={Card}>
                 <div class={Actions}>
                     <span class={Badge}>{t.home_fee_calculator_founders_badge()}</span>
-                    <a class={(Button, Secondary, Small)} href={crate::app::url::Founders.href()}>
+                    <a class={outline()} href={crate::app::url::Founders.href()}>
                         {t.home_fee_calculator_founders_action()}
                     </a>
                 </div>
@@ -293,7 +295,7 @@ pub fn FeeCalculator<'a>(t: HomeMsg, c: CompareMsg, p: Pilot, calculator: &'a Ca
             <p class={Note}>{t.home_fee_calculator_source_note()}</p>
             <div>
                 <a
-                    class={(Button, Secondary, Small)}
+                    class={outline()}
                     href={other.path()}
                     data-cta="fee_calculator"
                     data-target={format!("compare_{}", other.slug())}

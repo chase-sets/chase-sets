@@ -11,11 +11,13 @@
 use corten::prelude::*;
 use platform::{
     brand_mark::BrandMark,
+    buttons::{outline, primary},
     glyphs,
     ink_foil::{AmountBreakdown, AmountLine},
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
     ui::{
+        button::{Button as KitButton, ButtonSize, ButtonVariant},
         icon::Icon as KitIcon,
         motion::{Effect, Motion},
         orientation::{OrientationPath, OrientationRail},
@@ -323,7 +325,7 @@ fn ShippingExample(t: HomeMsg) -> impl Render {
         <div class={ExampleBody} id={CompareShippingId} tabindex="-1">
             <div class={ExampleHead}>
                 <span class={Eyebrow}>{t.home_collection_example()}</span>
-                <a class={(Button, Secondary)} href={CollectionId.fragment()} on:click={handlers::dismiss(event, target)}>
+                <a class={outline()} href={CollectionId.fragment()} on:click={handlers::dismiss(event, target)}>
                     {t.home_collection_close()}
                 </a>
             </div>
@@ -537,7 +539,7 @@ fn SignupPanel<'a>(t: HomeMsg, screen: &'a Screen, panel: Panel) -> impl Render 
                 <input type="hidden" name="utm_content" value={text(&source.utm_content)}>
                 <input type="hidden" name="utm_term" value={text(&source.utm_term)}>
                 <input type="hidden" name="referred_by_signup_id" value={text(&source.referred_by)}>
-                <button class={(Button, Primary, Block, (!hero).then_some(ButtonLarge))} type="submit">
+                <button class={(KitButton { variant: ButtonVariant::Primary, size: ButtonSize::Lg }, Button, Block)} type="submit">
                     {t.waitlist_submit()}
                     <KitIcon glyph={glyphs::CHEVRON_RIGHT} />
                 </button>
@@ -594,7 +596,7 @@ fn Roster<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
             <div class={RosterGrid}>
                 for game in Game::ROSTER {
                     <a
-                        class={(Button, ButtonLarge, if screen.landing.game == Some(game) { Primary } else { Secondary })}
+                        class={(if screen.landing.game == Some(game) { primary() } else { outline() }, Button)}
                         href={screen.landing.roster_href(game)}
                         data-cta="game_roster"
                         data-target={game.slug()}
@@ -696,7 +698,7 @@ fn Fees<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
             </details>
             <div>
                 <a
-                    class={(Button, Secondary)}
+                    class={outline()}
                     href={crate::compare::Competitor::Tcgplayer.path()}
                     data-cta="fee_comparison"
                     data-target="compare_tcgplayer"
@@ -723,7 +725,7 @@ fn Founders<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
             </div>
             <div>
                 <a
-                    class={(Button, Secondary)}
+                    class={(outline(), Button)}
                     href={crate::app::url::Founders.href()}
                     data-cta="founders_offer"
                     data-target="founders_terms"
@@ -759,7 +761,7 @@ fn FinalCta<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
                     if let Some(discord) = &screen.discord {
                         <div class={Actions}>
                             <a
-                                class={(Button, ButtonLarge, Secondary)}
+                                class={KitButton { variant: ButtonVariant::Outline, size: ButtonSize::Lg }}
                                 href={discord}
                                 target="_blank"
                                 rel="noopener noreferrer"
@@ -801,7 +803,7 @@ fn Faq<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
             </div>
             <div>
                 <a
-                    class={(Button, Secondary)}
+                    class={outline()}
                     href={crate::app::url::help::HelpArticle { category: "getting-started", slug: "frequently-asked-questions" }}
                     data-cta="faq"
                     data-target="faq"
@@ -822,7 +824,7 @@ fn Sticky(t: HomeMsg) -> impl Render {
     html! {
         <div class={StickyBottom} data-sticky="mobile" hidden>
             <span class={StickyLabel}>{t.home_sticky_cta_label()}</span>
-            <a class={(Button, Primary, Block)} href={&to} data-cta="mobile_sticky" data-target="waitlist_form_final">
+            <a class={(primary(), Button, Block)} href={&to} data-cta="mobile_sticky" data-target="waitlist_form_final">
                 <Icon name={IconName::Rocket} />
                 {t.home_sticky_cta_action()}
             </a>
@@ -830,7 +832,7 @@ fn Sticky(t: HomeMsg) -> impl Render {
         <div class={StickyTop} data-sticky="desktop" hidden>
             <div class={StickyInner}>
                 <Brand t={t} id="chase-logo-sticky" />
-                <a class={(Button, Primary)} href={&to} data-cta="desktop_sticky" data-target="waitlist_form_final">
+                <a class={(primary(), Button)} href={&to} data-cta="desktop_sticky" data-target="waitlist_form_final">
                     <Icon name={IconName::Rocket} />
                     {t.home_sticky_cta_action()}
                 </a>
@@ -864,7 +866,7 @@ pub fn HomeNav<'a>(req: &'a Req, t: HomeMsg) -> impl Render + 'a {
             <Brand t={t} id="chase-logo-nav" />
             <AppearancePicker t={t} back={&back} current={platform::session::ColorMode::of(req)} saved={false} />
             <a
-                class={(Button, Primary, Small)}
+                class={(KitButton { variant: ButtonVariant::Primary, size: ButtonSize::Sm }, Button)}
                 href={crate::app::url::files::Home.at(WaitlistFormId)}
                 data-cta="nav"
                 data-target="waitlist_form"
@@ -1000,7 +1002,7 @@ pub fn PromoBar<'a>(p: Pilot, promos: &'a [Promo], web: &'a str) -> impl Render 
                         </div>
                         if let (Some(href), Some(label)) = (&message.href, &message.link_label) {
                             <a
-                                class={(Button, Secondary, Small)}
+                                class={KitButton { variant: ButtonVariant::Link, size: ButtonSize::Sm }}
                                 href={public_href(web, href)}
                             >
                                 {label}
@@ -1012,15 +1014,15 @@ pub fn PromoBar<'a>(p: Pilot, promos: &'a [Promo], web: &'a str) -> impl Render 
             </div>
             if several {
                 <div class={PromoControls} hidden>
-                    <button class={IconButton} type="button" data-promo-step="-1" aria-label={p.promo_previous()}>
+                    <button class={KitButton { variant: ButtonVariant::Ghost, size: ButtonSize::Icon }} type="button" data-promo-step="-1" aria-label={p.promo_previous()}>
                         <Icon name={IconName::ChevronLeft} />
                     </button>
                     <span class={PromoCount} aria-live="polite">{&count}</span>
-                    <button class={IconButton} type="button" data-promo-step="1" aria-label={p.promo_next()}>
+                    <button class={KitButton { variant: ButtonVariant::Ghost, size: ButtonSize::Icon }} type="button" data-promo-step="1" aria-label={p.promo_next()}>
                         <Icon name={IconName::ChevronRight} />
                     </button>
                     <button
-                        class={IconButton}
+                        class={KitButton { variant: ButtonVariant::Ghost, size: ButtonSize::Icon }}
                         type="button"
                         data-promo-pause=""
                         aria-label={p.promo_pause()}
