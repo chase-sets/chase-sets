@@ -177,12 +177,14 @@ const pricing = (target: PgTransactionalPool) =>
   });
 /** The worker's own scheduled runner of a closer, over this target and control plane. */
 function incumbentCloser(target: PgTransactionalPool, control: PgTransactionalPool, name: string) {
-  const runners = pricingModule.workerJobFactories.createPricingMaintenanceRunners({
-    services: { pricing: pricing(target) },
-    config: { marketRollupsCloserIntervalMs: closerIntervalMs },
-    controlPlane: createPostgresPlatformControlPlane(control),
-    logger: { info: () => {}, warn: () => {}, error: () => {} },
-  } as never).filter((runner) => runner.name === name);
+  const runners = pricingModule.workerJobFactories
+    .createPricingMaintenanceRunners({
+      services: { pricing: pricing(target) },
+      config: { marketRollupsCloserIntervalMs: closerIntervalMs },
+      controlPlane: createPostgresPlatformControlPlane(control),
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+    } as never)
+    .filter((runner) => runner.name === name);
   expect(runners.map(({ kind, leaseName }) => ({ kind, leaseName }))).toEqual([{ kind: "job", leaseName: undefined }]);
   return runners[0]!;
 }
