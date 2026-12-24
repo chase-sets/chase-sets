@@ -12,6 +12,7 @@ import {
 import { fulfillmentObservationRetentionSweeps } from "../../order-fulfillment-observations/read-model/schema";
 import { ebayConnectionRetentionSweeps } from "../../ebay-connection/read-model/retention-policy";
 import { ebayOrderRetentionSweeps } from "../../ebay-orders/read-model/schema";
+import { ebayNewListingRetentionSweeps } from "../../ebay-publication/read-model/new-listings";
 
 describe("connector-inbound-retention-module", () => {
   it("mounts every registered kind sweep on the Channels module and nothing that exempts the payload", () => {
@@ -21,6 +22,7 @@ describe("connector-inbound-retention-module", () => {
       ...fulfillmentObservationRetentionSweeps,
       ...ebayConnectionRetentionSweeps,
       ...ebayOrderRetentionSweeps,
+      ...ebayNewListingRetentionSweeps,
     ]);
     expect(channelsModule.retentionExemptions).toEqual(
       expect.arrayContaining([...connectorInboundRetentionExemptions]),

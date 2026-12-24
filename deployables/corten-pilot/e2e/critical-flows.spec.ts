@@ -6,6 +6,7 @@ import {
   expectAccessibleMain,
 } from "@chase-sets/playwright-evidence";
 import { registerSyntheticAccount, signInWithPassword, syntheticAccountFor } from "./support/auth";
+import { registerEbayListingCheckTests } from "./support/ebay-listing-checks";
 import { registerMarketCoverageTests } from "./support/market-coverage";
 import { registerMarketplaceInkFoilTests } from "./support/marketplace-ink-foil";
 import { registerMarketplaceInteractionTests } from "./support/marketplace-interactions";
@@ -18,6 +19,7 @@ import { hasIdentifierSubmitHandler } from "./support/sign-in-readiness";
 import { onCortenMarketplace, onDeployedMarketplace } from "./support/system";
 
 // The required Corten browser gate runs an explicit list of specs that includes this file.
+registerEbayListingCheckTests();
 registerMarketCoverageTests();
 registerMarketplaceInkFoilTests();
 registerMarketplaceInteractionTests();

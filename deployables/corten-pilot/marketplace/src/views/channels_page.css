@@ -291,6 +291,18 @@
   gap: var(--space-1);
   min-width: 0;
 }
+/* A card to list beside its button. */
+.offer {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+}
+.offer-words {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
 /* A 44 px tall hit area; the track and thumb are drawn inside it. */
 .switch {
   position: relative;

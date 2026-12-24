@@ -31,6 +31,7 @@ const graderValues: Readonly<Record<string, string>> = {
   [gradingCompany.optionIds.ace]: "2750119",
 };
 const gradeAwarded = "27502";
+export const ebayCertificateDescriptor = "27503";
 const gradeValues: Readonly<Record<string, string>> = {
   [grade.optionIds.pristine10]: "275020",
   [grade.optionIds.gemMint10]: "275020",

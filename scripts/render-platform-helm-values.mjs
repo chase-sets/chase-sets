@@ -226,6 +226,17 @@ export const doksWorkerPickerHostEnv = [
 // census, parents come before the groups whose rows reference them: Inventory's storage locations and items, Catalog's
 // categories, blueprints and components before the admin page groups, and catalog items before product measures. No
 // Identity read model references another group's table.
+//
+// Next come the single-source groups of Auth and Commercial Terms (from Identity), Collections and Checkout (from
+// their own facts and from Catalog, Inventory, Marketplace and Payments) and Customer Feedback, whose censuses came
+// back clean in both environments by 2026-12-22. None of their tables references another group's, but the CSAT
+// invitation group reads the policy group's documents, so the policy group comes first.
+//
+// Last come the remaining groups of Discovery, Marketplace, Authenticity, Catalog, Checkout, Collections, Pricing,
+// Identity and Inventory that only keep read models; the ones that also queue notifications are left out. Their
+// censuses came back clean in both environments by 2026-12-23. Some read several contexts: a pass of the market or
+// the market trades group opens the most, one session for each of its six sources. Every worker already binds
+// Settlement for its own startup step.
 export const doksProductionNativeProjectionGroups = [
   "allocation",
   "storage-location",
@@ -262,29 +273,6 @@ export const doksProductionNativeProjectionGroups = [
   "catalog-item",
   "measures",
   "feed-row",
-];
-export const doksProductionWorkerNativeGroupsEnv = [
-  { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
-  // The databases the listed groups read or write that no earlier host entry binds.
-  ...["BOOTSTRAP_DATABASE_URL_INVENTORY", "BOOTSTRAP_DATABASE_URL_IDENTITY"].map((name) => ({
-    name,
-    secret: true,
-    secretKey: name,
-  })),
-];
-
-// Staging then hands the host the single-source groups of Auth and Commercial Terms (from Identity), Collections
-// and Checkout (from their own facts and from Catalog, Inventory, Marketplace and Payments) and Customer Feedback.
-// Their censuses came back clean in staging and production by 2026-12-22. None of their tables references another
-// group's, but the CSAT invitation group reads the policy group's documents, so the policy group comes first.
-//
-// Last come the remaining groups of Discovery, Marketplace, Authenticity, Catalog, Checkout, Collections, Pricing,
-// Identity and Inventory that only keep read models; the ones that also queue notifications are left out. Their
-// censuses came back clean in staging by 2026-12-23. Some read several contexts: a pass of the market or the market
-// trades group opens the most, one session for each of its six sources. Every worker already binds Settlement for its
-// own startup step.
-export const doksStagingNativeProjectionGroups = [
-  ...doksProductionNativeProjectionGroups,
   "auth-user",
   "auth-account",
   "auth-membership",
@@ -354,13 +342,12 @@ export const doksStagingNativeProjectionGroups = [
   "inv-catalog",
   "turnaround-pub",
 ];
-export const doksStagingWorkerNativeGroupsEnv = [
-  ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
-    entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
-      ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") }
-      : entry,
-  ),
+export const doksProductionWorkerNativeGroupsEnv = [
+  { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
+  // The databases the listed groups read or write that no earlier host entry binds.
   ...[
+    "BOOTSTRAP_DATABASE_URL_INVENTORY",
+    "BOOTSTRAP_DATABASE_URL_IDENTITY",
     "BOOTSTRAP_DATABASE_URL_AUTH",
     "BOOTSTRAP_DATABASE_URL_COMMERCIAL_TERMS",
     "BOOTSTRAP_DATABASE_URL_CHECKOUT",
@@ -373,6 +360,87 @@ export const doksStagingWorkerNativeGroupsEnv = [
     "BOOTSTRAP_DATABASE_URL_AUTHENTICITY",
     "BOOTSTRAP_DATABASE_URL_PRICING",
   ].map((name) => ({ name, secret: true, secretKey: name })),
+];
+
+// Staging hands the host the same groups, then the next batch, which moves up to production's list once its production
+// census is clean and its staging handoff is checked: the read models left in Catalog, Ordering, Payments, Public
+// Presence, Settlement, Channels, Fulfillment and Platform Operations. Their censuses came back clean in staging by
+// 2026-12-23. The groups that also queue notifications or other work, append events or feed channel publication are left
+// out, and so is Customer Feedback's CSAT outcome group: a pass of its nine sources would be wider than any listed one.
+export const doksStagingNativeProjectionGroups = [
+  ...doksProductionNativeProjectionGroups,
+  "scope-registry",
+  "postage-policy",
+  "policy-ordering",
+  "ordering-supply",
+  "ordering-account",
+  "review-opp",
+  "money-timeline",
+  "payment-page",
+  "policy-payments",
+  "dispute-evidence",
+  "payment-orders",
+  "refunds",
+  "wallet-funding",
+  "payments-risk",
+  "waitlist",
+  "policy-presence",
+  "payout-readiness",
+  "coverage",
+  "payouts",
+  "support-hold",
+  "policy-settle",
+  "settle-risk",
+  "item-facts",
+  "channel-connect",
+  "sync-run",
+  "policy-channels",
+  "fulfill-account",
+  "channel-record",
+  "shipment-page",
+  "return-shipment",
+  "policy-ops",
+  "account-appeal",
+  "terms-attention",
+  "support-orders",
+  "return-label",
+  "ops-feedback",
+  "evidence-locator",
+  "support-page",
+  "affected-line",
+  "doc-review",
+  "risk-alert",
+  "reported-content",
+  "appeal-interest",
+  "compliance-sales",
+];
+// Staging also hands the host the scheduled jobs of Marketplace, Settlement and Pricing it can run. On 2026-12-23
+// staging's host bindings had the worker's session settings, and each job's listing took under 50 ms. They run in the
+// databases the groups above already bind, and in Settlement, which every worker binds.
+export const doksStagingNativeJobs = [
+  "marketplace.seller-availability-restore-sweep",
+  "marketplace.seller-away-window-start-sweep",
+  "marketplace.review-window-sweep",
+  "marketplace.review-opportunity-reminder-sweep",
+  "marketplace.review-opportunity-publication",
+  "marketplace.review-opportunity-backfill",
+  "settlement.spend-hold-sweep",
+  "settlement.seller-funds-release",
+  "settlement.account-linkage-closer",
+  "pricing.market-rollups-closer",
+];
+export const doksStagingWorkerNativeGroupsEnv = [
+  ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
+    entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
+      ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") }
+      : entry,
+  ),
+  ...["BOOTSTRAP_DATABASE_URL_CHANNELS", "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE"].map((name) => ({
+    name,
+    secret: true,
+    secretKey: name,
+  })),
+  { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
 ];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump

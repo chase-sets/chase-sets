@@ -1293,10 +1293,10 @@ fn the_decisions_are_the_incumbents() {
             "the facts",
             between(
                 queries,
-                "export async function resolveChannelPublishableQuantity(\n",
+                "export type ListingStockRow = Readonly<{\n",
                 "export async function readChannelListingProviderProductReferences(",
             ),
-            "4f4f73f23641d7b766a1ead66348b526d88d6aa82754ec1493307565b38eaefe",
+            "ef03ffa81e05a999a9200248170134e0e1390bb1b77380f391e3eff3aa0d79b1",
         ),
         (
             "compose.ts",

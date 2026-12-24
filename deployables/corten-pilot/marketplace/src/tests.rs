@@ -25606,6 +25606,9 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         sales["toCheck"]["orders"].as_array_mut().unwrap().remove(0);
         return Some(Json(json!({ "authorizationAvailable": true, "sales": sales })).into_response());
     }
+    if let Some(id) = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/new-listings")) {
+        return Some(ebay_new_listings(id, body));
+    }
     if rest == "connections/ebay_checking/listing-matches" {
         return Some(Json(json!({"state":"checking","checked":128,"total":245})).into_response());
     }
@@ -27556,6 +27559,138 @@ async fn ebays_return_commits_consent_or_says_it_was_declined_or_failed() {
         let (_, headers, _) = pilot.send(get(&format!("/channels/ebay/declined?{refused}"), Some("channeler"))).await;
         assert_eq!(headers[header::LOCATION], failed, "{refused}");
     }
+}
+
+/// What a connection could still list on eBay. A body asking for `gone` finds nothing to list, and
+/// one asking for `lost` gets no answer.
+fn ebay_new_listings(id: &str, body: &str) -> Response {
+    if body.contains("gone") {
+        return (StatusCode::CONFLICT, Json(json!({"error":{"code":"generation-conflict"}}))).into_response();
+    }
+    if body.contains("lost") || id == "ebay_down" {
+        return StatusCode::BAD_GATEWAY.into_response();
+    }
+    let none = json!({"count":0,"items":[]});
+    let item = |id: &str, title: &str, price: Value, quantity: i64| json!({"listingId":id,"inventoryItemId":"inv_1","title":title,"subtitle":"Fossil","priceMinor":price,"quantity":quantity});
+    let mut view = json!({
+        "needs":null,"ready":none,"waiting":none,"refused":none,"problems":[],"withoutPhoto":0,
+    });
+    if let Some(needs @ ("access" | "checking" | "matches" | "settings")) = id.strip_prefix("ebay_needs_") {
+        view["needs"] = json!(needs);
+        return Json(view).into_response();
+    }
+    if id == "ebay_nothing" {
+        return Json(view).into_response();
+    }
+    let ready = [item("lst_1", "Dragonite 4/62", json!(6800), 1), item("lst_2", "Gengar 5/62", json!(1250), 3)];
+    if body.is_empty() {
+        view["ready"] = json!({"count":140,"items":ready});
+    } else {
+        view["waiting"] = json!({"count":140,"items":ready});
+    }
+    let refused = |id: &str, title: &str, reason: &str, message: Value| {
+        let mut refused = item(id, title, json!(900), 1);
+        refused["reason"] = json!(reason);
+        refused["message"] = message;
+        refused
+    };
+    view["refused"] = json!({"count":3,"items":[
+        refused("lst_3", "Haunter 6/62", "refused", json!("The <b>Set</b> item specific is missing.")),
+        refused("lst_4", "Muk 13/62", "already-listed", Value::Null),
+        refused("lst_5", "Zapdos 15/62", "unanswered", Value::Null),
+    ]});
+    view["problems"] = json!([
+        {"problem":"location","count":2,"items":[item("lst_6", "Lapras 10/62", Value::Null, 0), item("lst_7", "Hitmonlee 7/62", Value::Null, 0)]},
+        {"problem":"sealed","count":1,"items":[item("lst_8", "Fossil Booster Box", Value::Null, 0)]},
+    ]);
+    view["withoutPhoto"] = json!(12);
+    Json(view).into_response()
+}
+
+#[tokio::test]
+async fn new_ebay_listings_are_one_button_away_and_say_what_holds_the_rest_back() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/conn_active/new-listings";
+    let (status, _, html) = pilot.send(get(path, Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for expected in [
+        "List all 140 cards on eBay",
+        "eBay’s usual fees apply",
+        "Dragonite 4/62",
+        "$68.00",
+        "Quantity 3",
+        "Showing the first 2.",
+        "3 cards weren’t listed",
+        "eBay said: The &lt;b&gt;Set&lt;/b&gt; item specific is missing.",
+        "eBay already has a listing for this card that Chase Sets doesn’t manage.",
+        "eBay didn’t answer, so nothing was listed.",
+        "12 listings have no photo yet",
+        "3 more cards can’t be listed yet",
+        "Stored somewhere eBay doesn’t know about: 2",
+        "Sealed products: 1",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(!html.contains("The <b>Set</b>"), "eBay's words are text: {html}");
+    assert!(html.contains(r#"name="listings" value="ready""#) && html.contains(r#"name="listings" value="lst_2""#), "{html}");
+    assert!(html.contains(r#"aria-label="List Gengar 5/62 on eBay""#), "{html}");
+    assert!(html.contains(r#"href="/account/channels/ebay/conn_active/listings""#), "{html}");
+    // A page that only looks sends nothing to eBay.
+    assert!(!pilot.stand.calls.lock().unwrap().iter().any(|c| c.method == Method::POST && c.path.ends_with("/new-listings")));
+}
+
+#[tokio::test]
+async fn listing_on_ebay_sends_what_the_seller_chose_once_with_or_without_scripts() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/conn_active/new-listings";
+    // Without scripts the answer is the page's address, so Back does not list again.
+    let (status, headers, _) = pilot.send(post(path, "channeler", "listings=ready", false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], path);
+    let (status, headers, patch) = pilot.send(post(path, "channeler", "listings=lst_2", true)).await;
+    assert_eq!(status, StatusCode::OK, "{patch}");
+    assert!(headers.contains_key("corten-patch"), "{patch}");
+    assert!(patch.contains("Listing 140 cards on eBay") && patch.contains(r#"method="get""#), "{patch}");
+    assert!(!patch.contains(r#"value="ready""#), "{patch}");
+    let sent = || -> Vec<String> {
+        let calls = pilot.stand.calls.lock().unwrap();
+        calls.iter().filter(|c| c.method == Method::POST && c.path.ends_with("/new-listings")).map(|c| c.body.clone()).collect()
+    };
+    assert_eq!(sent(), [r#"{"listings":"ready"}"#, r#"{"listings":["lst_2"]}"#]);
+
+    // Something changed first: nothing was listed. No answer: the page does not claim either way.
+    for (choice, expected) in [("gone", "Nothing was listed"), ("lost", "We couldn’t confirm that")] {
+        let (status, _, html) = pilot.send(post(path, "channeler", &format!("listings={choice}"), false)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        let words = text(&html);
+        assert!(words.contains(expected) && words.contains("List all 140 cards on eBay"), "{words}");
+    }
+}
+
+#[tokio::test]
+async fn new_ebay_listings_name_the_one_thing_to_do_first() {
+    let pilot = Pilot::new().await;
+    for (id, words, link) in [
+        ("ebay_needs_access", "can only read your eBay account", "publication=true"),
+        ("ebay_needs_checking", "Checking what you already have on eBay", ""),
+        (
+            "ebay_needs_matches",
+            "First, check what you already have on eBay",
+            "/account/channels/ebay/ebay_needs_matches/listings",
+        ),
+        ("ebay_needs_settings", "First, start syncing this connection", "/account/channels/publication/ebay_needs_settings"),
+        ("ebay_nothing", "Nothing to list right now", ""),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/ebay/{id}/new-listings"), Some("channeler"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(text(&html).contains(words) && html.contains(link), "{id}: {html}");
+        assert!(!html.contains(r#"name="listings""#), "{id}: {html}");
+        assert_eq!(text(&html).contains("Nothing to list right now"), id == "ebay_nothing", "{id}");
+    }
+    let (status, _, html) = pilot.send(get("/account/channels/ebay/ebay_down/new-listings", Some("channeler"))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(text(&html).contains("We couldn’t read your listings. Try again."), "{html}");
 }
 
 #[tokio::test]

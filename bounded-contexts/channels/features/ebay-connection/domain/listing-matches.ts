@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { identifyingCertificate } from "./condition";
 import { EbaySetupError } from "./setup-material";
+import { ebaySku, ebayVariation } from "./sku";
 import type { ChannelExistingOffer } from "../../listing-composition/domain/contracts";
 import { deriveChannelListingId } from "../../listing-composition/domain/canonical";
 import {
@@ -140,7 +141,7 @@ function copies(
     : stock.filter((item) =>
         listed.product
           ? item.product === listed.product
-          : listed.variation !== null && createHash("sha256").update(item.itemId).digest("hex") === listed.variation,
+          : [item.itemId, ebaySku(item.itemId)].some((sku) => ebayVariation(sku) === listed.variation),
       );
   return distinct(found);
 }
