@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import {
+  ADMITTED_DIGEST_LIMIT,
   admissionResources,
   captureServingSet,
   failureCategory,
@@ -945,6 +946,33 @@ describe("revocation-floor serving membership and admission", () => {
     expect(permanent.spec.validations[0].expression).toContain(imageDigest);
     expect(permanent.spec.validations[0].expression).toContain("c.image.endsWith('@' + d)");
     expect(permanent.metadata.annotations["chase-sets.com/revocation-minimum-commit"]).toBe(input.minimumCommit);
+  });
+  it("keeps the newest digests, and a full floor fits the Kubernetes annotation limit", () => {
+    const digest = (index) => `sha256:${index.toString(16).padStart(64, "0")}`;
+    const releases = Array.from({ length: ADMITTED_DIGEST_LIMIT + 2 }, (_, index) => digest(index));
+    const floor = (imageDigests) =>
+      admissionResources({
+        namespace: "chase-sets-platform",
+        minimumCommit: "a".repeat(40),
+        imageDigests,
+        frozen: false,
+      })[0];
+    const admitted = (policy) => JSON.parse(policy.metadata.annotations["chase-sets.com/revocation-image-digests"]);
+
+    // Releasing the oldest digest again makes it the newest, so the next two oldest are dropped instead.
+    const full = floor([...releases, digest(0)]);
+    expect(admitted(full)).toEqual([...releases.slice(3), digest(0)]);
+    expect(full.spec.validations[0].expression).not.toContain(digest(2));
+    expect(full.spec.validations[0].expression).toContain(digest(3));
+    expect(admitted(floor(admitted(full)))).toEqual(admitted(full));
+
+    // `kubectl apply` adds the whole object as one more annotation.
+    const annotations = {
+      ...full.metadata.annotations,
+      "kubectl.kubernetes.io/last-applied-configuration": `${JSON.stringify(full)}\n`,
+    };
+    const bytes = Object.entries(annotations).reduce((total, [key, value]) => total + key.length + value.length, 0);
+    expect(bytes).toBeLessThan(256 * 1024 * 0.9);
   });
 });
 

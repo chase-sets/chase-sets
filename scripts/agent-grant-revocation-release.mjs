@@ -73,6 +73,9 @@ export const SESSION_GENERATION_REPORT_SCHEMA = "auth-session-generation-capabil
 export const SESSION_GENERATION_CAPABILITY_FLOOR = 1;
 export const SESSION_GENERATION_SCHEMA_MIGRATION_ID = "20261102_auth_session_generation";
 const logWindow = { since: "5m", tail: 200, overflowTail: 8000, maxPods: 100 };
+// Kubernetes refuses an object whose annotations exceed 256 KiB, and `kubectl apply` stores the digests three times
+// there. Without a bound, enough releases would make every later `prepare` fail.
+export const ADMITTED_DIGEST_LIMIT = 1000;
 const failureCategories = new Set([
   "pod_exec",
   "rbac",
@@ -345,7 +348,8 @@ export function admissionResources({ namespace, minimumCommit, imageDigests, fro
   )
     throw new Error("revocation_floor_invalid");
   const name = `agent-grant-revocation-${namespace}`;
-  const digests = [...new Set(imageDigests)].sort();
+  // Oldest first, a repeated digest at its latest position, so the bound drops the releases furthest back.
+  const digests = [...new Set([...imageDigests].reverse())].slice(0, ADMITTED_DIGEST_LIMIT).reverse();
   return [
     {
       apiVersion: "admissionregistration.k8s.io/v1",
