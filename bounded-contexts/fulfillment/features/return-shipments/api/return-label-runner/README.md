@@ -26,14 +26,19 @@ account with `chase_sets_easypost::keep` before the first pass.
   after about ten minutes instead of five. The incumbent leaves it first in line, so
   a hundred of them would hold up every later one.
 - A fact recorded while the refund is asked for does not matter unless the parcel is
-  in custody by then. The incumbent refuses any, and settles on its next pass.
+  in custody by then. The incumbent refuses any, and settles on its next pass. If the
+  parcel is in custody, neither records the void: the operation stays pending although
+  the refund was asked for, and the return is no longer one to expire.
 - An answer that cannot be read asks for no refund. The incumbent goes on to ask.
 - A refund that failed is stored with one general sentence. The incumbent stores what
   the carrier said, which can repeat an address.
 - A pass starts no item after its first ten seconds. One whose every request takes its
-  longest ends after about 55 seconds. Until then it holds back the other native jobs
-  that wait on another service, such as the notification dispatchers, and no projection. What it did not reach is first at the next interval, except that
-  failed returns come after those never tried.
+  longest ends after about 55 seconds. If the database is slow as well, it can pass its
+  60 seconds, which restarts the host; the next pass asks the carrier how the refund
+  stands before it asks for another. Until it ends, a pass holds back the other native
+  jobs that wait on another service, such as the notification dispatchers, and no
+  projection. What it did not reach is first at the next interval, except that failed
+  returns come after those never tried.
 
 A pass names each item it could not settle, by return and a short code:
 `record-refused`, `record-unavailable`, `carrier-unreachable`,
