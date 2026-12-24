@@ -14,6 +14,7 @@ import { buildChannelListingStateProjectionHandlers } from "../../listing-compos
 import { buildChannelConnectionProjectionHandlers } from "../../connections/read-model/projection";
 import { buildChannelConnectionFactsProjectionHandlers } from "../../listing-composition/read-model/facts-projection";
 import { buildChannelOutboundOperationReactionHandlers } from "../../outbound-sync/integrations/listing-composition";
+import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import { deriveClaimedOperationOutcomes } from "../../tcgplayer-csv/domain/lifecycle";
 import { channelHealthReasons } from "../../connection-health/domain/contracts";
 import { healthDigest } from "../../connection-health/domain/identity";
@@ -63,16 +64,6 @@ export async function prepareConnectorBoundSettlement(
       VALUES ($1,$2,$3,$4,'1.00','USD',10,'[]','','active',now(),7)`,
       [listingId, accountId, `item_${index}`, `catalog_${index}`],
     );
-    await db.query(
-      `INSERT INTO channels_external_product_reference_facts
-      VALUES ('tcgplayer',$1,$2,'[]','','linked',now(),1)`,
-      [`sku:${2000 + index}`, `catalog_${index}`],
-    );
-    await db.query(
-      `INSERT INTO channels_external_catalog_item_reference_facts
-      VALUES ('tcgplayer',$1,$2,'linked',now(),1)`,
-      [`product:${1000 + index}`, `catalog_${index}`],
-    );
     const placeholder = "chase-sets:snapshot-preserved:tcgplayer";
     const stored = await store.appendToStream({
       streamId: `channels.channel-listing-${channelListingId}`,
@@ -106,6 +97,10 @@ export async function prepareConnectorBoundSettlement(
     });
     const event = stored[0]!;
     await buildChannelListingStateProjectionHandlers(db)[event.eventType]!(toTransportEvent(event));
+    await db.query("UPDATE channels_channel_listing_links SET external_listing_id=$2 WHERE channel_listing_id=$1", [
+      channelListingId,
+      tcgplayerExternalListingId(`product:${1000 + index}`, null),
+    ]);
     await buildChannelOutboundOperationReactionHandlers(services.outboundSync)[event.eventType]!(
       toTransportEvent(event),
     );

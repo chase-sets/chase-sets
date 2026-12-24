@@ -316,12 +316,6 @@ describeDb("connector-feed-round-trip / connector-feed-lease-redelivery / connec
       VALUES ('manual',$1,'item_manual','catalog_manual','1.00','USD',10,'[]','','active',now(),7)`,
       [target.accountId],
     );
-    await h.db.query(
-      `INSERT INTO channels_external_product_reference_facts VALUES ('tcgplayer','sku:2001','catalog_manual','[]','','linked',now(),1)`,
-    );
-    await h.db.query(
-      `INSERT INTO channels_external_catalog_item_reference_facts VALUES ('tcgplayer','product:1001','catalog_manual','linked',now(),1)`,
-    );
     const at = new Date().toISOString();
     const staged = await h.services.tcgplayerCsv.ingestTcgplayerExportSnapshot({
       snapshotId: "snapshot_manual",
@@ -338,6 +332,7 @@ describeDb("connector-feed-round-trip / connector-feed-lease-redelivery / connec
   it("passes the complete runSettlement through the producer and returns an identical inert repeat", async () => {
     await stagedBasis();
     await h.enqueue("manual");
+    await h.linkTcgplayerRow("manual", "product:1001");
     const composed = await h.services.tcgplayerCsv.composeTcgplayerSyncRun(
       {
         runId: "run_connector",
@@ -598,6 +593,7 @@ describeDb("connector-feed-round-trip / connector-feed-lease-redelivery / connec
       await stagedBasis();
       async function compose() {
         await h.enqueue("manual");
+        await h.linkTcgplayerRow("manual", "product:1001");
         const panel = await h.services.manualSync.compose(target, transportContext);
         if (!panel.run) throw new Error("missing-manual-run");
         expect(panel.run.members).toHaveLength(1);
