@@ -6529,6 +6529,11 @@ impl ListingRecovery {
         ListingRecovery { phase: RecoveryPhase::FailedSafe, ..ListingRecovery::default() }
     }
 
+    /// Whether its words already say that nothing was saved.
+    pub fn not_saved(&self) -> bool {
+        matches!(self.phase, RecoveryPhase::Conflict | RecoveryPhase::FailedSafe)
+    }
+
     /// Whether the page's changes are off while it shows this (`ListingRecoveryScope`'s
     /// `blocked`): nothing is confirmed, or a recorded change has no form to enter again.
     pub fn blocks(&self) -> bool {
