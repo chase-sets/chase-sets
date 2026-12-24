@@ -190,7 +190,9 @@ async function seedImports(db: PgQueryable, at: string) {
   await run(`${JOB} SELECT 'commit:' || batch,'commit','completed',jsonb_build_object('batchId',batch,'accountId','acc'),
       @now-interval '20 days',@now-interval '8 days',@now-interval '8 days'
     FROM unnest(ARRAY['acknowledged','pending','failed','sending','unproven','uncommitted','legacy','orphan','undated','empty','window']) batch`);
-  await run(`${JOB} VALUES ('commit:recent','commit','completed','{"batchId":"acknowledged","accountId":"acc"}',@now,@now-interval '6 days',@now)`);
+  await run(
+    `${JOB} VALUES ('commit:recent','commit','completed','{"batchId":"acknowledged","accountId":"acc"}',@now,@now-interval '6 days',@now)`,
+  );
 
   // Staged inputs, each with the job that created its batch.
   await run(`INSERT INTO inventory_import_batch_job_inputs (input_id,account_id,created_at,snapshot_version,snapshot_hash)
@@ -209,7 +211,9 @@ async function seedImports(db: PgQueryable, at: string) {
       ('shadow-committed','create-connector-shadow-v1','completed'),('shadow-inputless','create-connector-shadow-v1','completed'),
       ('shadow-unversioned','create-connector-shadow-v1','failed')) AS seeded(name,kind,status)`);
   // Another job still works on the linked input's batch.
-  await run(`${JOB} VALUES ('validate:linked','validate','queued','{"batchId":"linked","accountId":"acc"}',@now,NULL,@now)`);
+  await run(
+    `${JOB} VALUES ('validate:linked','validate','queued','{"batchId":"linked","accountId":"acc"}',@now,NULL,@now)`,
+  );
   await run(`INSERT INTO inventory_import_source_cleanup (input_id,snapshot_version,snapshot_hash,reason,deleted_at)
     VALUES ('in-audited',1,'earlier','earlier',@now)`);
 
@@ -226,7 +230,9 @@ async function seedImports(db: PgQueryable, at: string) {
     FROM (VALUES ('acc',1,'9 days',2),('acc',2,'1 hour',2),('acc',3,'2 days',1),('acc',4,'2 hours',1),('only',5,'30 days',2)) AS seeded(account,run,age,received)
     UNION ALL SELECT 'halfway',('00000000-0000-4000-9000-' || lpad(i::text,12,'0'))::uuid,'tcgplayer',@now-interval '3 days'+i*interval '1 minute',2,1,1,
       @now-interval '3 days'+i*interval '1 minute' FROM generate_series(1,20) i`);
-  await run(`INSERT INTO inventory_switch_parts (account_id,run_id,part,digest) SELECT account_id,run_id,1,'d' FROM inventory_switch_runs`);
+  await run(
+    `INSERT INTO inventory_switch_parts (account_id,run_id,part,digest) SELECT account_id,run_id,1,'d' FROM inventory_switch_runs`,
+  );
   await run(`INSERT INTO inventory_switch_revisions (account_id,source,kind,record_id,revision,digest,facts)
     SELECT 'acc','tcgplayer','listing','rec',revision,'d','{}' FROM generate_series(1,4) revision`);
   await run(`INSERT INTO inventory_switch_members (account_id,run_id,part,source,kind,record_id,revision)
@@ -497,13 +503,21 @@ it.skipIf(!config)(
         // Every task has something to delete and something to keep.
         await pass("first");
         for (const { context, table } of JOBS) {
-          const left = await ids(native[context]!, `SELECT job_id FROM ${table} WHERE job_kind='plain' AND job_id LIKE 'plain:%'`);
-          expect(left, table).toHaveLength(12);
-          expect(left, table).not.toContain("plain:completed:169 hours");
+          const left = await ids(
+            native[context]!,
+            `SELECT job_id FROM ${table} WHERE job_kind='plain' AND job_id LIKE 'plain:%'`,
+          );
           expect(left, table).not.toContain("plain:failed:20 years");
+          // The limit is spent on older jobs there, so these two wait a pass.
+          const waiting = table === "catalog_authoring_bulk_jobs";
+          expect(left, table).toHaveLength(waiting ? 14 : 12);
+          expect(left.includes("plain:completed:169 hours"), table).toBe(waiting);
         }
         expect(
-          await ids(native.catalog!, "SELECT job_id FROM catalog_authoring_bulk_jobs WHERE job_id LIKE 'many:%' ORDER BY 1"),
+          await ids(
+            native.catalog!,
+            "SELECT job_id FROM catalog_authoring_bulk_jobs WHERE job_id LIKE 'many:%' ORDER BY 1",
+          ),
         ).toHaveLength(7);
         const inventory = native.inventory!;
         const named = (kind: string) =>
@@ -517,25 +531,37 @@ it.skipIf(!config)(
           ),
         );
         expect(await named("create")).toEqual(
-          ["audited", "committed", "expired", "linked", "recent", "running", "shadow-current", "shadow-running", "unversioned"].map(
-            (name) => "create:" + name,
-          ),
+          [
+            "audited",
+            "committed",
+            "expired",
+            "linked",
+            "recent",
+            "running",
+            "shadow-current",
+            "shadow-running",
+            "unversioned",
+          ].map((name) => "create:" + name),
         );
         expect(
           await ids(inventory, 'SELECT input_id FROM inventory_import_batch_job_inputs ORDER BY input_id COLLATE "C"'),
         ).toEqual(
-          ["audited", "linked", "recent", "running", "shadow-current", "shadow-running", "shadow-unversioned", "unversioned"].map(
-            (name) => "in-" + name,
-          ),
+          [
+            "audited",
+            "linked",
+            "recent",
+            "running",
+            "shadow-current",
+            "shadow-running",
+            "shadow-unversioned",
+            "unversioned",
+          ].map((name) => "in-" + name),
         );
         expect(
           await ids(inventory, "SELECT batch_id FROM inventory_import_batches WHERE status='expired' ORDER BY 1"),
         ).toEqual(["expired"]);
         expect(
-          await ids(
-            inventory,
-            "SELECT input_id || ' ' || reason FROM inventory_import_source_cleanup ORDER BY 1",
-          ),
+          await ids(inventory, "SELECT input_id || ' ' || reason FROM inventory_import_source_cleanup ORDER BY 1"),
         ).toEqual([
           "in-audited earlier",
           "in-committed precommit-resume-window-expired",
@@ -588,7 +614,11 @@ it.skipIf(!config)(
         await week("waiting");
         const blocker = await native.catalog!.connect();
         await blocker.query("BEGIN");
-        await blocker.query(`LOCK TABLE ${JOBS.filter(({ context }) => context === "catalog").map(({ table }) => table).join(",")}`);
+        await blocker.query(
+          `LOCK TABLE ${JOBS.filter(({ context }) => context === "catalog")
+            .map(({ table }) => table)
+            .join(",")}`,
+        );
         const waited = await probe();
         await blocker.query("ROLLBACK");
         blocker.release();

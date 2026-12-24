@@ -6,7 +6,10 @@ const RETENTION_TS: &str = include_str!("../../draft-listing-retention.ts");
 #[cfg(feature = "native-postgres")]
 fn literal<'a>(source: &'a str, marker: &str) -> &'a str {
     let (before, after) = source.split_once(marker).unwrap();
-    assert!(!before.contains(marker) && !after.contains(marker), "{marker}");
+    assert!(
+        !before.contains(marker) && !after.contains(marker),
+        "{marker}"
+    );
     after.split('`').nth(1).unwrap()
 }
 
@@ -162,8 +165,14 @@ mod statements {
                 STAGED_INPUTS,
                 literal(RUNTIME_TS, "const result = await deps.db.query("),
             ),
-            (EXPORTS, literal(LEDGER_TS, "const expired = await db.query(")),
-            (REVISIONS, literal(LEDGER_TS, "const orphan = await db.query(")),
+            (
+                EXPORTS,
+                literal(LEDGER_TS, "const expired = await db.query("),
+            ),
+            (
+                REVISIONS,
+                literal(LEDGER_TS, "const orphan = await db.query("),
+            ),
             (
                 SHADOWS,
                 literal(
