@@ -812,7 +812,7 @@ fn PickOption<'a>(t: SellListMsg, pick: &'a Pick, selectable: bool) -> impl Rend
                     <dt>{t.page_shipping_allowance()}</dt>
                     <dd>
                         {if pick.net.is_none() {
-                            t.page_not_quoted_yet().to_owned()
+                            MoneyDisplay::Fallback(t.page_not_quoted_yet().to_owned())
                         } else {
                             allowance(t, cents(pick.basis.as_deref()), pick.allowance_bps)
                         }}
