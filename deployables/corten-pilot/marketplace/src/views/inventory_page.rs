@@ -10,7 +10,7 @@ use corten::{i18n::Currency, prelude::*, view::AttrValue};
 use platform::surface::{Elevation, Surface};
 
 use super::EmptyState;
-use super::{WriteForm, cart_item::options, listing_new_page::handlers as picker};
+use super::{WriteForm, listing_new_page::handlers as picker, product_options::options};
 use crate::{
     api::{InventoryItem, segment},
     app::url,

@@ -73,6 +73,7 @@ mod payout_setup_page;
 mod pick_page;
 mod postage_page;
 mod pricing_health_page;
+mod product_options;
 mod recommendations_page;
 mod recovery;
 mod repricing_editor;

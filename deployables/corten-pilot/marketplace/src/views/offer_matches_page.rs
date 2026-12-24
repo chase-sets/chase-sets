@@ -18,7 +18,7 @@ use platform::{
     ui::stack::{Gap, Stack as KitStack},
 };
 
-use super::listing_page::options;
+use super::product_options::options;
 use crate::{
     api::{AcceptanceTerms, OfferMatch, OfferMatches, segment},
     app::url,
