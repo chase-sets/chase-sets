@@ -23,13 +23,13 @@ describe("readSharedSourceHeadGlobalPosition", () => {
     vi.useRealTimers();
   });
 
-  it("shares a read that is running or began in the last 250 ms, per pool", async () => {
+  it("shares a running read for a second and a finished one for 250 ms, per pool", async () => {
     const { pool, reads } = source();
     const other = source();
     const first = readSharedSourceHeadGlobalPosition(pool);
     void readSharedSourceHeadGlobalPosition(other.pool);
     expect([reads.length, other.reads.length]).toEqual([1, 1]);
-    // However long the read takes, a caller that arrives meanwhile joins it.
+    // A caller that arrives while the read runs joins it.
     vi.advanceTimersByTime(1_000);
     const joined = readSharedSourceHeadGlobalPosition(pool);
     reads[0]!.answer("7");
@@ -46,6 +46,20 @@ describe("readSharedSourceHeadGlobalPosition", () => {
     reads[2]!.answer("9");
     expect(await third).toBe("9");
     expect(reads).toHaveLength(3);
+  });
+
+  it("reads again while an older read is stuck, which then changes nothing", async () => {
+    const { pool, reads } = source();
+    const stuck = readSharedSourceHeadGlobalPosition(pool);
+    vi.advanceTimersByTime(1_001);
+    const next = readSharedSourceHeadGlobalPosition(pool);
+    expect(reads).toHaveLength(2);
+    reads[1]!.answer("5");
+    expect(await next).toBe("5");
+    reads[0]!.fail(new Error("connection lost"));
+    await expect(stuck).rejects.toThrow("connection lost");
+    expect(await readSharedSourceHeadGlobalPosition(pool)).toBe("5");
+    expect(reads).toHaveLength(2);
   });
 
   it("reads again after a failure", async () => {

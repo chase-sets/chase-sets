@@ -1298,6 +1298,8 @@ export async function readSourceHeadGlobalPosition(pool: PgTransactionalPool): P
 }
 
 const SHARED_SOURCE_HEAD_MAX_AGE_MS = 250;
+// A read still running after this long may be stuck on its connection, so nobody joins it.
+const SHARED_SOURCE_HEAD_JOIN_LIMIT_MS = 1_000;
 const sharedSourceHeads = new WeakMap<
   PgTransactionalPool,
   { startedAt: number; settled: boolean; head: Promise<GlobalPosition> }
@@ -1305,15 +1307,18 @@ const sharedSourceHeads = new WeakMap<
 
 /**
  * The source head for a caller that only asks whether anything new was appended.
- * Callers of one pool share a read that is still running or began at most
- * SHARED_SOURCE_HEAD_MAX_AGE_MS ago, because each read takes the source's exclusive
- * append fence. A fact committed since that read began shows in a later one, so the
+ * Callers of one pool share a read that began at most SHARED_SOURCE_HEAD_MAX_AGE_MS ago,
+ * or SHARED_SOURCE_HEAD_JOIN_LIMIT_MS while it is still running, because each read takes
+ * the source's exclusive append fence. A fact committed since that read began shows in a later one, so the
  * answer never proves that a subscription is caught up now.
  */
 export function readSharedSourceHeadGlobalPosition(pool: PgTransactionalPool): Promise<GlobalPosition> {
   const shared = sharedSourceHeads.get(pool);
   const startedAt = performance.now();
-  if (shared && (!shared.settled || startedAt - shared.startedAt <= SHARED_SOURCE_HEAD_MAX_AGE_MS)) return shared.head;
+  if (shared) {
+    const limit = shared.settled ? SHARED_SOURCE_HEAD_MAX_AGE_MS : SHARED_SOURCE_HEAD_JOIN_LIMIT_MS;
+    if (startedAt - shared.startedAt <= limit) return shared.head;
+  }
   const read = { startedAt, settled: false, head: readSourceHeadGlobalPosition(pool) };
   sharedSourceHeads.set(pool, read);
   read.head.then(
