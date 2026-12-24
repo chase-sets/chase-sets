@@ -79,6 +79,9 @@ pub fn UnlistedStockPage<'a>(p: Pilot, screen: &'a StockScreen) -> impl Patch {
                     Some(Notice::Changed | Notice::Price) if screen.too_late() => {
                         <p class={Warning}>{p.unlisted_stock_too_late()}</p>
                     }
+                    Some(Notice::Unconfirmed) if screen.too_late() => {
+                        <p class={Warning}>{p.unlisted_stock_unconfirmed_late()}</p>
+                    }
                     Some(Notice::Changed) => { <p class={Warning}>{p.unlisted_stock_changed()}</p> }
                     Some(Notice::Price) => { <p class={Warning}>{p.unlisted_stock_wrong_price()}</p> }
                     Some(Notice::Unconfirmed) => { <p class={Warning}>{p.unlisted_stock_unconfirmed()}</p> }
@@ -221,7 +224,15 @@ fn Ready<'a>(p: Pilot, screen: &'a StockScreen, review: &'a StockReview) -> impl
                         </button>
                     }
                 </div>
-                <Unsaved p={p} screen={screen} hint={p.unlisted_stock_unsaved_hint()} />
+                <Unsaved
+                    p={p}
+                    screen={screen}
+                    hint={if screen.unconfirmed() {
+                        p.unlisted_stock_unsure_hint()
+                    } else {
+                        p.unlisted_stock_unsaved_hint()
+                    }}
+                />
                 <Tabs p={p} screen={screen} review={review} />
                 <Rows p={p} screen={screen} />
                 <Pages p={p} screen={screen} review={review} />
@@ -236,6 +247,15 @@ fn Ready<'a>(p: Pilot, screen: &'a StockScreen, review: &'a StockReview) -> impl
     }
 }
 
+/// How many changed prices are not saved, or may not be.
+fn unsaved_title(p: Pilot, screen: &StockScreen, count: usize) -> String {
+    if screen.unconfirmed() {
+        p.unlisted_stock_unsure(count as u64).to_string()
+    } else {
+        p.unlisted_stock_unsaved(count as u64).to_string()
+    }
+}
+
 /// Changed prices that were not saved and have no field among the items shown, to save again.
 #[component(css = UnlistedStockPage)]
 fn Unsaved<'a>(p: Pilot, screen: &'a StockScreen, hint: &'a str) -> impl Render {
@@ -243,7 +263,7 @@ fn Unsaved<'a>(p: Pilot, screen: &'a StockScreen, hint: &'a str) -> impl Render 
     html! {
         if !unsaved.is_empty() {
             <div class={Summary} data-unsaved>
-                <h2 class={PartTitle}>{p.unlisted_stock_unsaved(unsaved.len() as u64)}</h2>
+                <h2 class={PartTitle}>{unsaved_title(p, screen, unsaved.len())}</h2>
                 <p class={Muted}>{hint}</p>
                 <ul class={List}>
                     for (at, typed) in unsaved.into_iter().enumerate() {
@@ -259,7 +279,7 @@ fn Unsaved<'a>(p: Pilot, screen: &'a StockScreen, hint: &'a str) -> impl Render 
                                     name={name}
                                     was={was}
                                     typed={Some(typed)}
-                                    currency="$"
+                                    currency={&typed.currency}
                                     wrong={&format!("unsaved-wrong-{at}")}
                                 />
                             </div>
@@ -297,15 +317,21 @@ fn UnsavedForm<'a>(p: Pilot, screen: &'a StockScreen, review: &'a StockReview, h
     }
 }
 
-/// Changed prices that came after listing began: there is nothing to save them to, so they are only shown.
+/// Changed prices when listing has begun: there is nothing left to save them to, so they are only shown.
 #[component(css = UnlistedStockPage)]
 fn NotKept<'a>(p: Pilot, screen: &'a StockScreen) -> impl Render {
     let unsaved = screen.unsaved();
     html! {
         if !unsaved.is_empty() {
             <div class={Summary} data-unsaved>
-                <h2 class={PartTitle}>{p.unlisted_stock_unsaved(unsaved.len() as u64)}</h2>
-                <p class={Muted}>{p.unlisted_stock_unsaved_too_late()}</p>
+                <h2 class={PartTitle}>{unsaved_title(p, screen, unsaved.len())}</h2>
+                <p class={Muted}>
+                    {if screen.unconfirmed() {
+                        p.unlisted_stock_unsure_too_late()
+                    } else {
+                        p.unlisted_stock_unsaved_too_late()
+                    }}
+                </p>
                 <p><a href={url::SellerListings::default()}>{p.unlisted_stock_see_listings()}</a></p>
                 // The page does not read itself again over these.
                 <p><a href={url::UnlistedStock::default()}>{p.unlisted_stock_banner_working()}</a></p>
@@ -317,7 +343,7 @@ fn NotKept<'a>(p: Pilot, screen: &'a StockScreen) -> impl Render {
                             </h3>
                             <p class={Amount}>
                                 if let Some(amount) = &typed.amount {
-                                    {money(p, amount, Some("USD"))}
+                                    {money(p, amount, Some(code(&typed.currency)))}
                                 } else if typed.text.is_empty() {
                                     {p.unlisted_stock_price_cleared()}
                                 } else {
@@ -422,10 +448,6 @@ fn ItemRow<'a>(p: Pilot, screen: &'a StockScreen, item: &'a UnlistedItem, at: us
         Some("seller") if item.price_amount.is_some() => Some(p.unlisted_stock_basis_seller()),
         _ => None,
     };
-    let currency = match item.price_currency_code.as_deref().map(str::trim) {
-        None | Some("USD") => "$",
-        Some(code) => code,
-    };
     html! {
         <li class={Listing}>
             <div class={About}>
@@ -459,7 +481,7 @@ fn ItemRow<'a>(p: Pilot, screen: &'a StockScreen, item: &'a UnlistedItem, at: us
                         name={name}
                         was={item.price_amount.as_deref().unwrap_or_default()}
                         typed={screen.typed.iter().find(|typed| typed.item == item.inventory_item_id)}
-                        currency={currency}
+                        currency={item.price_currency_code.as_deref().unwrap_or_default()}
                         wrong={&format!("price-wrong-{at}")}
                     />
                 } else if let Some(amount) = &item.price_amount {
@@ -468,6 +490,14 @@ fn ItemRow<'a>(p: Pilot, screen: &'a StockScreen, item: &'a UnlistedItem, at: us
                 if let Some(basis) = basis { <p class={Muted}>{basis}</p> }
             </div>
         </li>
+    }
+}
+
+/// The currency an item is priced in. One with no price yet gets one in dollars.
+fn code(currency: &str) -> &str {
+    match currency.trim() {
+        "" => "USD",
+        code => code,
     }
 }
 
@@ -486,12 +516,17 @@ fn PriceField<'a>(
     let f = StockForm::FIELDS;
     let (value, known) = typed.map_or((was, true), |typed| (typed.text.as_str(), typed.known));
     let wrong = (!known).then_some(wrong);
+    let sign = match code(currency) {
+        "USD" => "$",
+        code => code,
+    };
     html! {
         <input type="hidden" name={f.item} value={item}>
         <input type="hidden" name={f.name} value={name}>
+        <input type="hidden" name={f.currency} value={currency}>
         <input type="hidden" name={f.was} value={was}>
         <span class={Money}>
-            <span aria-hidden="true">{currency}</span>
+            <span aria-hidden="true">{sign}</span>
             <input
                 type="text"
                 name={f.price}

@@ -3999,7 +3999,7 @@ const UNLISTED_API: &str = "/api/marketplace/account/unlisted-stock";
 /// `unlisted_expired`'s prices are too old, `unlisted_none` has nothing left to list and
 /// `unlisted_dark` cannot be read and `unlisted_slow` takes far too long. Everyone else has 298
 /// priced and two with no price.
-/// `unlisted_lost`'s writes get no answer, and one sent with revision 99 is stale.
+/// `unlisted_lost`'s writes get no answer, nor do `unlisted_lost_listing`'s, where listing has begun; one sent with revision 99 is stale.
 fn unlisted_stock_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let path = uri.path().strip_prefix(UNLISTED_API)?;
     if session == "unlisted_dark" {
@@ -4032,7 +4032,7 @@ fn unlisted_stock_api(session: &str, method: &Method, uri: &Uri, body: &str) -> 
                 "unlisted_none" => json!({"unlisted": {"items": 0, "units": 0}, "review": null}),
                 "unlisted_new" => json!({"unlisted": {"items": 300, "units": 412}, "review": null}),
                 "unlisted_pricing" => answer("pricing", 1),
-                "unlisted_listing" => answer("listing", 8),
+                "unlisted_listing" | "unlisted_lost_listing" => answer("listing", 8),
                 "unlisted_done" => answer("completed", 9),
                 _ => answer("ready", 7),
             })
@@ -4068,7 +4068,7 @@ fn unlisted_stock_api(session: &str, method: &Method, uri: &Uri, body: &str) -> 
         return Some(Json(json!({"items": items, "total": 298, "limit": limit, "offset": offset})).into_response());
     }
     let sent: Value = serde_json::from_str(body).unwrap();
-    if session == "unlisted_lost" {
+    if session.starts_with("unlisted_lost") {
         return Some(StatusCode::SERVICE_UNAVAILABLE.into_response());
     }
     if sent["revision"] == 99 {
@@ -32210,6 +32210,27 @@ async fn unsaved_unlisted_prices_outlive_the_rows_they_were_typed_in() {
         }
     }
     assert!(unlisted_writes(&pilot).iter().all(|(path, _)| path == "/prices"), "nothing was confirmed");
+
+    // With no answer they may have been saved, and listed at, so the page does not say they were not. Each is
+    // in its item's own currency.
+    let rows = "item=inv_298&name=Promo+Pikachu&currency=EUR&was=6.00&price=7.25";
+    for (session, expected) in [
+        ("unlisted_lost_listing", ["They may have been used.", "We couldn’t confirm your last change.", "€7.25"]),
+        ("unlisted_lost", ["Save prices again to be sure.", "We couldn’t confirm that.", "EUR"]),
+    ] {
+        for script in [true, false] {
+            let form = format!("intent=save&revision=7&view=ready&offset=0&{rows}");
+            let (status, _, html) = pilot.send(post(UNLISTED, session, &form, script)).await;
+            assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
+            let words = text(&html);
+            for expected in expected.into_iter().chain(["We couldn’t confirm 1 price you changed", "Promo Pikachu"]) {
+                assert!(words.contains(expected), "{expected}: {words}");
+            }
+            assert!(!words.contains("isn’t saved") && !words.contains("too late") && !words.contains("$7.25"), "{words}");
+            assert!(!html.contains("data-corten-read-again"), "{html}");
+            assert_eq!(html.contains(r#"name="currency" value="EUR""#), session == "unlisted_lost", "{html}");
+        }
+    }
 
     // The first hundred were saved before the rest were refused, so only the rest are said not to be.
     let many: String = (0..101).map(|n| format!("&item=far_{n}&name=Far+{n}&was=4.50&price=5")).collect();

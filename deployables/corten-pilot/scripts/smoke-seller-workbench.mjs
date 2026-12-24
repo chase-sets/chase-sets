@@ -727,6 +727,17 @@ async function sellStock(js) {
   await list.tap();
   await expect.poll(() => intents.at(-1)).toBe("confirm");
   await expect(page).toHaveURL(unlisted);
+
+  // Listing begins elsewhere while a price is typed, and saving it gets no answer.
+  await context.addCookies([{ name: "chase_sets_color_mode", value: "light", url: origin }]);
+  await page.goto(unlisted);
+  await price.fill("5.25");
+  await context.addCookies([{ name: "chase_sets_session", value: "unlisted_lost_listing", url: origin }]);
+  await page.getByRole("button", { name: "Save prices", exact: true }).tap();
+  await expect(page.getByRole("heading", { name: "We couldn’t confirm 1 price you changed" })).toBeVisible();
+  await expect(page.getByText("$5.25", { exact: true })).toBeVisible();
+  await audit(page, page.locator("main"), "light");
+  await capture(page, "unlisted-late", "light", js);
   await context.close();
 }
 

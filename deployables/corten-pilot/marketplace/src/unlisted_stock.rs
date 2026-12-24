@@ -47,9 +47,9 @@ impl Place {
 }
 
 /// The page's forms: `intent` is `start`, `save` or `confirm`. A button that leaves for another
-/// list or page (`go`, `<view>.<offset>`) keeps the prices typed first. `item`, `name`, `was` and
-/// `price` are one of each for every row, in order: its item, what the page called it, the price it
-/// showed and the one typed.
+/// list or page (`go`, `<view>.<offset>`) keeps the prices typed first. `item`, `name`, `currency`, `was`
+/// and `price` are one of each for every row, in order: its item, what the page called it, the currency of
+/// its price if it has one, the price the page showed and the one typed.
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(default)]
 pub struct StockForm {
@@ -60,6 +60,7 @@ pub struct StockForm {
     pub offset: String,
     pub item: Vec<String>,
     pub name: Vec<String>,
+    pub currency: Vec<String>,
     pub was: Vec<String>,
     pub price: Vec<String>,
 }
@@ -76,10 +77,12 @@ pub enum Notice {
     Unconfirmed,
 }
 
-/// A price the seller changed that is not saved.
+/// A price the seller changed that is not known to be saved.
 pub struct TypedPrice {
     pub item: String,
     pub name: String,
+    /// The currency its item is priced in; empty for one with no price yet.
+    pub currency: String,
     pub was: String,
     pub text: String,
     /// The text is a price, or empty to leave the item out.
@@ -114,6 +117,11 @@ impl StockScreen {
     /// Listing began, so the review takes no more prices.
     pub fn too_late(&self) -> bool {
         self.stock.review.as_ref().is_some_and(|r| matches!(r.status, StockReviewStatus::Listing | StockReviewStatus::Completed))
+    }
+
+    /// The last form got no answer, so what it held may have been saved.
+    pub fn unconfirmed(&self) -> bool {
+        self.notice == Some(Notice::Unconfirmed)
     }
 
     /// Changed prices with no field among the items shown: the item moved to another list or page, the
@@ -216,7 +224,8 @@ fn changed(form: &StockForm, p: Pilot) -> Vec<TypedPrice> {
         let amount = price.map(|cents| format!("{}.{:02}", cents / 100, cents % 100));
         if !known || amount.as_deref().unwrap_or_default() != was {
             let name = form.name.get(at).cloned().unwrap_or_default();
-            typed.push(TypedPrice { item: item.clone(), name, was: was.clone(), text: text.to_owned(), known, amount });
+            let currency = form.currency.get(at).cloned().unwrap_or_default();
+            typed.push(TypedPrice { item: item.clone(), name, currency, was: was.clone(), text: text.to_owned(), known, amount });
         }
     }
     typed
