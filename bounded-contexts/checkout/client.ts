@@ -21,6 +21,7 @@ import type {
   CheckoutSellPayoutReadinessRow,
 } from "./features/sell-list/read-model/queries";
 import type { CheckoutShipFromAddressRow } from "./features/cart/integrations/identity/identity-queries";
+import type { SellListSaleEstimate } from "./features/sell-list/read-model/sale-estimate";
 import type { SellerCheckoutChoices } from "./features/sell-list/domain/owner-reads";
 import type { SellListReadinessDecisionInput, SellListReadinessSnapshot } from "./features/sell-list/api/contracts";
 import type { CheckoutSessionRow } from "./features/sessions/read-model/queries";
@@ -649,6 +650,7 @@ export function createCheckoutApiClient({
         readiness: SellListReadinessSnapshot;
         reviewPlan?: SellListReviewPlan;
         decisions?: SellListReadinessDecisionInput;
+        saleEstimate?: SellListSaleEstimate;
       }>
     > {
       return parseJsonResponse(await client.account["sell-list"].readiness.$post({ json: body, header: headers }));
@@ -656,7 +658,7 @@ export function createCheckoutApiClient({
     async createGuestSellListReadiness(
       anonymousSellListId: string,
       body: SellListReadinessDecisionInput = {},
-    ): Promise<CheckoutMutationResult<{ readiness: SellListReadinessSnapshot }>> {
+    ): Promise<CheckoutMutationResult<{ readiness: SellListReadinessSnapshot; saleEstimate?: SellListSaleEstimate }>> {
       return parseJsonResponse(
         await client.guest["sell-list"].readiness.$post({
           json: body,
