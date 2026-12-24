@@ -326,6 +326,16 @@
   font-size: 0.875rem;
   padding-inline: var(--space-2);
 }
+/* Where the controls have a narrow column of their own, the stepper fills it like the button below. */
+@media (48rem <= width < 64rem), (width >= 70rem) {
+  .controls > :has([data-quantity]) {
+    flex: 1 1 100%;
+  }
+  .controls [data-quantity] {
+    flex: 1;
+    min-width: 0;
+  }
+}
 .button:disabled,
 .controls:disabled .button {
   opacity: 0.5;
