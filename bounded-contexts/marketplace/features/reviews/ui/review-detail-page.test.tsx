@@ -83,17 +83,17 @@ describe("review detail page", () => {
       />,
     );
     expect(markup).toContain("Review withdrawn");
-    expect(markup).toContain("Withdrawn by an operator");
+    expect(markup).toContain("Removed by Chase Sets");
     for (const hidden of [
       "Prompt payment and clear communication.",
       "Private response sentinel",
       "Account response",
-      "A review is pending",
-      "Pending reveal",
+      "t public yet",
+      "Not public yet",
       "Review paused",
       "Report review",
       "Respond to this review",
-      "Review author:",
+      "Review by ",
       'aria-label="4 rating"',
     ])
       expect(markup).not.toContain(hidden);
@@ -145,7 +145,7 @@ describe("review detail page", () => {
       expect(markup).toContain("Prompt payment and clear communication.");
       expect(markup).toContain('aria-label="4 rating"');
       expect(markup).toContain("Review paused");
-      expect(markup.includes("Pending reveal")).toBe(revealed_at === null);
+      expect(markup.includes("Not public yet")).toBe(revealed_at === null);
       for (const hidden of ["Private response sentinel", "Account response", "Report review", "Respond to this review"])
         expect(markup).not.toContain(hidden);
     },
@@ -160,7 +160,7 @@ describe("review detail page", () => {
       />,
     );
     expect(markup).toContain("Prompt payment and clear communication.");
-    expect(markup).toContain("Pending reveal");
+    expect(markup).toContain("Not public yet");
     expect(markup).not.toContain("Private response sentinel");
     expect(markup).not.toContain("Report review");
   });
@@ -168,9 +168,9 @@ describe("review detail page", () => {
   it("renders account-to-account review labels", () => {
     const markup = renderToString(<ReviewDetailPage backHref="/account/reviews/received" review={review} />);
 
-    expect(markup).toContain("Review author:");
+    expect(markup).toContain("Review by ");
     expect(markup).toContain("Author Account");
-    expect(markup).toContain("Reviewed account:");
+    expect(markup).toContain("About ");
     expect(markup).toContain("Reviewed Account");
     expect(markup).not.toContain("Subject:");
   });
@@ -197,8 +197,8 @@ describe("review detail page", () => {
     );
 
     expect(markup).not.toContain("Prompt payment and clear communication.");
-    expect(markup).not.toContain("Review author:");
-    expect(markup).toContain("A review is pending");
+    expect(markup).not.toContain("Review by ");
+    expect(markup).toContain("t public yet");
     expect(markup).not.toContain("Report review");
     expect(markup).not.toContain("Account response");
   });
@@ -290,7 +290,7 @@ describe("review detail page", () => {
         review={{ ...review, status: "withdrawn", withdrawn_by_actor_type: "operator" }}
       />,
     );
-    expect(withdrawnMarkup).toContain("Withdrawn by an operator");
+    expect(withdrawnMarkup).toContain("Removed by Chase Sets");
 
     const redactedMarkup = renderToString(
       <ReviewDetailPage
@@ -298,7 +298,7 @@ describe("review detail page", () => {
         review={{ ...review, feedback: null, feedback_redacted_at: "2026-04-06T00:00:00.000Z" }}
       />,
     );
-    expect(redactedMarkup).toContain("Feedback redacted by an operator");
+    expect(redactedMarkup).toContain("Feedback removed by Chase Sets");
   });
 
   describe("subject reply compose form (m108)", () => {

@@ -32,6 +32,11 @@ import { createSellerAttentionQueueRuntime } from "../../features/seller-desk/re
 import { createListingActionAttentionSourceFromReadModel } from "../../features/listings/read-model/seller-attention-source";
 import { createOfferResponseAttentionSourceFromReadModel } from "../../features/offers/read-model/seller-attention-source";
 import { createMarketplaceChannelInboundClampRuntime } from "../../features/channel-inbound-clamp/api/runtime";
+import {
+  createUnlistedStockRuntime,
+  type OpeningPrices,
+  type UnlistedStockServices,
+} from "../../features/unlisted-stock/api/runtime";
 import { createBuyerOfferPolicyRuntime } from "../../features/offer-policy/api/runtime";
 import { createOfferPaymentAuthorization } from "../../features/offer-payment-authorization/api/runtime";
 import { buyerInstrumentHandoff } from "../../features/offer-payment-authorization/integrations/payments/reconcile";
@@ -50,6 +55,8 @@ export type MarketplaceServiceOptions = Readonly<{
   /** Absent keeps Listing creation from an Inventory snapshot through `POST /listings` closed. */
   inventoryCurrentItemAuthority?: InventoryCurrentItemAuthority;
   managedOfferPricing?: ManagedOfferPricing;
+  /** Absent leaves reviews of unlisted stock waiting; only the worker prices and lists. */
+  openingPrices?: OpeningPrices;
   offerLifecycleAdmission?: MarketplaceOfferLifecycleAdmission;
   commercialTermsResolver?: CommercialTermsResolver;
   listingPhotoStorage?: ListingPhotoStorage;
@@ -65,6 +72,7 @@ export type MarketplaceServices = Readonly<{
   reviewOpportunityPublication: ReturnType<typeof createReviewOpportunityPublication>;
   managedOfferWork: ReturnType<typeof createManagedOfferWork>;
   listings: ReturnType<typeof createMarketplaceListingRuntime>;
+  unlistedStock: UnlistedStockServices;
   offers: ReturnType<typeof createMarketplaceOfferRuntime>;
   buyerOfferPolicies: ReturnType<typeof createBuyerOfferPolicyRuntime>;
   offerPaymentAuthorization: ReturnType<typeof createOfferPaymentAuthorization>;
@@ -214,6 +222,7 @@ export function createMarketplaceServices(
     }),
     managedOfferWork,
     listings,
+    unlistedStock: createUnlistedStockRuntime({ db, listings, openingPrices: options.openingPrices }),
     offers,
     buyerOfferPolicies,
     offerPaymentAuthorization: createOfferPaymentAuthorization({ eventStore, db }),

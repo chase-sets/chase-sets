@@ -173,7 +173,7 @@ describe("MarketplaceOfferMatchListPage", () => {
   it("has no Mute action or Muted buyers section and retains Add to Sell List", () => {
     const markup = renderToString(<MarketplaceOfferMatchListPage data={{ items: [offer] }} />);
     expect(markup).not.toMatch(/Mute buyer|Muted buyers|mute-offer-buyer|unmute-offer-buyer/i);
-    expect(markup).toContain("Add selected offer to Sell List");
+    expect(markup).toContain("Add to Sell List");
     expect(markup).toContain("decline-offer");
     expect(markup).toContain('name="attemptId"');
   });
@@ -328,12 +328,10 @@ describe("MarketplaceOfferMatchListPage", () => {
       expect(tokens.has(excluded), `sell-list explanation excludes ${excluded}`).toBe(false);
   });
 
-  it("presents offer matches as a source list for checkout sell list review", () => {
+  it("explains the Sell List and adds an offer to it with its snapshot", () => {
     const markup = renderToString(<MarketplaceOfferMatchListPage data={{ items: [offer] }} />);
 
-    expect(markup).toContain("Checkout Sell List");
-    expect(markup).toContain("Offer Matches is now a Marketplace source list");
-    expect(markup).toContain("Add selected offers to the Checkout Sell List");
+    expect(markup).toContain("Add the offers you want to your Sell List");
     expect(markup).toContain('action="/account/sell-list"');
     expect(markup).toContain('name="intent" value="add-selected-offer"');
     expect(markup).toContain('name="offerId" value="off_1"');
@@ -345,17 +343,17 @@ describe("MarketplaceOfferMatchListPage", () => {
     expect(markup).not.toContain('name="buyerAccountId"');
     expect(markup).not.toContain("60601");
     expect(markup).not.toContain("seller_listing_availability");
-    expect(markup).toContain("Add selected offer to Sell List");
+    expect(markup).toContain("Add to Sell List");
   });
 
   it("shows listing price next to the best offer so sellers can judge the gap", () => {
     const markup = renderToString(<MarketplaceOfferMatchListPage data={{ items: [offer] }} />);
 
-    expect(markup).toContain("Best Offer Matches");
-    expect(markup).toContain("Your Listing");
+    expect(markup).toContain("All offers");
+    expect(markup).toContain("Your listing or stock");
     expect(markup).toContain("$22.00");
     expect(markup).toContain("$20.00");
-    expect(markup).toContain("$2.00 below ask");
+    expect(markup).toContain("$2.00 below your price");
     expect(markup).toContain("Ash Ketchum");
     expect(markup).toContain("Buyer reputation");
   });
@@ -416,9 +414,9 @@ describe("inventory Offer Matches on the list", () => {
       />,
     );
 
-    expect(markup).toContain("From inventory");
+    expect(markup).toContain("From your stock");
     expect(markup).toContain('href="/account/listings/new?inventoryItemId=inv_cover&amp;recommendedPrice=18.50"');
-    expect(markup).toContain("List to fill this Offer");
+    expect(markup).toContain("List it to fill this offer");
     expect(markup).toContain("Not enough stock");
     expect(markup).not.toContain("inventoryItemId=inv_short");
     expect(markup).not.toContain("decline-offer");
@@ -426,15 +424,15 @@ describe("inventory Offer Matches on the list", () => {
     expect(markup).toContain('href="/account/offers/matches/off_short"');
   });
 
-  it("labels Listing rows From Listing beside inventory rows", () => {
+  it("says whether each offer matches a listing or stock", () => {
     const markup = renderToString(
       <MarketplaceOfferMatchListPage
         data={{ items: [offer, inventoryOffer({ offer_id: "off_inventory", inventory_item_id: "inv_1" })] }}
       />,
     );
 
-    expect(markup).toContain("From Listing");
-    expect(markup).toContain("From inventory");
+    expect(markup).toContain("From your listing");
+    expect(markup).toContain("From your stock");
     expect(markup).toContain('name="offerId" value="off_1"');
     expect(markup).not.toContain('name="offerId" value="off_inventory"');
   });
@@ -452,6 +450,6 @@ describe("inventory Offer Matches on the list", () => {
       />,
     );
 
-    expect(screen.getByText("At or above ask").previousElementSibling?.textContent).toBe("1");
+    expect(screen.getByText("At or above your price").previousElementSibling?.textContent).toBe("1");
   });
 });

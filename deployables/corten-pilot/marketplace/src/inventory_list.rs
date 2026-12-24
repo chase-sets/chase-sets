@@ -18,8 +18,11 @@ use platform::receipt::Receipt;
 use serde::Serialize;
 
 use crate::{
-    api::{ApiError, Inventory as _, InventoryItems, InventoryList as _, ItemCommand, Location, SaleCommand, SaleResult},
-    app::{Config, Shared, read_failed, sign_in, url},
+    api::{
+        ApiError, Inventory as _, InventoryItems, InventoryList as _, ItemCommand, Location, SaleCommand, SaleResult,
+        UnlistedStock, UnlistedStockCalls as _,
+    },
+    app::{Config, LISTINGS_MANAGE, LISTINGS_VIEW, Shared, read_failed, sign_in, url},
     auth::{Seller, Viewer},
     items::Raw,
     listing_new::{self, Catalog, Draft, first},
@@ -294,9 +297,18 @@ pub struct InventoryScreen {
     pub verified: Option<Verified>,
     pub can_record_sale: bool,
     pub can_honor: bool,
+    /// What is in stock and not for sale, for a viewer who may see the listings; `None` when that read failed.
+    #[serde(skip)]
+    pub unlisted: Option<UnlistedStock>,
+    /// The viewer may put it on sale (`listings.manage`).
+    #[serde(skip)]
+    pub can_list: bool,
     /// The items did not answer: `load_error` says so, and the page claims nothing about them.
     #[serde(skip)]
     pub items_unread: bool,
+    /// The locations did not answer, so none being here does not mean there are none.
+    #[serde(skip)]
+    pub locations_unread: bool,
     #[serde(skip)]
     pub place: Place,
 }
@@ -351,18 +363,28 @@ async fn render(
             _ => None,
         }
     };
+    // The page does without this one: no banner when it fails or is slow.
+    let unlisted = async {
+        if !viewer.actor.can(LISTINGS_VIEW) {
+            return None;
+        }
+        let read = tokio::time::timeout(std::time::Duration::from_millis(750), plain.unlisted_stock()).await.ok()?;
+        read.inspect_err(|error| tracing::warn!("reading unlisted stock failed: {error}")).ok()
+    };
     let (limit, offset) = place.bounds();
-    let (items, locations, status, catalog, fresh) = tokio::join!(
+    let (items, locations, status, catalog, fresh, unlisted) = tokio::join!(
         caller.inventory_items(limit, offset),
         caller.locations(),
         status,
         listing_new::catalog(&plain, &create.draft),
         fresh,
+        unlisted,
     );
     create.catalog = catalog;
     let (t, p): (InventoryMsg, Pilot) = (req.t(), req.t());
     let mut slow = Vec::new();
     let items_unread = items.is_err();
+    let locations_unread = locations.is_err();
     let mut items = match items {
         Ok(items) => items,
         Err(error) if temporary(&error) => {
@@ -396,7 +418,10 @@ async fn render(
         verified,
         can_record_sale: viewer.actor.can("inventory.manage"),
         can_honor: can_honor(viewer),
+        unlisted,
+        can_list: viewer.actor.can(LISTINGS_MANAGE),
         items_unread,
+        locations_unread,
         place: Place { sale: sale.as_ref().map(|s| s.item_id.clone()).or_else(|| place.sale.clone()), ..place.clone() },
     };
     // A refused form, or the picker asking the page again: only that form is drawn again, in place.
