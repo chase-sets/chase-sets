@@ -358,7 +358,7 @@ describe("checkout session page", () => {
     expect(markup).toContain("Review buy cart");
     expect(markup).toContain("Checkout service fee");
     expect(markup).toContain("Delivery estimate");
-    expect(markup).toContain("Payment review comes next");
+    expect(markup).toContain("see the final total next");
     expect(markup).toContain("Terms of service");
     expect(markup).toContain('href="/terms"');
     expect(markup).toContain("Privacy policy");
@@ -840,7 +840,7 @@ describe("checkout session page", () => {
     expect(markup).toContain("Submit offer");
     expect(markup).toContain("No payment today");
     expect(markup).toContain("Sellers can accept your offer");
-    expect(markup).toContain("Delivery address is required so sellers know where the offer would ship");
+    expect(markup).toContain("Add the address this would ship to if a seller accepts.");
     expect(markup).not.toContain("Secure Payment");
     expect(markup).not.toContain("Payment method");
     expect(markup).not.toContain("Live fulfillment preview");
@@ -940,12 +940,12 @@ describe("checkout session page", () => {
 
     expect(acceleratedMarkup).toContain("Checkout details");
     expect(acceleratedMarkup).toContain("Visa ending in 4242");
-    expect(acceleratedMarkup).toContain("Ready for secure one-step payment.");
+    expect(acceleratedMarkup).toContain("Ready to pay in one step.");
     expect(acceleratedMarkup).toContain("Pay now with Visa ending in 4242");
     expect(acceleratedMarkup).not.toContain("Fast checkout ready");
     expect(providerStepMarkup).toContain("Checkout details");
     expect(providerStepMarkup).toContain("Bank account");
-    expect(providerStepMarkup).toContain("secure payment step before authorization");
+    expect(providerStepMarkup).toContain("confirm this payment on the next step");
     expect(providerStepMarkup).toContain("Pay now");
     expect(providerStepMarkup).not.toContain("Saved payment ready");
     expect(providerStepMarkup).not.toContain("Pay now with Bank account");
@@ -972,7 +972,7 @@ describe("checkout session page", () => {
     expect(markup).toContain("100 Market Street, Chicago, IL 60601, US");
     expect(markup).toContain("Standard insured");
     expect(markup).toContain("Visa ending in 4242");
-    expect(markup).toContain("Ready for secure one-step payment.");
+    expect(markup).toContain("Ready to pay in one step.");
     expect(markup).toContain("Pay now with Visa ending in 4242");
     expect(markup).toContain('name="shippingEmail"');
     expect(markup).toContain('value="jane@example.com"');
@@ -1132,7 +1132,7 @@ describe("checkout session page", () => {
       />,
     );
 
-    expect(markup).toContain("Fulfillment changed since your last preview");
+    expect(markup).toContain("Something changed since you last looked");
     expect(markup).toContain("Fees changed. Review latest total.");
     expect(markup).not.toContain("Selected seller listing");
     expect(markup).not.toContain("provider payload");
@@ -1157,8 +1157,8 @@ describe("checkout session page", () => {
       />,
     );
 
-    expect(screen.getByText("Fulfillment changed since your last preview")).toBeTruthy();
-    expect(screen.getByText("Review the latest checkout preview before continuing.")).toBeTruthy();
+    expect(screen.getByText("Something changed since you last looked")).toBeTruthy();
+    expect(screen.getByText("Check the items, shipping and total before you continue.")).toBeTruthy();
     expect(container.querySelector<HTMLInputElement>("input[name='acknowledgedMaterialChanges']")?.value).toBe("true");
   });
 
@@ -1181,7 +1181,7 @@ describe("checkout session page", () => {
       />,
     );
 
-    expect(screen.queryByText("Fulfillment changed since your last preview")).toBeNull();
+    expect(screen.queryByText("Something changed since you last looked")).toBeNull();
     expect(container.querySelector<HTMLInputElement>("input[name='acknowledgedMaterialChanges']")?.value).toBe("");
   });
 
@@ -1661,7 +1661,7 @@ describe("checkout session page", () => {
     // The deferral statement lives only as the total caption — once per
     // responsive summary copy (desktop aside + mobile disclosure), never in a
     // line slot, a subtotal row, and a footer.
-    expect(countText(markup, "Final total confirmed before secure payment.")).toBe(2);
+    expect(countText(markup, "This is the full amount, with shipping, tax and fees.")).toBe(2);
     expect(markup).not.toContain("Price at checkout");
   });
 });

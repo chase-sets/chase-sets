@@ -2108,6 +2108,16 @@ pub struct SellerGroup {
     pub lines: Vec<PreviewLine>,
     #[serde(default)]
     pub delivery_estimate: DeliveryEstimate,
+    #[serde(default)]
+    pub postage_requirements: PostageRequirements,
+}
+
+/// What the seller's postage must include, of which the buyer needs to know one thing.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PostageRequirements {
+    #[serde(default)]
+    pub signature_required: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -2132,8 +2142,6 @@ pub struct DeliveryEstimate {
     pub latest_date: String,
     #[serde(default)]
     pub package_count: u64,
-    #[serde(default)]
-    pub service_level: String,
 }
 
 /// The authenticity check the preview offers, at its quoted fee.

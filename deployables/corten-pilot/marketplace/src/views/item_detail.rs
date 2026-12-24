@@ -240,11 +240,8 @@ pub fn breadcrumb_json_ld(t: ItemMsg, item: &Item, canonical: &str) -> Option<Va
 /// A listing's or offer's product in a few words (`formatCompactProductSummary`).
 fn compact(summary: Option<&str>, described: &[(&str, &str)], fallback: &str) -> String {
     let values: Vec<&str> = described.iter().map(|(_, v)| v.trim()).filter(|v| !v.is_empty()).collect();
-    let source = if values.is_empty() {
-        options_text(summary).unwrap_or_else(|| fallback.to_owned())
-    } else {
-        values.join(" \u{b7} ")
-    };
+    let source =
+        if values.is_empty() { options_text(summary).unwrap_or_else(|| fallback.to_owned()) } else { values.join(" \u{b7} ") };
     source.split(['/', '|', '\u{b7}']).map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" \u{b7} ")
 }
 

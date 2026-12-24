@@ -18416,11 +18416,13 @@ async fn the_checkout_shows_the_session_payments_quote_the_wallet_and_the_saved_
         "the formatted checkout total gets the numeric role: {html}"
     );
     assert!(page.contains("Ship to Demo Collector 42 Binder Lane, Evanston, IL 60201, US Ready"), "the saved default: {page}");
-    assert!(page.contains("Standard insured: 2026-11-04 - 2026-11-09."), "{page}");
+    assert!(page.contains("Expected November 4 to November 9 \u{b7} 1 package \u{b7} Signature required"), "{page}");
+    assert!(page.contains("Graded BGS Mint 9.5"), "the options as labels, not Catalog's codes: {page}");
+    assert!(!page.contains("(s)") && !page.contains("carrier insured"), "{page}");
     // The steps are the kit's: each says its state after its name, a description under it.
     assert!(html.contains(r#"aria-label="Checkout steps""#), "{html}");
-    assert!(page.contains("Contact (done) Where receipts and updates go Delivery (done)"), "{page}");
-    assert!(page.contains("Payment How you pay Review (not started) Confirm and pay"), "{page}");
+    assert!(page.contains("Contact (done) Receipts and updates Delivery (done)"), "{page}");
+    assert!(page.contains("Payment How you pay Review (not started) Check and pay"), "{page}");
     assert!(
         html.contains(
             r#"<form id="checkout-form" class="checkout-page__form" method="post" action="/checkout/buy/session/chk_1""#
@@ -18546,7 +18548,7 @@ async fn a_started_checkout_uses_only_its_recorded_payment_even_if_the_method_or
                 "Ready for payment",
                 "ready for payment",
                 "after payment is complete",
-                "Confirm and pay",
+                "Check and pay",
             ] {
                 assert!(!page.contains(instruction), "{url}: {instruction}");
             }
@@ -18563,7 +18565,7 @@ async fn a_checkout_that_cannot_be_confirmed_draws_review_as_blocked() {
     let (status, _, html) = pilot.send(get("/checkout/buy/session/chk_blocked", Some("payer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Review (blocked) Confirm and pay"), "{page}");
+    assert!(page.contains("Review (blocked) Check and pay"), "{page}");
     assert!(!page.contains("Review (not started)"), "{page}");
 }
 
@@ -18737,7 +18739,7 @@ async fn pay_now_reviews_again_when_the_review_changed_or_payments_quote_went_st
     let to = headers[header::LOCATION].to_str().unwrap();
     assert!(to.starts_with("/checkout/buy/session/chk_stale?") && to.contains("&review=updated&quote=required"), "{to}");
     let (_, _, html) = pilot.send(get(to, Some("payer"))).await;
-    assert!(text(&html).contains("Review the latest payable total"), "{html}");
+    assert!(text(&html).contains("Check your updated total"), "{html}");
 }
 
 /// Pay now whose payment is still starting (409 `payment_start_pending`: Payments could not see the
@@ -18865,9 +18867,9 @@ async fn checkout_received_shows_the_started_payment_and_continues_to_marketplac
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     assert!(page.contains("Secure checkout Checkout received"), "{page}");
-    assert!(page.contains("Payment reference pay_1"), "no order yet, so the payment's own id: {page}");
-    assert!(page.contains("Payment total $638.83"), "Payments' summary: {page}");
-    assert!(page.contains("Order status Pending Payment status Payment ready"), "{page}");
+    assert!(page.contains("Payment ready Payment total $638.83 Order status Pending"), "Payments' summary: {page}");
+    // No order yet: no reference rows that say Pending, and never the payment's own id.
+    assert!(!page.contains("reference Pending") && !page.contains("pay_1"), "{page}");
     assert!(html.contains(r#"data-payment="pay_1""#), "{html}");
     assert!(html.contains(r#"href="/account/payments/pay_1?afterWrite="#), "Continue to payment carries the receipt: {html}");
     assert!(html.contains("<title>Checkout received | Marketplace</title>"), "{html}");
@@ -18878,7 +18880,7 @@ async fn checkout_received_shows_the_started_payment_and_continues_to_marketplac
     let (status, _, html) = pilot.send(get("/checkout/buy/session/chk_paydown/confirmation", Some("payer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Payment total Pending") && page.contains("Payment status Preparing payment"), "{page}");
+    assert!(page.contains("Preparing payment Payment total Pending"), "{page}");
     assert!(html.contains(r#"href="/account/payments/pay_down""#), "{html}");
 }
 
@@ -28683,7 +28685,7 @@ async fn a_guest_checkout_is_the_pilots_page_with_every_step_a_form() {
     let (status, _, html) = pilot.send(as_guest(Method::GET, CHECKOUT_SCREEN, "")).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Enter contact, delivery, shipping, and payment details before secure payment starts."), "{page}");
+    assert!(page.contains("Fill in your details below. You'll see the full total before you pay."), "{page}");
     assert!(page.contains("Guest checkout contact and shipping details are used for this checkout"), "{page}");
     // The bar ends with Exit guest checkout, as marketplace's does.
     assert!(html.contains(r#"action="/guest-checkout/exit""#), "{html}");
@@ -28709,18 +28711,18 @@ async fn a_purchase_intent_is_the_pilots_page_and_submit_offer_shows_the_offer()
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     assert!(page.contains("Confirm shipping details and submit an offer for sellers to review."), "{page}");
-    assert!(page.contains("Delivery address is required so sellers know where the offer would ship if accepted."), "{page}");
+    assert!(page.contains("Add the address this would ship to if a seller accepts."), "{page}");
     // The line at its offer, and No payment today: no shipping, tax, fee or wallet.
     assert!(page.contains("$24.50"), "{page}");
-    assert!(page.contains("No payment today") && page.contains("Not applicable"), "{page}");
+    assert!(page.contains("Total No payment today") && !page.contains("Not applicable"), "{page}");
     assert!(
         html.contains(r#"data-line-price><span class="numeric-value__amount">$24.50</span></p>"#),
         "the line's offered money is styled as a value: {html}"
     );
     assert!(html.contains("data-total>No payment today</dd>"), "the status is not a numeric total: {html}");
-    assert!(html.contains("<dd>Pending</dd>"), "pending subtotal copy stays plain text: {html}");
+    assert!(!page.contains("Subtotal") && !page.contains("Pending"), "an offer has no order to price: {page}");
     assert!(page.contains("Sellers can accept your offer before an order and payment are created."), "{page}");
-    assert!(page.contains("Shipping is saved for seller acceptance."), "{page}");
+    assert!(page.contains("Shipping is saved with your offer."), "{page}");
     for absent in ["Checkout service fee", "Payable total", "Pay now", "Totals need refresh", "Available balance"] {
         assert!(!page.contains(absent), "{absent}: {page}");
     }
