@@ -330,6 +330,7 @@
 @media (48rem <= width < 64rem), (width >= 70rem) {
   .controls > :has([data-quantity]) {
     flex: 1 1 100%;
+    min-width: 0;
   }
   .controls [data-quantity] {
     flex: 1;
