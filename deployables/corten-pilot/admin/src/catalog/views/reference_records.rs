@@ -7,7 +7,7 @@
 //! the active types and the records a relationship may name: the list and the page do not read
 //! those (up to 500 records each, as admin-web reads them) until the dialog is wanted.
 use corten::prelude::*;
-use platform::ui::table::TableLayout;
+use platform::ui::table::{CellLabel, TableLayout};
 
 use super::{
     ActionBar, Bar, Bulk, BulkRows, CatalogDialog, DetailPage, Draft, Empty, Filters, KeyValues, LifecycleForm, ListPage,
@@ -342,11 +342,15 @@ pub fn ref_record_page<'a>(
                 if record.relationships.is_empty() {
                     <Empty title={t.ref_record_no_relationships()} description="" />
                 } else {
-                    <Table label={t.ref_record_relationships()} head={&head} all={None} layout={TableLayout::Scroll}>
+                    <Table label={t.ref_record_relationships()} head={&head} all={None} layout={TableLayout::Stack}>
                         for relationship in &record.relationships {
                             <tr>
-                                <td>{&relationship.relationship_type}</td>
                                 <td>
+                                    <CellLabel>{t.ref_record_relationship()}</CellLabel>
+                                    {&relationship.relationship_type}
+                                </td>
+                                <td>
+                                    <CellLabel>{t.ref_record_reference_record_id()}</CellLabel>
                                     <a href={url::RefRecord { id: &relationship.reference_id, after_write: None, done: None }}>
                                         {relationship.reference.as_ref().map_or(relationship.reference_id.as_str(), |r| r.name.as_str())}
                                     </a>

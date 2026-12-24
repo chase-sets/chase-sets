@@ -100,7 +100,7 @@ pub fn MoreFilters<C: Render>(t: Cat, open: bool, children: C) -> impl Render {
 /// A table with these column headings; with `all`, a first column whose head is the bulk
 /// form's select-all box (each row then starts with its own box). With `TableLayout::Stack` each
 /// row is a block of labelled lines on a phone, as admin-web's `DataTable` stacks it, and each of
-/// its cells names its column with a `CellLabel`; `TableLayout::Scroll` scrolls sideways.
+/// its cells names its column with a `CellLabel`.
 #[component(css = ListPage)]
 pub fn Table<'a, C: Render>(
     label: &'a str,

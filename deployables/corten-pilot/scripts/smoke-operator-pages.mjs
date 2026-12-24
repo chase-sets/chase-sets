@@ -123,7 +123,8 @@ const recorder = createVisualEvidenceRecorder({
 });
 const problems = [];
 
-/** Runs in the page: controls too small to tap, words cut off by their control, uneven rows. */
+/** Runs in the page: controls too small to tap, words cut off by their control, controls past the
+ * edge of the box that scrolls or clips them, uneven rows. */
 function measure({ phone, scope }) {
   const root = document.querySelector(scope);
   const visible = (el) => el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().width > 1;
@@ -157,6 +158,15 @@ function measure({ phone, scope }) {
       const spills = [box.left - words.left, words.right - box.right, box.top - words.top, words.bottom - box.bottom];
       if (cut || Math.max(...spills) > 1) found.push(`cut or spilling words: ${name(el)}`);
     }
+  }
+  const inRows = [...root.querySelectorAll("td a, td select")].filter(visible);
+  for (const el of new Set([...buttons, ...inRows])) {
+    if (el.matches('[role="tab"]')) continue;
+    let box = el.parentElement;
+    while (box && getComputedStyle(box).overflowX === "visible") box = box.parentElement;
+    if (!box || box === document.body || box === document.documentElement) continue;
+    const [own, edge] = [el.getBoundingClientRect(), box.getBoundingClientRect()];
+    if (own.right > edge.right + 1 || own.left < edge.left - 1) found.push(`past its box's edge: ${name(el)}`);
   }
   const drawn = buttons.filter((el) => /button__button/.test(el.className));
   for (const [i, el] of drawn.entries()) {

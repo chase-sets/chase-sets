@@ -604,7 +604,7 @@ pub fn PayoutOperationsPage<'a>(
                         />
                     } else {
                         <KitTable layout={TableLayout::Stack}>
-                            <table>
+                            <table class={Queue}>
                                 <thead>
                                     <tr>
                                         <th scope="col">{t.po_status()}</th>

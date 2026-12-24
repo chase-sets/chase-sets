@@ -83,6 +83,15 @@
 .words {
   overflow-wrap: anywhere;
 }
+/* A case's link starts where its column's other words do, not a button's padding later. */
+.words > a {
+  margin-inline-start: calc(-1 * var(--control-padding));
+}
+@media not (--wide) {
+  .table .words:has(> a) {
+    align-items: center;
+  }
+}
 
 /* Stacked on a phone, a row is one block: a line between rows, not under each of its cells. */
 @media not (--md) {

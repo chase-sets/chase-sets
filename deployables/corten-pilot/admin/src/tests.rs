@@ -1323,7 +1323,7 @@ async fn staff_appearance_interactions() {
 #[tokio::test]
 #[ignore = "requires Playwright Chromium; run explicitly for operator workflow changes"]
 async fn operator_workbench() {
-    only_reads(&exercise_browser(WORKBENCH_SMOKE, "review").await);
+    only_reads(&exercise_browser(WORKBENCH_SMOKE, "review").await, &[]);
 }
 
 /// Every admin page the review above does not open, drawn from fixtures: nothing scrolls sideways,
@@ -1331,15 +1331,24 @@ async fn operator_workbench() {
 #[tokio::test]
 #[ignore = "requires Playwright Chromium; run explicitly for admin page changes"]
 async fn operator_pages() {
-    only_reads(&exercise_browser("../scripts/smoke-operator-pages.mjs", "pages").await);
+    // Two sign-in pages are drawn from the answer to a POST: Auth reads the accounts to choose from
+    // that way, and opening a magic link tries it (the fixture's is used, so nobody is signed in).
+    let opened = [
+        ("/api/auth/account-selection/resolve", r#"{"selectionToken":"sel_1"}"#),
+        ("/api/auth/magic-link/consume", r#"{"token":"used"}"#),
+    ];
+    only_reads(&exercise_browser("../scripts/smoke-operator-pages.mjs", "pages").await, &opened);
 }
 
-fn only_reads(calls: &Calls) {
+/// Every call is a read, or one of `opened`: the path and exact body of a POST that draws a page.
+fn only_reads(calls: &Calls, opened: &[(&str, &str)]) {
     // Catalog reads a scope's durable status by sending the scope descriptor as a JSON body.
     for call in calls.lock().unwrap().iter() {
         assert!(
             call.method == Method::GET
-                || (call.method == Method::POST && call.path == "/api/catalog/source-observations/catalog-sync-scope/state"),
+                || (call.method == Method::POST
+                    && (call.path == "/api/catalog/source-observations/catalog-sync-scope/state"
+                        || opened.contains(&(call.path.as_str(), call.body.as_str())))),
             "review must not execute a command: {} {}",
             call.method,
             call.path
@@ -1413,12 +1422,12 @@ fn get(uri: &str, session: Option<&str>) -> Request<Body> {
     req.body(Body::empty()).unwrap()
 }
 
-/// Whether a link to `href` in `html` is marked the current page, whatever attributes sit between.
 /// A stacked table's cell as the kit draws it: its column's label (shown on a phone), then its value.
 fn labelled_cell(label: &str, value: &str) -> String {
     format!(r#"<td><span class="table__label" aria-hidden="true">{label}</span>{value}</td>"#)
 }
 
+/// Whether a link to `href` in `html` is marked the current page, whatever attributes sit between.
 fn marks_current(html: &str, href: &str) -> bool {
     let needle = format!(r#"href="{href}""#);
     html.match_indices(&needle).any(|(at, _)| {
@@ -3650,8 +3659,14 @@ async fn components_are_created_and_their_rules_added_and_removed() {
 
     // The page: each rule, with what it names, its options and when it applies.
     let (_, _, html) = pilot.send(get("/catalog/components/cmp_seed", Some("staff"))).await;
-    assert!(html.contains("<td>Language</td>") && html.contains("<td>Condition</td>"), "{html}");
-    assert!(html.contains("<td>nm</td>") && html.contains("<td>Finish = holo</td>"), "{html}");
+    assert!(
+        html.contains(&labelled_cell("Field", "Language")) && html.contains(&labelled_cell("Dimension", "Condition")),
+        "{html}"
+    );
+    assert!(
+        html.contains(&labelled_cell("Allowed Options", "nm")) && html.contains(&labelled_cell("Applies When", "Finish = holo")),
+        "{html}"
+    );
     assert!(html.contains(r#"action="/catalog/components/cmp_seed/field-rules/fld_seed/remove""#), "{html}");
     assert!(html.contains(r#"name="action" value="activate">Activate</button>"#), "{html}");
 
@@ -3760,8 +3775,14 @@ async fn blueprints_are_created_and_their_components_attached_and_rules_set() {
     // which carry the page's receipt.
     let receipt = fresh_receipt();
     let (_, _, html) = pilot.send(get(&format!("/catalog/blueprints/bpr_seed?afterWrite={receipt}"), Some("staff"))).await;
-    assert!(html.contains("<td>Card face</td>") && html.contains("<td>Language</td>"), "{html}");
-    assert!(html.contains("<td>nm</td>") && html.contains("<td>Finish = holo</td>"), "{html}");
+    assert!(
+        html.contains(&labelled_cell("Component", "Card face")) && html.contains(&labelled_cell("Field", "Language")),
+        "{html}"
+    );
+    assert!(
+        html.contains(&labelled_cell("Allowed Options", "nm")) && html.contains(&labelled_cell("Applies When", "Finish = holo")),
+        "{html}"
+    );
     assert!(html.contains("1 field rules") && html.contains("<dd>Condition</dd>"), "{html}");
     assert!(html.contains(r#"action="/catalog/blueprints/bpr_seed/components/cmp_seed/detach""#), "{html}");
     assert!(html.contains(r#"action="/catalog/blueprints/bpr_seed/field-rules" data-patch"#), "{html}");
@@ -4527,7 +4548,7 @@ async fn each_bulk_operation_previews_through_its_own_api_route() {
         .await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Bulk Merge Tags Preview") && html.contains("1 ready, 0 need attention."), "{html}");
-    assert!(html.contains("<td>ctg_1</td>") && html.contains(">Apply Edit</button>"), "{html}");
+    assert!(html.contains(&labelled_cell("Category IDs", "ctg_1")) && html.contains(">Apply Edit</button>"), "{html}");
     assert!(
         html.contains(r#"<input type="hidden" name="tags" value="foil, featured, foil">"#),
         "the confirm carries the operation: {html}"
@@ -4591,7 +4612,7 @@ async fn a_confirm_starts_the_operations_job_and_the_dialog_shows_its_outcome() 
     assert!(
         html.contains("Bulk Merge Tags Result")
             && html.contains("1 updated, 0 skipped, 0 failed.")
-            && html.contains("<td>featured, foil</td>"),
+            && html.contains(&labelled_cell("Tags", "featured, foil")),
         "{html}"
     );
 

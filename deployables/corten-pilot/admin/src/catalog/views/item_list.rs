@@ -568,15 +568,30 @@ fn PublishTable<'a>(t: Cat, candidates: &'a [PublishCandidate]) -> impl Render {
         if candidates.is_empty() {
             <p class={Note}>{t.item_list_no_items_to_publish()}</p>
         } else {
-            <Table label={t.item_list_bulk_publish_preview()} head={&head} all={None} layout={TableLayout::Scroll}>
+            <Table label={t.item_list_bulk_publish_preview()} head={&head} all={None} layout={TableLayout::Stack}>
                 for c in shown {
                     let sources = c.source_providers.join(", ");
                     <tr>
-                        <td>{&c.title}</td>
-                        <td>{if sources.is_empty() { dash } else { sources.as_str() }}</td>
-                        <td>{&c.status}</td>
-                        <td><StatusPill status={&c.outcome} toned={false} /></td>
-                        <td>{c.reason.as_deref().unwrap_or(dash)}</td>
+                        <td>
+                            <CellLabel>{t.item_list_title()}</CellLabel>
+                            {&c.title}
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_list_source()}</CellLabel>
+                            {if sources.is_empty() { dash } else { sources.as_str() }}
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_list_status()}</CellLabel>
+                            {&c.status}
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_list_result()}</CellLabel>
+                            <StatusPill status={&c.outcome} toned={false} />
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_list_reason()}</CellLabel>
+                            {c.reason.as_deref().unwrap_or(dash)}
+                        </td>
                     </tr>
                 }
             </Table>
@@ -607,17 +622,38 @@ fn EditTable<'a>(t: Cat, candidates: &'a [EditCandidate]) -> impl Render {
         if candidates.is_empty() {
             <p class={Note}>{t.item_list_bulk_edit_no_items()}</p>
         } else {
-            <Table label={t.item_list_bulk_edit_action()} head={&head} all={None} layout={TableLayout::Scroll}>
+            <Table label={t.item_list_bulk_edit_action()} head={&head} all={None} layout={TableLayout::Stack}>
                 for c in shown {
                     let (categories, tags) = (c.category_ids.join(", "), c.tags.join(", "));
                     <tr>
-                        <td>{&c.title}</td>
-                        <td>{&c.status}</td>
-                        <td>{c.blueprint_id.as_deref().unwrap_or(dash)}</td>
-                        <td>{if categories.is_empty() { dash } else { categories.as_str() }}</td>
-                        <td>{if tags.is_empty() { dash } else { tags.as_str() }}</td>
-                        <td><StatusPill status={&c.outcome} toned={false} /></td>
-                        <td>{c.reason.as_deref().unwrap_or(dash)}</td>
+                        <td>
+                            <CellLabel>{t.item_list_title()}</CellLabel>
+                            {&c.title}
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_list_status()}</CellLabel>
+                            {&c.status}
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_list_blueprint_id()}</CellLabel>
+                            {c.blueprint_id.as_deref().unwrap_or(dash)}
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_list_category_ids()}</CellLabel>
+                            {if categories.is_empty() { dash } else { categories.as_str() }}
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_list_tags()}</CellLabel>
+                            {if tags.is_empty() { dash } else { tags.as_str() }}
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_list_result()}</CellLabel>
+                            <StatusPill status={&c.outcome} toned={false} />
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_list_reason()}</CellLabel>
+                            {c.reason.as_deref().unwrap_or(dash)}
+                        </td>
                     </tr>
                 }
             </Table>

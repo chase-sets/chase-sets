@@ -53,6 +53,11 @@
 .whole {
   white-space: nowrap;
 }
+/* Ten columns share the page: their headings wrap. */
+.queue th {
+  white-space: normal;
+  vertical-align: bottom;
+}
 .facts {
   display: grid;
   gap: var(--space-2);

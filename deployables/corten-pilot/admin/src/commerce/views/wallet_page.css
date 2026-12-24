@@ -255,16 +255,29 @@
 }
 .table th {
   font-weight: 600;
-  white-space: nowrap;
+  white-space: normal;
+  vertical-align: bottom;
 }
 .table td {
-  min-inline-size: 7rem;
+  min-inline-size: 5rem;
 }
 .table tr:last-child td {
   border-bottom: 0;
 }
+/* Eight columns share the page: headings wrap, and Approve and Reject keep one line. */
 .table .actions {
-  min-inline-size: 14rem;
+  min-inline-size: 12.5rem;
+}
+@media (--md) {
+  .table :is(th, td) {
+    padding-inline: var(--space-2);
+  }
+  .table :is(th, td):first-child {
+    padding-inline-start: var(--space-4);
+  }
+  .table :is(th, td):last-child {
+    padding-inline-end: var(--space-4);
+  }
 }
 .actions > * + * {
   margin-block-start: var(--space-2);

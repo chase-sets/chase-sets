@@ -13,7 +13,7 @@ use corten::{
 };
 use platform::{
     buttons::{outline, primary},
-    ui::table::TableLayout,
+    ui::table::{CellLabel, TableLayout},
 };
 use serde_json::Value;
 
@@ -660,11 +660,15 @@ fn FieldValues<'a>(
             if rows.is_empty() {
                 <Empty title={t.item_no_field_values()} description="" />
             } else {
-                <Table label={t.item_field_values()} head={&head} all={None} layout={TableLayout::Scroll}>
+                <Table label={t.item_field_values()} head={&head} all={None} layout={TableLayout::Stack}>
                     for row in rows {
                         <tr>
-                            <td>{&row.label}</td>
                             <td>
+                                <CellLabel>{t.item_field()}</CellLabel>
+                                {&row.label}
+                            </td>
+                            <td>
+                                <CellLabel>{t.item_value()}</CellLabel>
                                 if let Some(reference) = row.reference {
                                     let label = t.item_reference_value_aria(crate::text::cat::ItemReferenceValueAria { label: &row.label, value: &reference.name }).to_string();
                                     <button
@@ -774,10 +778,13 @@ fn Categories<'a>(
             if item.categories.is_empty() {
                 <p class={Muted}>{t.item_no_categories_assigned()}</p>
             } else {
-                <Table label={t.item_categories()} head={&head} all={None} layout={TableLayout::Scroll}>
+                <Table label={t.item_categories()} head={&head} all={None} layout={TableLayout::Stack}>
                     for category in &item.categories {
                         <tr>
-                            <td>{&category.name}</td>
+                            <td>
+                                <CellLabel>{t.item_category()}</CellLabel>
+                                {&category.name}
+                            </td>
                             <td>
                                 if editable {
                                     let form = ids::row("category", &category.category_id);
@@ -879,13 +886,25 @@ pub fn ContentsPart<'a>(
                         <p class={Muted}>{t.item_no_product_containers()}</p>
                     } else {
                         let head = [t.item_container_catalog_item(), t.item_content_type(), t.item_quantity(), t.item_selected_options()];
-                        <Table label={t.item_included_in()} head={&head} all={None} layout={TableLayout::Scroll}>
+                        <Table label={t.item_included_in()} head={&head} all={None} layout={TableLayout::Stack}>
                             for line in containers {
                                 <tr>
-                                    <td>{screen.labels.item(&line.container_catalog_item_id)}</td>
-                                    <td>{screen.labels.content_type(&line.content_type_id)}</td>
-                                    <td>{quantity(t, line.quantity)}</td>
-                                    <td>{options_label(t, line.container_selected_options.as_ref())}</td>
+                                    <td>
+                                        <CellLabel>{t.item_container_catalog_item()}</CellLabel>
+                                        {screen.labels.item(&line.container_catalog_item_id)}
+                                    </td>
+                                    <td>
+                                        <CellLabel>{t.item_content_type()}</CellLabel>
+                                        {screen.labels.content_type(&line.content_type_id)}
+                                    </td>
+                                    <td>
+                                        <CellLabel>{t.item_quantity()}</CellLabel>
+                                        {quantity(t, line.quantity)}
+                                    </td>
+                                    <td>
+                                        <CellLabel>{t.item_selected_options()}</CellLabel>
+                                        {options_label(t, line.container_selected_options.as_ref())}
+                                    </td>
                                 </tr>
                             }
                         </Table>
@@ -920,19 +939,30 @@ fn LineTable<'a>(
         if lines.is_empty() {
             <p class={Muted}>{empty}</p>
         } else {
-            <Table label={t.item_contents()} head={&head} all={None} layout={TableLayout::Scroll}>
+            <Table label={t.item_contents()} head={&head} all={None} layout={TableLayout::Stack}>
                 for line in lines {
                     <tr>
                         <td>
+                            <CellLabel>{t.item_contained_catalog_item()}</CellLabel>
                             match &line.contained_catalog_item_id {
                                 Some(contained) => { {screen.labels.item(contained)} }
                                 None => { {t.item_unresolved_provider_evidence()} }
                             }
                         </td>
-                        <td>{screen.labels.content_type(&line.content_type_id)}</td>
-                        <td>{quantity(t, line.quantity)}</td>
-                        <td>{options_label(t, line.contained_selected_options.as_ref())}</td>
                         <td>
+                            <CellLabel>{t.item_content_type()}</CellLabel>
+                            {screen.labels.content_type(&line.content_type_id)}
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_quantity()}</CellLabel>
+                            {quantity(t, line.quantity)}
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_selected_options()}</CellLabel>
+                            {options_label(t, line.contained_selected_options.as_ref())}
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_inclusion_policy()}</CellLabel>
                             {line.inclusion_policy_id.as_deref().map_or(t.item_none(), |policy| screen.labels.policy(policy))}
                         </td>
                         <td>
@@ -1094,13 +1124,20 @@ fn References<'a>(
                 if refs.is_empty() {
                     <p class={Muted}>{none}</p>
                 } else {
-                    <Table label={title} head={&head} all={None} layout={TableLayout::Scroll}>
+                    <Table label={title} head={&head} all={None} layout={TableLayout::Stack}>
                         for r in refs {
                             <tr>
-                                <td>{&r.provider_key}</td>
-                                <td>{&r.external_key}</td>
+                                <td>
+                                    <CellLabel>{t.item_provider()}</CellLabel>
+                                    {&r.provider_key}
+                                </td>
+                                <td>
+                                    <CellLabel>{t.item_external_key()}</CellLabel>
+                                    {&r.external_key}
+                                </td>
                                 if product {
                                     <td>
+                                        <CellLabel>{t.item_selected_options()}</CellLabel>
                                         if r.selected_options.is_empty() {
                                             {t.item_none()}
                                         } else {
