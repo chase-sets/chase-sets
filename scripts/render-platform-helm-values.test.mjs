@@ -315,11 +315,13 @@ describe("render platform Helm values", () => {
         componentEnvValue(values.components["platform-api"], "CHASE_SETS_CHECKOUT_CLOSED"),
     ).toBe("false");
     expect(production.global.envOverrides.CHASE_SETS_CHECKOUT_CLOSED).toBe("true");
-    // Offer lifecycle producers are open on staging. Production and previews stay closed until a reviewed change.
+    // Offer lifecycle producers are open on staging and production. Previews keep the closed default.
     expect(componentEnvValue(values.components["platform-api"], "CHASE_SETS_OFFER_LIFECYCLE_OPEN")).toBe("false");
     expect(staging.components["platform-api"].envOverrides.CHASE_SETS_OFFER_LIFECYCLE_OPEN).toBe("true");
-    expect(production.global.envOverrides.CHASE_SETS_OFFER_LIFECYCLE_OPEN).toBeUndefined();
-    expect(production.components["platform-api"].envOverrides?.CHASE_SETS_OFFER_LIFECYCLE_OPEN).toBeUndefined();
+    expect(production.components["platform-api"].envOverrides).toEqual({ CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true" });
+    expect(
+      buildPlatformHelmPreviewValues().components["platform-api"].envOverrides?.CHASE_SETS_OFFER_LIFECYCLE_OPEN,
+    ).toBeUndefined();
     for (const filename of [
       "infrastructure/helm/platform/values.yaml",
       "infrastructure/helm/platform/runtime-values.json",

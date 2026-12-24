@@ -904,6 +904,9 @@ const productionAppComponentRequests = {
 
 const productionAppComponentLimits = { cpu: "1", memory: "1Gi" };
 
+// Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
+const productionApiEnvOverrides = { CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true" };
+
 // Soft hostname spread: the scheduler prefers the node holding fewer of this
 // component's pods, so a rolling cutover places the replacement pod away from
 // the outgoing one instead of doubling up. ScheduleAnyway keeps it a
@@ -946,6 +949,7 @@ export function buildPlatformHelmProductionValues(options = {}) {
           {
             resources: { requests, limits: productionAppComponentLimits },
             topologySpreadConstraints: productionHostnameSpread,
+            ...(name === "platform-api" ? { envOverrides: productionApiEnvOverrides } : {}),
             ...(name === "platform-worker" ? productionWorker : {}),
           },
         ]),
