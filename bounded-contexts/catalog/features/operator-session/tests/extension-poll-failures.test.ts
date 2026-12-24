@@ -53,6 +53,17 @@ function harness(paired: readonly OperatorEnvironment[] = ["staging"]) {
   const write = vi.fn(async (key: string, value: unknown) => {
     stored.set(key, value);
   });
+  // The browser refuses the pairing record once, as a full or failing profile does.
+  const refusePairingWriteOnce = () => {
+    let refused = false;
+    write.mockImplementation(async (key, value) => {
+      if (!refused && key === operatorRecordKey("staging")) {
+        refused = true;
+        throw new Error(secret);
+      }
+      stored.set(key, value);
+    });
+  };
   const start = (adapters: Partial<OperatorAdapters> = {}) =>
     createOperatorBackground({
       fetch,
@@ -62,7 +73,7 @@ function harness(paired: readonly OperatorEnvironment[] = ["staging"]) {
       providerReadsArePaced: true,
       ...adapters,
     });
-  return { start, stored, polls, answers, next, reply, fetch, dispatch, write };
+  return { start, stored, polls, answers, next, reply, fetch, dispatch, write, refusePairingWriteOnce };
 }
 
 type Worker = ReturnType<typeof createOperatorBackground>;
@@ -103,6 +114,22 @@ describe("a background poll that throws", () => {
     const worker = h.start(broken);
     await worker.pollObservations();
     expect(await statusOf(worker)).toMatchObject({
+      paired: true,
+      state: "idle",
+      failures: [{ code: "poll-exception" }],
+    });
+  });
+
+  it("survives a worker restart when the refused write was the pairing record's own", async () => {
+    const h = harness();
+    h.next.staging = () => new Response(null, { status: 503, headers: { "Retry-After": "600" } });
+    h.refusePairingWriteOnce();
+    const worker = h.start();
+    await worker.pollObservations();
+    expect(await codes(worker)).toEqual(["poll-exception"]);
+    // This worker stops using the pairing; the next one reads it unchanged, with the reason beside it.
+    expect(await statusOf(worker)).toMatchObject({ paired: false, state: "upgrade-required" });
+    expect(await statusOf(h.start())).toMatchObject({
       paired: true,
       state: "idle",
       failures: [{ code: "poll-exception" }],

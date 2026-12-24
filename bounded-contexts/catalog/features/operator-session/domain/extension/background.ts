@@ -142,7 +142,8 @@ export function createOperatorBackground(adapters: OperatorAdapters) {
   }
   /**
    * Keeps the latest failure of one stage, or clears it with null. Never rejects: a failure that
-   * cannot be stored stays in memory, and never blocks the pairing it describes.
+   * cannot be stored stays in memory, and never blocks the pairing it describes. A blocked pairing
+   * still stores it, because a refused pairing write is what blocks one.
    */
   function note(
     environment: OperatorEnvironment,
@@ -161,7 +162,6 @@ export function createOperatorBackground(adapters: OperatorAdapters) {
         profileRevision,
         failures: code ? [...kept, { code, at: new Date().toISOString() }] : kept,
       };
-      if (current.blocked) return;
       try {
         await adapters.storage.write(operatorFailureKey(environment), current.failures);
       } catch {
