@@ -116,7 +116,7 @@
   "page.seller": "Seller",
   "page.seller.net": "Seller net: ",
   "page.publish.requires.shipping.measure": "Resolve the catalog shipping measure before publishing this listing.",
-  "page.shipping.measure.missing": "Shipping measure missing",
+  "page.shipping.measure.missing": "Shipping size missing",
   "page.shipping.measure.missing.description": "Catalog needs a resolved product measure before checkout can calculate shipping for this listing.",
   "page.terms.resolved.at": "Terms resolved at:",
   "page.terms.schedule": "Terms schedule: ",

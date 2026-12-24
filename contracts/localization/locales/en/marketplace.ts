@@ -381,7 +381,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.listingDetailPage.seller.net": "Seller net: ",
   "marketplace.features.listings.ui.listingDetailPage.publish.requires.shipping.measure":
     "Resolve the catalog shipping measure before publishing this listing.",
-  "marketplace.features.listings.ui.listingDetailPage.shipping.measure.missing": "Shipping measure missing",
+  "marketplace.features.listings.ui.listingDetailPage.shipping.measure.missing": "Shipping size missing",
   "marketplace.features.listings.ui.listingDetailPage.shipping.measure.missing.description":
     "Catalog needs a resolved product measure before checkout can calculate shipping for this listing.",
   "marketplace.features.listings.ui.listingDetailPage.terms.resolved.at": "Terms resolved at:",
@@ -432,15 +432,15 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.listingListPage.schedule.away.window": "Schedule away window",
   "marketplace.features.listings.ui.listingListPage.agreement.override": "Agreement override: ",
   "marketplace.features.listings.ui.listingListPage.agreement.source": "Agreement {source}",
-  "marketplace.features.listings.ui.listingListPage.advanced.import": "Advanced import",
+  "marketplace.features.listings.ui.listingListPage.advanced.import": "Import inventory",
   "marketplace.features.listings.ui.listingListPage.advanced.inventory.and.limits": "Advanced inventory and limits",
   "marketplace.features.listings.ui.listingListPage.advanced.inventory.selected": "Advanced inventory selected",
   "marketplace.features.listings.ui.listingListPage.advanced.stock": "Advanced stock",
   "marketplace.features.listings.ui.listingListPage.automatic.listing.stock": "Automatic listing stock",
   "marketplace.features.listings.ui.listingListPage.basis.amount": "Basis amount: ",
   "marketplace.features.listings.ui.listingListPage.buyer.shipping.credit.summary":
-    "Buyer shipping credit {percentage}",
-  "marketplace.features.listings.ui.listingListPage.cap": "Cap",
+    "You put up to {percentage} of the price toward shipping and order protection",
+  "marketplace.features.listings.ui.listingListPage.cap": "For sale",
   "marketplace.features.listings.ui.listingListPage.catalog.item": "Catalog item",
   "marketplace.features.listings.ui.listingListPage.catalog.item.lookup.failed": "Catalog item lookup failed.",
   "marketplace.features.listings.ui.listingListPage.choose.a.product.price.and.quantity":
@@ -455,25 +455,25 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.listingListPage.no.filter.matches": "No listings match these filters",
   "marketplace.features.listings.ui.listingListPage.filter.help": "Change or clear your filters.",
   "marketplace.features.listings.ui.listingListPage.create.and.publish": "Create and publish",
-  "marketplace.features.listings.ui.listingListPage.create.listing": "Create Listing",
+  "marketplace.features.listings.ui.listingListPage.create.listing": "Create listing",
   "marketplace.features.listings.ui.listingListPage.draft.listings": "Draft listings",
   "marketplace.features.listings.ui.listingListPage.drop.listing.photos": "Drop evidence images here",
   "marketplace.features.listings.ui.listingListPage.create.publish.and.manage.seller.listings":
-    "Create, publish, and manage seller listings.",
-  "marketplace.features.listings.ui.listingListPage.current.listings": "Current Listings",
-  "marketplace.features.listings.ui.listingListPage.fee.lock.report": "Fee Lock Report",
+    "Set prices, publish, pause or withdraw what you sell.",
+  "marketplace.features.listings.ui.listingListPage.current.listings": "Your listings",
+  "marketplace.features.listings.ui.listingListPage.fee.lock.report": "Locked sales fees",
   "marketplace.features.listings.ui.listingListPage.fee.lock.report.empty":
-    "Create or publish listings to review fee lock audit rows here.",
-  "marketplace.features.listings.ui.listingListPage.fee.lock.records.summary": "{count} fee lock records",
-  "marketplace.features.listings.ui.listingListPage.fee.quote.unavailable": "Fee quote unavailable",
+    "Your sales fee is locked in when you list. Locked fees show here.",
+  "marketplace.features.listings.ui.listingListPage.fee.lock.records.summary": "{count} listings",
+  "marketplace.features.listings.ui.listingListPage.fee.quote.unavailable": "Sales fee not quoted yet",
   "marketplace.features.listings.ui.listingListPage.if.you.create.the.listing.now":
     "If you create the listing now, this quote will be frozen on the listing.",
   "marketplace.features.listings.ui.listingListPage.import": "Import",
-  "marketplace.features.listings.ui.listingListPage.inventory": "Inventory",
+  "marketplace.features.listings.ui.listingListPage.inventory": "Location",
   "marketplace.features.listings.ui.listingListPage.inventory.item": "Inventory item",
   "marketplace.features.listings.ui.listingListPage.listing": "Listing",
   "marketplace.features.listings.ui.listingListPage.listing.fee.preview": "Listing fee preview",
-  "marketplace.features.listings.ui.listingListPage.listing.health": "Listing health",
+  "marketplace.features.listings.ui.listingListPage.listing.health": "Listings by status",
   "marketplace.features.listings.ui.listingListPage.listing.photos": "Listing evidence",
   "marketplace.features.listings.ui.listingListPage.listing.photos.description":
     "Evidence requirements come from the active Listing Evidence Policy. Add clear images so buyers can verify the item they will receive.",
@@ -484,12 +484,12 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.listingListPage.listings.unavailable": "Listings unavailable",
   "marketplace.features.listings.ui.listingListPage.location.unavailable": "Location unavailable",
   "marketplace.features.listings.ui.listingListPage.locations": "Locations",
-  "marketplace.features.listings.ui.listingListPage.locked.fee": "Locked Fee",
+  "marketplace.features.listings.ui.listingListPage.locked.fee": "Sales fee, each",
   "marketplace.features.listings.ui.listingListPage.no.active.catalog.items.matched":
     "No active catalog items matched that search.",
   "marketplace.features.listings.ui.listingListPage.no.advanced.inventory.available":
     "No existing advanced inventory is available for this account.",
-  "marketplace.features.listings.ui.listingListPage.no.fee.locks": "No fee locks",
+  "marketplace.features.listings.ui.listingListPage.no.fee.locks": "No locked fees yet",
   "marketplace.features.listings.ui.listingListPage.no.listings.yet": "No listings yet",
   "marketplace.features.listings.ui.listingListPage.no.return.date": "No return date",
   "marketplace.features.listings.ui.listingListPage.time.away.and.order.capacity": "Time away & order capacity",
@@ -532,13 +532,15 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.listingListPage.seller.reliability.unavailable":
     "We couldn't load these figures. Reload the page to try again.",
   "marketplace.features.listings.ui.listingListPage.seller.reliability.description":
-    "Objective, event-derived signals from the last {windowDays} days -- only you can see these.",
+    "The last {windowDays} days. Only you can see this.",
   "marketplace.features.listings.ui.listingListPage.on.time.shipment.rate": "On-time shipment rate",
-  "marketplace.features.listings.ui.listingListPage.on.time.shipment.rate.detail": "{count} shipments dispatched",
+  "marketplace.features.listings.ui.listingListPage.on.time.shipment.rate.detail": "Shipments sent: {count}",
   "marketplace.features.listings.ui.listingListPage.cancellation.rate": "Cancellation rate",
-  "marketplace.features.listings.ui.listingListPage.cancellation.rate.detail": "{count} orders, seller-caused only",
+  "marketplace.features.listings.ui.listingListPage.cancellation.rate.detail":
+    "Only cancellations you caused. Orders: {count}",
   "marketplace.features.listings.ui.listingListPage.dispute.rate": "Dispute rate",
-  "marketplace.features.listings.ui.listingListPage.dispute.rate.detail": "{count} orders, resolved against you",
+  "marketplace.features.listings.ui.listingListPage.dispute.rate.detail":
+    "Only disputes decided against you. Orders: {count}",
   "marketplace.features.listings.ui.listingListPage.open": "Open",
   "marketplace.features.listings.ui.listingListPage.paused.listings.detail": "Hidden from buyers until resumed",
   "marketplace.features.listings.ui.listingListPage.photo.count": "{count} photos",
@@ -568,11 +570,11 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.listingListPage.select.inventory": "Select inventory",
   "marketplace.features.listings.ui.listingListPage.selected.inventory": "Selected inventory",
   "marketplace.features.listings.ui.listingListPage.seller": "Seller",
-  "marketplace.features.listings.ui.listingListPage.seller.net.report": "Seller net {amount}",
+  "marketplace.features.listings.ui.listingListPage.seller.net.report": "{amount} each after the fee",
   "marketplace.features.listings.ui.listingListPage.publish.requires.shipping.measure":
     "Resolve the catalog shipping measure before creating an active listing from this inventory.",
-  "marketplace.features.listings.ui.listingListPage.shipping.measure.missing": "Shipping measure missing",
-  "marketplace.features.listings.ui.listingListPage.source.unavailable": "Source unavailable",
+  "marketplace.features.listings.ui.listingListPage.shipping.measure.missing": "Shipping size missing",
+  "marketplace.features.listings.ui.listingListPage.source.unavailable": "Not recorded",
   "marketplace.features.listings.ui.listingListPage.status": "Status",
   "marketplace.features.listings.ui.listingListPage.search.by.title.or.paste.catalog":
     "Search by title or paste a catalog item ID, then select the matching item.",
@@ -589,13 +591,13 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.listingListPage.ship.from.state": "State",
   "marketplace.features.listings.ui.listingListPage.terms.resolved": "Terms resolved ",
   "marketplace.features.listings.ui.listingListPage.terms.schedule": "Terms schedule: ",
-  "marketplace.features.listings.ui.listingListPage.terms.source": "Terms Source",
+  "marketplace.features.listings.ui.listingListPage.terms.source": "Terms",
   "marketplace.features.listings.ui.listingListPage.the.listing.will.use.this.inventory":
     "The listing will use this inventory item's product, location, and available quantity.",
   "marketplace.features.listings.ui.listingListPage.choose.inventory.enter.a.price.and.preview":
     "Choose inventory, enter a price, and preview terms to see marketplace fees, seller net, and buyer shipping credit before the listing goes live.",
   "marketplace.features.listings.ui.listingListPage.track.active.supply.drafts.and.sellable":
-    "Track active supply, drafts, and advanced stock before publishing.",
+    "Choose a status to see only those listings.",
   "marketplace.features.listings.ui.listingListPage.seller.listing.availability": "Seller Listing Availability",
   "marketplace.features.listings.ui.listingListPage.turn.off.listings": "Turn off listings",
   "marketplace.features.listings.ui.listingListPage.turn.on.listings": "Turn on listings",
@@ -619,7 +621,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.listingListPage.status.filter.withdrawn": "Withdrawn",
   "marketplace.features.listings.ui.listingListPage.paused.listings": "Paused listings",
   "marketplace.features.listings.ui.listingListPage.withdrawn.listings": "Withdrawn listings",
-  "marketplace.features.listings.ui.listingListPage.withdrawn.listings.detail": "Removed from buyer flows",
+  "marketplace.features.listings.ui.listingListPage.withdrawn.listings.detail": "No longer for sale",
   "marketplace.features.listings.ui.listingListPage.bulk.selected": "{count} selected",
   "marketplace.features.listings.ui.listingListPage.pause.selected": "Pause selected",
   "marketplace.features.listings.ui.listingListPage.withdraw.selected": "Withdraw selected",
@@ -639,7 +641,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.listingCreatePage.advanced.inventory.selected": "Advanced inventory selected",
   "marketplace.features.listings.ui.listingCreatePage.the.listing.will.use.this.inventory":
     "The listing will use this inventory item's product, location, and available quantity.",
-  "marketplace.features.listings.ui.listingCreatePage.shipping.measure.missing": "Shipping measure missing",
+  "marketplace.features.listings.ui.listingCreatePage.shipping.measure.missing": "Shipping size missing",
   "marketplace.features.listings.ui.listingCreatePage.search.catalog": "Search catalog",
   "marketplace.features.listings.ui.listingCreatePage.search.or.paste.catalog.item":
     "Search or paste a catalog item ID",
