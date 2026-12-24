@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
+import { fixturePicture } from "./fixture-pictures.mjs";
 import { axeRules, paintedContrast } from "./forced-colors.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
@@ -36,28 +37,8 @@ async function open(javaScriptEnabled, reducedMotion, theme, forcedColors = "non
   await context.addCookies([{ name: "chase_sets_color_mode", value: theme, url: origin, httpOnly: true }]);
   await context.route("**/*", (route) => {
     const url = new URL(route.request().url());
-    if (url.origin === "http://localhost:7753" && /^\/fake-cdn\/halo-(front|back)\.svg$/.test(url.pathname)) {
-      const art = new URL("./fixtures/" + url.pathname.split("/").pop(), import.meta.url);
-      return route.fulfill({ path: fileURLToPath(art), contentType: "image/svg+xml" });
-    }
-    if (url.href === "http://localhost:7753/fake-cdn/assets/product-image-placeholder.svg") {
-      const art = new URL("../marketplace/fake-cdn/assets/product-image-placeholder.svg", import.meta.url);
-      return route.fulfill({ path: fileURLToPath(art), contentType: "image/svg+xml" });
-    }
-    if (
-      url.origin === "http://localhost:7753" &&
-      ["/fake-cdn/orbit.svg", "/fake-cdn/nebula.svg", "/fake-cdn/lunar.svg", "/fake-cdn/eclipse.svg"].includes(
-        url.pathname,
-      )
-    ) {
-      const art = new URL("./fixtures/" + url.pathname.split("/").pop(), import.meta.url);
-      return route.fulfill({ path: fileURLToPath(art), contentType: "image/svg+xml" });
-    }
-    // Every other local picture is a raster the repository does not carry; a card back stands in.
-    if (url.origin === "http://localhost:7753" && /^\/fake-cdn\/.+\.(png|webp)$/.test(url.pathname)) {
-      const back = new URL("../marketplace/fake-cdn/assets/pokemon-card-back.png", import.meta.url);
-      return route.fulfill({ path: fileURLToPath(back), contentType: "image/png" });
-    }
+    const picture = fixturePicture(url);
+    if (picture) return route.fulfill(picture);
     return url.origin === origin ? route.continue() : route.abort();
   });
   const page = await context.newPage();

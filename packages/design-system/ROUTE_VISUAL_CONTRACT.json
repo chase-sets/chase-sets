@@ -1,6 +1,6 @@
 {
   "contract": "ink-and-foil-route-visual-reference",
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "viewports": [
     {
       "name": "phone-compact",
@@ -23,218 +23,534 @@
       "height": 900
     }
   ],
-  "themes": ["light", "dark"],
-  "motion": ["normal", "reduced"],
-  "forcedColors": ["none", "active"],
-  "states": ["loading", "ready", "empty", "error"],
-  "evidence": {
-    "captureScripts": [
-      "deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs",
-      "deployables/corten-pilot/scripts/smoke-seller-workbench.mjs",
-      "deployables/corten-pilot/scripts/smoke-market-support.mjs"
-    ],
-    "scriptRequirements": {
-      "deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs": [
-        "visualEvidence.capture",
-        "forcedColors",
-        "reducedMotion",
-        "/search",
-        "/items/",
-        "/account/cart",
-        "/checkout/"
-      ],
-      "deployables/corten-pilot/scripts/smoke-seller-workbench.mjs": [
-        "visualEvidence.capture",
-        "forcedColors",
-        "reducedMotion",
-        "/account/inventory",
-        "/account/listings"
-      ],
-      "deployables/corten-pilot/scripts/smoke-market-support.mjs": [
-        "visualEvidence.capture",
-        "forcedColors",
-        "reducedMotion",
-        "/account/support/"
-      ]
+  "cells": [
+    {
+      "viewport": "phone-compact",
+      "theme": "light",
+      "motion": "no-preference",
+      "forcedColors": "none"
     },
-    "routeCoverage": {
-      "landing": ["deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs"],
-      "browse": ["deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs"],
-      "buy-cart": ["deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs"],
-      "item-detail": ["deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs"],
-      "seller-inventory": ["deployables/corten-pilot/scripts/smoke-seller-workbench.mjs"],
-      "seller-listings": ["deployables/corten-pilot/scripts/smoke-seller-workbench.mjs"],
-      "checkout": ["deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs"],
-      "support": ["deployables/corten-pilot/scripts/smoke-market-support.mjs"]
+    {
+      "viewport": "phone-compact",
+      "theme": "dark",
+      "motion": "no-preference",
+      "forcedColors": "none"
     },
-    "referenceDirectory": "artifacts/corten-pilot",
-    "requiredDimensions": ["viewport", "theme", "motion", "forcedColors", "state"],
-    "captureMatrix": {
-      "viewports": ["320", "390", "768", "1280"],
-      "themes": ["light", "dark"],
-      "motion": ["reduce", "no-preference"],
-      "forcedColors": ["none", "active"]
+    {
+      "viewport": "phone",
+      "theme": "light",
+      "motion": "no-preference",
+      "forcedColors": "none"
+    },
+    {
+      "viewport": "phone",
+      "theme": "dark",
+      "motion": "no-preference",
+      "forcedColors": "none"
+    },
+    {
+      "viewport": "tablet",
+      "theme": "light",
+      "motion": "no-preference",
+      "forcedColors": "none"
+    },
+    {
+      "viewport": "tablet",
+      "theme": "dark",
+      "motion": "no-preference",
+      "forcedColors": "none"
+    },
+    {
+      "viewport": "desktop",
+      "theme": "light",
+      "motion": "no-preference",
+      "forcedColors": "none"
+    },
+    {
+      "viewport": "desktop",
+      "theme": "dark",
+      "motion": "no-preference",
+      "forcedColors": "none"
+    },
+    {
+      "viewport": "phone",
+      "theme": "light",
+      "motion": "reduce",
+      "forcedColors": "none"
+    },
+    {
+      "viewport": "desktop",
+      "theme": "dark",
+      "motion": "reduce",
+      "forcedColors": "none"
+    },
+    {
+      "viewport": "phone",
+      "theme": "light",
+      "motion": "no-preference",
+      "forcedColors": "active"
+    },
+    {
+      "viewport": "desktop",
+      "theme": "dark",
+      "motion": "no-preference",
+      "forcedColors": "active"
     }
-  },
+  ],
+  "states": ["loading", "ready", "empty", "error"],
+  "returns": [
+    {
+      "from": "browse",
+      "to": "item-detail",
+      "viewports": ["phone", "desktop"]
+    }
+  ],
+  "captureScripts": [
+    "deployables/corten-pilot/scripts/smoke-mobile-buyer.mjs",
+    "deployables/corten-pilot/scripts/smoke-seller-workbench.mjs",
+    "deployables/corten-pilot/scripts/smoke-market-support.mjs"
+  ],
   "routes": [
     {
       "name": "landing",
+      "host": "public",
       "path": "/",
-      "surfaceRole": "editorial",
-      "assertions": ["landmark", "focus", "overflow", "actions", "states"],
-      "stateEvidence": {
-        "ready": ["catalog"],
-        "loading": ["recordLoadingEvidence"]
-      },
-      "stateCoverage": {
-        "loading": "required",
-        "ready": "required",
+      "surfaceRole": null,
+      "states": {
+        "loading": {
+          "leaving": "/help"
+        },
+        "ready": {
+          "address": "/",
+          "heading": "Finish a set. Stock a shop.",
+          "shows": "From the catalog",
+          "action": "Search the marketplace"
+        },
         "empty": {
-          "status": "not-applicable",
-          "reason": "The landing fallback keeps the editorial page usable when the catalog is empty."
+          "address": "/",
+          "catalog": "empty",
+          "heading": "Finish a set. Stock a shop.",
+          "shows": "Bulbasaur",
+          "action": "Search the marketplace"
         },
         "error": {
-          "status": "not-applicable",
-          "reason": "The public landing does not expose a route-local error state."
+          "notApplicable": "When the catalog read fails the landing page shows the same labeled examples as an empty catalog."
+        }
+      }
+    },
+    {
+      "name": "home",
+      "host": "marketplace",
+      "path": "/",
+      "surfaceRole": "discovery-feature",
+      "states": {
+        "loading": {
+          "leaving": "/search?q=orbit"
+        },
+        "ready": {
+          "address": "/",
+          "heading": "Find trading cards worth chasing.",
+          "shows": "Luna plush",
+          "action": "Browse all new arrivals"
+        },
+        "empty": {
+          "notApplicable": "Search and categories stay up without new arrivals, so Home leaves out one shelf and has no empty page."
+        },
+        "error": {
+          "notApplicable": "A failed new-arrivals read leaves out one shelf; search and categories stay up as in the ready state."
         }
       }
     },
     {
       "name": "browse",
+      "host": "marketplace",
       "path": "/search",
-      "surfaceRole": "spotlight",
-      "assertions": ["landmark", "focus", "overflow", "actions", "states"],
-      "stateEvidence": {
-        "ready": ["catalog-results"],
-        "empty": ["browse-empty"],
-        "error": ["browse-error"],
-        "loading": ["recordLoadingEvidence"]
-      },
-      "stateCoverage": {
-        "loading": "required",
-        "ready": "required",
-        "empty": "required",
-        "error": "required"
-      }
-    },
-    {
-      "name": "buy-cart",
-      "path": "/account/cart",
-      "surfaceRole": "cart-overview",
-      "assertions": ["landmark", "focus", "overflow", "actions", "states"],
-      "stateEvidence": {
-        "ready": ["cart-delivered", "cart-mixed"],
-        "empty": ["cart-empty"],
-        "error": ["cart-error"],
-        "loading": ["recordLoadingEvidence"]
-      },
-      "stateCoverage": {
-        "loading": "required",
-        "ready": "required",
-        "empty": "required",
-        "error": "required"
-      }
-    },
-    {
-      "name": "item-detail",
-      "path": "/items/:slug",
-      "surfaceRole": "item-detail",
-      "assertions": ["landmark", "focus", "overflow", "actions", "states"],
-      "stateEvidence": {
-        "ready": ["item-detail"],
-        "loading": ["recordLoadingEvidence"]
-      },
-      "stateCoverage": {
-        "loading": "required",
-        "ready": "required",
+      "surfaceRole": null,
+      "states": {
+        "loading": {
+          "leaving": "/"
+        },
+        "ready": {
+          "address": "/search?q=orbit",
+          "heading": "Search results for orbit",
+          "shows": "Luna plush",
+          "action": "Add product to Buy Cart"
+        },
         "empty": {
-          "status": "not-applicable",
-          "reason": "An item detail is either a concrete item or a not-found response."
+          "address": "/search?q=absent-print",
+          "heading": "Search results for absent-print",
+          "action": "Clear search"
         },
         "error": {
-          "status": "not-applicable",
-          "reason": "The current item-detail capture covers the not-found response outside the route shell."
+          "address": "/search?q=broken",
+          "status": 502,
+          "heading": "Search results for broken",
+          "shows": "Search results could not load",
+          "action": "Filters"
         }
       }
     },
     {
-      "name": "seller-inventory",
-      "path": "/account/inventory",
-      "surfaceRole": "inventory-list",
-      "assertions": ["landmark", "focus", "overflow", "actions", "states"],
-      "stateEvidence": {
-        "ready": ["locations", "restock", "intake"],
-        "empty": ["listings-empty"],
-        "error": ["locations-error", "imports-error"],
-        "loading": ["recordLoadingEvidence"]
-      },
-      "stateCoverage": {
-        "loading": "required",
-        "ready": "required",
-        "empty": "required",
-        "error": "required"
+      "name": "item-detail",
+      "host": "marketplace",
+      "path": "/items/:slug",
+      "surfaceRole": "item-detail",
+      "states": {
+        "loading": {
+          "leaving": "/search?q=orbit"
+        },
+        "ready": {
+          "address": "/items/luna-plush",
+          "heading": "Luna plush",
+          "action": "Buy best available listing"
+        },
+        "empty": {
+          "address": "/items/unlisted",
+          "heading": "Charizard",
+          "action": "Listings"
+        },
+        "error": {
+          "address": "/items/down",
+          "status": 502,
+          "heading": "Something went wrong",
+          "action": "Try again"
+        }
       }
     },
     {
-      "name": "seller-listings",
-      "path": "/account/listings",
-      "surfaceRole": "seller-listings",
-      "assertions": ["landmark", "focus", "overflow", "actions", "states"],
-      "stateEvidence": {
-        "ready": ["listings", "floor"],
-        "empty": ["listings-empty"],
-        "loading": ["recordLoadingEvidence"]
-      },
-      "stateCoverage": {
-        "loading": "required",
-        "ready": "required",
-        "empty": "required",
+      "name": "buy-cart",
+      "host": "marketplace",
+      "path": "/account/cart",
+      "surfaceRole": "cart-overview",
+      "states": {
+        "loading": {
+          "leaving": "/search?q=orbit"
+        },
+        "ready": {
+          "address": "/account/cart",
+          "session": "delivered",
+          "heading": "Your cart",
+          "action": "Check out"
+        },
+        "empty": {
+          "address": "/account/cart",
+          "session": "empty",
+          "heading": "Your cart",
+          "shows": "Your buy cart is empty",
+          "action": "Keep shopping"
+        },
         "error": {
-          "status": "not-applicable",
-          "reason": "Seller listings currently renders its read failure inline with the shared inventory error evidence."
+          "address": "/account/cart",
+          "session": "down",
+          "status": 503,
+          "heading": "Your account could not load",
+          "shows": "We could not check your sign-in",
+          "action": "Try again"
         }
       }
     },
     {
       "name": "checkout",
-      "path": "/account/checkout",
+      "host": "marketplace",
+      "path": "/checkout/buy/session/:id",
       "surfaceRole": "checkout-workflow",
-      "assertions": ["landmark", "focus", "overflow", "actions", "states"],
-      "stateEvidence": {
-        "ready": ["checkout-recorded", "checkout-quote"],
-        "loading": ["recordLoadingEvidence"]
-      },
-      "stateCoverage": {
-        "loading": "required",
-        "ready": "required",
+      "states": {
+        "loading": {
+          "leaving": "/account/cart"
+        },
+        "ready": {
+          "address": "/checkout/buy/session/chk_1",
+          "session": "payer",
+          "heading": "Checkout",
+          "action": "Pay now"
+        },
         "empty": {
-          "status": "not-applicable",
-          "reason": "Checkout is entered only with a cart or an explicit checkout refusal."
+          "notApplicable": "Checkout opens only from a cart that has items; an empty Buy Cart offers shopping instead."
         },
         "error": {
-          "status": "not-applicable",
-          "reason": "Checkout refusals are represented by the ready workflow evidence and are not a separate route shell."
+          "address": "/checkout/buy/session/chk_down",
+          "session": "payer",
+          "status": 502,
+          "heading": "Checkout unavailable",
+          "action": "View Buy Cart"
+        }
+      }
+    },
+    {
+      "name": "payment",
+      "host": "marketplace",
+      "path": "/account/payments/:id",
+      "surfaceRole": "payment-entry",
+      "states": {
+        "loading": {
+          "leaving": "/account/cart"
+        },
+        "ready": {
+          "address": "/account/payments/pay_1",
+          "session": "payer",
+          "heading": "Payment pay_1",
+          "action": "Confirm payment"
+        },
+        "empty": {
+          "notApplicable": "A payment page is one payment or the not-found page; it has no list that could be empty."
+        },
+        "error": {
+          "address": "/account/payments/pay_nope",
+          "session": "payer",
+          "status": 404,
+          "heading": "Payment not found.",
+          "action": "Back to purchases"
+        }
+      }
+    },
+    {
+      "name": "sell-list",
+      "host": "marketplace",
+      "path": "/account/sell-list",
+      "surfaceRole": null,
+      "states": {
+        "loading": {
+          "leaving": "/search?q=orbit"
+        },
+        "ready": {
+          "address": "/account/sell-list",
+          "session": "trader",
+          "heading": "Sell List",
+          "action": "Continue to seller checkout"
+        },
+        "empty": {
+          "address": "/account/sell-list",
+          "session": "buyer",
+          "heading": "Sell List",
+          "shows": "Your Sell List is empty",
+          "action": "Browse products"
+        },
+        "error": {
+          "address": "/account/sell-list",
+          "session": "down",
+          "status": 502,
+          "heading": "Something went wrong",
+          "action": "Try again"
+        }
+      }
+    },
+    {
+      "name": "sale-review",
+      "host": "marketplace",
+      "path": "/checkout/sell/session/:id",
+      "surfaceRole": null,
+      "states": {
+        "loading": {
+          "leaving": "/account/sell-list"
+        },
+        "ready": {
+          "address": "/checkout/sell/session/chk_one?readinessSnapshotId=srs_1&readinessSourceRevision=rev_7",
+          "session": "trader",
+          "heading": "Review sale checkout",
+          "action": "Review sale details"
+        },
+        "empty": {
+          "address": "/checkout/sell/session/chk_one",
+          "session": "trader",
+          "heading": "Review sale checkout",
+          "action": "Review Sell List"
+        },
+        "error": {
+          "address": "/checkout/sell/session/chk_one",
+          "session": "down",
+          "status": 502,
+          "heading": "Something went wrong",
+          "action": "Try again"
+        }
+      }
+    },
+    {
+      "name": "seller-inventory",
+      "host": "marketplace",
+      "path": "/account/inventory",
+      "surfaceRole": "inventory-list",
+      "states": {
+        "loading": {
+          "leaving": "/account/inventory/imports"
+        },
+        "ready": {
+          "address": "/account/inventory",
+          "session": "seller",
+          "heading": "Inventory",
+          "shows": "Charizard",
+          "action": "Create listing"
+        },
+        "empty": {
+          "address": "/account/inventory",
+          "session": "stock_empty",
+          "heading": "Inventory",
+          "shows": "No inventory items yet",
+          "action": "Manage locations"
+        },
+        "error": {
+          "address": "/account/inventory",
+          "session": "down",
+          "status": 503,
+          "heading": "Your account could not load",
+          "shows": "We could not check your sign-in",
+          "action": "Try again"
+        }
+      }
+    },
+    {
+      "name": "imports",
+      "host": "marketplace",
+      "path": "/account/inventory/imports",
+      "surfaceRole": "imports-upload",
+      "states": {
+        "loading": {
+          "leaving": "/account/inventory"
+        },
+        "ready": {
+          "address": "/account/inventory/imports",
+          "session": "seller",
+          "heading": "Inventory import",
+          "shows": "Latest batch",
+          "action": "Validate import"
+        },
+        "empty": {
+          "address": "/account/inventory/imports",
+          "session": "batches_empty",
+          "heading": "Inventory import",
+          "shows": "No imports yet",
+          "action": "Validate import"
+        },
+        "error": {
+          "address": "/account/inventory/imports",
+          "session": "batches_dark",
+          "heading": "Inventory import",
+          "shows": "Recent imports are temporarily unavailable",
+          "action": "Validate import"
+        }
+      }
+    },
+    {
+      "name": "seller-listings",
+      "host": "marketplace",
+      "path": "/account/listings",
+      "surfaceRole": "seller-listings",
+      "states": {
+        "loading": {
+          "leaving": "/search?q=orbit"
+        },
+        "ready": {
+          "address": "/account/listings",
+          "session": "lister",
+          "heading": "Listings",
+          "shows": "Charizard",
+          "action": "Create Listing"
+        },
+        "empty": {
+          "address": "/account/listings",
+          "session": "empty_shop",
+          "heading": "Listings",
+          "shows": "No listings yet",
+          "action": "Create Listing"
+        },
+        "error": {
+          "address": "/account/listings",
+          "session": "down",
+          "status": 503,
+          "heading": "Your account could not load",
+          "shows": "We could not check your sign-in",
+          "action": "Try again"
+        }
+      }
+    },
+    {
+      "name": "pricing-health",
+      "host": "marketplace",
+      "path": "/account/desk/pricing-health",
+      "surfaceRole": "pricing-verdict",
+      "states": {
+        "loading": {
+          "leaving": "/account/desk"
+        },
+        "ready": {
+          "address": "/account/desk/pricing-health",
+          "session": "pricer",
+          "heading": "Pricing Health",
+          "action": "Compute verdict"
+        },
+        "empty": {
+          "address": "/account/desk/pricing-health?policyId=rpp_2",
+          "session": "pricer",
+          "heading": "Pricing Health",
+          "shows": "No verdict for this policy revision yet",
+          "action": "Compute verdict"
+        },
+        "error": {
+          "address": "/account/desk/pricing-health?policyId=rpp_down",
+          "session": "pricer",
+          "status": 502,
+          "heading": "Pricing Health",
+          "shows": "Pricing Health is unavailable",
+          "action": "Retry"
         }
       }
     },
     {
       "name": "support",
-      "path": "/account/support/:id",
-      "surfaceRole": "support-case",
-      "assertions": ["landmark", "focus", "overflow", "actions", "states"],
-      "stateEvidence": {
-        "ready": ["support-"],
-        "error": ["sup_does_not_exist"],
-        "loading": ["recordLoadingEvidence"]
-      },
-      "stateCoverage": {
-        "loading": "required",
-        "ready": "required",
-        "empty": {
-          "status": "not-applicable",
-          "reason": "A support case has a timeline or is not found; it has no empty collection state."
+      "host": "marketplace",
+      "path": "/account/support",
+      "surfaceRole": null,
+      "states": {
+        "loading": {
+          "leaving": "/search?q=orbit"
         },
-        "error": "required"
+        "ready": {
+          "address": "/account/support",
+          "session": "case_buyer",
+          "heading": "Support",
+          "shows": "SUP-2001",
+          "action": "Product arrived damaged"
+        },
+        "empty": {
+          "address": "/account/support",
+          "session": "case_stranger",
+          "heading": "Support",
+          "shows": "No support cases",
+          "action": "View purchases"
+        },
+        "error": {
+          "address": "/account/support",
+          "session": "case_unread",
+          "status": 502,
+          "heading": "Something went wrong",
+          "action": "Try again"
+        }
+      }
+    },
+    {
+      "name": "support-case",
+      "host": "marketplace",
+      "path": "/account/support/:id",
+      "surfaceRole": null,
+      "states": {
+        "loading": {
+          "leaving": "/account/support"
+        },
+        "ready": {
+          "address": "/account/support/sup_1",
+          "session": "case_buyer",
+          "heading": "Product arrived damaged",
+          "action": "Back to support"
+        },
+        "empty": {
+          "notApplicable": "A support case always has its timeline, or it is not found; it has no list that could be empty."
+        },
+        "error": {
+          "address": "/account/support/sup_missing",
+          "session": "case_buyer",
+          "status": 404,
+          "heading": "Page not found",
+          "action": "Browse items"
+        }
       }
     }
   ]

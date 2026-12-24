@@ -586,7 +586,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "slab_seller" | "unlinked_seller" => actor(&["inventory.view", "inventory.manage"]),
             // Sellers whose storage locations (`stock_dark`) or recent imports (`batches_dark`)
             // cannot be read for now.
-            "stock_dark" | "batches_dark" | "batches_empty" => actor(&["inventory.view", "inventory.manage"]),
+            // `stock_empty` and `batches_empty` have none yet.
+            "stock_dark" | "stock_empty" | "batches_dark" | "batches_empty" => actor(&["inventory.view", "inventory.manage"]),
             // Sellers whose proceeds turnaround cannot be read for now (`turnaround_dark`), has
             // nothing recorded yet (`turnaround_empty`), had every channel fee netted
             // (`turnaround_net`), or has a fee Inventory could not split across refused units
@@ -1133,6 +1134,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     }
     if method == Method::GET && matches!(session, "stock_dark" | "channel_stock_dark") && uri.path() == LOCATIONS {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    if method == Method::GET && session == "stock_empty" && uri.path() == INVENTORY_ITEMS {
+        return Json(json!({ "items": [], "total": 0, "count": 0, "limit": 50, "offset": 0 })).into_response();
     }
     if method == Method::GET && session == "batches_dark" && uri.path() == IMPORT_BATCHES {
         return refusal(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Too many requests.");
@@ -3603,6 +3607,65 @@ async fn mobile_buyer_interactions() {
     .unwrap();
     server.abort();
     assert!(status.success(), "mobile buyer smoke: {status}");
+}
+
+/// The routes and states every release keeps pictures of (`scripts/capture-routes.mjs`).
+const ROUTE_CONTRACT: &str = include_str!("../../../../packages/design-system/ROUTE_VISUAL_CONTRACT.json");
+
+/// Draws every marketplace page and state in the route visual contract and keeps the pictures.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for the route visual evidence"]
+async fn route_evidence() {
+    let (_stand, config) = Pilot::fixture(Stand { illustrated_catalog: true, ..Stand::default() }).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(corten::serve_on(vec![listener], app(config)));
+    let status = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("node").args(["../scripts/capture-routes.mjs", "marketplace", &origin]).status()
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    server.abort();
+    assert!(status.success(), "route evidence: {status}");
+}
+
+/// A page's new words reach the contract in the change that makes them, not at the next release's
+/// pictures: each state it names answers with its status, heading, sign and next step.
+#[tokio::test]
+async fn the_route_visual_contract_says_what_the_pages_say() {
+    let (stand, config) = Pilot::fixture(Stand { illustrated_catalog: true, ..Stand::default() }).await;
+    let pilot = Pilot { router: app(config).router(), stand };
+    let contract: Value = serde_json::from_str(ROUTE_CONTRACT).unwrap();
+    let mut wrong = Vec::new();
+    for route in contract["routes"].as_array().unwrap().iter().filter(|route| route["host"] == "marketplace") {
+        for (state, how) in route["states"].as_object().unwrap() {
+            let Some(address) = how["address"].as_str() else { continue };
+            let (status, _, html) = pilot.send(get(address, how["session"].as_str())).await;
+            let name = format!("{} {state}", route["name"].as_str().unwrap());
+            let expected = how["status"].as_u64().unwrap_or(200);
+            if u64::from(status.as_u16()) != expected {
+                wrong.push(format!("{name}: {status}, not {expected}"));
+            }
+            let page = main_of(&html);
+            let page = &page[page.find("<main").unwrap_or_default()..];
+            let heading = page.split_once("<h1").and_then(|(_, h1)| h1.split_once("</h1>")).map(|(h1, _)| text(&format!("<h1{h1}")));
+            if heading.as_deref() != how["heading"].as_str() {
+                wrong.push(format!("{name}: heading {heading:?}, not {}", how["heading"]));
+            }
+            let words = text(page);
+            for said in [&how["shows"], &how["action"]].into_iter().filter_map(Value::as_str) {
+                if !words.contains(said) && !page.contains(&format!(r#"aria-label="{said}"#)) {
+                    wrong.push(format!("{name}: no {said:?}"));
+                }
+            }
+            let role = route["surfaceRole"].as_str().filter(|_| state == "ready");
+            if let Some(role) = role.filter(|role| !page.contains(&format!(r#"data-surface-role="{role}""#))) {
+                wrong.push(format!("{name}: no {role} surface"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "packages/design-system/ROUTE_VISUAL_CONTRACT.json: {wrong:#?}");
 }
 
 #[tokio::test]

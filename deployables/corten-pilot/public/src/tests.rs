@@ -233,6 +233,48 @@ async fn collector_landing() {
     assert!(status.success(), "collector landing smoke: {status}");
 }
 
+/// Draws the landing page's states in the route visual contract and keeps the pictures
+/// (`scripts/capture-routes.mjs`): once Catalog has promoted art, and before.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for the route visual evidence"]
+async fn route_evidence() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ready = format!("http://{}", listener.local_addr().unwrap());
+    let (config, _calls) = Site::fixture(false, "http://catalog.example.test", false).await;
+    let populated = tokio::spawn(corten::serve_on(vec![listener], app(config)));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let empty = format!("http://{}", listener.local_addr().unwrap());
+    let (config, _calls) = Site::fixture(false, &empty, false).await;
+    let bare = tokio::spawn(corten::serve_on(vec![listener], app(config)));
+    let status = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("node").args(["../scripts/capture-routes.mjs", "public", &ready, &empty]).status()
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    populated.abort();
+    bare.abort();
+    assert!(status.success(), "route evidence: {status}");
+}
+
+/// The landing page's new words reach the route visual contract in the change that makes them.
+#[tokio::test]
+async fn the_route_visual_contract_says_what_the_landing_page_says() {
+    let contract: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../packages/design-system/ROUTE_VISUAL_CONTRACT.json")).unwrap();
+    let route = contract["routes"].as_array().unwrap().iter().find(|route| route["host"] == "public").unwrap();
+    for (state, how) in route["states"].as_object().unwrap() {
+        let Some(address) = how["address"].as_str() else { continue };
+        let origin = if how["catalog"] == "empty" { "https://chasesets.com" } else { "https://catalog.example.test" };
+        let (status, _, page) = Site::new(false, origin).await.get(address, None).await;
+        assert_eq!(status, StatusCode::OK, "{state}");
+        for said in ["heading", "shows", "action"] {
+            let said = how[said].as_str().unwrap();
+            assert!(page.contains(said), "ROUTE_VISUAL_CONTRACT.json, landing {state}: no {said:?}");
+        }
+    }
+}
+
 impl Site {
     async fn new(indexing: bool, origin: &str) -> Self {
         Site::with(indexing, origin, false).await
