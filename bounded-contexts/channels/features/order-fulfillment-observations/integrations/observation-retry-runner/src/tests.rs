@@ -1,5 +1,6 @@
 use super::observation::*;
 use super::page::*;
+use super::unlinked::SkuName;
 use super::*;
 use chase_sets_projection_runner::js;
 use serde_json::json;
@@ -565,7 +566,7 @@ fn an_issues_lines_are_in_locale_order() {
 #[cfg(feature = "native-postgres")]
 #[test]
 fn the_statements_are_the_incumbents() {
-    use super::postgres::*;
+    use super::postgres::{due::*, *};
     let plain = |sql: &str| {
         sql.split_whitespace()
             .collect::<Vec<_>>()
@@ -589,6 +590,7 @@ fn the_statements_are_the_incumbents() {
             .replace("${ebayOrderCheckReasonSql(\"line\")}", &reason);
     let unfinished = include_str!("../../../read-model/unfinished.ts");
     let checks = include_str!("../../../../tcgplayer-orders/read-model/orders-to-check.ts");
+    let unmatched = include_str!("../../../read-model/unmatched.ts");
     for (source, statements) in [
         (
             runtime,
@@ -608,13 +610,17 @@ fn the_statements_are_the_incumbents() {
                 SUPERSEDE,
                 SALE,
                 LISTING,
+                DUE,
+                SELLER,
+                READ_ACCEPTED,
             ][..],
         ),
         (inbound, &[SHARE, HORIZON, COUNTS, PAGE]),
         (&targets, &[LINKS, TARGET, EARLIER, EARLIER_TARGET]),
         (&attention, &[LOCK, ISSUES, OPEN_ISSUE, RESOLVE_ISSUES]),
         (unfinished, &[UNFINISHED]),
-        (checks, &[ANSWERS]),
+        (checks, &[ANSWERS, NAMES]),
+        (unmatched, &[UNMATCHED]),
     ] {
         let source = plain(source);
         for sql in statements {
@@ -626,12 +632,100 @@ fn the_statements_are_the_incumbents() {
         "Date.parse(now) - Date.parse(event.receivedAt) >= 86400000 ? \"sale-absent\" : \"awaiting-sale\"",
         "limit: 100,",
         "`channels.fulfillment:${connectionId}`",
+        "const unmatchedWaitMs = 30 * 60_000;",
+        "const unnamedWaitMs = 86_400_000;",
+        &format!("due.rows.length === {CONNECTIONS} ?"),
     ] {
         assert!(runtime.contains(constant), "{constant}");
     }
     assert!(unfinished.contains("const newestReads = 1_000;\nconst unfinishedReads = 100;"));
+    assert!(unmatched.contains(&format!("const ordersAtOnce = {ORDERS};")));
+    assert!(checks.contains(&format!("const namedSnapshots = {SNAPSHOTS};")));
     let retention = include_str!("../../../../connector-feed/domain/retention.ts");
     assert!(retention.contains("\"order-observation\": 90 * DAY_SECONDS,"));
+}
+
+/// The job's schedule is the one Channels declares, and its runner's.
+#[cfg(feature = "native-postgres")]
+#[test]
+fn the_job_is_the_incumbents() {
+    use super::postgres::due::OrderObservations;
+    use chase_sets_projection_runner::postgres::job::Job;
+    let schedule = <OrderObservations as Job>::SCHEDULE;
+    let manifest: Value = serde_json::from_str(MANIFEST).unwrap();
+    let job = manifest["scheduledJobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|job| job["id"] == json!(schedule.name))
+        .unwrap();
+    assert_eq!(manifest["contextName"], json!(schedule.target));
+    assert_eq!(
+        job["schedule"],
+        json!({ "kind": "interval", "intervalMs": 60_000 })
+    );
+    assert_eq!(job["lockScope"], json!(format!("job:{}", schedule.name)));
+    assert!(
+        include_str!("../../../../../support/runtime-support/worker-jobs.ts").contains(&format!(
+            "createScheduledJobRunner(\"{}\", 60_000, input.controlPlane, async () =>\n      input.services.fulfillmentObservations.interpretDueConnections(),",
+            schedule.name
+        ))
+    );
+}
+
+#[test]
+fn an_unlinked_card_says_what_the_sellers_export_calls_it() {
+    let columns = json!({
+        "Product Name": " Umbreon ",
+        "Set Name": "Neo Discovery",
+        "Number": "13/75",
+        "Condition": "Near Mint Unlimited Holofoil",
+        "Title": "  ",
+    });
+    let said = |columns: &Value| SkuName::new(Some(columns), Some("Linked".into())).describe();
+    let changed = |name: &str, to: Value| with(columns.clone(), &format!("/{name}"), to);
+    assert_eq!(
+        said(&columns),
+        (
+            "Umbreon \u{b7} Neo Discovery \u{b7} 13/75".into(),
+            json!({ "condition": "Near Mint Unlimited Holofoil", "singleCard": true })
+        )
+    );
+    // What the export does not name, the listing it is linked to does.
+    assert_eq!(said(&changed("Product Name", json!(7))).0, "Linked \u{b7} Neo Discovery \u{b7} 13/75");
+    let linked = SkuName::new(None, Some("Linked".into()));
+    assert!(linked.named());
+    assert_eq!(
+        linked.describe(),
+        ("Linked".into(), json!({ "condition": null, "singleCard": false }))
+    );
+    for nameless in [None, Some(String::new())] {
+        assert!(!SkuName::new(Some(&json!({ "Number": "1" })), nameless).named());
+    }
+    // Its size is known only for one ordinary, ungraded card.
+    for (name, to, single) in [
+        ("Condition", json!("Unopened"), false),
+        ("Condition", json!("lightly played"), true),
+        ("Condition", json!("DAMAGED Foil"), true),
+        ("Condition", json!("Near Mints"), false),
+        ("Condition", json!("Very Near Mint"), false),
+        ("Condition", json!("Near Mint\u{e9}"), true),
+        ("Condition", json!("Near Min\u{e9}"), false),
+        ("Condition", json!(null), false),
+        ("Number", json!(" "), false),
+        ("Title", json!("PSA 9 Umbreon"), false),
+        ("Product Name", json!("Umbreon (Oversized)"), false),
+        ("Product Name", json!("Umbreon oversize"), false),
+        ("Product Name", json!("Oversizedly"), true),
+        ("Set Name", json!("Jumbo Cards"), false),
+        ("Set Name", json!("Jumbo_Cards"), true),
+    ] {
+        assert_eq!(
+            said(&changed(&name.replace('/', "~1"), to.clone())).1["singleCard"],
+            json!(single),
+            "{name} {to}"
+        );
+    }
 }
 
 /// The decisions this crate translates. A changed one is read again before its
@@ -645,6 +739,10 @@ fn the_decisions_are_the_incumbents() {
         .unwrap()
         .0;
     let interpret = runtime.split_once("async function interpret(\n").unwrap().1;
+    let between = |text: &'static str, from: &str, to: &str| {
+        let rest = text.split_once(from).unwrap().1;
+        rest.split_once(to).unwrap().0
+    };
     for (name, text, pin) in [
         (
             "the sweep",
@@ -655,6 +753,34 @@ fn the_decisions_are_the_incumbents() {
             "interpret",
             interpret,
             "750786ea8b86da2944abba3b34c18c2cdb7d2f283215626117e9e46f0f595a7b",
+        ),
+        (
+            "the job",
+            between(
+                runtime,
+                "    async interpretDueConnections() {",
+                "async function interpret(\n",
+            ),
+            "bebb673718c53995e22da6fc6fe7c030ab6ddf0dc3df3bdc299768cfc61f2c94",
+        ),
+        (
+            "unmatched.ts",
+            include_str!("../../../read-model/unmatched.ts"),
+            "b86d0b48a3e297cd1f3f2fccf865a8c181a55cf5c0e9229561218afa166632d1",
+        ),
+        (
+            "unlinked-line.ts",
+            include_str!("../../../domain/unlinked-line.ts"),
+            "d9940e40a2672b18862747d7206da88a72388a27d756b1653594c8a537850032",
+        ),
+        (
+            "readSkuNames",
+            between(
+                include_str!("../../../../tcgplayer-orders/read-model/orders-to-check.ts"),
+                "export async function readSkuNames(",
+                "\n}\n",
+            ),
+            "95e27495d8efd62ccc018e6c7d07d9d8edea2b5cefd003f37b8a02b3a1e38bb3",
         ),
         (
             "contracts.ts",

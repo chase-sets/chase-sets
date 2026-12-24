@@ -4,6 +4,7 @@
 //! context it reads and writes.
 use crate::{durable_jobs, retention};
 use chase_sets_channels_connection_health_runner::postgres as connection_health;
+use chase_sets_channels_observation_retry_runner::postgres::due as order_observations;
 use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
 use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
 use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
@@ -95,6 +96,7 @@ jobs! {
     "platform-operations.gmv-reconciliation" => gmv::run_gmv_reconciliation, GmvReconciliation, FURTHER;
     "platform-operations.seller-compliance-cohort-sweep" => cohorts::run_cohort_sweep, CohortSweep;
     "channels.connector-liveness-sweep" => connection_health::run_connector_liveness, ConnectorLiveness;
+    "channels-order-fulfillment-observations" => order_observations::run_order_observations, OrderObservations;
     "retention-sweeps" => retention::run_retention_sweeps, RetentionSweeps, FURTHER;
     "durable-jobs.retention" => durable_jobs::run_durable_jobs, DurableJobs, FURTHER;
 }

@@ -117,6 +117,11 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "channels",
     intervalKey: "channelsConnectorLivenessSweepIntervalMs",
   }),
+  // Channels: takes in what sellers' TCGplayer orders say and accepts those whose cards were never matched to stock.
+  "channels-order-fulfillment-observations": Object.freeze({
+    targetContextName: "channels",
+    intervalMs: 60_000,
+  }),
   // Every context and the control plane: deletes the rows each no longer keeps.
   // It runs hourly, as DEFAULT_RETENTION_SWEEP_RUNNER_INTERVAL_MS has it.
   "retention-sweeps": Object.freeze({
