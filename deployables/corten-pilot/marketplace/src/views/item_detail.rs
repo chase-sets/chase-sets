@@ -8,11 +8,13 @@ use corten::prelude::*;
 use corten::script::ElementId;
 use platform::ui::motion::{Effect, Motion, gesture};
 use platform::{
+    buttons::{ghost, outline, primary},
     chart::{self, Chart, TimeSeries},
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        button::{Button, ButtonSize, ButtonVariant},
         missing_picture::MissingPicture,
         segmented::{SegmentedLinks, SegmentedWidth},
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
@@ -44,6 +46,9 @@ use crate::{
 // The item page's and search's analytics (marketplace-web's `trackItemDetailRailEvent`).
 corten::script::script!(pub mod analytics = "rail_analytics.js");
 corten::script::script!(pub mod book_choices = "item_book_choices.js");
+
+/// Add to List, beside the item's title.
+const SAVE: Button = Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm };
 
 /// A rail form with one set of analytics labels, whichever button sends it.
 const ONE_WAY: [&str; 0] = [];
@@ -537,6 +542,7 @@ fn Dock<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a 
     let price = price.unwrap_or_else(|| {
         MoneyDisplay::Fallback(nothing_open(screen).unwrap_or_else(|| t.view_market_price_unavailable()).to_owned())
     });
+    let kind = |market: Market| if screen.market == market { primary() } else { ghost() };
     html! {
         <div class={Dock} id="item-dock">
             <nav class={(DockBar, Motion { effect: Effect::Controls })} aria-label={t.page_choose_market_intent()}>
@@ -544,7 +550,7 @@ fn Dock<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a 
                     <p class={DockPrice}>{&price}</p>
                     <div class={DockActions}>
                         <a
-                            class={(Button, (screen.market == Market::Buy).then_some(Primary))}
+                            class={kind(Market::Buy)}
                             aria-current={(screen.market == Market::Buy).then_some("page")}
                             href={&to_rail(Market::Buy)}
                             on:click={track(Market::Buy)}
@@ -552,7 +558,7 @@ fn Dock<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a 
                             {t.page_buy_2()}
                         </a>
                         <a
-                            class={(Button, (screen.market == Market::Sell).then_some(Primary))}
+                            class={kind(Market::Sell)}
                             aria-current={(screen.market == Market::Sell).then_some("page")}
                             href={&to_rail(Market::Sell)}
                             on:click={track(Market::Sell)}
@@ -560,7 +566,7 @@ fn Dock<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a 
                             {t.route_sell_2()}
                         </a>
                         <a
-                            class={(Button, (screen.market == Market::Watch).then_some(Primary))}
+                            class={kind(Market::Watch)}
                             aria-current={(screen.market == Market::Watch).then_some("page")}
                             href={&to_rail(Market::Watch)}
                             on:click={track(Market::Watch)}
@@ -569,7 +575,7 @@ fn Dock<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a 
                         </a>
                     </div>
                 } else {
-                    <a class={(Button, Primary, Wide)} href={SelectOptionsId.fragment()}>{t.page_select_options()}</a>
+                    <a class={(primary(), Wide)} href={SelectOptionsId.fragment()}>{t.page_select_options()}</a>
                 }
             </nav>
         </div>
@@ -669,7 +675,7 @@ fn SimilarCard<'a>(t: ItemMsg, item: &'a SimilarItem) -> impl Render {
                 if let Some(subtitle) = item.subtitle.as_deref().filter(|s| !s.is_empty()) {
                     <p class={SimilarSubtitle}>{subtitle}</p>
                 }
-                <a class={Button} href={&href} aria-describedby={&title_id} on:click={analytics::similarItem()}>
+                <a class={outline()} href={&href} aria-describedby={&title_id} on:click={analytics::similarItem()}>
                     {t.similar_view_item()}
                 </a>
             </div>
@@ -1412,7 +1418,7 @@ fn Rail<'a>(
                 <div class={(Banner, Added)} role="status">
                     <p class={Strong}>{t.route_added_to_cart()}</p>
                     <p>{t.route_added_to_cart_description(&screen.item.title)}</p>
-                    <p><a class={Button} href={to}>{t.route_view_cart()}</a></p>
+                    <p><a class={outline()} href={to}>{t.route_view_cart()}</a></p>
                 </div>
             }
             if let Some(BuyNotice::Ambiguous { cart: to, .. }) = notice {
@@ -1421,8 +1427,8 @@ fn Rail<'a>(
                     <p>{t.route_add_to_cart_ambiguous_description()}</p>
                     <form class={Resend} method="post" action={&cart}>
                         <Hidden pairs={&resend} />
-                        <button type="submit" class={Button}>{t.route_add_to_cart_resend()}</button>
-                        <a class={Button} href={to}>{t.route_view_cart()}</a>
+                        <button type="submit" class={outline()}>{t.route_add_to_cart_resend()}</button>
+                        <a class={outline()} href={to}>{t.route_view_cart()}</a>
                     </form>
                 </div>
             }
@@ -1459,7 +1465,7 @@ fn Rail<'a>(
                     <fieldset class={BuyActions} disabled={held}>
                         <button
                             type="submit"
-                            class={(Button, Primary)}
+                            class={primary()}
                             formaction={&buy_now}
                             name={field::INTENT}
                             value="buy-now"
@@ -1473,7 +1479,7 @@ fn Rail<'a>(
                                 {t.route_buy_best_available_listing()}
                             }
                         </button>
-                        <button type="submit" class={Button} name={field::INTENT} value="add-listing" disabled={at_capacity}>
+                        <button type="submit" class={outline()} name={field::INTENT} value="add-listing" disabled={at_capacity}>
                             {t.route_add_listing_to_cart()}
                         </button>
                     </fieldset>
@@ -1510,14 +1516,14 @@ fn Rail<'a>(
                         <fieldset class={BuyActions} disabled={held}>
                             <button
                                 type="submit"
-                                class={(Button, listing.is_none().then_some(Primary))}
+                                class={if listing.is_none() { primary() } else { outline() }}
                                 name={field::INTENT}
                                 value="add-product"
                             >
                                 {t.route_add_to_cart()}
                             </button>
                             if matches > 0 {
-                                <button type="submit" class={Button} name={field::INTENT} value="buy-best-match">
+                                <button type="submit" class={outline()} name={field::INTENT} value="buy-best-match">
                                     {t.route_buy_best_match()}
                                 </button>
                             }
@@ -1563,7 +1569,7 @@ fn Rail<'a>(
                             <input type="hidden" name={field::CURRENCY} value={USD}>
                         </div>
                         <Quantity t={t} id="offer-quantity" value={typed(RailForm::Offer)} />
-                        <button type="submit" class={Button}>{t.route_make_offer_action()}</button>
+                        <button type="submit" class={outline()}>{t.route_make_offer_action()}</button>
                     </form>
                 </details>
             }
@@ -1683,7 +1689,7 @@ fn SellForms<'a>(
                 <p class={Strong} tabindex="-1" autofocus>{t.sell_attempt_ambiguous()}</p>
                 <form class={Resend} method="post" action={&action}>
                     <Hidden pairs={resend} />
-                    <button type="submit" class={Button}>{t.sell_attempt_retry()}</button>
+                    <button type="submit" class={outline()}>{t.sell_attempt_retry()}</button>
                 </form>
             </div>
         }
@@ -1722,7 +1728,7 @@ fn SellForms<'a>(
                 <fieldset class={BuyActions} disabled={held}>
                     <button
                         type="submit"
-                        class={(Button, Primary)}
+                        class={primary()}
                         name={selling::field::INTENT}
                         value={accept.as_str()}
                         disabled={!can_fill}
@@ -1731,7 +1737,7 @@ fn SellForms<'a>(
                     </button>
                     <button
                         type="submit"
-                        class={Button}
+                        class={outline()}
                         name={selling::field::INTENT}
                         value={SellIntent::AddOffer.as_str()}
                         disabled={!can_fill || listed}
@@ -1772,7 +1778,7 @@ fn SellForms<'a>(
                     <Quantity t={t} id="sell-product-quantity" value={typed} />
                     <button
                         type="submit"
-                        class={(Button, offer.is_none().then_some(Primary))}
+                        class={if offer.is_none() { primary() } else { outline() }}
                         name={selling::field::INTENT}
                         value={SellIntent::AddProduct.as_str()}
                         disabled={held}
@@ -1859,7 +1865,7 @@ fn ListForms<'a>(
                 </dl>
                 <p class={Muted}>{t.route_reference_info_create_listing_summary()}</p>
                 <a
-                    class={(Button, Primary)}
+                    class={primary()}
                     href={&register}
                     on:connect={analytics::gateShown(target, "sell", "create_listing", "create_listing", viewer)}
                     on:click={analytics::registering("sell", "create_listing", "create_listing", viewer)}
@@ -1871,12 +1877,12 @@ fn ListForms<'a>(
                     <p class={Strong}>{p.item_listing_published()}</p>
                     <p class={Muted}>{p.item_listing_published_description()}</p>
                 </div>
-                <a class={Button} href={&manage(id)}>{t.route_manage_listing()}</a>
+                <a class={outline()} href={&manage(id)}>{t.route_manage_listing()}</a>
             } else if let Some(l) = own {
                 <p class={Muted}>
                     {t.route_your_listing_summary(crate::text::item_msg::RouteYourListingSummary { status: &l.status, price: listing_price(t, l).text() })}
                 </p>
-                <a class={Button} href={&manage(&l.listing_id)}>{t.route_manage_listing()}</a>
+                <a class={outline()} href={&manage(&l.listing_id)}>{t.route_manage_listing()}</a>
             } else {
                 <form
                     class={Buy}
@@ -1907,7 +1913,7 @@ fn ListForms<'a>(
                         </p>
                     }
                     if let Some(id) = draft {
-                        <a class={Button} href={&manage(id)}>{t.route_manage_listing()}</a>
+                        <a class={outline()} href={&manage(id)}>{t.route_manage_listing()}</a>
                     }
                     <div class={OfferFields}>
                         <div class={QuantityField}>
@@ -1930,7 +1936,7 @@ fn ListForms<'a>(
                     if needs_setup {
                         <p class={Muted}>{setup_note}</p>
                     }
-                    <button type="submit" class={(Button, Primary)} disabled={needs_setup}>{t.route_list_for_sale()}</button>
+                    <button type="submit" class={primary()} disabled={needs_setup}>{t.route_list_for_sale()}</button>
                 </form>
                 if screen.listing_features && screen.listing_setup == ListingSetup::Missing {
                     <form class={Buy} method="post" action={&ship_action}>
@@ -2009,7 +2015,7 @@ fn ListForms<'a>(
                                 >
                             </div>
                         </div>
-                        <button type="submit" class={Button}>{t.route_save_ship_from_setup()}</button>
+                        <button type="submit" class={outline()}>{t.route_save_ship_from_setup()}</button>
                     </form>
                 }
             }
@@ -2068,7 +2074,7 @@ fn WatchForms<'a>(
             <div class={(Banner, Added)} role="status">
                 <p class={Strong}>{t.route_watch_saved()}</p>
                 <p>{t.route_watch_saved_description()}</p>
-                <p><a class={Button} href={alerts}>{t.route_watch_manage_alerts()}</a></p>
+                <p><a class={outline()} href={alerts}>{t.route_watch_manage_alerts()}</a></p>
             </div>
         }
         if let Some(product) = product {
@@ -2116,7 +2122,7 @@ fn WatchForms<'a>(
                             </div>
                             <input type="hidden" name={watching::field::CURRENCY} value={USD}>
                         </div>
-                        <button type="submit" class={(Button, (side == Side::Listing).then_some(Primary))}>{set}</button>
+                        <button type="submit" class={if side == Side::Listing { primary() } else { outline() }}>{set}</button>
                     </form>
                 </details>
             }
@@ -2174,11 +2180,11 @@ fn SaveToList<'a>(
                 if let Some((Some(message), _)) = refused {
                     <p class={Error} role="alert">{message}</p>
                 }
-                <button type="submit" class={Button} aria-label={&accessible}>{t.saved_button()}</button>
+                <button type="submit" class={SAVE} aria-label={&accessible}>{t.saved_button()}</button>
             </form>
         } else if opens {
             <div class={Save}>
-                <button type="button" class={Button} command="show-modal" commandfor={SaveToListId} aria-label={&accessible}>
+                <button type="button" class={SAVE} command="show-modal" commandfor={SaveToListId} aria-label={&accessible}>
                     {t.saved_button()}
                 </button>
                 <SaveDialog
@@ -2206,7 +2212,7 @@ fn SaveToList<'a>(
                 } else {
                     <p>{t.saved_success_added(&saved.quantity)}</p>
                 }
-                <p><a class={Button} href={&saved.collection}>{t.saved_view_collection()}</a></p>
+                <p><a class={outline()} href={&saved.collection}>{t.saved_view_collection()}</a></p>
             </div>
         }
     }
@@ -2645,7 +2651,7 @@ fn RefDialog<'a>(t: ItemMsg, reference: &'a Reference) -> impl Render {
                     <h2 class={CardTitle} id={&title}>{&reference.name}</h2>
                     <p class={Muted}>{&kind}</p>
                 </div>
-                <button type="button" class={(Button, RefClose)} command="close" commandfor={&id}>
+                <button type="button" class={(outline(), RefClose)} command="close" commandfor={&id}>
                     {t.page_close_reference_detail()}
                 </button>
             </div>
