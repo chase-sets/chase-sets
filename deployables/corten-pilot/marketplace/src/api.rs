@@ -4249,8 +4249,9 @@ pub struct OrderDetail {
     pub seller_display_name: Option<String>,
     pub shipping_option: String,
     pub item_subtotal_amount: String,
+    /// What is left of the seller's allowance after Order Protection, spent on shipping.
     pub shipping_allowance_amount: String,
-    pub protection_amount: Option<String>,
+    pub protection_allowance_amount: String,
     pub shipping_charge_amount: String,
     pub sales_tax_amount: String,
     pub total_amount: String,
@@ -4261,8 +4262,10 @@ pub struct OrderDetail {
     pub terms_resolved_at: String,
     pub shipping_destination_snapshot: AddressSnapshot,
     pub status: String,
+    pub created_at: String,
     pub payment_deadline_at: Option<String>,
     pub ready_for_fulfillment_at: Option<String>,
+    pub cancelled_at: Option<String>,
     pub self_service_cancellation_available: bool,
     /// `payment-pending`, `payment-unresolved`, `fulfillment-pending`, `fulfillment-started`,
     /// `shipment-cancelled` or `already-cancelled`.
