@@ -1100,3 +1100,12 @@ jobs:
           workflow-name: Platform Preview Cleanup
           alert-status: failure
           alert-summary: Preview cleanup failed. See this run's jobs and cleanup summaries.
+
+      # Only the daily sweep runs every cleanup job, so only a clean one proves recovery.
+      - name: Close the recovered alert
+        if: ${{ github.event.schedule == '17 10 * * *' && github.run_attempt == 1 && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+        uses: ./.github/actions/report-scheduled-workflow-alert
+        with:
+          github-token: ${{ github.token }}
+          workflow-name: Platform Preview Cleanup
+          alert-status: success
