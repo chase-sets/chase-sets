@@ -17,7 +17,7 @@ use platform::{
     ui::stack::{Gap, Stack as KitStack},
 };
 
-use super::{MarketFollowing, listing_page::options};
+use super::{MarketFollowing, product_options::options};
 use crate::{
     api::{LifecycleOutcome, OfferStatusCounts, SubmittedOffer},
     app::url,

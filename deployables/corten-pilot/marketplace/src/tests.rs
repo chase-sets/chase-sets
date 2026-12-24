@@ -1718,9 +1718,10 @@ fn wallet_of(session: &str, path: &str) -> Option<Response> {
 /// no email, and `ord_gone` is not the account's. Payments quotes the card and a bank account, and
 /// refuses a wallet credit of $999.00 and withholds any credit until the terms are accepted, and
 /// `wallet_frozen`'s for a reason other than the terms. The
-/// credit it applies is what was asked, at most the $638.83 total ($500.00 for `held_rich`), and
-/// each method's charge is its total less that credit; a quote's fingerprint names the credit it
-/// applied. Starting a payment (Continue to payment) starts `pay_new`.
+/// credit it applies is what was asked, at most the orders' $620.00 ($500.00 for `held_rich`), and
+/// each method's fee is on what that leaves, as Payments' own policy has it: nothing left has no fee
+/// and is paid by the wallet alone. A quote's fingerprint names the credit it applied. Starting a
+/// payment (Continue to payment) starts `pay_new`.
 fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Option<Response> {
     if *method == Method::POST && uri.path() == "/api/marketplace/account/payments" {
         let sent: Value = serde_json::from_str(body).unwrap_or_default();
@@ -1775,23 +1776,28 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
         let applied = if withheld || frozen {
             0
         } else {
-            requested.min(63_883).min(if session == "held_rich" { 50_000 } else { i64::MAX })
+            requested.min(62_000).min(if session == "held_rich" { 50_000 } else { i64::MAX })
         };
         let money = crate::payment_start::amount;
-        let quote = |category: &str, fee: &str, reduction: &str, total: i64, print: &str| {
+        // What the wallet leaves, and the card's fee on it: 2.9% and $0.30, grossed up.
+        let external = 62_000 - applied;
+        let card_fee = if external == 0 { 0 } else { ((external + 30) * 10_000 + 9_709) / 9_710 - external };
+        let quote = |category: &str, fee: i64, print: &str| {
             json!({
-                "payment_method_category": category, "marketplace_checkout_fee_amount": fee,
-                "marketplace_checkout_fee_reduction_amount": reduction, "total_amount": money(total),
-                "processor_amount": money(total - applied),
+                "payment_method_category": if external == 0 { "platform-credit" } else { category },
+                "marketplace_checkout_fee_amount": money(fee),
+                "marketplace_checkout_fee_reduction_amount": money(card_fee - fee),
+                "total_amount": money(62_000 + fee), "processor_amount": money(external + fee),
                 "quote_fingerprint": if applied == 0 { print.to_owned() } else { format!("{print}+{}", money(applied)) },
             })
         };
-        let quote_card = quote("card", "18.83", "0.00", 63_883, "fp-retry");
-        let bank = quote("bank-account", "6.20", "12.63", 62_620, "fp-bank");
+        let quote_card = quote("card", card_fee, "fp-retry");
+        let bank = quote("bank-account", external / 100, "fp-bank");
+        let credit_only = quote("platform-credit", 0, "fp-credit");
         let wallet_credit = if session == "wallet_garbled" {
             json!({ "requested_amount": money(requested), "applied_amount": "20.00junk", "external_amount": "0.00" })
         } else {
-            json!({ "requested_amount": money(requested), "applied_amount": money(applied), "external_amount": money(63_883 - applied) })
+            json!({ "requested_amount": money(requested), "applied_amount": money(applied), "external_amount": money(external) })
         };
         if waits_for_source(headers, "identity") && waits_for(headers).as_deref() == Some("52") {
             return Some(refusal(
@@ -1812,7 +1818,7 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
         };
         return Some(
             Json(json!({
-                "marketplace_checkout_fee": quote_card, "payment_method_quotes": [quote_card, bank],
+                "marketplace_checkout_fee": quote_card, "payment_method_quotes": [quote_card, bank, credit_only],
                 "wallet_credit": wallet_credit, "unavailable_reason_details": reasons,
             }))
             .into_response(),
@@ -1830,7 +1836,7 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
                     "name": "Demo Collector", "line1": "42 Binder Lane", "line2": null, "city": "Evanston",
                     "state": "IL", "postalCode": "60201", "country": "US", "email": null,
                 },
-                "total_amount": "638.83", "marketplace_sales_fee_amount": "31.00",
+                "total_amount": "620.00", "marketplace_sales_fee_amount": "31.00",
                 "seller_payout_amount": "589.00", "sales_tax_amount": "0.00", "status": "pending-payment",
                 "payment_deadline_at": "2026-10-29T17:00:00.000Z",
                 "listing_evidence": if email.is_some() { json!([{
@@ -1881,6 +1887,30 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
                 "provider_event_id": "evt_1", "provider_name": "stripe", "event_kind": "payment-captured",
                 "provider_object_reference": "pi_1", "received_at": "2026-10-28T17:05:00.000Z",
             }]);
+        }
+        // Paid, then the money went back or the buyer's bank opened a dispute.
+        "pay_refunded" | "pay_part_refunded" | "pay_disputed" => {
+            payment["processor_client_secret"] = json!(null);
+            payment["captured_at"] = json!("2026-10-28T17:05:00.000Z");
+            let mut events = vec![
+                ("payment-authorized", "2026-10-28T17:04:00.000Z"),
+                ("payment-fraud-review-opened", "2026-10-28T17:04:30.000Z"),
+                ("payment-captured", "2026-10-28T17:05:00.000Z"),
+            ];
+            if id == "pay_disputed" {
+                payment["status"] = json!("disputed");
+                payment["disputed_at"] = json!("2026-11-02T17:00:00.000Z");
+            } else {
+                let full = id == "pay_refunded";
+                payment["status"] = json!(if full { "refunded" } else { "partially-refunded" });
+                payment["refunded_amount"] = json!(if full { "638.83" } else { "20.00" });
+                payment["refunded_at"] = json!("2026-11-01T17:00:00.000Z");
+                events.push(("payment-refunded", "2026-11-01T17:00:00.000Z"));
+            }
+            payment["provider_events"] = events
+                .into_iter()
+                .map(|(kind, at)| json!({ "provider_event_id": kind, "event_kind": kind, "received_at": at }))
+                .collect();
         }
         "pay_failed" => {
             payment["status"] = json!("failed");
@@ -7558,7 +7588,7 @@ async fn add_matching_products_to_buy_cart_previews_what_the_search_would_add() 
         assert!(sheet.contains(said), "{said}: {sheet}");
     }
     assert!(sheet.contains("Card 2 needs product options before it can be added."), "{sheet}");
-    assert!(sheet.contains("Card 1") && sheet.contains("Raw / Near Mint") && sheet.contains("Card 3"), "{sheet}");
+    assert!(sheet.contains("Card 1") && sheet.contains("Raw \u{b7} Near Mint") && sheet.contains("Card 3"), "{sheet}");
     assert!(html.contains(r#"href="/items/card-2""#), "{html}");
     let read = bulk_previews(&pilot).pop().unwrap();
     assert_eq!((read["search"].as_str(), read["dimension.dim_grade"].as_str()), ("pika", "chc_10"), "{read:?}");
@@ -8861,7 +8891,7 @@ async fn a_listing_page_shows_the_listing_its_purchase_panel_and_its_seller() {
     );
     assert!(html.contains(r#"<link rel="canonical" href="http://localhost:7753/listings/psa-8" "#), "{html}");
     assert!(html.contains(">Charizard</h1>") && html.contains(">Base Set 4/102 Holo Rare</p>"), "{html}");
-    for chip in ["graded", "psa", "nm-mt-8"] {
+    for chip in ["Graded", "PSA", "NM-MT 8"] {
         assert!(html.contains(&format!(">{chip}</span>")), "{chip}: {html}");
     }
     let page = text(&html);
@@ -9450,7 +9480,7 @@ async fn the_settings_show_the_channels_the_page_has_words_for_and_the_accounts_
         "Delivery settings",
         "In-app notifications",
         "Email notifications",
-        "Charizard, PSA 8",
+        "Charizard \u{b7} PSA 8",
         "Listings - at or below $25.00",
         "Offers - all new matches",
         "active",
@@ -10288,7 +10318,7 @@ async fn the_packing_slips_print_each_shipment_named_once_in_the_format_chosen()
         "{shown}"
     );
     assert!(
-        shown.contains("Items Item Product Qty Twilight Masquerade Elite Trainer Box Sealed Elite Trainer Box Standard Qty: 1 Charizard Raw / Near Mint Qty: 1"),
+        shown.contains("Items Item Product Qty Twilight Masquerade Elite Trainer Box Sealed Elite Trainer Box Standard Qty: 1 Charizard Raw \u{b7} Near Mint Qty: 1"),
         "{shown}"
     );
     assert!(shown.contains("Packing slips do not include prices or payment details."), "{shown}");
@@ -14080,7 +14110,7 @@ async fn a_sellers_listing_shows_its_overview_fees_readiness_and_forms_and_only_
         "Active",
         "Verified account",
         "English",
-        "near-mint",
+        "Raw Near Mint",
         "$399.99",
         "Marketplace $40.00. Net $359.99. Buyer shipping credit 2.5%",
         "Main shelf MAIN",
@@ -14730,7 +14760,7 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
         "Dispute rate Not enough orders yet",
         "Charizard Active English",
         "Charizard Draft English Shipping measure missing",
-        "near-mint",
+        "Raw Near Mint",
         "1 photo",
         "$399.99 Marketplace $40.00. Net $359.99. Buyer shipping credit 2.5%",
         "Main shelf Terms resolved Oct 20, 2026, 12:00 PM UTC",
@@ -18739,17 +18769,22 @@ async fn the_checkout_shows_the_session_payments_quote_the_wallet_and_the_saved_
     let page = text(&html);
     assert!(page.contains("Lugia Neo Genesis 9/111 Holo Rare"), "{page}");
     assert!(page.contains("Subtotal $620.00 Shipping $0.00 Estimated tax $0.00 Checkout service fee $18.83"), "{page}");
-    assert!(page.contains("Available balance $25.00 Payable total $638.83"), "Payments' quote, not one the page makes: {page}");
+    assert!(
+        page.contains("Payable total $638.83 Wallet credit $0.00 Available balance $25.00 The payable total includes"),
+        "Payments' quote, not one the page makes: {page}"
+    );
     assert!(
         html.contains(r#"data-total><span class="numeric-value__amount">$638.83</span></dd>"#),
         "the formatted checkout total gets the numeric role: {html}"
     );
     assert!(page.contains("Ship to Demo Collector 42 Binder Lane, Evanston, IL 60201, US Ready"), "the saved default: {page}");
-    assert!(page.contains("Standard insured: 2026-11-04 - 2026-11-09."), "{page}");
+    assert!(page.contains("Expected November 4 to November 9 \u{b7} 1 package \u{b7} Signature required"), "{page}");
+    assert!(page.contains("Graded BGS Mint 9.5"), "the options as labels, not Catalog's codes: {page}");
+    assert!(!page.contains("(s)") && !page.contains("carrier insured"), "{page}");
     // The steps are the kit's: each says its state after its name, a description under it.
     assert!(html.contains(r#"aria-label="Checkout steps""#), "{html}");
-    assert!(page.contains("Contact (done) Where receipts and updates go Delivery (done)"), "{page}");
-    assert!(page.contains("Payment How you pay Review (not started) Confirm and pay"), "{page}");
+    assert!(page.contains("Contact (done) Receipts and updates Delivery (done)"), "{page}");
+    assert!(page.contains("Payment How you pay Review (not started) Check and pay"), "{page}");
     assert!(
         html.contains(
             r#"<form id="checkout-form" class="checkout-page__form" method="post" action="/checkout/buy/session/chk_1""#
@@ -18875,7 +18910,7 @@ async fn a_started_checkout_uses_only_its_recorded_payment_even_if_the_method_or
                 "Ready for payment",
                 "ready for payment",
                 "after payment is complete",
-                "Confirm and pay",
+                "Check and pay",
             ] {
                 assert!(!page.contains(instruction), "{url}: {instruction}");
             }
@@ -18892,7 +18927,7 @@ async fn a_checkout_that_cannot_be_confirmed_draws_review_as_blocked() {
     let (status, _, html) = pilot.send(get("/checkout/buy/session/chk_blocked", Some("payer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Review (blocked) Confirm and pay"), "{page}");
+    assert!(page.contains("Review (blocked) Check and pay"), "{page}");
     assert!(!page.contains("Review (not started)"), "{page}");
 }
 
@@ -19066,7 +19101,7 @@ async fn pay_now_reviews_again_when_the_review_changed_or_payments_quote_went_st
     let to = headers[header::LOCATION].to_str().unwrap();
     assert!(to.starts_with("/checkout/buy/session/chk_stale?") && to.contains("&review=updated&quote=required"), "{to}");
     let (_, _, html) = pilot.send(get(to, Some("payer"))).await;
-    assert!(text(&html).contains("Review the latest payable total"), "{html}");
+    assert!(text(&html).contains("Check your updated total"), "{html}");
 }
 
 /// Pay now whose payment is still starting (409 `payment_start_pending`: Payments could not see the
@@ -19194,9 +19229,9 @@ async fn checkout_received_shows_the_started_payment_and_continues_to_marketplac
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     assert!(page.contains("Secure checkout Checkout received"), "{page}");
-    assert!(page.contains("Payment reference pay_1"), "no order yet, so the payment's own id: {page}");
-    assert!(page.contains("Payment total $638.83"), "Payments' summary: {page}");
-    assert!(page.contains("Order status Pending Payment status Payment ready"), "{page}");
+    assert!(page.contains("Payment ready Payment total $638.83 Order status Pending"), "Payments' summary: {page}");
+    // No order yet: no reference rows that say Pending, and never the payment's own id.
+    assert!(!page.contains("reference Pending") && !page.contains("pay_1"), "{page}");
     assert!(html.contains(r#"data-payment="pay_1""#), "{html}");
     assert!(html.contains(r#"href="/account/payments/pay_1?afterWrite="#), "Continue to payment carries the receipt: {html}");
     assert!(html.contains("<title>Checkout received | Marketplace</title>"), "{html}");
@@ -19207,7 +19242,7 @@ async fn checkout_received_shows_the_started_payment_and_continues_to_marketplac
     let (status, _, html) = pilot.send(get("/checkout/buy/session/chk_paydown/confirmation", Some("payer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Payment total Pending") && page.contains("Payment status Preparing payment"), "{page}");
+    assert!(page.contains("Preparing payment Payment total Pending"), "{page}");
     assert!(html.contains(r#"href="/account/payments/pay_down""#), "{html}");
 }
 
@@ -19257,7 +19292,7 @@ async fn a_new_card_is_entered_in_the_payment_step_and_pay_now_waits_for_it() {
     assert!(html.contains(r#"name="confirmationTokenId" value="""#), "{html}");
     // Pay now is off until the fields are ready, in the form and in the bar.
     assert_eq!(html.matches(r#"data-commit="pay" disabled"#).count(), 2, "{html}");
-    assert!(text(&html).contains("Stripe can only load in the browser"), "the noscript note: {html}");
+    assert!(text(&html).contains("Entering payment details needs JavaScript."), "the noscript note: {html}");
 
     // Another method, or no Stripe key: no card entry, and Pay now is on.
     let (_, _, html) = pilot.send(get(&format!("{CHECKOUT_SCREEN}?paymentMethodCategory=bank-account"), Some("payer"))).await;
@@ -19358,11 +19393,15 @@ async fn orders_waiting_for_payment_go_to_the_payment_payments_recorded_or_hold_
 }
 
 #[tokio::test]
-async fn a_payment_confirmed_with_the_checkouts_card_says_the_provider_is_updating_it() {
+async fn a_payment_confirmed_with_the_checkouts_card_says_it_is_in_progress() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/account/payments/pay_deferred", Some("payer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Payment in progress The payment is being updated by the secure processor."), "{html}");
+    let page = text(&html);
+    assert!(page.contains("Payment in progress We are confirming this with Stripe. It can take a moment."), "{page}");
+    // The buyer has paid, so nothing asks them to: no step, no deadline, and a history that says so.
+    assert!(!html.contains("data-payment-entry") && !page.contains("Waiting for payment"), "{html}");
+    assert!(!page.contains("to keep this order"), "{page}");
     // The page reads the payment after Payments asked the provider for its status.
     let read = pilot
         .stand
@@ -19405,14 +19444,18 @@ async fn a_payment_waiting_for_the_buyer_mounts_stripe_and_watches_its_status() 
     assert!(elsewhere.contains("trusted-types corten;") || elsewhere.ends_with("trusted-types corten"), "{elsewhere}");
     assert!(headers["permissions-policy"].to_str().unwrap().contains("payment=()"), "elsewhere payment is denied");
     let page = text(&html);
-    assert!(page.contains("Secure Checkout Payment pay_1"), "{page}");
-    assert!(page.contains("Complete payment by deadline"), "the order's deadline: {page}");
+    assert!(page.contains("Secure Checkout Complete your payment Your order is waiting for payment. Payment pay_1"), "{page}");
+    assert!(page.contains("Pay by ") && page.contains(" to keep this order."), "the order's deadline: {page}");
+    // The total and the fee in it, then how it is paid.
     assert!(
-        page.contains("Wallet balance used $25.00 External payment $613.83 Marketplace Checkout Fee $18.83 Payment method card Processor stripe Payment Summary $638.83"),
+        page.contains(
+            "Total $638.83 Includes Marketplace Checkout Fee $18.83 Wallet balance $25.00 Card $613.83 Covers 1 purchase."
+        ),
         "{page}"
     );
-    assert!(page.contains("Payment Status Ready for payment Your checkout is ready."), "{page}");
-    assert!(page.contains("Covers 1 purchase."), "{page}");
+    assert!(page.contains("Payment history Payment started") && page.contains("Waiting for payment"), "{page}");
+    // The provider's own codes are for staff.
+    assert!(!page.contains("requires_payment_method") && !page.contains("Processor"), "{page}");
     assert!(page.contains("Purchase ord_pay"), "{page}");
     assert!(html.contains(r#"href="/account/purchases/ord_pay""#), "the pilot's purchase: {html}");
     assert!(!page.contains("Support Details"), "a buyer is not staff: {page}");
@@ -19421,7 +19464,7 @@ async fn a_payment_waiting_for_the_buyer_mounts_stripe_and_watches_its_status() 
     assert!(html.contains("pk_stand_in_1") && html.contains("pi_1_secret_abc"), "{html}");
     assert!(html.contains("collector@chasesets.test") && html.contains("60201"), "the billing details: {html}");
     assert_eq!(html.matches("data-payment-confirm").count(), 2, "{html}");
-    assert!(page.contains("Stripe can only load in the browser."), "{page}");
+    assert!(page.contains("Entering payment details needs JavaScript."), "{page}");
     // The watch over its status, and the step's status form, which Confirm sends for the runtime
     // to read the part (a script's markup string would be refused under Trusted Types).
     assert!(html.contains("/account/payments/pay_1/status?since=pending-confirmation&amp;until="), "{html}");
@@ -19460,7 +19503,8 @@ async fn the_status_part_waits_while_the_status_holds_and_redraws_the_page_once_
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(r#"id="payment-content""#), "{html}");
     let page = text(&html);
-    assert!(page.contains("Payment Status Paid") && page.contains("Provider captured payment"), "{page}");
+    assert!(page.contains("Payment complete We received your payment."), "{page}");
+    assert_eq!(page.matches("Payment received").count(), 1, "the provider's report is the history's last step: {page}");
     assert!(!html.contains("data-payment-confirm") && !html.contains("payment-watch"), "{html}");
     // Without a script, the page.
     let (status, headers, _) =
@@ -19482,11 +19526,15 @@ async fn a_closed_or_paid_payment_has_no_secure_step_and_staff_see_the_providers
     let (status, _, html) = pilot.send(get("/account/payments/pay_failed", Some("payer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Payment issue Your card was declined."), "the provider's words: {page}");
+    assert!(
+        page.contains("Your card was declined. Try again or use another payment method."),
+        "the provider's words, then what to do: {page}"
+    );
+    assert!(page.contains("Your payment did not go through Payment pay_failed"), "{page}");
     assert!(html.contains(r#"href="/account/payments/new?orderIds=ord_pay""#), "Retry payment: {html}");
     assert!(!html.contains("data-payment-confirm") && !html.contains("payment-watch"), "{html}");
-    assert!(!page.contains("Complete payment by deadline"), "{page}");
-    assert!(page.contains("Payment failed"), "the timeline's last step: {page}");
+    assert!(!page.contains("to keep this order"), "{page}");
+    assert!(page.contains("Payment did not go through"), "the timeline's last step: {page}");
     // Staff see the provider's side, open for a failed payment.
     let (_, _, html) = pilot.send(get("/account/payments/pay_failed", Some("payment_staff"))).await;
     let page = text(&html);
@@ -19495,11 +19543,48 @@ async fn a_closed_or_paid_payment_has_no_secure_step_and_staff_see_the_providers
     // Paid: the timeline's capture.
     let (_, _, html) = pilot.send(get("/account/payments/pay_paid", Some("payer"))).await;
     let page = text(&html);
-    assert!(page.contains("Payment captured") && !html.contains("data-payment-confirm"), "{page}");
+    assert!(page.contains("Payment received") && !html.contains("data-payment-confirm"), "{page}");
     // An order with no email: Stripe needs one, so the step says so and mounts nothing.
     let (_, _, html) = pilot.send(get("/account/payments/pay_noemail", Some("payer"))).await;
     assert!(text(&html).contains("A buyer email address is required to confirm this payment."), "{html}");
     assert!(!html.contains("data-payment-confirm"), "{html}");
+}
+
+#[tokio::test]
+async fn a_payment_refunded_or_disputed_after_it_was_paid_says_so() {
+    let pilot = Pilot::new().await;
+    for (id, heading, refunded, last) in [
+        ("pay_refunded", "Payment refunded The full payment was refunded.", Some("Refunded $638.83"), "Refund issued"),
+        (
+            "pay_part_refunded",
+            "Payment partially refunded Part of this payment was refunded.",
+            Some("Refunded $20.00"),
+            "Refund issued",
+        ),
+        (
+            "pay_disputed",
+            "Payment disputed A dispute was opened with the bank or card issuer for this payment.",
+            None,
+            "Payment disputed",
+        ),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/payments/{id}"), Some("payer"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let page = text(&html);
+        assert!(page.contains(heading), "{id}: {page}");
+        assert!(!page.contains("Payment in progress") && !page.contains("Stripe"), "{id}: {page}");
+        assert!(!html.contains("data-payment-entry") && !html.contains("payment-watch"), "{id}: {html}");
+        assert_eq!(page.contains("Refunded $"), refunded.is_some(), "{id}: {page}");
+        assert!(refunded.is_none_or(|line| page.contains(line)), "{id}: {page}");
+        // The history runs in order and ends with what happened after the payment, each step once.
+        let history = &page[page.find("Payment history").unwrap()..page.find("Purchase ord_pay").unwrap()];
+        let at = ["Payment started", "Payment approved", "Payment received", last].map(|step| {
+            assert_eq!(history.matches(step).count(), 1, "{id}: {step}: {history}");
+            history.find(step).unwrap()
+        });
+        assert!(at.is_sorted(), "{id}: {history}");
+        assert!(!page.contains("fraud"), "a fraud review is not the buyer's to read: {id}: {page}");
+    }
 }
 
 #[tokio::test]
@@ -19534,40 +19619,37 @@ async fn starting_a_payment_shows_the_orders_quote_and_wallet_and_continue_start
     let (status, _, html) = pilot.send(get("/account/payments/new?orderIds=ord_pay", Some("payer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Secure Checkout Start payment"), "{page}");
-    assert!(page.contains("Payment covers 1 purchase created by checkout."), "{page}");
-    // The summary: the orders' fees and payout, Payments' card quote, and the wallet.
+    assert!(page.contains("Secure Checkout Choose how to pay"), "{page}");
+    assert!(page.contains("This payment covers 1 purchase."), "{page}");
+    // The summary: what the total due is made of, and what of it the wallet pays.
     for shown in [
-        "Purchases 1",
-        "Marketplace Sales Fee $31.00",
-        "Seller payout $589.00",
-        "Sales tax $0.00",
-        "Marketplace Checkout Fee $18.83",
-        "Available balance 25.00 USD",
-        "Wallet credit applied $0.00",
-        "Card charge $638.83",
-        "Total due $638.83",
-        "Seller evidence at acceptance Charizard Base Set",
+        "Purchases $620.00 Marketplace Checkout Fee $18.83 Total due $638.83",
+        "Total due $638.83 Wallet credit applied $0.00 Card charge $638.83",
+        "Available balance $25.00.",
+        "Photos from the seller Charizard Base Set",
     ] {
         assert!(page.contains(shown), "{shown}: {page}");
+    }
+    // What the seller pays and earns is the seller's, and no tax is no row.
+    for absent in ["Seller payout", "Marketplace Sales Fee", "sales tax"] {
+        assert!(!page.contains(absent), "{absent}: {page}");
     }
     assert!(
         html.contains(r#"src="https://img.test/ph_1-d.webp""#) && html.contains(r#"alt="Charizard Base Set evidence""#),
         "{html}"
     );
     // Every method's quote.
-    assert!(
-        page.contains("Bank account $6.20 Marketplace Checkout Fee $12.63 reduction from card Final payment: $626.20"),
-        "{page}"
-    );
-    assert!(page.contains("Card $18.83 Marketplace Checkout Fee Base card checkout fee Final payment: $638.83"), "{page}");
+    assert!(page.contains("Bank account $6.20 Marketplace Checkout Fee $12.63 less than card Total: $626.20"), "{page}");
+    assert!(page.contains("Card $18.83 Marketplace Checkout Fee Total: $638.83"), "{page}");
+    // Payments quotes the wallet alone too, which a buyer it cannot pay for is not shown.
+    assert!(!page.contains("Wallet balance only $0.00"), "{page}");
     // The form. Payments withholds the wallet until the terms are accepted, so the page says so
     // and offers no wallet balance (the terms' part is `a_buyer_whose_wallet_awaits_the_terms_..`).
     assert!(html.contains(r#"<form id="#) && html.contains(r#"method="post" action="/account/payments/new""#), "{html}");
     assert!(page.contains("Accept the current Terms of Service to use wallet balance as payment."), "{page}");
     assert!(html.contains(r#"<option value="max" disabled>Use up to $0.00</option>"#), "{html}");
-    assert!(html.contains(r#"<option value="platform-credit" disabled>Platform credit only</option>"#), "{html}");
-    assert!(page.contains("Continue without wallet balance to pay the quoted external charge."), "{page}");
+    assert!(html.contains(r#"<option value="platform-credit" disabled>Wallet balance only</option>"#), "{html}");
+    assert!(page.contains("You can continue without your wallet and pay the full amount by card or bank account."), "{page}");
     // The phone's bar submits the same form.
     assert!(
         html.contains(r#"<button type="submit" class="#) && html.matches("Continue to payment</button>").count() == 2,
@@ -19713,7 +19795,9 @@ async fn a_buyer_who_has_accepted_the_terms_is_offered_no_terms_action() {
     }
     assert!(!html.contains(r#"name="intent""#), "{html}");
     assert!(html.contains(r#"<option value="max" selected>Use up to $25.00</option>"#), "{html}");
-    assert!(page.contains("Using the maximum leaves $613.83 for secure external payment."), "{page}");
+    // What the wallet leaves, without the fee, which depends on the method; the summary has the card's.
+    let leaves = "Using the most you can leaves $595.00, plus the Marketplace Checkout Fee, to pay by card or bank account.";
+    assert!(page.contains(leaves) && page.contains("Card charge $613.08"), "{page}");
     assert_eq!(terms_accepts(&pilot), 0);
 }
 
@@ -19722,7 +19806,8 @@ async fn a_buyer_who_has_accepted_the_terms_is_offered_no_terms_action() {
 fn wallet_choices(html: &str) -> (bool, bool, bool, bool) {
     let max_off = html.contains(r#"<option value="max" disabled>"#);
     let custom_off = html.contains(r#"<option value="custom" disabled>"#);
-    let input_off = html.contains(r#"inputmode="decimal" disabled aria-describedby="start-custom-says""#);
+    // The amount's field is drawn only for a wallet that may pay.
+    let input_off = !html.contains(r#"name="requested_balance_credit_amount""#);
     let credit_only_off = html.contains(r#"<option value="platform-credit" disabled>"#);
     (max_off, custom_off, input_off, credit_only_off)
 }
@@ -19730,26 +19815,26 @@ fn wallet_choices(html: &str) -> (bool, bool, bool, bool) {
 #[tokio::test]
 async fn shows_withheld_wallet_credit_and_the_authoritative_charge_before_payment() {
     let pilot = Pilot::new().await;
-    // Balances below, at a tenth of and far above the $638.83 total: Payments applies none of any
+    // Balances below, at a tenth of and far above the orders' $620.00: Payments applies none of any
     // while it withholds the wallet, so the page says so and quotes the whole charge.
     for (session, balance, asked) in
-        [("withheld_small", "26.83", "26.83"), ("withheld_ten", "10.00", "10.00"), ("withheld_rich", "99999.00", "638.83")]
+        [("withheld_small", "26.83", "26.83"), ("withheld_ten", "10.00", "10.00"), ("withheld_rich", "99,999.00", "620.00")]
     {
         let (status, _, html) = pilot.send(get("/account/payments/new?orderIds=ord_pay", Some(session))).await;
         assert_eq!(status, StatusCode::OK, "{session}: {html}");
         let page = text(&html);
         for shown in [
-            format!("Available balance {balance} USD"),
+            format!("Available balance ${balance}."),
             "Wallet credit applied $0.00".to_owned(),
             "Card charge $638.83".to_owned(),
             "Total due $638.83".to_owned(),
             "Accept the current Terms of Service to use wallet balance as payment.".to_owned(),
-            "Continue without wallet balance to pay the quoted external charge.".to_owned(),
+            "You can continue without your wallet and pay the full amount by card or bank account.".to_owned(),
         ] {
             assert!(page.contains(&shown), "{session}: {shown}: {page}");
         }
         // No remainder is promised from a balance Payments will not apply.
-        assert!(!page.contains("Using the maximum leaves"), "{session}: {page}");
+        assert!(!page.contains("Using the most you can"), "{session}: {page}");
         assert!(!page.contains(&format!("Use up to ${balance}")), "{session}: {page}");
         assert_eq!(wallet_choices(&html), (true, true, true, true), "{session}: {html}");
         assert!(html.contains(r#"<option value="none" selected>"#), "{session}: {html}");
@@ -19822,7 +19907,10 @@ async fn a_wallet_request_payments_withholds_for_another_reason_starts_nothing_u
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{form}: {html}");
         let page = text(&html);
         assert!(page.contains("Wallet credit is on hold while a review completes."), "{form}: {page}");
-        assert!(page.contains("Continue without wallet balance to pay the quoted external charge."), "{form}: {page}");
+        assert!(
+            page.contains("You can continue without your wallet and pay the full amount by card or bank account."),
+            "{form}: {page}"
+        );
         assert!(page.contains("Wallet credit applied $0.00") && page.contains("Card charge $638.83"), "{form}: {page}");
         assert!(!page.contains("Accept the current Terms of Service"), "{form}: {page}");
         assert_eq!(wallet_choices(&html), (true, true, true, true), "{form}: {html}");
@@ -19849,15 +19937,15 @@ async fn preserves_eligible_and_no_wallet_payment_paths() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     for shown in [
-        "Available balance 99999.00 USD",
-        "Wallet credit applied $638.83",
-        "Card charge $0.00",
-        "Total due $638.83",
-        "Using the maximum leaves $0.00 for secure external payment.",
+        "Available balance $99,999.00.",
+        "Marketplace Checkout Fee $0.00 Total due $620.00 Wallet credit applied $620.00",
+        "Your wallet covers the full amount.",
     ] {
         assert!(page.contains(shown), "{shown}: {page}");
     }
-    assert!(html.contains(r#"<option value="max" selected>Use up to $638.83</option>"#), "{html}");
+    // Nothing is left to charge, so there is no charge and no method to compare.
+    assert!(!page.contains(" charge $") && !page.contains("Compare payment methods"), "{page}");
+    assert!(html.contains(r#"<option value="max" selected>Use up to $620.00</option>"#), "{html}");
     assert_eq!(wallet_choices(&html), (false, false, false, false), "{html}");
     assert!(!page.contains("Accept the current Terms of Service") && !page.contains("Wallet balance is not available"), "{page}");
     let form = "order_ids=ord_pay&payment_method_category=card&balance_credit_mode=max&requested_balance_credit_amount=";
@@ -19866,8 +19954,8 @@ async fn preserves_eligible_and_no_wallet_payment_paths() {
     let calls = pilot.stand.calls.lock().unwrap().clone();
     let started = calls.iter().rev().find(|c| c.method == Method::POST && c.path == "/api/marketplace/account/payments").unwrap();
     let sent: Value = serde_json::from_str(&started.body).unwrap();
-    assert_eq!(sent["requestedBalanceCreditAmount"], "638.83");
-    assert_eq!(sent["marketplaceCheckoutFeeQuoteFingerprint"], "fp-retry+638.83");
+    assert_eq!(sent["requestedBalanceCreditAmount"], "620.00");
+    assert_eq!(sent["marketplaceCheckoutFeeQuoteFingerprint"], "fp-retry+620.00");
 
     // A hold on all but $500.00 of the same balance: Payments applies $500.00, the rest is charged,
     // and platform credit only is not offered.
@@ -19875,31 +19963,31 @@ async fn preserves_eligible_and_no_wallet_payment_paths() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     for shown in [
-        "Available balance 99999.00 USD",
+        "Available balance $99,999.00.",
         "Wallet credit applied $500.00",
-        "Card charge $138.83",
-        "Using the maximum leaves $138.83 for secure external payment.",
+        "Card charge $123.90",
+        "Using the most you can leaves $120.00, plus the Marketplace Checkout Fee, to pay by card or bank account.",
     ] {
         assert!(page.contains(shown), "{shown}: {page}");
     }
     assert!(html.contains(r#"<option value="max" selected>Use up to $500.00</option>"#), "{html}");
     assert_eq!(wallet_choices(&html), (false, false, false, true), "{html}");
 
-    // Nothing in the wallet, and a wallet that cannot be read: no wallet to use and no Terms
-    // reason Payments did not give.
-    for (session, balance) in [("wallet_empty", Some("Available balance 0.00 USD")), ("wallet_unread", None)] {
+    // Nothing in the wallet, and a wallet that cannot be read: one line says there is no wallet to
+    // use, with no choices the buyer cannot make and no Terms reason Payments did not give.
+    for session in ["wallet_empty", "wallet_unread"] {
         let (status, _, html) = pilot.send(get("/account/payments/new?orderIds=ord_pay", Some(session))).await;
         assert_eq!(status, StatusCode::OK, "{session}: {html}");
         let page = text(&html);
         assert!(page.contains("No wallet balance is available for this checkout."), "{session}: {page}");
-        assert!(page.contains("Wallet credit applied $0.00") && page.contains("Card charge $638.83"), "{session}: {page}");
-        assert_eq!(balance.is_some_and(|b| page.contains(b)), balance.is_some(), "{session}: {page}");
-        assert!(!page.contains("Available balance") || balance.is_some(), "{session}: {page}");
-        for absent in ["Accept the current Terms of Service", "Wallet balance is not available", "Using the maximum leaves"] {
+        assert!(page.contains("Total due $638.83"), "{session}: {page}");
+        assert!(!page.contains("Wallet credit applied") && !page.contains("Available balance"), "{session}: {page}");
+        for absent in ["Accept the current Terms of Service", "Wallet balance is not available", "Using the most you can"] {
             assert!(!page.contains(absent), "{session}: {absent}: {page}");
         }
-        assert!(html.contains(r#"<option value="none" selected>"#), "{session}: {html}");
-        assert_eq!(wallet_choices(&html), (true, true, true, true), "{session}: {html}");
+        for absent in ["balance_credit_mode", "requested_balance_credit_amount", "platform-credit\""] {
+            assert!(!html.contains(absent), "{session}: {absent}: {html}");
+        }
     }
 
     // A quote whose wallet credit is not money is not drawn and starts nothing.
@@ -20006,7 +20094,8 @@ async fn starting_a_payment_needs_orders_and_orders_manage() {
     // Orders the account does not have.
     let (status, _, html) = pilot.send(get("/account/payments/new?orderIds=ord_gone", Some("payer"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{html}");
-    assert!(text(&html).contains("Purchase not found."), "{html}");
+    assert!(text(&html).contains("Purchase not found. "), "{html}");
+    assert!(text(&html).contains("It may belong to another account."), "{html}");
     // Seeing payments is not enough to start one. Rather than a bare Forbidden, the buyer goes back
     // to the purchase, which says this account cannot pay.
     let location = |headers: &HeaderMap| headers[header::LOCATION].to_str().unwrap().to_owned();
@@ -25388,9 +25477,14 @@ async fn an_offer_whose_read_has_not_caught_up_says_it_is_preparing_and_reads_ag
 const HEALTH_SCREEN: &str = "/account/desk/pricing-health";
 
 /// Pricing health, as the stand-in answers it: two policies, the first with a stored verdict in
-/// USD, two goals, a completed and a running candidate, and one disclosed grade. `rpp_busy` is
-/// computing; `rpp_gone` is not found; `rpp_down` fails on Pricing's side. Compute and Compare
-/// are accepted; `canCompute` is Pricing's word for `pricer` only; Apply goal is refused for a body hash of `stale` and applied otherwise.
+/// USD, two goals, a completed and a running candidate, and a disclosed and an undisclosed grade.
+/// `rpp_2` has no check yet, `rpp_stale` only goals compared earlier; `rpp_busy` is computing its first;
+/// `rpp_euro` sells in two currencies;
+/// `rpp_floor`'s goal would price below its floor, `rpp_used`'s is the one in use, `rpp_halted` cannot
+/// change prices and `rpp_rules` has more than one rule. `rpp_gone` is not found; `rpp_down` fails on
+/// Pricing's side. Compute and Compare are accepted; `canCompute` is Pricing's word for `pricer` only.
+/// Apply goal is refused for a body hash of `stale`, gets no answer at revision 7, and is applied
+/// otherwise.
 fn pricing_health(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let path = uri.path();
     if !path.starts_with("/api/marketplace/account/pricing-health") {
@@ -25401,7 +25495,7 @@ fn pricing_health(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
     let currency = json!({
         "listedValueAmount": "1250.00", "modeledValueAmount": "1180.50", "modeledValueDeltaAmount": "-69.50",
         "coverage": { "listingCount": 8, "listingTotal": 10, "unitCount": 12, "unitTotal": 15, "listingRatio": 0.8, "unitRatio": 0.8,
-            "missingReasons": { "no-curve": 2 }, "boundStatusCount": 1 },
+            "missingReasons": { "no-curve": 1, "stale-curve": 1 }, "boundStatusCount": 1 },
         "curveAge": { "newestAgeDays": 1, "oldestAgeDays": 6.5, "staleCount": 1 },
         "expectedWait": { "medianDays": 4.25, "p90Days": 21 },
         "expectedSales": { "listingCount": 2.4142, "valueAmount": "210.00" },
@@ -25411,25 +25505,63 @@ fn pricing_health(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
             "economicsUnavailableReasons": {}, "costBasisSourceKinds": {} },
         "capitalTurn": { "value": 0.0123, "cycleDays": 30, "dailyReturnHurdle": null, "dailyReturnHurdleSourceKinds": {}, "unavailableReason": null },
     });
-    let candidate = |goal: &str, status: &str, run: &str| {
+    let candidate = |id: &str, goal: &str, run: &str| {
         json!({
-            "goalId": goal, "goalVersion": 1, "dryRunId": run, "status": status, "requestedAt": "2026-10-29T08:00:00.000Z",
-            "completedAt": null, "bodyHash": format!("cand_{run}"), "targetPolicyId": "rpp_1", "targetRevision": 4, "listingCount": 10,
-            "raised": 3, "lowered": 2, "held": 5, "heldReasons": { "floor-binding": 2 }, "value": { "USD": "1300.00" },
+            "goalId": goal, "goalVersion": 1, "dryRunId": run, "status": "completed", "requestedAt": "2026-10-29T08:00:00.000Z",
+            "completedAt": "2026-10-29T08:01:00.000Z", "bodyHash": if id == "rpp_used" { "hash_4".to_owned() } else { format!("cand_{run}") },
+            "targetPolicyId": id, "targetRevision": 4, "listingCount": 10, "raised": 3, "lowered": 2, "held": 5,
+            "heldReasons": { "pause-requested": 0, "notify-only": 0, "within-tolerance": 4, "hopeless-forecast-hold": 1 }, "value": { "USD": "1300.00" },
             "medianWaitDays": { "USD": 3.5 }, "p90WaitDays": { "USD": null }, "boundStatusCount": { "USD": 1 }, "coverage": { "USD": 0.8 },
-            "profitPerDay": { "USD": 12.75 }, "capitalTurn": null, "economicsSet": null, "flags": {},
-            "parameters": { "percentile": 65 }, "currencyCode": "USD", "floor": { "kind": "percent-of-cost", "value": 10 }, "guardrails": [],
+            "profitPerDay": { "USD": 12.75 }, "capitalTurn": null, "economicsSet": null,
+            "flags": match id {
+                "rpp_floor" => json!({ "floor-binding": 2, "evidence-floor-binding": 1 }),
+                "rpp_market" => json!({ "evidence-floor-binding": 1 }),
+                _ => json!({}),
+            },
+            "parameters": { "percentile": 65 }, "currencyCode": "USD",
+            "floor": { "mode": "cost-basis-plus-margin", "marginPercent": 10, "absoluteFallbackAmount": "1.00" },
+            "guardrails": [
+                { "kind": "market-evidence-floor", "percentOfEstimate": 80 },
+                { "kind": "shipping-threshold-snap", "enabled": false },
+                { "kind": "hopeless-forecast-hold" },
+            ],
         })
     };
+    // A check that has not finished has no figures yet.
+    let running = |id: &str, goal: &str, run: &str| {
+        let mut candidate = candidate(id, goal, run);
+        candidate["status"] = json!("running");
+        candidate["completedAt"] = Value::Null;
+        candidate["heldReasons"] = json!({});
+        for figure in [
+            "listingCount",
+            "raised",
+            "lowered",
+            "held",
+            "value",
+            "medianWaitDays",
+            "p90WaitDays",
+            "boundStatusCount",
+            "coverage",
+            "profitPerDay",
+        ] {
+            candidate[figure] = Value::Null;
+        }
+        candidate
+    };
     let data = |id: &str| {
+        let checked = !matches!(id, "rpp_2" | "rpp_busy" | "rpp_stale");
+        let currencies = if id == "rpp_euro" { json!({ "EUR": currency, "USD": currency }) } else { json!({ "USD": currency }) };
         json!({
             "policies": [target("rpp_1"), target("rpp_2")],
             "target": target(id),
-            "health": if id == "rpp_1" { json!({ "capturedAt": "2026-10-29T08:00:00.000Z", "population": { "listingCount": 10, "unitCount": 15 },
-                "currencies": { "USD": currency }, "uncategorized": { "listingCount": 0, "unitCount": 0, "reasons": {} } }) } else { Value::Null },
-            "run": if id == "rpp_1" { json!({ "dryRunId": "dry_7", "requestedAt": "2026-10-29T07:59:00.000Z", "completedAt": "2026-10-29T08:00:00.000Z", "bodyHash": "hash_4" }) } else { Value::Null },
-            "grades": [{ "goalId": "fixed-percentile", "goalVersion": 1, "closedOn": "2026-10-01", "forecastKind": "sell-within", "model": "curve-v2",
-                "horizonDays": 30, "status": "disclosed", "values": { "soldShare": 0.42, "expectedShare": 0.4, "brier": 0.1834, "baseRateBrier": 0.25 } }],
+            "health": if checked { json!({ "capturedAt": "2026-10-29T08:00:00.000Z", "population": { "listingCount": 10, "unitCount": 15 },
+                "currencies": currencies, "uncategorized": { "listingCount": 0, "unitCount": 0, "reasons": {} } }) } else { Value::Null },
+            "run": if checked { json!({ "dryRunId": "dry_7", "requestedAt": "2026-10-29T07:59:00.000Z", "completedAt": "2026-10-29T08:00:00.000Z", "bodyHash": "hash_4" }) } else { Value::Null },
+            "grades": [{ "goalId": "fixed-percentile", "goalVersion": 1, "closedOn": "2026-10-01", "forecastKind": "curve", "model": "curve-v2",
+                "horizonDays": 30, "status": "disclosed", "values": { "soldShare": 0.42, "expectedShare": 0.4, "brier": 0.1834, "baseRateBrier": 0.25 } },
+                { "goalId": "hold-value", "goalVersion": 1, "closedOn": "2026-10-01", "forecastKind": "buyer-choice", "model": "choice-v1",
+                "horizonDays": 7, "status": "undisclosed", "values": null }],
             "computing": id == "rpp_busy",
             "goals": [
                 { "goalId": "fixed-percentile", "goalVersion": 1, "lifecycle": "selectable", "parameterSchema": {}, "parameters": { "percentile": 65 },
@@ -25437,10 +25569,20 @@ fn pricing_health(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
                 { "goalId": "next-gen", "goalVersion": 2, "lifecycle": "selectable", "parameterSchema": {}, "parameters": { "k": 2 },
                   "requiredCurveFeatures": ["storeWinShare"], "requiresEconomics": false },
             ],
-            "comparison": [candidate("fixed-percentile", "completed", "dry_c1"), candidate("next-gen", "running", "dry_c2")],
-            "recommendation": { "kind": "switch", "goalId": "fixed-percentile", "goalVersion": 1, "currency": "USD", "delta": 1.5, "waitDelta": -2,
-                "raised": 3, "lowered": 2, "held": 5 },
-            "branch": "comparison",
+            "comparison": if (checked || id == "rpp_stale") && id != "rpp_rules" {
+                json!([candidate(id, "fixed-percentile", "dry_c1"), running(id, "next-gen", "dry_c2")])
+            } else {
+                json!([])
+            },
+            "recommendation": match id {
+                "rpp_2" | "rpp_busy" | "rpp_stale" => json!({ "kind": "compute-verdict" }),
+                "rpp_halted" => json!({ "kind": "halted" }),
+                "rpp_floor" => json!({ "kind": "attention", "currency": "USD", "reason": "floor-binding", "count": 2, "affectedListedValue": 90 }),
+                "rpp_used" | "rpp_market" => json!({ "kind": "no-change" }),
+                _ => json!({ "kind": "switch", "goalId": "fixed-percentile", "goalVersion": 1, "currency": "USD", "delta": 1.5, "waitDelta": -2,
+                    "raised": 3, "lowered": 2, "held": 5 }),
+            },
+            "branch": if id == "rpp_rules" { "advanced-editor" } else { "comparison" },
             "canCompute": session == "pricer",
         })
     };
@@ -25454,6 +25596,9 @@ fn pricing_health(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
         ("POST", p) if p.ends_with("/compare") => (StatusCode::ACCEPTED, Json(json!({ "runs": [] }))).into_response(),
         ("POST", p) if p.ends_with("/apply-goal") && body.contains("\"targetBodyHash\":\"stale\"") => {
             (StatusCode::CONFLICT, Json(json!({ "error": { "code": "goal_apply_refused", "reason": "policy_changed" } }))).into_response()
+        }
+        ("POST", p) if p.ends_with("/apply-goal") && body.contains("\"targetRevision\":7") => {
+            refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Down.")
         }
         // A goal's revise Pricing records and has not installed, and one a later request replaced.
         ("POST", p) if p.ends_with("/apply-goal") && body.contains("\"targetRevision\":9") => (
@@ -25469,7 +25614,7 @@ fn pricing_health(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
         ("POST", p) if p.ends_with("/apply-goal") => Json(json!({
             "policyId": "rpp_1", "previousRevision": 4, "revision": 5, "bodyHash": "hash_5", "dryRunId": "dry_c1", "goalId": "fixed-percentile",
             "goalVersion": 1, "parameters": { "percentile": 65 }, "state": {}, "movement": { "raised": 3, "lowered": 2, "held": 5 },
-            "alerts": { "floorBinding": 1, "evidenceFloorBinding": 0 },
+            "alerts": { "floorBinding": 0, "evidenceFloorBinding": 0 },
             "requestKey": "apply-goal:dry_c1", "requestedRevision": 5, "installedRevision": 5, "status": "applied",
         })).into_response(),
         _ => return None,
@@ -25490,45 +25635,56 @@ async fn pricing_health_shows_a_policys_verdict_its_goals_compared_and_the_platf
     let words = text(&html);
     for expected in [
         "Pricing Health",
-        "Active policy",
         "Everyday",
-        "Stored snapshot, not live results",
-        "10 listings; 15 units",
-        "dry_7",
-        "$1,250.00",
-        "$1,180.50",
-        "-$69.50",
-        "8 / 10 listings (80%); 12 / 15 units (80%)",
-        "No Curve",
-        "Newest 1 days; oldest 6.5 days; stale 1 listings",
-        "Median 4.25 days; P90 21 days",
-        "2.41 listings; $210.00",
-        "1 listings; 1 units; $40.00",
-        "Unavailable USD/day; cycle Unavailable days",
-        "No Economics",
-        "1.23%",
-        "Stale curves at capture",
-        "Price at the 65th market percentile",
-        "Choose the market price at percentile 65.",
-        "Market-evidence pricing goal",
-        "Uses these registered curve features: Store Win Share. Parameters: k: 2.",
-        "Switch to Price at the 65th market percentile: USD 1.5/day, median wait -2 days; raised 3, lowered 2, held 5",
-        "rpp_1 / 4",
-        "USD 3.5",
-        "USD 80%",
-        "USD 12.75",
-        "Raised: 3; Lowered: 2; Held: 5",
-        "Floor Binding: 2",
-        "Running",
-        "fixed-percentile v1 / sell-within / 30 days / curve-v2",
-        "42%",
-        "0.1834",
+        // What to do next, from Pricing's recommendation.
+        "What to do next Consider “Price at the 65th market percentile”",
+        "It’s forecast to make $1.50 more a day. Typical wait to sell: 2 days shorter. Expected price changes: 3 up, 2 down, 5 unchanged.",
+        "Compare goals below",
+        // The figures, each with what it covers.
+        "Listed now $1,250.00 10 listings, 15 items",
+        "At this policy’s prices $1,180.50 $69.50 less than now",
+        "Forecast sales, next 7 days $210.00 About 2.4 of 8 listings",
+        "Typical wait to sell 4.3 days Slowest tenth: 21 days or more",
+        "Slow to sell 2 listings 3 items, $95.00",
+        "Unlikely to sell soon 1 listing 1 item, $40.00",
+        "Market data is out of date for 1 listing",
+        "Forecasts cover 8 of 10 listings. Left out: no market forecast yet (1), market data out of date (1).",
+        "Profit per day isn’t shown: costs and fees aren’t known for these listings.",
+        // How they were worked out.
+        "Items with a forecast 12 of 15 (80%)",
+        "Newest: 1 day. Oldest: 6.5 days.",
+        "Return on your money per day 1.23%",
+        "Daily return you’re aiming for Not available",
+        "Check ID dry_7",
+        // The goals, beside the policy as it is.
+        "Your policy now Stock value $1,180.50",
+        "Price at the 65th market percentile Stock value $1,300.00 Typical wait to sell 3.5 days Forecast profit per day $12.75",
+        "Market-evidence pricing goal Checking prices",
+        "Why prices stay the same Kept the current price: no sale is forecast within the horizon (1), Within tolerance (4)",
+        // The question before a switch.
+        "Switch to “Price at the 65th market percentile”? “Everyday” will use this goal to price 10 listings.",
+        "Your price floor stays the same: Cost basis plus 10%, or $1.00 without a cost basis.",
+        "Your other limits stay on: never below 80% of the market estimate, keep the price when a sale looks unlikely soon.",
+        "Prices may change when each listing is next repriced, usually within a day.",
+        "Policy fingerprint hash_4",
+        // The platform's forecasts.
+        "Market demand curve-v2 Period 30 days, ended Oct 1, 2026 Forecast to sell 40% Sold 42%",
+        "0.1834 (guessing the average: 0.25)",
+        "Hold Value Version 1 Forecast Buyer choice choice-v1",
+        "Not enough finished sales to measure yet.",
     ] {
         assert!(words.contains(expected), "{expected}: {words}");
     }
+    // The figures' own names stay in Pricing: nothing here is a code or a signal's number.
+    for code in ["S1 ", "P90", "no-curve", "No Curve", "Floor Binding", "{", "hopeless"] {
+        assert!(!words.contains(code), "{code}: {words}");
+    }
     assert!(html.contains(r#"<option value="rpp_1" selected>Everyday</option>"#), "{html}");
     assert!(html.contains(r#"value="compute""#) && html.contains(r#"value="compare""#));
-    // Apply goal on the completed candidate only, with the exact values Pricing checks.
+    let compare = html.find(r#"data-pricing-health-goals"#).expect("the goals");
+    assert!(html[..compare].contains(r##"href="#pricing-goals""##), "the next step goes to the goals: {html}");
+    assert!(html.contains(r#"id="pricing-goals""#), "{html}");
+    // Switch goal on the finished candidate only, with the exact values Pricing checks.
     assert_eq!(main_content_of(&html).matches(r#"command="show-modal""#).count(), 1, "{html}");
     for field in [
         r#"name="dryRunId" value="dry_c1""#,
@@ -25539,7 +25695,6 @@ async fn pricing_health_shows_a_policys_verdict_its_goals_compared_and_the_platf
     ] {
         assert!(html.contains(field), "{field}: {html}");
     }
-    assert!(words.contains("Policy rpp_1, current revision 4, body hash hash_4."), "{words}");
     assert!(html.contains(r#"href="/account/desk/repricing""#), "Back is the pilot's desk");
     assert!(!html.contains("http-equiv=\"refresh\""), "not computing");
 
@@ -25547,23 +25702,87 @@ async fn pricing_health_shows_a_policys_verdict_its_goals_compared_and_the_platf
     let (status, _, html) = pilot.send(get(HEALTH_SCREEN, Some("price_reader"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Everyday") && !html.contains(r#"value="compute""#), "{html}");
+    assert!(!html.contains(r#"value="apply""#) && !html.contains(r#"command="show-modal" commandfor="apply"#), "{html}");
     let (status, _, _) = pilot.send(post(HEALTH_SCREEN, "price_reader", "intent=compute&policyId=rpp_1", false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // Computing reads itself again; a policy Pricing does not know is a 404; its failure is the page with Retry.
-    let (_, _, html) = pilot.send(get("/account/desk/pricing-health?policyId=rpp_busy", Some("pricer"))).await;
-    assert!(html.contains("Computing verdict.") && html.contains(r#"http-equiv="refresh" content="2""#), "{html}");
-    assert!(html.contains(r#"value="compute" disabled"#) && html.contains("No verdict for this policy revision yet"));
-    let (status, _, _) = pilot.send(get("/account/desk/pricing-health?policyId=rpp_gone", Some("pricer"))).await;
+    // A policy with no check says so, and what a check is for; one that is being checked reads itself again.
+    let at = |policy: &str| format!("{HEALTH_SCREEN}?policyId={policy}");
+    let (_, _, html) = pilot.send(get(&at("rpp_2"), Some("pricer"))).await;
+    let shown = text(&html);
+    assert!(
+        shown.contains("No up-to-date check for this policy") && shown.contains("Checking doesn’t change any price."),
+        "{shown}"
+    );
+    assert!(!shown.contains("What to do next") && !shown.contains("Your policy now"), "{shown}");
+    assert!(shown.contains("Price at the 65th market percentile Choose the market price at percentile 65."), "{shown}");
+    assert!(shown.contains("Uses these registered curve features: Store Win Share. Parameters: k: 2."), "{shown}");
+    let (_, _, html) = pilot.send(get(&at("rpp_busy"), Some("pricer"))).await;
+    let shown = text(&html);
+    assert!(shown.contains("Checking prices This page updates by itself."), "{shown}");
+    assert!(!shown.contains("last finished check") && !shown.contains("up-to-date check"), "{shown}");
+    assert!(html.contains(r#"http-equiv="refresh" content="2""#) && html.contains(r#"value="compute" disabled"#), "{html}");
+
+    // A policy Pricing does not know is a 404; its failure is the page with Reload.
+    let (status, _, _) = pilot.send(get(&at("rpp_gone"), Some("pricer"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _, html) = pilot.send(get("/account/desk/pricing-health?policyId=rpp_down", Some("pricer"))).await;
+    let (status, _, html) = pilot.send(get(&at("rpp_down"), Some("pricer"))).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert!(
-        html.contains("Pricing Health is unavailable")
-            && html.contains("Retry")
+        text(&html).contains("Pricing health isn’t available right now")
+            && text(&html).contains("Reload page")
             && html.contains(r#"href="/account/desk/pricing-health?policyId=rpp_down""#),
         "{html}"
     );
+}
+
+/// A goal Pricing would refuse is not offered: the page says why instead.
+#[tokio::test]
+async fn pricing_health_offers_only_a_goal_the_policy_can_switch_to() {
+    let pilot = Pilot::new().await;
+    for (policy, next, why) in [
+        (
+            "rpp_floor",
+            "2 listings are held at your price floor This policy would price lower, but your floor stops it.",
+            "Can’t switch: 2 listings would hit your price floor. Edit policy",
+        ),
+        (
+            "rpp_market",
+            "No change needed Nothing in this check calls for a different goal.",
+            "Can’t switch: 1 listing would go below the lowest price the market data supports.",
+        ),
+        ("rpp_used", "No change needed Nothing in this check calls for a different goal.", "Your choice In use"),
+        (
+            "rpp_halted",
+            "Repricing is halted No policy changes prices until you release the halt. Go to repricing policies",
+            "Can’t switch while repricing is halted.",
+        ),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("{HEALTH_SCREEN}?policyId={policy}"), Some("pricer"))).await;
+        assert_eq!(status, StatusCode::OK, "{policy}");
+        let shown = text(&html);
+        assert!(shown.contains(next), "{policy}: {next}: {shown}");
+        assert!(shown.contains(why), "{policy}: {why}: {shown}");
+        assert!(!html.contains(r#"value="apply""#), "{policy} offers no switch: {html}");
+        // The goal in use is the policy: it is not listed twice.
+        assert_eq!(shown.contains("Your policy now"), policy != "rpp_used", "{policy}: {shown}");
+    }
+    // Goals compared but no current check: Pricing cannot say whether repricing is halted.
+    let (_, _, html) = pilot.send(get(&format!("{HEALTH_SCREEN}?policyId=rpp_stale"), Some("pricer"))).await;
+    let shown = text(&html);
+    assert!(shown.contains("No up-to-date check for this policy"), "{shown}");
+    assert!(shown.contains("Check prices before you switch.") && !html.contains(r#"value="apply""#), "{shown}");
+    // More than one rule: no goal can price it, so there is nothing to compare or to do next.
+    let (_, _, html) = pilot.send(get(&format!("{HEALTH_SCREEN}?policyId=rpp_rules"), Some("pricer"))).await;
+    let shown = text(&html);
+    assert!(shown.contains("This policy has more than one rule") && !shown.contains("What to do next"), "{shown}");
+    assert!(!html.contains(r#"value="compare""#) && !html.contains(r#"value="apply""#), "{html}");
+    // Two currencies are two sets of figures, and a comparison names each.
+    let (_, _, html) = pilot.send(get(&format!("{HEALTH_SCREEN}?policyId=rpp_euro"), Some("pricer"))).await;
+    let shown = text(&html);
+    assert!(shown.contains("Each currency has its own totals. They’re never added together."), "{shown}");
+    assert!(shown.contains("EUR Listed now €1,250.00") && shown.contains("USD Listed now $1,250.00"), "{shown}");
+    assert!(shown.contains("EUR: €1,180.50 USD: $1,180.50"), "{shown}");
 }
 
 #[tokio::test]
@@ -25589,7 +25808,8 @@ async fn pricing_health_computes_compares_and_applies_a_goal_and_says_what_was_r
     let (status, _, html) = pilot.send(post(HEALTH_SCREEN, "pricer", apply, false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        text(&html).contains("Pricing goal applied Revision 5 created. Raised 3, lowered 2, held 5; floor-binding alerts: 1."),
+        text(&html)
+            .contains("Goal switched Saved as policy version 5. Prices may change when each listing is next repriced, usually within a day. Expected: 3 up, 2 down, 5 unchanged."),
         "{html}"
     );
     let sent = pilot.stand.calls.lock().unwrap().iter().rev().find(|c| c.path.ends_with("/apply-goal")).map(|c| c.body.clone());
@@ -25598,35 +25818,41 @@ async fn pricing_health_computes_compares_and_applies_a_goal_and_says_what_was_r
         json!({ "dryRunId": "dry_c1", "targetRevision": 4, "targetBodyHash": "hash_4", "candidateBodyHash": "cand_dry_c1",
             "goalId": "fixed-percentile", "goalVersion": 1, "parameters": { "percentile": 65 } })
     );
-    // A policy that changed since the comparison: marketplace's words, on the page again.
+    // A policy that changed since the comparison: nothing changed, and what to do.
     let (status, _, html) =
         pilot.send(post(HEALTH_SCREEN, "pricer", &apply.replace("targetBodyHash=hash_4", "targetBodyHash=stale"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&html).contains("This goal wasn’t applied, and your policy hasn’t changed."), "{html}");
+    // One that got no clear answer may have been applied: the page does not say it was not.
+    let (status, _, html) =
+        pilot.send(post(HEALTH_SCREEN, "pricer", &apply.replace("targetRevision=4", "targetRevision=7"), false)).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    let shown = text(&html);
     assert!(
-        html.contains("This goal could not be applied. The policy or preview may have changed; refresh and compare again."),
-        "{html}"
+        shown.contains("We couldn’t confirm whether this goal was applied. Check the policy before you try again.")
+            && !shown.contains("wasn’t applied"),
+        "{shown}"
     );
-    // A goal Pricing records and has not installed, and one a later request replaced: marketplace's
-    // words, and nothing said applied.
+    // A goal Pricing records and has not installed, and one a later request replaced: nothing says
+    // it was switched.
     let (status, _, html) =
         pilot.send(post(HEALTH_SCREEN, "pricer", &apply.replace("targetRevision=4", "targetRevision=9"), false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
     assert!(
-        shown.contains("Pricing goal request is pending Request 10 is recorded. The installed policy is unchanged.")
-            && !shown.contains("Pricing goal applied"),
+        shown.contains("Your change hasn’t taken effect yet Policy version 10 is waiting.") && !shown.contains("Goal switched"),
         "{html}"
     );
     let (status, _, html) =
         pilot.send(post(HEALTH_SCREEN, "pricer", &apply.replace("targetRevision=4", "targetRevision=8"), false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Pricing goal request was replaced Request 9 was replaced by request 10."), "{html}");
+    assert!(text(&html).contains("A newer change replaced this one Policy version 9 was replaced by version 10"), "{html}");
     // A form that is not what the page wrote is refused before Pricing sees it.
     let calls = pilot.stand.calls.lock().unwrap().len();
     let (status, _, html) =
         pilot.send(post(HEALTH_SCREEN, "pricer", &apply.replace("goalVersion=1", "goalVersion=0"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(html.contains("The verdict could not be started."), "{html}");
+    assert!(text(&html).contains("This goal wasn’t applied, and your policy hasn’t changed."), "{html}");
     assert!(!pilot.stand.calls.lock().unwrap()[calls..].iter().any(|c| c.path.ends_with("/apply-goal")));
 }
 
@@ -29219,7 +29445,7 @@ async fn a_guest_checkout_is_the_pilots_page_with_every_step_a_form() {
     let (status, _, html) = pilot.send(as_guest(Method::GET, CHECKOUT_SCREEN, "")).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Enter contact, delivery, shipping, and payment details before secure payment starts."), "{page}");
+    assert!(page.contains("Fill in your details below.") && page.contains("see the full total before you pay."), "{page}");
     assert!(page.contains("Guest checkout contact and shipping details are used for this checkout"), "{page}");
     // The bar ends with Exit guest checkout, as marketplace's does.
     assert!(html.contains(r#"action="/guest-checkout/exit""#), "{html}");
@@ -29245,18 +29471,23 @@ async fn a_purchase_intent_is_the_pilots_page_and_submit_offer_shows_the_offer()
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     assert!(page.contains("Confirm shipping details and submit an offer for sellers to review."), "{page}");
-    assert!(page.contains("Delivery address is required so sellers know where the offer would ship if accepted."), "{page}");
+    assert!(page.contains("Add the address this would ship to if a seller accepts."), "{page}");
     // The line at its offer, and No payment today: no shipping, tax, fee or wallet.
     assert!(page.contains("$24.50"), "{page}");
-    assert!(page.contains("No payment today") && page.contains("Not applicable"), "{page}");
+    assert!(page.contains("Total No payment today") && !page.contains("Not applicable"), "{page}");
     assert!(
         html.contains(r#"data-line-price><span class="numeric-value__amount">$24.50</span></p>"#),
         "the line's offered money is styled as a value: {html}"
     );
     assert!(html.contains("data-total>No payment today</dd>"), "the status is not a numeric total: {html}");
-    assert!(html.contains("<dd>Pending</dd>"), "pending subtotal copy stays plain text: {html}");
+    assert!(!page.contains("Subtotal") && !page.contains("Pending"), "an offer has no order to price: {page}");
     assert!(page.contains("Sellers can accept your offer before an order and payment are created."), "{page}");
-    assert!(page.contains("Shipping is saved for seller acceptance."), "{page}");
+    assert!(page.contains("Your address is saved with your offer."), "{page}");
+    // Ordering creates an accepted offer's order with standard shipping, whatever was chosen here.
+    assert!(
+        page.contains("Your address is saved with the offer. If a seller accepts, it ships with standard shipping."),
+        "{page}"
+    );
     for absent in ["Checkout service fee", "Payable total", "Pay now", "Totals need refresh", "Available balance"] {
         assert!(!page.contains(absent), "{absent}: {page}");
     }

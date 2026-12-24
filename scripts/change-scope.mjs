@@ -228,6 +228,8 @@ const cortenPilotCheckPatterns = [
   /^\.github\/actions\/corten-pilot-check\//,
   boundedContextManifest,
   /^bounded-contexts\/discovery\/features\/item-detail\/domain\/rail-analytics-vocabulary\.json$/,
+  // The marketplace's option labels are tested against Catalog's list.
+  /^bounded-contexts\/catalog\/features\/dimensions\/api\/seed\.ts$/,
 ];
 // The source-context wake registry is a static aggregate over per-context
 // shard modules plus a shared entry builder. Every member of that file
@@ -354,6 +356,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner",
   "bounded-contexts/inventory/features/hold-collisions/read-model/hold-collision-runner",
   "bounded-contexts/inventory/features/holds/read-model/hold-runner",
+  "bounded-contexts/inventory/features/import-batches/api/import-retention-runner",
   "bounded-contexts/inventory/features/inventory-items/integrations/catalog/catalog-item-runner",
   "bounded-contexts/inventory/features/inventory-items/read-model/item-ledger-runner",
   "bounded-contexts/inventory/features/inventory-items/read-model/item-runner",

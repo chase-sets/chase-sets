@@ -17,7 +17,7 @@ use platform::{
     },
 };
 
-use super::{marketplace, product_picture, srcset_on_marketplace};
+use super::{marketplace, product_options::options, product_picture, srcset_on_marketplace};
 use crate::{
     api::{DeliveredQuote, QuoteFigure, Snapshot, segment},
     app::url,
@@ -47,21 +47,6 @@ pub struct LineQuantityId<'a>(pub &'a str);
 /// A marketplace page's address, or none when the origin is not a URL.
 pub fn link(path: &str) -> String {
     marketplace(path).map(|u| u.to_string()).unwrap_or_default()
-}
-
-/// The option values a product summary names (`productOptionsFromSummary`): "Form: Raw |
-/// Condition: Excellent" is Raw and Excellent.
-pub(crate) fn options(summary: Option<&str>) -> Vec<&str> {
-    let Some(summary) = summary else { return Vec::new() };
-    summary
-        .split(['|', '/', ',', '\u{2022}'])
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|segment| match segment.split_once(':') {
-            Some((_, value)) if !value.trim().is_empty() => value.trim(),
-            _ => segment,
-        })
-        .collect()
 }
 
 /// A language code's label (`formatLanguageCodeLabel`): English, Japanese, or the code.

@@ -1,0 +1,12 @@
+[package]
+name = "chase-sets-inventory-import-retention-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = ["chase-sets-projection-runner/native-postgres", "dep:chrono"]
+
+[dependencies]
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }

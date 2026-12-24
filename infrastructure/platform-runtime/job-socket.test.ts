@@ -66,6 +66,10 @@ describe("scheduled job sockets", () => {
   it("attests a job's build, context, lease, interval and databases as the native host does", () => {
     expect(jobHostFingerprint(input)).toBe(LINE);
     expect(jobHostFingerprint({ ...input, intervalMs: 1 })).toBe(LINE.replace("interval=60000", "interval=1"));
+    // Each further context's database follows the job's own.
+    expect(jobHostFingerprint({ ...input, furtherContextNames: ["discovery"] })).toBe(
+      LINE.replace(" control=", " discovery=discovery_db.discovery.discovery_role@localhost:5433 control="),
+    );
     for (const bad of [
       { build: "not a build" },
       { job: "" },
@@ -74,6 +78,10 @@ describe("scheduled job sockets", () => {
       { targetContextName: "control" },
       { targetContextName: "ordering" },
       { targetContextName: "toString" },
+      { furtherContextNames: ["ordering"] },
+      { furtherContextNames: ["control"] },
+      { furtherContextNames: ["marketplace"] },
+      { furtherContextNames: ["discovery", "discovery"] },
       { intervalMs: 0 },
       { intervalMs: 1.5 },
       { intervalMs: 2 ** 31 },
@@ -105,6 +113,18 @@ describe("scheduled job sockets", () => {
     };
     for (const kind of ["not-due", "contended", "failed"]) await expect(run(kind + "\n")).resolves.toEqual({ kind });
     await expect(run("ran 0 0 0\n")).resolves.toEqual({ kind: "ran", due: 0, ran: 0, acted: 0 });
+    await expect(run("ran 5 3 1 auth.expired-sessions=57014 pricing.captures=-\n")).resolves.toEqual({
+      kind: "ran",
+      due: 5,
+      ran: 3,
+      acted: 1,
+      failed: [
+        { item: "auth.expired-sessions", code: "57014" },
+        { item: "pricing.captures", code: null },
+      ],
+    });
+    const eight = Array.from({ length: 8 }, (_, i) => ` ${"a".repeat(95)}${i}=57014`).join("");
+    await expect(run(`ran 9 0 0${eight}\n`)).resolves.toMatchObject({ kind: "ran", due: 9, ran: 0 });
     for (const bad of [
       "",
       "ran 1 1 1",
@@ -112,6 +132,14 @@ describe("scheduled job sockets", () => {
       "ran 2 1 2\n",
       "ran 01 1 1\n",
       "ran 1 1\n",
+      // More failures than items that did not run, or one that is not an item and a code.
+      "ran 1 1 0 auth.expired-sessions=57014\n",
+      "ran 1 0 0 auth.expired-sessions\n",
+      "ran 1 0 0 auth.expired-sessions=5701\n",
+      "ran 1 0 0 auth.expired-sessions=secret\n",
+      "ran 1 0 0 Auth=57014\n",
+      "ran 1 0 0 auth.expired-sessions=57014 \n",
+      `ran 9 0 0${eight} b=-\n`,
       "ran -1 0 0\n",
       "applied native-job 1 1 1\n",
       "contended\nfailed\n",

@@ -452,6 +452,15 @@
 .slot:first-child .up {
   inset-inline: 0 auto;
 }
+/* Five entries on the narrowest phones: a label needs its slot's whole width to stay on one line. */
+@media (width < 22.5rem) {
+  .slots {
+    gap: 0;
+  }
+  .tab {
+    padding-inline: 0;
+  }
+}
 @media not (--md) {
   .wide {
     display: none;

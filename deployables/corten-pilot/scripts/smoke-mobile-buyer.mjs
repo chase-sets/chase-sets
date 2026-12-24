@@ -207,8 +207,29 @@ async function assertCheckoutRouteWidths(page) {
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
       `checkout route overflow at ${width}`,
     );
+    if (width < 768) assert.deepEqual(await wrappedNavLabels(page), [], `phone navigation labels wrap at ${width}`);
   }
   await page.setViewportSize(original);
+}
+
+/** The phone navigation's labels that do not fit on one line. */
+async function wrappedNavLabels(page) {
+  const entries = page.getByRole("navigation", { name: "Marketplace", exact: true }).locator("a, summary");
+  await expect(entries.filter({ hasText: "Purchases" })).toBeVisible();
+  return entries.evaluateAll((items) =>
+    items
+      .filter((item) =>
+        [item, ...item.querySelectorAll("*")]
+          .flatMap((element) => [...element.childNodes])
+          .filter((node) => node.nodeType === Node.TEXT_NODE && node.nodeValue.trim())
+          .some((node) => {
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            return range.getClientRects().length > 1;
+          }),
+      )
+      .map((item) => item.textContent.trim()),
+  );
 }
 
 async function assertCheckoutForcedColors(page, actionName) {
@@ -1237,7 +1258,7 @@ async function reviewMatches(js, theme) {
   await expect(submit).toBeInViewport({ ratio: 1 });
   await expect(sheet.getByText(/Adds current matches/)).toBeInViewport({ ratio: 1 });
   await expect(sheet.getByText("Luna plush", { exact: true })).toBeVisible();
-  await expect(sheet.getByText("Sealed / English", { exact: true })).toBeVisible();
+  await expect(sheet.getByText("Sealed · English", { exact: true })).toBeVisible();
   await expect(sheet.getByText("Medium", { exact: true })).toBeVisible();
   await expect(sheet.getByText("Qty 1", { exact: true })).toHaveCount(3);
   await expect(sheet.getByText("Catalog reference, not seller photos")).toBeVisible();
