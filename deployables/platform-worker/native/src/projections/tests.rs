@@ -3111,8 +3111,8 @@ fn a_job_over_several_contexts_binds_and_attests_them_all() {
         .map(|bound| bound.split_once('=').unwrap().0)
         .collect();
     assert_eq!(named, job.contexts().chain(["control"]).collect::<Vec<_>>());
-    // Every context of the host's, in the order its groups and jobs name them:
-    // this job's, and its own, Catalog, which the decision recovery goes on to.
+    // Every further context of the host's jobs. Catalog, this job's target, is
+    // among them because the decision recovery works there too.
     let mut further: Vec<_> = on.further().unwrap().iter().map(|(c, _)| *c).collect();
     further.sort_unstable();
     let mut every: Vec<_> = job.contexts().collect();
