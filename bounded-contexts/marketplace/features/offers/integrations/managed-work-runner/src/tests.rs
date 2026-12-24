@@ -214,10 +214,10 @@ fn work_is_claimed_for_a_minute_and_goes_on_after_the_last_offer_taken() {
 }
 
 #[test]
-fn work_that_does_not_read_ends_the_pass_and_an_impossible_time_is_due() {
+fn work_that_does_not_read_ends_the_pass_and_a_blank_time_is_due() {
     let requested = json!({
         "catalogItemId": "cat_1", "productId": "p", "afterOfferId": "", "status": "pending",
-        "availableAt": "2026-13-01T00:00:00.000Z",
+        "availableAt": "",
     });
     // `Date.parse` of it is NaN, which no comparison finds later than now.
     assert!(Work::read(requested.clone()).unwrap().due(0));
