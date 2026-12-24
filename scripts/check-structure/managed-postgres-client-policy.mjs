@@ -290,6 +290,8 @@ const projectionRunner = {
     "src/postgres/handoffs.rs": "02453931ec3fa7175b1e8cd0b0997bfc44a97340623524b6ac9b9e441c9004d9",
     // Ends a request whose preparation stopped, and releases what it reserved.
     "src/postgres/terminal_recovery.rs": "b9f593fbe2eeb1220b3c8106a80903ca5947d8d59b4290415df0b47e2a91447e",
+    // Runs a job that calls something outside the database between its transactions.
+    "src/postgres/steps.rs": "1fbbc5b5b705be110f9274f67d4d7ff8414d69965a1cdc8c8e29511ffdbed006",
     // Runs a group's member subscriptions under its one lease.
     "src/postgres/group.rs": "2ba89ea8d6e02896d4a696f4bd50cd20e60f807660d87eec22e1fcae26647f53",
     // Recovers and retries a group's member subscriptions under its one lease.

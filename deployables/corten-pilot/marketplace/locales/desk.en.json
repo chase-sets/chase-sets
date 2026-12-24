@@ -66,6 +66,7 @@
   "summary.repricing_halt_engaged": "Repricing is halted. No prices change until you release the halt.",
   "summary.repricing_floor_binding": "Listings held at their lowest price longer than your alert limit: {count}",
   "summary.repricing_paused_for_missing_input": "Listings paused from repricing because required information is missing: {count}",
+  "summary.repricing_notify_requested": "Listings your repricing policy could not price in the last day, so their prices did not change: {count}",
   "summary.repricing_budget_exhausted": "A repricing policy reached today's change limit. Listings waiting for tomorrow: {count}",
   "summary.repricing_frozen": "Repricing is briefly frozen for one product and restarts on its own. Listings affected: {count}",
   "summary.fallback": "An item needs your attention",
@@ -98,7 +99,7 @@
   "channel_reason.connector-liveness": "Connector not responding",
   "manual.ready": "A manual sync is ready to download",
   "manual.unknown": "We don't know whether your last manual sync was applied",
-  "manual.recovery": "Some listings may still be paused after a manual sync",
+  "manual.recovery": "Some listings still need pausing for your manual sync",
   "manual.action": "Open manual sync",
   "manual.source": "Channel sync"
 }

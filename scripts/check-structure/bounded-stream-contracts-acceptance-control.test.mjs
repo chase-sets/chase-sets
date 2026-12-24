@@ -77,6 +77,11 @@ const expectedInventory = [
     "bounded-contexts/catalog/features/source-observations/api/promotion/promotion-material-guards.ts#readStream#1",
     null,
   ],
+  // A promotion reloads exactly the payload chunks its revision's recording event declares, a page at a time.
+  [
+    "bounded-contexts/catalog/features/source-observations/api/promotion/promotion-target-discovery.ts#readStream#1",
+    "Math.min(lastVersion - fromVersion + 1, EVENT_STORE_READ_PAGE_SIZE_MAX)",
+  ],
   // Fenced enrollment reads the creation event; its decorator still forwards complete caller requests.
   ["bounded-contexts/identity/features/account-management/api/fences.ts#readStream#1", "1"],
   ["bounded-contexts/identity/features/account-management/api/fences.ts#readStream#2", null],
