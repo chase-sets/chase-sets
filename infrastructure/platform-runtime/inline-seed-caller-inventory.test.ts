@@ -76,24 +76,27 @@ describe("inline seed caller inventory (seed API paths)", () => {
     expect(state.unheld).toEqual([]);
   });
 
-  it("full bootstrap leases the required sync, the no-groups sync, and every global drain, reconcile and settle pass", async () => {
+  it("full bootstrap leases every group in the first global drain and the settle pass, and between them only groups with new facts", async () => {
     const state = await seed({ enabledDataProfiles: ["critical-bootstrap", "scenario-seed"] });
 
+    // Seeding alpha appends a fact that alpha's and beta's groups read; seeding delta appends one that
+    // only delta's group reads. No runtime group reads beta's or gamma's facts, so the runtime-wide
+    // drains after those contexts, and the drain of everything, lease nothing. A context's own sync
+    // always leases its groups.
     expect(state.leasedGroups).toEqual({
       "projection-sync:alpha": [alpha],
       "projection-drain:alpha": runtimeGroups,
       "projection-sync:beta": [beta],
-      "projection-drain:beta": runtimeGroups,
+      "projection-drain:beta": [beta],
       "projection-drain:gamma": [gamma],
       "projection-sync:delta": [delta],
-      "projection-drain:delta": runtimeGroups,
-      "projection-drain:all": runtimeGroups,
-      "seed-reconcile:alpha": runtimeGroups,
-      "seed-reconcile:beta": runtimeGroups,
-      "seed-reconcile:gamma": runtimeGroups,
-      "seed-reconcile:delta": runtimeGroups,
+      "projection-drain:delta": [delta],
+      "seed-reconcile:alpha": [alpha, beta],
+      "seed-reconcile:beta": [beta],
+      "seed-reconcile:delta": [delta],
       "projection-settle:all": runtimeGroups,
     });
+    expect(state.substeps.started).toEqual(expect.arrayContaining(["projection-drain:all", "seed-reconcile:gamma"]));
     expect(state.unheld).toEqual([]);
   });
 
