@@ -94,6 +94,10 @@
     align-items: center;
     min-width: 0;
   }
+  /* Without its search the bar's end asks only for its own width. */
+  .bar:has(~ main [data-catalog-search]) .tools {
+    flex-basis: auto;
+  }
 }
 /* The header search (`HeaderSearch`): beside the sections from 48rem, its own row below. */
 .search-slot {
