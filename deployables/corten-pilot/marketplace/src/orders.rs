@@ -82,9 +82,9 @@ impl ListScreen {
         (self.orders.offset / size + 1, self.orders.total.div_ceil(size).max(1))
     }
 
-    /// Whether the list has more than one page (`showPagination`).
+    /// Whether the list has more than one page (`showPagination`) and this is one of them.
     pub fn paged(&self) -> bool {
-        self.orders.total > self.orders.limit || self.orders.offset > 0
+        self.orders.total > self.orders.limit && !self.orders.items.is_empty()
     }
 
     /// The list's page `page` (from 1).
