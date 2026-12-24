@@ -536,11 +536,11 @@
   },
   "guest": {
     "saved_payment_unavailable": "Saved payment methods are available after sign-in. Continue with card payment.",
-    "payment_link_expired_title": "Guest checkout link expired",
-    "payment_link_expired": "This guest checkout payment link is invalid or expired.",
+    "payment_link_expired_title": "This payment link has expired",
+    "payment_link_expired": "This payment link doesn’t work any more. If you saved the order to an account, sign in to see it.",
     "claim_link_sent": "We sent a claim link to {email}. Open it to save this order to an account.",
-    "claim_link_expired_title": "Claim link expired",
-    "claim_link_expired": "This claim link is invalid or expired.",
+    "claim_link_expired_title": "This link has expired",
+    "claim_link_expired": "This link to save your order doesn’t work any more. If you already saved the order to an account, sign in to see it.",
     "claim_link_sent_unread": "We sent a claim link to this order's contact email. Open it to save this order to an account.",
     "claim_link_rate_limited_title": "Too many attempts",
     "claim_link_rate_limited": "There were too many attempts. Try the link again later.",
@@ -1774,13 +1774,13 @@
     "check_status_title": "Check status"
   },
   "agents": {
-    "mandate_saved": "The spending mandate was saved.",
+    "mandate_saved": "Your spending limits were saved.",
     "webhook_saved": "The webhook endpoint was saved.",
     "webhook_disabled": "The webhook was disabled.",
     "amount_invalid": "Enter an amount such as 12.50, or leave it empty for no cap.",
     "webhook_invalid": "Enter an HTTPS callback URL.",
     "grant_revoked": "This connection is revoked, so it cannot be changed.",
-    "mandate_unsupported": "Spending mandates are not available yet.",
+    "mandate_unsupported": "Spending limits aren’t available yet.",
     "activity_unavailable": "Activity is not available yet.",
     "failed": "The change could not be confirmed. The connection is shown as it is now."
   },

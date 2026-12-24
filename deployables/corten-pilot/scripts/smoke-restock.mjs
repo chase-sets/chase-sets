@@ -78,7 +78,7 @@ async function listed(page) {
     `when, as marketplace writes it (${shown.match(/[A-Z][a-z]{2} \d{1,2}, \d{4}[^U]*UTC/)?.[0]})`,
   );
   check(
-    (await card.getByRole("link", { name: `View order ${first.order_id}` }).getAttribute("href"))?.endsWith(
+    (await card.getByRole("link", { name: "View order", exact: true }).getAttribute("href"))?.endsWith(
       `/account/sales/${first.order_id}`,
     ) ?? false,
     "the order links to marketplace's sale",

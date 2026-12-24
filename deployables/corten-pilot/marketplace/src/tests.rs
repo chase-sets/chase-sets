@@ -4828,7 +4828,7 @@ async fn the_restock_list_shows_each_decision_and_data_clients_get_the_screen() 
         "Twilight Masquerade Elite Trainer Box",
         "Mar 22, 2026, 12:00 PM UTC",
         "Carrier return to sender",
-        r#"href="http://localhost:7753/account/sales/ord_1">View order ord_1</a>"#,
+        r#"href="http://localhost:7753/account/sales/ord_1">View order</a>"#,
         r#"href="http://localhost:7753/account/inventory/items/inv_1">View stock history</a>"#,
         r#"name="expected_version" value="2""#,
         "Damage note",
@@ -13069,10 +13069,10 @@ async fn the_list_shows_each_grant_and_how_to_connect_an_assistant() {
     assert!(shown.contains("Paste the connector URL: http://localhost:7791/mcp"), "{shown}");
     assert!(html.contains(r#"href="https://ucp.dev/latest/specification/overview" target="_blank" rel="noreferrer""#), "{html}");
     assert!(
-        shown.contains("Synthetic Assistant Active Scopes 3 scopes Spend $12.50 / $50.00 daily Connected Oct 20, 2026"),
+        shown.contains("Synthetic Assistant Active Permissions 3 Spend $12.50 / $50.00 daily Connected Oct 20, 2026"),
         "{shown}"
     );
-    assert!(shown.contains("https://old.example Revoked Scopes 3 scopes Spend No spending mandate configured yet."), "{shown}");
+    assert!(shown.contains("https://old.example Revoked Permissions 3 Spend You haven&#39;t set a spending limit."), "{shown}");
     assert!(html.contains(r#"href="/account/agents/lpa_one""#) && html.contains(r#"href="/account/agents/lpa_old""#), "{html}");
 }
 
@@ -13111,7 +13111,10 @@ async fn a_grant_shows_its_scopes_spend_mandate_webhook_and_activity() {
     let (status, _, html) = pilot.send(get(&format!("{AGENTS}/lpa_plain"), Some("buyer"))).await;
     assert_eq!(status, StatusCode::OK, "Auth keeping no activity is not a failed page: {html}");
     let shown = text(&html);
-    assert!(shown.contains("Activity is not available yet.") && shown.contains("No spending mandate configured yet."), "{shown}");
+    assert!(
+        shown.contains("Activity is not available yet.") && shown.contains("You haven&#39;t set a spending limit."),
+        "{shown}"
+    );
     assert!(!shown.contains("You can revoke access"), "no revoke state while revocation is not an attempt");
     let (status, _, _) = pilot.send(get(&format!("{AGENTS}/lpa_gone"), Some("buyer"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -13188,7 +13191,7 @@ async fn the_mandate_is_sent_as_cents_and_an_amount_that_is_not_one_is_refused()
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(query(headers["location"].to_str().unwrap())["said"], "mandate-saved");
     let (_, _, html) = pilot.send(get(headers["location"].to_str().unwrap(), Some("buyer"))).await;
-    assert!(text(&html).contains("The spending mandate was saved."), "{}", text(&html));
+    assert!(text(&html).contains("Your spending limits were saved."), "{}", text(&html));
     let writes = ucp_writes(&pilot);
     assert_eq!(writes.len(), 1);
     assert_eq!(writes[0].1, format!("{UCP}/authorizations/lpa_one/mandate"));
@@ -18890,8 +18893,13 @@ async fn a_policys_page_reads_the_policy_then_its_halt_changes_and_activity() {
     // A filter is sent to Pricing; one the pilot does not know is all; failed activity says so.
     let (_, _, html) = pilot.send(get(&format!("{page}?filter=floor-binding"), Some("pricer"))).await;
     assert!(html.contains(r#"data-repricing-activity-filter="floor-binding""#) && !html.contains("lst_2"), "{html}");
+    // Only filters with something are offered, and the chosen one; a row leads to its listing.
+    assert!(!html.contains("filter=terminal-hold") && !text(&html).contains("\u{b7} 0"), "{html}");
     let (_, _, html) = pilot.send(get(&format!("{page}?filter=everything"), Some("pricer"))).await;
-    assert!(html.contains(r#"data-repricing-activity-filter="all""#) && html.contains("lst_2"));
+    assert!(
+        html.contains(r#"data-repricing-activity-filter="all""#) && html.contains(r#"href="/account/listings/lst_2""#),
+        "{html}"
+    );
     let (status, _, html) = pilot.send(get(&format!("{page}?filter=command-error"), Some("pricer"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(
@@ -22584,9 +22592,10 @@ async fn proceeds_turnaround_leads_with_one_sentence_and_shows_attributed_cents_
     assert!(html.contains("Waiting to be reinvested") && html.contains("Back on sale"), "{html}");
     assert!(html.contains(r#"data-hop="sale-to-receipt">3.5 days median, from 6 matches<"#), "{html}");
     assert!(html.contains(r#"data-hop="receipt-to-publication">2.5 days median, from 3 matches<"#), "{html}");
-    // Only the currency whose hops no attributed cents cover reads Unknown.
-    assert_eq!(html.matches(r#"data-hop="sale-to-publication">Unknown<"#).count(), 1, "{html}");
-    assert_eq!(html.matches(r#"data-hop="sale-to-receipt">Unknown<"#).count(), 1, "{html}");
+    // That currency's figures come first. Only one whose hops no attributed cents cover is not known.
+    assert!(html.find("In USD").unwrap() < html.find("In EUR").unwrap(), "{html}");
+    assert_eq!(html.matches(r#"data-hop="sale-to-publication">Not known yet<"#).count(), 1, "{html}");
+    assert_eq!(html.matches(r#"data-hop="sale-to-receipt">Not known yet<"#).count(), 1, "{html}");
     assert!(html.contains("<details") && html.contains("How this is measured"), "details folded: {html}");
     assert!(html.contains("5 of 8"), "{html}");
     assert!(
@@ -22594,7 +22603,7 @@ async fn proceeds_turnaround_leads_with_one_sentence_and_shows_attributed_cents_
         "the missing fees are counted in the details: {html}"
     );
     assert!(!html.contains(r#"data-turnaround="fees-not-allocated""#), "no fee went unsplit: {html}");
-    assert!(html.contains("3 from imports, 1 entered by you as a manual fallback"), "{html}");
+    assert!(html.contains("3 from imports, 1 entered by you"), "{html}");
     assert!(html.contains("Sales reported without a price: 1"), "{html}");
     assert!(
         html.contains(
@@ -22605,8 +22614,12 @@ async fn proceeds_turnaround_leads_with_one_sentence_and_shows_attributed_cents_
     // Oversold units Inventory refused are shown only where some were refused (USD, not EUR).
     assert_eq!(html.matches(r#"data-turnaround="refused">2<"#).count(), 1, "{html}");
     assert_eq!(html.matches("already out of stock").count(), 1, "{html}");
-    // The quantity proxy stays, labelled as a separate estimate.
-    assert!(html.contains("Existing quantity proxy") && html.contains("not cash turnaround"), "{html}");
+    // Pricing's forecast stays, labelled as a separate estimate.
+    assert!(
+        text(&html).contains("How long your listings take to sell A forecast for what you have listed now.")
+            && html.contains(r#"data-turnaround="wait">4.2 days<"#),
+        "{html}"
+    );
     let calls = pilot.stand.calls.lock().unwrap();
     assert_eq!(
         calls.iter().filter(|c| c.path == TURNAROUND_API).count(),
@@ -22654,9 +22667,9 @@ async fn proceeds_turnaround_says_when_it_is_unavailable_empty_or_not_for_this_r
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(TURNAROUND, Some("turnaround_dark"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("Proceeds turnaround is temporarily unavailable."), "{html}");
+    assert!(text(&html).contains("We can&#39;t show your proceeds turnaround right now."), "{html}");
     assert!(!html.contains("Waiting to be reinvested"), "no invented figures: {html}");
-    assert!(html.contains("Existing quantity proxy"), "the proxy stands alone: {html}");
+    assert!(html.contains("How long your listings take to sell"), "the forecast stands alone: {html}");
 
     let (status, _, html) = pilot.send(get(TURNAROUND, Some("turnaround_empty"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
@@ -31019,7 +31032,13 @@ async fn a_guest_payment_is_the_pilots_page_with_retry_and_save() {
     assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, "/account/payments/pay_1"));
     let (status, _, html) = pilot.send(get("/checkout/payments/pay_1", None)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{html}");
-    assert!(text(&html).contains("This guest checkout payment link is invalid or expired."), "{html}");
+    assert!(text(&html).contains("This payment link doesn’t work any more."), "{html}");
+    // With no payment to show, it leads on: to the account that may have the order, or to Browse.
+    assert!(
+        html.contains(r#"href="/sign-in?returnTo=%2Faccount%2Fpurchases""#)
+            && html.contains(r#"href="/search">Browse the marketplace"#),
+        "{html}"
+    );
     let (status, _, html) = pilot.send(as_guest(Method::GET, "/checkout/payments/pay_gone", "")).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{html}");
 }
@@ -31163,13 +31182,13 @@ async fn a_paid_guest_order_is_saved_to_an_account_with_a_passkey_or_a_claim_lin
     assert_eq!(claim_sent(&pilot, "claim-with-continuation"), [json!({ "continuation": "cc_1", "paymentId": "pay_paid" })]);
     let (status, _, html) = pilot.send(get("/checkout/claim/pay_paid?claimContinuation=cc_old", None)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{html}");
-    assert!(text(&html).contains("This claim link is invalid or expired."), "{html}");
+    assert!(text(&html).contains("This link to save your order doesn’t work any more."), "{html}");
     // One Auth rate limits says to wait, not that the link is spent.
     let (status, _, html) = pilot.send(get("/checkout/claim/pay_paid?claimContinuation=cc_busy", None)).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{html}");
     let page = text(&html);
     assert!(page.contains("Too many attempts") && page.contains("Try the link again later."), "{html}");
-    assert!(!page.contains("invalid or expired"), "{html}");
+    assert!(!page.contains("work any more"), "{html}");
 }
 
 #[tokio::test]
@@ -31193,7 +31212,7 @@ async fn a_claim_links_token_is_typed_only_where_the_page_shows_it() {
         .send(as_guest(Method::POST, "/checkout/claim/pay_paid", "intent=claim-link-consume&displayName=Guest&token=clm_2"))
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
-    assert!(text(&html).contains("This claim link is invalid or expired."), "{html}");
+    assert!(text(&html).contains("This link to save your order doesn’t work any more."), "{html}");
     // A link sent when the contact cannot be read again says so and draws no form, so no token:
     // the emailed link still claims.
     let (status, _, html) = pilot.send(as_guest(Method::POST, "/checkout/claim/pay_limited", "intent=claim-link-request")).await;
@@ -31740,8 +31759,11 @@ async fn shipping_setup_shows_an_accounts_saved_setup_and_whether_the_platform_s
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(headers[header::CACHE_CONTROL].to_str().unwrap().contains("no-store"), "{headers:?}");
     let shown = text(&html);
-    assert!(shown.contains("Shipping setup Save your shipping origin and label preference."), "{shown}");
-    assert!(shown.contains("Shipping setup saved with platform shipping support."), "{shown}");
+    assert!(
+        shown.contains("Shipping setup Where your orders ship from, and how you&#39;d like to get your shipping labels."),
+        "{shown}"
+    );
+    assert!(shown.contains("Your shipping setup is saved. Go back to your Sell List to continue."), "{shown}");
     assert!(html.contains(r#"href="/account/sell-list""#) && shown.contains("Back to Sell List"), "{html}");
     assert!(html.contains(r#"value="1 Pallet Rd""#) && html.contains(r#"value="66002""#), "the saved origin: {html}");
     assert!(html.contains(r#"<option value="prepaid-label" selected>"#), "the saved preference: {html}");
@@ -31762,8 +31784,8 @@ async fn shipping_setup_shows_an_accounts_saved_setup_and_whether_the_platform_s
     let (status, _, html) = pilot.send(get(SHIPPING_SETUP, Some("seller"))).await;
     assert_eq!(status, StatusCode::OK);
     let shown = text(&html);
-    assert!(shown.contains("Add your current shipping origin and label preference."), "{shown}");
-    assert!(!shown.contains("Shipping setup saved"), "{shown}");
+    assert!(shown.contains("You haven&#39;t saved an address yet."), "{shown}");
+    assert!(!shown.contains("setup is saved"), "{shown}");
     assert!(html.contains(r#"value="US""#) && html.contains(r#"<option value="prepaid-label" selected>"#), "{html}");
 }
 
@@ -31775,7 +31797,7 @@ async fn a_guests_shipping_setup_is_the_guest_sell_lists_and_without_one_the_pag
     let (status, _, html) = pilot.send(req).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Shipping setup saved, awaiting platform shipping support. Shipping remains blocked."), "{shown}");
+    assert!(shown.contains("shipping isn&#39;t turned on for it yet. You can&#39;t finish a sale until it is."), "{shown}");
     assert!(html.contains(r#"<option value="seller-label-later" selected>"#), "{html}");
     let calls = shipping_setup_calls(&pilot);
     assert_eq!(calls.last().unwrap().path, "/api/marketplace/guest/seller-shipping-setup");
@@ -31794,7 +31816,7 @@ async fn a_guests_shipping_setup_is_the_guest_sell_lists_and_without_one_the_pag
         let (status, _, html) = pilot.send(with_cookies(get(SHIPPING_SETUP, None), cookies)).await;
         assert_eq!(status, StatusCode::OK, "{cookies}: {html}");
         let shown = text(&html);
-        assert!(shown.contains("Open your Sell List to recover it before setting up shipping."), "{cookies}: {shown}");
+        assert!(shown.contains("Open your Sell List first, then set up shipping."), "{cookies}: {shown}");
         assert!(!html.contains("<form id=\"shipping-setup-form\""), "no form: {html}");
     }
     assert_eq!(shipping_setup_calls(&pilot).len(), before, "nothing is read for no one");
@@ -31808,8 +31830,8 @@ async fn shipping_setup_that_cannot_be_read_says_so_and_offers_retry() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{html}");
     assert!(headers[header::CACHE_CONTROL].to_str().unwrap().contains("no-store"), "{headers:?}");
     let shown = text(&html);
-    assert!(shown.contains("Shipping setup could not be loaded. Retry to read your saved setup."), "{shown}");
-    assert!(html.contains(r#"href="/sell/shipping-setup""#) && shown.contains("Retry shipping setup"), "{html}");
+    assert!(shown.contains("We couldn&#39;t load your shipping setup."), "{shown}");
+    assert!(html.contains(r#"href="/sell/shipping-setup""#) && shown.contains("Try again"), "{html}");
     assert!(!html.contains("<form id=\"shipping-setup-form\""), "no form: {html}");
 }
 
@@ -31854,20 +31876,20 @@ async fn shipping_setup_that_is_not_saved_keeps_what_was_typed_and_says_why() {
     ] {
         let (status, _, html) = pilot.send(post(SHIPPING_SETUP, "seller", &body, false)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}: {html}");
-        assert!(text(&html).contains("Check your shipping origin and label preference, then try again."), "{body}: {html}");
+        assert!(text(&html).contains("Check your address and shipping label choice, then try again."), "{body}: {html}");
         assert!(html.contains(r#"value="1 Pallet Rd""#), "what was typed is kept: {html}");
     }
     assert_eq!(puts(&pilot), 0, "nothing the API would refuse is sent");
 
     // The API's refusal of the input is "invalid" too; any other failure is "could not be saved".
     let cases = [
-        ("Unknown", StatusCode::UNPROCESSABLE_ENTITY, "Check your shipping origin and label preference, then try again."),
+        ("Unknown", StatusCode::UNPROCESSABLE_ENTITY, "Check your address and shipping label choice, then try again."),
         (
             "Conflict",
             StatusCode::UNPROCESSABLE_ENTITY,
-            "Shipping setup could not be saved. Your entries are retained. Please retry.",
+            "We couldn&#39;t save your shipping setup. What you entered is still here",
         ),
-        ("Down", StatusCode::SERVICE_UNAVAILABLE, "Shipping setup could not be saved. Your entries are retained. Please retry."),
+        ("Down", StatusCode::SERVICE_UNAVAILABLE, "We couldn&#39;t save your shipping setup. What you entered is still here"),
     ];
     for (city, expected, said) in cases {
         let body = SHIPPING_FORM.replace("city=Pallet", &format!("city={city}"));
@@ -31882,7 +31904,7 @@ async fn shipping_setup_that_is_not_saved_keeps_what_was_typed_and_says_why() {
     let req = with_cookies(post(SHIPPING_SETUP, "", SHIPPING_FORM, false), "");
     let (status, _, html) = pilot.send(req).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
-    assert!(text(&html).contains("Open your Sell List to recover it before setting up shipping."), "{html}");
+    assert!(text(&html).contains("Open your Sell List first, then set up shipping."), "{html}");
 
     // Another site's post is refused before it is read.
     let mut cross = post(SHIPPING_SETUP, "seller", SHIPPING_FORM, false);

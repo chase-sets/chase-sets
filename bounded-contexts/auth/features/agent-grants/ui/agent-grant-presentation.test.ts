@@ -93,7 +93,7 @@ describe("agentGrantPaymentRailLabel", () => {
 
 describe("agentGrantSpendSummary", () => {
   it("reports no spend data when no mandate/spend is present", () => {
-    expect(agentGrantSpendSummary(grant())).toBe("No spending mandate configured yet.");
+    expect(agentGrantSpendSummary(grant())).toBe("You haven't set a spending limit.");
   });
 
   it("summarizes daily spend against the daily cap", () => {
