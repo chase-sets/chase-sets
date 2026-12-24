@@ -129,7 +129,7 @@ fn Stopped<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
             // The heading already says so; what is left is the way to fill it.
             Some(Said::Recovery(Recovery::CartEmpty)) => {
                 <div class={Row}>
-                    <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Lg }} href="/search">
+                    <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Lg }} href={url::Search::default()}>
                         {t.recovery_browse_marketplace()}
                     </a>
                 </div>
