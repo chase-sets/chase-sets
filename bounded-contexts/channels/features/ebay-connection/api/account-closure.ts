@@ -1,3 +1,4 @@
+import { ConfigurationEpochError } from "@chase-sets/event-core/configuration-epoch";
 import { createTransientProjectionError } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
@@ -7,6 +8,15 @@ import { assertOpaqueId } from "../../connections/domain/validation";
 import type { ConnectorFeedServices } from "../../connector-feed/api/runtime";
 import { forgetEbaySeller } from "../read-model/binding";
 import { ebayAccountCleared, lockEbayAccount, markEbayAccountClosed } from "../read-model/closed-account";
+
+// Another change to the connection can hold its locks past the epoch step limit, or finish the shared closure first.
+// Any other epoch error is a fault.
+const isWaiting = (error: unknown) =>
+  (error instanceof ChannelConnectionError && error.code === "connection-change-pending") ||
+  (error instanceof ConfigurationEpochError &&
+    /^Configuration epoch: (participation (connection|query) timed out; closure remains pending|not CLOSING)$/.test(
+      error.message,
+    ));
 
 type Binding = { binding_id: string; current_connection_id: string | null };
 
@@ -29,7 +39,7 @@ export function createEbayAccountClosure(deps: {
     return rows;
   }
   // Commits first. A start that ran before it has its attempt removed here, and a later start is refused. A callback
-  // needs its attempt row until it commits, so it either finished and is found below or finds the row gone.
+  // takes the same account lock, so it either finished and is found below or is refused.
   async function refuseAuthorizations(accountId: string) {
     await withPgTransaction(deps.db, async (db) => {
       await db.query("LOCK TABLE channels_ebay_oauth_attempts IN ROW EXCLUSIVE MODE");
@@ -66,7 +76,7 @@ export function createEbayAccountClosure(deps: {
       await refuseAuthorizations(accountId);
       await clearConnections(accountId);
     } catch (error) {
-      if (error instanceof ChannelConnectionError && error.code === "connection-change-pending")
+      if (isWaiting(error))
         throw createTransientProjectionError("eBay account closure is waiting for a connection change.", {
           cause: error,
         });

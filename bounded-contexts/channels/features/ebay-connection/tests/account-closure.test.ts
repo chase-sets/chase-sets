@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { ConfigurationEpochError } from "@chase-sets/event-core/configuration-epoch";
 import { isTransientProjectionError } from "@chase-sets/event-core/projector";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
@@ -96,17 +97,38 @@ describe("eBay account closure delivery", () => {
   it("refuses new authorizations before it looks for connections to end", async () => {
     const f = fixture(false);
     await f.close("acc_seller");
-    const at = (text: string) => f.statements.findIndex((sql) => sql.includes(text));
-    expect(at("INSERT INTO channels_ebay_closed_accounts")).toBeGreaterThan(at("pg_advisory_xact_lock"));
-    expect(at("DELETE FROM channels_ebay_oauth_attempts")).toBeLessThan(at("COMMIT"));
-    expect(at("COMMIT")).toBeLessThan(at("SELECT binding_id,current_connection_id"));
+    const order = [
+      "pg_advisory_xact_lock",
+      "INSERT INTO channels_ebay_closed_accounts",
+      "DELETE FROM channels_ebay_oauth_attempts",
+      "COMMIT",
+      "SELECT binding_id,current_connection_id",
+    ].map((text) => f.statements.findIndex((sql) => sql.includes(text)));
+    expect(order).not.toContain(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
-  it("asks for another delivery while a connection change is pending", async () => {
+  it.each([
+    ["a pending connection change", new ChannelConnectionError("connection-change-pending"), true],
+    [
+      "a connection wait past the step limit",
+      new ConfigurationEpochError("participation connection timed out; closure remains pending"),
+      true,
+    ],
+    [
+      "a lock wait past the step limit",
+      new ConfigurationEpochError("participation query timed out; closure remains pending"),
+      true,
+    ],
+    ["another change finishing the shared closure", new ConfigurationEpochError("not CLOSING"), true],
+    ["another connection error", new ChannelConnectionError("credential-not-current"), false],
+    ["another epoch error", new ConfigurationEpochError("Channels source incarnation unavailable"), false],
+    ["an unexpected error", new Error("unexpected"), false],
+  ])("decides whether to ask for another delivery after %s", async (_name, failure, again) => {
     const f = fixture(false);
-    f.transaction.mockRejectedValueOnce(new ChannelConnectionError("connection-change-pending"));
-    expect(isTransientProjectionError(await f.close("acc_seller").catch((error: unknown) => error))).toBe(true);
-    f.transaction.mockRejectedValueOnce(new Error("unexpected"));
-    expect(isTransientProjectionError(await f.close("acc_seller").catch((error: unknown) => error))).toBe(false);
+    f.transaction.mockRejectedValueOnce(failure);
+    const error = await f.close("acc_seller").catch((caught: unknown) => caught);
+    expect(isTransientProjectionError(error)).toBe(again);
+    expect(again ? (error as Error).cause : error).toBe(failure);
   });
 });

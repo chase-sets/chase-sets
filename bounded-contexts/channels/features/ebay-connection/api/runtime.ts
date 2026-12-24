@@ -283,10 +283,12 @@ export function createEbayConnectionRuntime(deps: {
       const fingerprint = cipher.fingerprint(subject);
       const creationKey = `connection/${attempt.candidate_connection_id}`;
       return connectionEpochs.transaction([creationKey], async (db: PgQueryable) => {
-        // Local admission order: attempts table, exact attempt, seller binding.
+        // Local admission order: attempts table, Chase Sets account, exact attempt, seller binding.
         // Completion takes the exclusive table lock and removes even consumed attempts. Chase Sets account closure
-        // removes the account's attempts, so it waits for this row or leaves none to find.
+        // removes the account's attempts, but a process of an older release can still add one afterwards.
         await db.query("LOCK TABLE channels_ebay_oauth_attempts IN ROW EXCLUSIVE MODE");
+        await lockEbayAccount(db, accountId);
+        if (await ebayAccountClosed(db, accountId)) throw new EbayConnectionError("stale-authorization");
         const valid = await db.query(
           `SELECT 1 FROM channels_ebay_oauth_attempts
           WHERE state_hash=$1 AND account_id=$2 AND candidate_connection_id=$3

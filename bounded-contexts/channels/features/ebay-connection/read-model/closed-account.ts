@@ -10,7 +10,7 @@ export const closedEbayAccountMigrations: readonly BcSchemaMigration[] = [
   },
 ];
 
-/** Orders an authorization start against closure. Take it after the OAuth attempts table lock. */
+/** Orders an authorization start or callback against closure. Take it after the attempts table lock, before any row. */
 export async function lockEbayAccount(db: PgQueryable, accountId: string) {
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ["channels.ebay-account:" + accountId]);
 }

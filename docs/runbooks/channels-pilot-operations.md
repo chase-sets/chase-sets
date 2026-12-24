@@ -459,3 +459,9 @@ connect eBay again.
 A blocked `channel-ebay-account-closure` stream means the data may still be there.
 Fix the cause and retry the stream through the normal blocked-stream procedure.
 Do not delete the rows by hand.
+
+A closure that waits for another change to the connection is retried by itself and
+blocks no stream. If it keeps failing, its projection-group runner stays in the
+`error` state with the reason in `last_error`, in Projection Operations under
+runners and in the worker log as `worker.runner.failed`. Later account closures
+wait behind it.

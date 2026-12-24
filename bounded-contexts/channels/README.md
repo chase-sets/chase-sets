@@ -495,8 +495,10 @@ also for connections that were already disconnected. Workers write only against 
 current binding or a lease they still hold, so late work changes nothing.
 
 The closure runs after the transaction that delivers the event ends, because it
-commits in steps; the redelivery finds the account clear. A repeated event does
-nothing. Listings already on eBay are not ended.
+commits in steps; the redelivery finds the account clear. If another change holds
+the connection, or a process that must confirm the change cannot be reached, the
+closure is delivered again until it succeeds. A repeated event does nothing.
+Listings already on eBay are not ended.
 
 These records stay:
 
@@ -509,6 +511,10 @@ These records stay:
 | `channels_ebay_setup_lifecycle` and `channels_ebay_setup_cycles` | Projected from connection events; IDs, times and results |
 | `channels_ebay_listing_census_reservations` | Counts toward the shared daily eBay limit; swept after two days |
 | `channels_ebay_shipments` | Order and tracking identifiers, so a rebuild neither sends tracking again nor reports a false failure |
+| Finished `channel_outbound_operations` rows, with their payload | The listing title, description, price and quantity we sent or meant to send; no buyer data. Their sequence stops a replayed listing change from being queued again, and the event history holds the same content |
+| `channels_connection_publication_settings` | The seller's title and description wording, exclusions, limits and price increase. Projected from event history, so a rebuild would bring a deleted row back |
+| `channels_channel_mappings` | Category and condition matches with the listing ID behind each; projected from the same events |
+| `channels_connection_shipped_message_settings` | The seller's message wording for TCGplayer orders, so an eBay connection normally has no row; projected from the same events |
 | Accepted orders, recorded sales, listing links and event history | Orders, stock and the audit trail still depend on them |
 | `channels_ebay_account_deletion_receipts` and completions | eBay's own notices, on their own 30-day expiry |
 

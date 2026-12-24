@@ -4,11 +4,14 @@ import {
   runInProjectionDbContext,
   withProjectionTransaction,
 } from "@chase-sets/bounded-context-runtime";
+import { isTransientProjectionError } from "@chase-sets/event-core/projector";
+import { isPgRetryableTransientError, withPgTransaction } from "@chase-sets/event-core-postgres";
+import { hashOAuthState } from "../domain/oauth";
 import { createConnectionEpochs } from "../../connections/api/owner-epochs";
 import { loadOwned } from "../../connections/api/runtime";
 import { createEbayAccountClosure } from "../api/account-closure";
 import { claimCheck, finishCheck, saveProgress } from "../read-model/listing-checks";
-import { context, owner, signal } from "./db-support";
+import { config, context, owner, signal } from "./db-support";
 import { refreshFixture } from "./refresh-test-support";
 
 const other = "acc_other";
@@ -148,6 +151,47 @@ describe("Chase Sets closure of eBay connections", () => {
     expect(await f.envelopes()).toEqual([]);
     expect(await seller(owner)).toEqual([]);
   });
+
+  it("refuses a callback whose attempt an older release added after closure", async () => {
+    const r = runtime();
+    await r.close(owner);
+    const state = "synthetic-late-state";
+    await f.db().query(
+      `INSERT INTO channels_ebay_oauth_attempts
+       (state_hash,account_id,candidate_connection_id,environment,ru_name,capabilities,scopes,created_at,expires_at)
+       VALUES ($1,$2,'chn_late',$3,$4,'[]','[]',$5::timestamptz,$5::timestamptz + interval '10 minutes')`,
+      [hashOAuthState(state), owner, config.environment, config.ruName, r.now()],
+    );
+    await expect(r.service.callback(owner, state, "synthetic-code", context())).rejects.toThrow("stale-authorization");
+    expect(await seller(owner)).toEqual([]);
+    expect(await f.envelopes()).toEqual([]);
+    expect(await rows("SELECT 1 FROM event_store_streams WHERE stream_id='channels.connection-chn_late'")).toEqual([]);
+  });
+
+  it("asks for another delivery while other work holds the seller binding, then clears it", async () => {
+    const r = runtime();
+    await f.connect(r);
+    const held = signal();
+    const release = signal();
+    const holder = withPgTransaction(f.db(), async (db) => {
+      await db.query("SELECT 1 FROM channels_ebay_seller_bindings WHERE account_id=$1 FOR UPDATE", [owner]);
+      held.resolve();
+      await release.promise;
+    });
+    await held.promise;
+    try {
+      // The step limit and the lock limit are both 5 s, so either can end the wait first.
+      const error = await r.close(owner).catch((caught: unknown) => caught);
+      expect(isTransientProjectionError(error) || isPgRetryableTransientError(error)).toBe(true);
+      expect(await f.envelopes()).toHaveLength(1);
+    } finally {
+      release.resolve();
+      await holder;
+    }
+    await r.close(owner);
+    expect(await seller(owner)).toEqual([emptied]);
+    expect(await f.envelopes()).toEqual([]);
+  }, 30_000);
 
   it("drops a credential refresh that was in flight", async () => {
     const r = runtime();
