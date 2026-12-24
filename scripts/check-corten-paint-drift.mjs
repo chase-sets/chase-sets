@@ -136,6 +136,19 @@ export function checkLocalBadges(sources) {
   return violations;
 }
 
+/** The summary folded above a page's work on a phone is the kit's, so all of them open, wrap and hide alike. */
+export function checkLocalPhoneSummaries(sources) {
+  return Object.entries(sources).flatMap(([file, source]) => {
+    if (!file.startsWith(`${governedPrefix}marketplace/`)) return [];
+    const rules = source.replace(/\/\*[\s\S]*?\*\//g, "");
+    return /\.(?:mobile|phone)-summary/.test(rules)
+      ? [
+          `${file}: draw the folded summary with platform::ui::phone_summary::PhoneSummary instead of a page's own rule.`,
+        ]
+      : [];
+  });
+}
+
 /** Counts the rules in which a page draws its own button. `.danger` alone also names warnings, so it does not count. */
 export function countLocalButtons(source) {
   const rules = source.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -218,6 +231,7 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
     ...checkSpotlightTheme(await collectCortenViews(rootDir)),
     ...checkSharedHoverFill(readAppStyles(rootDir)),
     ...checkLocalBadges(styles),
+    ...checkLocalPhoneSummaries(styles),
   ].sort();
   return {
     passed: violations.length === 0,

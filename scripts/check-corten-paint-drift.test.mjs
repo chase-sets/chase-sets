@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   checkLocalBadges,
+  checkLocalPhoneSummaries,
   checkSemanticPaintFiles,
   checkSharedHoverFill,
   checkSpotlightTheme,
@@ -110,6 +111,19 @@ describe("Corten paint drift guard", () => {
     ).toEqual([
       `${views}order.css:4: draw .badge with platform::ui::badge::Badge instead of a page's own rule.`,
       `${views}item.css:1: draw .pill with platform::ui::badge::Badge instead of a page's own rule.`,
+    ]);
+  });
+
+  it("holds the folded summary on a phone to the kit's", () => {
+    const page = "deployables/corten-pilot/marketplace/src/views/payment_page.css";
+    expect(
+      checkLocalPhoneSummaries({
+        [page]: "/* .mobile-summary is the kit's */\n.summary-card {\n  gap: 0;\n}",
+        "deployables/corten-pilot/platform/src/ui/phone_summary.css": ".phone-summary { display: block; }",
+      }),
+    ).toEqual([]);
+    expect(checkLocalPhoneSummaries({ [page]: ".mobile-summary-bar { display: flex; }" })).toEqual([
+      `${page}: draw the folded summary with platform::ui::phone_summary::PhoneSummary instead of a page's own rule.`,
     ]);
   });
 

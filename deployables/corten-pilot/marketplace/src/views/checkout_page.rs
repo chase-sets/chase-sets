@@ -38,7 +38,7 @@ use platform::{
     surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
-        motion::{Effect, Motion},
+        phone_summary::PhoneSummary,
         steps::{Step, StepState, Steps as KitSteps, StepsLayout},
         visually_hidden::VisuallyHidden,
     },
@@ -203,6 +203,7 @@ pub fn CheckoutRecovery<'a>(t: CheckoutMsg, kind: Recovery, sign_in: &'a str) ->
 pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Screen) -> impl Render {
     let empty = screen.session.lines.is_empty();
     let copy = payment_copy(t, p, screen.recorded_payment.as_ref());
+    let items = item_count(t, screen);
     html! {
         <div class={Checkout} data-checkout>
             <header class={Header}>
@@ -230,17 +231,9 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                     <p><a class={Button} href={url::Search::default()}>{t.page_browse_marketplace()}</a></p>
                 </section>
             } else {
-                <details class={(MobileSummary, Motion { effect: Effect::Controls })}>
-                    <summary class={MobileSummaryBar}>
-                        <span class={SummaryLabel}>
-                            <span class={Strong}>{t.page_order_summary()}</span>
-                            <span class={Muted}>{item_count(t, screen)}</span>
-                        </span>
-                        <span class={Amount}>{shown_total(t, screen)}</span>
-                        <platform::ui::icon::Icon glyph={platform::glyphs::CHEVRON_DOWN} />
-                    </summary>
+                <PhoneSummary title={t.page_order_summary()} note={Some(items.as_str())} amount={shown_total(t, screen)}>
                     <Summary t={t} screen={screen} in_disclosure={true} />
-                </details>
+                </PhoneSummary>
                 <div class={Flow}>
                     <section class={(Main, Surface { elevation: Elevation::Flush })} data-surface-role="checkout-workflow">
                         if screen.session.payment_id.is_none() {
