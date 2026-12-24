@@ -139,11 +139,16 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a SetupScreen) -> im
             </div>
             <p class={Row}>
                 if screen.has_provider {
-                    <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::PayoutSetup { place: Place::of(other, screen.return_to.clone()) }}>
+                    <a
+                        class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
+                        href={url::PayoutSetup { place: Place::of(other, screen.return_to.clone()) }}
+                    >
                         {other_words}
                     </a>
                 }
-                <a class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }} href={url::Money::default()}>{p.payout_account_back()}</a>
+                <a class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }} href={url::Money::default()}>
+                    {p.payout_account_back()}
+                </a>
             </p>
         </header>
         <div class={Page}>
@@ -162,12 +167,22 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a SetupScreen) -> im
                     match standing.next {
                         Next::Payout => {
                             <p class={Row}>
-                                <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={url::Money::default()}>{p.payout_account_ready_action()}</a>
+                                <a
+                                    class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }}
+                                    href={url::Money::default()}
+                                >
+                                    {p.payout_account_ready_action()}
+                                </a>
                             </p>
                         }
                         Next::Support => {
                             <p class={Row}>
-                                <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::SupportList::default()}>{p.payout_account_support()}</a>
+                                <a
+                                    class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
+                                    href={url::SupportList::default()}
+                                >
+                                    {p.payout_account_support()}
+                                </a>
                             </p>
                         }
                         Next::Nothing => {}
@@ -183,10 +198,21 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a SetupScreen) -> im
                     <form method="post" action={&here}>
                         <input type="hidden" name={f.intent} value={REFRESH}>
                         <input type="hidden" name={f.mode} value={mode}>
-                        <button type="submit" class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} id="payout-refresh">{check}</button>
+                        <button
+                            type="submit"
+                            class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
+                            id="payout-refresh"
+                        >
+                            {check}
+                        </button>
                     </form>
                     if screen.offers_support && standing.next != Next::Support {
-                        <a class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }} href={url::SupportList::default()}>{p.payout_account_support()}</a>
+                        <a
+                            class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }}
+                            href={url::SupportList::default()}
+                        >
+                            {p.payout_account_support()}
+                        </a>
                     }
                 </div>
                 if screen.has_provider && screen.publishable_key.is_some() {
@@ -369,8 +395,12 @@ pub fn PayoutSetupAccessRequired<'a>(p: Pilot, back: &'a str) -> impl Render {
             <p class={Muted}>{p.payout_account_access_note()}</p>
         </header>
         <p class={(Row, Ways)}>
-            <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={&sign_in}>{p.payout_account_access_switch()}</a>
-            <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::AccountHome::default()}>{p.payout_account_access_view()}</a>
+            <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={&sign_in}>
+                {p.payout_account_access_switch()}
+            </a>
+            <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::AccountHome::default()}>
+                {p.payout_account_access_view()}
+            </a>
         </p>
     }
 }
