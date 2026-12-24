@@ -33,6 +33,7 @@ pub mod pagination;
 pub mod popover;
 pub mod progress;
 pub mod radio_group;
+pub mod recovery_state;
 pub mod segmented;
 pub mod select;
 pub mod separator;
@@ -80,6 +81,7 @@ pub const COMPONENTS: &[Component] = &[
     popover::Popover,
     progress::Progress,
     radio_group::RadioGroup,
+    recovery_state::RecoveryState,
     segmented::Segmented,
     select::Select,
     separator::Separator,
