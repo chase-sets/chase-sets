@@ -63,6 +63,7 @@ export {
   hostCascadeBudget,
   hostProjectionName,
   jobHostFingerprint,
+  ProjectionRequestNotRunError,
   type CategoryHostDatabase,
   type GroupProjectionPort,
   type GroupProjectionReply,

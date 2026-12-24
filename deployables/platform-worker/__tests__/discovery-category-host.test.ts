@@ -10,6 +10,7 @@ import {
   HOST_CASCADE_BUDGET,
   groupHostFingerprint,
   hostCascadeBudget,
+  ProjectionRequestNotRunError,
   type ProjectionBinding,
 } from "@chase-sets/platform-runtime/worker";
 import {
@@ -2364,6 +2365,27 @@ describe("Discovery category host admission", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("releases at once when the host did not run the request, and admits the waiting pass", async () => {
+    const { calls, port } = leases();
+    const admission = createHostAdmission(port, "worker-a", { unansweredMs: 60_000 });
+    let fail!: (error: Error) => void;
+    const search = admittedHostPort(socket(() => new Promise((_, reject) => (fail = reject))), admission);
+    const category = admittedHostPort(
+      socket(async () => ({ kind: "contended" })),
+      admission,
+    );
+    const first = search.run("fp", live());
+    await vi.waitFor(() => expect(fail).toBeTypeOf("function"));
+    let ran = false;
+    const waiting = category.run("fp", live()).then(() => (ran = true));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(ran).toBe(false);
+    fail(new ProjectionRequestNotRunError());
+    await expect(first).rejects.toThrow("did not run");
+    await waiting;
+    expect(calls).toEqual([acquire, "release 1", acquire, "release 2"]);
   });
 
   it("releases an unanswered admission as soon as the host has exited", async () => {

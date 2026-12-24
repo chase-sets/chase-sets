@@ -2,9 +2,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Worker } from "node:worker_threads";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createScheduledRunnerDueProbe } from "./control-plane";
-import { createJobSocket, jobHostFingerprint } from "./worker";
+import { createJobSocket, jobHostFingerprint, ProjectionRequestNotRunError } from "./worker";
 
 const JOB = "marketplace.seller-availability-restore-sweep";
 const named = (name: string) => ({
@@ -130,6 +131,67 @@ describe("scheduled job sockets", () => {
     abort.abort();
     await expect(running).rejects.toThrow("unavailable");
     await vi.waitFor(() => expect(hangUps).toHaveBeenCalledOnce());
+  });
+
+  it("tells a request the host did not run from one it may still be running", async () => {
+    const live = () => new AbortController().signal;
+    const failure = (path: string) =>
+      createJobSocket(path, JOB)
+        .run(LINE, live())
+        .catch((error: unknown) => error);
+    const notRun = expect.any(ProjectionRequestNotRunError);
+    // The host answers so to a line it does not serve, and to one that did not arrive in time.
+    expect(await failure((await host(() => "refused\n")).path)).toEqual(notRun);
+    // Nothing listens there.
+    const gone = process.platform === "win32" ? "\\\\.\\pipe\\chase-sets-test-none" : join(tmpdir(), "no-such-job.sock");
+    expect(await failure(gone)).toEqual(notRun);
+    // An answer that is not one, or none, leaves open whether the job ran.
+    for (const reply of ["", "refused", "refused\nrefused\n"])
+      expect(await failure((await host(() => reply)).path), JSON.stringify(reply)).not.toEqual(notRun);
+    // An aborted signal sends nothing; one that aborts after the line was sent leaves it open.
+    const { path, lines } = await host(() => undefined);
+    const socket = createJobSocket(path, JOB);
+    await expect(socket.run(LINE, AbortSignal.abort())).rejects.toEqual(notRun);
+    expect(lines).toEqual([]);
+    const abort = new AbortController();
+    const running = socket.run(LINE, abort.signal).catch((error: unknown) => error);
+    await vi.waitFor(() => expect(lines).toHaveLength(1));
+    abort.abort();
+    expect(await running).not.toEqual(notRun);
+  });
+
+  // The host gives a line 2 s to arrive. A worker short of CPU can connect and then stall for longer, so the
+  // host has answered and hung up before the line is written.
+  it.skipIf(process.platform === "win32")("knows a line it wrote after the host hung up did not run", async () => {
+    const root = await mkdtemp(join(tmpdir(), "job-socket-"));
+    cleanups.push(() => rm(root, { recursive: true, force: true }));
+    const path = join(root, "job.sock");
+    const impatient = new Worker(
+      `const { parentPort, workerData } = require("node:worker_threads");
+      require("node:net")
+        .createServer({ allowHalfOpen: true }, (socket) => {
+          let read = 0;
+          socket.on("error", () => {});
+          socket.on("data", (chunk) => (read += chunk.length));
+          setTimeout(() => {
+            parentPort.postMessage(read);
+            socket.end("refused\\n");
+            socket.destroySoon();
+          }, 50);
+        })
+        .listen(workerData, () => parentPort.postMessage("listening"));`,
+      { eval: true, workerData: path },
+    );
+    cleanups.push(async () => void (await impatient.terminate()));
+    const messages: unknown[] = [];
+    impatient.on("message", (message) => messages.push(message));
+    await vi.waitFor(() => expect(messages).toEqual(["listening"]));
+    const running = createJobSocket(path, JOB)
+      .run(LINE, new AbortController().signal)
+      .catch((error: unknown) => error);
+    for (const until = Date.now() + 400; Date.now() < until; );
+    expect(await running).toBeInstanceOf(ProjectionRequestNotRunError);
+    await vi.waitFor(() => expect(messages).toEqual(["listening", 0]));
   });
 
   it("treats a runner as due unless its next run is still ahead by the database clock", async () => {

@@ -3,6 +3,7 @@ import type { createProjectionReceiptPublisher } from "./control-plane";
 import {
   categoryHostFingerprint,
   PROJECTION_HOST_UNAVAILABLE,
+  ProjectionRequestNotRunError,
   type HostDatabases,
   type HostSetting,
   type ProjectionPort,
@@ -167,10 +168,10 @@ export type PassFailure = Readonly<{
   /**
    * `deadline`: the pass ran out of time. `refused`: a check did not hold, or (at `run`)
    * the host reported a failed pass. `host`: the
-   * socket did not answer, or not with a valid reply. `connect`: no database
-   * connection in time. `database`: a database error, with its code.
+   * socket did not answer, or not with a valid reply. `not-run`: the host did not get
+   * the request, or refused it. `connect`: no database connection in time. `database`: a database error, with its code.
    */
-  cause: "deadline" | "refused" | "host" | "connect" | "database" | "error";
+  cause: "deadline" | "refused" | "host" | "not-run" | "connect" | "database" | "error";
   code?: string;
 }>;
 export type PassProgress = { stage: PassFailure["stage"] };
@@ -186,6 +187,7 @@ export function describePassFailure(error: unknown, stage: PassFailure["stage"],
   if (expired) return { stage, cause: "deadline" };
   if (!(error instanceof Error)) return { stage, cause: "error" };
   if (error.message === UNVERIFIED) return { stage, cause: "refused" };
+  if (error instanceof ProjectionRequestNotRunError) return { stage, cause: "not-run" };
   if (error.message === PROJECTION_HOST_UNAVAILABLE) return { stage, cause: "host" };
   if (CONNECT_TIMEOUTS.has(error.message)) return { stage, cause: "connect" };
   const code = (error as { code?: unknown }).code;

@@ -13,7 +13,7 @@ import {
   type ProjectionBinding,
 } from "./worker";
 import { projectionPassFailure } from "./projection-dispatch";
-import { PROJECTION_HOST_UNAVAILABLE } from "./projection-socket";
+import { PROJECTION_HOST_UNAVAILABLE, ProjectionRequestNotRunError } from "./projection-socket";
 
 const OWNER = "native-affected-line-" + "a".repeat(32);
 const HOST_LINE = "fingerprint v1 build=abc target=platform-operations\n";
@@ -422,6 +422,10 @@ describe("multi-source group dispatch", () => {
       // A code that is not one is left out, as its text is.
       [(f) => f.query.mockRejectedValueOnce(database("a@b.example")), { stage: "before", cause: "error" }],
       [(f) => f.port.run.mockResolvedValueOnce({ kind: "failed" }), { stage: "run", cause: "refused" }],
+      [
+        (f) => f.port.run.mockRejectedValueOnce(new ProjectionRequestNotRunError()),
+        { stage: "run", cause: "not-run" },
+      ],
       [
         (f) =>
           f.port.run.mockImplementationOnce(async () => {
