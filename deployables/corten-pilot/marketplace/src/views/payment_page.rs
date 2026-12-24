@@ -24,11 +24,11 @@ use super::{
     stripe_paper::StripePaper,
 };
 use crate::{
-    api::{AccountPayment, PaymentOrder},
+    api::{AccountPayment, PaymentOrder, Side},
     app::url,
     // `Defaults` by its name: payment_entry.js's `mount` takes its generated declaration.
     payment::{Defaults, GuestForm, PaymentScreen, Watch, WatchRoute},
-    text::{OrdersMsg, PaymentMsg},
+    text::{PaymentMsg, Pilot},
 };
 use platform::{
     money::cents,
@@ -155,13 +155,13 @@ fn term(label: &str) -> &str {
 
 /// The page (`AccountPaymentPage`): its content, which the status part redraws.
 #[component(css)]
-pub fn PaymentPage<'a>(t: PaymentMsg, orders: OrdersMsg, screen: &'a PaymentScreen) -> impl Render {
-    html! { <PaymentContent t={t} orders={orders} screen={screen} /> }
+pub fn PaymentPage<'a>(t: PaymentMsg, p: Pilot, screen: &'a PaymentScreen) -> impl Render {
+    html! { <PaymentContent t={t} p={p} screen={screen} /> }
 }
 
 /// The page's content, a part of its own.
 #[component(css = PaymentPage)]
-pub fn PaymentContent<'a>(t: PaymentMsg, orders: OrdersMsg, screen: &'a PaymentScreen) -> impl Patch {
+pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, screen: &'a PaymentScreen) -> impl Patch {
     let payment = &screen.payment;
     let (title, says) = heading(t, screen);
     let total = money(t, &payment.amount, &payment.currency_code);
@@ -267,7 +267,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, orders: OrdersMsg, screen: &'a PaymentS
                             for order in &screen.orders {
                                 <Purchase
                                     t={t}
-                                    orders={orders}
+                                    p={p}
                                     order={order}
                                     currency={&payment.currency_code}
                                     guest={screen.guest}
@@ -507,14 +507,14 @@ fn SupportDetails<'a>(t: PaymentMsg, payment: &'a AccountPayment) -> impl Render
 /// One of the payment's purchases: its reference and status, its total, and Open purchase (the
 /// pilot's purchase page).
 #[component(css = PaymentPage)]
-fn Purchase<'a>(t: PaymentMsg, orders: OrdersMsg, order: &'a PaymentOrder, currency: &'a str, guest: bool) -> impl Render {
+fn Purchase<'a>(t: PaymentMsg, p: Pilot, order: &'a PaymentOrder, currency: &'a str, guest: bool) -> impl Render {
     html! {
         <li class={(Card, Line)}>
             <div class={Tight}>
                 <p class={Strong}>{t.purchase()}{display_reference(&order.order_id)}</p>
                 <p>
                     <span class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Soft }}>
-                        {status_words(orders, &order.status)}
+                        {status_words(p, Side::Buyer, &order.status)}
                     </span>
                 </p>
             </div>

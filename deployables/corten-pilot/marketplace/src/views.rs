@@ -483,13 +483,16 @@ pub const OFFER_MATCHES: &[Component] = &[OfferMatchesPage, platform::ui::alert:
 pub const SUBMITTED_OFFERS: &[Component] =
     &[SubmittedOffersPage, submitted_offers_page::handlers::COMPONENT, MarketFollowing, platform::ui::checkbox::Checkbox];
 
-/// The account's orders (`/account/purchases` and `/account/sales`).
+/// The account's orders (`/account/purchases` and `/account/sales`), with the kit's notices and the
+/// dialog that asks before one is cancelled, and what the sales earned.
 pub const ORDERS: &[Component] = &[
     OrderPage,
     OrderReviewPage,
     order_review_page::draft::COMPONENT,
     crate::order_history::HistoryPage,
     crate::sale_earnings::EarningsPage,
+    platform::ui::alert::Alert,
+    platform::ui::dialog::Dialog,
 ];
 /// The buyer's shipment pages (Fulfillment's).
 pub const SHIPMENTS: &[Component] = &[

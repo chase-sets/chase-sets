@@ -14,10 +14,10 @@ use platform::ui::{
 
 use super::order_page::{display_reference, status_words};
 use crate::{
-    api::{FeeQuote, PaymentOrder},
+    api::{FeeQuote, PaymentOrder, Side},
     app::url,
     payment_start::{ACCEPT_TERMS, StartForm, StartPlace, StartScreen, amount},
-    text::{OrdersMsg, PaymentStartMsg},
+    text::{PaymentStartMsg, Pilot},
     views::on_marketplace,
 };
 
@@ -45,7 +45,7 @@ fn method(t: PaymentStartMsg, category: &str) -> &'static str {
 
 /// The page.
 #[component(css)]
-pub fn PaymentStartPage<'a>(t: PaymentStartMsg, orders: OrdersMsg, screen: &'a StartScreen) -> impl Render {
+pub fn PaymentStartPage<'a>(t: PaymentStartMsg, p: Pilot, screen: &'a StartScreen) -> impl Render {
     let fee = &screen.quote.marketplace_checkout_fee;
     let total_due = money(t, &fee.total_amount);
     // The wallet alone is a choice in the form, not a method to compare with the others.
@@ -85,7 +85,7 @@ pub fn PaymentStartPage<'a>(t: PaymentStartMsg, orders: OrdersMsg, screen: &'a S
                         <h2 id="start-purchases-title" class={PartTitle}>{t.purchases()}</h2>
                         <ul class={Rows}>
                             for order in &screen.orders {
-                                <Purchase t={t} orders={orders} order={order} />
+                                <Purchase t={t} p={p} order={order} />
                             }
                         </ul>
                     </section>
@@ -332,14 +332,14 @@ fn Quote<'a>(t: PaymentStartMsg, quote: &'a FeeQuote) -> impl Render {
 
 /// One of the purchases: its reference and status, its total, and Open purchase.
 #[component(css = PaymentStartPage)]
-fn Purchase<'a>(t: PaymentStartMsg, orders: OrdersMsg, order: &'a PaymentOrder) -> impl Render {
+fn Purchase<'a>(t: PaymentStartMsg, p: Pilot, order: &'a PaymentOrder) -> impl Render {
     html! {
         <li class={(Card, Line)}>
             <div class={Tight}>
                 <p class={Strong}>{t.purchase()}{display_reference(&order.order_id)}</p>
                 <p>
                     <span class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Soft }}>
-                        {status_words(orders, &order.status)}
+                        {status_words(p, Side::Buyer, &order.status)}
                     </span>
                 </p>
             </div>
