@@ -283,7 +283,7 @@ enum Paused<'a> {
 
 impl<'a> Paused<'a> {
     fn of(l: &'a crate::api::SellerListing) -> Option<Self> {
-        (l.status == "paused").then(|| match (l.pause_reason.as_deref(), l.inventory_capacity_recovery_block.as_deref()) {
+        (l.status == "paused").then_some(match (l.pause_reason.as_deref(), l.inventory_capacity_recovery_block.as_deref()) {
             (Some("seller"), _) => Self::Seller,
             (Some("inventory-capacity"), None) => Self::NoStock,
             (Some("inventory-capacity"), Some(block)) => Self::StockBack(block),
@@ -324,7 +324,11 @@ fn PausedBecause<'a>(p: Pilot, listing: &'a crate::api::SellerListing, why: Paus
         match why {
             Paused::NoStock => {
                 if let Some(id) = listing.inventory_item_id.as_deref() {
-                    <p><a href={url::StockItem { id, place: Default::default(), check: Default::default() }}>{p.listing_page_paused_stock_open()}</a></p>
+                    <p>
+                        <a href={url::StockItem { id, place: Default::default(), check: Default::default() }}>
+                            {p.listing_page_paused_stock_open()}
+                        </a>
+                    </p>
                 }
             }
             Paused::StockBack("seller-away") => {

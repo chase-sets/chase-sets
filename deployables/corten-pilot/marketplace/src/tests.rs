@@ -18606,7 +18606,9 @@ async fn a_policys_editor_posts_draw_it_again_and_save_revises_the_policy() {
     let (status, _, html) = pilot.send(post(page, "pricer", &encoded(&fields), false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        text(&html).contains("Change 7 is waiting. Your current policy and settings stay in place until it's done."),
+        text(&html)
+            .replace("&#39;", "'")
+            .contains("Change 7 is waiting. Your current policy and settings stay in place until it's done."),
         "{html}"
     );
     assert!(html.contains(&format!(r#"{ATTEMPT_INPUT}{PENDING}""#)) && html.contains("data-repricing-tier"), "{html}");
@@ -18678,7 +18680,7 @@ async fn a_policys_editor_opens_up_only_a_complete_preset_and_keeps_choices_its_
     let (status, _, html) = pilot.send(post(page, "pricer", &encoded(&fields), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(html.contains(r#"data-repricing-tier="preset""#), "{html}");
-    assert!(text(&html).contains("The policy could not be accepted."), "{html}");
+    assert!(html.contains("We couldn&#39;t save this policy."), "{html}");
 
     // A currency no listing prices in and a category the list does not offer stay chosen.
     let mut fields = preset("apply", "EUR", "5.00");
@@ -18814,7 +18816,9 @@ async fn a_write_pricing_does_not_install_says_so_where_it_was_posted_and_is_sen
         .await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        text(&html).contains("Change 7 is waiting. Your current policy and settings stay in place until it's done."),
+        text(&html)
+            .replace("&#39;", "'")
+            .contains("Change 7 is waiting. Your current policy and settings stay in place until it's done."),
         "{html}"
     );
     assert!(html.contains(&format!(r#"data-repricing-request="{PENDING}""#)), "{html}");
@@ -18836,7 +18840,9 @@ async fn a_write_pricing_does_not_install_says_so_where_it_was_posted_and_is_sen
     let (status, _, html) = pilot.send(post(page, "pricer", &format!("intent=pause-policy&attempt={PENDING}"), false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        text(&html).contains("Change 7 is waiting. Your current policy and settings stay in place until it's done."),
+        text(&html)
+            .replace("&#39;", "'")
+            .contains("Change 7 is waiting. Your current policy and settings stay in place until it's done."),
         "{html}"
     );
 }
@@ -18847,7 +18853,7 @@ async fn the_list_and_a_policys_page_say_which_requests_pricing_has_not_installe
     let (status, _, html) = pilot.send(get(REPRICING_SCREEN, Some("price_reader"))).await;
     assert_eq!(status, StatusCode::OK);
     let shown = text(&html);
-    assert!(shown.contains("Request 2 is pending.") && shown.contains("Request 5 is pending."), "{html}");
+    assert!(shown.contains("Change 2 is waiting.") && shown.contains("Change 5 is waiting."), "{html}");
     // The policy's page says the halt's (the policy's read has none).
     let (status, _, html) = pilot.send(get("/account/desk/repricing/pol_1", Some("price_reader"))).await;
     assert_eq!(status, StatusCode::OK);
@@ -18904,7 +18910,7 @@ async fn the_editor_previews_the_compiled_preset_and_activates_only_its_own_prev
         "Lowest listing priced by hand",
         "Kept the current price",
         "$9.80",
-        "Max move",
+        "Largest change",
         "-10% to below -5%",
     ] {
         assert!(html.contains(text), "{text}: {html}");
@@ -18945,7 +18951,7 @@ async fn the_create_editor_opens_up_a_complete_preset_previews_its_body_and_acti
         "intent=open-up&create=1&preset=track-market&from=track-market&currency=USD&floor=absolute&amount=&scope=all-listings";
     let (status, _, html) = pilot.send(post(REPRICING_SCREEN, "pricer", incomplete, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("The policy could not be accepted.") && !html.contains("data-repricing-tier"), "{html}");
+    assert!(html.contains("We couldn&#39;t save this policy.") && !html.contains("data-repricing-tier"), "{html}");
 
     // A one-rule preset opens in the structured controls: a form posted to this page, which can go
     // back to the preset, and no Save policy (its run activates).
@@ -19019,7 +19025,7 @@ async fn a_refused_preview_is_the_editor_again_with_pricings_details() {
         "intent=preview&create=1&preset=track-market&from=track-market&currency=USD&floor=absolute&amount=&scope=all-listings";
     let (status, _, html) = pilot.send(post(REPRICING_SCREEN, "pricer", body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(html.contains("The policy could not be accepted."), "{html}");
+    assert!(html.contains("We couldn&#39;t save this policy."), "{html}");
     let sent = pricing_calls(&pilot);
     assert!(!sent[before..].iter().any(|(m, p, _)| *m == Method::POST && p.ends_with("/dry-runs")));
 }
@@ -26135,7 +26141,7 @@ async fn pricing_health_shows_a_policys_verdict_its_goals_compared_and_the_platf
         "Your policy now Stock value $1,180.50",
         "Price at the 65th market percentile Stock value $1,300.00 Typical wait to sell 3.5 days Forecast profit per day $12.75",
         "Market-evidence pricing goal Checking prices",
-        "Why prices stay the same Kept the current price: no sale is forecast within the horizon (1), Changes too small to make (4)",
+        "Why prices stay the same Price kept: a sale looks unlikely soon (1), Changes too small to make (4)",
         // The question before a switch.
         "Switch to “Price at the 65th market percentile”? “Everyday” will use this goal to price 10 listings.",
         "Your price floor stays the same: Your cost plus 10%, or $1.00 with no cost recorded.",
