@@ -709,7 +709,7 @@ async function panels(width, theme) {
     ["shipment-ready", "shipper", sales + "/shp_rtd"],
     ["shipment-problem", "shipper", sales + "/shp_ex"],
     ["shipment-sold", "shipper", sales + "/shp_done"],
-    ["sell-list-photos", "lister", "/account/sell-list"],
+    ["sell-list-photos", "lister", "/account/sell-list", "A photo of the front"],
     ["create", "lister", "/account/listings/new"],
     ["create-photos", "lister", create + "inv_bare", "Photos needed"],
     [
@@ -758,6 +758,7 @@ async function panels(width, theme) {
     if (name === "shipment-ready") await foldedAction(page);
     if (name === "shipment-label") await foldedAddress(page);
     if (name === "listing") await foldedChange(page);
+    if (name === "sell-list-photos") await openAround(page.locator('input[name="listingPhoto"]').first());
     await audit(page, page.locator("main"), theme);
     if (heading) {
       const target = page
@@ -827,6 +828,13 @@ async function foldedAction(page) {
   await report.locator("summary").click();
   await expect(send).toBeVisible();
   await expect(page.getByRole("button", { name: "Void label", exact: true })).toBeHidden();
+}
+
+// Opens every fold around a control, outermost first, as a person would.
+async function openAround(control) {
+  const closed = control.locator("xpath=ancestor::details[not(@open)]");
+  while (await closed.count()) await closed.first().locator("> summary").click();
+  await expect(control).toBeVisible();
 }
 
 // What a listing says now is on its folded forms, and the button that saves is there once one opens.

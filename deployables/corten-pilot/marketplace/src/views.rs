@@ -341,7 +341,7 @@ pub const AGENTS: &[Component] = &[AgentsPage, corten_ui::CopyButton];
 pub const SESSIONS: &[Component] = &[SessionsPage];
 
 /// Create listing's page and its script.
-pub const NEW_LISTING: &[Component] = &[NewListingPage, listing_new_page::handlers::COMPONENT, PhotoChecks, TakeHomeLine];
+pub const NEW_LISTING: &[Component] = &[NewListingPage, listing_new_page::handlers::COMPONENT, Fold, PhotoChecks, TakeHomeLine];
 
 /// The seller's listings (`/account/listings`): the list with its script, a listing's page, what
 /// came of a change to either in the kit's alert and buttons, the folds and form parts a listing's

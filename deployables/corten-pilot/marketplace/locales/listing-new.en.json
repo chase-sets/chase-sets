@@ -48,7 +48,7 @@
   "page.create.listing": "Create a listing",
   "page.back.to.listings": "Back to listings",
   "page.choose.a.product.price.and.quantity": "Pick the item, set a price and say how many you have.",
-  "page.list.without.managing.inventory": "You don't need to add stock first",
+  "page.list.without.managing.inventory": "You don't need to add stock first.",
   "page.advanced.inventory.selected": "Selling from your stock",
   "page.the.listing.will.use.this.inventory": "The listing uses this stock's item, location and quantity.",
   "page.shipping.measure.missing": "Shipping size missing",

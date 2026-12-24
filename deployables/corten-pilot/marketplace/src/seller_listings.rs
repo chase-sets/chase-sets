@@ -179,6 +179,9 @@ pub struct ListingsScreen {
     pub errors: Errors,
     /// The refused form as it was sent.
     pub sent: ListingsForm,
+    /// Whether the page must say that the form just sent was not, because an earlier change's
+    /// outcome, which the page says too, was not known when it was pressed.
+    pub unsent: bool,
     /// Where the seller is: the zone the day forms are drawn in.
     pub zone: DrawZone,
 }
@@ -198,6 +201,8 @@ struct After {
     recovery: Option<ListingRecovery>,
     errors: Errors,
     sent: ListingsForm,
+    /// The page names an earlier change, so this form was not sent.
+    unsent: bool,
     /// The zone a refused day form was drawn in, to draw it again in.
     zone: Option<DrawZone>,
 }
@@ -275,7 +280,7 @@ async fn render(
     let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
     // Neither has a write on this page to wait for, and neither may fail the page.
     let plain = config.platform.caller(headers, config.proto, None);
-    let After { recovery, errors, sent, zone: drawn } = after;
+    let After { recovery, errors, sent, unsent, zone: drawn } = after;
     let zone = async {
         match drawn {
             Some(zone) => zone,
@@ -328,6 +333,7 @@ async fn render(
         }
     };
     let open_orders = open_orders.inspect_err(|error| tracing::warn!("the open order count read failed: {error}")).ok();
+    let unsent = unsent && recovery.as_ref().is_some_and(|recovery| !recovery.not_saved());
     let screen = ListingsScreen {
         page: reads.page,
         fees: reads.fees,
@@ -340,6 +346,7 @@ async fn render(
         action,
         errors,
         sent,
+        unsent,
         zone,
     };
     let t: SellerListingsMsg = req.t();
@@ -623,7 +630,8 @@ async fn shown(
 ) -> HtmlResult {
     // A day form is drawn again in the zone it was drawn in.
     let zone = form.zone.as_ref().map(DrawZone::from);
-    let after = After { recovery: Some(recovery), sent: form, zone, ..After::default() };
+    let unsent = place.listing_recovery.is_some() && !form.intent.is_empty();
+    let after = After { recovery: Some(recovery), sent: form, unsent, zone, ..After::default() };
     render(req, viewer, config, headers, place, None, after, StatusCode::CONFLICT).await
 }
 

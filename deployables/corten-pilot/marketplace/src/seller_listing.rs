@@ -182,10 +182,7 @@ impl ListingScreen {
             }),
             _ => false,
         };
-        let earlier = self.recovery.as_ref().is_some_and(|recovery| {
-            matches!(recovery.phase, RecoveryPhase::Succeeded | RecoveryPhase::Confirming | RecoveryPhase::Ambiguous)
-        });
-        !as_asked && (earlier || e.photos_lost)
+        !as_asked && (e.photos_lost || self.recovery.as_ref().is_some_and(|recovery| !recovery.not_saved()))
     }
 
     /// Where the forms post: the page, naming the change it names until that is settled.
@@ -629,7 +626,8 @@ async fn shown(
     recovery: ListingRecovery,
     photos: bool,
 ) -> HtmlResult {
-    let unsent = Some(form.intent.clone());
+    // Without a change named, what came back is about this very form, sent before.
+    let unsent = place.listing_recovery.as_ref().map(|_| form.intent.clone());
     let edits = Edits { recovery: Some(recovery), unsent, photos_lost: photos, ..kept(form, Errors::new()) };
     render(req, viewer, config, headers, id, (None, None), place.listing_recovery.as_deref(), edits, None, StatusCode::CONFLICT)
         .await

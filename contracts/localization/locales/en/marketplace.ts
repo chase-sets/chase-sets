@@ -631,7 +631,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.listingCreatePage.choose.a.product.price.and.quantity":
     "Pick the item, set a price and say how many you have.",
   "marketplace.features.listings.ui.listingCreatePage.list.without.managing.inventory":
-    "You don't need to add stock first",
+    "You don't need to add stock first.",
   "marketplace.features.listings.ui.listingCreatePage.advanced.inventory.selected": "Selling from your stock",
   "marketplace.features.listings.ui.listingCreatePage.the.listing.will.use.this.inventory":
     "The listing uses this stock's item, location and quantity.",
