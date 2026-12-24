@@ -837,6 +837,21 @@ it.skipIf(!config)(
         await buys("slow");
         await buys("raced");
         await buys("after");
+        await buys("locked");
+        // Someone holds the operation's row for longer than a statement of the native job may wait for it.
+        const holds: Promise<void>[] = [];
+        const hold = async (id: string) => {
+          const holder = await running.db.connect();
+          await holder.query("BEGIN");
+          await holder.query("SELECT 1 FROM fulfillment_postage_label_operations WHERE operation_id=$1 FOR UPDATE", [
+            "pop_" + id,
+          ]);
+          holds.push(
+            new Promise((resolve) => setTimeout(resolve, 5_000))
+              .then(() => holder.query("COMMIT"))
+              .then(() => holder.release()),
+          );
+        };
         easypost.says({
           ...sells("slow"),
           "eps_slow/buy": {
@@ -851,8 +866,11 @@ it.skipIf(!config)(
           // The shipment is cancelled while its label is bought. The answer is kept, and nothing is recorded.
           "eps_raced/buy": { ...bought("raced"), first: () => commands(running, "raced", ...cancel("raced")) },
           ...sells("after"),
+          ...sells("locked"),
+          "eps_locked/buy": { ...bought("locked"), first: () => hold("locked") },
         });
         await again("g-raced");
+        await Promise.all(holds);
         await age("slow", "raced");
         await buys("later");
         easypost.says(sells("later"));
@@ -924,7 +942,7 @@ const RECEIPTS: readonly string[] = [
   "e-answered=ran 11 9 6 gone:shipment-refused stopped:invocation-outcome-unknown | 11 1 0 0 |  | shp_bought+label-attached shp_bought-moved+label-attached shp_taken+label-voided shp_taken-back+label-voided shp_taken-back+label-refund-status-recorded bought+effect-applied bought-moved+effect-applied known+effect-applied stopped+ambiguous/invocation-outcome-unknown taken+effect-applied taken-back+effect-applied voided+effect-applied",
   "f-contradictions=ran 9 3 0 answerless:postage-operation-authority-mismatch odd:postage-operation-authority-mismatch unsaid:postage-operation-authority-mismatch stranger:postage-operation-authority-mismatch missing:postage-operation-authority-mismatch foreign:postage-operation-authority-mismatch | 9 0 6 0 |  | shp_answerless+quarantined shp_foreign+quarantined shp_missing+quarantined shp_odd+quarantined shp_stranger+quarantined shp_unsaid+quarantined",
   "f-none=ran 3 3 0 | 3 0 0 0 |  | ",
-  "g-raced=ran 6 4 1 slow:answer-unrecorded raced:shipment-refused | 6 1 0 0 | new slow, eps_slow/buy, new raced, eps_raced/buy, new after, eps_after/buy | shp_after+label-attached after+effect-applied raced+provider-succeeded slow+invoking",
+  "g-raced=ran 7 5 2 slow:answer-unrecorded raced:shipment-refused | 7 1 0 0 | new slow, eps_slow/buy, new raced, eps_raced/buy, new after, eps_after/buy, new locked, eps_locked/buy | shp_after+label-attached shp_locked+label-attached after+effect-applied locked+effect-applied raced+provider-succeeded slow+invoking",
   "g-later=ran 6 4 1 slow:invocation-outcome-unknown raced:shipment-refused | 6 1 0 0 | new later, eps_later/buy | shp_later+label-attached later+effect-applied slow+ambiguous/invocation-outcome-unknown",
   "h-real=ran 5 5 2 | 5 0 0 1 | new real, eps_real/buy | shp_real+label-attached mock+failed-safe/postage-account-changed real+effect-applied",
   "i-no-operations=database refused | failed | 0",
