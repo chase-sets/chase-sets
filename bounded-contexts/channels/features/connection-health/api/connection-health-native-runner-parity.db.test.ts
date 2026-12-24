@@ -614,7 +614,9 @@ it.skipIf(!config)(
         await connect("f_late", { seen: 6000 });
         await comeDue();
         note("f-broken", [await probe(), await ts(), await news()].join(" | "));
-        await onBoth("UPDATE channel_connection_health SET reasons='[]',state='unknown' WHERE connection_id='f_broken'");
+        await onBoth(
+          "UPDATE channel_connection_health SET reasons='[]',state='unknown' WHERE connection_id='f_broken'",
+        );
         await again("f-mended");
         console.info("f: refused health");
 
@@ -767,5 +769,5 @@ const RECEIPTS = [
   "j-incumbent=processed 1",
   "j-native-waits=not due",
   "j-incumbent-reopens=processed 1",
-  "j-handback=ran 6 6 1 | processed 1 | j_late connector-liveness 1 attention; j_late connector-liveness 1 reason-failing; j_later connector-liveness 1 attention; j_later connector-liveness 1 reason-failing; j_late connector-liveness 1 resolved; j_late connector-liveness 1 reason-closed; j_late connector-liveness 2 attention; j_late connector-liveness 2 reason-failing; j_late connector-liveness 2 resolved; j_late connector-liveness 2 reason-closed"
+  "j-handback=ran 6 6 1 | processed 1 | j_late connector-liveness 1 attention; j_late connector-liveness 1 reason-failing; j_later connector-liveness 1 attention; j_later connector-liveness 1 reason-failing; j_late connector-liveness 1 resolved; j_late connector-liveness 1 reason-closed; j_late connector-liveness 2 attention; j_late connector-liveness 2 reason-failing; j_late connector-liveness 2 resolved; j_late connector-liveness 2 reason-closed",
 ];
