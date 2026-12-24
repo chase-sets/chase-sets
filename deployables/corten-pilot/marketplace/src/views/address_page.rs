@@ -17,10 +17,9 @@ use platform::{
 
 use super::{
     fold::Fold,
-    place_card::{
-        Kind, PlaceCard, PlaceChoice, PlaceField, PlaceFields, PlaceGroup, PlaceLines, PlaceList, UNITED_STATES, country_name,
-        written,
-    },
+    form_fields::{FormChoice, FormField, FormFields, FormGroup, Kind},
+    place_lines::{PlaceLines, UNITED_STATES, country_name, written},
+    record_card::{RecordCard, RecordList},
 };
 use crate::{
     addresses::{AddressInput, AddressScreen, Draft, Place, Said, Which},
@@ -109,7 +108,7 @@ pub fn AddressPage<'a>(t: AddressesMsg, p: Pilot, screen: &'a AddressScreen) -> 
             />
         </Fold>
         if !cards.is_empty() {
-            <PlaceList id="saved-addresses" title={t.page_saved_addresses()}>
+            <RecordList id="saved-addresses" title={t.page_saved_addresses()}>
                 for (address, (draft, refused)) in &cards {
                     <AddressCard
                         t={t}
@@ -121,7 +120,7 @@ pub fn AddressPage<'a>(t: AddressesMsg, p: Pilot, screen: &'a AddressScreen) -> 
                         others={cards.len() > 1}
                     />
                 }
-            </PlaceList>
+            </RecordList>
         }
     }
 }
@@ -201,9 +200,9 @@ fn AddressForm<'a, I: Id + Copy + AttrValue, A: AttrValue>(
                 <div tabindex="-1" autofocus>{draft.errors.form_message()}</div>
             }
             <fieldset class={Controls} disabled={held}>
-                <PlaceFields>
+                <FormFields>
                     for (label, name, value, auto, required, hint) in address {
-                        <PlaceField
+                        <FormField
                             label={label}
                             name={name}
                             value={value}
@@ -214,16 +213,16 @@ fn AddressForm<'a, I: Id + Copy + AttrValue, A: AttrValue>(
                             errors={&e}
                         />
                     }
-                    <PlaceChoice label={t.page_country()} name={f.country} auto="country" errors={&e}>
+                    <FormChoice label={t.page_country()} name={f.country} auto="country" errors={&e}>
                         <option value={UNITED_STATES} selected={!abroad}>{p.addresses_united_states()}</option>
                         if abroad {
                             <option value={country} selected>{country}</option>
                         }
-                    </PlaceChoice>
-                </PlaceFields>
-                <PlaceGroup title={p.addresses_optional()}>
+                    </FormChoice>
+                </FormFields>
+                <FormGroup title={p.addresses_optional()}>
                     for (label, name, value, kind, auto, hint) in optional {
-                        <PlaceField
+                        <FormField
                             label={label}
                             name={name}
                             value={value}
@@ -234,7 +233,7 @@ fn AddressForm<'a, I: Id + Copy + AttrValue, A: AttrValue>(
                             errors={&e}
                         />
                     }
-                </PlaceGroup>
+                </FormGroup>
                 if adds == Some(true) {
                     <Checkbox label={t.page_make_default()}>
                         <input type="checkbox" name={f.make_default} value="true" checked={i.make_default == "true"}>
@@ -294,7 +293,7 @@ fn AddressCard<'a>(
         }
     };
     html! {
-        <PlaceCard name={name} retired={false} badges={badge}>
+        <RecordCard name={name} retired={false} badges={badge}>
             <PlaceLines lines={lines(p, address)} />
             <div class={Actions}>
                 if !address.is_default {
@@ -353,6 +352,6 @@ fn AddressCard<'a>(
                     </div>
                 </form>
             </dialog>
-        </PlaceCard>
+        </RecordCard>
     }
 }

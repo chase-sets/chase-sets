@@ -47,6 +47,7 @@ mod consents_page;
 mod decision_card;
 mod desk_page;
 mod fold;
+mod form_fields;
 mod guest_claim_page;
 mod imports_page;
 mod inventory_item_page;
@@ -75,11 +76,12 @@ mod payment_start_page;
 mod payout_setup_page;
 mod photo_checks;
 mod pick_page;
-mod place_card;
+mod place_lines;
 mod postage_page;
 mod pricing_health_page;
 mod product_options;
 mod recommendations_page;
+mod record_card;
 mod recovery;
 mod repricing_editor;
 mod repricing_page;
@@ -130,6 +132,7 @@ pub use consents_page::ConsentsPage;
 pub use decision_card::{Decided, DecisionCard, DecisionDraft, DecisionList, NoDecisions, RestockForm, WriteOffForm};
 pub use desk_page::DeskPage;
 pub use fold::Fold;
+pub use form_fields::FormFields;
 pub use guest_claim_page::GuestClaimPage;
 pub(crate) use guest_claim_page::title as guest_claim_title;
 pub use imports_page::ImportsPage;
@@ -162,10 +165,11 @@ pub use payment_start_page::{PaymentStartMissing, PaymentStartPage};
 pub use payout_setup_page::{PayoutSetupAccessRequired, PayoutSetupPage};
 pub use photo_checks::PhotoChecks;
 pub use pick_page::{PickNotice, PickPage};
-pub use place_card::{PlaceCard, PlaceList};
+pub use place_lines::PlaceLines;
 pub use postage_page::PostagePage;
 pub use pricing_health_page::PricingHealthPage;
 pub use recommendations_page::{RecommendationsPage, recommendations_notice, recommendations_part};
+pub use record_card::{RecordCard, RecordList};
 pub use recovery::{Notice, Recovery, WriteForm, handlers};
 pub use repricing_editor::ReviseSection;
 pub use repricing_page::{
@@ -240,7 +244,9 @@ pub const INVENTORY: &[Component] = &[
     platform::ui::field::Field,
     platform::ui::select::Select,
     platform::ui::textarea::Textarea,
-    PlaceCard,
+    RecordCard,
+    PlaceLines,
+    FormFields,
     LocationCard,
     DecisionCard,
     InventoryPage,
@@ -337,7 +343,9 @@ pub const ADDRESSES: &[Component] = &[
     platform::ui::alert::Alert,
     platform::ui::checkbox::Checkbox,
     platform::ui::dialog::Dialog,
-    PlaceCard,
+    RecordCard,
+    PlaceLines,
+    FormFields,
     Fold,
     AddressPage,
 ];
@@ -867,7 +875,7 @@ pub fn page<'a>(
             <CreateForm t={t} p={p} viewer={viewer} draft={&create} enabled={enabled} />
         </Fold>
         if !cards.is_empty() {
-            <PlaceList id="your-locations" title={t.page_current_locations()}>
+            <RecordList id="your-locations" title={t.page_current_locations()}>
                 for (location, update, archive) in &cards {
                     <LocationCard
                         t={t}
@@ -879,7 +887,7 @@ pub fn page<'a>(
                         enabled={enabled}
                     />
                 }
-            </PlaceList>
+            </RecordList>
         }
     }
 }
