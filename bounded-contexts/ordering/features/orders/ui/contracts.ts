@@ -56,7 +56,9 @@ export interface OrderingOrderProjection {
   cancellation_unavailable_reason:
     | "payment-pending"
     | "payment-unresolved"
+    | "fulfillment-pending"
     | "fulfillment-started"
+    | "shipment-cancelled"
     | "already-cancelled"
     | null;
   line_count: number;

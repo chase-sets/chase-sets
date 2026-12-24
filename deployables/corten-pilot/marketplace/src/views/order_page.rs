@@ -305,8 +305,12 @@ enum State {
     /// A payment was started and has neither succeeded nor failed yet.
     Confirming,
     Paid,
+    /// Paid, its shipment not set up yet. It cannot be packed or cancelled for that moment.
+    Preparing,
     /// Paid and past cancelling. Ordering says no more than that until a package arrives.
     Started,
+    /// Paid, and its shipment was cancelled but the order was not, which only support can still do.
+    Unshipped,
     PartDelivered,
     Delivered,
     Cancelled,
@@ -347,6 +351,8 @@ impl<'a> Known<'a> {
             ("ready-for-fulfillment", _) if sent > 0 && arrived == sent => State::Delivered,
             ("ready-for-fulfillment", _) if arrived > 0 => State::PartDelivered,
             ("ready-for-fulfillment", Some("fulfillment-started")) => State::Started,
+            ("ready-for-fulfillment", Some("fulfillment-pending")) => State::Preparing,
+            ("ready-for-fulfillment", Some("shipment-cancelled")) => State::Unshipped,
             ("ready-for-fulfillment", _) => State::Paid,
             _ => State::Other,
         };
@@ -395,7 +401,7 @@ impl<'a> Known<'a> {
     fn shipments(&self) -> Option<String> {
         let sent = self.order.delivery_summary.as_ref().is_some_and(|d| d.shipment_count > 0);
         match (self.side, self.state) {
-            (_, State::Reserving | State::AwaitingPayment | State::Confirming) => None,
+            (_, State::Reserving | State::AwaitingPayment | State::Confirming | State::Preparing) => None,
             (Side::Buyer, State::Cancelled) if !sent => None,
             (Side::Buyer, _) => Some(crate::app::url::Shipments.href()),
             (Side::Seller, _) => Some(crate::app::url::SaleShipments::default().href()),
@@ -572,7 +578,9 @@ fn said(t: OrdersMsg, p: Pilot, facts: &Known<'_>) -> (String, Option<String>) {
             p.order_now_paid(),
             Some(if facts.can_cancel { p.order_now_paid_cancellable() } else { p.order_now_paid_text() }.to_owned()),
         ),
+        (Side::Buyer, State::Preparing) => (p.order_now_paid(), Some(p.order_now_preparing_text().to_owned())),
         (Side::Buyer, State::Started) => (p.order_now_started(), Some(p.order_now_started_text().to_owned())),
+        (_, State::Unshipped) => (p.order_now_unshipped(), Some(p.order_now_unshipped_text().to_owned())),
         (Side::Buyer, State::PartDelivered) => {
             let d = o.delivery_summary.clone().unwrap_or_default();
             let words = pilot::OrderNowPartDelivered { delivered: d.delivered_count, total: d.shipment_count };
@@ -599,6 +607,7 @@ fn said(t: OrdersMsg, p: Pilot, facts: &Known<'_>) -> (String, Option<String>) {
                 .to_owned(),
             ),
         ),
+        (Side::Seller, State::Preparing) => (p.order_now_sale_started(), Some(p.order_now_sale_preparing_text().to_owned())),
         (Side::Seller, State::Started | State::PartDelivered | State::Delivered) => {
             (p.order_now_sale_started(), Some(p.order_now_sale_started_text().to_owned()))
         }
@@ -654,9 +663,14 @@ fn Now<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
         (_, State::Started) | (Side::Seller, State::Paid) | (Side::Buyer, State::PartDelivered)
     );
     let open = facts.cases().iter().find(|c| !closed(c));
-    // Past cancelling here, a buyer asks the seller to.
-    let ask_to_cancel = facts.side == Side::Buyer && facts.state == State::Started;
     let problem = (facts.side == Side::Seller && facts.state != State::Cancelled).then_some("seller-cannot-fulfill");
+    // Past cancelling here, a buyer asks for it; once the shipment is cancelled, either side does, and
+    // it is the next step.
+    let unshipped = facts.state == State::Unshipped;
+    let ask_to_cancel = match facts.side {
+        Side::Buyer => (unshipped || facts.state == State::Started).then_some("buyer-cancel-request"),
+        Side::Seller => problem.filter(|_| unshipped),
+    };
     html! {
         <section
             class={(Panel, Surface { elevation: Elevation::Process })}
@@ -702,12 +716,14 @@ fn Now<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
                 if let Some(case) = open {
                     <a class={outline()} href={&case_href(case)}>{p.order_case_open()}</a>
                 } else {
-                    if ask_to_cancel {
-                        <a class={outline()} href={&support_for(&order.order_id, Some("buyer-cancel-request"))}>
+                    if ask_to_cancel.is_some() {
+                        <a class={if unshipped { primary() } else { outline() }} href={&support_for(&order.order_id, ask_to_cancel)}>
                             {t.detail_ask_to_cancel()}
                         </a>
                     }
-                    <a class={outline()} href={&support_for(&order.order_id, problem)}>{t.detail_open_support()}</a>
+                    if ask_to_cancel != problem || problem.is_none() {
+                        <a class={outline()} href={&support_for(&order.order_id, problem)}>{t.detail_open_support()}</a>
+                    }
                 }
                 if facts.can_cancel {
                     <Cancel t={t} p={p} facts={facts} />

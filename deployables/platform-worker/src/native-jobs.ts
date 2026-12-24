@@ -99,6 +99,13 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "pricing",
     intervalKey: "marketRollupsCloserIntervalMs",
   }),
+  // Pricing: ends the Evaluated Decisions a stopped worker left open, from what Catalog, Inventory and
+  // Marketplace recorded for them.
+  "pricing.evaluated-decision-recovery": Object.freeze({
+    targetContextName: "pricing",
+    furtherContextNames: Object.freeze(["catalog", "inventory", "marketplace"] as const),
+    intervalMs: 60_000,
+  }),
   // Customer Feedback: tells each owner, and the team, which feedback cases need attention.
   "customer-feedback.attention-digest": Object.freeze({
     targetContextName: "customer-feedback",

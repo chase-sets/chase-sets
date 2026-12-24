@@ -682,7 +682,7 @@ async function seedApiHostIfEmptyWithHeldBootstrapLock(
   const runBootstrapDrain = shouldRunBootstrapDrain(options);
   const seedContextDrain = options.seedContextDrain === true;
   // Every seeded context is followed by runtime-wide drains; each one passes over the groups an earlier
-  // one left with nothing to apply. The final settle below still visits every group.
+  // one left with nothing to apply. The final settle below still visits every group once.
   const drainMemory = createProjectionDrainMemory(runtime.mountedContexts);
   const substepTimeoutMs = options.substepTimeoutMs;
   const catalogRecoveryTimeoutMs = options.catalogRecoveryTimeoutMs ?? substepTimeoutMs;
@@ -809,7 +809,7 @@ async function seedApiHostIfEmptyWithHeldBootstrapLock(
     // trailing non-subscribed events.
     if (!seedContextDrain) {
       await runSeedSubstep("projection-settle:all", substepTimeoutMs, (signal) =>
-        drainProjectionGroups(runtime, { signal, settleIdleCheckpoints: true }, runWithLease),
+        drainProjectionGroups(runtime, { signal, settleIdleCheckpoints: true }, runWithLease, drainMemory),
       );
     }
   }

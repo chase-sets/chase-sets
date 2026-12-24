@@ -1,4 +1,8 @@
-import { loadSubscriptionWriterReceipt, type ContextProjectionGroup } from "@chase-sets/bounded-context-runtime";
+import {
+  loadSubscriptionWriterReceipt,
+  type ContextProjectionGroup,
+  type RefreshedContextProjectionGroupStatus,
+} from "@chase-sets/bounded-context-runtime";
 import type { createProjectionReceiptPublisher } from "./control-plane";
 import {
   categoryHostFingerprint,
@@ -113,10 +117,66 @@ export function raceAbort<T>(work: Promise<T>, signal: AbortSignal, reason: () =
 // runs that recovery under the group lease (natively through recoverStep, or in
 // TypeScript), after which the next pass adopts the new generation.
 export class ProjectionDispatchRecoveryRequiredError extends Error {
-  constructor() {
+  /**
+   * `rebuiltTo`: how far each subscription's rows are current, by checkpoint key, when all
+   * that is left of the recovery is an unfinished rebuild (see rebuiltPositions).
+   */
+  constructor(readonly rebuiltTo?: ReadonlyMap<string, bigint>) {
     super("Projection dispatch needs group recovery; handback required.");
     this.name = "ProjectionDispatchRecoveryRequiredError";
   }
+}
+
+/**
+ * Whether the group is part way through a rebuild toward this build's revision that writes
+ * the rows readers see, and needs no reset first. Its rows are then current up to each
+ * checkpoint, except on a blocked stream, as the TypeScript runner treats them. A
+ * `generation-cutover` group rebuilds rows no reader sees yet, so it never counts.
+ */
+export function rebuildingInPlace(
+  group: Pick<ContextProjectionGroup, "projectionRevision" | "resetStrategy">,
+  revision: Pick<
+    RefreshedContextProjectionGroupStatus,
+    "recoveryRequired" | "rebuildingProjectionRevision" | "revisionSyncToken"
+  >,
+  recoveryRequired: boolean,
+): boolean {
+  const token = revision.revisionSyncToken;
+  return (
+    group.resetStrategy !== "generation-cutover" &&
+    !recoveryRequired &&
+    !revision.recoveryRequired &&
+    revision.rebuildingProjectionRevision === group.projectionRevision &&
+    token != null &&
+    "generation" in token
+  );
+}
+
+/**
+ * The positions of a group that is rebuildingInPlace, or undefined when any receipt is not
+ * current. `load` reads each receipt again, after the revision: a reset between the two
+ * would otherwise pair the new rebuild with positions it has not reached.
+ */
+export async function rebuiltPositions(
+  group: Pick<ContextProjectionGroup, "projectionRevision" | "resetStrategy">,
+  revision: Parameters<typeof rebuildingInPlace>[1],
+  members: readonly Readonly<{
+    checkpointKey: string;
+    status: Readonly<{ lastGlobalPosition: string; recoveryRequired?: boolean }>;
+  }>[],
+  load: (checkpointKey: string) => ReturnType<typeof loadSubscriptionWriterReceipt>,
+): Promise<ReadonlyMap<string, bigint> | undefined> {
+  if (
+    !rebuildingInPlace(
+      group,
+      revision,
+      members.some(({ status }) => status.recoveryRequired),
+    )
+  )
+    return undefined;
+  for (const { checkpointKey, status } of members)
+    if (!writerReceiptCurrent(await load(checkpointKey), status.lastGlobalPosition)) return undefined;
+  return new Map(members.map(({ checkpointKey, status }) => [checkpointKey, BigInt(status.lastGlobalPosition)]));
 }
 
 /**
@@ -401,7 +461,11 @@ export function createProjectionDispatch(
         revision.recoveryRequired ||
         status.recoveryRequired
       )
-        throw new ProjectionDispatchRecoveryRequiredError();
+        throw new ProjectionDispatchRecoveryRequiredError(
+          await rebuiltPositions(group, revision, [{ checkpointKey: binding.checkpointKey, status }], (key) =>
+            bounded(loadSubscriptionWriterReceipt(pool, key), signal),
+          ),
+        );
       if (
         revision.storedProjectionRevision !== binding.projectionRevision ||
         !status.initialized ||

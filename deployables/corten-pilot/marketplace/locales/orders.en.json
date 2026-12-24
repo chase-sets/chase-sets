@@ -11,6 +11,8 @@
   "detail.cancel.sale.confirm.description": "The buyer will receive a full refund, and this cancellation will be recorded in your seller cancellation rate.",
   "detail.cancel.sale.confirm.title": "Cancel this sale?",
   "detail.cancellation.window.fulfillment.started": "The seller has started packing. Contact support for help with this {projectionLabel}.",
+  "detail.cancellation.window.fulfillment.pending": "This {projectionLabel} can't be cancelled yet because its shipment is still being set up. Try again in a few minutes. If this doesn't change, contact support.",
+  "detail.cancellation.window.shipment.cancelled": "The shipment for this {projectionLabel} was cancelled. Contact support to cancel the {projectionLabel} too.",
   "detail.cancellation.window.open": "You can cancel this {projectionLabel} until the seller starts packing.",
   "detail.inventory.holds": "Inventory Holds",
   "detail.inventory.item": "Inventory item ",
