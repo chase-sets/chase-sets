@@ -277,9 +277,9 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
                                             <td>
                                                 <CellLabel>{o.od_status()}</CellLabel>
                                                 if run.status == "drift-alarm" {
-                                                    <span class={(Pill, Bad)}>{o.od_status_drift_alarm()}</span>
+                                                    <span class={toned(BadgeTone::Destructive)}>{o.od_status_drift_alarm()}</span>
                                                 } else {
-                                                    <span class={(Pill, Good)}>{o.od_status_ok()}</span>
+                                                    <span class={toned(BadgeTone::Success)}>{o.od_status_ok()}</span>
                                                 }
                                             </td>
                                             <td>

@@ -215,8 +215,8 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                     <p class={Muted}>{t.ri_description()}</p>
                 </div>
                 <div class={Connection} role="status" aria-live="polite">
-                    <span class={(Pill, Online)}>{t.ri_online()}</span>
-                    <span class={(Pill, Offline)}>{t.ri_offline()}</span>
+                    <span class={(toned(BadgeTone::Success), Online)}>{t.ri_online()}</span>
+                    <span class={(toned(BadgeTone::Destructive), Offline)}>{t.ri_offline()}</span>
                     <p class={(Muted, OfflineNote)}>{t.ri_offline_description()}</p>
                 </div>
             </header>
@@ -329,13 +329,13 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                             <h2 class={Heading}>{t.ri_existing_result()}</h2>
                             <p class={Muted}>{t.ri_existing_result_description()}</p>
                             if review {
-                                <span class={(Pill, Warning)}>{t.ri_exception_routed()}</span>
+                                <span class={toned(BadgeTone::Warning)}>{t.ri_exception_routed()}</span>
                                 <div class={Warn} role="status">
                                     <p class={Strong}>{t.ri_routed_to(&intake.disposition)}</p>
                                     <p>{t.ri_duplicate_description()}</p>
                                 </div>
                             } else {
-                                <span class={(Pill, Done)}>{t.ri_complete()}</span>
+                                <span class={toned(BadgeTone::Success)}>{t.ri_complete()}</span>
                                 <div class={Note} role="status">
                                     <p class={Strong}>{t.ri_double_scan_prevention()}</p>
                                     <p>{t.ri_duplicate_description()}</p>

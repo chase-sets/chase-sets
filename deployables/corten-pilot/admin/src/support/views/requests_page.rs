@@ -116,10 +116,10 @@ fn when(t: Sup, at: Option<&str>) -> String {
 fn Tag<'a>(words: &'a str, tone: &'a str) -> impl Render {
     html! {
         match tone {
-            "danger" => <span class={(Pill, Danger)}>{words}</span>,
-            "warning" => <span class={(Pill, Warning)}>{words}</span>,
-            "success" => <span class={(Pill, Success)}>{words}</span>,
-            _ => <span class={(Pill, Neutral)}>{words}</span>,
+            "danger" => <span class={toned(BadgeTone::Destructive)}>{words}</span>,
+            "warning" => <span class={toned(BadgeTone::Warning)}>{words}</span>,
+            "success" => <span class={toned(BadgeTone::Success)}>{words}</span>,
+            _ => <span class={toned(BadgeTone::Neutral)}>{words}</span>,
         }
     }
 }

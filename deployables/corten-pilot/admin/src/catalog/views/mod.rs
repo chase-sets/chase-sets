@@ -101,7 +101,6 @@ pub use validation::Validation;
 /// The area's components: its stylesheet, the UI kit's the integrations surfaces use, and
 /// corten-ui's toaster and combobox scripts.
 pub const COMPONENTS: &[Component] = &[
-    StatusPill,
     ListPage,
     DetailPage,
     CatalogDialog,
@@ -126,7 +125,6 @@ pub const COMPONENTS: &[Component] = &[
     ItemPage,
     platform::ui::accordion::Accordion,
     platform::ui::alert::Alert,
-    platform::ui::badge::Badge,
     platform::ui::card::Card,
     platform::ui::checkbox::Checkbox,
     platform::ui::dialog::Dialog,

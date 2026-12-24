@@ -132,9 +132,9 @@ pub fn AccountPage<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScre
         </div>
         <p class={Pills}>
             for badge in access::badges(t, account) {
-                <span class={(Pill, Badge)}>{&badge}</span>
+                <span class={toned(BadgeTone::Primary)}>{&badge}</span>
             }
-            <span class={Pill}>{access::account_status(t, &account.status)}</span>
+            <span class={toned(BadgeTone::Neutral)}>{access::account_status(t, &account.status)}</span>
         </p>
         if let Some(refusal) = &screen.refusal {
             <p class={Alert} role="alert">{refusal}</p>
@@ -293,7 +293,7 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Rend
             <h2 class={CardTitle}>{t.account_overview_lifecycle()}</h2>
             <p class={Muted}>{t.account_overview_lifecycle_description()}</p>
             <div class={Actions}>
-                <span class={Pill}>{access::account_status(t, &account.status)}</span>
+                <span class={toned(BadgeTone::Neutral)}>{access::account_status(t, &account.status)}</span>
                 if manage && account.status == "active" {
                     <Confirmed
                         p={p}
@@ -341,7 +341,7 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Rend
             } else {
                 <p class={Pills}>
                     for badge in &badges {
-                        <span class={(Pill, Badge)}>{badge}</span>
+                        <span class={toned(BadgeTone::Primary)}>{badge}</span>
                     }
                 </p>
             }
@@ -528,7 +528,7 @@ fn MembershipRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, m: &'a Mem
             </td>
             <td>
                 <CellLabel>{t.memberships_status()}</CellLabel>
-                <span class={Pill}>{access::membership_status(t, &m.status)}</span>
+                <span class={toned(BadgeTone::Neutral)}>{access::membership_status(t, &m.status)}</span>
             </td>
             <td>
                 if manage && m.status == "active" {
@@ -596,7 +596,7 @@ fn InvitationRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, i: &'a Inv
             </td>
             <td>
                 <CellLabel>{t.invitations_status()}</CellLabel>
-                <span class={Pill}>{access::invitation_status(t, &i.status)}</span>
+                <span class={toned(BadgeTone::Neutral)}>{access::invitation_status(t, &i.status)}</span>
             </td>
             <td>
                 if manage && i.status == "pending" {
@@ -711,9 +711,9 @@ fn UserCard<'a>(t: Acc, p: Pilot, id: &'a str, user: &'a User) -> impl Render {
                         <li>
                             <span>{contact_type(t, &method.kind)}": "{&method.value}</span>
                             if method.verified_at.is_some() {
-                                <span class={(Pill, Good)}>{t.user_detail_verified()}</span>
+                                <span class={toned(BadgeTone::Success)}>{t.user_detail_verified()}</span>
                             } else {
-                                <span class={(Pill, Warn)}>{t.user_detail_unverified()}</span>
+                                <span class={toned(BadgeTone::Warning)}>{t.user_detail_unverified()}</span>
                                 <Act
                                     id={id}
                                     intent="verify-user-contact-method"
@@ -870,7 +870,7 @@ fn KeyRow<'a>(t: Acc, p: Pilot, id: &'a str, key_: &'a ApiKey, manage: bool) -> 
             </td>
             <td>
                 <CellLabel>{t.api_keys_status()}</CellLabel>
-                <span class={Pill}>{access::api_key_status(t, &key_.status)}</span>
+                <span class={toned(BadgeTone::Neutral)}>{access::api_key_status(t, &key_.status)}</span>
             </td>
             <td>
                 if manage {
@@ -954,9 +954,9 @@ pub fn SessionPage<'a>(t: Acc, p: Pilot, screen: &'a SessionScreen) -> impl Rend
         </div>
         <p class={Pills}>
             if active {
-                <span class={(Pill, Good)}>{sessions::status(t, &session.status)}</span>
+                <span class={toned(BadgeTone::Success)}>{sessions::status(t, &session.status)}</span>
             } else {
-                <span class={(Pill, Warn)}>{sessions::status(t, &session.status)}</span>
+                <span class={toned(BadgeTone::Warning)}>{sessions::status(t, &session.status)}</span>
             }
         </p>
         if let Some(refusal) = &screen.refusal {

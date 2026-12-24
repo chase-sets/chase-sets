@@ -315,7 +315,7 @@ pub fn Pill<'a>(hue: Hue, label: &'a str) -> impl Render {
         Hue::Success => Success,
         Hue::Neutral => Neutral,
     };
-    html! { <span class={(Pill, tone)}>{label}</span> }
+    html! { <span class={toned(tone)}>{label}</span> }
 }
 
 /// The filters: a search and three choices, sent as the page's address (a `GET` form, so it

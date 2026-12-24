@@ -18,7 +18,7 @@ pub const INTAKE: &[Component] = &[IntakePage];
 /// Money Health's and Payout Operations' components: the UI kit's they use, then their stylesheet
 /// (their live status is the app's, `crate::views::LIVE`).
 pub const PAYOUTS: &[Component] =
-    &[platform::ui::alert::Alert, platform::ui::badge::Badge, platform::ui::card::Card, MoneyHealthPage];
+    &[platform::ui::alert::Alert, platform::ui::card::Card, MoneyHealthPage];
 /// Recovered Returns' components: its stylesheet.
 pub const RECOVERED: &[Component] = &[RecoveredPage];
 /// Commercial Terms' components: its stylesheet and script, and the sheets' dialog.

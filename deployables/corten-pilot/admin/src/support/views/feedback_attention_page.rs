@@ -20,9 +20,9 @@ use crate::{
 fn Priority<'a>(value: &'a str) -> impl Render {
     html! {
         match value {
-            "urgent" => <span class={(Pill, Danger)}>{value}</span>,
-            "high" => <span class={(Pill, Warning)}>{value}</span>,
-            _ => <span class={(Pill, Neutral)}>{value}</span>,
+            "urgent" => <span class={toned(BadgeTone::Destructive)}>{value}</span>,
+            "high" => <span class={toned(BadgeTone::Warning)}>{value}</span>,
+            _ => <span class={toned(BadgeTone::Neutral)}>{value}</span>,
         }
     }
 }
@@ -54,9 +54,9 @@ fn Row<'a>(t: Sup, item: &'a Item) -> impl Render {
             <td>
                 <CellLabel>{t.cfa_sla()}</CellLabel>
                 if item.sla.overdue {
-                    <span class={(Pill, Danger)}>{t.cfa_sla_breached()}</span>
+                    <span class={toned(BadgeTone::Destructive)}>{t.cfa_sla_breached()}</span>
                 } else {
-                    <span class={(Pill, Neutral)}>{&due}</span>
+                    <span class={toned(BadgeTone::Neutral)}>{&due}</span>
                 }
             </td>
             <td>

@@ -123,11 +123,11 @@ fn StatusPill<'a>(t: Ops, value: &'a str) -> impl Render {
     let words = status(t, value);
     html! {
         match value {
-            "dismissed" => <span class={(Pill, Neutral)}>{&words}</span>,
-            "auto-unlisted" => <span class={(Pill, Warning)}>{&words}</span>,
+            "dismissed" => <span class={toned(BadgeTone::Neutral)}>{&words}</span>,
+            "auto-unlisted" => <span class={toned(BadgeTone::Warning)}>{&words}</span>,
             "manually-unlisted" | "suspension-escalated" | "review-withdrawn" | "review-feedback-redacted"
-            | "review-reply-withdrawn" | "profile-display-name-redacted" => <span class={(Pill, Danger)}>{&words}</span>,
-            _ => <span class={(Pill, Accent)}>{&words}</span>,
+            | "review-reply-withdrawn" | "profile-display-name-redacted" => <span class={toned(BadgeTone::Destructive)}>{&words}</span>,
+            _ => <span class={toned(BadgeTone::Primary)}>{&words}</span>,
         }
     }
 }
@@ -437,9 +437,9 @@ fn RiskPill<'a>(t: Ops, value: &'a str) -> impl Render {
     let words = risk_status(t, value);
     html! {
         if value == "needs-review" {
-            <span class={(Pill, Warning)}>{&words}</span>
+            <span class={toned(BadgeTone::Warning)}>{&words}</span>
         } else {
-            <span class={(Pill, Neutral)}>{&words}</span>
+            <span class={toned(BadgeTone::Neutral)}>{&words}</span>
         }
     }
 }

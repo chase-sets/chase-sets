@@ -74,9 +74,9 @@ fn StatusPill<'a>(t: Sup, value: &'a str) -> impl Render {
     let words = status(t, value);
     html! {
         match value {
-            "new" => <span class={(Pill, Accent)}>{&words}</span>,
-            "reviewed" => <span class={(Pill, Success)}>{&words}</span>,
-            _ => <span class={(Pill, Neutral)}>{&words}</span>,
+            "new" => <span class={toned(BadgeTone::Primary)}>{&words}</span>,
+            "reviewed" => <span class={toned(BadgeTone::Success)}>{&words}</span>,
+            _ => <span class={toned(BadgeTone::Neutral)}>{&words}</span>,
         }
     }
 }

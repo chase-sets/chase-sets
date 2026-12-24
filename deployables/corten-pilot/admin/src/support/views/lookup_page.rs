@@ -61,7 +61,7 @@ pub fn LookupPage<'a>(t: Sup, screen: &'a LookupScreen) -> impl Render {
                             if let Some(status) = &found.status {
                                 <div>
                                     <dt>{t.lookup_result_status()}</dt>
-                                    <dd><span class={Pill}>{status}</span></dd>
+                                    <dd><span class={toned(BadgeTone::Neutral)}>{status}</span></dd>
                                 </div>
                             }
                         </dl>

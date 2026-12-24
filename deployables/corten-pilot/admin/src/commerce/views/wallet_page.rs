@@ -531,7 +531,7 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
                     <Figure label={t.ww_lifetime_debits()} value={money_display(t, &w.total_debited_amount, &w.currency_code)} />
                 </div>
                 <p class={Line}>
-                    <span class={(Pill, standing_tone)}>{standing}</span>
+                    <span class={toned(standing_tone)}>{standing}</span>
                     <span class={Muted}>{&updated}</span>
                 </p>
                 if let Some((tone, description)) = restricted {
@@ -598,12 +598,12 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
                                         <tr>
                                             <td>
                                                 <CellLabel>{t.ww_status()}</CellLabel>
-                                                <span class={(Pill, status_tone)}>{status_label(t, &row.status)}</span>
+                                                <span class={toned(status_tone)}>{status_label(t, &row.status)}</span>
                                                 <span class={(Muted, Words, Block)}>{&row.adjustment_id}</span>
                                             </td>
                                             <td>
                                                 <CellLabel>{t.ww_direction()}</CellLabel>
-                                                <span class={(Pill, direction_tone)}>{direction_label(t, &row.direction)}</span>
+                                                <span class={toned(direction_tone)}>{direction_label(t, &row.direction)}</span>
                                                 <span class={(Strong, Block)}>
                                                     {money_display(t, &row.amount, &row.currency_code)}
                                                 </span>
@@ -709,7 +709,7 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
                                             </td>
                                             <td>
                                                 <CellLabel>{t.ww_direction()}</CellLabel>
-                                                <span class={(Pill, direction_tone)}>{direction_label(t, &entry.direction)}</span>
+                                                <span class={toned(direction_tone)}>{direction_label(t, &entry.direction)}</span>
                                             </td>
                                             <td class={TableNumeric {}}>
                                                 <CellLabel>{t.ww_amount()}</CellLabel>

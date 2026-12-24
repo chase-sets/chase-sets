@@ -57,7 +57,7 @@ fn TermsBadge<'a>(words: &'a str, tone: &'static str) -> impl Render {
         "warning" => Warning,
         _ => Neutral,
     };
-    html! { <span class={(Pill, tone)}>{words}</span> }
+    html! { <span class={toned(tone)}>{words}</span> }
 }
 
 /// Two sets of terms side by side (`ComparisonModule`).

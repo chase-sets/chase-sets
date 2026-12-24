@@ -78,7 +78,7 @@ pub fn PolicyDetailPage<'a>(o: Ops, here: &'a Here, zone: &'a DrawZone, screen: 
                     } else {
                         for revision in &overview.upcoming {
                             <div class={Upcoming}>
-                                <span class={Tag}>
+                                <span class={toned(BadgeTone::Neutral)}>
                                     {o.policy_detail_scheduled_for(&when(o, here, &revision.effective_from)).to_string()}
                                 </span>
                                 <pre class={Json}>{pretty(&revision.value)}</pre>

@@ -163,20 +163,20 @@ pub fn WaitlistPage<'a>(t: Gro, screen: &'a WaitlistScreen) -> impl Render {
                                             </td>
                                             <td>
                                                 <CellLabel>{t.admin_role()}</CellLabel>
-                                                <span class={(Pill, Accent)}>{role(t, &item.role)}</span>
+                                                <span class={toned(BadgeTone::Info)}>{role(t, &item.role)}</span>
                                             </td>
                                             <td>
                                                 <CellLabel>{t.admin_interests()}</CellLabel>
                                                 <span class={Pills}>
                                                     for value in &item.interests {
-                                                        <span class={(Pill, Neutral)}>{interest(t, value)}</span>
+                                                        <span class={toned(BadgeTone::Neutral)}>{interest(t, value)}</span>
                                                     }
                                                 </span>
                                             </td>
                                             <td>
                                                 <CellLabel>{t.admin_referrals()}</CellLabel>
                                                 if item.referral_count > 0 {
-                                                    <span class={(Pill, Good)}>{t.number(item.referral_count).to_string()}</span>
+                                                    <span class={toned(BadgeTone::Success)}>{t.number(item.referral_count).to_string()}</span>
                                                 } else {
                                                     "0"
                                                 }

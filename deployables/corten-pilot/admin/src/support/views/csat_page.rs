@@ -342,7 +342,7 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
                                             </td>
                                             <td>
                                                 <CellLabel>{t.csat_state()}</CellLabel>
-                                                <span class={Pill}>{state(t, &item.state)}</span>
+                                                <span class={toned(BadgeTone::Neutral)}>{state(t, &item.state)}</span>
                                             </td>
                                             <td>
                                                 <CellLabel>{t.csat_version()}</CellLabel>

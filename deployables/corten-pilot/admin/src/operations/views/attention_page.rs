@@ -193,7 +193,7 @@ fn Row<'a>(t: Ops, item: &'a Item, head: &'a [&'static str; 6], index: usize) ->
     let description = format!("attention-item-{index}");
     html! {
         <tr class={Entry}>
-            <td data-label={head[0]}><span class={(Pill, tone)}>{label}</span></td>
+            <td data-label={head[0]}><span class={toned(tone)}>{label}</span></td>
             <td data-label={head[1]} id={&description} class={Words}>{summary(t, item)}</td>
             <td data-label={head[2]}>{source(t, &item.source)}</td>
             <td data-label={head[3]}>{when(t, &item.observed_at)}</td>

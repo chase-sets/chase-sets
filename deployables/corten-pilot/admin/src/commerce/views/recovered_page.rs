@@ -28,7 +28,7 @@ fn Status<'a>(status: &'a str) -> impl Render {
         "authenticity-review" | "awaiting-identification" => Warning,
         _ => Accent,
     };
-    html! { <span class={(Pill, tone)}>{status}</span> }
+    html! { <span class={toned(tone)}>{status}</span> }
 }
 
 fn when(t: Com, at: &str) -> String {
@@ -55,7 +55,7 @@ fn Figure<'a>(t: Com, label: &'a str, value: String, attention: bool) -> impl Re
             </th>
             <td>
                 <CellLabel>{t.rr_value()}</CellLabel>
-                <span class={(Pill, if attention { Warning } else { Good })}>{value}</span>
+                <span class={toned(if attention { BadgeTone::Warning } else { BadgeTone::Success })}>{value}</span>
             </td>
         </tr>
     }

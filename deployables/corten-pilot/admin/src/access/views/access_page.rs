@@ -174,11 +174,11 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
                                             </Cell>
                                             <Cell label={t.accounts_status()}>
                                                 if account.status == "active" {
-                                                    <span class={(Pill, Success)}>
+                                                    <span class={toned(BadgeTone::Success)}>
                                                         {access::account_status(t, &account.status)}
                                                     </span>
                                                 } else {
-                                                    <span class={(Pill, Warning)}>
+                                                    <span class={toned(BadgeTone::Warning)}>
                                                         {access::account_status(t, &account.status)}
                                                     </span>
                                                 }
@@ -333,7 +333,7 @@ fn AccountName<'a>(t: Acc, account: &'a Account, label: &'a str) -> impl Render 
             <span class={Named}>
                 <span>{&account.display_name}</span>
                 for badge in access::badges(t, account) {
-                    <span class={Badge} title={&badge}>{&badge}</span>
+                    <span class={toned(BadgeTone::Primary)} title={&badge}>{&badge}</span>
                 }
             </span>
         </td>

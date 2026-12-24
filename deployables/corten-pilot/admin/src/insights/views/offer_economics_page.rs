@@ -114,7 +114,7 @@ pub fn OfferEconomicsPage<'a>(o: Ops, snapshot: &'a Snapshot) -> impl Render {
             <section class={Card} aria-labelledby="oe-reserve">
                 <h2 class={Heading} id="oe-reserve">{o.oe_protection_reserve()}</h2>
                 if reserve.available {
-                    <p><span class={(Pill, Good)}>{o.oe_protection_reserve_available()}</span></p>
+                    <p><span class={toned(BadgeTone::Success)}>{o.oe_protection_reserve_available()}</span></p>
                     <dl class={KitStats { surface: StatsSurface::Cards }}>
                         <Figure label={o.oe_protection_reserve_contribution()} value={usd(o, &reserve.contribution_amount)} />
                         <Figure label={o.oe_protection_reserve_allowance()} value={usd(o, &reserve.allowance_amount)} />
@@ -123,7 +123,7 @@ pub fn OfferEconomicsPage<'a>(o: Ops, snapshot: &'a Snapshot) -> impl Render {
                         <Figure label={o.oe_protection_reserve_covered_orders()} value={n(reserve.covered_order_count)} />
                     </dl>
                 } else {
-                    <p><span class={(Pill, Neutral)}>{o.oe_protection_reserve_pending()}</span></p>
+                    <p><span class={toned(BadgeTone::Neutral)}>{o.oe_protection_reserve_pending()}</span></p>
                     <p class={Muted}>{reserve.reason.as_deref().unwrap_or("")}</p>
                 }
             </section>
