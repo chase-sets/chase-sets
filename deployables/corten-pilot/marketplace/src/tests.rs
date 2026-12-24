@@ -14761,27 +14761,29 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     for words in [
-        "Seller Listings Create, publish, and manage seller listings.",
+        "Seller Listings Set prices, publish, pause or withdraw what you sell.",
         "Listings available Account-wide listing control",
         "Before you turn off listings 2 active listings will be hidden from buyers",
         "Schedule away window",
         "Current cap: 5 open orders Open orders right now: 3 of 5 Counted live from your orders.",
-        "Active listings 2 Visible to buyers Draft listings 1 Not visible yet Paused listings 1 Hidden from buyers until resumed Withdrawn listings 0",
-        "Seller reliability Objective, event-derived signals from the last 90 days",
-        "On-time shipment rate 94.7% 38 shipments dispatched Cancellation rate 2.5% 40 orders, seller-caused only",
-        "Dispute rate Not enough orders yet",
+        "Active listings 2 Visible to buyers Draft listings 1 Not visible yet Paused listings 1 Hidden from buyers until resumed Withdrawn listings 0 No longer for sale",
+        "Seller reliability The last 90 days. Only you can see this.",
+        "On-time shipment rate 94.7% Shipments sent: 38 Cancellation rate 2.5% Only cancellations you caused. Orders: 40",
         "Charizard Active English",
-        "Charizard Draft English Shipping measure missing",
+        "Charizard Draft English Shipping size missing",
         "Raw Near Mint",
         "1 photo",
-        "$399.99 Marketplace $40.00. Net $359.99. Buyer shipping credit 2.5%",
-        "Main shelf Terms resolved Oct 20, 2026, 12:00 PM UTC",
+        "$399.99 You get $359.99 each after a $40.00 sales fee You put up to 2.5% of the price toward shipping and order protection",
+        "Location Main shelf",
         "Page 1 of 3",
-        "Fee Lock Report 1 fee lock record",
-        "Locked Fee $40.00 Seller net $359.99 Terms Source Standard seller terms",
+        "Locked sales fees 1 listing",
+        "Sales fee, each $40.00 $359.99 each after the fee Terms Standard seller terms",
     ] {
         assert!(page.contains(words), "{words}: {page}");
     }
+    // A rate with nothing behind it says only that.
+    let disputes = page.split_once("Dispute rate ").expect("the dispute rate").1;
+    assert!(disputes.starts_with("Not enough orders yet") && !page.contains("decided against you"), "{page}");
     // What marketplace reads, as it reads them.
     let reads = list_calls(&pilot, "/api/marketplace/account/");
     for read in [
@@ -14801,7 +14803,7 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
     assert_eq!(page.matches("All in stock").count(), 1, "{page}");
     // Each listing opens the pilot's page, and its box is in the bulk form.
     assert_eq!(hrefs(&html, "Open"), ["/account/listings/lst_active", "/account/listings/lst_draft"]);
-    assert_eq!(hrefs(&html, "Create Listing"), ["/account/listings/new"]);
+    assert_eq!(hrefs(&html, "Create listing"), ["/account/listings/new"]);
     assert!(html.contains(r#"<form id="bulk-form-id""#) || html.contains(r#"id="bulk-form""#), "{html}");
     assert!(
         html.contains(r#"<input type="checkbox" name="listingIds" value="lst_active" aria-label="Select Charizard">"#),
@@ -15202,8 +15204,8 @@ async fn a_change_to_the_accounts_listings_draws_the_counts_rows_and_report_agai
     let pilot = Pilot::new().await;
     let events = pilot.events(get("/account/listings/live?status=active", Some("lister")), 1).await;
     let data = &events[0].2;
-    assert!(data.contains(r#"id="listing-health-id""#) || data.contains("Listing health"), "{data}");
-    assert!(data.contains(r#"value="lst_active""#) && data.contains("Fee Lock Report"), "{data}");
+    assert!(data.contains(r#"id="listing-health-id""#) || data.contains("Listings by status"), "{data}");
+    assert!(data.contains(r#"value="lst_active""#) && data.contains("Locked sales fees"), "{data}");
     let calls = pilot.stand.calls.lock().unwrap().clone();
     let realtime = calls.iter().find(|c| c.path.starts_with("/api/realtime/account/events")).unwrap();
     assert!(realtime.path.contains("topic=account%3Aacc_seller%3Alistings"), "{}", realtime.path);
