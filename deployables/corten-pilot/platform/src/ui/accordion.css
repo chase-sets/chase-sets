@@ -5,6 +5,7 @@
   font-size: .875rem; font-weight: 500; list-style: none; cursor: pointer; border-radius: 2px;
 }
 .accordion > summary::-webkit-details-marker { display: none; }
+/* Not in the kit: asks for (hover: hover), so a tap leaves no hover style behind, until https://github.com/corten-run/corten/issues/3670 closes. */
 @media (hover: hover) { .accordion > summary:hover { text-decoration: underline; } }
 .accordion > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 /* The chevron is drawn, so a screen reader does not read it. */

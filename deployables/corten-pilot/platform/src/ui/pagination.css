@@ -5,6 +5,7 @@
   padding: 0 .625rem; box-sizing: border-box; font-size: var(--control-font-size); font-weight: 500; color: var(--foreground);
   text-decoration: none; border: 1px solid transparent; border-radius: calc(var(--radius) - 2px); transition: background-color .15s;
 }
+/* Not in the kit: asks for (hover: hover), so a tap leaves no hover style behind, until https://github.com/corten-run/corten/issues/3670 closes. */
 @media (hover: hover) { .page:hover, a.step:hover { background: var(--accent); color: var(--accent-foreground); } }
 .page:focus-visible, .step:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .page[aria-current="page"] { border-color: var(--input); background: var(--background); }

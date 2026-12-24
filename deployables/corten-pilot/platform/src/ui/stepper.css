@@ -16,6 +16,7 @@
   box-sizing: border-box; width: var(--control-height); height: var(--control-height); padding: 0; font: inherit; color: var(--foreground); background: var(--background);
   border: 1px solid var(--input); border-radius: calc(var(--radius) - 2px); cursor: pointer;
 }
+/* Not in the kit: asks for (hover: hover), so a tap leaves no hover style behind, until https://github.com/corten-run/corten/issues/3670 closes. */
 @media (hover: hover) { .stepper button:hover { background: var(--accent); } }
 .stepper button:disabled { opacity: .5; cursor: not-allowed; }
 /* The buttons step only with the script; without it they are not drawn, and the input is the

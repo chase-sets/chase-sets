@@ -6,6 +6,7 @@
   border: 1px solid var(--input); border-radius: calc(var(--radius) - 2px); cursor: pointer;
 }
 .menu [aria-haspopup="menu"][aria-expanded="true"] { background: var(--accent); color: var(--accent-foreground); }
+/* Not in the kit: asks for (hover: hover), so a tap leaves no hover style behind, until https://github.com/corten-run/corten/issues/3670 closes. */
 @media (hover: hover) { .menu [aria-haspopup="menu"]:hover { background: var(--accent); color: var(--accent-foreground); } }
 .menu [aria-haspopup="menu"]:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .menu [aria-haspopup="menu"]::after { content: ""; width: .35rem; height: .35rem; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-25%) rotate(45deg); opacity: .6; }

@@ -16,6 +16,7 @@
   }
   .select option { padding: .375rem .5rem; border-radius: calc(var(--radius) - 4px); }
   .select option:focus-visible { background: var(--accent); color: var(--accent-foreground); }
+  /* Not in the kit: asks for (hover: hover), so a tap leaves no hover style behind, until https://github.com/corten-run/corten/issues/3670 closes. */
   @media (hover: hover) { .select option:hover { background: var(--accent); color: var(--accent-foreground); } }
   .select option::checkmark { order: 1; margin-left: auto; }
 }

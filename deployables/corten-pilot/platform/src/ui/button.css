@@ -31,6 +31,7 @@
   @keyframes button-busy { to { rotate: 1turn; } }
 }
 .primary { background: var(--primary); color: var(--primary-foreground); }
+/* Not in the kit: asks for (hover: hover), so a tap leaves no hover style behind, until https://github.com/corten-run/corten/issues/3670 closes. */
 @media (hover: hover) { .primary:hover { background: color-mix(in oklab, var(--primary) 88%, var(--foreground)); } }
 .secondary { background: var(--secondary); color: var(--secondary-foreground); }
 @media (hover: hover) { .secondary:hover { background: color-mix(in oklab, var(--secondary) 92%, var(--foreground)); } }

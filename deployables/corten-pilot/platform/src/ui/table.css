@@ -14,6 +14,7 @@
 :where(.table) :where(th) { height: 2.5rem; font-weight: 500; color: var(--foreground); white-space: nowrap; overflow-wrap: normal; }
 .table tr { border-bottom: 1px solid var(--border); transition: background-color .15s; }
 .table > table > tbody > tr:last-child { border-bottom: 0; }
+/* Not in the kit: asks for (hover: hover), so a tap leaves no hover style behind, until https://github.com/corten-run/corten/issues/3670 closes. */
 @media (hover: hover) { .table > table > tbody > tr:hover { background: color-mix(in oklab, var(--muted) 50%, transparent); } }
 .table > table > tfoot { font-weight: 500; background: color-mix(in oklab, var(--muted) 50%, transparent); border-top: 1px solid var(--border); }
 .numeric { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; overflow-wrap: normal; }

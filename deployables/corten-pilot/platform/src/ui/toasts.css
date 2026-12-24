@@ -24,6 +24,7 @@
   flex: none; padding: .125rem .5rem; font: inherit; font-size: .75rem; font-weight: 500; color: var(--muted-foreground);
   background: transparent; border: 1px solid var(--border); border-radius: calc(var(--radius) - 4px); cursor: pointer;
 }
+/* Not in the kit: asks for (hover: hover), so a tap leaves no hover style behind, until https://github.com/corten-run/corten/issues/3670 closes. */
 @media (hover: hover) { .toasts [role="status"] + button:hover { color: var(--foreground); background: var(--accent); } }
 .toasts [role="status"] + button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 @media (prefers-reduced-motion: no-preference) {
