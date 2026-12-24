@@ -341,11 +341,15 @@ async function resolveCartLines(
        line.item_language_code,
        line.item_title,
        line.item_subtitle,
-       line.item_image_url,
-       line.item_image_srcset,
-       line.item_image_loading_url,
-       line.item_image_loading_alt,
-       line.item_image_loading_srcset,
+       -- The catalog's current picture wins: older lines kept whatever picture their request sent.
+       COALESCE(picture.image_url, line.item_image_url) AS item_image_url,
+       CASE WHEN picture.image_url IS NULL THEN line.item_image_srcset ELSE picture.asset_srcset END
+         AS item_image_srcset,
+       COALESCE(picture.fallback_url, line.item_image_loading_url) AS item_image_loading_url,
+       CASE WHEN picture.fallback_url IS NULL THEN line.item_image_loading_alt ELSE picture.fallback_alt END
+         AS item_image_loading_alt,
+       CASE WHEN picture.fallback_url IS NULL THEN line.item_image_loading_srcset ELSE picture.fallback_srcset END
+         AS item_image_loading_srcset,
        line.selected_options,
        line.product_summary,
        line.quantity,
@@ -366,6 +370,8 @@ async function resolveCartLines(
        line.created_at,
        line.updated_at
      FROM winning_lines AS line
+     LEFT JOIN checkout_catalog_item_pictures AS picture
+       ON picture.catalog_item_id = line.catalog_catalog_item_id
      LEFT JOIN LATERAL (
        SELECT COALESCE(
          json_agg(

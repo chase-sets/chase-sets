@@ -5350,7 +5350,6 @@
           "accountId",
           "catalogItemId",
           "productId",
-          "itemTitle",
           "quantity",
           "idempotencyKey",
           "confirmationText"
@@ -5370,15 +5369,15 @@
           },
           "itemTitle": {
             "type": "string",
-            "description": "Buyer-visible item title snapshot."
+            "description": "Ignored. The cart shows the catalog's item title."
           },
           "itemSubtitle": {
             "type": "string",
-            "description": "Optional buyer-visible item subtitle snapshot."
+            "description": "Ignored. The cart shows the catalog's item subtitle."
           },
           "itemImageUrl": {
             "type": "string",
-            "description": "Optional buyer-visible item image URL snapshot."
+            "description": "Ignored. The cart shows the catalog's picture."
           },
           "selectedOptions": {
             "type": "array",
@@ -5405,7 +5404,7 @@
           },
           "productSummary": {
             "type": "string",
-            "description": "Optional buyer-visible product summary."
+            "description": "Ignored. The cart shows the catalog's names for the selected options."
           },
           "quantity": {
             "type": "integer",

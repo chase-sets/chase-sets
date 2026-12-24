@@ -283,15 +283,7 @@ export const mcpToolCatalog = [
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      required: [
-        "accountId",
-        "catalogItemId",
-        "productId",
-        "itemTitle",
-        "quantity",
-        "idempotencyKey",
-        "confirmationText",
-      ],
+      required: ["accountId", "catalogItemId", "productId", "quantity", "idempotencyKey", "confirmationText"],
       properties: {
         accountId: {
           type: "string",
@@ -307,15 +299,15 @@ export const mcpToolCatalog = [
         },
         itemTitle: {
           type: "string",
-          description: "Buyer-visible item title snapshot.",
+          description: "Ignored. The cart shows the catalog's item title.",
         },
         itemSubtitle: {
           type: "string",
-          description: "Optional buyer-visible item subtitle snapshot.",
+          description: "Ignored. The cart shows the catalog's item subtitle.",
         },
         itemImageUrl: {
           type: "string",
-          description: "Optional buyer-visible item image URL snapshot.",
+          description: "Ignored. The cart shows the catalog's picture.",
         },
         selectedOptions: {
           type: "array",
@@ -339,7 +331,7 @@ export const mcpToolCatalog = [
         },
         productSummary: {
           type: "string",
-          description: "Optional buyer-visible product summary.",
+          description: "Ignored. The cart shows the catalog's names for the selected options.",
         },
         quantity: {
           type: "integer",

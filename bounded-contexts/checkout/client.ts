@@ -87,7 +87,8 @@ export type CheckoutSelectedListingSnapshotInput = Readonly<{
 export type AddCheckoutCartLineRequest = Readonly<{
   catalogItemId: string;
   productId: string;
-  itemTitle: string;
+  /** Accepted from older callers and ignored, like every item word and picture below: the catalog supplies them. */
+  itemTitle?: string;
   itemSubtitle?: string | null;
   itemImageUrl?: string | null;
   itemImageSrcSet?: string | null;
@@ -201,7 +202,8 @@ export type CreateBuyNowCheckoutSessionRequest = CheckoutEntryAttemptInput &
       listingId: string;
       catalogItemId: string;
       productId: string;
-      itemTitle: string;
+      /** Accepted from older callers and ignored, like `itemSubtitle` and `productSummary`: the catalog supplies them. */
+      itemTitle?: string;
       itemSubtitle?: string | null;
       selectedOptions: readonly CheckoutSelectedOptionInput[];
       productSummary?: string | null;
@@ -219,7 +221,8 @@ export type CreateOfferIntentCheckoutSessionRequest = CheckoutEntryAttemptInput 
       type: "offer-intent";
       catalogItemId: string;
       productId: string;
-      itemTitle: string;
+      /** Accepted from older callers and ignored, like `itemSubtitle` and `productSummary`: the catalog supplies them. */
+      itemTitle?: string;
       itemSubtitle?: string | null;
       selectedOptions: readonly CheckoutSelectedOptionInput[];
       productSummary?: string | null;
