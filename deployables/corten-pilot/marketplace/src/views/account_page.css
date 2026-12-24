@@ -361,10 +361,6 @@
   justify-self: center;
   width: 100%;
   max-width: 10rem;
-  height: auto;
-  aspect-ratio: 2.5 / 3.5;
-  object-fit: contain;
-  border-radius: var(--radius-md);
 }
 .listing-body {
   display: grid;

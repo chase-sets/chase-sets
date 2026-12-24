@@ -2534,6 +2534,12 @@ fn sell_confirmations(stand: &Stand, method: &Method, path: &str, headers: &Head
                 "quantity": 3, "remainingQuantity": 0, "detail": "Pikachu: confirmed.", "references": { "listingId": "lst_listed" } }],
             "sideEffects": { "sale": "not-applicable" },
         }),
+        (None, "slc_chk_kept") => json!({
+            "acceptedOfferCount": 0, "publishedListingCount": 0, "skippedLineCount": 1,
+            "lineOutcomes": [{ "lineId": "sll_product", "itemTitle": "Pikachu", "status": "skipped", "action": "kept-in-sell-list",
+                "quantity": 3, "remainingQuantity": 3, "detail": "Pikachu: kept in your Sell List.", "references": {} }],
+            "sideEffects": { "sale": "not-applicable" },
+        }),
         (None, _) if waits_for(headers).as_deref() == Some("75") => {
             return Some(refusal(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -4939,8 +4945,8 @@ async fn the_cart_shows_each_line_the_total_and_the_lower_price_the_api_offers()
         assert!(form.contains(&format!(">{label}</button>")), "{form}");
     }
     assert!(forms.iter().all(|f| !f.contains("data-patch")), "the browser follows each form's redirect to marketplace: {html}");
-    // A line without a picture shows the game-neutral placeholder, not a card back.
-    assert!(html.contains(r#"src="http://localhost:7753/fake-cdn/assets/product-image-placeholder.svg""#), "{html}");
+    // A line without a picture shows the neutral outline, not a card back or another file.
+    assert!(html.contains("data-missing-picture") && !html.contains("product-image-placeholder"), "{html}");
     assert!(!html.contains("<script>"), "the page needs no inline script");
 
     let reads = cart_calls(&pilot);
@@ -7023,7 +7029,7 @@ async fn an_account_takes_an_offer_as_a_seller_and_needs_to_manage_offers() {
     let (status, _, html) = pilot.send(post(SELL_LIST, "buyer", &add(9, LOST), false)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
     assert!(text(&html).contains("This action could not be confirmed."), "{html}");
-    let retry = forms_to(&html, SELL_LIST).into_iter().find(|f| f.contains("Retry the same action")).expect("a retry");
+    let retry = forms_to(&html, SELL_LIST).into_iter().find(|f| f.contains("Try this action again")).expect("a retry");
     assert!(
         retry.contains(&format!(r#"name="attempt" value="{LOST}""#)) && retry.contains(r#"name="quantity" value="9""#),
         "{retry}"
@@ -8039,7 +8045,7 @@ async fn similar_items_are_cards_under_the_market_book_and_a_failed_read_leaves_
     // Each card's View item is the item's page here, by its slug or else its id, and names its card.
     assert_eq!(hrefs(section, "View item"), ["/items/blastoise", "/items/bulbasaur", "/items/cat_mew"]);
     assert!(section.contains(r#"aria-describedby="similar-cat_blastoise""#) && section.contains(r#"id="similar-cat_blastoise""#));
-    // The search card's rendition with its widths; else the card back at its card size; else none.
+    // The search card's rendition with its widths; else the card back at its card size; else the outline.
     assert!(
         section.contains(concat!(
             r#"src="http://localhost:7753/fake-cdn/blastoise-164.webp" "#,
@@ -8056,7 +8062,7 @@ async fn similar_items_are_cards_under_the_market_book_and_a_failed_read_leaves_
         )),
         "{section}"
     );
-    assert!(section.contains(r#"role="img" aria-label="Mew""#), "{section}");
+    assert_eq!(section.matches("data-missing-picture").count(), 1, "{section}");
     // A failed read: the page without them.
     let (status, _, html) = pilot.send(get("/items/unlisted", None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
@@ -8480,7 +8486,7 @@ async fn search_sends_its_terms_and_draws_results_filters_and_load_more() {
     }
     assert!(!read.contains_key("priceMax"), "a price with a leading zero is no price: {read:?}");
     assert_eq!(html.matches(r#"<li id="result-"#).count(), 24);
-    assert_eq!(html.matches(r#"class="search-page__no-image" role="img" aria-label="No image yet""#).count(), 24);
+    assert_eq!(html.matches("data-missing-picture").count(), 24);
     assert!(html.contains("Showing 24 of 30 results in All Categories"), "{html}");
     // A result links to its item with the dimension filter, Buy first when it has listings.
     assert!(html.contains(r#"href="/items/card-1?dimension.dim_grade=chc_10""#), "{html}");
@@ -8821,7 +8827,7 @@ async fn the_home_page_shows_the_featured_categories_and_the_newest_items_until_
         "home shelf links keep Corten prefetch enabled: {html}"
     );
     assert_eq!(html.matches(">View item</a>").count(), 3, "{html}");
-    assert_eq!(html.matches("No image yet").count(), 6, "missing catalog art has an intentional label: {html}");
+    assert_eq!(html.matches("No image yet").count(), 3, "missing catalog art has an intentional label: {html}");
     assert!(html.contains(r#"href="/items/card-1">View item</a>"#), "{html}");
     assert!(!html.contains(r#"href="/items/card-1" data-no-prefetch"#), "home item cards keep Corten prefetch enabled: {html}");
     // The shelf is in place of the results, and the address it stands for is the search's.
@@ -9227,8 +9233,8 @@ async fn an_accounts_page_shows_its_standing_chips_feedback_reviews_and_listings
         html.contains(r#"href="/listings/psa-8">View listing</a>"#) && html.contains(r#"href="/items/charizard">Compare</a>"#),
         "{html}"
     );
-    // Every listing card shows the game-neutral placeholder.
-    assert!(html.contains(r#"src="http://localhost:7753/fake-cdn/assets/product-image-placeholder.svg""#), "{html}");
+    // The account's listings have no pictures to show, so every card has the neutral outline.
+    assert!(html.contains("data-missing-picture") && !html.contains("product-image-placeholder"), "{html}");
 }
 
 #[tokio::test]
@@ -10850,7 +10856,7 @@ async fn pick_list_keeps_counts_through_search_pictures_and_shows_where_each_cop
     assert!(filtered.contains("No items match") && !filtered.contains(r#"name="picked""#), "{filtered}");
     let (_, _, pictures) = pilot.send(post(uri, "shipper", &format!("{counted}&view=pictures&query=900987650"), false)).await;
     assert!(
-        pictures.contains(r#"alt="""#)
+        pictures.contains("data-missing-picture")
             && pictures.contains("SHOP-31")
             && pictures.contains("SHOP-32")
             && pictures.contains("Done, 1 missing")
@@ -23563,9 +23569,9 @@ async fn an_accounts_sell_list_shows_each_lines_readiness_the_payout_in_cents_an
     assert!(html.contains(r#"<meta name="robots" content="noindex""#), "{html}");
     assert_eq!(hrefs(&html, "Sell List").first(), Some(&"/account/sell-list"), "the bar's Sell List is the pilot's");
     let page = text(&html);
-    // 2 offered at 17.75 (35.50), and 2 of the product's 3 to off_short; a listing for the third at 20.00.
+    // 2 offered at 17.75, and 2 of the product's 3 to off_short; a listing for the third at 20.00.
     // Each sold unit nets 16.86 (4 of them, 67.44) and pays 0.89 (3.56).
-    for words in ["$35.50", "$20.00", "$3.56", "$67.44", "Pikachu", "Collector Zero"] {
+    for words in ["$17.75", "$20.00", "$3.56", "$67.44", "Pikachu", "Collector Zero"] {
         assert!(page.contains(words), "{words}: {page}");
     }
     assert!(!page.contains("Needs action"), "{page}");
@@ -23581,7 +23587,7 @@ async fn an_accounts_sell_list_shows_each_lines_readiness_the_payout_in_cents_an
     assert!(!html.contains(r#"name="photoId" value="ph_front""#), "{html}");
     assert!(!html.contains(r#"name="listingPhoto""#), "{html}");
     // The latest seller confirmation, with its support reference.
-    assert!(page.contains("Latest seller confirmation") && page.contains("CS-SL-01J"), "{page}");
+    assert!(page.contains("Your last confirmation") && page.contains("CS-SL-01J"), "{page}");
     // The readiness, the totals and the payout readiness are Checkout's review's, for this page.
     let calls = sell_list_calls(&pilot);
     assert!(calls.iter().any(|c| c == "GET /api/marketplace/account/sell-list"), "{calls:?}");
@@ -23599,7 +23605,7 @@ async fn a_line_missing_evidence_or_payouts_not_set_up_holds_continue_back_and_s
     assert!(page.contains("Evidence needs action") && page.contains("Add the required photo for this view."), "{page}");
     assert!(html.contains(r#"value="review-sell-list-checkout" disabled"#), "{html}");
     assert!(html.contains(r#"action="/account/sell-list/evidence" enctype="multipart/form-data""#), "{html}");
-    assert!(page.contains("Resolve 1 item before seller checkout starts. Offer acceptance is unavailable."), "{page}");
+    assert!(page.contains("Fix 1 item to continue. No offers can be accepted until then."), "{page}");
 
     let (status, _, html) = pilot.send(get(SELL_LIST_PAGE, Some("lookout"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
@@ -23607,16 +23613,17 @@ async fn a_line_missing_evidence_or_payouts_not_set_up_holds_continue_back_and_s
     assert!(html.contains(r#"value="review-sell-list-checkout" disabled"#), "{html}");
     let page = text(&html);
     // Every line is ready, so the payout holds acceptance back, and each requirement is said once.
-    assert!(page.contains("Offer acceptance unavailable Offer acceptance is unavailable until payout setup is ready."), "{page}");
+    assert!(page.contains("You can accept offers once your payout setup is ready."), "{page}");
+    assert!(!page.contains("Some items need your attention"), "{page}");
     assert!(
         page.contains(
-            "Payout setup required Complete payout setup before accepting offers or creating fallback listings. \
+            "Payout setup needed Finish payout setup before you accept offers or list items. \
              Add a bank account for payouts Complete payout provider onboarding Review additional payout setup requirements"
         ),
         "{page}"
     );
     assert_eq!(page.matches("Add a bank account for payouts").count(), 1, "{page}");
-    assert!(page.contains("Payout readiness Setup required"), "{page}");
+    assert!(page.contains("Payout setup Setup required"), "{page}");
 
     for (session, readiness, description) in [
         ("lookout_pending", "Verification pending", "Payout verification is pending."),
@@ -23625,8 +23632,8 @@ async fn a_line_missing_evidence_or_payouts_not_set_up_holds_continue_back_and_s
         let (status, _, html) = pilot.send(get(SELL_LIST_PAGE, Some(session))).await;
         assert_eq!(status, StatusCode::OK, "{html}");
         let page = text(&html);
-        assert!(page.contains(&format!("Payout readiness {readiness}")), "{session}: {page}");
-        assert!(page.contains(&format!("Payout setup required {description}")), "{session}: {page}");
+        assert!(page.contains(&format!("Payout setup {readiness}")), "{session}: {page}");
+        assert!(page.contains(&format!("Payout setup needed {description}")), "{session}: {page}");
     }
     let (_, _, html) = pilot.send(get(SELL_LIST_PAGE, Some("lookout_restricted"))).await;
     assert!(text(&html).contains("Provide identity verification documents"), "{html}");
@@ -23643,7 +23650,7 @@ async fn a_guest_sees_their_sell_list_with_the_standard_terms_and_continues_to_r
     let (status, _, html) = pilot.send(with_guest(get(SELL_LIST_PAGE, None), None, "anon_one")).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Create an account to continue seller checkout") && page.contains("Pikachu"), "{page}");
+    assert!(page.contains("Create an account to sell these") && page.contains("Pikachu"), "{page}");
     assert!(!html.contains(r#"name="bulkOfferId""#), "a guest picks no offers: {html}");
     let calls = sell_list_calls(&pilot);
     assert!(calls.contains(&"GET /api/marketplace/guest/sell-list/composite-review".to_owned()), "{calls:?}");
@@ -23746,12 +23753,12 @@ async fn a_sell_list_still_catching_up_reads_itself_again_and_a_missing_line_say
     // A seller confirmation still being saved waits for it; once it is there, it shows.
     let waiting = format!("{SELL_LIST_PAGE}?confirmation=preparing&pendingConfirmationId=slc_new");
     let (_, _, html) = pilot.send(get(&waiting, Some("trader"))).await;
-    assert!(html.contains("data-corten-read-again") && !text(&html).contains("Latest seller confirmation"), "{html}");
+    assert!(html.contains("data-corten-read-again") && !text(&html).contains("Your last confirmation"), "{html}");
     let confirmation = "sell-checkout-confirmation".to_owned();
     assert_eq!(post_write_outcomes(), [("handoff_pending", "pending_empty_state", "missing-after-write", confirmation)]);
     let arrived = format!("{SELL_LIST_PAGE}?confirmation=preparing&pendingConfirmationId=slc_01J");
     let (_, _, html) = pilot.send(get(&arrived, Some("trader"))).await;
-    assert!(!html.contains("data-corten-read-again") && text(&html).contains("Latest seller confirmation"), "{html}");
+    assert!(!html.contains("data-corten-read-again") && text(&html).contains("Your last confirmation"), "{html}");
     assert_eq!(post_write_outcomes(), []);
 }
 
@@ -23808,7 +23815,7 @@ async fn remove_and_decline_selected_write_and_read_the_sell_list_after_them() {
     assert!(shown.contains("Offer match has already been declined."), "{html}");
     assert!(shown.contains("Declined") && shown.contains("Not confirmed") && !shown.contains("Not sent"), "{shown}");
     assert_eq!(batches(&pilot), before);
-    let retry = forms_to(&html, SELL_LIST_PAGE).into_iter().find(|f| f.contains("Retry the same action")).expect("a retry");
+    let retry = forms_to(&html, SELL_LIST_PAGE).into_iter().find(|f| f.contains("Try this action again")).expect("a retry");
     for field in [
         format!(r#"name="attemptId" value="{ATTEMPT}""#),
         r#"name="declinedLineId" value="sll_offer""#.to_owned(),
@@ -23846,7 +23853,7 @@ async fn remove_and_decline_selected_write_and_read_the_sell_list_after_them() {
     let (status, _, html) = pilot.send(post(SELL_LIST_PAGE, "trader", &body, false)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
     assert!(text(&html).contains("This action could not be confirmed."), "{html}");
-    let retry = forms_to(&html, SELL_LIST_PAGE).into_iter().find(|f| f.contains("Retry the same action")).expect("a retry");
+    let retry = forms_to(&html, SELL_LIST_PAGE).into_iter().find(|f| f.contains("Try this action again")).expect("a retry");
     assert!(
         retry.contains(&format!(r#"name="attemptId" value="{UNKNOWN}""#)) && retry.contains(r#"value="sll_unknown""#),
         "{retry}"
@@ -24080,7 +24087,7 @@ async fn seller_checkout_shows_the_reviewed_lines_the_payout_and_one_form_from_t
         "$67.44",
         "$33.72",
         "Selected offer",
-        "Product line",
+        "Best offers or a new listing",
         "New listing: 1 at $21.00 each",
         "After sales fees, before shipping and order protection, for the offers you accept in this sale. New listings pay when they sell.",
     ] {
@@ -24089,9 +24096,9 @@ async fn seller_checkout_shows_the_reviewed_lines_the_payout_and_one_form_from_t
     for gross in ["$95.50", "$35.50", "$60.00", "Not quoted yet"] {
         assert!(!page.contains(gross), "{gross}: {page}");
     }
-    // Seller readiness is not assessed on entry: checkout's confirm tells it, so the row has no
-    // verdict and no status.
-    assert!(page.contains("Not yet assessed"), "{page}");
+    // Seller readiness is not assessed on entry: checkout's confirm tells it, so the page says when
+    // it is checked and gives no verdict or status.
+    assert!(!page.contains("Seller readiness") && !page.contains("Not yet assessed"), "{page}");
     assert!(page.contains("We check your account and shipping choices when you confirm, before anything is sold."), "{page}");
     // This form's button is the sale itself, so the page says so and never calls it only a review.
     assert!(page.contains("Confirm sale") && page.contains("This is the last step."), "{page}");
@@ -24233,7 +24240,6 @@ async fn checkouts_reasons_for_a_seller_not_ready_fall_on_their_fields() {
         let (status, _, html) = pilot.send(post(&at, "trader", &sell_form(&[]), false)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{session}: {html}");
         assert!(text(&html).contains(words), "{session}: {html}");
-        assert!(!text(&html).contains("Not yet assessed"), "the refusal says it, not the row: {session}");
         for name in ["labelPreference", "payoutMethod"] {
             let marked = html.contains(&format!(r#"<select name="{name}" required aria-invalid="true""#));
             assert_eq!(marked, field == Some(name), "{session} {name}: {html}");
@@ -24306,7 +24312,8 @@ async fn confirming_sends_the_kept_review_to_checkout_which_hands_it_off_and_the
     let (status, _, html) = pilot.send(get(&to, Some("trader"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Sale confirmed") && page.contains("Pikachu: confirmed."), "{page}");
+    assert!(page.contains("Sale confirmed") && page.contains("Pikachu"), "{page}");
+    assert!(page.contains("The offers below are accepted and your new listings are published."), "{page}");
     assert!(html.contains(r#"<meta name="robots" content="noindex""#), "{html}");
 
     // The same form again goes to the saved confirmation and hands nothing off twice.
@@ -24328,7 +24335,7 @@ async fn a_handoff_checkout_reports_stopped_shows_each_lines_result_and_holds_th
     // The handoff stopped part way: what each line came to, the form held and offered again.
     assert!(page.contains("This action completed only partly."), "{page}");
     assert!(page.contains("Completed") && page.contains("Not confirmed"), "{page}");
-    assert!(html.contains(r#"type="submit" disabled"#) && page.contains("Retry the same action"), "{html}");
+    assert!(html.contains(r#"type="submit" disabled"#) && page.contains("Try this action again"), "{html}");
 
     // An offer accepted already, not as this sale (chase-sets/chase-sets#9995): Checkout's words,
     // the line not applied, and no way back to the Sell List it did not ask for.
@@ -24350,7 +24357,9 @@ async fn a_confirm_whose_answer_is_lost_is_looked_up_and_one_not_found_waits_for
     let (status, _, html) = pilot.send(post("/checkout/sell/session/chk_gone", "trader", &sell_form(&[]), false)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
     assert!(text(&html).contains("This action could not be confirmed."), "{html}");
-    let retry = html.split("<form").find(|f| f.contains("Retry the same action")).expect("a retry");
+    // Some of it may be done, so the page does not promise that nothing is sold yet.
+    assert!(!text(&html).contains("Nothing is sold"), "{html}");
+    let retry = html.split("<form").find(|f| f.contains("Try this action again")).expect("a retry");
     assert!(
         retry.contains(r#"name="readinessSnapshotId" value="srs_1""#) && retry.contains(r#"name="termsAccepted""#),
         "{retry}"
@@ -24406,6 +24415,13 @@ async fn the_confirmation_waits_for_its_write_and_says_when_it_was_not_saved() {
     let page = text(&html);
     assert!(page.contains("Listings published") && page.contains("No offers were accepted."), "{page}");
     assert!(!page.contains("Sale confirmed"), "{page}");
+
+    // Neither happened, and it says so.
+    let (status, _, html) = pilot.send(get("/checkout/sell/session/chk_kept/confirmation", Some("trader"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(page.contains("Nothing was sold or listed"), "{page}");
+    assert!(!page.contains("Sale confirmed") && !page.contains("Listings published"), "{page}");
 
     let (status, headers, _) = pilot.send(get("/checkout/sell/session/chk_none/confirmation", Some("trader"))).await;
     assert_eq!(status, StatusCode::SEE_OTHER);

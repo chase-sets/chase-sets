@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
-import { axeRules, paintedContrast } from "./forced-colors.mjs";
+import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
 const origin = process.argv[2];
@@ -56,7 +56,11 @@ async function check(page, name, theme, js, forced) {
     );
   assert.deepEqual(small, [], `${name} has small tap targets`);
   if (js) {
-    if (forced) assert.deepEqual(await paintedContrast(main), [], "forced colors keep text readable");
+    if (forced) {
+      assert.deepEqual(await paintedContrast(main), [], "forced colors keep text readable");
+      const unmarked = await unmarkedChoices(page.locator("body"));
+      assert.deepEqual(unmarked, [], `${name} marks each current choice in forced colors`);
+    }
     if (!(await page.evaluate(() => Boolean(window.axe)))) await page.evaluate(axe.source);
     const findings = await main.evaluate(
       async (element, rules) =>
