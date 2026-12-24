@@ -306,6 +306,9 @@ pub struct InventoryScreen {
     /// The items did not answer: `load_error` says so, and the page claims nothing about them.
     #[serde(skip)]
     pub items_unread: bool,
+    /// The locations did not answer, so none being here does not mean there are none.
+    #[serde(skip)]
+    pub locations_unread: bool,
     #[serde(skip)]
     pub place: Place,
 }
@@ -381,6 +384,7 @@ async fn render(
     let (t, p): (InventoryMsg, Pilot) = (req.t(), req.t());
     let mut slow = Vec::new();
     let items_unread = items.is_err();
+    let locations_unread = locations.is_err();
     let mut items = match items {
         Ok(items) => items,
         Err(error) if temporary(&error) => {
@@ -417,6 +421,7 @@ async fn render(
         unlisted,
         can_list: viewer.actor.can(LISTINGS_MANAGE),
         items_unread,
+        locations_unread,
         place: Place { sale: sale.as_ref().map(|s| s.item_id.clone()).or_else(|| place.sale.clone()), ..place.clone() },
     };
     // A refused form, or the picker asking the page again: only that form is drawn again, in place.

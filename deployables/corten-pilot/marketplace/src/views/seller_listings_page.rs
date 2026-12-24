@@ -633,7 +633,7 @@ fn Health<'a>(t: SellerListingsMsg, counts: &'a StatusCounts, filters: &'a Filte
                                 <Icon glyph={glyphs::CHEVRON_RIGHT} />
                             </a>
                         </dt>
-                        <dd class={Big}>{count}</dd>
+                        <dd class={Big}>{t.number(count)}</dd>
                         <dd class={Hint} id={format!("listing-status-{status}")}>{hint}</dd>
                     </div>
                 }

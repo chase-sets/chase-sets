@@ -17,7 +17,7 @@ use platform::{
     ui::stack::{Gap, Stack as KitStack},
 };
 
-use super::on_marketplace;
+use super::{on_marketplace, order_page::display_reference};
 use crate::{
     marketplace_attempt::Locked,
     order_review::{OrderReviewScreen, PROBLEMS, ReviewInput},
@@ -56,10 +56,11 @@ pub fn OrderReviewPage<'a>(t: ReviewsMsg, p: Pilot, screen: &'a OrderReviewScree
     let o = &screen.opportunity;
     let counterparty = o.subject_display_name.as_deref().unwrap_or(&o.subject_account_id);
     let role = if o.author_role == "buyer" { "seller" } else { "buyer" };
+    let order = display_reference(&o.order_id);
     let description = t
         .write_feedback_description(crate::text::reviews_msg::WriteFeedbackDescription {
             counterparty_role: role,
-            order_id: &o.order_id,
+            order_id: &order,
         })
         .to_string();
     html! {
@@ -77,15 +78,11 @@ pub fn OrderReviewPage<'a>(t: ReviewsMsg, p: Pilot, screen: &'a OrderReviewScree
                     <dl class={Facts}>
                         <div>
                             <dt>{term(t.write_order())}</dt>
-                            <dd>{&o.order_id}</dd>
+                            <dd>{&order}</dd>
                         </div>
                         <div>
                             <dt>{term(t.write_counterparty())}</dt>
                             <dd>{counterparty}</dd>
-                        </div>
-                        <div>
-                            <dt>{t.write_reviews()}</dt>
-                            <dd>{role}</dd>
                         </div>
                     </dl>
                 </div>

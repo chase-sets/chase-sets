@@ -1,16 +1,16 @@
 // The seller's offer matches in a browser, against the real platform API, as the auth seed's
 // demo seller, with the seed collector making the offer the run watches. WRITES: one synthetic
 // offer from the collector on the seller's Pikachu (11.11 or 11.12 USD, one card), reused by every
-// run; its price moves between the two to see the list redraw live. Add selected offer to Sell List adds it to the
+// run; its price moves between the two to see the list redraw live. Add to Sell List adds it to the
 // seller's sell list, and the run removes that line. With "decline", a second synthetic offer is
 // made and declined through the page, which cannot be undone: it stays the collector's open offer.
 // - At 390 px nothing scrolls sideways and every control is at least 40 px tall.
-// - The list shows the snapshot, the Sell List card and each match; the synthetic offer's row is
+// - The list shows the figures, the way to the Sell List and each match; the synthetic offer's row is
 //   drawn again live when its price changes, without a reload.
 // - An offer match's page shows its overview and the acceptance terms; on a phone its actions sit
 //   at the bottom of the screen.
-// - Add selected offer to Sell List goes to marketplace's sell list, which has the line.
-// - Without JavaScript: the list and Add selected offer to Sell List work as forms.
+// - Add to Sell List goes to marketplace's sell list, which has the line.
+// - Without JavaScript: the list and Add to Sell List work as forms.
 // - No console errors.
 // Usage: node scripts/smoke-market-offer-matches.mjs [pilot-url] [seller-state] [collector-state] [api-url] [decline]
 import { readFileSync } from "node:fs";
@@ -126,22 +126,20 @@ try {
     );
     check(short.length === 0, `every control is at least 40 px tall (${short.join(", ") || "all"})`);
     const text = await main(page);
-    const missing = ["Best match snapshot", "Checkout Sell List", "Best Offer Matches"].filter(
-      (w) => !text.includes(w),
-    );
+    const missing = ["At or above your price", "Review Sell List", "All offers"].filter((w) => !text.includes(w));
     check(
       missing.length === 0,
-      `the snapshot, the Sell List card and the matches are drawn (${missing.join(", ") || "all"}; ${text.slice(0, 80)})`,
+      `the figures, the way to the Sell List and the matches are drawn (${missing.join(", ") || "all"}; ${text.slice(0, 80)})`,
     );
     await page.goto(`${base}/account/offers/matches/${probe}`);
     const detail = await main(page);
     check(
-      detail.includes("Offer Match Overview") && detail.includes("Seller net"),
+      detail.includes("What you would be paid") && detail.includes("You get, each"),
       "a match's page shows its overview and the acceptance terms",
     );
     const bar = await page.evaluate(() => {
       const accept = [...document.querySelectorAll("main button")].find((b) =>
-        b.textContent.includes("Accept offer match"),
+        b.textContent.includes("Add to Sell List"),
       );
       const r = accept?.getBoundingClientRect();
       return r ? Math.round(innerHeight - r.bottom) : null;
@@ -181,11 +179,11 @@ try {
     await page.goto(`${base}/account/offers/matches/${probe}`);
     await Promise.all([
       page.waitForURL((u) => u.pathname === "/account/sell-list", { waitUntil: "commit" }),
-      page.getByRole("button", { name: "Add selected offer to Sell List" }).click(),
+      page.getByRole("button", { name: "Add to Sell List" }).click(),
     ]);
     check(
       new URL(page.url()).searchParams.has("afterWrite"),
-      "Add selected offer to Sell List goes to the sell list with the write's receipt",
+      "Add to Sell List goes to the sell list with the write's receipt",
     );
     added = await lineFor(probe);
     check(Boolean(added), "and the sell list has the offer's line");
@@ -197,18 +195,15 @@ try {
   {
     const { ctx, page, problems } = await context({ javaScriptEnabled: false });
     const res = await page.goto(`${base}/account/offers/matches`);
-    check(
-      res?.status() === 200 && (await main(page)).includes("Best Offer Matches"),
-      "the list is drawn without a script",
-    );
+    check(res?.status() === 200 && (await main(page)).includes("All offers"), "the list is drawn without a script");
     if (added) await call(seller, "POST", `/sell-list/${added}/remove`, {});
     await page.goto(`${base}/account/offers/matches/${probe}`);
     await Promise.all([
       page.waitForURL((u) => u.pathname === "/account/sell-list", { waitUntil: "commit" }),
-      page.locator("main").getByRole("button", { name: "Add selected offer to Sell List" }).click(),
+      page.locator("main").getByRole("button", { name: "Add to Sell List" }).click(),
     ]);
     added = await lineFor(probe);
-    check(Boolean(added), "Add selected offer to Sell List posts without a script");
+    check(Boolean(added), "Add to Sell List posts without a script");
     if (decline) {
       const fresh = await submit(PRICES[0]);
       check(Boolean(fresh && (await until((o) => o.offer_id === fresh))), "a second synthetic offer is a match");

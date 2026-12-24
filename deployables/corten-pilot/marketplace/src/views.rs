@@ -425,8 +425,9 @@ pub const CHANNELS: &[Component] = &[ChannelsPage, ListingDifferencesPage, Empty
 /// Bulk reprice (`/account/bulk-reprice`) and the kit's Stats for its job's counts.
 pub const BULK_REPRICE: &[Component] = &[BulkRepricePage, platform::ui::stats::Stats];
 
-/// The seller's offer matches (`/account/offers/matches`), the list and a match's page.
-pub const OFFER_MATCHES: &[Component] = &[OfferMatchesPage];
+/// The seller's offer matches (`/account/offers/matches`), the list and a match's page, and the kit's
+/// notices, figures and empty list.
+pub const OFFER_MATCHES: &[Component] = &[OfferMatchesPage, platform::ui::alert::Alert, platform::ui::stats::Stats, EmptyState];
 /// The buyer's submitted offers (`/account/offers/submitted`), with market following and the kit's
 /// Checkbox for its choices.
 pub const SUBMITTED_OFFERS: &[Component] =

@@ -275,6 +275,6 @@ describe("fulfillment packing slip UI", () => {
     expect(markup).toContain("Packed 2 x Charizard");
     expect(markup).toContain("Finish packing");
     expect(markup).toContain('value="complete-packing"');
-    expect(markup).toContain("Order changes locked while packing");
+    expect(markup).toContain("Order changes are locked");
   });
 });
