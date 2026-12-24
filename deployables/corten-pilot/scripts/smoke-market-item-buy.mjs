@@ -97,11 +97,7 @@ const listingForm = (page) =>
   rail(page)
     .locator("form")
     .filter({ has: page.getByRole("button", { name: "Add listing to Buy Cart" }) });
-const productForm = (page) =>
-  rail(page)
-    .locator("details")
-    .filter({ hasText: /^\s*Selected product/ })
-    .locator("form");
+const productForm = (page) => rail(page).locator("details").filter({ hasText: "Buy from any seller" }).locator("form");
 const offerForm = (page) =>
   rail(page)
     .locator("details")
@@ -137,9 +133,7 @@ try {
     );
 
     await page.goto(`${base}/items/${slug}?listing=${listing.listing_id}`);
-    await rail(page)
-      .locator("summary", { hasText: /^\s*Selected product/ })
-      .click();
+    await rail(page).locator("summary", { hasText: "Buy from any seller" }).click();
     await productForm(page).getByRole("button", { name: "Add product to Buy Cart" }).click();
     await page.waitForURL(/added=/);
     check(await rail(page).getByText("Added to buy cart").isVisible(), "Add product to Buy Cart: added");
@@ -151,9 +145,7 @@ try {
 
     // More than the lowest listing has: refused, nothing sent.
     await page.goto(`${base}/items/${slug}?listing=${listing.listing_id}`);
-    await rail(page)
-      .locator("summary", { hasText: /^\s*Selected product/ })
-      .click();
+    await rail(page).locator("summary", { hasText: "Buy from any seller" }).click();
     await productForm(page).locator('input[name="quantity"]').fill("5");
     await productForm(page).getByRole("button", { name: "Buy best match" }).click();
     await rail(page).getByRole("alert").waitFor();

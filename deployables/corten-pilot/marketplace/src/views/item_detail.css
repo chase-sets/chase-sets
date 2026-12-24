@@ -504,6 +504,10 @@
   font-size: 0.75rem;
   font-weight: 600;
 }
+.chip .muted {
+  font-size: inherit;
+  font-weight: 500;
+}
 .good {
   border-color: transparent;
   background: var(--color-success-soft);
@@ -543,6 +547,35 @@
 }
 .rail-card .price {
   font-size: 1.5rem;
+}
+/* The market in one strip: its price is a fact beside the others, because the rail leads with one. */
+.brief {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0 var(--space-4);
+  padding-block: var(--space-3);
+}
+.brief .label {
+  color: var(--color-text-secondary);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+.brief .price {
+  grid-row: 2;
+  font-size: 1rem;
+  line-height: inherit;
+}
+.brief .facts {
+  grid-column: 2;
+  grid-row: 1 / 3;
+}
+@media (width < 24rem) {
+  .brief {
+    column-gap: var(--space-3);
+  }
+  .brief .facts {
+    grid-template-columns: repeat(3, auto);
+    gap: var(--space-2);
+  }
 }
 .who {
   display: grid;
