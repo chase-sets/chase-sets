@@ -691,6 +691,12 @@ async function panels(width, theme) {
     ["sales", "merchant", "/account/sales"],
     ["sales-empty", "first_sale_channels", "/account/sales"],
     ["purchases", "shopper", "/account/purchases"],
+    ["purchase-due", "shopper", "/account/purchases/ord_open"],
+    ["purchase-paid", "shopper", "/account/purchases/ord_paid"],
+    ["purchase-part", "shopper", "/account/purchases/ord_part"],
+    ["purchase-arrived", "shopper", "/account/purchases/ord_arrived"],
+    ["sale-waiting", "merchant", "/account/sales/ord_open"],
+    ["sale-sold", "merchant", "/account/sales/ord_sold"],
     ["channels", "channeler", "/account/channels"],
     ["channel-sync", "channeler", "/account/channels/publication/conn_active"],
     ["channel-sync-new", "channeler", "/account/channels/publication/conn_new"],
@@ -899,6 +905,49 @@ async function catalogBar() {
   }
 }
 
+// Cancelling asks first, in words and in forced colors. Keeping the order sends nothing.
+async function cancelOrder(width, theme, forcedColors) {
+  const context = await browser.newContext({
+    baseURL: origin,
+    viewport: { width, height: width < 600 ? 844 : 920 },
+    colorScheme: theme,
+    forcedColors,
+    serviceWorkers: "block",
+  });
+  await context.route("**/*", (route) =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+  );
+  const page = await context.newPage();
+  const writes = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST") writes.push(request.url());
+  });
+  for (const [name, session, path, action, title, keep] of [
+    ["purchase", "shopper", "/account/purchases/ord_paid", "Cancel purchase", "Cancel this purchase?", "Keep purchase"],
+    ["sale", "merchant", "/account/sales/ord_open", "Cancel sale", "Cancel this sale?", "Keep sale"],
+  ]) {
+    await context.addCookies([
+      { name: "chase_sets_session", value: session, url: origin },
+      { name: "chase_sets_color_mode", value: theme, url: origin },
+    ]);
+    await visit(page, path);
+    await audit(page, page.locator("main"), theme);
+    await capture(page, name + "-page", theme);
+    const ask = page.getByRole("button", { name: action, exact: true });
+    await ask.click();
+    const dialog = page.getByRole("dialog", { name: title });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("button", { name: action, exact: true })).toBeVisible();
+    await audit(page, dialog, theme);
+    await capture(page, name + "-cancel", theme);
+    await dialog.getByRole("button", { name: keep, exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(ask).toBeFocused();
+  }
+  assert.deepEqual(writes, [], "asking to cancel sends nothing");
+  await context.close();
+}
+
 // An action besides the next one is folded until it is wanted, and opening one folds the other.
 async function foldedAction(page) {
   const report = page.locator('details[data-action="raise-exception"]');
@@ -1034,6 +1083,9 @@ try {
   await steadyRows();
   for (const js of [true, false]) await sellStock(js);
   await catalogBar();
+  await cancelOrder(390, "light", "none");
+  await cancelOrder(390, "dark", "active");
+  await cancelOrder(1280, "light", "none");
   await seller(390, "dark", false);
   await seller(390, "dark", true, "active");
   for (const width of [390, 1280, 320, 768]) {

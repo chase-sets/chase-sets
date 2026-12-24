@@ -542,13 +542,13 @@ fn OrderView<'a>(t: OrdersMsg, p: Pilot, facts: Known<'a>, notice: Option<&'a st
                 <p>{message}</p>
             </Alert>
         }
-        <Now t={t} p={p} facts={&facts} />
+        <Now t={t} p={p} facts={facts} />
         <div class={Columns}>
-            <Items t={t} p={p} facts={&facts} />
+            <Items t={t} p={p} facts={facts} />
             <div class={Aside}>
                 match facts.side {
                     Side::Buyer => { <Total t={t} p={p} order={order} /> }
-                    Side::Seller => { <Payout t={t} p={p} facts={&facts} /> }
+                    Side::Seller => { <Payout t={t} p={p} facts={facts} /> }
                 }
                 <ShipTo p={p} order={order} />
                 if facts.side == Side::Buyer {
@@ -581,7 +581,7 @@ fn OrderView<'a>(t: OrdersMsg, p: Pilot, facts: Known<'a>, notice: Option<&'a st
                         <Cases p={p} cases={facts.cases()} />
                     }
                     if let Some(review) = review {
-                        <Review t={t} p={p} facts={&facts} review={review} />
+                        <Review t={t} p={p} facts={facts} review={review} />
                     }
                 </div>
             }
