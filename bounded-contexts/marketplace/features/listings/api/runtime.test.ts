@@ -13,7 +13,7 @@ import type {
   StoredEvent,
 } from "@chase-sets/event-core/storage";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
-import { createMarketplaceListingRuntime } from "./runtime";
+import { createMarketplaceListingRuntime, MarketplaceSalesFeeQuoteStaleError } from "./runtime";
 import { parseShipFromAddressSnapshot } from "./listing-snapshot-parsers";
 import {
   evaluateListingEvidencePolicy,
@@ -3006,6 +3006,44 @@ describe("inventory capacity recovery", () => {
       ),
     ).rejects.toThrow(over);
     expect(await f.services.loadListingState("lst_overtaken")).toMatchObject({ status: "active", quantityCap: 2 });
+  });
+
+  it("decides an active raise again when a pause or a new price overtakes it", async () => {
+    const f = fixture(2);
+    const seller = { accountId: "acc_seller", listingId: "lst_moved" };
+    await f.create("lst_moved", 1);
+    const terms = await f.services.previewListingTerms({ accountId: "acc_seller", priceAmount: "10.00" });
+    const raise = (quantityCap: number) =>
+      f.services.updateListingQuantityCap(
+        listingTestCommand("listing.update-quantity", {
+          ...seller,
+          quantityCap,
+          feeQuoteFingerprint: terms.fee_quote_fingerprint,
+        }),
+        context,
+      );
+
+    f.raceTerms(async () => {
+      await f.services.pauseListing(listingTestCommand("listing.pause", seller), context);
+    });
+    await expect(raise(5)).rejects.toThrow("Active listing quantity caps cannot exceed current sellable inventory.");
+    expect(await f.services.loadListingState("lst_moved")).toMatchObject({ status: "paused", quantityCap: 1 });
+
+    await f.services.publishListing(listingTestCommand("listing.publish", seller), context);
+    const next = await f.services.previewListingTerms({ accountId: "acc_seller", priceAmount: "20.00" });
+    f.raceTerms(async () => {
+      await f.services.updateListingPrice(
+        listingTestCommand("listing.update-price", {
+          ...seller,
+          priceAmount: "20.00",
+          priceCurrencyCode: "USD",
+          feeQuoteFingerprint: next.fee_quote_fingerprint,
+        }),
+        context,
+      );
+    });
+    await expect(raise(2)).rejects.toThrow(MarketplaceSalesFeeQuoteStaleError);
+    expect(await f.services.loadListingState("lst_moved")).toMatchObject({ priceAmount: "20.00", quantityCap: 1 });
   });
 
   it.each(["pause", "withdraw"] as const)(

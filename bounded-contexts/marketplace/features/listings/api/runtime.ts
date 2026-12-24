@@ -2852,11 +2852,19 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
               purchaseLimits: params.purchaseLimits,
               addedUnitsFeeLock: quote ? feeLockFromMarketplaceTermsQuote(addedUnitCount, quote) : null,
             } as const satisfies MarketplaceListingCommand;
+            // Both writes are bound to the version read above: a Listing that moved since is decided again, so
+            // its added units never skip the stock check or lock terms quoted for an old price.
             const version =
               listing.status === "active"
-                ? await commitCapacityBoundListingCommand(params.listingId, params.accountId, command, context, attempt)
-                : // Bound to the version read above: a publish in between must not skip the stock check.
-                  (
+                ? await commitCapacityBoundListingCommand(
+                    params.listingId,
+                    params.accountId,
+                    command,
+                    context,
+                    attempt,
+                    decidedVersion,
+                  )
+                : (
                     await appendAttemptCommand(
                       listingOwner,
                       { streamId, command, context, expectedVersion: decidedVersion },
