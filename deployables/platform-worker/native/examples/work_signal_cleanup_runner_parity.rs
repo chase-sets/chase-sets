@@ -53,7 +53,7 @@ async fn probe(data: Value) -> Option<String> {
     let (target, control) = (target.endpoint(&comment), control.endpoint(&comment));
     let done = run_work_signals(interval, target, control, "work-signals-native").await;
     Some(match done {
-        Ok(Done { pass, failed }) => {
+        Ok(Done { pass, failed, .. }) => {
             // The tasks take turns at being first, so the clock decides their order.
             let mut failed: Vec<_> = failed.into_iter().map(|f| f.item).collect();
             failed.sort_unstable();
