@@ -350,7 +350,7 @@ fn Summary<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen, batch: &'a Im
             </div>
             <dl class={Figures}>
                 for (label, value) in figures {
-                    <div class={Figure}>
+                    <div class={Figure} data-none={(value == 0).then_some("")}>
                         <dt class={Label}>{label}</dt>
                         <dd class={Value}>{value}</dd>
                     </div>
@@ -669,14 +669,6 @@ fn Row<'a>(t: ImportsMsg, p: Pilot, row: &'a ImportRow, batch: &'a ImportBatch, 
                 }
             </td>
             <td data-label={t.page_errors_and_outcomes()}>
-                if resolve {
-                    <a
-                        class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Sm }}
-                        href={resolve_href(&batch.batch_id, offset, Some(&row.row_id))}
-                    >
-                        {t.page_resolve_row()}
-                    </a>
-                }
                 if !row.validation_errors.is_empty() {
                     for message in &row.validation_errors {
                         <span class={Small}>{message}</span>
@@ -684,9 +676,12 @@ fn Row<'a>(t: ImportsMsg, p: Pilot, row: &'a ImportRow, batch: &'a ImportBatch, 
                 } else if row.committed_inventory_item_id.is_none() && row.committed_listing_id.is_none() {
                     <span class={Small}>{t.page_no_outcome_yet()}</span>
                 } else {
+                    if row.committed_listing_id.is_some() {
+                        <span class={Small}>{p.imports_draft_started()}</span>
+                    }
                     if let Some(item) = &row.committed_inventory_item_id {
                         <a
-                            class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Sm }}
+                            class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
                             href={url::StockItem { id: item, place: Default::default(), check: Default::default() }}
                         >
                             {p.imports_view_stock()}
@@ -694,15 +689,20 @@ fn Row<'a>(t: ImportsMsg, p: Pilot, row: &'a ImportRow, batch: &'a ImportBatch, 
                     }
                     if let Some(item) = listing {
                         <a
-                            class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Sm }}
+                            class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
                             href={format!("{}?inventoryItemId={}", url::NewListing.href(), segment(item))}
                         >
                             {t.list_create_listing()}
                         </a>
                     }
-                    if row.committed_listing_id.is_some() {
-                        <span class={Small}>{p.imports_draft_started()}</span>
-                    }
+                }
+                if resolve {
+                    <a
+                        class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Sm }}
+                        href={resolve_href(&batch.batch_id, offset, Some(&row.row_id))}
+                    >
+                        {t.page_resolve_row()}
+                    </a>
                 }
             </td>
         </tr>
@@ -802,7 +802,7 @@ fn LiveCheck<'a>(
             }
         </section>
         if done && live && held > 0 {
-            <div class={(Notice, Attention)} data-tone="warning">
+            <div class={(Notice, Attention, Stacked)} data-tone="warning">
                 <p class={Strong}>{p.imports_shadow_held(held)}</p>
                 <p class={Muted}>{p.imports_shadow_held_hint()}</p>
                 <p>
