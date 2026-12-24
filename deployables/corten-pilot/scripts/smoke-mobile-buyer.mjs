@@ -1153,7 +1153,7 @@ async function reviewMatches(js, theme) {
   await expect(submit).toBeInViewport({ ratio: 1 });
   await expect(sheet.getByText(/Adds current matches/)).toBeInViewport({ ratio: 1 });
   await expect(sheet.getByText("Luna plush", { exact: true })).toBeVisible();
-  await expect(sheet.getByText("Sealed / English", { exact: true })).toBeVisible();
+  await expect(sheet.getByText("Sealed · English", { exact: true })).toBeVisible();
   await expect(sheet.getByText("Medium", { exact: true })).toBeVisible();
   await expect(sheet.getByText("Qty 1", { exact: true })).toHaveCount(3);
   await expect(sheet.getByText("Catalog reference, not seller photos")).toBeVisible();
