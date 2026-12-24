@@ -17,8 +17,7 @@ const list = `${base}/account/inventory/restock-decisions`;
 const text = {
   // Nothing to say about a change: the line is there, empty.
   ready: "",
-  uncertain:
-    "We couldn't confirm your last change. Check it, or contact support, before you make another.",
+  uncertain: "We couldn't confirm your last change. Check it, or contact support, before you make another.",
 };
 let failures = 0;
 
