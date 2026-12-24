@@ -4,11 +4,12 @@ use corten_ui::PrintButton;
 use platform::ui::{
     button::{Button, ButtonSize, ButtonVariant},
     input::Input,
+    missing_picture::MissingPicture,
     progress::{Progress, ProgressSize, ProgressTone},
     table::{CellLabel, Table, TableLayout},
 };
 
-use super::{DEFAULT_PRODUCT_IMAGE, on_marketplace};
+use super::product_picture;
 use crate::{
     app::url,
     picks::{List, PickInput, Ready, Row, Screen},
@@ -372,12 +373,7 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                 <div class={Pictures}>
                     for row in &shown {
                         <article class={Panel}>
-                            <img
-                                class={Photo}
-                                src={&on_marketplace(row.image_url.as_deref().unwrap_or(DEFAULT_PRODUCT_IMAGE))}
-                                alt=""
-                                loading="lazy"
-                            >
+                            <div class={Photo}><Picture row={row} /></div>
                             <strong>{t.picks_shelf(pilot::PicksShelf{location:&row.location_code,bin:&row.bin})}</strong>
                             <Identity t={t} row={row} />
                             <strong>{t.picks_summary(pilot::PicksSummary{label:t.picks_needed(),value:row.quantity})}</strong>
@@ -403,12 +399,7 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                                         {t.picks_shelf(pilot::PicksShelf{location:&row.location_code,bin:&row.bin})}
                                     </th>
                                     <td>
-                                        <img
-                                            class={Thumb}
-                                            src={&on_marketplace(row.image_url.as_deref().unwrap_or(DEFAULT_PRODUCT_IMAGE))}
-                                            alt=""
-                                            loading="lazy"
-                                        >
+                                        <div class={Thumb}><Picture row={row} /></div>
                                         <Identity t={t} row={row} />
                                     </td>
                                     <td>
@@ -526,6 +517,17 @@ fn Sheet<'a>(t: Pilot, rows: &'a [&'a Row]) -> impl Render {
                 </tbody>
             </table>
         </Table>
+    }
+}
+
+/// A row's picture, beside the words that name it, or the space where one is missing.
+#[component(css = PickPage)]
+fn Picture<'a>(row: &'a Row) -> impl Render {
+    html! {
+        match product_picture(row.image_url.as_deref()) {
+            Some(src) => { <img src={&src} alt="" loading="lazy"> }
+            None => { <MissingPicture caption={None} /> }
+        }
     }
 }
 

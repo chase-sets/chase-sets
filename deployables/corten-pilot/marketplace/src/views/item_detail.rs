@@ -13,6 +13,7 @@ use platform::{
     surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        missing_picture::MissingPicture,
         segmented::{SegmentedLinks, SegmentedWidth},
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
     },
@@ -658,7 +659,7 @@ fn SimilarCard<'a>(t: ItemMsg, item: &'a SimilarItem) -> impl Render {
                             alt={&alt}
                         >
                     }
-                    None => { <span class={SimilarNoImage} role="img" aria-label={&alt}></span> }
+                    None => { <MissingPicture caption={None} /> }
                 }
             </div>
             <div class={SimilarText}>
