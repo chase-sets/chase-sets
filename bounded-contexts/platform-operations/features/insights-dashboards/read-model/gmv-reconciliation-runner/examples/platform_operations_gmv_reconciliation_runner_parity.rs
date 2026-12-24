@@ -1,5 +1,5 @@
 //! Marked loopback fixture only. Never return connection fields, payloads or diagnostics.
-use chase_sets_gmv_reconciliation_runner::postgres::*;
+use chase_sets_platform_operations_gmv_runner::postgres::*;
 use chase_sets_projection_runner::postgres::contexts::keep;
 use serde_json::Value;
 use std::io::{self, Read, Write};

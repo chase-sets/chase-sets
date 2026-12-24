@@ -1243,17 +1243,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chase-sets-gmv-reconciliation-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
 name = "chase-sets-identity-account-runner"
 version = "0.1.0"
 dependencies = [
@@ -2152,6 +2141,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-platform-operations-gmv-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-platform-policy-projection-runner"
 version = "0.1.0"
 dependencies = [
@@ -2263,7 +2263,6 @@ dependencies = [
  "chase-sets-fulfillment-shipment-page-runner",
  "chase-sets-fulfillment-support-return-runner",
  "chase-sets-fulfillment-tracking-outcome-runner",
- "chase-sets-gmv-reconciliation-runner",
  "chase-sets-identity-account-runner",
  "chase-sets-identity-api-key-runner",
  "chase-sets-identity-consent-runner",
@@ -2335,6 +2334,7 @@ dependencies = [
  "chase-sets-payments-refund-runner",
  "chase-sets-payments-wallet-funding-runner",
  "chase-sets-platform-feedback-runner",
+ "chase-sets-platform-operations-gmv-runner",
  "chase-sets-platform-policy-projection-runner",
  "chase-sets-platform-runtime",
  "chase-sets-pricing-catalog-input-runner",

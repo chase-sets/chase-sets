@@ -1,5 +1,5 @@
 [package]
-name = "chase-sets-gmv-reconciliation-runner"
+name = "chase-sets-platform-operations-gmv-runner"
 version = "0.1.0"
 edition = "2024"
 publish = false
