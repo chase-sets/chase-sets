@@ -149,7 +149,7 @@ export function requirePayoutSnapshot(state: PayoutState, version: number): Payo
     completed_at: state.completedAt,
     failed_at: state.failedAt,
     failure_reason: state.failureReason,
-    updated_at: state.completedAt ?? state.failedAt ?? state.sentAt ?? state.requestedAt,
+    updated_at: state.failedAt ?? state.completedAt ?? state.sentAt ?? state.requestedAt,
     version,
   };
 }
