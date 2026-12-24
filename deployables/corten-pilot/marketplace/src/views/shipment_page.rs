@@ -909,13 +909,13 @@ fn package_rows(t: ShipmentsMsg, sent: Option<&ActionInput>) -> Vec<Entry> {
     ]
 }
 
-/// The USPS services a parcel's label may be bought with (`uspsServiceLevels`).
+/// The USPS services a parcel's label may be bought with, by EasyPost's names, which a bought label keeps.
 fn services(t: ShipmentsMsg) -> [(&'static str, &'static str); 4] {
     [
-        ("USPS_GROUND_ADVANTAGE", t.detail_usps_ground_advantage()),
-        ("PRIORITY", t.detail_usps_priority_mail()),
-        ("PRIORITY_EXPRESS", t.detail_usps_priority_mail_express()),
-        ("MEDIA_MAIL", t.detail_usps_media_mail()),
+        ("GroundAdvantage", t.detail_usps_ground_advantage()),
+        ("Priority", t.detail_usps_priority_mail()),
+        ("Express", t.detail_usps_priority_mail_express()),
+        ("MediaMail", t.detail_usps_media_mail()),
     ]
 }
 
@@ -1000,7 +1000,7 @@ fn BuyLabel<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, screen: &'a Shipm
         .map(|i| i.service_level.as_str())
         .filter(|v| !v.is_empty())
         .or(s.postage_service_level.as_deref())
-        .unwrap_or("USPS_GROUND_ADVANTAGE");
+        .unwrap_or("GroundAdvantage");
     let sender = s.shipping_origin_snapshot.as_ref().map(|a| address_rows(t, true, Some(a), sent));
     let recipient = address_rows(t, false, s.shipping_destination_snapshot.as_ref(), sent);
     let package = package_rows(t, sent);
