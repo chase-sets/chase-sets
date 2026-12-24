@@ -8363,7 +8363,7 @@ async fn search_counts_agree_in_the_results_and_filter_sheet() {
         let summary = format!("{label} in All Categories");
         assert_eq!(html.matches(&summary).count(), 2, "{summary}");
         if words == "related-prints" {
-            assert!(html.contains("1 text match appears first, followed by related items"));
+            assert!(html.contains("1 item matches your words, followed by related items"));
         }
     }
 }
@@ -9073,7 +9073,7 @@ async fn a_failed_search_says_so_with_a_502_and_keeps_the_filters() {
     let (status, _, html) = pilot.send(get("/search?q=broken", None)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     // It says what failed, names the results region, and offers the same search again.
-    assert!(html.contains(r#"<h2 id="search-results-heading""#) && text(&html).contains("Search results didn't load"), "{html}");
+    assert!(html.contains(r#"<h2 id="search-results-heading""#) && html.contains("Search results didn&#39;t load"), "{html}");
     assert!(html.contains(r#"href="/search?q=broken">Try again</a>"#), "{html}");
     assert!(html.contains(r#"<form id="search-form""#), "{html}");
     assert!(!html.contains("Singles (0)"), "a failed read counted nothing: {html}");
