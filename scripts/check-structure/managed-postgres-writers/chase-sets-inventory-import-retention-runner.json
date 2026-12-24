@@ -1,0 +1,10 @@
+{
+  "dir": "bounded-contexts/inventory/features/import-batches/api/import-retention-runner",
+  "holds": "Holds Inventory's tasks of the worker's durable job retention, which delete ended import jobs, commit jobs whose draft listings are acknowledged, staged inputs past their resume window with an audit row for each, exports a later one replaced, and superseded connector shadows.",
+  "manifest": "fa0cfb9a231b8cbc4768a01d8e3ea17655bae72d1055168185cc0e5905bb2935",
+  "consumers": {
+    "src/lib.rs": "70fd7fbae6e6ae2e2623d98dd6938c0e60cd55d74c58d5b58129347575cf2708",
+    "src/postgres.rs": "384271807a9342fc9ea8db2917ad60e7ead4a7fc5df89b994001681944e588a0",
+    "src/tests.rs": "dd8c20139802447d5d122d75a480f94de0fbda6c0dd2dd904f1dc3b4d509ee37"
+  }
+}
