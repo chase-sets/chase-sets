@@ -1,6 +1,7 @@
 import {
   createMarketplaceReviewOpportunityPublicationRunners,
   createMarketplaceManagedOfferWorkRunners,
+  createMarketplaceUnlistedStockWorkRunners,
   createMarketplaceReviewWindowSweepRunners,
   createMarketplaceReviewOpportunityReminderSweepRunners,
   createMarketplaceSellerAvailabilityRestoreSweepRunners,
@@ -37,6 +38,7 @@ import { createMarketplaceListingMcpHandlers } from "./features/listings/api/mcp
 import { createMarketplaceOfferMcpHandlers } from "./features/offers/api/mcp";
 import { createMarketplaceReviewMcpHandlers } from "./features/reviews/api/mcp";
 import { createSellerDeskMcpHandlers } from "./features/seller-desk/api/mcp";
+import { createUnlistedStockMcpHandlers } from "./features/unlisted-stock/api/mcp";
 import { createListingEvidencePolicyMcpHandlers } from "./features/listing-evidence-policy/api/mcp";
 import {
   buildReviewAccountProjectionHandlers,
@@ -66,6 +68,7 @@ import { marketplaceUnloggedProjectionSchemaMigrations } from "./support/runtime
 import { marketplaceSupplyProjectionSchemaMigrations } from "./features/listings/integrations/supply/supply-schema";
 import { marketplaceListingSchemaMigrations } from "./features/listings/read-model/schema";
 import { marketplaceListingReadModelSchemaMigrations } from "./features/listings/read-model/schema";
+import { marketplaceUnlistedStockSchemaMigrations } from "./features/unlisted-stock/read-model/schema";
 import { marketplaceOfferSchemaMigrations } from "./features/offers/read-model/schema";
 import { reviewSchemaMigrations } from "./features/reviews/read-model/schema";
 import { reviewOpportunityPublicationMigrations } from "./features/reviews/integrations/opportunity-publication/schema";
@@ -105,6 +108,7 @@ const baseModule = defineBoundedContextModule<MarketplaceServices, PgTransaction
     ...marketplaceSupplyProjectionSchemaMigrations,
     ...marketplaceListingSchemaMigrations,
     ...marketplaceListingReadModelSchemaMigrations,
+    ...marketplaceUnlistedStockSchemaMigrations,
     ...marketplaceOfferSchemaMigrations,
     ...marketplaceBuyerOfferPolicySchemaMigrations,
     ...offerPaymentAuthorizationMigrations,
@@ -133,6 +137,7 @@ const baseModule = defineBoundedContextModule<MarketplaceServices, PgTransaction
     const offers = createMarketplaceOfferMcpHandlers(services.offers);
     const reviews = createMarketplaceReviewMcpHandlers(services.reviews);
     const sellerDesk = createSellerDeskMcpHandlers(services.sellerAttentionQueue);
+    const unlistedStock = createUnlistedStockMcpHandlers(services.unlistedStock);
     const listingEvidencePolicy = createListingEvidencePolicyMcpHandlers(services.listingEvidencePolicies);
 
     return {
@@ -141,6 +146,7 @@ const baseModule = defineBoundedContextModule<MarketplaceServices, PgTransaction
         ...offers.toolHandlers,
         ...reviews.toolHandlers,
         ...sellerDesk.toolHandlers,
+        ...unlistedStock.toolHandlers,
         ...listingEvidencePolicy.toolHandlers,
       },
       resourceHandlers: {
@@ -273,6 +279,7 @@ export const module = {
   workerJobFactories: {
     createMarketplaceReviewOpportunityPublicationRunners,
     createMarketplaceManagedOfferWorkRunners,
+    createMarketplaceUnlistedStockWorkRunners,
     createMarketplaceReviewWindowSweepRunners,
     createMarketplaceReviewOpportunityReminderSweepRunners,
     createMarketplaceSellerAvailabilityRestoreSweepRunners,

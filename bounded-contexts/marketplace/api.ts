@@ -13,6 +13,7 @@ import { createAccountOfferMatchRoutes, createAccountSubmittedOfferRoutes } from
 import { createMarketplaceReportRoutes } from "./features/reports/api/route";
 import { createListingEvidencePolicyRoutes } from "./features/listing-evidence-policy/api/route";
 import { createSellerAttentionQueueRoutes } from "./features/seller-desk/api/route";
+import { createUnlistedStockRoutes } from "./features/unlisted-stock/api/route";
 import { createBuyerOfferPolicyRoutes } from "./features/offer-policy/api/route";
 import { createOfferPaymentAuthorizationRoutes } from "./features/offer-payment-authorization/api/route";
 import { createMarketplaceMutationRecoveryRoutes } from "./features/mutation-recovery/api/route";
@@ -43,6 +44,7 @@ export function buildMarketplaceApi(
   app.route("/account", createAccountListingRoutes(services.listings, services.rateLimitPolicyResolver));
   app.route("/account", createAccountOfferMatchRoutes(services.offers));
   app.route("/account/seller-attention-queue", createSellerAttentionQueueRoutes(services.sellerAttentionQueue));
+  app.route("/account/unlisted-stock", createUnlistedStockRoutes(services.unlistedStock));
   app.route("/", createPublicListingRoutes(services.listings, services.rateLimitPolicyResolver));
   app.route("/", createMarketplaceReportRoutes(services.reports));
   app.route("/listing-gate-policy", createListingGatePolicyRoutes(services.policies));

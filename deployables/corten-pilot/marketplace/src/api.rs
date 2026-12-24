@@ -10256,6 +10256,191 @@ impl ChannelSkuReviews for Caller<'_> {
     }
 }
 
+/// What a seller has in stock that is not for sale yet (Marketplace's `unlisted-stock` routes).
+const UNLISTED_STOCK: &str = "/api/marketplace/account/unlisted-stock";
+
+/// Items and the copies they hold (`Tally`).
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+pub struct StockTally {
+    pub items: u64,
+    pub units: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StockReviewStatus {
+    Pricing,
+    Ready,
+    Listing,
+    Completed,
+}
+
+/// Where the review puts each item (`UnlistedStockView`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StockView {
+    Ready,
+    NeedsPrice,
+    LeftOut,
+    CannotList,
+    Listed,
+    NotListed,
+}
+
+impl StockView {
+    pub const ALL: [StockView; 6] = [
+        StockView::Ready,
+        StockView::NeedsPrice,
+        StockView::LeftOut,
+        StockView::CannotList,
+        StockView::Listed,
+        StockView::NotListed,
+    ];
+
+    /// Its name in the API and in the page's address.
+    pub fn param(self) -> &'static str {
+        match self {
+            StockView::Ready => "ready",
+            StockView::NeedsPrice => "needs-price",
+            StockView::LeftOut => "left-out",
+            StockView::CannotList => "cannot-list",
+            StockView::Listed => "listed",
+            StockView::NotListed => "not-listed",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<StockView> {
+        StockView::ALL.into_iter().find(|view| view.param() == text)
+    }
+}
+
+/// How many items each view holds.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct StockViews {
+    pub ready: StockTally,
+    pub needs_price: StockTally,
+    pub left_out: StockTally,
+    pub cannot_list: StockTally,
+    pub listed: StockTally,
+    pub not_listed: StockTally,
+}
+
+impl StockViews {
+    pub fn of(&self, view: StockView) -> StockTally {
+        match view {
+            StockView::Ready => self.ready,
+            StockView::NeedsPrice => self.needs_price,
+            StockView::LeftOut => self.left_out,
+            StockView::CannotList => self.cannot_list,
+            StockView::Listed => self.listed,
+            StockView::NotListed => self.not_listed,
+        }
+    }
+
+    pub fn total(&self) -> u64 {
+        StockView::ALL.into_iter().map(|view| self.of(view).items).sum()
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AskingTotal {
+    pub amount: String,
+    pub currency_code: String,
+}
+
+/// The seller's review of what to list (`UnlistedStockReview`).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StockReview {
+    pub status: StockReviewStatus,
+    /// Sent back with prices and with the confirmation: a review that changed since refuses both (409).
+    pub revision: u64,
+    pub priced_at: Option<String>,
+    pub prices_expired: bool,
+    pub views: StockViews,
+    #[serde(default)]
+    pub asking_totals: Vec<AskingTotal>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct UnlistedStock {
+    /// What is in stock and not for sale now, whatever the review holds.
+    pub unlisted: StockTally,
+    pub review: Option<StockReview>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnlistedItem {
+    pub inventory_item_id: String,
+    pub title: Option<String>,
+    pub subtitle: Option<String>,
+    pub product_summary: Option<String>,
+    pub quantity: u64,
+    pub price_amount: Option<String>,
+    pub price_currency_code: Option<String>,
+    /// `rules`, `market` or `seller`: where the price came from.
+    pub price_basis: Option<String>,
+    /// A code the page words itself (see `views::unlisted_stock_page`).
+    pub reason: Option<String>,
+    pub listing_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct UnlistedItemsBody {
+    items: Vec<UnlistedItem>,
+}
+
+/// A price the seller typed; `None` leaves the item out.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StockPrice {
+    pub inventory_item_id: String,
+    pub price_amount: Option<String>,
+}
+
+pub trait UnlistedStockCalls {
+    async fn unlisted_stock(&self) -> Result<UnlistedStock, ApiError>;
+    async fn unlisted_stock_items(&self, view: StockView, limit: u64, offset: u64) -> Result<Vec<UnlistedItem>, ApiError>;
+    /// Work out a price for everything not for sale; a review already at work carries on.
+    async fn price_unlisted_stock(&self) -> Result<UnlistedStock, ApiError>;
+    /// Keep the seller's own prices. The answer has the revision to send next.
+    async fn set_stock_prices(&self, revision: u64, prices: &[StockPrice]) -> Result<UnlistedStock, ApiError>;
+    /// Put every ready item on sale. Sending it again changes nothing.
+    async fn list_unlisted_stock(&self, revision: u64) -> Result<UnlistedStock, ApiError>;
+}
+
+impl UnlistedStockCalls for Caller<'_> {
+    async fn unlisted_stock(&self) -> Result<UnlistedStock, ApiError> {
+        self.read(UNLISTED_STOCK, MARKETPLACE).await
+    }
+
+    async fn unlisted_stock_items(&self, view: StockView, limit: u64, offset: u64) -> Result<Vec<UnlistedItem>, ApiError> {
+        let path = format!("{UNLISTED_STOCK}/items?view={}&limit={limit}&offset={offset}", view.param());
+        let body: UnlistedItemsBody = self.read(&path, MARKETPLACE).await?;
+        Ok(body.items)
+    }
+
+    async fn price_unlisted_stock(&self) -> Result<UnlistedStock, ApiError> {
+        let request = self.request(Method::POST, UNLISTED_STOCK, MARKETPLACE).json(&serde_json::json!({}));
+        Ok(self.write(request).await?.0)
+    }
+
+    async fn set_stock_prices(&self, revision: u64, prices: &[StockPrice]) -> Result<UnlistedStock, ApiError> {
+        let body = serde_json::json!({ "revision": revision, "prices": prices });
+        let path = format!("{UNLISTED_STOCK}/prices");
+        Ok(self.write(self.request(Method::POST, &path, MARKETPLACE).json(&body)).await?.0)
+    }
+
+    async fn list_unlisted_stock(&self, revision: u64) -> Result<UnlistedStock, ApiError> {
+        let body = serde_json::json!({ "revision": revision });
+        let path = format!("{UNLISTED_STOCK}/confirm");
+        Ok(self.write(self.request(Method::POST, &path, MARKETPLACE).json(&body)).await?.0)
+    }
+}
+
 /// Pricing health (marketplace's `account-desk-pricing-health`, Pricing's `pricing-health` routes).
 const PRICING_HEALTH: &str = "/api/marketplace/account/pricing-health";
 
