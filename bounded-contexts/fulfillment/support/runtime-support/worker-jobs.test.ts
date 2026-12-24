@@ -32,11 +32,7 @@ describe("postage label void reconciliation", () => {
 });
 
 describe("postage operation reconciliation", () => {
-  it("settles the operations after one it cannot settle", async () => {
-    const reconcile = vi
-      .fn()
-      .mockRejectedValueOnce(new FulfillmentDomainError("Only shipments awaiting a label can attach one."))
-      .mockResolvedValue({ outcome: "effect-applied" });
+  function pass(reconcile: () => Promise<unknown>) {
     const warn = vi.fn();
     const info = vi.fn();
     const [runner] = createFulfillmentPostageOperationReconciliationRunners({
@@ -57,7 +53,24 @@ describe("postage operation reconciliation", () => {
       },
       logger: { warn, info },
     } as unknown as Input);
-    expect(await runner!.runOnce()).toMatchObject({ processed: 2 });
+    return { runner: runner!, warn, info };
+  }
+
+  it("fails when it could settle none", async () => {
+    const reconcile = vi.fn().mockRejectedValue(new Error("connection lost"));
+    const { runner, warn } = pass(reconcile);
+    await expect(runner.runOnce()).rejects.toThrow("connection lost");
+    expect(reconcile).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({ detail: "Error" }));
+  });
+
+  it("settles the operations after one it cannot settle", async () => {
+    const reconcile = vi
+      .fn()
+      .mockRejectedValueOnce(new FulfillmentDomainError("Only shipments awaiting a label can attach one."))
+      .mockResolvedValue({ outcome: "effect-applied" });
+    const { runner, warn, info } = pass(reconcile);
+    expect(await runner.runOnce()).toMatchObject({ processed: 2 });
     expect(reconcile).toHaveBeenCalledTimes(2);
     const type = "fulfillment.postage-operation-reconciliation";
     expect(warn).toHaveBeenCalledExactlyOnceWith("A stale postage operation was not reconciled.", {

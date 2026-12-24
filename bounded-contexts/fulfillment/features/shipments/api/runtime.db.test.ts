@@ -1102,8 +1102,11 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
       expect(state.addressOverrideAudits).toMatchObject([{ ...audited, timestamp: "2026-09-10T00:04:00.000Z" }]);
     });
 
-    it("answers the same purchase with a changed address when its caller asks again", async () => {
-      const { repository, runtime, provider } = await packedShipment();
+    it.each([
+      ["recorded", false],
+      ["bought but never recorded", true],
+    ])("answers the same purchase with a changed address again once it was %s", async (_name, interrupted) => {
+      const { eventStore, repository, runtime, provider } = await packedShipment();
       const { state: created } = await repository.load(`fulfillment.shipment-${shipmentId}`);
       await pool.query(
         `UPDATE fulfillment_shipment_pages
@@ -1129,9 +1132,14 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
         );
       vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-09-10T00:04:00.000Z") });
       try {
-        const first = await purchase();
+        if (interrupted) {
+          vi.spyOn(eventStore, "appendToStream").mockRejectedValueOnce(new Error("connection lost"));
+          await expect(purchase()).rejects.toThrow("connection lost");
+        } else {
+          await purchase();
+        }
         vi.setSystemTime(new Date("2026-09-10T00:04:05.000Z"));
-        expect(await purchase()).toEqual(first);
+        expect(await purchase()).toMatchObject({ shipmentId, trackingIdentifier: label.trackingIdentifier });
       } finally {
         vi.useRealTimers();
       }

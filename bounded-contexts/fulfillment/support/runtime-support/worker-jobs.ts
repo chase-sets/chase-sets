@@ -38,6 +38,7 @@ export function createFulfillmentPostageOperationReconciliationRunners({
           let afterOperationId: string | null = null;
           let checked = 0;
           let failed = 0;
+          let failure: unknown;
           let quarantined = 0;
           let closed = 0;
           while (true) {
@@ -56,6 +57,7 @@ export function createFulfillmentPostageOperationReconciliationRunners({
               } catch (error) {
                 // It stays as it was for the next pass. The operations after it must not wait for it.
                 failed += 1;
+                failure = error;
                 logger.warn("A stale postage operation was not reconciled.", {
                   type: "fulfillment.postage-operation-reconciliation",
                   operationId: locator.operationId,
@@ -76,6 +78,8 @@ export function createFulfillmentPostageOperationReconciliationRunners({
             quarantined,
             closed,
           });
+          // Nothing went through, so more than one operation may be at fault.
+          if (failed > 0 && failed === checked) throw failure;
           return checked;
         },
       ),
