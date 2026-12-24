@@ -117,7 +117,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   for (const target of [native, inc]) await bootstrapContextDatabase(settlementModule, target);
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
   await native.query(`GRANT SELECT ON settlement_wallet_pages,settlement_payout_pages TO liability_reconciliation_target_writer;
-        GRANT INSERT ON settlement_liability_reconciliation_runs TO liability_reconciliation_target_writer`);
+        GRANT SELECT,INSERT ON settlement_liability_reconciliation_runs TO liability_reconciliation_target_writer`);
   await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO liability_reconciliation_lease_writer;
         GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO liability_reconciliation_lease_writer`);
   return { native, control, inc, otherControl, passwords };

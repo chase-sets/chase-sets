@@ -36,8 +36,8 @@ Stripe on the same machine. It compares what each asks Stripe, the runs they rec
 the row count of every table and the schedule.
 
 The host binds Settlement and the control plane. The target role needs SELECT on
-`settlement_wallet_pages` and `settlement_payout_pages` and INSERT on
-`settlement_liability_reconciliation_runs`. No index serves either total, so each pass
+`settlement_wallet_pages` and `settlement_payout_pages`, and SELECT and INSERT on
+`settlement_liability_reconciliation_runs`, whose insert names its key. No index serves either total, so each pass
 reads both tables whole: time the statement on the target against its five seconds
 before the cutover. Confirm there too that the worker's pods reach Stripe directly,
 since the host uses no proxy.
