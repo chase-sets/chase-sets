@@ -4,6 +4,7 @@
 //! context it reads and writes.
 use crate::{durable_jobs, retention};
 use chase_sets_channels_connection_health_runner::postgres as connection_health;
+use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
 use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
 use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
 use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
@@ -93,6 +94,7 @@ jobs! {
     "platform-operations.support-request-deadline-sweep" => support::run_deadlines, Deadlines;
     "platform-operations.gmv-reconciliation" => gmv::run_gmv_reconciliation, GmvReconciliation, FURTHER;
     "channels.connector-liveness-sweep" => connection_health::run_connector_liveness, ConnectorLiveness;
+    "channels.ebay-account-deletion-receipt-expiry" => ebay_receipts::run_receipt_expiry, ReceiptExpiry;
     "retention-sweeps" => retention::run_retention_sweeps, RetentionSweeps, FURTHER;
     "durable-jobs.retention" => durable_jobs::run_durable_jobs, DurableJobs, FURTHER;
 }

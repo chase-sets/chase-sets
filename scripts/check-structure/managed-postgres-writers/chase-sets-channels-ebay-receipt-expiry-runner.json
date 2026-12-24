@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/channels/features/ebay-account-deletion/api/receipt-expiry-runner",
+  "holds": "The Channels eBay receipt expiry runner deletes expired account deletion receipts, and binds the job to the shared runner.",
+  "manifest": "5fe02617e64763bfa58c86507f6c2486f0333c93640ef67ec9700c1c65b2a7e7",
+  "consumers": {
+    "examples/channels_ebay_receipt_expiry_runner_parity.rs": "978742fc14d46360760ec5e1ec2b67fe0f2d44d7ae29f414647ffbfb08a50482",
+    "src/lib.rs": "174363ce0a0b611efaf4a97b10b2fbb816dea19d4f0a9ac3658916860568639d",
+    "src/postgres.rs": "41d85fe2f24ea0661da190703d8b942887c16397a16b45b4a9bd7c2f2e6a671b",
+    "src/tests.rs": "080c75ba83a0609653b414bc62652dded320fec87741e21c77b444a069168a95"
+  }
+}
