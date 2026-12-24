@@ -645,7 +645,8 @@ async function panels(width, theme) {
   const page = await context.newPage();
   for (const [name, session, path] of [
     ["payment", "payer", "/account/payments/pay_1"],
-    ["pricing-health", "pricer", "/account/desk/pricing-health?policyId=rpp_busy"],
+    ["pricing-health", "pricer", "/account/desk/pricing-health"],
+    ["pricing-health-checking", "pricer", "/account/desk/pricing-health?policyId=rpp_busy"],
     ["import-check", "seller", imports + "/imb_check"],
     ["inventory-empty", "stock_empty", "/account/inventory"],
     ["sales", "merchant", "/account/sales"],
@@ -673,6 +674,10 @@ async function panels(width, theme) {
         .map((panel) => panel.dataset.surfaceRole),
     );
     assert.deepEqual(touching, [], `${name} panels inset their contents at ${width}`);
+    const cut = await page
+      .locator("main table")
+      .evaluateAll((tables) => tables.filter((t) => t.offsetWidth > t.parentElement.clientWidth + 1).length);
+    assert.equal(cut, 0, `${name} tables fit their box at ${width}`);
     await audit(page, page.locator("main"), theme);
     await capture(page, name, theme);
   }
@@ -754,7 +759,7 @@ try {
   for (const width of [390, 1280, 320, 768]) {
     for (const theme of ["dark", "light"]) await seller(width, theme, true);
   }
-  for (const width of [390, 1280]) {
+  for (const width of [390, 768, 1280]) {
     for (const theme of ["dark", "light"]) await panels(width, theme);
   }
   assert.deepEqual(errors, []);

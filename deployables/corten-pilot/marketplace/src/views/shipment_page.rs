@@ -27,9 +27,9 @@ use platform::{
 
 use super::{
     command_center_page::action_value,
-    listing_page::options,
     order_page::display_reference,
     packing_page::{WriteForm, handlers},
+    product_options::options,
 };
 use crate::{
     api::{

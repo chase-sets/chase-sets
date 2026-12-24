@@ -24,7 +24,7 @@ use platform::{
     },
 };
 
-use super::{account_page::page_range, listing_page::options, marketplace};
+use super::{account_page::page_range, marketplace, product_options::options};
 use crate::{
     api::{InventorySyncHold, MoneyTimeline, OrderCard, OrderDetail, OrderLine, ReviewOpportunity, ReviewOutcome, Side},
     orders::{ListScreen, OrderScreen, cancel_href, list_href},
