@@ -341,7 +341,7 @@ export const channelsEnglishTranslations = {
   "channels.connections.empty.description": "Connections you set up will appear here.",
   "channels.connections.open": "View connection",
   "channels.connections.next": "Load more connections",
-  "channels.connections.filter.default": "Not disconnected",
+  "channels.connections.filter.default": "Current",
   "channels.connections.filter.pendingSetup": "Pending setup",
   "channels.connections.filter.active": "Active",
   "channels.connections.filter.paused": "Paused",

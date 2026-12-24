@@ -14,6 +14,7 @@ use platform::{
         badge::Badge,
         button::{Button, ButtonSize, ButtonVariant},
         empty_state::EmptyState,
+        phone_summary::PhoneSummary,
         recovery_state::RecoveryState,
         toasts::Toasts,
     },
@@ -267,7 +268,7 @@ pub const OFFLINE: &[Component] = &[OfflinePage];
 /// The buy checkout page (`/checkout/buy/session/{id}`) and the script that says a changed field
 /// needs its totals updated.
 pub const CHECKOUT: &[Component] =
-    &[CheckoutPage, stripe_paper::StripePaper, payment_page::stripe::COMPONENT, platform::ui::steps::Steps];
+    &[CheckoutPage, stripe_paper::StripePaper, payment_page::stripe::COMPONENT, PhoneSummary, platform::ui::steps::Steps];
 
 /// Checkout start's components (`/checkout/buy/readiness`).
 pub const CHECKOUT_START: &[Component] = &[CheckoutStartPage, platform::ui::alert::Alert];
@@ -372,11 +373,11 @@ pub const SELLER_LISTING: &[Component] = &[
 
 /// The Sell List (`/account/sell-list`) and the Seller Desk's Offers & sell list (`/account/desk/offers`):
 /// its stylesheet. No script: Decline selected's dialog opens with `command="show-modal"`.
-pub const SELL_LIST: &[Component] = &[SellListPage, PhotoChecks, EmptyState];
+pub const SELL_LIST: &[Component] = &[SellListPage, PhotoChecks, EmptyState, PhoneSummary];
 
 /// Seller checkout (`/checkout/sell/session/{id}`) and its confirmation: their stylesheet. No script:
 /// each saved detail folds its fields under a `<details>`.
-pub const SELL_CHECKOUT: &[Component] = &[SellCheckoutPage];
+pub const SELL_CHECKOUT: &[Component] = &[SellCheckoutPage, PhoneSummary];
 
 /// The Seller Desk home (`/account/desk`).
 pub const DESK: &[Component] = &[DeskPage, platform::ui::alert::Alert, platform::ui::stats::Stats, EmptyState];
@@ -406,8 +407,14 @@ pub const PAYOUT_SETUP: &[Component] =
     &[PayoutSetupPage, payout_setup_page::ConnectSurface, payment_page::stripe::COMPONENT, platform::ui::alert::Alert];
 /// A buyer's payment, with Stripe's step and the Stripe.js loader it imports, and starting a payment
 /// for the buyer's orders (`/account/payments/new`, no script).
-pub const PAYMENT: &[Component] =
-    &[PaymentPage, payment_page::PaymentEntry, stripe_paper::StripePaper, payment_page::stripe::COMPONENT, PaymentStartPage];
+pub const PAYMENT: &[Component] = &[
+    PaymentPage,
+    payment_page::PaymentEntry,
+    stripe_paper::StripePaper,
+    payment_page::stripe::COMPONENT,
+    PaymentStartPage,
+    PhoneSummary,
+];
 /// A guest's payment: the same.
 pub const GUEST_PAYMENT: &[Component] = PAYMENT;
 /// Save this order (`/checkout/claim/{id}`): the payment page's stylesheet, which the claim's view

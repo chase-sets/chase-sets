@@ -15,15 +15,18 @@ use corten::{
     i18n::{Currency, DateStyle, Decimal, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::ui::{
-    alert::{Alert, AlertEmphasis, AlertVariant},
-    badge::{Badge, BadgeEmphasis, BadgeTone},
-    button::{Button, ButtonSize, ButtonVariant},
-    dialog::{Dialog, DialogFooter, DialogHeader, DialogSize},
-    field::Field,
-    input::Input,
-    missing_picture::MissingPicture,
-    select::Select,
+use platform::{
+    buttons::{destructive, outline, primary},
+    ui::{
+        alert::{Alert, AlertEmphasis, AlertVariant},
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        button::{Button, ButtonSize, ButtonVariant},
+        dialog::{Dialog, DialogFooter, DialogHeader, DialogSize},
+        field::Field,
+        input::Input,
+        missing_picture::MissingPicture,
+        select::Select,
+    },
 };
 
 use super::{
@@ -65,14 +68,6 @@ pub struct AltTextId<'a>(pub &'a str);
 /// Its refusal.
 #[derive(Id)]
 pub struct AltTextErrorId<'a>(pub &'a str);
-
-const fn primary() -> Button {
-    Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }
-}
-
-const fn outline() -> Button {
-    Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }
-}
 
 const fn small() -> Button {
     Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }
@@ -476,7 +471,7 @@ fn Actions<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen) -> impl Render 
                         {p.listing_page_withdraw_cancel()}
                     </button>
                     <button
-                        class={Button { variant: ButtonVariant::Destructive, size: ButtonSize::Md }}
+                        class={destructive()}
                         type="submit"
                         disabled={off}
                     >

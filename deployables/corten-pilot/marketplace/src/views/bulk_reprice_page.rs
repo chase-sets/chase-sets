@@ -5,7 +5,10 @@
 //! Download results. Every action is a form or a link and works without a script. One column on a
 //! phone; the job's four counts are the kit's Stats.
 use corten::{SubmitKey, prelude::*};
-use platform::ui::stats::{Stat, StatTone, Stats as KitStats, StatsSurface};
+use platform::{
+    buttons::{ghost, outline, primary},
+    ui::stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+};
 
 use crate::{
     app::url,
@@ -28,7 +31,7 @@ pub fn BulkRepricePage<'a>(t: RepricingMsg, p: Pilot, screen: &'a BulkScreen) ->
                 <p class={Eyebrow}>{t.bulk_seller()}</p>
                 <h1 class={Title}>{t.bulk_bulk_reprice()}</h1>
                 <nav class={Row} aria-label={p.bulk_reprice_pages()}>
-                    <a class={(Button, Ghost)} href={url::Recommendations::default()}>{t.bulk_recommendations()}</a>
+                    <a class={outline()} href={url::Recommendations::default()}>{t.bulk_recommendations()}</a>
                 </nav>
             </header>
             <div class={Banner} data-tone="info" role="status">
@@ -41,8 +44,8 @@ pub fn BulkRepricePage<'a>(t: RepricingMsg, p: Pilot, screen: &'a BulkScreen) ->
                 <h1 class={Title}>{t.bulk_bulk_reprice()}</h1>
                 <p class={Muted}>{t.bulk_upload_a_csv()}</p>
                 <nav class={Row} aria-label={p.bulk_reprice_pages()}>
-                    <a class={(Button, Secondary)} href={url::BulkRepriceTemplate} download>{t.bulk_download_template()}</a>
-                    <a class={(Button, Ghost)} href={url::Recommendations::default()}>{t.bulk_recommendations()}</a>
+                    <a class={outline()} href={url::BulkRepriceTemplate} download>{t.bulk_download_template()}</a>
+                    <a class={outline()} href={url::Recommendations::default()}>{t.bulk_recommendations()}</a>
                 </nav>
             </header>
             if let Some(error) = &screen.error {
@@ -85,7 +88,7 @@ fn BulkPart<'a>(t: RepricingMsg, p: Pilot, screen: &'a BulkScreen) -> impl Rende
                         <input class={Input} type="file" name={f.file} accept=".csv,text/csv" required disabled={active}>
                     </label>
                     <p class={Row}>
-                        <button type="submit" class={Button} disabled={active}>{t.bulk_upload()}</button>
+                        <button type="submit" class={primary()} disabled={active}>{t.bulk_upload()}</button>
                     </p>
                 </form>
             </section>
@@ -131,7 +134,7 @@ fn BulkPart<'a>(t: RepricingMsg, p: Pilot, screen: &'a BulkScreen) -> impl Rende
                         <div class={Row}>
                             if active {
                                 <form method="post" action={url::BulkRepriceCancel { id: &job.job_id }}>
-                                    <button type="submit" class={(Button, Ghost)}>{t.bulk_cancel()}</button>
+                                    <button type="submit" class={ghost()}>{t.bulk_cancel()}</button>
                                 </form>
                                 <noscript>
                                     <a href={url::BulkReprice { place: Place::following(&job.job_id) }}>
@@ -140,7 +143,7 @@ fn BulkPart<'a>(t: RepricingMsg, p: Pilot, screen: &'a BulkScreen) -> impl Rende
                                 </noscript>
                             }
                             if job.finished() {
-                                <a class={(Button, Secondary)} href={url::BulkRepriceResults { id: &job.job_id }} download>
+                                <a class={outline()} href={url::BulkRepriceResults { id: &job.job_id }} download>
                                     {t.bulk_download_results()}
                                 </a>
                             }

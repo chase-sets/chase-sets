@@ -133,8 +133,10 @@
   color: var(--color-text-secondary);
   cursor: pointer;
 }
-.go:hover {
-  color: var(--color-text);
+@media (hover: hover) {
+  .go:hover {
+    color: var(--color-text);
+  }
 }
 @media not (--md) {
   .search-slot {
@@ -196,9 +198,13 @@
   border-radius: var(--radius-md);
   cursor: pointer;
 }
-.choices [role="option"]:hover,
 .choices [role="option"][aria-selected="true"] {
   background: var(--color-surface-2);
+}
+@media (hover: hover) {
+  .choices [role="option"]:hover {
+    background: var(--color-surface-2);
+  }
 }
 .choices [data-action] [data-label] {
   font-weight: 600;
@@ -244,9 +250,11 @@
   text-decoration: none;
   cursor: pointer;
 }
-.item:hover {
-  background: var(--color-surface-2);
-  color: var(--color-text);
+@media (hover: hover) {
+  .item:hover {
+    background: var(--color-surface-2);
+    color: var(--color-text);
+  }
 }
 .item[aria-current="page"],
 details:not([open]):has([aria-current="page"]) > .item {
@@ -425,10 +433,15 @@ details:not([open]):has([aria-current="page"]) > .item {
 .tab::-webkit-details-marker {
   display: none;
 }
-.tab:hover,
 .group[open] > .tab {
   background: var(--color-surface-2);
   color: var(--color-text);
+}
+@media (hover: hover) {
+  .tab:hover {
+    background: var(--color-surface-2);
+    color: var(--color-text);
+  }
 }
 .tab[aria-current="page"],
 .slot[aria-current="location"] > .tab,

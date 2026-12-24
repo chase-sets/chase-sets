@@ -234,7 +234,7 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                 <h1 class={Title}>{provider_word(t, &connection.provider_key)}</h1>
                 <p class={Muted}>{t.connections_connection_description()}</p>
                 <nav class={Row} aria-label={p.channels_pages()}>
-                    <a class={(Button, Ghost)} href={publication_href(&connection.connection_id)}>
+                    <a class={(Button, Secondary)} href={publication_href(&connection.connection_id)}>
                         {t.publication_manage()}
                     </a>
                     <a class={(Button, Secondary)} href={url::Channels::default()}>{t.connections_back()}</a>
@@ -436,9 +436,11 @@ pub fn ExtensionPairingPanel<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Patc
                 if waiting {
                     <ExtensionPairingWaiting p={p} panel={panel} />
                 } else if panel.offers_pairing() {
-                    <form class={Inline} method="post" action={&action} data-patch>
-                        <button type="submit" class={Button}>{p.extension_pairing_pair()}</button>
-                    </form>
+                    <div class={Row}>
+                        <form class={Inline} method="post" action={&action} data-patch>
+                            <button type="submit" class={Button}>{p.extension_pairing_pair()}</button>
+                        </form>
+                    </div>
                 }
                 if resume && !panel.offers_pairing() {
                     <p class={Muted}>{p.extension_pairing_resume()}</p>
