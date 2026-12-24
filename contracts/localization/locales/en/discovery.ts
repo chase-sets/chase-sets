@@ -221,14 +221,12 @@ export const discoveryEnglishTranslations = {
   "discovery.features.search.ui.searchPage.facet.option.show.less": "Show less",
   "discovery.features.search.ui.searchPage.facet.option.show.more": "Show more",
   "discovery.features.search.ui.searchPage.field.facet.description": "Narrow by item details.",
-  "discovery.features.search.ui.searchPage.reference.facet.description":
-    "Narrow by details these items share.",
+  "discovery.features.search.ui.searchPage.reference.facet.description": "Narrow by details these items share.",
   "discovery.features.search.ui.searchPage.filters": "Filters",
   "discovery.features.search.ui.searchPage.find.cards.comics.figures.sneakers.and": "Find trading cards worth chasing.",
   "discovery.features.search.ui.searchPage.japanese": "Japanese",
   "discovery.features.search.ui.searchPage.in.stock": "In stock",
-  "discovery.features.search.ui.searchPage.in.stock.description":
-    "Show only items you can buy now.",
+  "discovery.features.search.ui.searchPage.in.stock.description": "Show only items you can buy now.",
   "discovery.features.search.ui.searchPage.language": "Language",
   "discovery.features.search.ui.searchPage.language.filter.label": "Language: {language}",
   "discovery.features.search.ui.searchPage.load.more.error.description":
@@ -266,8 +264,7 @@ export const discoveryEnglishTranslations = {
     "{count} item matches your words, followed by related items.",
   "discovery.features.search.ui.searchPage.closest.matches.with.lexicalOther":
     "{count} items match your words, followed by related items.",
-  "discovery.features.search.ui.searchPage.mobile.categories.description":
-    "Pick a category to narrow the results.",
+  "discovery.features.search.ui.searchPage.mobile.categories.description": "Pick a category to narrow the results.",
   "discovery.features.search.ui.searchPage.mobile.filters.description":
     "Narrow by category, price, availability, language and item details.",
   "discovery.features.search.ui.searchPage.mobile.language.description": "Limit results to a catalog language.",
