@@ -1,9 +1,20 @@
 # Postage operation jobs
 
-The opt-in `native-postgres` feature runs the worker's scheduled job
-`fulfillment.postage-label-void-reconciliation`. It follows the voids of channel order
-labels that the carrier had not answered after five minutes, or had not decided after
-six hours.
+The opt-in `native-postgres` feature runs two of the worker's scheduled jobs:
+
+- `fulfillment.postage-label-void-reconciliation` follows the voids of channel order
+  labels. **It buys nothing.**
+- `fulfillment.postage-operation-reconciliation` finishes the label purchases and voids
+  of shipments. **It buys labels**, with the money of the account the host names.
+
+This crate selects neither. A host runs a job by naming it, and names the EasyPost
+account (`chase_sets_easypost::keep`) before the first pass, and Settlement's database
+for the label voids.
+
+## Label voids
+
+It follows the voids that the carrier had not answered after five minutes, or had not
+decided after six hours.
 
 - A refund the carrier refuses closes the void. The label can still be used, unless the
   carrier had taken the refund first: its purchase is closed by then and stays closed.
@@ -16,10 +27,7 @@ It buys no label and starts no void. A refund is only asked for after EasyPost s
 none was asked for yet, and a wallet entry is named by the label's purchase, so a pass
 that ends anywhere never asks for or returns the money twice.
 
-This crate selects nothing. A host runs the job by naming it, and names the EasyPost
-account (`chase_sets_easypost::keep`) and Settlement's database before the first pass.
-
-## Differences from the incumbent
+It differs from the incumbent:
 
 - Voids are followed one at a time. The incumbent follows four at once.
 - A pass starts no void after its first ten seconds. What it did not reach is first at
@@ -38,19 +46,71 @@ A pass names each void it could not settle, by operation and a short code:
 `record-unavailable`. Each is tried again: after five minutes when the carrier had not
 taken the refund, and after six hours when it had.
 
+## Shipments' postage operations
+
+A request to buy or void a shipment's label reserves an operation first, then asks the
+carrier, then records the answer on the shipment. The job takes those that a request left
+unfinished for five minutes:
+
+- One that never reached the carrier (`reserved`) is asked for now, if the shipment still
+  takes it. If it does not, or it was reserved for another EasyPost account or mode, it is
+  closed and nothing is asked.
+- One whose answer is stored (`provider-succeeded`) is recorded on the shipment. The
+  carrier is not asked again.
+- One that was being asked for (`invoking`) when its claim lapsed may have bought a label.
+  It becomes `ambiguous`, for an operator.
+
+**The carrier is asked at most once for each operation.** The operation is `invoking`,
+in a transaction that has ended, before the first request. After any error, a missing
+answer or an answer that cannot be read, it is `ambiguous` and no pass takes it again,
+because the label may have been bought or voided all the same. A worker that dies in
+between leaves it `invoking`, with the same end.
+
+Records that contradict each other, such as a shipment of another tenant or seller, set
+the shipment's tenant binding aside (`quarantined`). The carrier is not asked, and no
+later pass takes the shipment's operations until an operator restores the binding.
+
+It differs from the incumbent:
+
+- A pass takes at most 100 operations, and starts none after its first ten seconds. What
+  it did not reach is first at the next interval. The incumbent goes on to the last one.
+- Both settle the other operations when one cannot be settled. The incumbent fails a pass
+  in which every operation failed. Here it is a completed pass that names each one.
+- A stored answer is recorded only under a claim that still holds. The incumbent appends
+  the facts and then finds the claim lapsed, which undoes them.
+
+A pass names each operation it left, by a short code: `invocation-outcome-unknown`,
+`postage-operation-authority-mismatch`, `shipment-refused`, `shipment-unreadable`,
+`answer-unrecorded`, `operation-unknown`, `request-unreadable`, or the carrier's
+`carrier-unreachable`, `carrier-refused-<status>`, `carrier-unreadable` and
+`carrier-no-rate`.
+
 ## Evidence and cutover
 
 `deployables/platform-worker/__tests__/native-label-void-job-parity.db.test.ts` runs the
 job against the incumbent over two copies of the deployed Fulfillment and Settlement
 schemas, with one stand-in for EasyPost on the same machine. It compares what each asks,
 the operations and wallet facts they record, the row count of every table and the
-schedule. It is the worker's test because only a deployable may use the EasyPost adapter.
+schedule. `native-postage-operation-job-parity.db.test.ts` does the same for shipments'
+operations over Fulfillment's schema, including labels bought and voided, unanswered
+requests, stored answers, contradicting records, lapsed claims, and a handover and
+handback. They are the worker's tests because only a deployable may use the EasyPost
+adapter.
 
-The host binds Fulfillment, Settlement and the control plane. The Fulfillment role needs
-SELECT and UPDATE on `fulfillment_postage_label_operations`. The Settlement role needs:
+For the label voids the host binds Fulfillment, Settlement and the control plane. The
+Fulfillment role needs SELECT and UPDATE on `fulfillment_postage_label_operations`. The Settlement role needs:
 
 - SELECT, INSERT and UPDATE on `event_store_streams`
 - SELECT and INSERT on `event_store_events`, and USAGE on its position sequence
 
+For shipments' operations it binds Fulfillment and the control plane. The Fulfillment
+role needs:
+
+- SELECT and UPDATE on `fulfillment_postage_label_operations` and
+  `fulfillment_shipment_tenant_resolutions`
+- SELECT, INSERT and UPDATE on `event_store_streams`
+- SELECT and INSERT on `event_store_events`, and USAGE on its position sequence
+
 Before the cutover, confirm that the worker's pods reach EasyPost directly, since the
-host uses no proxy.
+host uses no proxy. Before the one that buys labels, also count the operations each
+status has and how old they are: the first pass asks for every `reserved` one it finds.

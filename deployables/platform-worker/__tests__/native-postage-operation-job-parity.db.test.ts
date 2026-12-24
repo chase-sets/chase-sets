@@ -911,4 +911,26 @@ it.skipIf(!config)(
 
 // What the native job read as due, was done with and applied or closed, and why it left each other operation; what the
 // incumbent read, could not settle, set aside and closed; what each asked EasyPost; and what the native one changed.
-const RECEIPTS: readonly string[] = [];
+const RECEIPTS: readonly string[] = [
+  "a-contended=contended",
+  "a-empty=ran 0 0 0 | 0 0 0 0 |  | ",
+  "a-again=not due | not due |  | ",
+  "a-shorter=not due",
+  "b-not-yet=not due | not due |  | ",
+  "b-bought=ran 11 11 10 | 11 0 0 4 | new plain, eps_plain/buy, new signed, eps_signed/buy, new moved, eps_moved/buy, new sent, eps_sent/buy, new swapped, eps_swapped/buy, new lapsed, eps_lapsed/buy | shp_lapsed+label-attached shp_moved+label-attached shp_plain+label-attached shp_sent+label-attached shp_signed+label-attached shp_swapped+label-attached account+failed-safe/postage-account-changed cancelled+failed-safe/shipment-refuses-postage-operation labelled+failed-safe/shipment-refuses-postage-operation lapsed+effect-applied moved+effect-applied plain+effect-applied provider+failed-safe/postage-account-changed sent+effect-applied signed+effect-applied swapped+effect-applied",
+  "c-unanswered=ran 10 2 1 dear:carrier-no-rate refused:carrier-refused-422 down:carrier-refused-500 hung:carrier-unreachable uninsured:carrier-unreadable untracked:carrier-unreadable unlabelled:carrier-unreadable senderless:request-unreadable | 10 0 0 0 | new dear, new refused, new down, eps_down/buy, new hung, eps_hung/buy, new uninsured, eps_uninsured/buy, new untracked, eps_untracked/buy, new unlabelled, eps_unlabelled/buy, new fine, eps_fine/buy | shp_fine+label-attached dear+ambiguous/invocation-outcome-unknown down+ambiguous/invocation-outcome-unknown fine+effect-applied hung+ambiguous/invocation-outcome-unknown refused+ambiguous/invocation-outcome-unknown senderless+ambiguous/invocation-outcome-unknown uninsured+ambiguous/invocation-outcome-unknown unlabelled+ambiguous/invocation-outcome-unknown untracked+ambiguous/invocation-outcome-unknown",
+  "c-none=ran 1 1 0 | 1 0 0 0 |  | ",
+  "d-voids=ran 9 6 5 never:postage-operation-authority-mismatch unvoided:carrier-refused-422 nameless:postage-operation-authority-mismatch | 9 0 2 2 | eps_asked/refund, eps_repaid/refund, eps_denied/refund, eps_never/refund, eps_unvoided/refund | shp_asked+label-voided shp_denied+label-voided shp_denied+label-refund-status-recorded shp_repaid+label-voided shp_repaid+label-refund-status-recorded asked+effect-applied denied+effect-applied left+failed-safe/shipment-refuses-postage-operation never+provider-succeeded other+failed-safe/shipment-refuses-postage-operation repaid+effect-applied unvoided+ambiguous/invocation-outcome-unknown shp_nameless+quarantined shp_never+quarantined",
+  "e-answered=ran 11 9 6 gone:shipment-refused stopped:invocation-outcome-unknown | 11 1 0 0 |  | shp_bought+label-attached shp_bought-moved+label-attached shp_taken+label-voided shp_taken-back+label-voided shp_taken-back+label-refund-status-recorded bought+effect-applied bought-moved+effect-applied known+effect-applied stopped+ambiguous/invocation-outcome-unknown taken+effect-applied taken-back+effect-applied voided+effect-applied",
+  "f-contradictions=ran 9 3 0 answerless:postage-operation-authority-mismatch odd:postage-operation-authority-mismatch unsaid:postage-operation-authority-mismatch stranger:postage-operation-authority-mismatch missing:postage-operation-authority-mismatch foreign:postage-operation-authority-mismatch | 9 0 6 0 |  | shp_answerless+quarantined shp_foreign+quarantined shp_missing+quarantined shp_odd+quarantined shp_stranger+quarantined shp_unsaid+quarantined",
+  "f-none=ran 3 3 0 | 3 0 0 0 |  | ",
+  "g-raced=ran 6 4 1 slow:answer-unrecorded raced:shipment-refused | 6 1 0 0 | new slow, eps_slow/buy, new raced, eps_raced/buy, new after, eps_after/buy | shp_after+label-attached after+effect-applied raced+provider-succeeded slow+invoking",
+  "g-later=ran 6 4 1 slow:invocation-outcome-unknown raced:shipment-refused | 6 1 0 0 | new later, eps_later/buy | shp_later+label-attached later+effect-applied slow+ambiguous/invocation-outcome-unknown",
+  "h-real=ran 5 5 2 | 5 0 0 1 | new real, eps_real/buy | shp_real+label-attached mock+failed-safe/postage-account-changed real+effect-applied",
+  "i-no-operations=database refused | failed | 0",
+  "i-back=ran 4 4 1 | 4 0 0 0 | new last, eps_last/buy | shp_last+label-attached last+effect-applied",
+  "j-native=ran 4 4 1",
+  "j-incumbent-waits=not due",
+  "j-incumbent=4 0 0 0",
+  "j-native-waits=not due",
+];
