@@ -719,16 +719,41 @@ async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     assert!(page.contains(r#"href="https://marketplace.chasesets.com/search""#));
     assert!(page.contains(r#"href="https://marketplace.chasesets.com/account/sales""#));
     assert!(page.contains(r#"id="home-orientation-rail-title""#), "home uses the shared orientation rail: {page}");
-    assert!(page.contains("What comes first for you?"), "home orientation has a clear title: {page}");
-    assert!(page.contains("<h3>Not invited yet?</h3>"), "the request path is not offered to the invited: {page}");
-    assert!(page.contains(r#"href="https://marketplace.chasesets.com/search""#));
-    assert!(page.contains(r#"href="https://marketplace.chasesets.com/account/sales""#));
-    assert!(page.contains("href=\"#waitlist-form\""));
-    assert!(page.contains("What’s coming at launch"));
-    for label in ["Trading card singles", "Graded cards", "Sealed products", "Booster boxes and collection boxes"] {
-        assert!(page.contains(label), "missing launch category: {label}");
+    assert!(
+        page.contains(r#"<h2 id="home-orientation-rail-title">Already invited?</h2>"#),
+        "the rail says who it is for: {page}"
+    );
+    // Two ways in for the invited. Asking for an invitation is the form, not a third choice.
+    assert!(page.contains("<h3>Buy</h3>") && page.contains("<h3>Sell</h3>"), "{page}");
+    assert_eq!(page.matches("orientation-rail__orientation-action").count(), 2, "{page}");
+    assert!(!page.contains("Not invited yet?") && !page.contains("href=\"#waitlist-form\""), "{page}");
+    // The sample order is read as it is drawn: a table labelled as a sample, with both carts' totals.
+    let sample = page.split_once(r#"id="compare-shipping""#).expect("the sample order").1;
+    let sample = sample.split_once("</table>").expect("the sample order's table").0;
+    for part in [
+        ">Sample order</p>",
+        ">Three cards to go</h2>",
+        ">Lowest item prices</span>",
+        ">2 packages</span>",
+        ">One seller</span>",
+        ">1 package</span>",
+        r#"<th scope="row">3 cards</th><td>$4.00</td><td>$4.75</td>"#,
+        r#"<th scope="row">Shipping</th><td>$3.50</td><td>$1.50</td>"#,
+        r#"<th scope="row">Estimated before tax</th><td>$7.50</td>"#,
+        ">$6.25</span>",
+    ] {
+        assert!(sample.contains(part), "the sample order is missing {part}: {sample}");
     }
+    assert!(page.contains("Illustration only. These are not listings or a delivery quote."), "{page}");
+    assert!(!page.contains(r#"name="shipping""#), "the sample needs no choice to be read: {page}");
+    // The launch scope is in the pitch, and nothing beyond it is named.
+    assert!(page.contains("trading card singles, graded cards, and sealed products"), "{page}");
     assert!(!page.contains("Hoodies") && !page.contains("Plush"));
+    // The credit and the independence notice are part of the artwork's panel.
+    let art = page.split_once("data-collection-art").expect("the collection").1;
+    let art = art.split_once(r#"id="waitlist-form""#).expect("the form after the collection").0;
+    assert!(art.contains("© Pokémon/Nintendo/Creatures/GAME FREAK."), "{art}");
+    assert!(art.contains("Chase Sets is independent and not endorsed by the publishers."), "{art}");
     assert!(page.contains("Romance Dawn") && page.contains("OP01-003"));
     assert!(page.contains("Scarlet &amp; Violet—151") && page.contains("166/165"));
     assert!(page.contains("The First Chapter") && page.contains("137/204"));
@@ -769,7 +794,18 @@ async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     assert!(page.contains(r#"href="/order-protection""#), "{page}");
     // The roster keeps the address's query and lands on the hero's form.
     assert!(page.contains(r#"href="/?game=pokemon#waitlist-form""#), "{page}");
-    assert!(page.contains("Pokémon · English") && page.contains("Founders offer draft"));
+    assert!(page.contains("Pokémon · English"), "{page}");
+    // The Founders draft is one line under the fee table, with its anchor and the terms' link.
+    assert_eq!(page.matches(r#"data-section="founders_offer""#).count(), 1, "{page}");
+    let fees = page.find(r#"data-section="fee_comparison""#).expect("the fee comparison");
+    let draft = page.find(r#"data-section="founders_offer""#).expect("the draft's line");
+    let source = page.find(r#"data-target="fee_comparison_source_note""#).expect("the source note");
+    assert!(fees < draft && draft < source, "the draft's line is inside the fee comparison: {page}");
+    assert!(page.contains(r#"id="founders-offer">Founders offer draft</h3>"#), "{page}");
+    assert!(page.contains("The offer isn’t in effect."), "{page}");
+    assert!(page.contains(r#"href="/founders" data-cta="founders_offer" data-target="founders_terms""#), "{page}");
+    // No byline stands between the last pitch and its form.
+    assert!(!page.contains("Founder, Chase Sets"), "{page}");
     assert!(page.contains(r#"<th scope="col">Chase Sets (Founders draft)</th>"#));
     assert!(page.contains(r#"value="low-sales-fees" selected>Low seller fees</option>"#));
     // Nothing about the visitor reached the API.
@@ -1065,6 +1101,7 @@ async fn the_pages_after_signup_call_the_founders_offer_a_draft_and_access_by_in
     assert!(welcome.contains("The Founders offer is a draft under review"), "{welcome}");
     assert!(welcome.contains("If we invite you, the invitation goes to the email address you gave us."), "{welcome}");
     assert!(welcome.contains("Sellers with a live store are prioritized for earlier waves."), "{welcome}");
+    assert!(welcome.contains("Pokémon") && !welcome.contains("Pokemon"), "the game's name as it is written: {welcome}");
     // The share text says what the sender did and that access is by invitation.
     assert!(welcome.contains("Access%20is%20by%20invitation.%20Join%20the%20list%3A%20https"), "{welcome}");
 
@@ -1076,6 +1113,9 @@ async fn the_pages_after_signup_call_the_founders_offer_a_draft_and_access_by_in
         // The answer is on the page and in its structured data.
         assert_eq!(page.matches("is a draft under review and is not included.").count(), 2, "{page}");
         assert!(page.contains("Chase Sets is prelaunch, and access is by invitation."), "{page}");
+        assert!(page.contains("Pokémon (English and Japanese)") && !page.contains("Pokemon"), "{page}");
+        // A phone stacks the comparison, so each answer carries its marketplace's name.
+        assert!(page.contains(r#"<td data-label="Chase Sets">"#), "{page}");
         assert!(page.contains("Prelaunch. Access is by invitation, and you can request early access now."), "{page}");
     }
 

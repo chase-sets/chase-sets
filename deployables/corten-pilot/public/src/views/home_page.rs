@@ -1,10 +1,12 @@
 //! The home page's views: the public-presence shell's parts (promo bar,
 //! nav, footer; [`crate::views::HomeLayout`] puts them around `<main>`) and the page: the hero
-//! with its form, the game roster, open offers, the fee comparison, the founders offer, the full
-//! form and the FAQ, with the sticky calls to action.
+//! with its form, the sample order beside the shop's or the buyer's plan, the game roster, open
+//! offers, the fee comparison with the founders draft's note, the full form and the FAQ, with the
+//! sticky calls to action.
 //!
 //! Everything reads and works without script: the hero's buy, sell or both is three radios, the
-//! disclosures are `<details>`, the promo bar shows its first message, and both forms post. The
+//! sample order is a table, the disclosures are `<details>`, the promo bar shows its first
+//! message, and both forms post. The
 //! script (`home.js`) adds what public-web's React adds: the buyer's hero when the visitor picks
 //! Buy, the two forms' choices kept in step, the promo bar's turns, the sticky bars, the referrer
 //! in the forms, and the analytics events.
@@ -13,8 +15,6 @@ use platform::{
     brand_mark::BrandMark,
     buttons::{outline, primary},
     glyphs,
-    ink_foil::{AmountBreakdown, AmountLine},
-    numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
     ui::{
         button::{Button as KitButton, ButtonSize, ButtonVariant},
@@ -86,8 +86,7 @@ pub fn HomePage<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen, prin
             }
             <Roster t={t} screen={screen} />
             <OpenOffers t={t} />
-            <Fees t={t} screen={screen} />
-            <Founders t={t} screen={screen} />
+            <Fees t={t} />
             <FinalCta t={t} screen={screen} />
             <Faq t={t} screen={screen} />
             <Sticky t={t} />
@@ -107,8 +106,6 @@ struct Sales;
 #[derive(Id)]
 struct CompareShippingId;
 #[derive(Id)]
-struct CollectionId;
-#[derive(Id)]
 struct ShippingTitleId;
 
 #[component(css = HomePage)]
@@ -117,11 +114,6 @@ fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen, prints: &'a 
     let origin = screen.marketplace.trim_end_matches('/');
     let search = format!("{origin}{}", Search.href());
     let seller = format!("{origin}{}", Sales.href());
-    let shelf = [
-        (glyphs::TAG, t.home_collection_singles(), t.home_collection_singles_detail()),
-        (glyphs::STAR, t.home_collection_graded(), t.home_collection_graded_detail()),
-        (glyphs::BAG, t.home_collection_sealed(), t.home_collection_sealed_detail()),
-    ];
     html! {
         <section class={Hero} data-section="hero">
             <div class={HeroGrid}>
@@ -139,22 +131,8 @@ fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen, prints: &'a 
                 </div>
             </div>
             <StartHere t={t} search={&search} seller={&seller} />
-            <div class={Examples}>
-                <p class={Eyebrow} id="collection-examples">{t.home_collection_browse()}</p>
-                <ul class={Shelf} aria-labelledby="collection-examples">
-                    for (glyph, label, detail) in shelf {
-                        <li class={Department}>
-                            <KitIcon glyph={glyph} />
-                            <div>
-                                <strong>{label}</strong>
-                                <span>{detail}</span>
-                            </div>
-                        </li>
-                    }
-                </ul>
-                <p class={Note}>{t.home_collection_rights()}</p>
-            </div>
-            <div class={Invitation}>
+            <div class={Showcase}>
+                <SampleOrder t={t} />
                 <HeroCopy t={t} p={p} variant={Variant::SellerFirst} shown={variant == Variant::SellerFirst} />
                 <HeroCopy t={t} p={p} variant={Variant::BuyerFirst} shown={variant == Variant::BuyerFirst} />
             </div>
@@ -162,44 +140,40 @@ fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen, prints: &'a 
     }
 }
 
-/// A first-visit orientation rail shared with marketplace discovery: visitors can choose a useful
-/// next step without guessing whether the page is for buying, selling, or prelaunch discovery.
+/// The two ways in for someone already invited, on the orientation rail shared with marketplace
+/// discovery. Asking for an invitation is the form above, so it is not a third choice here, and
+/// the page around the rail already says what each side is for.
 #[component(css = HomePage)]
 fn StartHere(t: HomeMsg, search: &str, seller: &str) -> impl Render {
+    use platform::ui::orientation::OrientationDestination::Raw;
     let choices = vec![
         OrientationPath {
             glyph: glyphs::TAG,
             label: t.waitlist_hero_intent_buy(),
-            detail: t.home_buyer_hero_description(),
+            detail: "",
             action: t.home_collection_search(),
-            destination: platform::ui::orientation::OrientationDestination::Raw(search),
+            destination: Raw(search),
             cta: None,
         },
         OrientationPath {
             glyph: glyphs::STORE,
             label: t.waitlist_hero_intent_sell(),
-            detail: t.home_collection_seller_plan(),
+            detail: "",
             action: t.home_collection_seller(),
-            destination: platform::ui::orientation::OrientationDestination::Raw(seller),
+            destination: Raw(seller),
             cta: None,
-        },
-        OrientationPath {
-            glyph: glyphs::STAR,
-            label: t.home_collection_not_invited(),
-            detail: t.waitlist_compact_description(),
-            action: t.waitlist_form_title(),
-            destination: platform::ui::orientation::OrientationDestination::Raw("#waitlist-form"),
-            cta: Some("orientation_early_access"),
         },
     ];
     html! {
-        <OrientationRail
-            title_id="home-orientation-rail-title"
-            eyebrow={t.home_collection_invited()}
-            title={t.waitlist_hero_intent_label()}
-            description={t.home_collection_start_detail()}
-            choices={choices}
-        />
+        <div class={Start}>
+            <OrientationRail
+                title_id="home-orientation-rail-title"
+                eyebrow={t.home_collection_access()}
+                title={t.home_collection_invited()}
+                description={t.home_collection_start_detail()}
+                choices={choices}
+            />
+        </div>
     }
 }
 
@@ -296,72 +270,74 @@ fn Collection<'a>(req: &'a Req, t: HomeMsg, origin: &'a str, prints: &'a [Catalo
                     }
                 </section>
             }
-            <div class={Caption}>
-                <div>
-                    <span class={Eyebrow}>{t.home_collection_example()}</span>
-                    <strong>{t.home_collection_finish()}</strong>
-                </div>
-                <a
-                    class={Compare}
-                    id={CollectionId}
-                    href={CompareShippingId.fragment()}
-                    on:click={handlers::compareShipping(event, target)}
-                >
-                    {t.home_collection_compare()}
-                    <KitIcon glyph={glyphs::CHEVRON_RIGHT} />
-                </a>
-            </div>
-            <ShippingExample t={t} />
+            // The credit and the independence notice stay with the artwork they are about.
+            <p class={Rights}>{t.home_collection_rights()}</p>
         </div>
     }
 }
 
-/// No form or client cart: native radios select between two illustrative estimates.
+/// One illustrative order, both ways of buying it side by side. A table, so it needs no script
+/// and no choice to read: the split cart, the one-seller cart and what each comes to.
 #[component(css = HomePage)]
-fn ShippingExample(t: HomeMsg) -> impl Render {
+fn SampleOrder(t: HomeMsg) -> impl Render {
     use corten::i18n::{Currency, Minor};
-    let money = |cents: i64| MoneyDisplay::Formatted(t.money(Minor(cents), Currency::new("USD")).to_string());
+    let money = |cents: i64| t.money(Minor(cents), Currency::new("USD")).to_string();
+    let carts = [
+        (t.home_collection_split(), t.home_collection_two_packages(), 2),
+        (t.home_collection_together(), t.home_collection_one_package(), 1),
+    ];
+    let rows = [(t.home_collection_items(), money(400), money(475)), (t.home_collection_shipping(), money(350), money(150))];
+    let (split, together) = (money(750), money(625));
     html! {
-        <div class={ExampleBody} id={CompareShippingId} tabindex="-1">
-            <div class={ExampleHead}>
-                <span class={Eyebrow}>{t.home_collection_example()}</span>
-                <a class={outline()} href={CollectionId.fragment()} on:click={handlers::dismiss(event, target)}>
-                    {t.home_collection_close()}
-                </a>
+        <div class={Sample} id={CompareShippingId}>
+            <div class={SampleHead}>
+                <p class={Eyebrow}>{t.home_collection_example()}</p>
+                <h2 class={SectionTitle} id={ShippingTitleId}>{t.home_collection_finish()}</h2>
+                <p class={Note}>{t.home_collection_copies()}</p>
             </div>
-            <h2 class={SectionTitle} id={ShippingTitleId}>{t.home_collection_finish()}</h2>
-            <p class={Note}>{t.home_collection_copies()}</p>
-            <SegmentedRadios legend={Legend::Hidden(t.home_collection_choose())} width={SegmentedWidth::Fill}>
-                <SegmentedRadio label={t.home_collection_split()}>
-                    <input type="radio" name="shipping" value="split" checked>
-                </SegmentedRadio>
-                <SegmentedRadio label={t.home_collection_together()}>
-                    <input type="radio" name="shipping" value="together">
-                </SegmentedRadio>
-            </SegmentedRadios>
-            <div aria-live="polite">
-                for (key, shipping, items, postage, estimate) in [
-                    ("split", t.home_collection_two_packages(), 400, 350, 750),
-                    ("together", t.home_collection_one_package(), 475, 150, 625),
-                ] {
-                    let lines = [
-                        AmountLine { label: t.home_collection_items(), value: money(items) },
-                        AmountLine { label: shipping, value: money(postage) },
-                    ];
-                    let total = AmountLine { label: t.home_collection_total(), value: money(estimate) };
-                    <div data-estimate={key}>
-                        <AmountBreakdown lines={&lines} total={&total} />
-                    </div>
-                }
-            </div>
+            <table class={Carts} aria-labelledby={ShippingTitleId}>
+                <thead>
+                    <tr>
+                        <td></td>
+                        for (name, packages, parcels) in carts {
+                            <th scope="col">
+                                <span class={Parcels} aria-hidden="true">
+                                    for _parcel in 0..parcels {
+                                        <span class={Parcel}></span>
+                                    }
+                                </span>
+                                <span class={CartName}>{name}</span>
+                                " "
+                                <span class={CartPackages}>{packages}</span>
+                            </th>
+                        }
+                    </tr>
+                </thead>
+                <tbody>
+                    for (label, split, together) in &rows {
+                        <tr>
+                            <th scope="row">{*label}</th>
+                            <td>{split}</td>
+                            <td>{together}</td>
+                        </tr>
+                    }
+                    <tr class={Sum}>
+                        <th scope="row">{t.home_collection_total()}</th>
+                        <td>{&split}</td>
+                        <td>
+                            <span class={(Badge, Solid)} data-tone="success">{&together}</span>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
             <p class={Lesson}>{t.home_collection_lesson()}</p>
             <p class={Note}>{t.home_collection_disclaimer()}</p>
         </div>
-        <dialog class={(Example, Motion {effect: Effect::Sheet})} aria-labelledby={ShippingTitleId}></dialog>
     }
 }
 
-/// The invitation follows the same buyer or seller choice as the headline.
+/// The plan follows the same buyer or seller choice as the headline: what a shop gets to work
+/// with, or what a buyer can check, one row each.
 #[component(css = HomePage)]
 fn HeroCopy(t: HomeMsg, p: Pilot, variant: Variant, shown: bool) -> impl Render {
     let buyer = variant == Variant::BuyerFirst;
@@ -372,15 +348,23 @@ fn HeroCopy(t: HomeMsg, p: Pilot, variant: Variant, shown: bool) -> impl Render 
     };
     let highlights = if buyer {
         [
-            (t.home_buyer_hero_highlight_delivered_totals_label(), t.home_buyer_hero_highlight_delivered_totals_value()),
-            (t.home_buyer_hero_highlight_shipping_credit_label(), t.home_buyer_hero_highlight_shipping_credit_value()),
-            (t.home_buyer_hero_highlight_set_completion_label(), t.home_buyer_hero_highlight_set_completion_value()),
+            (
+                glyphs::TRUCK,
+                t.home_buyer_hero_highlight_delivered_totals_label(),
+                t.home_buyer_hero_highlight_delivered_totals_value(),
+            ),
+            (
+                glyphs::IMAGE,
+                t.home_buyer_hero_highlight_shipping_credit_label(),
+                t.home_buyer_hero_highlight_shipping_credit_value(),
+            ),
+            (glyphs::TAG, t.home_buyer_hero_highlight_set_completion_label(), t.home_buyer_hero_highlight_set_completion_value()),
         ]
     } else {
         [
-            (t.home_hero_highlight_offers_label(), t.home_hero_highlight_offers_value()),
-            (t.home_hero_highlight_low_value_label(), t.home_hero_highlight_low_value_value()),
-            (t.home_hero_highlight_launch_label(), t.home_hero_highlight_launch_value()),
+            (glyphs::GRID, t.home_hero_highlight_offers_label(), t.home_hero_highlight_offers_value()),
+            (glyphs::DOLLAR, t.home_hero_highlight_low_value_label(), t.home_hero_highlight_low_value_value()),
+            (glyphs::TRUCK, t.home_hero_highlight_launch_label(), t.home_hero_highlight_launch_value()),
         ]
     };
     html! {
@@ -390,8 +374,9 @@ fn HeroCopy(t: HomeMsg, p: Pilot, variant: Variant, shown: bool) -> impl Render 
                 <p class={Muted}>{description}</p>
             </div>
             <div class={Highlights} role="group" aria-label={p.home_highlights()}>
-                for (label, value) in highlights {
+                for (glyph, label, value) in highlights {
                     <div class={Highlight}>
+                        <span class={Chip}><KitIcon glyph={glyph} /></span>
                         <div class={HighlightLabel}>{label}</div>
                         <div class={HighlightValue}>{value}</div>
                     </div>
@@ -580,7 +565,8 @@ fn SegmentIcon(role: Role) -> impl Render {
     html! { <Icon name={name} /> }
 }
 
-/// `GameRosterSection`: each game links to the hero's form with the game chosen.
+/// `GameRosterSection`: each game links to the hero's form with the game chosen. The mark says
+/// what a press does: add the game, or that it is already on the request.
 #[component(css = HomePage)]
 fn Roster<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
     html! {
@@ -595,13 +581,15 @@ fn Roster<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
             </div>
             <div class={RosterGrid}>
                 for game in Game::ROSTER {
+                    let chosen = screen.landing.game == Some(game);
                     <a
-                        class={(if screen.landing.game == Some(game) { primary() } else { outline() }, Button)}
+                        class={(if chosen { primary() } else { outline() }, Button)}
                         href={screen.landing.roster_href(game)}
                         data-cta="game_roster"
                         data-target={game.slug()}
                     >
                         {game.roster_label(t)}
+                        <KitIcon glyph={if chosen { glyphs::CHECK } else { glyphs::PLUS }} />
                     </a>
                 }
             </div>
@@ -647,10 +635,11 @@ fn OpenOffers(t: HomeMsg) -> impl Render {
     }
 }
 
-/// `FeeComparisonSection`: what a seller keeps on a $10 card here, on TCGplayer and on eBay, how
+/// `FeeComparisonSection`: what a seller keeps on a $10 card here, on TCGplayer and on eBay, the
+/// draft offer the first column uses (`FoundersOfferSection`, one line with the terms' link), how
 /// it was worked out, and the full comparison.
 #[component(css = HomePage)]
-fn Fees<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
+fn Fees(t: HomeMsg) -> impl Render {
     html! {
         <section
             class={(Section, Surface { elevation: Elevation::Outlined })}
@@ -684,6 +673,19 @@ fn Fees<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
                     </tbody>
                 </table>
             </div>
+            <section class={Draft} data-section="founders_offer" aria-labelledby="founders-offer">
+                <h3 class={(Badge, DraftTitle)} data-tone="info" id="founders-offer">{t.home_founders_offer_title()}</h3>
+                <p class={Note}>{t.home_founders_offer_description()}</p>
+                <a
+                    class={KitButton { variant: ButtonVariant::Link, size: ButtonSize::Sm }}
+                    href={crate::app::url::Founders.href()}
+                    data-cta="founders_offer"
+                    data-target="founders_terms"
+                >
+                    {t.home_founders_offer_action()}
+                    <KitIcon glyph={glyphs::CHEVRON_RIGHT} />
+                </a>
+            </section>
             <details
                 class={Disclosure}
                 data-section="fee_comparison"
@@ -710,43 +712,10 @@ fn Fees<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
     }
 }
 
-/// `FoundersOfferSection`.
-#[component(css = HomePage)]
-fn Founders<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
-    html! {
-        <section
-            class={(Section, Surface { elevation: Elevation::Editorial })}
-            data-section="founders_offer"
-            aria-labelledby="founders-offer"
-        >
-            <div class={SectionHead}>
-                <h2 class={SectionTitle} id="founders-offer">{t.home_founders_offer_title()}</h2>
-                <p class={Muted}>{t.home_founders_offer_description()}</p>
-            </div>
-            <div>
-                <a
-                    class={(outline(), Button)}
-                    href={crate::app::url::Founders.href()}
-                    data-cta="founders_offer"
-                    data-target="founders_terms"
-                >
-                    {t.home_founders_offer_action()}
-                </a>
-            </div>
-        </section>
-    }
-}
-
-/// `FinalCtaSection`: the pitch, the founder's byline and Discord, beside the full form. The
-/// founders' terms are linked from the section above.
+/// `FinalCtaSection`: the pitch beside the full form, with Discord after the form: the request
+/// comes first, the community is for someone who has made it or is not ready to.
 #[component(css = HomePage)]
 fn FinalCta<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
-    let byline = t
-        .home_final_cta_byline(crate::text::home_msg::HomeFinalCtaByline {
-            name: t.home_founder_story_name(),
-            role: t.home_founder_story_role(),
-        })
-        .to_string();
     html! {
         <section
             class={(Section, Surface { elevation: Elevation::Spotlight })}
@@ -757,24 +726,23 @@ fn FinalCta<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
                 <div class={Pitch}>
                     <h2 class={SectionTitle}>{t.home_final_cta_title()}</h2>
                     <p class={Muted}>{t.home_final_cta_description()}</p>
-                    <p class={Note}>{&byline}</p>
+                </div>
+                <div class={Closing}>
+                    <SignupPanel t={t} screen={screen} panel={Panel::Final} />
                     if let Some(discord) = &screen.discord {
-                        <div class={Actions}>
-                            <a
-                                class={KitButton { variant: ButtonVariant::Outline, size: ButtonSize::Lg }}
-                                href={discord}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                data-cta="final_cta"
-                                data-target="discord"
-                            >
-                                <Icon name={IconName::Message} />
-                                {t.home_discord_cta()}
-                            </a>
-                        </div>
+                        <a
+                            class={KitButton { variant: ButtonVariant::Outline, size: ButtonSize::Lg }}
+                            href={discord}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            data-cta="final_cta"
+                            data-target="discord"
+                        >
+                            <Icon name={IconName::Message} />
+                            {t.home_discord_cta()}
+                        </a>
                     }
                 </div>
-                <SignupPanel t={t} screen={screen} panel={Panel::Final} />
             </div>
         </section>
     }
@@ -786,10 +754,7 @@ fn Faq<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
     let entries = crate::home::faq(t, &screen.preview);
     html! {
         <section class={(Section, Surface { elevation: Elevation::Flush })} data-section="faq" aria-labelledby="landing-faq">
-            <div class={SectionHead}>
-                <h2 class={SectionTitle} id="landing-faq">{t.faq_title()}</h2>
-                <p class={Muted}>{t.faq_description()}</p>
-            </div>
+            <h2 class={SectionTitle} id="landing-faq">{t.faq_title()}</h2>
             <div class={Group}>
                 for (value, question, answer) in entries.iter() {
                     <details class={GroupItem} data-faq={*value}>

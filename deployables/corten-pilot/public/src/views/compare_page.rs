@@ -92,8 +92,8 @@ pub fn ComparePage<'a>(
                             for (row, ours, theirs) in &rows {
                                 <tr>
                                     <th scope="row">{*row}</th>
-                                    <td>{ours}</td>
-                                    <td>{theirs}</td>
+                                    <td data-label={t.home_fee_calculator_column_chase_sets()}>{ours}</td>
+                                    <td data-label={name}>{theirs}</td>
                                 </tr>
                             }
                         </tbody>
