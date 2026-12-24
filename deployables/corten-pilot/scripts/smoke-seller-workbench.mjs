@@ -993,6 +993,80 @@ async function steadyRows() {
   await page.close();
 }
 
+// A stack of cards is counted in from one page: with or without a script, by touch or by keyboard.
+async function intake(width, theme, js) {
+  const context = await browser.newContext({
+    baseURL: origin,
+    viewport: { width, height: width < 600 ? 844 : 920 },
+    colorScheme: theme,
+    javaScriptEnabled: js,
+    serviceWorkers: "block",
+  });
+  await context.route("**/*", (route) =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+  );
+  await context.addCookies([
+    { name: "chase_sets_session", value: "intake_two", url: origin },
+    { name: "chase_sets_color_mode", value: theme, url: origin },
+  ]);
+  const page = await context.newPage();
+  await visit(page, "/account/inventory/add");
+  const main = page.locator("main");
+  const search = main.getByRole("searchbox");
+  await search.fill("time");
+  await search.press("Enter");
+  const counts = main.getByRole("textbox", { name: /^Copies of / });
+  await expect(counts).toHaveCount(49);
+  await expect(counts.first()).toHaveValue("");
+  await main.getByLabel("Add them to").selectOption({ label: "Main shelf" });
+
+  await counts.nth(0).fill("4");
+  await counts.nth(0).press("Enter");
+  if (js) {
+    await expect(counts.nth(1)).toBeFocused();
+    await counts.nth(1).pressSequentially("2");
+    await counts.nth(1).press("Enter");
+    await expect(counts.nth(2)).toBeFocused();
+  }
+  // Without a script Enter searches again, which adds nothing and keeps what was typed.
+  await expect(counts.nth(0)).toHaveValue("4");
+  await expect(main.getByLabel("Add them to")).toHaveValue("loc_main");
+
+  const add = main.getByRole("button", { name: "Add to inventory", exact: true });
+  await expect(add).toBeInViewport({ ratio: 1 });
+  if (width < 600) {
+    const reached = await add.boundingBox();
+    const dock = await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox();
+    assert.ok(reached.y + reached.height <= dock.y + 1, `the add button clears the bottom bar at ${width}`);
+  }
+  if (js) {
+    // A count reached by keyboard is never under the button that stays in view.
+    for (let at = 3; at < 16; at++) {
+      await counts.nth(at).focus();
+      const [field, bar] = [await counts.nth(at).boundingBox(), await add.boundingBox()];
+      assert.ok(field.y + field.height <= bar.y + 1, `count ${at} is clear of the add button at ${width}`);
+    }
+    await audit(page, main, theme);
+  }
+  await capture(page, "stock-intake", theme, js);
+
+  await main.getByRole("button", { name: "Next page", exact: true }).click();
+  await expect(main.getByText("51 to 100 of 120")).toBeVisible();
+  const kept = main.getByText(/counted, not on this page$/);
+  await kept.click();
+  const carried = main.getByRole("textbox", { name: "Copies of Card 1", exact: true });
+  await expect(carried).toHaveValue("4");
+  await carried.fill("many");
+  await add.click();
+  await expect(main.getByText("Type a whole number, up to 10,000.")).toBeVisible();
+  await capture(page, "stock-intake-error", theme, js);
+  await main.getByRole("textbox", { name: "Copies of Card 1", exact: true }).fill("3");
+  await add.click();
+  await expect(page).toHaveURL(/after_write=/);
+  await expect(main.getByText(/counted, not on this page$/)).toHaveCount(0);
+  await context.close();
+}
+
 // Move the second listing into first place using the real server's next window of
 // fixture rows. A live patch must not transfer keyboard focus to a different offer.
 async function liveListingFocus() {
@@ -1036,6 +1110,10 @@ try {
   await seller(390, "dark", true, "active");
   for (const width of [390, 1280, 320, 768]) {
     for (const theme of ["dark", "light"]) await seller(width, theme, true);
+  }
+  await intake(390, "light", false);
+  for (const width of [390, 320, 1280]) {
+    for (const theme of ["dark", "light"]) await intake(width, theme, true);
   }
   for (const width of [320, 390, 768, 1280]) {
     for (const theme of ["dark", "light"]) await panels(width, theme);
