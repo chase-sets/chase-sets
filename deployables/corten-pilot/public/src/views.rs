@@ -98,7 +98,7 @@ fn BrowserColors(mode: platform::session::ColorMode) -> impl Render {
 #[component]
 pub fn Layout<'a, T: Render, H: Render, C: Render>(req: &'a Req, title: T, head: H, children: C) -> impl Document + 'a {
     let p: crate::text::Pilot = req.t();
-    let mode = platform::session::ColorMode::current();
+    let mode = platform::session::ColorMode::of(req);
     html! {
         <!DOCTYPE html>
         <html lang={req.lang()} data-theme={mode.theme()} data-color-mode={mode.as_str()}>
@@ -158,7 +158,7 @@ pub fn HomeLayout<'a, T: Render, H: Render, C: Render>(
     head: H,
     children: C,
 ) -> impl Document + 'a {
-    let mode = platform::session::ColorMode::current();
+    let mode = platform::session::ColorMode::of(req);
     html! {
         <!DOCTYPE html>
         <html lang={req.lang()} data-theme={mode.theme()} data-color-mode={mode.as_str()}>
@@ -191,7 +191,7 @@ pub fn HomeLayout<'a, T: Render, H: Render, C: Render>(
                             <home_page::PromoBar p={p} promos={promos} web={web} />
                         }
                     </div>
-                    <div page id={HomeNavId}><home_page::HomeNav t={t} /></div>
+                    <div page id={HomeNavId}><home_page::HomeNav req={req} t={t} /></div>
                     <main
                         class={(Main, platform::ui::motion::PageTransition {})}
                         id={MainContentId}
@@ -217,7 +217,7 @@ pub fn HomeLayout<'a, T: Render, H: Render, C: Render>(
 /// The page for a failed request (`App::error_page`, public-web's `ErrorBoundary` and its
 /// not-found route): what happened, that nothing was changed, and Home. Corten sends it with
 /// `X-Robots-Tag: noindex` and never to a shared cache.
-pub async fn error_page(failure: Failure, req: Req, headers: corten::http::HeaderMap) -> HtmlResult {
+pub async fn error_page(failure: Failure, req: Req) -> HtmlResult {
     let t: MarketMsg = req.t();
     let p: crate::text::Pilot = req.t();
     // Each case is named, so a case Corten adds stops this compiling.
@@ -236,12 +236,10 @@ pub async fn error_page(failure: Failure, req: Req, headers: corten::http::Heade
     };
     let head_title = format!("{title} | {}", p.shell_site());
     let detail = failure.detail().map(str::to_owned);
-    platform::session::Appearance::error_page(&headers, || {
-        req.page(html! {
-            <Layout req={&req} title={head_title} head="">
-                <NotFound t={t} title={title} text={text} detail={detail.as_deref()} />
-            </Layout>
-        })
+    req.page(html! {
+        <Layout req={&req} title={head_title} head="">
+            <NotFound t={t} title={title} text={text} detail={detail.as_deref()} />
+        </Layout>
     })
 }
 

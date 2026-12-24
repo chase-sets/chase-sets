@@ -30,6 +30,10 @@ use crate::{
 
 corten::script::script!(pub mod handlers = "cart_item.js");
 
+/// A line's card, where Review items goes for the first line that holds up the checkout.
+#[derive(Id, Clone, Copy)]
+struct CartLineId<'a>(&'a str);
+
 /// A line's quantity form, by the first line it holds: a write's answer redraws it, and the
 /// runtime sends a step made while the write was out from the form the answer drew.
 #[derive(Id, Clone, Copy)]
@@ -194,6 +198,8 @@ pub fn OrderSummary<'a>(t: CartMsg, screen: &'a CartScreen, document: bool) -> i
                             snapshot={(!matches!(screen.delivery, Delivery::Failed)).then_some(snapshot)}
                             label={t.page_check_out()} primary quoted={quote.is_some()}
                         />
+                    } else if let Some(line) = screen.first_unready() {
+                        <a class={(Button, Primary)} href={CartLineId(&line.line.line_id).fragment()}>{t.page_review_items()}</a>
                     } else {
                         <CheckoutLink href={&url::CheckoutStart.href()} label={t.page_resolve_fulfillment()} primary />
                     }
@@ -215,6 +221,9 @@ fn CostComparison<'a>(t: CartMsg, quote: &'a DeliveredQuote, screen: &'a CartScr
         (t.page_delivery_total(), &current.delivered_total, alternative.map(|a| &a.delivered_total)),
     ];
     let switch = screen.readiness.as_ref().and_then(|r| r.accepted.as_ref());
+    // Without an address nothing failed: checkout asks for it and works the costs out.
+    let unaddressed = current.unavailable_reason.as_deref() == Some("destination-required");
+    let unknown = if unaddressed { t.page_delivery_at_checkout() } else { t.page_delivery_unavailable() };
     html! {
         <section
             id={CartCostsId}
@@ -236,8 +245,8 @@ fn CostComparison<'a>(t: CartMsg, quote: &'a DeliveredQuote, screen: &'a CartScr
                     for (index, (label, value, other)) in rows.into_iter().enumerate() {
                         <tr>
                             <th scope="row">{label}</th>
-                            <Figure t={t} figure={value} subtotal={index == 0} />
-                            if let Some(other) = other { <Figure t={t} figure={other} subtotal={false} /> }
+                            <Figure t={t} figure={value} subtotal={index == 0} unknown={unknown} />
+                            if let Some(other) = other { <Figure t={t} figure={other} subtotal={false} unknown={unknown} /> }
                         </tr>
                     }
                 </tbody>
@@ -247,7 +256,7 @@ fn CostComparison<'a>(t: CartMsg, quote: &'a DeliveredQuote, screen: &'a CartScr
                     if quote.destination == "first-saved" {
                         <p class={Muted}>{t.page_delivery_basis()}</p>
                     }
-                    if current.unavailable_reason.as_deref() == Some("destination-required") {
+                    if unaddressed {
                         <p class={Muted}>{t.page_delivery_address()}</p>
                     } else if !current.complete() || quote.comparison == "unavailable" {
                         <p class={Muted}>{t.page_delivery_unknown()}</p>
@@ -277,7 +286,7 @@ fn CostComparison<'a>(t: CartMsg, quote: &'a DeliveredQuote, screen: &'a CartScr
 }
 
 #[component(css = CartItem)]
-fn Figure<'a>(t: CartMsg, figure: &'a QuoteFigure, subtotal: bool) -> impl Render {
+fn Figure<'a>(t: CartMsg, figure: &'a QuoteFigure, subtotal: bool, unknown: &'a str) -> impl Render {
     html! {
         <td>
             if let Some(amount) = figure.amount() {
@@ -286,7 +295,7 @@ fn Figure<'a>(t: CartMsg, figure: &'a QuoteFigure, subtotal: bool) -> impl Rende
                     {if matches!(figure, QuoteFigure::Exact(_)) { t.page_delivery_exact() } else { t.page_delivery_estimate() }}
                 </small>
             } else {
-                <small>{t.page_delivery_unavailable()}</small>
+                <small>{unknown}</small>
             }
         </td>
     }
@@ -324,14 +333,19 @@ pub fn CartItem<'a>(t: CartMsg, p: Pilot, line: &'a Line, paused: bool) -> impl 
     // Ready in the success color only for a line the API presented as ready with a way to be
     // fulfilled, and Find alternatives only for one it presented with none (marketplace's
     // `readinessTone` and `alternativesAction`).
-    let ready = line.reason == Reason::Ready && line.fulfillment_available == Some(true);
+    let ready = line.ready();
     let fulfillable = line.fulfillment_available != Some(false);
     let alternatives = link(&format!("/search?q={}", segment(&l.item_title)));
     let locked = (l.fulfillment_mode == "locked-listing").then_some(l.locked_listing_id.as_deref()).flatten();
     let preferred = if locked.is_none() { l.seller_preference_id.as_deref() } else { None };
     let seller = line.seller();
     html! {
-        <li class={(CartItem, Motion { effect: Effect::Controls })} data-cart-line={&l.line_id}>
+        <li
+            id={CartLineId(&l.line_id)}
+            class={(CartItem, Motion { effect: Effect::Controls })}
+            data-cart-line={&l.line_id}
+            tabindex={(!ready).then_some("-1")}
+        >
             <div class={Media}>
                 <div class={Thumb}>
                     <img
@@ -380,11 +394,17 @@ pub fn CartItem<'a>(t: CartMsg, p: Pilot, line: &'a Line, paused: bool) -> impl 
                         }
                     }
                 </div>
-                if let Some(id) = locked {
-                    <p class={Muted}>{t.page_locked_listing_summary(line.listing_label(id, t.page_selected_listing()))}</p>
+                if locked.is_some() {
+                    <p class={Muted}>{t.page_locked_listing_summary()}</p>
                 } else if let Some(id) = preferred {
                     <p class={Badges}><span class={(Pill, Neutral)}>{t.page_preferred_listing()}</span></p>
-                    <p class={Muted}>{t.page_preferred_listing_summary(line.listing_label(id, t.page_selected_listing()))}</p>
+                    <p class={Muted}>
+                        if let Some(seller) = line.listing_seller(id) {
+                            {t.page_preferred_listing_summary(seller)}
+                        } else {
+                            {t.page_preferred_listing_summary_unnamed()}
+                        }
+                    </p>
                 }
                 if let Some(seller) = &seller {
                     <Reputation t={t} seller={seller} />
@@ -622,7 +642,7 @@ pub fn CheckoutBar<'a, A: Render>(
                         {t.page_estimated_total()}
                     }
                 </p>
-                <p class={BarAmount}>{total}</p>
+                <p class={(BarAmount, matches!(total, MoneyDisplay::Fallback(_)).then_some(Unpriced))}>{total}</p>
                 <p class={Muted}>
                     {if review { t.page_resolve_before_payment() } else if delivered.is_some() { t.page_delivery_review() } else { t.page_taxes_and_shipping_calculated() }}
                 </p>

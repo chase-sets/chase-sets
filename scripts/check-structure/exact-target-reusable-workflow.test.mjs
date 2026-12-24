@@ -476,7 +476,7 @@ describe("exact-target extraction and trigger/caller structure", () => {
     expect(Object.hasOwn(workflow.on, "merge_group")).toBe(true);
     expect(jobId).toBe("compose-preview-smoke");
     expect(job.if).toBe(
-      "always() && needs['change-scope'].result == 'success' && needs['change-scope'].outputs.compose_preview_smoke_required == 'true' && (needs['change-scope'].outputs.static_required != 'true' ||\n (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&\n(needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success') && (needs['change-scope'].outputs.unit_tests_required != 'true' || needs['unit-tests'].result == 'success')\n",
+      "!cancelled() && needs['change-scope'].result == 'success' && needs['change-scope'].outputs.compose_preview_smoke_required == 'true' && (needs['change-scope'].outputs.static_required != 'true' ||\n (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&\n(needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success') && (needs['change-scope'].outputs.unit_tests_required != 'true' || needs['unit-tests'].result == 'success')\n",
     );
     expect(job.if).not.toContain("outputs.compose_smoke");
     expect(job.if).not.toContain("!contains(github.event.pull_request.labels.*.name, 'preview')");

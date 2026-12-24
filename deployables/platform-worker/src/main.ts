@@ -739,10 +739,11 @@ const discoveryCategoryPump = discoveryCategoryDispatch
       dispatch: discoveryCategoryDispatch,
       pollIntervalMs: config.pollIntervalMs,
       workSignalStore,
-      onFailure: () => {
+      onFailure: (failure) => {
         nativeRecoveryHealth.recordPassFailure("discovery-category-host");
         logger.warn("Discovery category host pass was not confirmed.", {
           type: "discovery-category-host.pass_unconfirmed",
+          ...failure,
         });
       },
       ...dispatchRecovery(discoveryCategoryDispatch, "discovery-category-host"),
@@ -753,10 +754,11 @@ const discoverySearchPump = discoverySearchDispatch
       dispatch: discoverySearchDispatch,
       pollIntervalMs: config.pollIntervalMs,
       workSignalStore,
-      onFailure: () => {
+      onFailure: (failure) => {
         nativeRecoveryHealth.recordPassFailure("discovery-search-host");
         logger.warn("Discovery search host pass was not confirmed.", {
           type: "discovery-search-host.pass_unconfirmed",
+          ...failure,
         });
       },
       ...dispatchRecovery(discoverySearchDispatch, "discovery-search-host"),
@@ -767,10 +769,11 @@ const discoveryPickerPump = discoveryPickerDispatch
       dispatch: discoveryPickerDispatch,
       pollIntervalMs: config.pollIntervalMs,
       workSignalStore,
-      onFailure: () => {
+      onFailure: (failure) => {
         nativeRecoveryHealth.recordPassFailure("discovery-picker-host");
         logger.warn("Discovery picker host pass was not confirmed.", {
           type: "discovery-picker-host.pass_unconfirmed",
+          ...failure,
         });
       },
       ...dispatchRecovery(discoveryPickerDispatch, "discovery-picker-host"),
@@ -783,9 +786,9 @@ const sharedGroupPumps = sharedGroupDispatches.map(({ name, dispatch, host }) =>
     dispatch,
     pollIntervalMs: config.pollIntervalMs,
     workSignalStore,
-    onFailure: () => {
+    onFailure: (failure) => {
       nativeRecoveryHealth.recordPassFailure(host);
-      logger.warn("Native group host pass was not confirmed.", { type: `${host}.pass_unconfirmed` });
+      logger.warn("Native group host pass was not confirmed.", { type: `${host}.pass_unconfirmed`, ...failure });
     },
     ...dispatchRecovery(dispatch, host),
   }),

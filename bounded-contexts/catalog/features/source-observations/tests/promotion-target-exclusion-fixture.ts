@@ -1,21 +1,11 @@
-import { afterAll, beforeAll, beforeEach, expect } from "vitest";
-import {
-  bootstrapContextDatabase,
-  createProjectionAwarePool,
-  drainLocalProjectionHandlerSets,
-} from "@chase-sets/bounded-context-runtime";
-import {
-  closeMultiContextTestPools,
-  resetMultiContextTestSchemas,
-} from "@chase-sets/bounded-context-runtime/test-support";
+import { expect } from "vitest";
+import { drainLocalProjectionHandlerSets } from "@chase-sets/bounded-context-runtime";
 import {
   createPostgresEventStore,
   createPostgresProjectionStore,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
-import { module as catalogModule } from "../../../index";
-import { createCatalogServices, type CatalogServices } from "../../../support/authoring-support/services";
-import { seedCatalogDatabase } from "../../../support/authoring-support/seed";
+import type { CatalogServices } from "../../../support/authoring-support/services";
 import { seedContext as context } from "../../../support/seed-support/context";
 import type { CatalogItemId } from "../../../ids";
 import fixture from "../api/__fixtures__/tcgdex/normal.json";
@@ -34,30 +24,27 @@ import {
   createPostgresPromotionTargetExclusion,
   type PromotionTargetAuthority,
 } from "../api/promotion/promotion-target-exclusion";
+import {
+  useSeededCatalogDatabase,
+  type ProvisionCatalogSnapshot,
+  type SeededCatalogDatabase,
+} from "./seeded-catalog-database";
 
 /**
- * Database lifecycle and helpers for the promotion target exclusion DB suite.
- * The suite is split across sibling files so Vitest runs them in parallel; each file
- * provisions its own per-context database and calls this inside its suite to get the
- * unchanged per-test reset, bootstrap and catalog-integration-bootstrap seed.
+ * Helpers for the promotion target exclusion DB suite. The suite is split across sibling
+ * files so Vitest runs them in parallel; each file provisions its own snapshot and calls
+ * this inside its suite to get a seeded Catalog database, restored for every test.
  */
 export function usePromotionTargetExclusionFixture(
-  provisionPool: () => Promise<PgTransactionalPool>,
-  bind: (fresh: { pool: PgTransactionalPool; services: CatalogServices }) => void,
+  provisionSnapshot: ProvisionCatalogSnapshot,
+  bind: (fresh: SeededCatalogDatabase) => void,
 ) {
   let pool: PgTransactionalPool;
   let services: CatalogServices;
-  beforeAll(async () => {
-    pool = await provisionPool();
+  useSeededCatalogDatabase(provisionSnapshot, (fresh) => {
+    ({ pool, services } = fresh);
+    bind(fresh);
   });
-  beforeEach(async () => {
-    await resetMultiContextTestSchemas({ catalog: pool });
-    await bootstrapContextDatabase(catalogModule, pool);
-    await seedCatalogDatabase(pool, undefined, { enabledDataProfiles: ["catalog-integration-bootstrap"] });
-    services = createCatalogServices(createProjectionAwarePool(pool));
-    bind({ pool, services });
-  });
-  afterAll(async () => closeMultiContextTestPools({ catalog: pool }));
 
   async function persistedMappingContract() {
     const identity = tcgdexPokemonCardSourceObservationMappingContract;

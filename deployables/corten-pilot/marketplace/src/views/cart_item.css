@@ -37,6 +37,9 @@
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
 }
+.cart-item {
+  scroll-margin-block-start: calc(var(--shell-header-height, 0px) + var(--space-3));
+}
 .quote,
 .totals {
   scroll-margin-block-start: calc(var(--shell-header-height, 0px) + var(--space-3));
@@ -495,11 +498,12 @@ button.button {
 @media (width < 48rem) and (min-height: 44rem) {
   /* Leave room for the checkout amount, action and review line beneath the focused comparison. */
   .quote,
-  .totals {
+  .totals,
+  .cart-item {
     scroll-margin-block-end: calc(var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px) + 7rem);
   }
   .stack:not(:has(:focus)) .bar,
-  .stack:has(.quote:focus, .totals:focus) .bar,
+  .stack:has(.quote:focus, .totals:focus, .cart-item:focus) .bar,
   .stack .bar:focus-within {
     position: sticky;
     z-index: 2;
@@ -525,6 +529,10 @@ button.button {
   font: 600 1.45rem/1.15 var(--font-display);
   letter-spacing: -0.04em;
   font-weight: 700;
+}
+.bar-amount.unpriced {
+  font: 600 1rem/1.3 var(--font-body);
+  letter-spacing: normal;
 }
 .secure {
   margin: 0;
@@ -595,7 +603,6 @@ summary.savings-title {
 }
 .cart-empty {
   max-width: 58rem;
-  margin-inline: auto;
 }
 .cart-empty > p:first-child {
   font-size: 1.125rem;
