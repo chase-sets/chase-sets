@@ -15,7 +15,8 @@ const [base = "http://localhost:7792", stateFile = "../../artifacts/corten-pilot
   process.argv.slice(2);
 const list = `${base}/account/inventory/restock-decisions`;
 const text = {
-  ready: "Inventory changes are ready.",
+  // Nothing to say about a change: the line is there, empty.
+  ready: "",
   uncertain:
     "The Inventory result is uncertain. Check the original result or contact support before making another change.",
 };

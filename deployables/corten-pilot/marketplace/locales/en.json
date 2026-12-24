@@ -2,7 +2,7 @@
   "recovery.editing": "Inventory changes are ready.",
   "recovery.submitting": "Submitting Inventory change.",
   "recovery.confirming": "Confirming the original Inventory result. No change will be resubmitted.",
-  "recovery.succeeded": "The original Inventory change is confirmed.",
+  "recovery.succeeded": "Your inventory change is saved.",
   "recovery.reauth": "Sign in with the original account to confirm this Inventory change.",
   "recovery.failed_safe": "Inventory recovery storage is unavailable. No change was sent.",
   "recovery.ambiguous": "The Inventory result is uncertain. Check the original result or contact support before making another change.",
