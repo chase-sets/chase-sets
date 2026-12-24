@@ -119,20 +119,6 @@
 .next {
   margin-block: var(--space-5);
 }
-.badge {
-  display: inline-block;
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-full);
-  background: var(--color-surface-2);
-  font: 600 0.75rem/1.5 var(--font-body);
-}
-.badge[data-tone="success"] {
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.badge[data-tone="warning"] {
-  background: var(--color-warning-soft);
-}
 .facts {
   display: grid;
   gap: var(--space-2);

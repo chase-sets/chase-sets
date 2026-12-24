@@ -19,6 +19,7 @@ use platform::{
     glyphs,
     theme::gap_1,
     ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
         icon::Icon,
         stack::{Gap, StackStart},
     },
@@ -53,11 +54,11 @@ fn date(t: OrdersMsg, at: &str) -> String {
 }
 
 /// A status's badge tone (`statusTone`).
-fn tone(status: &str) -> &'static str {
+fn tone(status: &str) -> BadgeTone {
     match status {
-        "cancelled" => "danger",
-        "ready-for-fulfillment" => "success",
-        _ => "accent",
+        "cancelled" => BadgeTone::Destructive,
+        "ready-for-fulfillment" => BadgeTone::Success,
+        _ => BadgeTone::Primary,
     }
 }
 
@@ -301,7 +302,9 @@ fn OrderCardView<'a>(t: OrdersMsg, side: Side, order: &'a OrderCard) -> impl Ren
                 <div class={(StackStart { gap: Gap::App }, gap_1())}>
                     <h3 class={Strong}>{&headline(t, &order.item_titles)}</h3>
                     <p class={Muted}>{&caption}</p>
-                    <span class={Badge} data-tone={tone(&order.status)}>{&status_words(t, &order.status)}</span>
+                    <span class={Badge { tone: tone(&order.status), emphasis: BadgeEmphasis::Soft }}>
+                        {&status_words(t, &order.status)}
+                    </span>
                 </div>
             </div>
             <dl class={(Facts, CardFacts)}>
@@ -598,7 +601,9 @@ fn OrderView<'a>(
                                             <div>
                                                 <dt class={Muted}>{t.detail_status_2()}</dt>
                                                 <dd>
-                                                    <span class={Badge} data-tone="accent">
+                                                    <span
+                                                        class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Soft }}
+                                                    >
                                                         {&hold_status_words(t, &hold.status)}
                                                     </span>
                                                 </dd>
@@ -793,7 +798,9 @@ fn Outcome<'a>(t: OrdersMsg, facts: &'a Known<'a>) -> impl Render {
             <p class={Strong}>{t.outcome_title()}</p>
             <div class={(StackStart { gap: Gap::App }, gap_1())}>
                 <p class={Muted}>{t.outcome_order_status()}</p>
-                <span class={Badge} data-tone={if order.status == "cancelled" { "neutral" } else { "success" }}>
+                <span
+                    class={Badge { tone: if order.status == "cancelled" { BadgeTone::Neutral } else { BadgeTone::Success }, emphasis: BadgeEmphasis::Soft }}
+                >
                     {&status_words(t, &order.status)}
                 </span>
             </div>
@@ -816,17 +823,17 @@ fn Review<'a>(t: OrdersMsg, facts: &'a Known<'a>, review: Option<&'a ReviewOutco
     let unavailable = review.is_none_or(|r| r.status == "unavailable");
     let opportunity = review.and_then(|r| r.opportunity.as_ref());
     // A review the page only describes: its badge, words and badge tone.
-    let plain: Option<(&str, &str, &str)> = match (unavailable, opportunity) {
+    let plain: Option<(&str, &str, BadgeTone)> = match (unavailable, opportunity) {
         (true, _) => None,
         (_, None) if facts.order.status != "cancelled" => {
-            Some((t.outcome_review_awaiting(), t.outcome_review_awaiting_description(), "neutral"))
+            Some((t.outcome_review_awaiting(), t.outcome_review_awaiting_description(), BadgeTone::Neutral))
         }
-        (_, None) => Some((t.outcome_review_ineligible(), t.outcome_review_ineligible_description(), "neutral")),
+        (_, None) => Some((t.outcome_review_ineligible(), t.outcome_review_ineligible_description(), BadgeTone::Neutral)),
         (_, Some(o)) if o.submission_state == "held" => {
-            Some((t.outcome_review_held(), t.outcome_review_held_description(), "warning"))
+            Some((t.outcome_review_held(), t.outcome_review_held_description(), BadgeTone::Warning))
         }
         (_, Some(o)) if o.active_review_id.is_none() && (o.submission_state == "expired" || o.window_expired) => {
-            Some((t.outcome_review_expired(), t.outcome_review_expired_description(), "neutral"))
+            Some((t.outcome_review_expired(), t.outcome_review_expired_description(), BadgeTone::Neutral))
         }
         _ => None,
     };
@@ -838,7 +845,7 @@ fn Review<'a>(t: OrdersMsg, facts: &'a Known<'a>, review: Option<&'a ReviewOutco
             </div>
         } else if let Some((badge, text, tone)) = plain {
             <div class={(StackStart { gap: Gap::App }, gap_1())}>
-                <span class={Badge} data-tone={tone}>{badge}</span>
+                <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{badge}</span>
                 <p class={Muted}>{text}</p>
             </div>
         } else if let Some(opportunity) = opportunity {
@@ -874,7 +881,9 @@ fn Callout<'a>(t: OrdersMsg, facts: &'a Known<'a>, opportunity: &'a ReviewOpport
         <div class={(Card, Tinted)}>
             <p class={Strong}>{&heading}</p>
             if active.is_some() {
-                <span class={Badge} data-tone={if published { "success" } else { "neutral" }}>
+                <span
+                    class={Badge { tone: if published { BadgeTone::Success } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
+                >
                     {if published { t.callout_revealed() } else { t.callout_awaiting_reveal() }}
                 </span>
             }
@@ -938,7 +947,9 @@ fn Timeline<'a>(t: OrdersMsg, facts: &'a Known<'a>, timeline: &'a MoneyTimeline)
                     </ol>
                     if !terminal.is_empty() {
                         <div class={Actions}>
-                            <span class={Badge} data-tone="success">{t.money_case_resolved()}</span>
+                            <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
+                                {t.money_case_resolved()}
+                            </span>
                             for (href, reference) in &terminal {
                                 <a class={Secondary} href={href}>{reference}</a>
                             }
@@ -956,7 +967,9 @@ fn Timeline<'a>(t: OrdersMsg, facts: &'a Known<'a>, timeline: &'a MoneyTimeline)
                         </p>
                     </div>
                     <div class={Actions}>
-                        <span class={Badge} data-tone="warning">{t.money_hold_active()}</span>
+                        <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                            {t.money_hold_active()}
+                        </span>
                         for (href, reference) in &active {
                             <a class={Secondary} href={href}>{reference}</a>
                         }
@@ -1025,7 +1038,7 @@ fn Line<'a>(t: OrdersMsg, p: Pilot, side: Side, line: &'a OrderLine) -> impl Ren
                     <dd>
                         <ul class={Chips}>
                             for option in &options(Some(summary)) {
-                                <li class={Chip}>{option}</li>
+                                <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</li>
                             }
                         </ul>
                     </dd>
@@ -1069,7 +1082,7 @@ fn Summary<'a>(t: OrdersMsg, facts: &'a Known<'a>) -> impl Render {
         }
     }
     let (badge, badge_tone) = if facts.fully_delivered {
-        (t.detail_delivered().to_owned(), "success")
+        (t.detail_delivered().to_owned(), BadgeTone::Success)
     } else {
         (status_words(t, &o.status), tone(&o.status))
     };
@@ -1078,7 +1091,7 @@ fn Summary<'a>(t: OrdersMsg, facts: &'a Known<'a>) -> impl Render {
             <dl class={Breakdown}>
                 <div class={Row}>
                     <dt>{t.detail_status()}</dt>
-                    <dd><span class={Badge} data-tone={badge_tone}>{&badge}</span></dd>
+                    <dd><span class={Badge { tone: badge_tone, emphasis: BadgeEmphasis::Soft }}>{&badge}</span></dd>
                 </div>
                 if let Some(at) = &delivered_at {
                     <div class={Row}>

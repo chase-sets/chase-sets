@@ -19,7 +19,10 @@ use corten::{
 use platform::{
     numeric_value::MoneyDisplay,
     theme::gap_3,
-    ui::stack::{Gap, Stack as KitStack},
+    ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        stack::{Gap, Stack as KitStack},
+    },
 };
 
 use crate::{
@@ -442,9 +445,11 @@ fn Summary<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen, total: &'a Mone
             <p class={Row}>
                 <span class={Hint}>{count}</span>
                 if ready {
-                    <span class={Badge} data-tone="success">{w.summary_ready}</span>
+                    <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>{w.summary_ready}</span>
                 } else {
-                    <span class={Badge} data-tone="warning">{w.summary_needs_review}</span>
+                    <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                        {w.summary_needs_review}
+                    </span>
                 }
             </p>
             <ul class={Lines}>
@@ -610,7 +615,7 @@ fn SavedStatus(t: SellCheckoutMsg, ready: bool, edit: &'static str) -> impl Rend
     html! {
         <span class={Status}>
             if ready {
-                <span class={Badge} data-tone="success">{t.signed_ready()}</span>
+                <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>{t.signed_ready()}</span>
             }
             <span class={Edit} aria-hidden="true">{edit}</span>
         </span>
@@ -874,14 +879,18 @@ pub fn SellConfirmationPage<'a>(t: SellCheckoutMsg, s: SellListMsg, confirmation
                                     <p class={Hint}>{&line.detail}</p>
                                 }
                                 <p class={Row}>
-                                    <span class={Badge}>{crate::views::sell_list_status(s, &line.action)}</span>
+                                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                        {crate::views::sell_list_status(s, &line.action)}
+                                    </span>
                                     if line.status != "completed" {
-                                        <span class={Badge} data-tone="warning">
+                                        <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
                                             {crate::views::sell_list_status(s, &line.status)}
                                         </span>
                                     }
                                     if line.remaining_quantity > 0 {
-                                        <span class={Badge} data-tone="warning">{s.page_latest_confirmation_remaining()}</span>
+                                        <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                                            {s.page_latest_confirmation_remaining()}
+                                        </span>
                                     }
                                 </p>
                             </li>

@@ -30,13 +30,6 @@
   gap: var(--space-2);
   align-items: center;
 }
-.badge {
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-full);
-  background: var(--color-info-soft);
-  color: var(--color-info);
-  font: 600 0.75rem/1.5 var(--font-body);
-}
 .muted {
   margin: 0;
   color: var(--color-text-secondary);

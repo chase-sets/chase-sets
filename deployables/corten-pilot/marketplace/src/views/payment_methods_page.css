@@ -115,29 +115,6 @@
   flex-wrap: wrap;
   gap: var(--space-2);
 }
-.badge {
-  display: inline-block;
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-full);
-  background: var(--color-surface-2);
-  font: 600 0.75rem/1.5 var(--font-body);
-}
-.badge[data-tone="success"] {
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.badge[data-tone="warning"] {
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
-}
-.badge[data-tone="danger"] {
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-}
-.badge[data-tone="accent"] {
-  background: var(--color-info-soft, var(--color-surface-2));
-  color: var(--color-primary);
-}
 .banner {
   display: grid;
   gap: var(--space-1);

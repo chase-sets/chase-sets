@@ -10,6 +10,7 @@
 //! the form again rather than choosing a match or writing. With JavaScript the parts that change
 //! (`NewListingParts`) are patched, and the photo input, outside them, keeps its files.
 use corten::{i18n::Currency, prelude::*};
+use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
 
 use super::{on_marketplace, product_options::options_text};
 use crate::{
@@ -603,9 +604,11 @@ fn Checklist<'a>(t: ListingNewMsg, readiness: &'a EvidenceReadiness) -> impl Ren
                     </p>
                     if let Some(required) = slot(&s.slot_id) {
                         <p class={Tags}>
-                            <span class={Tag}>{&required.slot_id}</span>
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                {&required.slot_id}
+                            </span>
                             if let (Some(w), Some(h)) = (required.minimum_width_pixels, required.minimum_height_pixels) {
-                                <span class={Tag}>
+                                <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
                                     {t.evidence_minimum_dimensions(crate::text::listing_new_msg::EvidenceMinimumDimensions { width: w, height: h })}
                                 </span>
                             }

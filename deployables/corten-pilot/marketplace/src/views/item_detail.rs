@@ -1111,7 +1111,9 @@ fn Selector<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: 
                 } else {
                     <ul class={Chips}>
                         for (dimension, option) in &chosen {
-                            <li class={Chip}><span class={Muted}>{*dimension}</span> " " {*option}</li>
+                            <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                {*dimension} " " <strong>{*option}</strong>
+                            </li>
                         }
                     </ul>
                 }
@@ -2519,10 +2521,10 @@ fn Row<'a, W: Render>(
             <p class={Cell}>
                 <span class={Price}>{price}</span>
                 if let Some(badge) = badge {
-                    " " <span class={(Pill, Good)}>{badge}</span>
+                    " " <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>{badge}</span>
                 }
                 if let Some((mine, _)) = mine {
-                    " " <span class={(Pill, Accent)}>{mine}</span>
+                    " " <span class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Soft }}>{mine}</span>
                 }
             </p>
             <div class={Cell}>
@@ -2535,7 +2537,7 @@ fn Row<'a, W: Render>(
                 <span>{product}</span>
                 <span class={Note}>{quantity}</span>
                 if let Some(limit) = &limit {
-                    <span class={(Pill, Plain)}>{limit}</span>
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{limit}</span>
                 }
             </p>
             <p class={Cell}>
@@ -2611,7 +2613,13 @@ fn Details<'a>(t: ItemMsg, item: &'a Item) -> impl Render {
                 if !tags.is_empty() {
                     <div>
                         <dt>{t.page_tags()}</dt>
-                        <dd><ul class={Tags}>for tag in &tags { <li class={(Pill, Plain)}>{*tag}</li> }</ul></dd>
+                        <dd>
+                            <ul class={Tags}>
+                                for tag in &tags {
+                                    <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{*tag}</li>
+                                }
+                            </ul>
+                        </dd>
                     </div>
                 }
                 <div>
