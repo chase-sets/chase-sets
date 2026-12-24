@@ -175,6 +175,16 @@ type StripeTransferResponse = Readonly<{
   status?: string | null;
 }>;
 
+type StripeReversibleTransferResponse = Readonly<{
+  id?: string;
+  amount_reversed?: number;
+  reversals?: Readonly<{ data?: readonly Readonly<{ id?: string }>[] }> | null;
+}>;
+
+type StripeTransferReversalResponse = Readonly<{
+  id?: string;
+}>;
+
 type StripePayoutResponse = Readonly<{
   id?: string;
   status?: string | null;
@@ -1142,6 +1152,36 @@ export function createStripeConnectMoneyMovementGateway(
         providerTransferReference: transfer.id,
         providerStatus: transfer.status?.trim() || "created",
       };
+    },
+    async reversePlatformTransfer(input) {
+      const amountMinorUnits = moneyToMinorUnits(input.amount);
+      const transferPath = `/v1/transfers/${encodeURIComponent(input.providerTransferReference)}`;
+      const transfer = await stripeRequest<StripeReversibleTransferResponse>(transferPath, { method: "GET" });
+      if (transfer.id?.trim() !== input.providerTransferReference) {
+        throw new Error("Stripe did not return the requested transfer.");
+      }
+      if (amountMinorUnits > 0 && (transfer.amount_reversed ?? 0) >= amountMinorUnits) {
+        return { providerReversalReference: transfer.reversals?.data?.[0]?.id?.trim() || transfer.id };
+      }
+
+      const reversal = await stripeRequest<StripeTransferReversalResponse>(`${transferPath}/reversals`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: toFormBody({
+          amount: String(amountMinorUnits),
+          "metadata[payout_id]": input.payoutId,
+          "metadata[account_id]": input.accountId,
+        }),
+        idempotencyKey: input.idempotencyKey,
+      });
+
+      if (!reversal.id?.trim()) {
+        throw new Error("Stripe did not return a transfer reversal id.");
+      }
+
+      return { providerReversalReference: reversal.id };
     },
     async createConnectedAccountPayout(input) {
       const amountMinorUnits = moneyToMinorUnits(input.amount);
