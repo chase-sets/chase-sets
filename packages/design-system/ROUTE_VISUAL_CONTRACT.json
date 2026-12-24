@@ -185,8 +185,8 @@
           "address": "/search?q=broken",
           "status": 502,
           "heading": "Search results for broken",
-          "shows": "Search results could not load",
-          "action": "Filters"
+          "shows": "Search results didn't load",
+          "action": "Try again"
         }
       }
     },
@@ -288,7 +288,7 @@
         "ready": {
           "address": "/account/payments/pay_1",
           "session": "payer",
-          "heading": "Payment pay_1",
+          "heading": "Complete your payment",
           "action": "Confirm payment"
         },
         "empty": {
@@ -346,13 +346,13 @@
         "ready": {
           "address": "/checkout/sell/session/chk_one?readinessSnapshotId=srs_1&readinessSourceRevision=rev_7",
           "session": "trader",
-          "heading": "Review sale checkout",
-          "action": "Review sale details"
+          "heading": "Review and confirm your sale",
+          "action": "Confirm sale"
         },
         "empty": {
           "address": "/checkout/sell/session/chk_one",
           "session": "trader",
-          "heading": "Review sale checkout",
+          "heading": "Review and confirm your sale",
           "action": "Review Sell List"
         },
         "error": {
@@ -463,6 +463,38 @@
       }
     },
     {
+      "name": "seller-desk",
+      "host": "marketplace",
+      "path": "/account/desk",
+      "surfaceRole": "seller-queue",
+      "states": {
+        "loading": {
+          "leaving": "/account/listings"
+        },
+        "ready": {
+          "address": "/account/desk",
+          "session": "banker",
+          "heading": "Seller Desk",
+          "shows": "13 to handle",
+          "action": "Open shipment"
+        },
+        "empty": {
+          "address": "/account/desk",
+          "session": "empty_shop",
+          "heading": "Seller Desk",
+          "shows": "Nothing needs you",
+          "action": "Create a listing"
+        },
+        "error": {
+          "address": "/account/desk",
+          "session": "lookout",
+          "heading": "Seller Desk",
+          "shows": "We couldn't load your queue",
+          "action": "Try again"
+        }
+      }
+    },
+    {
       "name": "pricing-health",
       "host": "marketplace",
       "path": "/account/desk/pricing-health",
@@ -475,22 +507,22 @@
           "address": "/account/desk/pricing-health",
           "session": "pricer",
           "heading": "Pricing Health",
-          "action": "Compute verdict"
+          "action": "Check again"
         },
         "empty": {
           "address": "/account/desk/pricing-health?policyId=rpp_2",
           "session": "pricer",
           "heading": "Pricing Health",
-          "shows": "No verdict for this policy revision yet",
-          "action": "Compute verdict"
+          "shows": "No up-to-date check for this policy",
+          "action": "Check prices"
         },
         "error": {
           "address": "/account/desk/pricing-health?policyId=rpp_down",
           "session": "pricer",
           "status": 502,
           "heading": "Pricing Health",
-          "shows": "Pricing Health is unavailable",
-          "action": "Retry"
+          "shows": "Pricing health isn’t available right now",
+          "action": "Reload page"
         }
       }
     },

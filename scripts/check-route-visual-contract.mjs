@@ -24,6 +24,7 @@ const ROUTES = {
   "seller-inventory": "/account/inventory",
   imports: "/account/inventory/imports",
   "seller-listings": "/account/listings",
+  "seller-desk": "/account/desk",
   "pricing-health": "/account/desk/pricing-health",
   support: "/account/support",
   "support-case": "/account/support/:id",

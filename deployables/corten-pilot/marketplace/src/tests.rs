@@ -3663,7 +3663,7 @@ async fn the_route_visual_contract_says_what_the_pages_say() {
             if heading.as_deref() != how["heading"].as_str() {
                 wrong.push(format!("{name}: heading {heading:?}, not {}", how["heading"]));
             }
-            let words = text(page);
+            let words = text(page).replace("&#39;", "'");
             for said in [&how["shows"], &how["action"]].into_iter().filter_map(Value::as_str) {
                 if !words.contains(said) && !page.contains(&format!(r#"aria-label="{said}"#)) {
                     wrong.push(format!("{name}: no {said:?}"));
