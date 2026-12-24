@@ -154,7 +154,7 @@ type Deps = Readonly<{
   labelSheetBytes?: number;
 }>;
 
-export type ChannelShippingWork = Readonly<{ orderCount: number; blockedCount: number; toShipCount: number }>;
+export type ChannelShippingWork = Readonly<{ readyCount: number; blockedCount: number; toShipCount: number }>;
 
 type FrozenOrder = Readonly<{ recordId: string; externalOrderReference: string; version: number }>;
 
@@ -1787,8 +1787,8 @@ export function createChannelPostage(deps: Deps) {
         ),
         deps.unshipped(accountId),
       ]);
-      if (!queue || typeof queue.orderCount !== "number" || typeof queue.blockedCount !== "number") return null;
-      return { orderCount: queue.orderCount, blockedCount: queue.blockedCount, toShipCount };
+      if (!queue || typeof queue.readyCount !== "number" || typeof queue.blockedCount !== "number") return null;
+      return { readyCount: queue.readyCount, blockedCount: queue.blockedCount, toShipCount };
     },
 
     /**

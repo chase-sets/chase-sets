@@ -29823,7 +29823,8 @@ fn channel_work(session: &str, action: &str) -> Option<Response> {
     let batch = |attempt: &str, bought: u64, to_ship: u64, orders: Value| json!({"attempt":attempt,"packageCount":2,"boughtCount":bought,"checkingCount":0,"toShipCount":to_ship,"orders":orders});
     let answer = |orders: u64, blocked: u64, unfinished: Value| {
         Json(json!({
-            "blockedCount":blocked,"orderCount":orders,"quantity":orders,"blocked":[],"items":[],"nextCursor":null,
+            "blockedCount":blocked,"orderCount":orders + blocked,"quantity":orders + blocked,
+            "readyCount":orders,"readyQuantity":orders,"blocked":[],"items":[],"nextCursor":null,
             "unfinished":unfinished
         }))
         .into_response()
@@ -29984,7 +29985,7 @@ fn postage_api(action: &str, body: &str) -> Response {
             let later = sent["cursor"].is_string();
             let order = |digit: char, reference: &str| json!({"recordId":id(digit),"externalOrderReference":reference,"quantity":1});
             Json(json!({
-                "blockedCount":0,"orderCount":3,"quantity":3,"blocked":[],
+                "blockedCount":0,"orderCount":3,"quantity":3,"readyCount":3,"readyQuantity":3,"blocked":[],
                 "items":if later { json!([order('c', "SHOP-62")]) } else { json!([order('a', "SHOP-51"), order('b', "SHOP-52")]) },
                 "nextCursor":if later { Value::Null } else { json!("0".repeat(128)) },
                 "unfinished":if later { json!([]) } else { json!([{

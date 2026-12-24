@@ -205,7 +205,10 @@ export async function readyQueue(
   const blocked: PickBlock[] = [];
   let orderCount = 0,
     blockedCount = 0,
-    quantity = 0;
+    quantity = 0,
+    // Those of the orders and units above that nothing has to be fixed for first.
+    readyCount = 0,
+    readyQuantity = 0;
   let after = cursor === undefined;
   let nextCursor: string | null = null;
   function block(entry: PickBlock) {
@@ -277,6 +280,10 @@ export async function readyQueue(
     }
     quantity += units;
     orderCount++;
+    if (!incomplete) {
+      readyQuantity += units;
+      readyCount++;
+    }
     if (!after) {
       if (tokens.token(identity.recordId) === cursor) after = true;
     } else if (items.length < pageSize) {
@@ -295,6 +302,8 @@ export async function readyQueue(
     orderCount,
     blockedCount,
     quantity,
+    readyCount,
+    readyQuantity,
     items,
     blocked,
     nextCursor,

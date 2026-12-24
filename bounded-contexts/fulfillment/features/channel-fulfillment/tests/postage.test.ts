@@ -701,6 +701,7 @@ function setup(
     const items = left.slice(start, start + 50).map((recordId) => ({ recordId }));
     return {
       orderCount: left.length,
+      readyCount: left.length,
       blockedCount: 0,
       items,
       nextCursor: start + 50 < left.length ? String(start + 50) : null,
@@ -2052,7 +2053,7 @@ describe("combined packages and batch documents", () => {
     expect(await unfinished()).toEqual([expect.objectContaining({ attempt: preview.attempt, toShipCount: 2 })]);
     await accept();
     // An order with a label is a package to ship, not an order still to label.
-    expect(await postage.work(actor.accountId)).toEqual({ orderCount: 1, blockedCount: 0, toShipCount: 2 });
+    expect(await postage.work(actor.accountId)).toEqual({ readyCount: 1, blockedCount: 0, toShipCount: 2 });
 
     const input = { attempt: preview.attempt, packageIds: [letter, parcel] };
     // A double click ships it once and answers the same both times.

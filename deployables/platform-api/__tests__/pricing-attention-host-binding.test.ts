@@ -104,7 +104,7 @@ describe("Pricing attention host binding", () => {
   it("reads the requesting seller's TCGplayer and eBay orders from the mounted Fulfillment services", async () => {
     const runtime = compose("public");
     const { postage } = (runtime.services.fulfillment as FulfillmentServices).channelFulfillment;
-    const work = vi.spyOn(postage, "work").mockResolvedValueOnce({ orderCount: 12, blockedCount: 0, toShipCount: 0 });
+    const work = vi.spyOn(postage, "work").mockResolvedValueOnce({ readyCount: 12, blockedCount: 0, toShipCount: 0 });
     const queue = await (runtime.services.marketplace as MarketplaceServices).sellerAttentionQueue.loadQueue(context);
     expect(queue.sources.find(({ id }) => id === "fulfillment-channel-orders")).toEqual({
       id: "fulfillment-channel-orders",
