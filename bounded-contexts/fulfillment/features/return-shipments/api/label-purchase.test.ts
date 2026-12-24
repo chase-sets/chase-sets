@@ -534,7 +534,8 @@ describe("return-shipment label purchase", () => {
     expect(ready).toHaveLength(1);
     expect(ready[0]).toMatchObject({
       tenantId: "tnt_fulfillment",
-      audit: { performedByUserId: "usr_fulfillment_system", forAccountId: "acc_fulfillment_system" },
+      performedByUserId: "usr_fulfillment_system",
+      forAccountId: "acc_fulfillment_system",
     });
   });
 });
