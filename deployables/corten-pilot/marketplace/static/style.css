@@ -131,10 +131,12 @@ button {
   cursor: pointer;
 }
 /* A pointer tints whatever fill a button has. A fill set here would outweigh the quieter kinds' own
-   and leave their text on the primary color. */
-button:hover:not(:disabled) {
-  --hover: color-mix(in srgb, var(--color-text) 8%, transparent);
-  background-image: linear-gradient(var(--hover), var(--hover));
+   and leave their text on the primary color. A touch screen keeps :hover after a tap, so it gets none. */
+@media (hover: hover) {
+  button:hover:not(:disabled) {
+    --hover: color-mix(in srgb, var(--color-text) 8%, transparent);
+    background-image: linear-gradient(var(--hover), var(--hover));
+  }
 }
 button:disabled {
   opacity: 0.5;

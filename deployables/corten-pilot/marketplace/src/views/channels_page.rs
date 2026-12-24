@@ -11,6 +11,7 @@ use corten::{
     i18n::{Currency, DateStyle, Decimal, TimeStyle, parse_timestamp},
     prelude::*,
 };
+use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
 
 use super::EmptyState;
 use crate::{
@@ -65,11 +66,11 @@ fn filter_word(t: ChannelsMsg, status: Option<&str>) -> &str {
 }
 
 /// A status's badge tone (`statusTones`).
-fn tone(status: &str) -> &'static str {
+fn tone(status: &str) -> BadgeTone {
     match status {
-        "active" => "success",
-        "pending-setup" | "paused" => "warning",
-        _ => "neutral",
+        "active" => BadgeTone::Success,
+        "pending-setup" | "paused" => BadgeTone::Warning,
+        _ => BadgeTone::Neutral,
     }
 }
 
@@ -209,9 +210,11 @@ fn ConnectionCard<'a>(t: ChannelsMsg, connection: &'a ChannelConnection, stock: 
 fn Badges<'a>(t: ChannelsMsg, connection: &'a ChannelConnection) -> impl Render {
     html! {
         <p class={Badges}>
-            <span class={Badge} data-tone={tone(&connection.status)}>{status_word(t, &connection.status)}</span>
+            <span class={Badge { tone: tone(&connection.status), emphasis: BadgeEmphasis::Soft }}>
+                {status_word(t, &connection.status)}
+            </span>
             if connection.provider_key == "ebay" && connection.environment == "sandbox" {
-                <span class={Badge}>{t.ebay_test_account()}</span>
+                <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{t.ebay_test_account()}</span>
             }
         </p>
     }
@@ -1222,7 +1225,9 @@ pub fn EbayPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a EbayScreen, place: &'a
                 if live.is_none() { <p class={Muted}>{t.ebay_description()}</p> }
                 if screen.test_account {
                     <p class={Row}>
-                        <span class={Badge}>{t.ebay_test_account()}</span>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                            {t.ebay_test_account()}
+                        </span>
                         <span class={Muted}>{t.ebay_test_note()}</span>
                     </p>
                 }
@@ -1385,10 +1390,16 @@ pub fn EbayMatchesPage<'a>(
                 <EbayCheck t={t} id={id} check={check} compact={false} />
             } else if let Some(screen) = screen {
                 <div class={Row} role="status">
-                    <span class={Badge} data-tone="success">{t.ebay_matches_linked()} ": " {screen.linked}</span>
+                    <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
+                        {t.ebay_matches_linked()} ": " {screen.linked}
+                    </span>
 
-                    <span class={Badge} data-tone="warning">{t.ebay_matches_review()} ": " {screen.needs_review}</span>
-                    <span class={Badge}>{t.ebay_matches_held()} ": " {screen.untouched}</span>
+                    <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                        {t.ebay_matches_review()} ": " {screen.needs_review}
+                    </span>
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                        {t.ebay_matches_held()} ": " {screen.untouched}
+                    </span>
                 </div>
                 if screen.summary && screen.held {
                     <p class={Banner}>{t.ebay_matches_summary()}</p>
@@ -1464,8 +1475,12 @@ pub fn EbayMatchesPage<'a>(
                         <h2 class={PartTitle}>{t.ebay_matches_preview()}</h2>
                         <p class={Muted}>{t.ebay_matches_protection()}</p>
                         <div class={Row}>
-                            <span class={Badge}>{t.ebay_matches_prices(screen.price_changes)}</span>
-                            <span class={Badge}>{t.ebay_matches_quantities(screen.quantity_changes)}</span>
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                {t.ebay_matches_prices(screen.price_changes)}
+                            </span>
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                {t.ebay_matches_quantities(screen.quantity_changes)}
+                            </span>
                         </div>
                         <input type="hidden" name={f.intent} value="manage">
                         <input type="hidden" name={f.proof} value={&screen.proof}>
@@ -1481,10 +1496,26 @@ pub fn EbayMatchesPage<'a>(
                         <section class={Card}>
                             <div class={Row}>
                                 match row.status.as_str() {
-                                    "linked" => { <span class={Badge} data-tone="success">{t.ebay_matches_linked()}</span> }
-                                    "managed" => { <span class={Badge} data-tone="success">{t.ebay_matches_managed()}</span> }
-                                    "duplicate" => { <span class={Badge} data-tone="warning">{t.ebay_matches_duplicate()}</span> }
-                                    "unmatched" => { <span class={Badge}>{t.ebay_matches_unmatched()}</span> }
+                                    "linked" => {
+                                        <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
+                                            {t.ebay_matches_linked()}
+                                        </span>
+                                    }
+                                    "managed" => {
+                                        <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
+                                            {t.ebay_matches_managed()}
+                                        </span>
+                                    }
+                                    "duplicate" => {
+                                        <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                                            {t.ebay_matches_duplicate()}
+                                        </span>
+                                    }
+                                    "unmatched" => {
+                                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                            {t.ebay_matches_unmatched()}
+                                        </span>
+                                    }
                                     _ => { <span class={Muted}>{t.ebay_matches_unsupported()}</span> }
                                 }
                             </div>
@@ -1837,8 +1868,12 @@ fn EbayLegacyPanel<'a>(
             } else {
                 <p class={Muted}>{t.ebay_matches_legacy_intro()}</p>
                 <div class={Row} role="status">
-                    <span class={Badge} data-tone="success">{t.ebay_matches_legacy_can_move(legacy.adoptable)}</span>
-                    <span class={Badge}>{t.ebay_matches_legacy_stay(staying)}</span>
+                    <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
+                        {t.ebay_matches_legacy_can_move(legacy.adoptable)}
+                    </span>
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                        {t.ebay_matches_legacy_stay(staying)}
+                    </span>
                 </div>
                 if let Some(adoption) = &screen.adoption {
                     <div class={Banner} data-tone="success" role="status">
@@ -1956,13 +1991,13 @@ fn sync_word(t: ChannelsMsg, connection: &ChannelPublicationSummary) -> &'static
     }
 }
 
-fn sync_tone(connection: &ChannelPublicationSummary) -> &'static str {
+fn sync_tone(connection: &ChannelPublicationSummary) -> BadgeTone {
     if !connection.sync_available {
-        "neutral"
+        BadgeTone::Neutral
     } else if connection.sync_waits() {
-        "warning"
+        BadgeTone::Warning
     } else {
-        "success"
+        BadgeTone::Success
     }
 }
 
@@ -1992,14 +2027,15 @@ pub fn ChannelPublicationsPage<'a>(t: ChannelsMsg, p: Pilot, connections: &'a [C
                                 <p class={Strong}>{provider_word(t, &connection.provider_key)}</p>
                                 <p class={Badges}>
                                     <span
-                                        class={Badge}
-                                        data-tone={if connection.connection_status == "active" { "success" } else { "warning" }}
+                                        class={Badge { tone: if connection.connection_status == "active" { BadgeTone::Success } else { BadgeTone::Warning }, emphasis: BadgeEmphasis::Soft }}
                                     >
                                         {status_word(t, &connection.connection_status)}
                                     </span>
-                                    <span class={Badge} data-tone={sync_tone(connection)}>{sync_word(t, connection)}</span>
+                                    <span class={Badge { tone: sync_tone(connection), emphasis: BadgeEmphasis::Soft }}>
+                                        {sync_word(t, connection)}
+                                    </span>
                                     if connection.review_count > 0 {
-                                        <span class={Badge} data-tone="info">
+                                        <span class={Badge { tone: BadgeTone::Info, emphasis: BadgeEmphasis::Soft }}>
                                             {t.publication_review_count(connection.review_count)}
                                         </span>
                                     }
@@ -2500,12 +2536,12 @@ fn run_state_word(t: ChannelsMsg, state: &str) -> &str {
 }
 
 /// A run's state's badge tone (`stateTone`).
-fn run_tone(state: &str) -> &'static str {
+fn run_tone(state: &str) -> BadgeTone {
     match state {
-        "applied" => "success",
-        "application-unknown" | "stale-basis" => "danger",
-        "validation-rejected" | "abandoned" => "warning",
-        _ => "info",
+        "applied" => BadgeTone::Success,
+        "application-unknown" | "stale-basis" => BadgeTone::Destructive,
+        "validation-rejected" | "abandoned" => BadgeTone::Warning,
+        _ => BadgeTone::Info,
     }
 }
 
@@ -2566,9 +2602,11 @@ fn ManualSync<'a>(
             <div class={Row}>
                 <h2 id="manual-sync" class={PartTitle}>{t.manual_sync_title()}</h2>
                 if recovery {
-                    <span class={Badge} data-tone="warning">{t.manual_sync_recovery_badge()}</span>
+                    <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                        {t.manual_sync_recovery_badge()}
+                    </span>
                 } else {
-                    <span class={Badge} data-tone={run_tone(state)}>{run_state_word(t, state)}</span>
+                    <span class={Badge { tone: run_tone(state), emphasis: BadgeEmphasis::Soft }}>{run_state_word(t, state)}</span>
                 }
             </div>
             <details class={Fold} open={unfolded}>

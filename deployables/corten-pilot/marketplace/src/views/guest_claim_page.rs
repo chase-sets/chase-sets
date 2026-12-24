@@ -9,7 +9,10 @@
 //! that it can be saved after payment; both link back to the payment. One column, as wide as a
 //! form reads well.
 use corten::prelude::*;
-use platform::auth::{PASSKEY_LABEL, passkey};
+use platform::{
+    auth::{PASSKEY_LABEL, passkey},
+    ui::badge::{Badge, BadgeEmphasis, BadgeTone},
+};
 
 use crate::{
     app::url,
@@ -78,7 +81,7 @@ fn Prompt<'a>(t: PaymentMsg, id: &'a str, claim: &'a Claim, error: Option<&'a st
     html! {
         <section class={Section} aria-label={t.save_this_order()}>
             <div class={Card}>
-                <p><span class={Badge} data-tone="accent">{t.recommended()}</span></p>
+                <p><span class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Soft }}>{t.recommended()}</span></p>
                 <p class={Muted}>{t.save_this_order_after_payment_with_a_passkey()}</p>
                 if let Some(error) = error {
                     <div class={Banner} data-tone="danger" role="alert">
