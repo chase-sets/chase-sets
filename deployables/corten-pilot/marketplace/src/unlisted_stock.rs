@@ -84,7 +84,8 @@ pub struct TypedPrice {
     pub text: String,
     /// The text is a price, or empty to leave the item out.
     pub known: bool,
-    amount: Option<String>,
+    /// The price as the API takes it; none for one left out or not known.
+    pub amount: Option<String>,
 }
 
 pub struct StockScreen {
@@ -110,16 +111,16 @@ impl StockScreen {
         self.editable() && matches!(self.view, StockView::Ready | StockView::NeedsPrice | StockView::LeftOut)
     }
 
-    /// Changed prices with no field among the items shown: the item moved to another list or page, or the
-    /// prices are being worked out again. Once listing began, there is nothing left to save them to.
+    /// Listing began, so the review takes no more prices.
+    pub fn too_late(&self) -> bool {
+        self.stock.review.as_ref().is_some_and(|r| matches!(r.status, StockReviewStatus::Listing | StockReviewStatus::Completed))
+    }
+
+    /// Changed prices with no field among the items shown: the item moved to another list or page, the
+    /// prices are being worked out again, or listing began and they can only be read.
     pub fn unsaved(&self) -> Vec<&TypedPrice> {
-        let savable = self.manage
-            && matches!(
-                self.stock.review.as_ref().map(|r| r.status),
-                Some(StockReviewStatus::Ready | StockReviewStatus::Pricing)
-            );
         let shown = |typed: &TypedPrice| self.takes_prices() && self.items.iter().any(|i| i.inventory_item_id == typed.item);
-        self.typed.iter().filter(|typed| savable && !shown(typed)).collect()
+        self.typed.iter().filter(|typed| self.manage && !shown(typed)).collect()
     }
 }
 
@@ -252,7 +253,7 @@ pub(crate) async fn act(
     let (Ok(mut revision), true) = (form.revision.parse::<u64>(), rows == form.was.len() && rows == form.price.len()) else {
         return refused(Notice::Changed, Vec::new()).await;
     };
-    let typed = changed(&form, p);
+    let mut typed = changed(&form, p);
     if typed.iter().any(|price| !price.known) {
         return refused(Notice::Price, typed).await;
     }
@@ -262,7 +263,11 @@ pub(crate) async fn act(
         .collect();
     for prices in prices.chunks(PRICES) {
         match caller.set_stock_prices(revision, prices).await {
-            Ok(stock) => revision = stock.review.map_or(revision, |review| review.revision),
+            Ok(stock) => {
+                revision = stock.review.map_or(revision, |review| review.revision);
+                // These are saved, whatever becomes of the rest.
+                typed.drain(..prices.len());
+            }
             Err(error) => match notice_of(&error) {
                 Some(notice) => return refused(notice, typed).await,
                 None => return failed(&req, &viewer, error),

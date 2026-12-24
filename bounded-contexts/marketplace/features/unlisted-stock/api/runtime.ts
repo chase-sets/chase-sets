@@ -217,7 +217,10 @@ export function createUnlistedStockRuntime(
     return result.rows;
   }
 
-  /** Works the prices out again. A review that is already pricing or listing carries on instead. */
+  /**
+   * Works the prices out again. A review that is already pricing or listing carries on instead. What the seller
+   * typed or left out stays as it is until they change it themselves.
+   */
   async function start(accountId: string): Promise<UnlistedStockSummary> {
     await db.query(
       `INSERT INTO marketplace_unlisted_stock_reviews AS review (account_id, pricing_id, revision, status)
@@ -320,7 +323,10 @@ export function createUnlistedStockRuntime(
     return new UnlistedStockError("review-changed", "This review changed since it was read. Read it again first.");
   }
 
-  /** One page of prices or one page of Listings, for the review that has waited longest. */
+  /**
+   * One page of prices or one page of Listings, for the review that has waited longest. Every seller shares the
+   * worker's one run a second, so a page is kept small (`PRICING_PAGE`, `LISTING_PAGE`).
+   */
   async function run(): Promise<number> {
     if (!openingPrices) return 0;
     const due = await db.query<Work>(
@@ -471,8 +477,13 @@ export function createUnlistedStockRuntime(
     return page.rows.length;
   }
 
-  /** Publishes the item's draft. One the seller published by hand meanwhile is on sale all the same. */
+  /**
+   * Publishes the item's draft. One the seller published by hand meanwhile went on sale all the same, and
+   * publishing it again would undo a pause the seller made since.
+   */
   async function publishItem(accountId: string, listingId: string, idempotencyKey: string, context: EventStoreContext) {
+    const { status } = await listings.loadListingState(listingId);
+    if (status === "active" || status === "paused") return;
     try {
       await listings.publishListing({ accountId, listingId, idempotencyKey }, context);
     } catch (error) {

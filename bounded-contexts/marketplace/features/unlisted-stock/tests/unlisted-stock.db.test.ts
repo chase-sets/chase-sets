@@ -191,9 +191,11 @@ describeDb("reviewing and listing everything in stock", () => {
     );
   });
 
-  it("counts a draft the seller published by hand as on sale", async () => {
+  it.each(["active", "paused"])("leaves a draft the seller published by hand %s", async (status) => {
     const f = await fixture(pools.marketplace, 1, 1, async (listings, draft) => {
-      await listings.publishListing({ ...draft, idempotencyKey: "published_by_hand" }, context);
+      await listings.publishListing({ ...draft, idempotencyKey: "published_by_hand_attempt" }, context);
+      if (status === "paused")
+        await listings.pauseListing({ ...draft, idempotencyKey: "paused_by_hand_attempt_01" }, context);
     });
     await f.review.start(seller);
     await f.settle();
@@ -201,7 +203,7 @@ describeDb("reviewing and listing everything in stock", () => {
     await f.review.confirm({ accountId: seller, revision }, context);
     await f.settle();
     expect(await f.items("listed")).toMatchObject([{ inventoryItemId: "inv_0000", reason: null }]);
-    expect(await f.listings()).toMatchObject([{ status: "active" }]);
+    expect(await f.listings()).toMatchObject([{ status }]);
   });
 
   it("does not list an item that was sold or listed after it was priced", async () => {

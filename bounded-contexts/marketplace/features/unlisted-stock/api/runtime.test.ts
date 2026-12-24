@@ -127,13 +127,23 @@ describe("unlisted stock reviews", () => {
     expect(none.completes()).toBe(true);
   });
 
+  it.each(["active", "paused"])("leaves a draft the seller already made %s as it is", async (status) => {
+    const f = listingReview([{ id: "inv_one" }], priced);
+    f.listings.loadListingState.mockResolvedValue({ status } as never);
+    await f.runtime.run();
+    expect(f.listings.publishListing).not.toHaveBeenCalled();
+    expect(f.outcomes).toEqual([["inv_one", "listed", null, "lst_inv_one", 0]]);
+  });
+
   it.each([
     ["active", ["inv_one", "listed", null, "lst_inv_one", 0]],
-    ["paused", ["inv_one", "not-listed", "command-rejected", "lst_inv_one", 0]],
-  ])("records an item whose draft the seller already made %s", async (status, outcome) => {
+    ["withdrawn", ["inv_one", "not-listed", "command-rejected", "lst_inv_one", 0]],
+  ])("records an item whose draft the seller makes %s while it is published", async (status, outcome) => {
     const f = listingReview([{ id: "inv_one" }], priced);
     f.listings.publishListing.mockRejectedValue(new MarketplaceListingDomainError("command-rejected", "Not a draft."));
-    f.listings.loadListingState.mockResolvedValue({ status } as never);
+    f.listings.loadListingState
+      .mockResolvedValueOnce({ status: "draft" } as never)
+      .mockResolvedValue({ status } as never);
     await f.runtime.run();
     expect(f.outcomes).toEqual([outcome]);
   });

@@ -32182,6 +32182,46 @@ async fn unsaved_unlisted_prices_outlive_the_rows_they_were_typed_in() {
         }
     }
 
+    // Another tab began listing, or all of it is done: they can only be read, with where to change them now.
+    for (session, form_rows) in [
+        ("unlisted_listing", rows.replace("five", "5.00")),
+        ("unlisted_done", rows.replace("five", "5.00")),
+        ("unlisted_listing", rows.to_owned()),
+    ] {
+        for script in [true, false] {
+            let form = format!("intent=confirm&revision=99&view=ready&offset=0&{form_rows}");
+            let (status, _, html) = pilot.send(post(UNLISTED, session, &form, script)).await;
+            assert!(status.is_client_error(), "{status}: {html}");
+            let words = text(&html);
+            for expected in [
+                "already being put on sale when you sent that",
+                "4 prices you changed aren’t saved",
+                "Change a price or pause an item in your listings.",
+                "Promo Pikachu",
+                "$7.25",
+                "You cleared its price",
+                "$5.00",
+            ] {
+                assert!(words.contains(expected), "{expected}: {words}");
+            }
+            assert!(!words.contains("Nothing was put on sale") && !words.contains("Nothing was saved"), "{words}");
+            assert!(!html.contains(r#"name="price""#) && !html.contains("data-corten-read-again"), "{html}");
+            assert!(html.contains(r#"href="/account/listings""#), "{html}");
+        }
+    }
+    assert!(unlisted_writes(&pilot).iter().all(|(path, _)| path == "/prices"), "nothing was confirmed");
+
+    // The first hundred were saved before the rest were refused, so only the rest are said not to be.
+    let many: String = (0..101).map(|n| format!("&item=far_{n}&name=Far+{n}&was=4.50&price=5")).collect();
+    for session in ["unlisted_ready", "unlisted_listing"] {
+        let form = format!("intent=save&revision=98&view=ready&offset=0{many}");
+        let (status, _, html) = pilot.send(post(UNLISTED, session, &form, false)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        let words = text(&html);
+        assert!(words.contains("1 price you changed isn’t saved") && words.contains("Far 100"), "{words}");
+        assert!(!words.contains("Far 99"), "{words}");
+    }
+
     // Saved from there: the new price and the cleared one, under the revision the page now has.
     let before = unlisted_writes(&pilot).len();
     let rows = "item=inv_298&name=Promo+Pikachu&was=&price=7.25&item=inv_120&name=Card+120&was=4.50&price=";
