@@ -612,7 +612,7 @@ const jobComposition = createPlatformWorkerJobComposition(
   {
     workSignalCleanup: () => ({
       workSignalStore,
-      intervalMs: config.projectionWakeScheduler.cleanupIntervalMs,
+      intervalMs: config.workSignalCleanupIntervalMs,
       observer: createProjectionWakeSchedulerLogObserver(),
     }),
     retentionSweep: () => ({
