@@ -356,7 +356,13 @@ pub const SELL_LIST: &[Component] = &[SellListPage, EmptyState];
 pub const SELL_CHECKOUT: &[Component] = &[SellCheckoutPage];
 
 /// The Seller Desk home (`/account/desk`).
-pub const DESK: &[Component] = &[DeskPage];
+pub const DESK: &[Component] = &[
+    DeskPage,
+    platform::ui::alert::Alert,
+    platform::ui::badge::Badge,
+    platform::ui::stats::Stats,
+    EmptyState,
+];
 
 /// Channel sale proceeds turnaround by currency (`/account/desk/turnaround`).
 pub const TURNAROUND: &[Component] = &[TurnaroundPage];
