@@ -564,6 +564,28 @@ const OWN: &[(&str, Sweep)] = &[
         ),
     ),
     (
+        "marketplace",
+        sweep(
+            "old-unlisted-stock-reviews",
+            "marketplace_unlisted_stock_reviews",
+            "candidate.status IN ('ready', 'completed') AND candidate.updated_at < now() - interval '30 days'",
+            "candidate.updated_at ASC",
+            24,
+            500,
+        ),
+    ),
+    (
+        "marketplace",
+        sweep(
+            "old-unlisted-stock-review-items",
+            "marketplace_unlisted_stock_review_items",
+            "NOT EXISTS (SELECT 1 FROM marketplace_unlisted_stock_reviews AS review WHERE review.account_id = candidate.account_id)",
+            "candidate.updated_at ASC",
+            24,
+            5000,
+        ),
+    ),
+    (
         "notifications",
         sweep(
             "mobile-message-provider-events",

@@ -99,6 +99,7 @@ mod support_list_page;
 mod support_page;
 mod team_page;
 mod turnaround_page;
+mod unlisted_stock_page;
 
 pub use account_home_page::AccountHomePage;
 pub use account_page::{AccountPage, FeedbackId, ReviewId, account_live_parts};
@@ -182,6 +183,7 @@ pub use support_list_page::SupportListPage;
 pub use support_page::SupportPage;
 pub use team_page::TeamPage;
 pub use turnaround_page::TurnaroundPage;
+pub use unlisted_stock_page::UnlistedStockPage;
 
 /// Every component with a stylesheet or a script that pages in both areas render, tokens first.
 /// The kit's `Stack` is most screens' columns and its `Badge` is every screen's status and tag, so
@@ -231,6 +233,7 @@ pub const INVENTORY: &[Component] = &[
     InventoryItemPage,
     ImportsPage,
     SkuReviewPage,
+    UnlistedStockPage,
     crate::ledger::LedgerPage,
     listing_new_page::handlers::COMPONENT,
     corten_ui::dialog::COMPONENT,
@@ -422,8 +425,9 @@ pub const CHANNELS: &[Component] = &[ChannelsPage, ListingDifferencesPage, Empty
 /// Bulk reprice (`/account/bulk-reprice`) and the kit's Stats for its job's counts.
 pub const BULK_REPRICE: &[Component] = &[BulkRepricePage, platform::ui::stats::Stats];
 
-/// The seller's offer matches (`/account/offers/matches`), the list and a match's page.
-pub const OFFER_MATCHES: &[Component] = &[OfferMatchesPage];
+/// The seller's offer matches (`/account/offers/matches`), the list and a match's page, and the kit's
+/// notices, figures and empty list.
+pub const OFFER_MATCHES: &[Component] = &[OfferMatchesPage, platform::ui::alert::Alert, platform::ui::stats::Stats, EmptyState];
 /// The buyer's submitted offers (`/account/offers/submitted`), with market following and the kit's
 /// Checkbox for its choices.
 pub const SUBMITTED_OFFERS: &[Component] =

@@ -50,6 +50,25 @@ fn action(t: RepricingMsg, row: &Recommendation) -> String {
     }
 }
 
+/// What the price is based on (`anchorLabel`).
+fn anchor(t: RepricingMsg, row: &Recommendation) -> &'static str {
+    match row.market_signal_type.as_str() {
+        "offer" => t.recs_offer_anchor(),
+        _ => t.recs_competition_anchor(),
+    }
+}
+
+/// A recommendation's status in words (`statusLabel`).
+fn status(t: RepricingMsg, status: &str) -> &str {
+    match status {
+        "proposed" => t.recs_status_proposed(),
+        "applied" => t.recs_status_applied(),
+        "dismissed" => t.recs_status_dismissed(),
+        "failed" => t.recs_status_failed(),
+        other => other,
+    }
+}
+
 /// The status badge's tone (`statusTone`).
 fn tone(status: &str) -> BadgeTone {
     match status {
@@ -233,8 +252,7 @@ fn Row<'a>(t: RepricingMsg, row: &'a Recommendation, manage: bool, busy: bool, f
     let title = row.catalog_item_title.as_deref().unwrap_or(&row.catalog_catalog_item_id);
     let cur = row.market_currency.as_str();
     let done = matches!(row.status.as_str(), "applied" | "dismissed");
-    let anchor = if row.market_signal_type == "offer" { t.recs_offer_anchor() } else { t.recs_competition_anchor() };
-    let item_status = row.catalog_item_status.as_deref().unwrap_or(t.recs_unknown());
+    let gone = row.catalog_item_status.as_deref().is_some_and(|status| status != "active");
     html! {
         <tr data-recommendation={&row.recommendation_id}>
             if manage {
@@ -257,17 +275,19 @@ fn Row<'a>(t: RepricingMsg, row: &'a Recommendation, manage: bool, busy: bool, f
                     if let Some(code) = &row.catalog_item_language_code {
                         <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{language(t, code)}</span>
                     }
-                    <span
-                        class={Badge { tone: if row.catalog_item_status.as_deref() == Some("active") { BadgeTone::Success } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
-                    >
-                        {item_status}
+                    if gone {
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                            {t.recs_item_unavailable()}
+                        </span>
+                    }
+                    <span class={Badge { tone: tone(&row.status), emphasis: BadgeEmphasis::Soft }}>
+                        {status(t, &row.status)}
                     </span>
-                    <span class={Badge { tone: tone(&row.status), emphasis: BadgeEmphasis::Soft }}>{&row.status}</span>
                 </span>
             </th>
             <td data-label={t.recs_action()}>
                 <span>{action(t, row)}</span>
-                <span class={Hint}>{anchor}</span>
+                <span class={Hint}>{anchor(t, row)}</span>
             </td>
             <td class={Number} data-label={t.recs_market()}>
                 <span class={Strong}>{money(t, row.market_price_amount, cur)}</span>

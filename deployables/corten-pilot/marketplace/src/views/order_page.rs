@@ -534,7 +534,10 @@ fn OrderView<'a>(
             order_reference: &order.display_reference,
         })
         .to_string();
-    let counterparty = t.detail_counterparty_description(facts.counterparty()).to_string();
+    let counterparty = match side {
+        Side::Buyer => t.detail_counterparty_seller(facts.counterparty()).to_string(),
+        Side::Seller => t.detail_counterparty_buyer(facts.counterparty()).to_string(),
+    };
     let money = facts.money();
     let outcome_title = match side {
         Side::Buyer => t.purchase_order_outcome(),
@@ -701,7 +704,12 @@ fn OrderFacts<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
                     <dd class={(Strong, Anywhere)}>{reference}</dd>
                 </div>
                 <div>
-                    <dt class={Muted}>{t.detail_counterparty()}</dt>
+                    <dt class={Muted}>
+                        {match facts.side {
+                            Side::Buyer => t.detail_seller(),
+                            Side::Seller => t.detail_buyer(),
+                        }}
+                    </dt>
                     <dd class={Strong}>{facts.counterparty()}</dd>
                 </div>
                 <div>
