@@ -217,7 +217,7 @@ pub fn blueprint_page<'a>(
         (t.blueprint_name(), blueprint.name.clone()),
         (t.blueprint_description(), blueprint.description.clone().filter(|d| !d.is_empty()).unwrap_or_else(|| "\u{2014}".into())),
         (t.blueprint_status(), blueprint.status.clone()),
-        (t.blueprint_updated(), blueprint.updated_at.clone()),
+        (t.blueprint_updated(), super::when(t, &blueprint.updated_at)),
     ];
     let order = blueprint.canonical_dimension_order.iter().map(|d| d.dimension_name.as_str()).collect::<Vec<_>>().join(", ");
     let order = if order.is_empty() { not_set() } else { order };

@@ -189,6 +189,10 @@
   color: var(--color-text-secondary);
   overflow-wrap: anywhere;
 }
+.missing {
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
 .badges {
   display: flex;
   flex-wrap: wrap;
@@ -278,6 +282,13 @@
   font-size: 0.875rem;
   font-weight: 600;
   color: var(--color-text-secondary);
+}
+
+/* A row's commands stay on one line: the item's words wrap instead. */
+@media (width >= 62rem) {
+  .actions {
+    flex-wrap: nowrap;
+  }
 }
 
 /* A single scroll surface on touch screens; a desktop queue has its own sticky header. */

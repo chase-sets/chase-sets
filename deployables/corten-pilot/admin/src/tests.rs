@@ -1289,17 +1289,18 @@ impl Pilot {
     }
 }
 
-async fn exercise_browser(scenario: &'static str) -> Calls {
+const WORKBENCH_SMOKE: &str = "../scripts/smoke-operator-workbench.mjs";
+
+async fn exercise_browser(script: &'static str, scenario: &'static str) -> Calls {
     let (config, calls) = Pilot::fixture().await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(corten::serve_on(vec![listener], app(config)));
-    let status = tokio::task::spawn_blocking(move || {
-        std::process::Command::new("node").args(["../scripts/smoke-operator-workbench.mjs", &origin, scenario]).status()
-    })
-    .await
-    .unwrap()
-    .unwrap();
+    let status =
+        tokio::task::spawn_blocking(move || std::process::Command::new("node").args([script, &origin, scenario]).status())
+            .await
+            .unwrap()
+            .unwrap();
     server.abort();
     assert!(status.success(), "{scenario}: {status}");
     calls
@@ -1308,7 +1309,7 @@ async fn exercise_browser(scenario: &'static str) -> Calls {
 #[tokio::test]
 #[ignore = "requires Playwright Chromium; run explicitly for account preference changes"]
 async fn staff_appearance_interactions() {
-    let calls = exercise_browser("appearance").await;
+    let calls = exercise_browser(WORKBENCH_SMOKE, "appearance").await;
     let calls = calls.lock().unwrap();
     let writes: Vec<_> = calls.iter().filter(|call| call.method != Method::GET).collect();
     assert_eq!(writes.len(), 2, "one preference save per browser mode");
@@ -1322,7 +1323,18 @@ async fn staff_appearance_interactions() {
 #[tokio::test]
 #[ignore = "requires Playwright Chromium; run explicitly for operator workflow changes"]
 async fn operator_workbench() {
-    let calls = exercise_browser("review").await;
+    only_reads(&exercise_browser(WORKBENCH_SMOKE, "review").await);
+}
+
+/// Every admin page the review above does not open, drawn from fixtures: nothing scrolls sideways,
+/// a phone's controls can be tapped, and no control cuts its words.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for admin page changes"]
+async fn operator_pages() {
+    only_reads(&exercise_browser("../scripts/smoke-operator-pages.mjs", "pages").await);
+}
+
+fn only_reads(calls: &Calls) {
     // Catalog reads a scope's durable status by sending the scope descriptor as a JSON body.
     for call in calls.lock().unwrap().iter() {
         assert!(
@@ -4760,7 +4772,7 @@ async fn the_attention_queue_sits_above_the_scopes_with_its_counts_and_items() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let (queue, list) = (html.find("data-attention-queue").unwrap(), html.find("Paldean Fates").unwrap());
     assert!(queue < list, "the queue is above the list");
-    assert!(html.contains(">3 need you</span>") && html.contains("As of 2026-10-25T09:20:07.661Z"), "{html}");
+    assert!(html.contains(">3 need you</span>") && html.contains("As of Oct 25, 2026, 9:20 AM UTC"), "{html}");
     assert!(
         html.contains("Unblock TCGplayer Magic Single Cards on tcgplayer")
             && html.contains("Blocked by credential · provider-retired"),
@@ -4796,6 +4808,12 @@ async fn the_attention_queue_sits_above_the_scopes_with_its_counts_and_items() {
             r#"value="Reject"><button type="submit" class="button__button button__outline button__sm" disabled>Reject</button>"#
         ),
         "a candidate whose target is missing cannot be accepted or rejected: {html}"
+    );
+    let (_, orphan) = panel.split_once("Review alias Glurak").unwrap();
+    assert!(
+        orphan.contains(">Resolution unavailable: the target is missing or deleted.</span>")
+            && panel.matches("data-attention-missing").count() == 1,
+        "its row, and only its row, says why: {panel}"
     );
 
     let mut req = get("/catalog/scopes", Some("staff"));
@@ -4934,10 +4952,22 @@ async fn an_items_review_draws_its_sheet_with_its_evidence_and_park_forms() {
     // A command resolves in its row: its sheet opens no page and says nothing is missing, unless the
     // API says its target is.
     let (_, _, html) = pilot.send(action_get("/catalog/scopes/attention/review?item=alias-candidate%3Ah1")).await;
-    assert!(html.contains("<dt>targetId</dt><dd>cat_charizard</dd>"), "its fields: {html}");
+    assert!(
+        html.contains("<dt>Target ID</dt><dd>cat_charizard</dd>")
+            && html.contains("<dt>Target kind</dt><dd>Catalog item</dd>")
+            && html.contains("<dt>Alias reference</dt><dd>h1</dd>")
+            && html.contains("<dt>First needed attention</dt><dd>Oct 24, 2026, 4:09 AM UTC</dd>"),
+        "its fields by name: {html}"
+    );
     assert!(!html.contains("data-attention-destination") && !html.contains("Resolution unavailable"), "{html}");
     let (_, _, html) = pilot.send(action_get("/catalog/scopes/attention/review?item=alias-candidate%3Ah2")).await;
     assert!(html.contains("Resolution unavailable: the target is missing or deleted."), "{html}");
+    assert!(html.contains("<dt>Target ID</dt><dd>None</dd>"), "a field without a value says so: {html}");
+    assert!(
+        html.contains(r#"<span class="attention-panel__label">Reason to dismiss</span>"#)
+            && html.contains(r#"<span class="attention-panel__label">Reason to defer</span>"#),
+        "the two reasons are told apart: {html}"
+    );
 
     let (status, _, html) = pilot.send(get(&format!("/catalog/scopes/attention/review?item={key}"), Some("staff"))).await;
     assert_eq!(status, StatusCode::OK);
@@ -5322,17 +5352,19 @@ async fn the_attention_queue_draws_its_counts_its_missing_sources_and_its_items_
         assert!(html.contains(&format!("<dt>{label}</dt><dd class=\"stats__value\">{count}</dd>")), "{label}: {html}");
     }
     assert!(
-        html.contains("Some sources are unavailable") && html.contains("Wake work unavailable: wake status unavailable"),
+        html.contains("Some sources are unavailable")
+            && html.contains("Wake work unavailable: The API host did not return push-wake status."),
         "{html}"
     );
     let rows = [
         "Poison event OrderPlaced on ordering-orders (retried 3)",
         "Support case SR-1042 needs review",
         "Reported Content: critical; accountable role: trust-and-safety",
-        "platformOperations.operationsAttention.summary.somethingNew",
+        r#"<td data-label="Needs you" id="attention-item-3" class="attention-page__words">Platform feedback</td>"#,
     ];
     let at: Vec<usize> = rows.iter().map(|row| html.find(row).unwrap_or_else(|| panic!("{row}: {html}"))).collect();
     assert!(at.windows(2).all(|w| w[0] < w[1]), "in the API's order: {at:?}");
+    assert!(!html.contains("platformOperations."), "no message key: {html}");
     assert!(
         html.contains("Oct 25, 2026, 9:20 AM UTC") && html.contains("Oct 24, 2026, 8:00 AM UTC"),
         "an ISO and a Postgres time: {html}"
@@ -5391,7 +5423,10 @@ async fn an_empty_queue_says_so_and_a_queue_the_api_cannot_read_is_an_error() {
     assert!(!html.contains("Some sources are unavailable") && !html.contains("<table"), "{html}");
     let (status, _, html) = pilot.send(get("/platform/operations-attention", Some("ops-empty-partial"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("Some sources are unavailable") && html.contains("wake status unavailable"), "{html}");
+    assert!(
+        html.contains("Some sources are unavailable") && html.contains("The API host did not return push-wake status."),
+        "{html}"
+    );
     assert!(!html.contains("Nothing needs you") && !html.contains("The queue is clear"), "{html}");
     let (status, _, _) = pilot.send(get("/platform/operations-attention", Some("ops-down"))).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);

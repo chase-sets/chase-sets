@@ -18,7 +18,10 @@ use platform::{
     },
 };
 
-use super::{CatalogDialog, Empty, KeyValues, Tone, TonePill, ids};
+use super::{
+    CatalogDialog, Empty, KeyValues, Tone, TonePill, ids,
+    integrations_page::{state_label, when},
+};
 use crate::{
     catalog::{
         api::{AttentionItem, AttentionKind, AttentionQueue, KindCoverage, Resolution, ResolutionMode, Severity, TotalKind},
@@ -91,7 +94,7 @@ pub fn AttentionPanel<'a>(t: Cat, query: &'a ScopeQuery, queue: Option<&'a Atten
                 let critical = count_value(t, c.by_severity.critical, basis.by_severity.critical);
                 let warning = count_value(t, c.by_severity.warning, basis.by_severity.warning);
                 let info = count_value(t, c.by_severity.info, basis.by_severity.info);
-                let as_of = t.attention_metric_freshness_value(&queue.generated_at).to_string();
+                let as_of = t.attention_metric_freshness_value(&when(t, &queue.generated_at)).to_string();
                 let review = at::AttentionReview::default().href();
                 let head = [t.attention_table_item(), t.attention_table_scope(), t.attention_table_actions()];
                 <section
@@ -289,7 +292,7 @@ fn Metric<'a>(label: &'a str, value: &'a str, trend: &'a str) -> impl Render {
 /// An item: its title, detail and badges; its provider and unit; its commands and Review.
 #[component(css = AttentionPanel)]
 fn AttentionRow<'a>(t: Cat, query: &'a ScopeQuery, item: &'a AttentionItem, manage: bool, index: usize) -> impl Render {
-    let (title, detail, none) = (Params::title(item), Params::detail(item), Params::none());
+    let (title, detail, none) = (Params::title(item), Params::detail(t, item), Params::none());
     let (severity, tone) = severity(t, item.severity);
     let description = format!("catalog-attention-{index}");
     let priority = match item.severity {
@@ -301,6 +304,7 @@ fn AttentionRow<'a>(t: Cat, query: &'a ScopeQuery, item: &'a AttentionItem, mana
         .filter(|r| r.mode == ResolutionMode::Command)
         .chain(&item.secondary_resolutions)
         .collect();
+    let missing = commands.iter().any(|r| r.unavailable);
     html! {
         <tr data-priority={priority}>
             <td>
@@ -311,6 +315,9 @@ fn AttentionRow<'a>(t: Cat, query: &'a ScopeQuery, item: &'a AttentionItem, mana
                         <TonePill text={severity} tone={tone} />
                         <TonePill text={kind(t, item.kind)} tone={Tone::Neutral} />
                     </span>
+                    if missing {
+                        <span class={Missing} data-attention-missing>{t.attention_resolution_unavailable()}</span>
+                    }
                 </div>
             </td>
             <td data-label={t.attention_table_scope()}>
@@ -348,7 +355,7 @@ fn AttentionRow<'a>(t: Cat, query: &'a ScopeQuery, item: &'a AttentionItem, mana
 
 /// A one-click resolution (an alias candidate's Accept or Reject): its fields, and the reason a
 /// reject needs (the button's label, as admin-web sends it). Any other intent is not offered, and
-/// one whose target the API says is missing is drawn disabled.
+/// one whose target the API says is missing is drawn disabled (its row says why).
 #[component(css = AttentionPanel)]
 fn CommandButton<'a>(t: Cat, query: &'a ScopeQuery, resolution: &'a Resolution, manage: bool) -> impl Render {
     let action = match resolution.intent.as_str() {
@@ -421,17 +428,17 @@ pub fn AttentionSheet<'a>(
                             None => {}
                         }
                         <ParkForm
-                            t={t}
                             id={ids::ATTENTION_DISMISS}
                             action={&at::AttentionDismiss { query: query.clone() }.href()}
+                            reason={t.attention_park_dismiss_reason()}
                             submit={t.attention_action_dismiss()}
                             form={&dismiss}
                             manage={manage}
                         />
                         <ParkForm
-                            t={t}
                             id={ids::ATTENTION_DEFER}
                             action={&at::AttentionDefer { query: query.clone() }.href()}
+                            reason={t.attention_park_defer_reason()}
                             submit={t.attention_action_defer()}
                             form={&defer}
                             manage={manage}
@@ -449,7 +456,7 @@ fn evidence(t: Cat, item: &AttentionItem) -> Vec<(&str, String)> {
     let mut evidence: Vec<(&str, String)> = vec![
         (t.attention_drawer_kind(), kind(t, item.kind).to_owned()),
         (t.attention_drawer_severity(), severity.to_owned()),
-        (t.attention_drawer_observed_at(), item.observed_at.clone()),
+        (t.attention_drawer_observed_at(), when(t, &item.observed_at)),
     ];
     if let Some(provider) = &item.provider_key {
         evidence.push((t.attention_drawer_provider(), provider.clone()));
@@ -457,16 +464,47 @@ fn evidence(t: Cat, item: &AttentionItem) -> Vec<(&str, String)> {
     if let Some(unit) = &item.unit_key {
         evidence.push((t.attention_drawer_unit(), unit.clone()));
     }
-    evidence.extend(item.resolution.fields.iter().map(|(k, v)| (k.as_str(), v.clone())));
+    // The provider and the unit are said above; a field without a value says so.
+    let fields = item.resolution.fields.iter().filter(|(k, v)| match k.as_str() {
+        "providerKey" => !v.is_empty() && item.provider_key.is_none(),
+        "unitKey" => !v.is_empty() && item.unit_key.is_none(),
+        _ => true,
+    });
+    evidence.extend(fields.map(|(k, v)| {
+        let value = match k.as_str() {
+            _ if v.is_empty() => t.attention_drawer_field_none().to_owned(),
+            "targetKind" => state_label(v),
+            _ => v.clone(),
+        };
+        (field_label(t, k), value)
+    }));
     evidence
 }
 
-/// A park form: the item, its kind, and the reason the operator gives.
+/// A resolution field's name, or its key for one the page does not know.
+fn field_label(t: Cat, key: &str) -> &str {
+    match key {
+        "aliasHashes" => t.attention_drawer_field_alias_hashes(),
+        "targetKind" => t.attention_drawer_field_target_kind(),
+        "targetId" => t.attention_drawer_field_target_id(),
+        "targetKey" => t.attention_drawer_field_target_key(),
+        "scopeRecordId" => t.attention_drawer_field_scope_record_id(),
+        "mappingId" => t.attention_drawer_field_mapping_id(),
+        "candidateId" => t.attention_drawer_field_candidate_id(),
+        "jobId" => t.attention_drawer_field_job_id(),
+        "providerKey" => t.attention_drawer_provider(),
+        "unitKey" => t.attention_drawer_unit(),
+        other => other,
+    }
+}
+
+/// A park form: the item, its kind, and the reason the operator gives, asked for in `reason`'s
+/// words (the sheet has two of these).
 #[component(css = AttentionPanel)]
 pub fn ParkForm<'a, I: Id + AttrValue + Copy>(
-    t: Cat,
     id: I,
     action: &'a str,
+    reason: &'a str,
     submit: &'a str,
     form: &'a Draft<ParkInput>,
     manage: bool,
@@ -480,7 +518,7 @@ pub fn ParkForm<'a, I: Id + AttrValue + Copy>(
             <input type="hidden" name={f.kind} value={&i.kind}>
             <div class={Reason}>
                 <label class={Reason}>
-                    <span class={Label}>{t.attention_park_reason()}</span>
+                    <span class={Label}>{reason}</span>
                     <input type="text" name={f.reason} value={&i.reason} required disabled={!manage} {..e.aria(f.reason)}>
                 </label>
                 {e.message(f.reason)}
@@ -496,9 +534,9 @@ pub fn park_form<'a>(t: Cat, query: &'a ScopeQuery, parked: &'a Parked, manage: 
         match parked {
             Parked::Dismiss(draft) => {
                 <ParkForm
-                    t={t}
                     id={ids::ATTENTION_DISMISS}
                     action={&at::AttentionDismiss { query: query.clone() }.href()}
+                    reason={t.attention_park_dismiss_reason()}
                     submit={t.attention_action_dismiss()}
                     form={draft}
                     manage={manage}
@@ -506,9 +544,9 @@ pub fn park_form<'a>(t: Cat, query: &'a ScopeQuery, parked: &'a Parked, manage: 
             }
             Parked::Defer(draft) => {
                 <ParkForm
-                    t={t}
                     id={ids::ATTENTION_DEFER}
                     action={&at::AttentionDefer { query: query.clone() }.href()}
+                    reason={t.attention_park_defer_reason()}
                     submit={t.attention_action_defer()}
                     form={draft}
                     manage={manage}

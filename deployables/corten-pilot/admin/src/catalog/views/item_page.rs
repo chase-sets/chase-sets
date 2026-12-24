@@ -322,7 +322,7 @@ pub fn item_page<'a>(
         (t.item_description(), item.description.clone().filter(|d| !d.is_empty()).unwrap_or_else(|| DASH.into())),
         (t.item_blueprint(), item.blueprint.as_ref().map_or_else(|| t.item_none().to_owned(), |b| b.name.clone())),
         (t.item_status(), item.status.clone()),
-        (t.item_updated(), item.updated_at.clone()),
+        (t.item_updated(), super::when(t, &item.updated_at)),
     ];
     let origin = origins(item);
     let rows = detail_rows(&item.field_values);

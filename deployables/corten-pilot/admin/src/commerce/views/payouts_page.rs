@@ -9,7 +9,6 @@ use corten::{
 
 use platform::ui::{
     alert::{Alert as KitAlert, AlertEmphasis, AlertVariant},
-    badge::{Badge as KitBadge, BadgeEmphasis, BadgeTone},
     button::{Button as KitButton, ButtonSize, ButtonVariant},
     card::{Card as KitCard, CardContent, CardHeader, CardSize, CardSurface},
     table::{CellLabel, Table as KitTable, TableLayout},
@@ -21,7 +20,7 @@ use crate::{
         payouts::{FILTERS, MoneyHealth, OperationsAttention, OperationsScreen, Payout, Run, payout_href, url},
     },
     text::{Com, Ops, Pilot},
-    views::{LiveStatus, LiveWords},
+    views::{LiveStatus, LiveWords, toned_by_name},
 };
 
 pub mod ids {
@@ -42,18 +41,11 @@ fn when(t: Com, at: &str) -> String {
     parse_timestamp(at).map_or_else(|| at.to_owned(), |when| t.date_time(when, DateStyle::Medium, TimeStyle::Short).to_string())
 }
 
-/// A pill in one of the design system's tones: the kit's soft badge (admin-web's accent is the
-/// info tone), or an outlined one for any other.
+/// A pill in one of the design system's tones (admin-web's accent is the info tone).
 #[component]
 fn Tone<'a>(words: &'a str, tone: &'static str) -> impl Render {
-    let (tone, emphasis) = match tone {
-        "success" => (BadgeTone::Success, BadgeEmphasis::Soft),
-        "warning" => (BadgeTone::Warning, BadgeEmphasis::Soft),
-        "danger" => (BadgeTone::Destructive, BadgeEmphasis::Soft),
-        "accent" => (BadgeTone::Info, BadgeEmphasis::Soft),
-        _ => (BadgeTone::Neutral, BadgeEmphasis::Outline),
-    };
-    html! { <span class={KitBadge { tone, emphasis }}>{words}</span> }
+    let tone = if tone == "accent" { "info" } else { tone };
+    html! { <span class={toned_by_name(tone)}>{words}</span> }
 }
 
 /// An empty table's words (`DataTable`'s empty state).

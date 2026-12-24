@@ -314,7 +314,7 @@ pub fn ref_record_page<'a>(
         (t.ref_record_description(), record.description.clone().filter(|d| !d.is_empty()).unwrap_or_else(dash)),
         (t.ref_record_attributes(), attributes_summary(t, &record.attributes)),
         (t.ref_record_status(), record.status.clone()),
-        (t.ref_record_updated(), record.updated_at.clone()),
+        (t.ref_record_updated(), super::when(t, &record.updated_at)),
     ];
     let head = [t.ref_record_relationship(), t.ref_record_reference_record_id()];
     let list = url::RefRecords::default().href();
