@@ -98,6 +98,8 @@ export type CompletePayoutCommand = Readonly<{
 
 export type FailPayoutCommand = Readonly<{
   type: "FailPayout";
+  /** The provider payout reported as failed. A completed payout fails only when it names the one it completed with. */
+  providerPayoutReference?: string | null;
   failureReason?: string | null;
   providerStatus?: string | null;
   providerFailureCode?: string | null;
@@ -316,7 +318,7 @@ export const decidePayout: AggregateDecider<PayoutState, PayoutCommand, PayoutEv
           },
         },
       ];
-    case "FailPayout":
+    case "FailPayout": {
       assert(state.payoutId !== null, "Payout must be requested first.");
       assert(state.requestedAmount !== null, "Payout must include a requested amount before failure.");
       assert(state.feeAmount !== null, "Payout must include a fee amount before failure.");
@@ -324,7 +326,16 @@ export const decidePayout: AggregateDecider<PayoutState, PayoutCommand, PayoutEv
       if (state.status === "failed") {
         return [];
       }
-      assert(state.status !== "completed", "Completed payouts cannot fail.");
+      const reported = normalizeOptionalText(command.providerPayoutReference);
+      assert(
+        reported === null || state.providerPayoutReference === null || reported === state.providerPayoutReference,
+        "This failure names another provider payout.",
+      );
+      // A bank can return a payout days after the provider reported it paid.
+      assert(
+        state.status !== "completed" || (reported !== null && state.providerPayoutReference !== null),
+        "Completed payouts can only fail when the provider returns them.",
+      );
       return [
         {
           type: "settlement.payout.failed",
@@ -341,6 +352,7 @@ export const decidePayout: AggregateDecider<PayoutState, PayoutCommand, PayoutEv
           },
         },
       ];
+    }
     default:
       return assertNever(command);
   }

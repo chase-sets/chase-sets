@@ -25,6 +25,7 @@ export type InventoryRecoveryReceipt = InventoryMutationReceipt;
 const families: readonly InventoryMutationFamily[] = [
   "item-create",
   "item-adjust",
+  "stock-intake",
   "listing-stock-ensure",
   "hold-create",
   "hold-release",

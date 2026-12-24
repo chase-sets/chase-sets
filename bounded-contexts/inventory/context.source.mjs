@@ -353,6 +353,14 @@ export const contextManifest = {
         ownerSlice: "inventory-items",
       },
       {
+        name: "inventory.list-intake-cards",
+        ownerSlice: "inventory-items",
+      },
+      {
+        name: "inventory.add-stock",
+        ownerSlice: "inventory-items",
+      },
+      {
         name: "inventory.get-mutation-attempt",
         ownerSlice: "inventory-items",
       },
@@ -569,6 +577,7 @@ export const contextManifest = {
         "api-route:bounded-contexts/inventory/features/inventory-items/api/route.ts:POST /:id/offline-sales",
         "api-route:bounded-contexts/inventory/features/inventory-items/api/route.ts:POST /:id/holds",
         "api-route:bounded-contexts/inventory/features/inventory-items/api/route.ts:POST /listing-stock/ensure",
+        "api-route:bounded-contexts/inventory/features/inventory-items/api/stock-intake-route.ts:POST /",
         ...storageLocations.apiCommandSurfaces,
       ],
       visibleDestination: {
@@ -583,6 +592,7 @@ export const contextManifest = {
           "bounded-contexts/inventory/features/channel-allocations/api/route.test.ts",
           "bounded-contexts/inventory/features/holds/api/route.test.ts",
           "bounded-contexts/inventory/features/inventory-items/api/route.test.ts",
+          "bounded-contexts/inventory/features/inventory-items/api/stock-intake.test.ts",
           "bounded-contexts/inventory/features/import-batches/api/runtime.test.ts",
         ],
       },

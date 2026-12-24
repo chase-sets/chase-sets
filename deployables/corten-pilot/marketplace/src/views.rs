@@ -96,6 +96,7 @@ mod shipment_page;
 mod shipping_setup_page;
 mod sign_in_page;
 mod sku_review_page;
+mod stock_intake_page;
 mod stripe_paper;
 mod submitted_offers_page;
 mod support_list_page;
@@ -184,6 +185,7 @@ pub use shipment_page::{ShipmentList, ShipmentPage};
 pub use shipping_setup_page::ShippingSetupPage;
 pub use sign_in_page::{AccountSelectPage, InvitePage, MagicLinkFailed, RegisterPage, SignInPage};
 pub use sku_review_page::SkuReviewPage;
+pub use stock_intake_page::StockIntakePage;
 pub use submitted_offers_page::{SubmittedOfferPage, SubmittedOfferPreparing, SubmittedOffersPage, submitted_offers_live_parts};
 pub use support_list_page::SupportListPage;
 pub use support_page::SupportPage;
@@ -241,6 +243,7 @@ pub const INVENTORY: &[Component] = &[
     InventoryItemPage,
     ImportsPage,
     SkuReviewPage,
+    StockIntakePage,
     UnlistedStockPage,
     crate::ledger::LedgerPage,
     listing_new_page::handlers::COMPONENT,
