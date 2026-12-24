@@ -69,6 +69,10 @@ export type CreatedProviderTransfer = Readonly<{
   providerStatus: string;
 }>;
 
+export type ReversedProviderTransfer = Readonly<{
+  providerReversalReference: string;
+}>;
+
 export type CreatedProviderPayout = Readonly<{
   providerPayoutReference: string;
   providerStatus: string;
@@ -174,6 +178,16 @@ export type MoneyMovementGateway = Readonly<{
       idempotencyKey: string;
     }>,
   ) => Promise<CreatedProviderTransfer>;
+  /** Returns a transfer's full amount to the platform balance. A transfer that was already returned succeeds. */
+  reversePlatformTransfer: (
+    input: Readonly<{
+      payoutId: PayoutId;
+      accountId: AccountId;
+      providerTransferReference: string;
+      amount: string;
+      idempotencyKey: string;
+    }>,
+  ) => Promise<ReversedProviderTransfer>;
   createConnectedAccountPayout: (
     input: Readonly<{
       payoutId: PayoutId;

@@ -11,6 +11,7 @@ use corten::{
     i18n::{Currency, DateStyle, Decimal, TimeStyle, parse_timestamp},
     prelude::*,
 };
+use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
 
 use super::EmptyState;
 use crate::{
@@ -65,11 +66,11 @@ fn filter_word(t: ChannelsMsg, status: Option<&str>) -> &str {
 }
 
 /// A status's badge tone (`statusTones`).
-fn tone(status: &str) -> &'static str {
+fn tone(status: &str) -> BadgeTone {
     match status {
-        "active" => "success",
-        "pending-setup" | "paused" => "warning",
-        _ => "neutral",
+        "active" => BadgeTone::Success,
+        "pending-setup" | "paused" => BadgeTone::Warning,
+        _ => BadgeTone::Neutral,
     }
 }
 
@@ -209,9 +210,11 @@ fn ConnectionCard<'a>(t: ChannelsMsg, connection: &'a ChannelConnection, stock: 
 fn Badges<'a>(t: ChannelsMsg, connection: &'a ChannelConnection) -> impl Render {
     html! {
         <p class={Badges}>
-            <span class={Badge} data-tone={tone(&connection.status)}>{status_word(t, &connection.status)}</span>
+            <span class={Badge { tone: tone(&connection.status), emphasis: BadgeEmphasis::Soft }}>
+                {status_word(t, &connection.status)}
+            </span>
             if connection.provider_key == "ebay" && connection.environment == "sandbox" {
-                <span class={Badge}>{t.ebay_test_account()}</span>
+                <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{t.ebay_test_account()}</span>
             }
         </p>
     }
@@ -348,7 +351,14 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
             }
             match &screen.manual {
                 Some(panel) => {
-                    <ManualSync t={t} id={&connection.connection_id} panel={panel} said={&screen.said} manage={screen.manage} />
+                    <ManualSync
+                        t={t}
+                        p={p}
+                        id={&connection.connection_id}
+                        panel={panel}
+                        said={&screen.said}
+                        manage={screen.manage}
+                    />
                 }
                 None => {
                     <div class={Banner} data-tone="danger" role="alert">
@@ -1215,7 +1225,9 @@ pub fn EbayPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a EbayScreen, place: &'a
                 if live.is_none() { <p class={Muted}>{t.ebay_description()}</p> }
                 if screen.test_account {
                     <p class={Row}>
-                        <span class={Badge}>{t.ebay_test_account()}</span>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                            {t.ebay_test_account()}
+                        </span>
                         <span class={Muted}>{t.ebay_test_note()}</span>
                     </p>
                 }
@@ -1378,10 +1390,16 @@ pub fn EbayMatchesPage<'a>(
                 <EbayCheck t={t} id={id} check={check} compact={false} />
             } else if let Some(screen) = screen {
                 <div class={Row} role="status">
-                    <span class={Badge} data-tone="success">{t.ebay_matches_linked()} ": " {screen.linked}</span>
+                    <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
+                        {t.ebay_matches_linked()} ": " {screen.linked}
+                    </span>
 
-                    <span class={Badge} data-tone="warning">{t.ebay_matches_review()} ": " {screen.needs_review}</span>
-                    <span class={Badge}>{t.ebay_matches_held()} ": " {screen.untouched}</span>
+                    <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                        {t.ebay_matches_review()} ": " {screen.needs_review}
+                    </span>
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                        {t.ebay_matches_held()} ": " {screen.untouched}
+                    </span>
                 </div>
                 if screen.summary && screen.held {
                     <p class={Banner}>{t.ebay_matches_summary()}</p>
@@ -1457,8 +1475,12 @@ pub fn EbayMatchesPage<'a>(
                         <h2 class={PartTitle}>{t.ebay_matches_preview()}</h2>
                         <p class={Muted}>{t.ebay_matches_protection()}</p>
                         <div class={Row}>
-                            <span class={Badge}>{t.ebay_matches_prices(screen.price_changes)}</span>
-                            <span class={Badge}>{t.ebay_matches_quantities(screen.quantity_changes)}</span>
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                {t.ebay_matches_prices(screen.price_changes)}
+                            </span>
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                {t.ebay_matches_quantities(screen.quantity_changes)}
+                            </span>
                         </div>
                         <input type="hidden" name={f.intent} value="manage">
                         <input type="hidden" name={f.proof} value={&screen.proof}>
@@ -1474,10 +1496,26 @@ pub fn EbayMatchesPage<'a>(
                         <section class={Card}>
                             <div class={Row}>
                                 match row.status.as_str() {
-                                    "linked" => { <span class={Badge} data-tone="success">{t.ebay_matches_linked()}</span> }
-                                    "managed" => { <span class={Badge} data-tone="success">{t.ebay_matches_managed()}</span> }
-                                    "duplicate" => { <span class={Badge} data-tone="warning">{t.ebay_matches_duplicate()}</span> }
-                                    "unmatched" => { <span class={Badge}>{t.ebay_matches_unmatched()}</span> }
+                                    "linked" => {
+                                        <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
+                                            {t.ebay_matches_linked()}
+                                        </span>
+                                    }
+                                    "managed" => {
+                                        <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
+                                            {t.ebay_matches_managed()}
+                                        </span>
+                                    }
+                                    "duplicate" => {
+                                        <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                                            {t.ebay_matches_duplicate()}
+                                        </span>
+                                    }
+                                    "unmatched" => {
+                                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                            {t.ebay_matches_unmatched()}
+                                        </span>
+                                    }
                                     _ => { <span class={Muted}>{t.ebay_matches_unsupported()}</span> }
                                 }
                             </div>
@@ -1830,8 +1868,12 @@ fn EbayLegacyPanel<'a>(
             } else {
                 <p class={Muted}>{t.ebay_matches_legacy_intro()}</p>
                 <div class={Row} role="status">
-                    <span class={Badge} data-tone="success">{t.ebay_matches_legacy_can_move(legacy.adoptable)}</span>
-                    <span class={Badge}>{t.ebay_matches_legacy_stay(staying)}</span>
+                    <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
+                        {t.ebay_matches_legacy_can_move(legacy.adoptable)}
+                    </span>
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                        {t.ebay_matches_legacy_stay(staying)}
+                    </span>
                 </div>
                 if let Some(adoption) = &screen.adoption {
                     <div class={Banner} data-tone="success" role="status">
@@ -1949,13 +1991,13 @@ fn sync_word(t: ChannelsMsg, connection: &ChannelPublicationSummary) -> &'static
     }
 }
 
-fn sync_tone(connection: &ChannelPublicationSummary) -> &'static str {
+fn sync_tone(connection: &ChannelPublicationSummary) -> BadgeTone {
     if !connection.sync_available {
-        "neutral"
+        BadgeTone::Neutral
     } else if connection.sync_waits() {
-        "warning"
+        BadgeTone::Warning
     } else {
-        "success"
+        BadgeTone::Success
     }
 }
 
@@ -1985,14 +2027,15 @@ pub fn ChannelPublicationsPage<'a>(t: ChannelsMsg, p: Pilot, connections: &'a [C
                                 <p class={Strong}>{provider_word(t, &connection.provider_key)}</p>
                                 <p class={Badges}>
                                     <span
-                                        class={Badge}
-                                        data-tone={if connection.connection_status == "active" { "success" } else { "warning" }}
+                                        class={Badge { tone: if connection.connection_status == "active" { BadgeTone::Success } else { BadgeTone::Warning }, emphasis: BadgeEmphasis::Soft }}
                                     >
                                         {status_word(t, &connection.connection_status)}
                                     </span>
-                                    <span class={Badge} data-tone={sync_tone(connection)}>{sync_word(t, connection)}</span>
+                                    <span class={Badge { tone: sync_tone(connection), emphasis: BadgeEmphasis::Soft }}>
+                                        {sync_word(t, connection)}
+                                    </span>
                                     if connection.review_count > 0 {
-                                        <span class={Badge} data-tone="info">
+                                        <span class={Badge { tone: BadgeTone::Info, emphasis: BadgeEmphasis::Soft }}>
                                             {t.publication_review_count(connection.review_count)}
                                         </span>
                                     }
@@ -2493,12 +2536,12 @@ fn run_state_word(t: ChannelsMsg, state: &str) -> &str {
 }
 
 /// A run's state's badge tone (`stateTone`).
-fn run_tone(state: &str) -> &'static str {
+fn run_tone(state: &str) -> BadgeTone {
     match state {
-        "applied" => "success",
-        "application-unknown" | "stale-basis" => "danger",
-        "validation-rejected" | "abandoned" => "warning",
-        _ => "info",
+        "applied" => BadgeTone::Success,
+        "application-unknown" | "stale-basis" => BadgeTone::Destructive,
+        "validation-rejected" | "abandoned" => BadgeTone::Warning,
+        _ => BadgeTone::Info,
     }
 }
 
@@ -2512,24 +2555,44 @@ fn dark_words(t: ChannelsMsg, reason: Option<&str>) -> &'static str {
     }
 }
 
-/// The states a run is still in progress in, whose lease the panel counts down
-/// (`channelSyncRunStates` before the terminal ones).
+/// Why Channels refused an export (`tcgplayerRowRefusalReasons`), in words that say what to send instead.
+fn refused_words(t: ChannelsMsg, reason: Option<&str>) -> &'static str {
+    match reason {
+        Some("empty-export") => t.manual_sync_receipt_refused_empty(),
+        Some("record-limit-exceeded") => t.manual_sync_receipt_refused_too_long(),
+        Some("header-mismatch" | "header-missing-required-column" | "header-duplicate-column") => {
+            t.manual_sync_receipt_refused_columns()
+        }
+        _ => t.manual_sync_receipt_refused_description(),
+    }
+}
+
+/// The states a run is still in progress in (`channelSyncRunStates` before the terminal ones).
 const OPEN_RUN_STATES: [&str; 3] = ["composed", "claimed", "awaiting-verification"];
 
 /// A connection's manual TCGplayer sync (`ManualSyncPanelView`): the run's state, inbound
-/// coverage, the counts and the lease, and the actions Channels allows, each a form; an export's
+/// coverage, the counts and when to finish by, and the actions Channels allows, each a form; an export's
 /// ingest posts the file. A reader sees the panel without its forms. Automatic sync through the
 /// seller's extension is the usual path, so everything under the title and the state's badge is
 /// behind a disclosure: open while a run is in progress, while Channels raises attention on the
-/// run (an inbound clamp to recover, an unknown outcome) and to show a write's answer, and closed
-/// otherwise. Its forms are in the page either way, so they work without a script.
+/// run (listings it could not pause, an unknown outcome), while a sync that is over still holds
+/// listings paused and to show a write's answer, and closed otherwise. Its forms are in the page
+/// either way, so they work without a script.
 #[component(css = ChannelsPage)]
-fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said: &'a ManualSaid, manage: bool) -> impl Render {
+fn ManualSync<'a>(
+    t: ChannelsMsg,
+    p: Pilot,
+    id: &'a str,
+    panel: &'a ManualSyncPanel,
+    said: &'a ManualSaid,
+    manage: bool,
+) -> impl Render {
     let run = panel.run.as_ref();
     let state = run.map_or("none", |run| run.state.as_str());
     let recovery = panel.attention_reason.as_deref() == Some("recovery");
     let open = run.is_some_and(|run| OPEN_RUN_STATES.contains(&run.state.as_str()));
-    let unfolded = open || panel.attention_reason.is_some() || !matches!(said, ManualSaid::Nothing);
+    let paused = panel.listings_paused;
+    let unfolded = open || paused || panel.attention_reason.is_some() || !matches!(said, ManualSaid::Nothing);
     let live = panel.inbound_coverage.state == "live";
     let write = url::ChannelManualSync { id }.href();
     let download = url::ChannelManualSyncDownload { id }.href();
@@ -2541,9 +2604,15 @@ fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said:
             <div class={Row}>
                 <h2 id="manual-sync" class={PartTitle}>{t.manual_sync_title()}</h2>
                 if recovery {
-                    <span class={Badge} data-tone="warning">{t.manual_sync_recovery_badge()}</span>
+                    <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                        {t.manual_sync_recovery_badge()}
+                    </span>
+                } else if paused && !open {
+                    <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                        {t.manual_sync_paused_badge()}
+                    </span>
                 } else {
-                    <span class={Badge} data-tone={run_tone(state)}>{run_state_word(t, state)}</span>
+                    <span class={Badge { tone: run_tone(state), emphasis: BadgeEmphasis::Soft }}>{run_state_word(t, state)}</span>
                 }
             </div>
             <details class={Fold} open={unfolded}>
@@ -2553,7 +2622,31 @@ fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said:
                     if recovery {
                         <div class={Banner} data-tone="warning" role="status">
                             <p class={Strong}>{t.manual_sync_recovery_title()}</p>
-                            <p>{t.manual_sync_recovery_description()}</p>
+                            <p>
+                                if can("retry-clamp") {
+                                    {t.manual_sync_recovery_retry()}
+                                } else {
+                                    {t.manual_sync_recovery_description()}
+                                }
+                            </p>
+                        </div>
+                    }
+                    if paused {
+                        <div class={Banner} data-tone="warning" role="status" data-listings-paused>
+                            <p class={Strong}>{t.manual_sync_paused_title()}</p>
+                            <p>
+                                if live {
+                                    {t.manual_sync_paused_returning()}
+                                } else {
+                                    {t.manual_sync_paused_description()}
+                                }
+                            </p>
+                            if can("resume-listings") {
+                                <form class={Inline} method="post" action={&write}>
+                                    <input type="hidden" name={f.intent} value="resume-listings">
+                                    <button type="submit" class={Button}>{t.manual_sync_action_resume_listings()}</button>
+                                </form>
+                            }
                         </div>
                     }
                     <div class={Banner} data-tone={if live { "success" } else { "warning" }}>
@@ -2563,39 +2656,30 @@ fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said:
                         } else {
                             <p class={Strong}>{t.manual_sync_coverage_dark()}</p>
                             <p>{dark_words(t, panel.inbound_coverage.reason.as_deref())}</p>
+                            <p>{t.manual_sync_coverage_dark_pausing()}</p>
                         }
                     </div>
                     <dl class={Facts}>
                         <div>
                             <dt>{t.manual_sync_metric_requested()}</dt>
-                            <dd>{panel.requested_listing_count}</dd>
+                            <dd>{p.number(panel.requested_listing_count)}</dd>
                         </div>
                         <div>
                             <dt>{t.manual_sync_metric_composed()}</dt>
-                            <dd>{panel.composed_listing_count}</dd>
+                            <dd>{p.number(panel.composed_listing_count)}</dd>
                         </div>
-                        if open {
-                            <div>
-                                <dt>{t.manual_sync_metric_lease()}</dt>
-                                match panel.lease_countdown_ms {
-                                    Some(ms) => {
-                                        <dd>
-                                            {t.manual_sync_lease_value(crate::text::channels_msg::ManualSyncLeaseValue { minutes: ms / 60_000, seconds: ms % 60_000 / 1_000 })}
-                                        </dd>
-                                    }
-                                    None => { <dd>{t.manual_sync_lease_none()}</dd> }
-                                }
-                            </div>
-                        }
                         if let Some(run) = run {
-                            <div>
-                                <dt>{t.manual_sync_lease_expires_at()}</dt>
-                                <dd>{&run.lease_expires_at}</dd>
-                            </div>
+                            // Channels ends any open run whose time runs out, one waiting for its check too.
+                            if OPEN_RUN_STATES.contains(&run.state.as_str()) {
+                                <div>
+                                    <dt>{t.manual_sync_lease_expires_at()}</dt>
+                                    <dd>{sales_when(p, &run.lease_expires_at)}</dd>
+                                </div>
+                            }
                             if let Some(at) = &run.upload_attempted_at {
                                 <div>
                                     <dt>{t.manual_sync_lease_upload_attempted_at()}</dt>
-                                    <dd>{at}</dd>
+                                    <dd>{sales_when(p, at)}</dd>
                                 </div>
                             }
                         }
@@ -2605,6 +2689,12 @@ fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said:
                             <div class={Banner} data-tone="warning" role="alert">
                                 <p class={Strong}>{t.manual_sync_compose_staged_basis_title()}</p>
                                 <p>{t.manual_sync_compose_staged_basis_description()}</p>
+                            </div>
+                        }
+                        ManualSaid::StillPaused => {
+                            <div class={Banner} data-tone="danger" role="alert">
+                                <p class={Strong}>{t.manual_sync_paused_failed_title()}</p>
+                                <p>{t.manual_sync_paused_failed_description()}</p>
                             </div>
                         }
                         ManualSaid::Failed => {
@@ -2619,7 +2709,7 @@ fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said:
                                 <p>{t.manual_sync_action_invalid()}</p>
                             </div>
                         }
-                        ManualSaid::Ingested(receipt) => { <Receipt t={t} receipt={receipt} /> }
+                        ManualSaid::Ingested(receipt) => { <Receipt t={t} p={p} receipt={receipt} /> }
                         ManualSaid::Nothing => {}
                     }
                     if manage {
@@ -2640,7 +2730,16 @@ fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said:
                                     />
                                 }
                                 if can("download") {
-                                    <RunForm to={&download} intent="download" label={t.manual_sync_action_download()} run={run} />
+                                    <RunForm
+                                        to={&download}
+                                        intent="download"
+                                        label={if live {
+                                            t.manual_sync_action_download_live()
+                                        } else {
+                                            t.manual_sync_action_download()
+                                        }}
+                                        run={run}
+                                    />
                                 }
                                 if can("record-validation-cancellation") {
                                     <RunForm
@@ -2661,7 +2760,7 @@ fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said:
                                 <input type="hidden" name={f.run_id} value={&run.run_id}>
                                 <input type="hidden" name={f.expected_revision} value={run.revision}>
                                 <label class={Field}>
-                                    <span class={Strong}>{t.manual_sync_file_staged_label()}</span>
+                                    <span class={Strong}>{t.manual_sync_file_uploaded_label()}</span>
                                     <input class={Control} name={f.file_name} required>
                                 </label>
                                 <p class={Row}>
@@ -2669,9 +2768,21 @@ fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said:
                                 </p>
                             </form>
                         }
-                        for (surface, allowed, label, action) in [
-                            ("live", can("ingest-live"), t.manual_sync_file_live_label(), t.manual_sync_action_ingest_live()),
-                            ("staged", can("ingest-staged"), t.manual_sync_file_staged_label(), t.manual_sync_action_ingest_staged()),
+                        for (surface, allowed, label, hint, action) in [
+                            (
+                                "live",
+                                can("ingest-live"),
+                                t.manual_sync_file_live_label(),
+                                t.manual_sync_file_live_description(),
+                                t.manual_sync_action_ingest_live(),
+                            ),
+                            (
+                                "staged",
+                                can("ingest-staged"),
+                                t.manual_sync_file_staged_label(),
+                                t.manual_sync_file_staged_description(),
+                                t.manual_sync_action_ingest_staged(),
+                            ),
                         ] {
                             if allowed {
                                 <form
@@ -2683,7 +2794,7 @@ fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said:
                                     <input type="hidden" name={g.surface} value={surface}>
                                     <label class={Field}>
                                         <span class={Strong}>{label}</span>
-                                        <span class={Muted}>{t.manual_sync_file_description()}</span>
+                                        <span class={Muted}>{hint}</span>
                                         <input class={Control} type="file" name={g.export} accept=".csv,text/csv" required>
                                     </label>
                                     <p class={Row}><button type="submit" class={(Button, Secondary)}>{action}</button></p>
@@ -2700,16 +2811,12 @@ fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said:
                                         <input type="hidden" name={f.verification_snapshot_id} value={&candidate.snapshot_id}>
                                         <dl class={Facts}>
                                             <div>
-                                                <dt>{t.manual_sync_verify_snapshot()}</dt>
-                                                <dd>{&candidate.snapshot_id}</dd>
-                                            </div>
-                                            <div>
                                                 <dt>{t.manual_sync_verify_captured_at()}</dt>
-                                                <dd>{&candidate.captured_at}</dd>
+                                                <dd>{sales_when(p, &candidate.captured_at)}</dd>
                                             </div>
                                             <div>
                                                 <dt>{t.manual_sync_verify_parsed_row_count()}</dt>
-                                                <dd>{candidate.parsed_row_count}</dd>
+                                                <dd>{p.number(candidate.parsed_row_count)}</dd>
                                             </div>
                                         </dl>
                                         <label class={Field}>
@@ -2828,52 +2935,34 @@ fn RunForm<'a>(to: &'a str, intent: &'static str, label: &'a str, run: &'a SyncR
     }
 }
 
-/// What an export's ingest found (`IngestReceipt`).
+/// What an export's ingest found (`IngestReceipt`): the file, and how many rows were read or why it
+/// was refused.
 #[component(css = ChannelsPage)]
-fn Receipt<'a>(t: ChannelsMsg, receipt: &'a IngestReceipt) -> impl Render {
+fn Receipt<'a>(t: ChannelsMsg, p: Pilot, receipt: &'a IngestReceipt) -> impl Render {
     let outcome = &receipt.outcome;
     let probe = &receipt.probe;
+    let received = outcome.kind == "ingested";
     html! {
-        if outcome.kind == "ingested" {
-            <div class={Banner} data-tone="success" role="status">
-                <p class={Strong}>
-                    if receipt.surface == "live" {
-                        {t.manual_sync_receipt_ingested_live()}
-                    } else {
-                        {t.manual_sync_receipt_ingested_staged()}
-                    }
-                </p>
-                <p>
-                    {t.manual_sync_receipt_ingested_description(crate::text::channels_msg::ManualSyncReceiptIngestedDescription { snapshot_id: outcome.snapshot_id.as_deref().unwrap_or_default(), snapshot_generation: outcome.snapshot_generation.unwrap_or_default(), parsed_row_count: outcome.parsed_row_count.unwrap_or_default() })}
-                </p>
-            </div>
-        } else {
-            <div class={Banner} data-tone="danger" role="alert">
-                <p class={Strong}>{t.manual_sync_receipt_refused_title()}</p>
-                <p>{t.manual_sync_receipt_refused_description(outcome.reason.as_deref().unwrap_or_default())}</p>
-            </div>
-        }
-        <dl class={Facts}>
-            <div>
-                <dt>{t.manual_sync_receipt_file_name()}</dt>
-                <dd>{&probe.file_name}</dd>
-            </div>
-            <div>
-                <dt>{t.manual_sync_receipt_byte_size()}</dt>
-                <dd>{probe.byte_size}</dd>
-            </div>
-            <div>
-                <dt>{t.manual_sync_receipt_logical_rows()}</dt>
-                <dd>{probe.logical_rows}</dd>
-            </div>
-            <div>
-                <dt>{t.manual_sync_receipt_header_sha256()}</dt>
-                <dd>{&probe.header_sha256}</dd>
-            </div>
-            <div>
-                <dt>{t.manual_sync_receipt_observed_at()}</dt>
-                <dd>{&probe.observed_at}</dd>
-            </div>
-        </dl>
+        <div
+            class={Banner}
+            data-tone={if received { "success" } else { "danger" }}
+            role={if received { "status" } else { "alert" }}
+        >
+            <p class={Strong}>
+                match (received, receipt.surface.as_str()) {
+                    (true, "live") => { {t.manual_sync_receipt_ingested_live()} }
+                    (true, _) => { {t.manual_sync_receipt_ingested_staged()} }
+                    (false, _) => { {t.manual_sync_receipt_refused_title()} }
+                }
+            </p>
+            <p>
+                if received {
+                    {t.manual_sync_receipt_ingested_description(p.number(outcome.parsed_row_count.unwrap_or_default()))}
+                } else {
+                    {refused_words(t, outcome.reason.as_deref())}
+                }
+            </p>
+            <p>{t.manual_sync_receipt_file_name()}": "{&probe.file_name}</p>
+        </div>
     }
 }

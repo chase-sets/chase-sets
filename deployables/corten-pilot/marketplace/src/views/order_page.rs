@@ -3,7 +3,8 @@
 //!
 //! The list: the heading, the counts (orders, items, pending), each order as a card (its items, kind,
 //! date and reference, status, quantity, total and, on a sale, the seller's payout) with Open order,
-//! and the pages as links. One column, two from 80rem.
+//! and the pages as links. One column, two from 80rem. A page past the last one says so and links
+//! back to the first, so an account that has orders is never told it has none.
 //!
 //! An order: the heading and Back, the order's facts and what can be done (Pay now, support, View
 //! fulfillment, Cancel), where it ships, its outcome (status, issue and review), its money
@@ -15,8 +16,13 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    glyphs,
     theme::gap_1,
-    ui::stack::{Gap, StackStart},
+    ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        icon::Icon,
+        stack::{Gap, StackStart},
+    },
 };
 
 use super::{account_page::page_range, marketplace, product_options::options};
@@ -48,11 +54,11 @@ fn date(t: OrdersMsg, at: &str) -> String {
 }
 
 /// A status's badge tone (`statusTone`).
-fn tone(status: &str) -> &'static str {
+fn tone(status: &str) -> BadgeTone {
     match status {
-        "cancelled" => "danger",
-        "ready-for-fulfillment" => "success",
-        _ => "accent",
+        "cancelled" => BadgeTone::Destructive,
+        "ready-for-fulfillment" => BadgeTone::Success,
+        _ => BadgeTone::Primary,
     }
 }
 
@@ -157,35 +163,26 @@ fn InventoryHold<'a>(hold: &'a InventorySyncHold) -> impl Render {
 #[component(css = OrderPage)]
 pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Render {
     let side = screen.side;
-    let (title, eyebrow, empty_title, empty_description) = match side {
+    let (title, eyebrow, description, all) = match side {
         Side::Buyer => (
             t.purchases_purchases(),
             t.purchases_buyer(),
-            t.purchases_no_purchases_yet(),
-            t.purchases_your_checkout_activity_and_accepted_offers(),
+            t.purchases_track_purchases_and_drill_into_each(),
+            t.list_all_purchases(),
         ),
-        Side::Seller => {
-            (t.sales_sales(), t.sales_seller(), t.sales_no_sales_yet(), t.sales_accepted_offers_and_checkout_activity_create())
-        }
+        Side::Seller => (t.sales_sales(), t.sales_seller(), t.sales_review_sales_created_by_checkout_and(), t.list_all_sales()),
     };
-    let description = t.list_review_pending_commercial_commitments_created_by();
     let orders = &screen.orders;
     let metrics = [
         (orders.total, title),
         (orders.summary.total_quantity, t.list_items()),
         (orders.summary.pending_count, t.list_pending()),
     ];
-    let home = crate::app::url::Home::default().href();
     html! {
         <div class={Page}>
             <platform::section::PageHeader eyebrow={eyebrow} title={title} description={description} />
-            <section class={(Card, Tinted)} aria-labelledby="order-counts">
-                <h2 id="order-counts" class={CardTitle}>{title}</h2>
-                if screen.may_view_history {
-                    <a href={crate::app::url::OrderHistory::default()}>{p.history_title()}</a>
-                }
-                <p class={Muted}>{description}</p>
-                <dl class={Metrics}>
+            if orders.total > 0 {
+                <dl class={(Metrics, Counts)}>
                     for (value, label) in &metrics {
                         <div class={Metric}>
                             <dt class={MetricLabel}>{*label}</dt>
@@ -193,7 +190,7 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Ren
                         </div>
                     }
                 </dl>
-            </section>
+            }
             if let Some((first, others)) = screen.sync_holds.split_first() {
                 <section class={Card} aria-labelledby="inventory-sync">
                     <h2 id="inventory-sync" class={CardTitle}>{p.orders_inventory_sync()}</h2>
@@ -224,22 +221,14 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Ren
                 </aside>
             }
             <section class={Part} aria-labelledby="order-list">
-                <h2 id="order-list" class={SectionTitle}>{title}</h2>
+                <div class={ListHead}>
+                    <h2 id="order-list" class={SectionTitle}>{all}</h2>
+                    if screen.may_view_history && orders.total > 0 {
+                        <a class={Secondary} href={crate::app::url::OrderHistory::default()}>{p.history_title()}</a>
+                    }
+                </div>
                 if orders.items.is_empty() {
-                    <div class={Empty}>
-                        <h3 class={EmptyTitle}>{empty_title}</h3>
-                        <p class={Muted}>{empty_description}</p>
-                        <div class={Cue}>
-                            <p class={Strong}>{t.list_empty_orders_protection_title()}</p>
-                            <p class={Muted}>{t.list_empty_orders_protection_description()}</p>
-                        </div>
-                        if screen.may_view_history {
-                            <p>{p.orders_elsewhere()}</p>
-                            <p><a class={Secondary} href={crate::app::url::OrderHistory::default()}>{p.history_title()}</a></p>
-                        } else {
-                            <p><a class={Secondary} href={&home}>{t.list_browse_marketplace()}</a></p>
-                        }
-                    </div>
+                    <NoOrders t={t} p={p} screen={screen} />
                 } else {
                     <ul class={Cards}>
                         for order in &orders.items {
@@ -255,12 +244,50 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Ren
     }
 }
 
+/// A page with no orders on it: past the last one, or an account that has none, with where one
+/// would come from.
+#[component(css = OrderPage)]
+fn NoOrders<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Render {
+    html! {
+        <div class={Empty}>
+            if screen.orders.total > 0 {
+                <h3 class={EmptyTitle}>{t.list_empty_page()}</h3>
+                <p><a class={Secondary} href={&screen.page_href(1)}>{t.list_first_page()}</a></p>
+            } else {
+                match screen.side {
+                    Side::Buyer => {
+                        <h3 class={EmptyTitle}>{t.purchases_no_purchases_yet()}</h3>
+                        <p class={Muted}>{t.purchases_your_checkout_activity_and_accepted_offers()}</p>
+                        <p>
+                            <a class={Secondary} href={crate::app::url::Home::default()}>{t.list_browse_marketplace()}</a>
+                        </p>
+                    }
+                    Side::Seller => {
+                        <h3 class={EmptyTitle}>{t.sales_no_sales_yet()}</h3>
+                        <p class={Muted}>{t.sales_accepted_offers_and_checkout_activity_create()}</p>
+                        if screen.may_view_history {
+                            <p>{p.orders_elsewhere()}</p>
+                            <p><a class={Secondary} href={crate::app::url::OrderHistory::default()}>{p.history_title()}</a></p>
+                        } else {
+                            <p>
+                                <a class={Secondary} href={crate::app::url::SellerListings::default()}>
+                                    {t.list_your_listings()}
+                                </a>
+                            </p>
+                        }
+                    }
+                }
+            }
+        </div>
+    }
+}
+
 /// An order in the list: its items, kind, date and reference, status, numbers and Open order.
 #[component(css = OrderPage)]
 fn OrderCardView<'a>(t: OrdersMsg, side: Side, order: &'a OrderCard) -> impl Render {
-    let kind = match side {
-        Side::Buyer => t.list_kind_purchase(),
-        Side::Seller => t.list_kind_sale(),
+    let (kind, glyph) = match side {
+        Side::Buyer => (t.list_kind_purchase(), glyphs::BAG),
+        Side::Seller => (t.list_kind_sale(), glyphs::TAG),
     };
     let caption = [kind.to_owned(), date(t, &order.created_at), order.display_reference.clone()]
         .into_iter()
@@ -271,14 +298,16 @@ fn OrderCardView<'a>(t: OrdersMsg, side: Side, order: &'a OrderCard) -> impl Ren
     html! {
         <article class={Card}>
             <div class={CardHead}>
-                <span class={Tile} aria-hidden="true">"\u{1f0cf}"</span>
+                <span class={Tile} aria-hidden="true"><Icon glyph={glyph} /></span>
                 <div class={(StackStart { gap: Gap::App }, gap_1())}>
                     <h3 class={Strong}>{&headline(t, &order.item_titles)}</h3>
                     <p class={Muted}>{&caption}</p>
-                    <span class={Badge} data-tone={tone(&order.status)}>{&status_words(t, &order.status)}</span>
+                    <span class={Badge { tone: tone(&order.status), emphasis: BadgeEmphasis::Soft }}>
+                        {&status_words(t, &order.status)}
+                    </span>
                 </div>
             </div>
-            <dl class={if side == Side::Seller { (Facts, Three) } else { (Facts, Two) }}>
+            <dl class={(Facts, CardFacts)}>
                 <div>
                     <dt class={Muted}>{t.list_quantity()}</dt>
                     <dd class={Strong}>{order.total_quantity}</dd>
@@ -290,7 +319,7 @@ fn OrderCardView<'a>(t: OrdersMsg, side: Side, order: &'a OrderCard) -> impl Ren
                 if side == Side::Seller {
                     <div>
                         <dt class={Muted}>{t.list_seller_payout()}</dt>
-                        <dd>{&usd(t, &order.seller_payout_amount)}</dd>
+                        <dd class={Strong}>{&usd(t, &order.seller_payout_amount)}</dd>
                     </div>
                 }
             </dl>
@@ -505,7 +534,10 @@ fn OrderView<'a>(
             order_reference: &order.display_reference,
         })
         .to_string();
-    let counterparty = t.detail_counterparty_description(facts.counterparty()).to_string();
+    let counterparty = match side {
+        Side::Buyer => t.detail_counterparty_seller(facts.counterparty()).to_string(),
+        Side::Seller => t.detail_counterparty_buyer(facts.counterparty()).to_string(),
+    };
     let money = facts.money();
     let outcome_title = match side {
         Side::Buyer => t.purchase_order_outcome(),
@@ -572,7 +604,9 @@ fn OrderView<'a>(
                                             <div>
                                                 <dt class={Muted}>{t.detail_status_2()}</dt>
                                                 <dd>
-                                                    <span class={Badge} data-tone="accent">
+                                                    <span
+                                                        class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Soft }}
+                                                    >
                                                         {&hold_status_words(t, &hold.status)}
                                                     </span>
                                                 </dd>
@@ -670,7 +704,12 @@ fn OrderFacts<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
                     <dd class={(Strong, Anywhere)}>{reference}</dd>
                 </div>
                 <div>
-                    <dt class={Muted}>{t.detail_counterparty()}</dt>
+                    <dt class={Muted}>
+                        {match facts.side {
+                            Side::Buyer => t.detail_seller(),
+                            Side::Seller => t.detail_buyer(),
+                        }}
+                    </dt>
                     <dd class={Strong}>{facts.counterparty()}</dd>
                 </div>
                 <div>
@@ -767,7 +806,9 @@ fn Outcome<'a>(t: OrdersMsg, facts: &'a Known<'a>) -> impl Render {
             <p class={Strong}>{t.outcome_title()}</p>
             <div class={(StackStart { gap: Gap::App }, gap_1())}>
                 <p class={Muted}>{t.outcome_order_status()}</p>
-                <span class={Badge} data-tone={if order.status == "cancelled" { "neutral" } else { "success" }}>
+                <span
+                    class={Badge { tone: if order.status == "cancelled" { BadgeTone::Neutral } else { BadgeTone::Success }, emphasis: BadgeEmphasis::Soft }}
+                >
                     {&status_words(t, &order.status)}
                 </span>
             </div>
@@ -790,17 +831,17 @@ fn Review<'a>(t: OrdersMsg, facts: &'a Known<'a>, review: Option<&'a ReviewOutco
     let unavailable = review.is_none_or(|r| r.status == "unavailable");
     let opportunity = review.and_then(|r| r.opportunity.as_ref());
     // A review the page only describes: its badge, words and badge tone.
-    let plain: Option<(&str, &str, &str)> = match (unavailable, opportunity) {
+    let plain: Option<(&str, &str, BadgeTone)> = match (unavailable, opportunity) {
         (true, _) => None,
         (_, None) if facts.order.status != "cancelled" => {
-            Some((t.outcome_review_awaiting(), t.outcome_review_awaiting_description(), "neutral"))
+            Some((t.outcome_review_awaiting(), t.outcome_review_awaiting_description(), BadgeTone::Neutral))
         }
-        (_, None) => Some((t.outcome_review_ineligible(), t.outcome_review_ineligible_description(), "neutral")),
+        (_, None) => Some((t.outcome_review_ineligible(), t.outcome_review_ineligible_description(), BadgeTone::Neutral)),
         (_, Some(o)) if o.submission_state == "held" => {
-            Some((t.outcome_review_held(), t.outcome_review_held_description(), "warning"))
+            Some((t.outcome_review_held(), t.outcome_review_held_description(), BadgeTone::Warning))
         }
         (_, Some(o)) if o.active_review_id.is_none() && (o.submission_state == "expired" || o.window_expired) => {
-            Some((t.outcome_review_expired(), t.outcome_review_expired_description(), "neutral"))
+            Some((t.outcome_review_expired(), t.outcome_review_expired_description(), BadgeTone::Neutral))
         }
         _ => None,
     };
@@ -812,7 +853,7 @@ fn Review<'a>(t: OrdersMsg, facts: &'a Known<'a>, review: Option<&'a ReviewOutco
             </div>
         } else if let Some((badge, text, tone)) = plain {
             <div class={(StackStart { gap: Gap::App }, gap_1())}>
-                <span class={Badge} data-tone={tone}>{badge}</span>
+                <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{badge}</span>
                 <p class={Muted}>{text}</p>
             </div>
         } else if let Some(opportunity) = opportunity {
@@ -848,7 +889,9 @@ fn Callout<'a>(t: OrdersMsg, facts: &'a Known<'a>, opportunity: &'a ReviewOpport
         <div class={(Card, Tinted)}>
             <p class={Strong}>{&heading}</p>
             if active.is_some() {
-                <span class={Badge} data-tone={if published { "success" } else { "neutral" }}>
+                <span
+                    class={Badge { tone: if published { BadgeTone::Success } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
+                >
                     {if published { t.callout_revealed() } else { t.callout_awaiting_reveal() }}
                 </span>
             }
@@ -912,7 +955,9 @@ fn Timeline<'a>(t: OrdersMsg, facts: &'a Known<'a>, timeline: &'a MoneyTimeline)
                     </ol>
                     if !terminal.is_empty() {
                         <div class={Actions}>
-                            <span class={Badge} data-tone="success">{t.money_case_resolved()}</span>
+                            <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
+                                {t.money_case_resolved()}
+                            </span>
                             for (href, reference) in &terminal {
                                 <a class={Secondary} href={href}>{reference}</a>
                             }
@@ -930,7 +975,9 @@ fn Timeline<'a>(t: OrdersMsg, facts: &'a Known<'a>, timeline: &'a MoneyTimeline)
                         </p>
                     </div>
                     <div class={Actions}>
-                        <span class={Badge} data-tone="warning">{t.money_hold_active()}</span>
+                        <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                            {t.money_hold_active()}
+                        </span>
                         for (href, reference) in &active {
                             <a class={Secondary} href={href}>{reference}</a>
                         }
@@ -999,7 +1046,7 @@ fn Line<'a>(t: OrdersMsg, p: Pilot, side: Side, line: &'a OrderLine) -> impl Ren
                     <dd>
                         <ul class={Chips}>
                             for option in &options(Some(summary)) {
-                                <li class={Chip}>{option}</li>
+                                <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</li>
                             }
                         </ul>
                     </dd>
@@ -1043,7 +1090,7 @@ fn Summary<'a>(t: OrdersMsg, facts: &'a Known<'a>) -> impl Render {
         }
     }
     let (badge, badge_tone) = if facts.fully_delivered {
-        (t.detail_delivered().to_owned(), "success")
+        (t.detail_delivered().to_owned(), BadgeTone::Success)
     } else {
         (status_words(t, &o.status), tone(&o.status))
     };
@@ -1052,7 +1099,7 @@ fn Summary<'a>(t: OrdersMsg, facts: &'a Known<'a>) -> impl Render {
             <dl class={Breakdown}>
                 <div class={Row}>
                     <dt>{t.detail_status()}</dt>
-                    <dd><span class={Badge} data-tone={badge_tone}>{&badge}</span></dd>
+                    <dd><span class={Badge { tone: badge_tone, emphasis: BadgeEmphasis::Soft }}>{&badge}</span></dd>
                 </div>
                 if let Some(at) = &delivered_at {
                     <div class={Row}>

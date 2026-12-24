@@ -44,6 +44,29 @@ function lineStatusLabel(status: "completed" | "partial" | "skipped") {
   }
 }
 
+/** What the confirmation is called and says: a sale only when an offer was accepted. */
+function confirmationWords(acceptedOfferCount: number, publishedListingCount: number) {
+  if (acceptedOfferCount > 0) {
+    return {
+      title: t("checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.title"),
+      description:
+        publishedListingCount > 0
+          ? t("checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.both.description")
+          : t("checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.description"),
+    };
+  }
+  if (publishedListingCount > 0) {
+    return {
+      title: t("checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.listings.title"),
+      description: t("checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.listings.description"),
+    };
+  }
+  return {
+    title: t("checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.none.title"),
+    description: t("checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.none.description"),
+  };
+}
+
 export function SellCheckoutConfirmationPage({
   confirmation,
   sellerActivityPath = "/account/sell-list",
@@ -56,13 +79,7 @@ export function SellCheckoutConfirmationPage({
   const skippedLineCount = summary.skippedLineCount ?? 0;
   const recordedActionCount = acceptedOfferCount + publishedListingCount;
   const supportReference = sellListConfirmationSupportReference(confirmation.confirmation_id);
-  const listingsOnly = acceptedOfferCount === 0 && publishedListingCount > 0;
-  const title = listingsOnly
-    ? t("checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.listings.title")
-    : t("checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.title");
-  const description = listingsOnly
-    ? t("checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.listings.description")
-    : t("checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.description");
+  const { title, description } = confirmationWords(acceptedOfferCount, publishedListingCount);
 
   return (
     <Page>

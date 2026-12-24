@@ -56,7 +56,7 @@ export const discoveryEnglishTranslations = {
   "discovery.features.itemDetail.ui.itemDetailPage.buyers": "Accounts",
   "discovery.features.itemDetail.ui.itemDetailPage.buyers.have.not.placed.offers.for":
     "No accounts have placed offers for this item yet.",
-  "discovery.features.itemDetail.ui.itemDetailPage.can.fulfill": "Can fulfill",
+  "discovery.features.itemDetail.ui.itemDetailPage.can.fulfill": "You have enough",
   "discovery.features.itemDetail.ui.itemDetailPage.catalog.imagery.has.not.been.added":
     "Catalog imagery has not been added yet.",
   "discovery.features.itemDetail.ui.itemDetailPage.categories": "Categories",
@@ -109,7 +109,7 @@ export const discoveryEnglishTranslations = {
   "discovery.features.itemDetail.ui.itemDetailPage.availability": "Availability",
   "discovery.features.itemDetail.ui.itemDetailPage.fulfillment": "Fulfillment",
   "discovery.features.itemDetail.ui.itemDetailPage.ships.from": "Ships from",
-  "discovery.features.itemDetail.ui.itemDetailPage.needs.supply": "Needs supply",
+  "discovery.features.itemDetail.ui.itemDetailPage.needs.supply": "Not enough stock",
   "discovery.features.itemDetail.ui.itemDetailPage.no.feedback.yet": "No feedback yet",
   "discovery.features.itemDetail.ui.itemDetailPage.no.active.listings": "No active listings",
   "discovery.features.itemDetail.ui.itemDetailPage.no.active.listings.match.these.filters":
@@ -335,7 +335,8 @@ export const discoveryEnglishTranslations = {
   "discovery.routes.itemDetail.add.to.cart": "Add product to Buy Cart",
   "discovery.routes.itemDetail.add.to.cart.2": "Add to Buy Cart",
   "discovery.routes.itemDetail.add.listing.to.cart": "Add listing to Buy Cart",
-  "discovery.routes.itemDetail.add.to.cart.workflow.helper": "Save the selected product for Buy Cart review.",
+  "discovery.routes.itemDetail.add.to.cart.workflow.helper":
+    "Add it without choosing a listing. Buy Cart matches it with a seller.",
   "discovery.routes.itemDetail.added.to.cart": "Added to buy cart",
   "discovery.routes.itemDetail.added.to.cart.description":
     "{itemTitle} is in your Buy Cart. You can keep browsing or review your Buy Cart when ready.",
@@ -346,7 +347,7 @@ export const discoveryEnglishTranslations = {
     "It may or may not be in your Buy Cart. Check your cart, or send the same add again — it will not be added twice.",
   "discovery.routes.itemDetail.add.to.cart.resend": "Send the same add again",
   "discovery.routes.itemDetail.add.to.cart.saves.buyer.intent":
-    "Save this product in Buy Cart while listings are reviewed.",
+    "Nobody is selling this right now. Buy Cart keeps it, and you can check out once a listing matches.",
   "discovery.routes.itemDetail.add.to.cart.action.description": "Save the selected product for Buy Cart review.",
   "discovery.routes.itemDetail.add.to.cart.selected.action.guidance":
     "This saves the selected product for Buy Cart review.",
@@ -390,7 +391,7 @@ export const discoveryEnglishTranslations = {
   "discovery.routes.itemDetail.checkout.immediately.with.best.matching.live.listing":
     "Check out with the selected listing.",
   "discovery.routes.itemDetail.buy.selected.product": "Buy selected product",
-  "discovery.routes.itemDetail.can.fulfill": "Can fulfill",
+  "discovery.routes.itemDetail.can.fulfill": "You have enough",
   "discovery.routes.itemDetail.choose.action": "Selected product",
   "discovery.routes.itemDetail.choose.inventory": "Choose inventory",
   "discovery.routes.itemDetail.choose.options.to.add.this.product":
@@ -409,8 +410,8 @@ export const discoveryEnglishTranslations = {
   "discovery.routes.itemDetail.advanced.inventory": "Advanced inventory",
   "discovery.routes.itemDetail.automatic.listing.stock": "Automatic listing stock",
   "discovery.routes.itemDetail.alert.criteria": "Alert criteria",
-  "discovery.routes.itemDetail.alert.maximum.listing.price": "Maximum listing price",
-  "discovery.routes.itemDetail.alert.minimum.offer.price": "Minimum offer price",
+  "discovery.routes.itemDetail.alert.maximum.listing.price": "Highest price, in US dollars",
+  "discovery.routes.itemDetail.alert.minimum.offer.price": "Lowest offer, in US dollars",
   "discovery.routes.itemDetail.alert.matching.supply.at.target.price":
     "Get notified when matching supply appears at or below your target.",
   "discovery.routes.itemDetail.in.sell.list": "In Sell List",
@@ -427,9 +428,9 @@ export const discoveryEnglishTranslations = {
   "discovery.routes.itemDetail.list.for.sale": "Create listing",
   "discovery.routes.itemDetail.list.for.sale.action.description": "Set price and quantity to create a listing.",
   "discovery.routes.itemDetail.listing.is": "listing is $",
-  "discovery.routes.itemDetail.listing.price": "Listing price",
-  "discovery.routes.itemDetail.listing.price.currency.code": "Listing price currency code",
-  "discovery.routes.itemDetail.listing.price.currency.code.placeholder": "ISO 4217",
+  "discovery.routes.itemDetail.listing.price": "Price in US dollars",
+  "discovery.routes.itemDetail.listing.price.currency.code": "Currency",
+  "discovery.routes.itemDetail.listing.price.currency.code.placeholder": "USD",
   "discovery.routes.itemDetail.listing.stock.created.automatically": "Listing stock is created automatically.",
   "discovery.routes.itemDetail.just.now": "just now",
   "discovery.routes.itemDetail.manage.listing": "Manage listing",
@@ -437,15 +438,15 @@ export const discoveryEnglishTranslations = {
   "discovery.routes.itemDetail.make.an.offer": "Make an offer",
   "discovery.routes.itemDetail.make.offer.action": "Make offer",
   "discovery.routes.itemDetail.make.offer.action.description":
-    "Offer your price and quantity for the selected product.",
+    "Name your price. A seller with a matching item can accept it.",
   "discovery.routes.itemDetail.matching.offers.need.more.active.supply": "Matching offers need more active supply.",
   "discovery.routes.itemDetail.matching.listings": "Matching listings",
-  "discovery.routes.itemDetail.needs.supply": "Needs supply",
+  "discovery.routes.itemDetail.needs.supply": "Not enough stock",
   "discovery.routes.itemDetail.no.offers.match.this.product.yet": "No offers match this product yet.",
   "discovery.routes.itemDetail.offer.applies.to.matching.product.criteria":
     "Sellers can review this offer for the selected product.",
   "discovery.routes.itemDetail.offer.details": "Offer details",
-  "discovery.routes.itemDetail.offer.price": "Offer price",
+  "discovery.routes.itemDetail.offer.price": "Your offer in US dollars",
   "discovery.routes.itemDetail.offer.shipping.destination": "Shipping destination",
   "discovery.routes.itemDetail.offer.total": "{amount} offer",
   "discovery.routes.itemDetail.same.buyer.shipping.allowance": "Estimated payout is shown before acceptance.",
@@ -704,7 +705,7 @@ export const discoveryEnglishTranslations = {
   "discovery.features.itemDetail.ui.itemDetailPage.best.offer": "Best offer",
   "discovery.features.itemDetail.ui.itemDetailPage.confidence.before.checkout": "Confidence before checkout",
   "discovery.features.itemDetail.ui.itemDetailPage.confirmed.at.checkout": "Confirmed at checkout",
-  "discovery.features.itemDetail.ui.itemDetailPage.lowest.ask": "Lowest ask",
+  "discovery.features.itemDetail.ui.itemDetailPage.lowest.ask": "Lowest price",
   "discovery.features.itemDetail.ui.itemDetailPage.policy.review": "Policy review",
   "discovery.features.itemDetail.ui.itemDetailPage.policy.review.description":
     "Shipping, payment, and support paths remain visible before the final action.",
@@ -794,7 +795,7 @@ export const discoveryEnglishTranslations = {
   "discovery.routes.itemDetail.account.cannot.create.product.alerts": "This account cannot create Product Alerts.",
   "discovery.routes.itemDetail.offer.marketplace.fee": "Marketplace sales fee: {amount}",
   "discovery.routes.itemDetail.offer.quote.time": "Quote time: {time}",
-  "discovery.routes.itemDetail.offer.seller.net": "Seller net: {amount}",
+  "discovery.routes.itemDetail.offer.seller.net": "You get {amount}",
   "discovery.routes.itemDetail.offer.terms.source": "Terms source: {source}",
   "discovery.routes.itemDetail.selected.listing.summary": "Selected listing: {price} from {seller}.",
   "discovery.routes.itemDetail.choose.options.before.offer.registration": "Choose options before starting an offer.",
@@ -835,7 +836,7 @@ export const discoveryEnglishTranslations = {
   "discovery.routes.itemDetail.referenceInfo.createListing.title": "Creating a listing",
   "discovery.routes.itemDetail.referenceInfo.createListing.trigger": "Creating a listing",
   "discovery.routes.itemDetail.referenceInfo.estimatedPayout.aria": "View estimated payout details",
-  "discovery.routes.itemDetail.referenceInfo.estimatedPayout.facts": "Payout facts",
+  "discovery.routes.itemDetail.referenceInfo.estimatedPayout.facts": "How it is worked out",
   "discovery.routes.itemDetail.referenceInfo.estimatedPayout.line1":
     "It starts from the offer total, subtracts the marketplace sales fee, and shows the current shipping allowance.",
   "discovery.routes.itemDetail.referenceInfo.estimatedPayout.line2":
@@ -880,8 +881,8 @@ export const discoveryEnglishTranslations = {
     "The Sell List saves this product and selected options.",
   "discovery.routes.itemDetail.referenceInfo.productSellList.title": "Product in Sell List",
   "discovery.routes.itemDetail.referenceInfo.productSellList.trigger": "Product in Sell List",
-  "discovery.routes.itemDetail.referenceInfo.quoteTime": "Quote time",
-  "discovery.routes.itemDetail.referenceInfo.termsSource": "Terms source",
+  "discovery.routes.itemDetail.referenceInfo.quoteTime": "Fee checked",
+  "discovery.routes.itemDetail.referenceInfo.termsSource": "Fee rate used",
   "discovery.routes.itemDetail.referenceInfo.watchListings.aria": "View listing alert details",
   "discovery.routes.itemDetail.referenceInfo.watchListings.line1":
     "Alerts are created after account registration so notifications have an account destination.",
@@ -951,7 +952,7 @@ export const discoveryEnglishTranslations = {
   "discovery.routes.itemDetail.product.intent.buy.guidance":
     "Selected-listing checkout and product Buy Cart review are separate actions.",
   "discovery.routes.itemDetail.product.intent.choose.options.guidance":
-    "Choose every required product option before buying, saving demand, or making an offer.",
+    "Choose every option first. Then you can buy, sell, watch or make an offer.",
   "discovery.routes.itemDetail.product.intent.no.supply.guidance":
     "Add the product to Buy Cart or make an offer while listings are unavailable.",
   "discovery.routes.itemDetail.listing.matches.plural": "listings match",
@@ -963,7 +964,7 @@ export const discoveryEnglishTranslations = {
   "discovery.routes.itemDetail.selected.seller.signal": "Selected price",
   "discovery.routes.itemDetail.seller.options": "Seller options",
   "discovery.routes.publicListing.buy.this.listing": "Buy this listing",
-  "discovery.features.itemDetail.ui.itemDetailPage.market.book": "Market book",
+  "discovery.features.itemDetail.ui.itemDetailPage.market.book": "Market activity",
   "discovery.features.itemDetail.ui.marketPanel.range.selector.label": "Time range",
   "discovery.features.itemDetail.ui.marketPanel.currencyGroup": "Sales in {currencyCode}",
   "discovery.features.itemDetail.ui.marketPanel.range.30d": "30 days",

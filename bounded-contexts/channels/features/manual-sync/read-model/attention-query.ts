@@ -13,7 +13,7 @@ export const manualAttentionQuerySql = `SELECT DISTINCT ON (run.connection_id)
          JOIN channel_connections AS connection ON connection.connection_id=run.connection_id
          LEFT JOIN channels_manual_sync_clamp_status AS clamp ON clamp.run_id=run.run_id
         WHERE connection.account_id=$1 AND run.claimant_kind='manual'
-          AND (run.state IN ('composed','application-unknown') OR clamp.state='recovery')
+          AND run.state IN ('composed','application-unknown')
         ORDER BY run.connection_id,run.sequence DESC`;
 
 export async function readManualAttentionContributions(
@@ -33,7 +33,7 @@ export async function readManualAttentionContributions(
   ]);
   return result.rows.map((row) => ({
     connectionId: row.connection_id,
-    reason: row.clamp_state === "recovery" ? "recovery" : row.run_state === "application-unknown" ? "unknown" : "ready",
+    reason: row.run_state === "application-unknown" ? "unknown" : row.clamp_state === "recovery" ? "recovery" : "ready",
     observedAt: row.observed_at instanceof Date ? row.observed_at.toISOString() : row.observed_at,
   }));
 }

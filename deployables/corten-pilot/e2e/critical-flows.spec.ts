@@ -964,7 +964,7 @@ test.describe("marketplace critical flows", () => {
     await expect(page.getByRole("heading", { name: "Sales", level: 1, exact: true })).toBeVisible();
   });
 
-  test("listing inventory redraw keeps the same live status region @marketplace-seller @mobile", async ({ page }) => {
+  test("listing inventory redraw keeps the same live status regions @marketplace-seller @mobile", async ({ page }) => {
     test.skip(!onCortenMarketplace, "This checks the Corten listing form's patch targets.");
     const path = "/account/listings/new";
     await page.goto("/sign-in?returnTo=%2Faccount%2Flistings%2Fnew");
@@ -973,18 +973,21 @@ test.describe("marketplace critical flows", () => {
       (url) => url.pathname === path,
       (route) => (route.request().method() === "GET" ? route.continue() : route.abort()),
     );
-    await expectAccountRouteReady(page, { path, heading: /^Create listing$/i, flow: "create listing" });
+    await expectAccountRouteReady(page, { path, heading: /^Create a listing$/i, flow: "create listing" });
 
-    const advanced = page.getByText("Advanced inventory and limits", { exact: true });
+    const advanced = page.getByText("Use your own stock or limit buyers", { exact: true });
     const form = page.locator("main form[data-patch]").filter({
       has: advanced,
     });
-    const notice = form.getByRole("status");
+    // What the form says about the stock, then what the seller takes home.
+    const regions = form.getByRole("status");
+    await expect(regions).toHaveCount(2);
+    const notice = regions.first();
     await expect(notice).toHaveAttribute("aria-live", "polite");
     await expect(notice).toHaveText("");
-    const before = await notice.elementHandle();
+    const before = await regions.elementHandles();
     await advanced.click();
-    const inventory = form.getByRole("combobox", { name: /^Use existing inventory/ });
+    const inventory = form.getByRole("combobox", { name: /^Stock to use/ });
     const item = await inventory.locator('option:not([value=""])').first().getAttribute("value");
     if (!item) throw new Error("The seeded seller needs an inventory item to redraw the listing form.");
     const redrawn = page.waitForResponse((response) => {
@@ -993,13 +996,16 @@ test.describe("marketplace critical flows", () => {
         response.request().method() === "GET" &&
         url.pathname === path &&
         url.searchParams.get("inventoryItemId") === item &&
-        url.searchParams.get("redraw") === "1"
+        url.searchParams.get("redraw") === "stock"
       );
     });
     await inventory.selectOption(item);
     expect((await redrawn).headers()["corten-patch"]).toBe("1");
-    await expect(notice.getByText("Advanced inventory selected", { exact: true })).toBeVisible();
-    expect(await notice.evaluate((current, initial) => current === initial, before)).toBe(true);
+    await expect(notice.getByText("Selling from your stock", { exact: true })).toBeVisible();
+    await expect(regions).toHaveCount(2);
+    for (const [index, initial] of before.entries()) {
+      expect(await regions.nth(index).evaluate((current, first) => current === first, initial)).toBe(true);
+    }
   });
 
   test("seeded seller can reach critical marketplace commerce surfaces including repricing @marketplace-seller", async ({

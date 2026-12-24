@@ -101,7 +101,7 @@
   border-radius: var(--radius-md);
   background: var(--color-surface-2);
   color: var(--color-text-secondary);
-  font-size: 1.5rem;
+  font-size: 1.25rem;
 }
 
 /* The counts: the number above its label. */
@@ -128,6 +128,21 @@
   font-size: 0.875rem;
   font-weight: 600;
 }
+/* The list's three counts stay side by side on a phone, so the orders are not pushed down. */
+.counts {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.counts .metric {
+  padding: var(--space-2) var(--space-3);
+}
+.list-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+}
 
 .cards {
   display: grid;
@@ -141,7 +156,7 @@
   min-width: 0;
 }
 
-/* A card's or a line's numbers: one column, two or three from 40rem, four from 48rem. */
+/* A card's or a line's numbers: one column, three from 40rem, four from 48rem. */
 .facts {
   display: grid;
   gap: var(--space-3);
@@ -157,38 +172,9 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
-
-.badge {
-  display: inline-flex;
-  align-items: center;
-  max-width: 100%;
-  padding: 0.125rem var(--space-2);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-full);
-  color: var(--color-text-secondary);
-  font-size: 0.75rem;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.badge[data-tone="accent"] {
-  border-color: transparent;
-  background: var(--color-info-soft);
-  color: var(--color-info);
-}
-.badge[data-tone="success"] {
-  border-color: transparent;
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.badge[data-tone="danger"] {
-  border-color: transparent;
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-}
-.badge[data-tone="warning"] {
-  border-color: transparent;
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
+/* An order card's numbers: beside each other wherever they fit. */
+.card-facts {
+  grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr));
 }
 
 .primary,
@@ -268,16 +254,6 @@
   margin: 0;
   font: 700 1.25rem/1.3 var(--font-display);
 }
-.cue {
-  display: grid;
-  gap: var(--space-1);
-  width: 100%;
-  max-width: 42rem;
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-2);
-  text-align: left;
-}
 
 .banner {
   display: grid;
@@ -356,14 +332,6 @@
   margin: var(--space-1) 0 0;
   padding: 0;
   list-style: none;
-}
-.chip {
-  padding: 0.125rem var(--space-2);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-2);
-  font-size: 0.75rem;
-  font-weight: 600;
 }
 .evidence {
   display: flex;
@@ -476,9 +444,6 @@
 @media (min-width: 40rem) {
   .metrics {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .two {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .three {
     grid-template-columns: repeat(3, minmax(0, 1fr));

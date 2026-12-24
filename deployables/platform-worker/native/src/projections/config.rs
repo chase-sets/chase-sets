@@ -4,6 +4,7 @@ use chase_sets_discovery_category_runner::postgres::{Endpoint, Endpoints, Error}
 use chase_sets_discovery_saved_list_picker_runner::postgres::Endpoints as PickerEndpoints;
 use chase_sets_discovery_search_runner::postgres::Endpoints as SearchEndpoints;
 use chase_sets_projection_runner::postgres::Endpoints as SharedEndpoints;
+use chase_sets_stripe::Stripe;
 #[cfg(unix)]
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
@@ -88,6 +89,8 @@ pub struct Config {
     pub shared: Vec<Shared>,
     pub multi: Vec<Multi>,
     pub jobs: Vec<Scheduled>,
+    /// The account the jobs that ask Stripe use: present exactly with one of them.
+    pub stripe: Option<Stripe>,
     targets: [Target; 3],
     /// The bindings beyond Catalog, Discovery and control, by context name.
     contexts: Vec<(&'static str, Target)>,
@@ -325,6 +328,12 @@ impl Config {
                 _ => return None,
             }
         }
+        let paid = jobs.iter().any(|j| jobs::PAID.contains(&j.job.name()));
+        let stripe = match (get(jobs::STRIPE_KEY), get(jobs::STRIPE_BASE)) {
+            (Some(key), base) if paid => Some(Stripe::new(&key, base.as_deref())?),
+            (None, None) if !paid => None,
+            _ => return None,
+        };
         // Every further socket is a private endpoint of its own.
         let sockets: Vec<&str> = search
             .iter()
@@ -398,6 +407,7 @@ impl Config {
             shared,
             multi,
             jobs,
+            stripe,
             targets,
             contexts,
             comment,

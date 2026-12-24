@@ -113,6 +113,9 @@ infrastructure/**/target
 !bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner/**/*.rs
 !bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner/**/Cargo.toml
 !bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner/**/Cargo.lock
+!bounded-contexts/channels/features/ebay-account-deletion/api/receipt-expiry-runner/**/*.rs
+!bounded-contexts/channels/features/ebay-account-deletion/api/receipt-expiry-runner/**/Cargo.toml
+!bounded-contexts/channels/features/ebay-account-deletion/api/receipt-expiry-runner/**/Cargo.lock
 !bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/*.rs
 !bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/Cargo.toml
 !bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/Cargo.lock
@@ -613,6 +616,9 @@ infrastructure/**/target
 !bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner/**/*.rs
 !bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner/**/Cargo.toml
 !bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner/**/Cargo.lock
+!bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner/**/*.rs
+!bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner/**/Cargo.toml
+!bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner/**/Cargo.lock
 !bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner/**/*.rs
 !bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner/**/Cargo.toml
 !bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner/**/Cargo.lock
@@ -682,6 +688,9 @@ infrastructure/**/target
 !infrastructure/platform-runtime/native/**/*.rs
 !infrastructure/platform-runtime/native/**/Cargo.toml
 !infrastructure/platform-runtime/native/**/Cargo.lock
+!infrastructure/stripe-connect/native/**/*.rs
+!infrastructure/stripe-connect/native/**/Cargo.toml
+!infrastructure/stripe-connect/native/**/Cargo.lock
 bounded-contexts/auth/features/sessions/read-model/session-runner/**/target
 bounded-contexts/auth/support/auth-support/identity-account-capability-runner/**/target
 bounded-contexts/auth/support/auth-support/identity-account-runner/**/target
@@ -712,6 +721,7 @@ bounded-contexts/catalog/features/source-observations/read-model/source-observat
 bounded-contexts/channels/features/connection-health/api/connection-health-runner/**/target
 bounded-contexts/channels/features/connections/read-model/connection-runner/**/target
 bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner/**/target
+bounded-contexts/channels/features/ebay-account-deletion/api/receipt-expiry-runner/**/target
 bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/target
 bounded-contexts/channels/features/listing-composition/integrations/desired-state-runner/**/target
 bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner/**/target
@@ -878,6 +888,7 @@ bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-r
 bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner/**/target
 bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner/**/target
 bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner/**/target
+bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner/**/target
 bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner/**/target
 bounded-contexts/settlement/features/protection-coverage/integrations/coverage-command-runner/**/target
 bounded-contexts/settlement/features/protection-coverage/read-model/coverage-runner/**/target
@@ -901,6 +912,7 @@ infrastructure/event-core-postgres/native-review-scoring/**/target
 infrastructure/platform-policy/native-fresh-window/**/target
 infrastructure/platform-policy/native-projection-runner/**/target
 infrastructure/platform-runtime/native/**/target
+infrastructure/stripe-connect/native/**/target
 deployables/platform-worker/native/**/target
 # The Corten pilot is built into its own images (Dockerfile.corten-*), not this one. The Privacy
 # policy compile in the build stage still reads the pilot sources its facts cite, so exactly those

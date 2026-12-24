@@ -77,8 +77,26 @@
     transition: height var(--motion-base) var(--motion-ease);
   }
   .painted > .brand,
-  .painted > .ends {
+  .tools > .ends {
     height: 4rem;
+  }
+}
+/* The header search and the bar's end wrap as one: when the sections leave them no room they take
+   the next row together, never the account and cart alone. A phone lays each out by itself. */
+.tools {
+  display: contents;
+}
+@media (--md) {
+  .tools {
+    display: flex;
+    flex: 1 1 28rem;
+    gap: var(--space-4);
+    align-items: center;
+    min-width: 0;
+  }
+  /* Without its search the bar's end asks only for its own width. */
+  .bar:has(~ main [data-catalog-search]) .tools {
+    flex-basis: auto;
   }
 }
 /* The header search (`HeaderSearch`): beside the sections from 48rem, its own row below. */
@@ -230,9 +248,17 @@
   background: var(--color-surface-2);
   color: var(--color-text);
 }
-.item[aria-current="page"] {
+.item[aria-current="page"],
+details:not([open]):has([aria-current="page"]) > .item {
   background: var(--color-primary-soft);
   color: var(--color-primary);
+}
+/* The page canvas marks the page's own link; a closed menu that holds it marks itself. */
+@media (forced-colors: active) {
+  details:not([open]):has([aria-current="page"]) > .item:not(:focus-visible) {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
 }
 /* A button that looks like the entries: Exit guest checkout, Sign Out. */
 .exit .item,
@@ -410,6 +436,14 @@
   background: var(--color-text);
   color: var(--color-background);
   box-shadow: var(--shadow-sm);
+}
+/* A section or a closed menu that holds the current page: the page canvas marks the page's own link. */
+@media (forced-colors: active) {
+  .slot[aria-current="location"] > .tab:not(:focus-visible),
+  .group:has([aria-current="page"]) > .tab:not(:focus-visible) {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
 }
 @media (prefers-reduced-motion: no-preference) {
   .tab[aria-current="page"] .mark,

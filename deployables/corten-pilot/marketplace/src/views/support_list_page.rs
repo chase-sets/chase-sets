@@ -18,6 +18,7 @@ use platform::{
     theme::gap_2,
     ui::{
         accordion::Accordion,
+        badge::{Badge, BadgeEmphasis, BadgeTone},
         checkboxes::Checkboxes,
         empty_state::EmptyState,
         stack::{Gap, Stack as KitStack},
@@ -55,11 +56,13 @@ fn when(t: SupportMsg, at: Option<&str>) -> String {
 }
 
 /// A case's status as `role` reads it, and its badge's tone: the one that waits on them stands out.
-pub(super) fn case_status(t: SupportMsg, status: &str, role: Role) -> (&'static str, &'static str) {
+pub(super) fn case_status(t: SupportMsg, status: &str, role: Role) -> (&'static str, BadgeTone) {
     match (status, role) {
-        ("waiting-on-buyer", Role::Buyer) | ("waiting-on-seller", Role::Seller) => (t.list_status_waiting_on_you(), "warning"),
-        ("resolved" | "closed", _) => (support_page::status(t, status), "success"),
-        _ => (support_page::status(t, status), "neutral"),
+        ("waiting-on-buyer", Role::Buyer) | ("waiting-on-seller", Role::Seller) => {
+            (t.list_status_waiting_on_you(), BadgeTone::Warning)
+        }
+        ("resolved" | "closed", _) => (support_page::status(t, status), BadgeTone::Success),
+        _ => (support_page::status(t, status), BadgeTone::Neutral),
     }
 }
 
@@ -268,9 +271,11 @@ fn CaseRow<'a>(t: SupportMsg, row: &'a SupportCaseRow, flows: &'a [SupportFlowSu
             <td data-label={t.list_status()}>
                 <div class={Tight}>
                     <p class={Row}>
-                        <span class={Badge} data-tone={tone}>{status}</span>
+                        <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{status}</span>
                         if row.priority == "urgent" && !over {
-                            <span class={Badge} data-tone="danger">{t.list_urgent()}</span>
+                            <span class={Badge { tone: BadgeTone::Destructive, emphasis: BadgeEmphasis::Soft }}>
+                                {t.list_urgent()}
+                            </span>
                         }
                     </p>
                     if required > 0 && !over {
@@ -300,22 +305,22 @@ fn CaseRow<'a>(t: SupportMsg, row: &'a SupportCaseRow, flows: &'a [SupportFlowSu
 }
 
 /// The state's title and tone, and whether it is the end.
-fn remedy_title(t: SupportMsg, state: RemedyState) -> (&'static str, &'static str) {
+fn remedy_title(t: SupportMsg, state: RemedyState) -> (&'static str, BadgeTone) {
     match state {
-        RemedyState::Proposed => (t.remedy_state_proposed(), "neutral"),
-        RemedyState::AwaitingCoverage => (t.remedy_state_awaiting_coverage(), "warning"),
-        RemedyState::LabelReady => (t.remedy_state_label_ready(), "warning"),
-        RemedyState::InTransit => (t.remedy_state_in_transit(), "neutral"),
-        RemedyState::AwaitingIntake => (t.remedy_state_awaiting_intake(), "neutral"),
-        RemedyState::RefundSubmitted => (t.remedy_state_refund_submitted(), "neutral"),
-        RemedyState::RefundConfirmed => (t.remedy_state_refund_confirmed(), "success"),
-        RemedyState::ReconciliationPending => (t.remedy_state_reconciliation_pending(), "neutral"),
-        RemedyState::Completed => (t.remedy_state_completed(), "success"),
-        RemedyState::Expired => (t.remedy_state_expired(), "danger"),
-        RemedyState::CarrierException => (t.remedy_state_carrier_exception(), "danger"),
-        RemedyState::RefundFailure => (t.remedy_state_refund_failure(), "danger"),
-        RemedyState::ManualReview => (t.remedy_state_manual_review(), "warning"),
-        RemedyState::InProgress => (t.remedy_state_in_progress(), "neutral"),
+        RemedyState::Proposed => (t.remedy_state_proposed(), BadgeTone::Neutral),
+        RemedyState::AwaitingCoverage => (t.remedy_state_awaiting_coverage(), BadgeTone::Warning),
+        RemedyState::LabelReady => (t.remedy_state_label_ready(), BadgeTone::Warning),
+        RemedyState::InTransit => (t.remedy_state_in_transit(), BadgeTone::Neutral),
+        RemedyState::AwaitingIntake => (t.remedy_state_awaiting_intake(), BadgeTone::Neutral),
+        RemedyState::RefundSubmitted => (t.remedy_state_refund_submitted(), BadgeTone::Neutral),
+        RemedyState::RefundConfirmed => (t.remedy_state_refund_confirmed(), BadgeTone::Success),
+        RemedyState::ReconciliationPending => (t.remedy_state_reconciliation_pending(), BadgeTone::Neutral),
+        RemedyState::Completed => (t.remedy_state_completed(), BadgeTone::Success),
+        RemedyState::Expired => (t.remedy_state_expired(), BadgeTone::Destructive),
+        RemedyState::CarrierException => (t.remedy_state_carrier_exception(), BadgeTone::Destructive),
+        RemedyState::RefundFailure => (t.remedy_state_refund_failure(), BadgeTone::Destructive),
+        RemedyState::ManualReview => (t.remedy_state_manual_review(), BadgeTone::Warning),
+        RemedyState::InProgress => (t.remedy_state_in_progress(), BadgeTone::Neutral),
     }
 }
 
@@ -395,7 +400,7 @@ fn RemedyStatus<'a>(t: SupportMsg, status: &'a CustomerRemedyStatus, role: Role)
     let (title, tone) = remedy_title(t, status.state);
     html! {
         <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
-            <span class={Badge} data-tone={tone}>{title}</span>
+            <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{title}</span>
             <p class={(Small, Strong)}>{outcome(t, status)}</p>
             if let Some(next) = next_action(t, status).filter(|_| !status.terminal) {
                 <div class={Next}>
@@ -427,11 +432,11 @@ fn RemedyStatus<'a>(t: SupportMsg, status: &'a CustomerRemedyStatus, role: Role)
 #[component(css = SupportListPage)]
 fn ReturnShippingStatus<'a>(t: SupportMsg, shipping: &'a ReturnShipping, role: Role) -> impl Render {
     let (tone, label) = match shipping.label_status.as_str() {
-        "failed" => ("danger", t.shipping_failed()),
-        "voided" => ("neutral", t.shipping_voided()),
-        "ready" if shipping.status == "delivered" => ("success", t.shipping_delivered()),
-        "ready" => ("info", t.shipping_ready()),
-        _ => ("neutral", t.shipping_pending()),
+        "failed" => (BadgeTone::Destructive, t.shipping_failed()),
+        "voided" => (BadgeTone::Neutral, t.shipping_voided()),
+        "ready" if shipping.status == "delivered" => (BadgeTone::Success, t.shipping_delivered()),
+        "ready" => (BadgeTone::Info, t.shipping_ready()),
+        _ => (BadgeTone::Neutral, t.shipping_pending()),
     };
     let amount = shipping
         .postage_amount_cents
@@ -447,7 +452,7 @@ fn ReturnShippingStatus<'a>(t: SupportMsg, shipping: &'a ReturnShipping, role: R
     html! {
         <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
             <p class={(Small, Strong)}>{t.shipping_title()}</p>
-            <span class={Badge} data-tone={tone}>{label}</span>
+            <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{label}</span>
             if shipping.label_status == "failed" {
                 <p class={(Small, Danger)}>{t.shipping_fallback()}</p>
             }
@@ -495,7 +500,7 @@ fn IntakePanel<'a>(t: SupportMsg, screen: &'a SupportListScreen, intake: &'a Int
                             {&existing.display_reference}
                         }
                     </a>
-                    <span class={Badge} data-tone={case_status(t, &existing.status, role).1}>
+                    <span class={Badge { tone: case_status(t, &existing.status, role).1, emphasis: BadgeEmphasis::Soft }}>
                         {case_status(t, &existing.status, role).0}
                     </span>
                 </p>
@@ -505,7 +510,7 @@ fn IntakePanel<'a>(t: SupportMsg, screen: &'a SupportListScreen, intake: &'a Int
             <div class={Card}>
                 <p class={Row}>
                     <span class={Strong}>{t.list_order_reference(&display_reference(&order.order_id))}</span>
-                    <span class={Badge} data-tone="neutral">{words(&order.status)}</span>
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{words(&order.status)}</span>
                     <span class={Muted}>{money(t, &order.total_amount, currency)}</span>
                 </p>
                 <ol class={Steps}>
@@ -693,7 +698,6 @@ fn ReviewStep<'a>(t: SupportMsg, screen: &'a SupportListScreen, intake: &'a Inta
                                 name={f.attachments}
                                 accept={PICTURES}
                                 multiple
-                                capture="environment"
                                 required
                             >
                         </label>

@@ -1,6 +1,7 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { assertBoundedStreamReadContract, createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import type { JsonObject } from "@chase-sets/primitives/json";
 import { describe, expect, it, vi } from "vitest";
 import { normalizedObservation } from "../../../support/test-support/source-observation-fixtures";
 import type { SourceObservationListRow } from "../read-model/queries";
@@ -2168,6 +2169,108 @@ describe("sealed products recorded before their name was part of the merge ident
   });
 });
 
+describe("large sets with old provider payloads", () => {
+  // MTGJSON cards imported before 2026-12-19 carry their whole set in every revision.
+  const wholeSet = {
+    cards: Array.from({ length: 3_000 }, (_, index) => ({ number: String(index), text: "x".repeat(60) })),
+  };
+
+  async function reviewedTimeSpiral() {
+    const { mtgjson, scryfall } = await timeSpiralRows();
+    const harness = createPersistenceHarness([mtgjson, scryfall], timeSpiralMappings());
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    await recordSourceObservation(harness, { ...mtgjson, source_record_hash: "older" }, wholeSet);
+    await recordSourceObservation(harness, mtgjson, wholeSet);
+    await recordSourceObservation(harness, scryfall);
+    const created = await runtime.persistCatalogMergeCandidatesFromObservations([mtgjson, scryfall], context);
+    const { candidateId, snapshot } = created.candidates[0]!;
+    await appendCandidateDecision(harness, catalogMergeCandidateStreamId(candidateId), {
+      type: "PromoteCatalogMergeCandidate",
+      reason: "Reviewed print.",
+      conflictResolutions: snapshot.conflicts.map((conflict) => ({
+        conflictCode: conflict.code,
+        fieldPath: conflict.fieldPath,
+        observationIds: conflict.observationIds,
+        chosenValue: conflict.proposedValue,
+        reason: "Checked against the card.",
+      })),
+      actor: { userId: "usr_reviewer", accountId: "acc_catalog" },
+      promotedAt: "2026-12-16T00:00:00.000Z",
+    });
+    harness.project();
+    return { harness, runtime, mtgjson, scryfall, candidateId };
+  }
+
+  it("compares a reviewed candidate without loading its members' payloads, reading each member once", async () => {
+    const { harness, runtime, mtgjson, scryfall, candidateId } = await reviewedTimeSpiral();
+    const next = {
+      ...scryfall,
+      sync_run_id: "job_time_spiral_run_2",
+      normalized: {
+        ...scryfall.normalized,
+        externalCatalogItemReferences: [{ providerKey: "tcgplayer", externalKey: "product:14900" }],
+      },
+    } as SourceObservationListRow;
+    const magic = scryfall.normalized as SourceObservationMagicCardPrintNormalized;
+    const unreviewed = {
+      ...next,
+      observation_id: "obs_scryfall_tsp_158",
+      external_key: "card:scryfall-158",
+      normalized: {
+        ...magic,
+        name: "Gemhide Sliver",
+        cardNumber: "158",
+        mergeIdentity: { ...magic.mergeIdentity, printedProductName: "Gemhide Sliver", collectorNumber: "158" },
+      },
+    } as SourceObservationListRow;
+    await recordSourceObservation(harness, next);
+    await recordSourceObservation(harness, unreviewed);
+    harness.rows.splice(0, harness.rows.length, mtgjson, next, unreviewed);
+
+    const { eventStore } = harness.deps;
+    const read = eventStore.readStream.bind(eventStore);
+    const loaded = new Map<string, number>();
+    const calls = vi.spyOn(eventStore, "readStream").mockImplementation(async (input) => {
+      const events = await read(input);
+      loaded.set(input.streamId, (loaded.get(input.streamId) ?? 0) + JSON.stringify(events).length);
+      return events;
+    });
+    const progress: unknown[] = [];
+    const result = await runtime.persistCatalogMergeCandidatesFromObservations([next, unreviewed], context, {
+      preserveTerminalProviderReplays: true,
+      onProgress: (step) => void progress.push(step),
+    });
+
+    // The references of both members were read, so the decision is the one the full histories give.
+    expect(result.reviewedEvidenceChangedCandidateIds).toEqual([candidateId]);
+    expect(result.reviewedCatalogItemReferenceRefreshesPendingApplication).toBe(1);
+    // The new card has no review to compare, so it is not part of the progress.
+    expect(result.candidates).toHaveLength(2);
+    expect(progress).toEqual([{ stage: "comparing-reviewed-candidates", completed: 1, total: 1 }]);
+    const mtgjsonStream = sourceObservationStreamId(mtgjson.observation_id);
+    const stored = JSON.stringify(harness.streams.get(mtgjsonStream)).length;
+    expect(stored).toBeGreaterThan(500_000);
+    expect(loaded.get(mtgjsonStream)).toBeLessThan(stored / 10);
+    for (const member of [mtgjson, next]) {
+      const memberStream = sourceObservationStreamId(member.observation_id);
+      expect(calls.mock.calls.filter(([input]) => input.streamId === memberStream)).toHaveLength(1);
+    }
+  });
+
+  it("does not treat a member with an incomplete payload as reviewed evidence", async () => {
+    const { harness, runtime, mtgjson, scryfall } = await reviewedTimeSpiral();
+    harness.streams.get(sourceObservationStreamId(mtgjson.observation_id))!.pop();
+    await expect(
+      runtime.persistCatalogMergeCandidatesFromObservations([mtgjson, scryfall], context, {
+        preserveTerminalProviderReplays: true,
+      }),
+    ).rejects.toThrow("Terminal Catalog Merge Candidates cannot be changed.");
+  });
+});
+
 describe("YGOPRODeck per-print re-key against reviewed whole-set candidates (#12660)", () => {
   it("keeps a reviewed single-print set's candidate ID and snapshot when its print gains a collector number", async () => {
     const [old] = ygoprodeckRows(["Victorious Card"], { perPrint: false });
@@ -2509,6 +2612,7 @@ async function appendCandidateDecision(
 async function recordSourceObservation(
   harness: ReturnType<typeof createPersistenceHarness>,
   row: SourceObservationListRow,
+  sourcePayload: JsonObject = { fixture: row.external_key },
 ) {
   const streamId = sourceObservationStreamId(row.observation_id);
   const history = harness.streams.get(streamId) ?? [];
@@ -2530,7 +2634,7 @@ async function recordSourceObservation(
     sourceProfileVersion: row.source_profile_version,
     sourceMappingFingerprint: row.source_mapping_fingerprint,
     normalized: row.normalized,
-    sourcePayload: { fixture: row.external_key },
+    sourcePayload,
   });
   await harness.deps.eventStore.appendToStream({
     streamId,

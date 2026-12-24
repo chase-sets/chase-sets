@@ -82,20 +82,23 @@ for (const javaScriptEnabled of [true, false]) {
     `${label}: the halt is the API's (${halt.engaged})`,
   );
   if (javaScriptEnabled && !halt.engaged) {
-    await page.getByRole("switch", { name: "Halt all repricing" }).click();
-    const dialog = page.getByRole("dialog", { name: "Halt all repricing?" });
+    await page.getByRole("switch", { name: "Stop all repricing" }).click();
+    const dialog = page.getByRole("dialog", { name: "Stop all repricing?" });
     check(await dialog.isVisible(), `${label}: the switch asks first`);
-    await Promise.all([page.waitForURL(screen), dialog.getByRole("button", { name: "Halt repricing" }).click()]);
+    await Promise.all([page.waitForURL(screen), dialog.getByRole("button", { name: "Stop repricing" }).click()]);
     await page.locator('[data-repricing-halt="engaged"]').waitFor();
     check(
       (await (await page.request.get(`${policies}/halt`)).json()).engaged === true,
       `${label}: the halt is engaged`,
     );
-    check((await page.getByText("Repricing is halted").count()) === 1, `${label}: the page says repricing is halted`);
-    await page.getByRole("switch", { name: "Halt all repricing" }).click();
+    check(
+      (await page.getByText("All repricing is stopped").count()) === 1,
+      `${label}: the page says repricing is stopped`,
+    );
+    await page.getByRole("switch", { name: "Stop all repricing" }).click();
     await Promise.all([
       page.waitForURL(screen),
-      page.getByRole("dialog").getByRole("button", { name: "Release halt" }).click(),
+      page.getByRole("dialog").getByRole("button", { name: "Start repricing" }).click(),
     ]);
     await page.locator('[data-repricing-halt="released"]').waitFor();
     check(

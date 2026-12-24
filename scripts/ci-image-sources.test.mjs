@@ -1253,7 +1253,7 @@ describe("required-CI image guard", () => {
       expect(build.body).toContain(`cargo build --release --locked -p ${binary}`);
       expect(stages.get(app)).toEqual({
         base: "runtime",
-        body: `COPY --from=build-${app} /app/deployables/corten-pilot/target/release/${binary} /usr/local/bin/${binary}\nCMD ["/usr/local/bin/${binary}"]`,
+        body: `COPY --link --from=build-${app} /app/deployables/corten-pilot/target/release/${binary} /usr/local/bin/${binary}\nCMD ["/usr/local/bin/${binary}"]`,
       });
     }
     expect(readRepoFile(".dockerignore")).toContain("\ndeployables/corten-pilot\n");

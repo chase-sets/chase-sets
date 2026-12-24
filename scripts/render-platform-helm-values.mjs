@@ -232,11 +232,15 @@ export const doksWorkerPickerHostEnv = [
 // back clean in both environments by 2026-12-22. None of their tables references another group's, but the CSAT
 // invitation group reads the policy group's documents, so the policy group comes first.
 //
-// Last come the remaining groups of Discovery, Marketplace, Authenticity, Catalog, Checkout, Collections, Pricing,
+// Then come the remaining groups of Discovery, Marketplace, Authenticity, Catalog, Checkout, Collections, Pricing,
 // Identity and Inventory that only keep read models; the ones that also queue notifications are left out. Their
 // censuses came back clean in both environments by 2026-12-23. Some read several contexts: a pass of the market or
 // the market trades group opens the most, one session for each of its six sources. Every worker already binds
 // Settlement for its own startup step.
+//
+// Last come Catalog's scope registry and the read models left in Ordering, Payments, Settlement, Fulfillment and
+// Platform Operations, which need no new binding. Their censuses came back clean in both environments by 2026-12-24.
+// None reads more than four sources.
 export const doksProductionNativeProjectionGroups = [
   "allocation",
   "storage-location",
@@ -341,34 +345,6 @@ export const doksProductionNativeProjectionGroups = [
   "founder-claim",
   "inv-catalog",
   "turnaround-pub",
-];
-export const doksProductionWorkerNativeGroupsEnv = [
-  { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
-  // The databases the listed groups read or write that no earlier host entry binds.
-  ...[
-    "BOOTSTRAP_DATABASE_URL_INVENTORY",
-    "BOOTSTRAP_DATABASE_URL_IDENTITY",
-    "BOOTSTRAP_DATABASE_URL_AUTH",
-    "BOOTSTRAP_DATABASE_URL_COMMERCIAL_TERMS",
-    "BOOTSTRAP_DATABASE_URL_CHECKOUT",
-    "BOOTSTRAP_DATABASE_URL_MARKETPLACE",
-    "BOOTSTRAP_DATABASE_URL_PAYMENTS",
-    "BOOTSTRAP_DATABASE_URL_CUSTOMER_FEEDBACK",
-    "BOOTSTRAP_DATABASE_URL_ORDERING",
-    "BOOTSTRAP_DATABASE_URL_FULFILLMENT",
-    "BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS",
-    "BOOTSTRAP_DATABASE_URL_AUTHENTICITY",
-    "BOOTSTRAP_DATABASE_URL_PRICING",
-  ].map((name) => ({ name, secret: true, secretKey: name })),
-];
-
-// Staging hands the host the same groups, then the first two steps of the next batch: Catalog's scope registry and the
-// read models left in Ordering and Payments, then those of Settlement, Fulfillment and Platform Operations. It listed 44
-// more, with ten scheduled jobs, for part of 2026-12-24, but its worker then ran out of CPU and a release waited too
-// long for search. The cutover runbook lists the rest and says what must hold before each step. These need no database
-// binding the groups above lack.
-export const doksStagingNativeProjectionGroups = [
-  ...doksProductionNativeProjectionGroups,
   "scope-registry",
   "postage-policy",
   "policy-ordering",
@@ -408,11 +384,52 @@ export const doksStagingNativeProjectionGroups = [
   "appeal-interest",
   "compliance-sales",
 ];
-export const doksStagingWorkerNativeGroupsEnv = doksProductionWorkerNativeGroupsEnv.map((entry) =>
-  entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
-    ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") }
-    : entry,
-);
+export const doksProductionWorkerNativeGroupsEnv = [
+  { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
+  // The databases the listed groups read or write that no earlier host entry binds.
+  ...[
+    "BOOTSTRAP_DATABASE_URL_INVENTORY",
+    "BOOTSTRAP_DATABASE_URL_IDENTITY",
+    "BOOTSTRAP_DATABASE_URL_AUTH",
+    "BOOTSTRAP_DATABASE_URL_COMMERCIAL_TERMS",
+    "BOOTSTRAP_DATABASE_URL_CHECKOUT",
+    "BOOTSTRAP_DATABASE_URL_MARKETPLACE",
+    "BOOTSTRAP_DATABASE_URL_PAYMENTS",
+    "BOOTSTRAP_DATABASE_URL_CUSTOMER_FEEDBACK",
+    "BOOTSTRAP_DATABASE_URL_ORDERING",
+    "BOOTSTRAP_DATABASE_URL_FULFILLMENT",
+    "BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS",
+    "BOOTSTRAP_DATABASE_URL_AUTHENTICITY",
+    "BOOTSTRAP_DATABASE_URL_PRICING",
+  ].map((name) => ({ name, secret: true, secretKey: name })),
+];
+
+// Staging hands the host the same groups, then the read models of Channels and Public Presence, on a binding each. It
+// listed these and the last groups above all at once, with ten scheduled jobs, for part of 2026-12-24, while a large
+// Catalog import ran, but its worker then ran out of CPU and a release waited too long for search. The cutover runbook
+// says what must hold before each step.
+export const doksStagingNativeProjectionGroups = [
+  ...doksProductionNativeProjectionGroups,
+  "item-facts",
+  "channel-connect",
+  "sync-run",
+  "policy-channels",
+  "waitlist",
+  "policy-presence",
+];
+export const doksStagingWorkerNativeGroupsEnv = [
+  ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
+    entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
+      ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") }
+      : entry,
+  ),
+  // The databases only staging's own steps read or write.
+  ...["BOOTSTRAP_DATABASE_URL_CHANNELS", "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE"].map((name) => ({
+    name,
+    secret: true,
+    secretKey: name,
+  })),
+];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
 // before the native host gets its own 85 s drain. The grace covers that sequence

@@ -2,8 +2,9 @@
 //! own. A job is off unless the worker configures its socket together with its
 //! interval, whether its appends notify the wake relay, and the binding of every
 //! context it reads and writes.
-use crate::{durable_jobs, retention};
+use crate::{durable_jobs, retention, work_signals};
 use chase_sets_channels_connection_health_runner::postgres as connection_health;
+use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
 use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
 use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
 use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
@@ -20,6 +21,7 @@ use chase_sets_projection_runner::postgres::{
     job::{Job, Schedule},
     sweeps::Done,
 };
+use chase_sets_settlement_liability_runner::postgres as liability;
 use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
 use chase_sets_support_request_page_runner::postgres::deadlines as support;
 use std::{future::Future, pin::Pin};
@@ -84,6 +86,7 @@ jobs! {
     "settlement.spend-hold-sweep" => wallets::run_spend_holds, SpendHolds;
     "settlement.seller-funds-release" => wallets::run_seller_funds, SellerFunds;
     "settlement.account-linkage-closer" => wallets::run_account_linkage, AccountLinkage;
+    "settlement.liability-reconciliation" => liability::run_liability_reconciliation, LiabilityReconciliation;
     "pricing.market-rollups-closer" => market_rollups::run_market_rollups, MarketRollups;
     "pricing.repricing-drift-sweep" => repricing::run_drift_sweep, DriftSweep;
     "pricing.repricing-activity-digest" => evaluations::run_activity_digest, ActivityDigest;
@@ -95,14 +98,22 @@ jobs! {
     "platform-operations.gmv-reconciliation" => gmv::run_gmv_reconciliation, GmvReconciliation, FURTHER;
     "platform-operations.seller-compliance-cohort-sweep" => cohorts::run_cohort_sweep, CohortSweep;
     "channels.connector-liveness-sweep" => connection_health::run_connector_liveness, ConnectorLiveness;
+    "channels.ebay-account-deletion-receipt-expiry" => ebay_receipts::run_receipt_expiry, ReceiptExpiry;
     "retention-sweeps" => retention::run_retention_sweeps, RetentionSweeps, FURTHER;
     "durable-jobs.retention" => durable_jobs::run_durable_jobs, DurableJobs, FURTHER;
+    "work-signals.cleanup" => work_signals::run_work_signals, WorkSignals;
 }
 
 /// The one job that addresses people also takes whom from the worker
 /// (`RECIPIENTS`), before its first pass.
 pub const ADDRESSED: &str = "customer-feedback.attention-digest";
 pub use feedback::address_team;
+
+/// The jobs that ask Stripe. The worker names its account with them (`STRIPE_KEY`
+/// and, for another address than Stripe's own, `STRIPE_BASE`), before their first pass.
+pub const PAID: &[&str] = &["settlement.liability-reconciliation"];
+pub const STRIPE_KEY: &str = "NATIVE_STRIPE_SECRET_KEY";
+pub const STRIPE_BASE: &str = "NATIVE_STRIPE_API_BASE_URL";
 
 /// Recipients as the worker writes them: user ids joined by commas, or nothing
 /// for none.

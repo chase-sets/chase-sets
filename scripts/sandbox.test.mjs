@@ -20,6 +20,8 @@ import {
 import { repoRoot } from "./lib/repo.mjs";
 import { browserE2ePostgresDemand } from "./lib/browser-e2e-postgres-demand.mjs";
 import { primeBrowserE2eProjectionWakeRelayCursors } from "./browser-e2e-readiness.mjs";
+import { doksProductionNativeProjectionGroups } from "./render-platform-helm-values.mjs";
+import { nativeHostPassSessions } from "./staging-connection-envelope.mjs";
 
 const temporaryRoots = [];
 const playwrightConfigSource = readFileSync(path.join(repoRoot, "playwright.config.ts"), "utf8");
@@ -71,6 +73,10 @@ describe("worktree sandbox", () => {
     // The serving API factory's separate Pending Registration lock pool is counted at its cap.
     expect(inventory.filter((row) => row.pool.endsWith(" (Pending Registration locks)"))).toEqual([
       expect.objectContaining({ process: "platform-api", phase: "runtime/test/teardown", max: 2 }),
+    ]);
+    // The dev stack's native host runs production's groups, so a group that opens more sessions counts here.
+    expect(inventory.filter((row) => row.pool.startsWith("native Discovery host sessions"))).toEqual([
+      expect.objectContaining({ max: nativeHostPassSessions(doksProductionNativeProjectionGroups.join(","), true) }),
     ]);
     expect(apiRegistry.control).not.toBe(workerRegistry.control);
     for (const registry of [apiRegistry, workerRegistry]) {

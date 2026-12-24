@@ -170,27 +170,6 @@ a.card:hover {
 .details dd.muted {
   font-weight: 400;
 }
-.badge {
-  display: inline-block;
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-full);
-  background: var(--color-surface-2);
-  font: 600 0.75rem/1.5 var(--font-body);
-}
-.badge[data-status="active"],
-.badge[data-outcome="allowed"] {
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.badge[data-status="revoked"],
-.badge[data-outcome="failed"] {
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-}
-.badge[data-outcome="denied"] {
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
-}
 .crumbs {
   display: flex;
   flex-wrap: wrap;

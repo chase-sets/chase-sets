@@ -10,6 +10,7 @@ use corten::prelude::*;
 use platform::{
     theme::gap_2,
     ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
         meter::Meter,
         stack::{Gap, Stack as KitStack},
     },
@@ -264,7 +265,11 @@ fn ListItem<'a>(t: ReviewsMsg, p: Pilot, screen: &'a ReviewsScreen, review: &'a 
             <li id={ReviewAnchorId(&review.review_id)} class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
                 <Empty title={t.list_review_withdrawn_title()} description={t.list_review_withdrawn_description()} />
                 if review.withdrawn_by_actor_type.as_deref() == Some("operator") {
-                    <p><span class={Badge} data-tone="danger">{t.list_moderated_withdrawn()}</span></p>
+                    <p>
+                        <span class={Badge { tone: BadgeTone::Destructive, emphasis: BadgeEmphasis::Soft }}>
+                            {t.list_moderated_withdrawn()}
+                        </span>
+                    </p>
                 }
             </li>
         } else if review.held && review.rating.is_none() {
@@ -283,7 +288,7 @@ fn ListItem<'a>(t: ReviewsMsg, p: Pilot, screen: &'a ReviewsScreen, review: &'a 
 
 /// A review (`ReviewCard`): who wrote it, its rating, how it counts, what it says, the account's
 /// reply, and Report review while it may be reported. The summary names the author alone and says
-/// the order was verified; a list says who wrote it and whom it reviews, with its status.
+/// the order was verified; a list says who wrote it, whom it reviews and whether it is public yet.
 #[component(css = ReviewsPage)]
 fn ReviewCard<'a>(
     t: ReviewsMsg,
@@ -312,23 +317,29 @@ fn ReviewCard<'a>(
                 </p>
                 <div class={Inline}>
                     <Stars value={f64::from(review.rating.unwrap_or(0))} />
-                    <span class={Badge} data-tone="success">{p.account_verified_purchase()}</span>
+                    <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
+                        {p.account_verified_purchase()}
+                    </span>
                 </div>
             </div>
             if list {
                 <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
-                    <p class={Muted}>{t.list_verified_order()}</p>
                     <p class={Muted}>{t.list_reviewed_account()}{subject}</p>
                     <p class={Inline}>
-                        <span class={Badge} data-tone="success">{&review.status}</span>
                         if review.revealed_at.is_none() {
-                            <span class={Badge} data-tone="warning">{t.list_pending_reveal()}</span>
+                            <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                                {t.list_pending_reveal()}
+                            </span>
                         }
                         if review.held {
-                            <span class={Badge} data-tone="warning">{t.list_feedback_on_hold_badge()}</span>
+                            <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                                {t.list_feedback_on_hold_badge()}
+                            </span>
                         }
                         if context_only {
-                            <span class={Badge}>{t.context_only()}</span>
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                {t.context_only()}
+                            </span>
                         }
                     </p>
                 </div>
@@ -398,14 +409,16 @@ fn Scoring<'a>(t: ReviewsMsg, review: &'a ReviewItem) -> impl Render {
         if review.scoring_disposition.is_some() {
             <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
                 <p class={Inline}>
-                    <span class={Badge} data-tone={if included { "success" } else { "neutral" }}>
+                    <span
+                        class={Badge { tone: if included { BadgeTone::Success } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
+                    >
                         {if included { t.scoring_included() } else { t.scoring_excluded() }}
                     </span>
                     if let Some(outcome) = outcome {
-                        <span class={Badge}>{outcome}</span>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{outcome}</span>
                     }
                     if let Some(remedy) = remedy {
-                        <span class={Badge} data-tone="accent">{remedy}</span>
+                        <span class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Soft }}>{remedy}</span>
                     }
                 </p>
                 <p class={Muted}>{if included { t.scoring_included_description() } else { t.scoring_excluded_description() }}</p>
@@ -558,7 +571,11 @@ pub fn ReviewPage<'a>(t: ReviewsMsg, p: Pilot, screen: &'a ReviewScreen) -> impl
                     <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
                         <Empty title={t.detail_review_withdrawn_title()} description={t.detail_review_withdrawn_description()} />
                         if review.withdrawn_by_actor_type.as_deref() == Some("operator") {
-                            <p><span class={Badge} data-tone="danger">{t.detail_moderated_withdrawn()}</span></p>
+                            <p>
+                                <span class={Badge { tone: BadgeTone::Destructive, emphasis: BadgeEmphasis::Soft }}>
+                                    {t.detail_moderated_withdrawn()}
+                                </span>
+                            </p>
                         }
                     </div>
                 } else if review.held && review.rating.is_none() {
@@ -580,7 +597,7 @@ pub fn ReviewPage<'a>(t: ReviewsMsg, p: Pilot, screen: &'a ReviewScreen) -> impl
 }
 
 /// The review's card on its own page: who wrote it in which role, whom it reviews, its badges
-/// (status, pending, paused, context only, redacted), how it counts, what it says, the reply, and
+/// (pending, paused, context only, redacted), how it counts, what it says, the reply, and
 /// Report review.
 #[component(css = ReviewsPage)]
 fn DetailCard<'a>(t: ReviewsMsg, p: Pilot, screen: &'a ReviewScreen, action: &'a str) -> impl Render {
@@ -593,25 +610,32 @@ fn DetailCard<'a>(t: ReviewsMsg, p: Pilot, screen: &'a ReviewScreen, action: &'a
                 <p class={Strong}>{t.detail_review_author()}{author}</p>
                 <div class={Inline}>
                     <Stars value={f64::from(review.rating.unwrap_or(0))} />
-                    <span class={Badge} data-tone="success">{p.account_verified_purchase()}</span>
+                    <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
+                        {p.account_verified_purchase()}
+                    </span>
                 </div>
             </div>
             <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
                 <p class={Muted}>{t.detail_author_role()}{&review.author_role}</p>
                 <p class={Muted}>{t.detail_reviewed_account()}{subject}</p>
                 <p class={Inline}>
-                    <span class={Badge} data-tone="success">{&review.status}</span>
                     if review.revealed_at.is_none() {
-                        <span class={Badge} data-tone="warning">{t.detail_pending_reveal()}</span>
+                        <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                            {t.detail_pending_reveal()}
+                        </span>
                     }
                     if review.held {
-                        <span class={Badge} data-tone="warning">{t.detail_feedback_on_hold_badge()}</span>
+                        <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                            {t.detail_feedback_on_hold_badge()}
+                        </span>
                     }
                     if review.scoring_disposition.as_deref() == Some("context-only") {
-                        <span class={Badge}>{t.context_only()}</span>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{t.context_only()}</span>
                     }
                     if review.feedback_redacted_at.is_some() {
-                        <span class={Badge} data-tone="danger">{t.detail_moderated_redacted()}</span>
+                        <span class={Badge { tone: BadgeTone::Destructive, emphasis: BadgeEmphasis::Soft }}>
+                            {t.detail_moderated_redacted()}
+                        </span>
                     }
                 </p>
             </div>

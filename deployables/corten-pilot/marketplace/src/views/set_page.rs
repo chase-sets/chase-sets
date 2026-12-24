@@ -3,6 +3,7 @@
 //! cards, with a link to all of them in search when the API sent only the first; or, with none
 //! yet, an empty state that offers the marketplace.
 use corten::prelude::*;
+use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
 
 use super::search_page::ItemCards;
 use crate::{
@@ -22,7 +23,7 @@ pub fn SetPage<'a>(t: SearchMsg, set: &'a Set) -> impl Render {
         <div class={Page}>
             <header class={Head}>
                 if let Some(game) = set.game.as_deref().filter(|g| !g.trim().is_empty()) {
-                    <span class={Badge}>{game}</span>
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{game}</span>
                 }
                 <h1 class={Title}>{&set.name}</h1>
                 <p class={Facts}>{&facts}</p>

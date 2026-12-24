@@ -8,6 +8,7 @@ use platform::{
     ink_foil::{Density, FoilAction, FoilPanel},
     numeric_value::MoneyDisplay,
     ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
         button::ButtonVariant,
         icon::Icon,
         motion::{Effect, Motion},
@@ -190,7 +191,7 @@ struct Shown<'a> {
     availability_copy: String,
     limit: Option<String>,
     fulfillment: String,
-    tone: &'static str,
+    tone: BadgeTone,
     chips: Vec<&'a str>,
     account: Option<String>,
 }
@@ -213,7 +214,7 @@ impl<'a> Shown<'a> {
             availability_copy,
             limit: purchase_limit(l),
             fulfillment: fulfillment(t, listing.ship_from_code.as_deref()),
-            tone: if active { "success" } else { "neutral" },
+            tone: if active { BadgeTone::Success } else { BadgeTone::Neutral },
             chips: options(l.product_summary.as_deref()),
             account: l.seller_slug.as_deref().filter(|s| !s.is_empty()).map(crate::accounts::feedback),
         }
@@ -280,7 +281,9 @@ fn Head<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render 
         <header id={ListingHeadId} class={Head}>
             <div class={Identity}>
                 <h1 class={Title}>{title}</h1>
-                <span class={Badge} data-tone={s.tone}>{if s.can { l.status.as_str() } else { t.page_unavailable() }}</span>
+                <span class={Badge { tone: s.tone, emphasis: BadgeEmphasis::Soft }}>
+                    {if s.can { l.status.as_str() } else { t.page_unavailable() }}
+                </span>
             </div>
             <p class={Subtitle}>{subtitle}</p>
             <Options t={t} chips={&s.chips} />
@@ -368,7 +371,7 @@ fn Buy<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render {
                 </div>
             </section>
             if let Some(limit) = &s.limit {
-                <span class={Badge}>{limit}</span>
+                <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{limit}</span>
             }
         </div>
     }
@@ -432,11 +435,11 @@ fn Seller<'a>(t: ListingMsg, listing: &'a PublicListing) -> impl Render {
 fn Options<'a>(t: ListingMsg, chips: &'a [&'a str]) -> impl Render {
     html! {
         if chips.is_empty() {
-            <span class={Chip}>{t.page_standard()}</span>
+            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{t.page_standard()}</span>
         } else {
             <span class={Chips}>
                 for chip in chips {
-                    <span class={Chip}>{chip}</span>
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{chip}</span>
                 }
             </span>
         }

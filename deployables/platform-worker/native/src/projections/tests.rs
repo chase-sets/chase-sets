@@ -1,6 +1,6 @@
 use super::*;
-use chase_sets_platform_worker::{durable_jobs, retention};
-use chase_sets_projection_runner::postgres::sweeps::Failed;
+use chase_sets_platform_worker::{durable_jobs, retention, work_signals};
+use chase_sets_projection_runner::postgres::sweeps::{CONTROL, Failed};
 use std::cell::Cell;
 use std::path::PathBuf;
 use tokio::sync::Notify;
@@ -2868,6 +2868,9 @@ fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
                 return Some("usr_b,usr_a".into());
             }
         }
+        if s == jobs::STRIPE_KEY {
+            return Some("fixture-key".into());
+        }
         let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
         let (group, key) = rest.rsplit_once('_')?;
         let mut contexts = jobs::JOBS
@@ -2896,6 +2899,7 @@ fn job_socket(index: usize) -> String {
 #[test]
 fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_channels_connection_health_runner::postgres as connection_health;
+    use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
     use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
     use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
@@ -2908,6 +2912,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_pricing_repricing_evaluation_runner::postgres as evaluations;
     use chase_sets_pricing_repricing_signal_runner::postgres as repricing;
     use chase_sets_projection_runner::postgres::job::Job;
+    use chase_sets_settlement_liability_runner::postgres as liability;
     use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
     use chase_sets_support_request_page_runner::postgres::deadlines as support;
     assert!(jobs::registry_valid());
@@ -2954,6 +2959,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "settlement.account-linkage-closer.run"
             ),
             (
+                <liability::LiabilityReconciliation as Job>::SCHEDULE.name,
+                "settlement.liability-reconciliation.run"
+            ),
+            (
                 <market_rollups::MarketRollups as Job>::SCHEDULE.name,
                 "pricing.market-rollups-closer.run"
             ),
@@ -2998,12 +3007,20 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "channels.connector-liveness-sweep.run"
             ),
             (
+                ebay_receipts::ReceiptExpiry::SCHEDULE.name,
+                "channels.ebay-account-deletion-receipt-expiry.run"
+            ),
+            (
                 retention::RetentionSweeps::SCHEDULE.name,
                 "retention-sweeps.run"
             ),
             (
                 durable_jobs::DurableJobs::SCHEDULE.name,
                 "durable-jobs.retention.run"
+            ),
+            (
+                work_signals::WorkSignals::SCHEDULE.name,
+                "work-signals.cleanup.run"
             ),
         ]
     );
@@ -3109,6 +3126,31 @@ fn only_the_job_that_addresses_people_comes_with_whom() {
     assert_eq!(job_config(&edits).unwrap().jobs.len(), jobs::JOBS.len() - 1);
 }
 
+#[test]
+fn only_a_job_that_asks_stripe_comes_with_its_account() {
+    assert!(job_config(&[]).unwrap().stripe.is_some());
+    let [job] = jobs::PAID else {
+        panic!("one job asks Stripe");
+    };
+    assert!(jobs::JOBS.iter().any(|j| j.name() == *job));
+    let base = |text| job_config(&[(jobs::STRIPE_BASE, Some(text))]);
+    assert!(base("https://stripe.example.test").is_some());
+    for bad in ["", "http://stripe.example.test", "https://a@stripe.test"] {
+        assert!(base(bad).is_none(), "{bad}");
+    }
+    for bad in [None, Some(""), Some("sk test")] {
+        assert!(job_config(&[(jobs::STRIPE_KEY, bad)]).is_none(), "{bad:?}");
+    }
+    // It does not come without the job.
+    let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(job, s));
+    let mut edits: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
+    assert!(job_config(&edits).is_none());
+    edits.push((jobs::STRIPE_KEY, None));
+    assert!(job_config(&edits).unwrap().stripe.is_none());
+    edits.push((jobs::STRIPE_BASE, Some("https://stripe.example.test")));
+    assert!(job_config(&edits).is_none());
+}
+
 /// The retention job binds every context it deletes from. It is refused without
 /// one of them, and the ones nothing else works on are refused without it.
 #[test]
@@ -3161,6 +3203,23 @@ fn the_durable_job_retention_works_on_the_contexts_it_binds() {
     worked.sort_unstable();
     assert_eq!(worked, bound);
     let items: Vec<_> = tasks.iter().map(|task| task.item()).collect();
+    named_apart(&items);
+}
+
+/// The control plane every job has is all this one works on, so it binds no
+/// context for it beyond its schedule's.
+#[test]
+fn the_work_signal_cleanup_works_on_the_control_plane_alone() {
+    let job = jobs::JOBS
+        .iter()
+        .find(|job| job.name() == "work-signals.cleanup")
+        .unwrap();
+    assert_eq!(job.contexts().collect::<Vec<_>>(), ["catalog"]);
+    assert!(work_signals::TASKS.iter().all(|t| t.context == CONTROL));
+    named_apart(&work_signals::TASKS.map(|task| task.item()));
+}
+
+fn named_apart(items: &[String]) {
     for (i, item) in items.iter().enumerate() {
         assert!(!items[..i].contains(item), "{item}");
         let named = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || ".-".contains(c);
@@ -3198,6 +3257,7 @@ fn job_replies_count_what_was_due_ran_and_acted() {
             failed("auth.expired-sessions", Some("57014")),
             failed("pricing.captures", None),
         ],
+        amounts: Vec::new(),
     };
     assert_eq!(
         reply(Ok(Some(done.clone()))),
@@ -3209,6 +3269,21 @@ fn job_replies_count_what_was_due_ran_and_acted() {
         format!("ran 12 2 0{}\n", " a.b=-".repeat(8))
     );
     assert_eq!(reply(Ok(Some(Done::from(JobPass::NotDue)))), "not-due\n");
+
+    // What a pass measured comes last.
+    let mut measured = Done::from(JobPass::Ran {
+        due: 1,
+        ran: 1,
+        acted: 1,
+    });
+    measured.amounts = vec![
+        ("providerAvailableAmount", "248.99".into()),
+        ("driftAmount", "-1.01".into()),
+    ];
+    assert_eq!(
+        reply(Ok(Some(measured))),
+        "ran 1 1 1 providerAvailableAmount:248.99 driftAmount:-1.01\n"
+    );
 }
 
 /// A job has no checkpoint to recover, rebuild or retry a stream from.

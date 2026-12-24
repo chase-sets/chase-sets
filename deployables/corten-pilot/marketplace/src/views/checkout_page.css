@@ -181,22 +181,6 @@
 .drawn {
   min-width: 0;
 }
-.badge {
-  display: inline-block;
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-full);
-  background: var(--color-surface-2);
-  font-size: 0.75rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.badge[data-tone="success"] {
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.badge[data-tone="warning"] {
-  background: var(--color-warning-soft);
-}
 
 /* The layout: the form, and the summary beside it from 64rem. */
 .flow {
@@ -500,12 +484,6 @@
   margin: 0;
   padding: 0;
   list-style: none;
-}
-.chip {
-  padding: 0 0.375rem;
-  border-radius: var(--radius-sm, 0.25rem);
-  background: var(--color-surface-2);
-  font-size: 0.75rem;
 }
 .price {
   margin: 0;

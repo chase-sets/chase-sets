@@ -20,11 +20,8 @@ import {
 import type { TransportEvent } from "@chase-sets/event-core/transport";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
@@ -66,16 +63,15 @@ import { proveListingDetail } from "./listing-detail-parity.test-support";
 const queryVocabulary = queryVocabularyPolicy.defaultValue;
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
-const discoveryContextNames = [
-  "catalog",
-  "checkout",
-  "collections",
-  "identity",
-  "inventory",
-  "marketplace",
-  "ordering",
-  "discovery",
-] as const;
+type DiscoveryAcceptanceContextName =
+  | "catalog"
+  | "checkout"
+  | "collections"
+  | "identity"
+  | "inventory"
+  | "marketplace"
+  | "ordering"
+  | "discovery";
 
 function requireDatabaseBaseUrl(): string {
   if (!databaseBaseUrl) {
@@ -98,7 +94,8 @@ let discoveryServices: ReturnType<typeof createDiscoveryServices>;
 let subscriptionRunners: ReturnType<typeof resolveModuleSubscriptions>;
 let projectionGroups: ReturnType<typeof resolveModuleProjectionGroups>;
 let app: Hono;
-let pools: Readonly<Record<(typeof discoveryContextNames)[number], PgTransactionalPool>>;
+let snapshots: MultiContextTestSnapshots<DiscoveryAcceptanceContextName> | undefined;
+let pools: Readonly<Record<DiscoveryAcceptanceContextName, PgTransactionalPool>>;
 
 async function rebuildSearchIndex(options: DiscoverySearchIndexRebuildOptions = {}): Promise<void> {
   await withPgTransaction(pools.discovery, (db) => rebuildDiscoverySearchIndex(db, options));
@@ -624,13 +621,20 @@ describe("marketplace search", () => {
   });
 
   beforeAll(async () => {
-    const databaseUrls = createMultiContextTestDatabaseUrls(
-      requireDatabaseBaseUrl(),
-      discoveryContextNames,
-      "discovery_acceptance",
-    );
-    await ensureMultiContextTestDatabases(requireDatabaseBaseUrl(), databaseUrls);
-    pools = createMultiContextTestPools(databaseUrls);
+    snapshots = await createMultiContextTestSnapshots(requireDatabaseBaseUrl(), "discovery_acceptance", {
+      catalog: (pool) => bootstrapContextDatabase(catalogModule, pool),
+      checkout: (pool) => bootstrapContextDatabase(checkoutModule, pool),
+      collections: (pool) => bootstrapContextDatabase(collectionsModule, pool),
+      identity: (pool) => bootstrapContextDatabase(identityModule, pool),
+      inventory: (pool) => bootstrapContextDatabase(inventoryModule, pool),
+      marketplace: (pool) => bootstrapContextDatabase(marketplaceModule, pool),
+      ordering: (pool) => bootstrapContextDatabase(orderingModule, pool),
+      discovery: (pool) => bootstrapContextDatabase(discoveryModule, pool),
+    });
+  });
+
+  beforeEach(async () => {
+    pools = await snapshots!.restore();
     catalogServices = catalogModule.createServices(pools.catalog, {});
     const checkoutServices = checkoutModule.createServices(pools.checkout, {
       commercialTermsResolver: createNoopCommercialTermsResolver(),
@@ -721,18 +725,6 @@ describe("marketplace search", () => {
     projectionGroups = resolveModuleProjectionGroups(mountedContexts, subscriptionRunners);
     app = new Hono();
     app.route("/api/marketplace", buildDiscoveryApi(discoveryServices));
-  });
-
-  beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await bootstrapContextDatabase(catalogModule, pools.catalog);
-    await bootstrapContextDatabase(checkoutModule, pools.checkout);
-    await bootstrapContextDatabase(collectionsModule, pools.collections);
-    await bootstrapContextDatabase(identityModule, pools.identity);
-    await bootstrapContextDatabase(inventoryModule, pools.inventory);
-    await bootstrapContextDatabase(marketplaceModule, pools.marketplace);
-    await bootstrapContextDatabase(orderingModule, pools.ordering);
-    await bootstrapContextDatabase(discoveryModule, pools.discovery);
     // Catalog's Product Measure reaction waits while no profile exists. No item here uses this Blueprint.
     await catalogServices.productMeasures.upsertProfile({
       profileId: "pmp_harness_unmatched",
@@ -764,9 +756,7 @@ describe("marketplace search", () => {
     await drainContextProcesses({ subscriptionRunners });
   });
 
-  afterAll(async () => {
-    await closeMultiContextTestPools(pools);
-  });
+  afterAll(async () => snapshots?.close());
 
   it.skipIf(process.env.DISCOVERY_LISTING_DETAIL_PARITY_BINARY === undefined)(
     "matches the mounted public listing detail read with the native fixed query",

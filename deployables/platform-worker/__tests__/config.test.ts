@@ -206,6 +206,17 @@ describe("platform worker config", () => {
     expect(loadConfig().channelsConnectorLivenessSweepIntervalMs).toBe(expected);
   });
 
+  it.each([
+    [undefined, 60_000],
+    ["45000", 45_000],
+    ["250", 1_000],
+    ["0", 60_000],
+  ])("configures the work-signal cleanup interval %s as %s", (value, expected) => {
+    process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
+    if (value !== undefined) process.env.WORK_SIGNAL_CLEANUP_INTERVAL_MS = value;
+    expect(loadConfig().workSignalCleanupIntervalMs).toBe(expected);
+  });
+
   it("carries the normalized deployment environment into Settlement bootstrap selection", () => {
     process.env.DATABASE_URL = "postgresql://localhost:5432/local";
     process.env.DEPLOYMENT_ENVIRONMENT = "Staging";

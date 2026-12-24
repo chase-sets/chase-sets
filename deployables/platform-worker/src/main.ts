@@ -18,7 +18,7 @@ import {
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { createChannelsWorkerExternalChannelSaleRecorder, isChannelsServices } from "@chase-sets/channels/server";
-import { createBuyerOfferPricing, createPricingHostPorts } from "@chase-sets/pricing/server";
+import { createBuyerOfferPricing, createOpeningPriceReader, createPricingHostPorts } from "@chase-sets/pricing/server";
 import {
   collectNotificationOutboxContextNames,
   createMobileMessageAdapters,
@@ -362,7 +362,12 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
           }
         : {}),
       ...supportEvidenceCleanupHostPort,
-      ...(pools.pricing ? { managedOfferPricing: createBuyerOfferPricing(pools.pricing) } : {}),
+      ...(pools.pricing
+        ? {
+            managedOfferPricing: createBuyerOfferPricing(pools.pricing),
+            openingPrices: createOpeningPriceReader(() => runtime?.services.pricing),
+          }
+        : {}),
       processorGateway: paymentProcessorGateway,
       moneyMovementGateway,
       operationsRecorder: settlementOperationsRecorder,
@@ -524,6 +529,11 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // the host of a reaction or a job appends to that context by the same rule.
   commitWakes: (sourceContextName) =>
     createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName }).enabled === true,
+  // The account this worker moves money on; the host is given it only with a job
+  // that asks Stripe. Without one such a job stays here, on the stand-in gateway.
+  ...(config.moneyMovement.kind === "stripe"
+    ? { stripe: { secretKey: config.moneyMovement.secretKey, apiBaseUrl: config.moneyMovement.apiBaseUrl } }
+    : {}),
   // While this worker refuses the zero-tax quote, so must whoever turns accepted
   // offers into orders: a group whose runner knows only that quote stays here.
   zeroTaxOrders: taxQuoteHostPort.taxQuoteResolver === undefined,
@@ -602,7 +612,7 @@ const jobComposition = createPlatformWorkerJobComposition(
   {
     workSignalCleanup: () => ({
       workSignalStore,
-      intervalMs: config.projectionWakeScheduler.cleanupIntervalMs,
+      intervalMs: config.workSignalCleanupIntervalMs,
       observer: createProjectionWakeSchedulerLogObserver(),
     }),
     retentionSweep: () => ({

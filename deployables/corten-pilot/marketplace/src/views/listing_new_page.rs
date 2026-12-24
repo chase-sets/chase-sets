@@ -1,22 +1,23 @@
 //! Create listing's page (marketplace's `MarketplaceListingCreatePage`): the header with Back to
 //! listings, then one form. Its left column is the product (the catalog search and its matches,
 //! or the chosen item and its options), the price, the quantity and, for an account without its
-//! Listing stock, the ship-from address; the right is the photos and the evidence the inventory
-//! item needs. Advanced inventory and limits fold under them, then the fee preview and the three
-//! buttons.
+//! Listing stock, the ship-from address; the right is the photos and the ones the item still
+//! needs. The seller's own stock and the buyer limits fold under them, then the three buttons and
+//! what the price would pay.
 //!
 //! The form posts `multipart/form-data` with its photos; every other button is a `GET` of the
 //! page with the form's fields. Its first button is Update, hidden, so Enter in a field draws
 //! the form again rather than choosing a match or writing. With JavaScript the parts that change
 //! (`NewListingParts`) are patched, and the photo input, outside them, keeps its files.
 use corten::{i18n::Currency, prelude::*};
+use platform::ui::button::{Button, ButtonSize, ButtonVariant};
 
-use super::{on_marketplace, product_options::options_text};
+use super::{fold::Fold, on_marketplace, photo_checks::PhotoChecks, product_options::options_text, take_home_line::TakeHomeLine};
 use crate::{
-    api::{EvidenceReadiness, SupplyItem, TermsPreview},
+    api::{SupplyItem, TermsPreview},
     app::url,
     items,
-    listing_new::{Catalog, Intent, ListingFields, NewListingScreen, OPTION, PICTURES},
+    listing_new::{Catalog, Intent, ListingFields, NewListingScreen, OPTION, PICTURES, STOCK, USD},
     text::{ListingNewMsg, Pilot},
 };
 
@@ -32,18 +33,24 @@ struct ListingFormRefusalId;
 #[derive(Id)]
 struct NoticeMessageId;
 
+/// The photos' heading, which names the input.
+#[derive(Id)]
+struct ListingPhotosNameId;
 /// The photo input's hint, which describes the input ahead of its error.
 #[derive(Id)]
 pub struct ListingPhotosHintId;
 /// The product, price, quantity, ship-from and advanced parts.
 #[derive(Id)]
 pub struct ProductId;
-/// The evidence the inventory item needs.
+/// The photos the inventory item needs.
 #[derive(Id)]
 pub struct ReadinessId;
-/// The fee preview.
+/// What the price would pay.
 #[derive(Id)]
 pub struct FeesId;
+/// The seller's own stock and the buyer limits: a redraw finds their fold by this, whatever is above it.
+#[derive(Id)]
+struct StockId;
 /// The three buttons, which the product turns on and off.
 #[derive(Id)]
 pub struct ActionsId;
@@ -51,12 +58,22 @@ pub struct ActionsId;
 #[derive(Id)]
 pub struct PhotosId;
 
-/// An amount in its currency, or "Not set" (`formatMoney`).
-fn money(t: ListingNewMsg, amount: Option<&str>, currency: &str) -> String {
-    match (amount.and_then(platform::money::decimal), Currency::parse(currency.trim())) {
-        (Some(amount), Some(currency)) => t.money(amount, currency).to_string(),
-        _ => t.page_not_set().to_owned(),
-    }
+const fn primary() -> Button {
+    Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }
+}
+
+const fn outline() -> Button {
+    Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }
+}
+
+const fn ghost() -> Button {
+    Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }
+}
+
+/// An amount in dollars; none when it is not one.
+fn money(t: ListingNewMsg, amount: Option<&str>) -> Option<String> {
+    let currency = Currency::parse(USD)?;
+    Some(t.money(amount.and_then(platform::money::decimal)?, currency).to_string())
 }
 
 /// An inventory item as the select shows it (`inventoryLabel`).
@@ -89,9 +106,9 @@ pub fn NewListingPage<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScre
             <div class={Heading}>
                 <p class={Eyebrow}>{t.page_seller()}</p>
                 <h1 class={Title}>{t.page_create_listing()}</h1>
-                <p class={Muted}>{t.page_choose_a_product_price_and_quantity()}</p>
+                <p class={Muted}>{t.page_choose_a_product_price_and_quantity()} " " {t.page_list_without_managing_inventory()}</p>
             </div>
-            <a class={(Button, Secondary)} href={&back}>{t.page_back_to_listings()}</a>
+            <a class={outline()} href={&back}>{t.page_back_to_listings()}</a>
         </header>
         <form
             id={ListingFormId}
@@ -119,18 +136,14 @@ pub fn NewListingPage<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScre
             <div class={Notices}>
                 <FormRefusalPart t={t} p={p} screen={screen} />
                 <div class={NoticeRegion} role="status" aria-live="polite">
-                    <NoticePart t={t} screen={screen} />
+                    <NoticePart t={t} p={p} screen={screen} />
                 </div>
-            </div>
-            <div class={Banner} data-tone="info">
-                <p class={Strong}>{t.page_list_without_managing_inventory()}</p>
-                <p>{t.page_choose_a_product_price_and_quantity()}</p>
             </div>
             <div class={Columns}>
                 <ProductPart t={t} p={p} screen={screen} />
                 <div class={Column}>
                     <PhotosPart t={t} screen={screen} />
-                    <ReadinessPart t={t} screen={screen} />
+                    <ReadinessPart t={t} p={p} screen={screen} />
                 </div>
             </div>
             <div class={Guidance}>
@@ -143,7 +156,9 @@ pub fn NewListingPage<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScre
                 </p>
             </div>
             <ActionsPart t={t} screen={screen} />
-            <FeesPart t={t} screen={screen} />
+            <div role="status">
+                <FeesPart t={t} p={p} screen={screen} />
+            </div>
         </form>
     }
 }
@@ -153,12 +168,12 @@ pub fn NewListingPage<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScre
 pub fn NewListingParts<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> impl Patch {
     html! {
         <FormRefusalPart t={t} p={p} screen={screen} />
-        <NoticePart t={t} screen={screen} />
+        <NoticePart t={t} p={p} screen={screen} />
         <ProductPart t={t} p={p} screen={screen} />
         <PhotosPart t={t} screen={screen} />
-        <ReadinessPart t={t} screen={screen} />
+        <ReadinessPart t={t} p={p} screen={screen} />
         <ActionsPart t={t} screen={screen} />
-        <FeesPart t={t} screen={screen} />
+        <FeesPart t={t} p={p} screen={screen} />
     }
 }
 
@@ -170,14 +185,14 @@ fn PhotosPart<'a>(t: ListingNewMsg, screen: &'a NewListingScreen) -> impl Patch 
     let e = screen.errors.within(ListingFormId);
     html! {
         <fieldset id={PhotosId} class={Photos}>
-            <legend class={Label}>{t.page_listing_photos()}</legend>
+            <legend id={ListingPhotosNameId} class={Label}>{t.page_listing_photos()}</legend>
             <p class={Muted}>{t.page_listing_photos_description()}</p>
             <input
                 type="file"
                 name={f.evidence}
                 accept={PICTURES}
                 multiple
-                capture="environment"
+                aria-labelledby={ListingPhotosNameId}
                 {..e.aria(f.evidence).hint(&ListingPhotosHintId)}
             >
             <p id={ListingPhotosHintId} class={Hint}>{t.page_choose_photos()}</p>
@@ -194,7 +209,9 @@ fn FormRefusalPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen)
         <div id={ListingFormRefusalId} class={FormRefusal}>
             if !screen.errors.is_empty() {
                 <div class={Banner} data-tone="danger" tabindex="-1">
-                    <p class={Strong}>{t.page_create_listing()}</p>
+                    <p class={Strong}>
+                        {if draft.is_some() { p.listing_new_draft_title() } else { p.listing_new_check_title() }}
+                    </p>
                     {screen.errors.form_message()}
                     if let Some(draft) = &draft {
                         <p>{p.listing_new_draft_saved()} <a href={draft}>{p.listing_new_open_draft()}</a></p>
@@ -211,13 +228,13 @@ fn FormRefusalPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen)
 /// Why the page started without what its address asked, and the selected inventory's notices.
 /// Only the message is a patch target; the status region must already be present.
 #[component(css = NewListingPage)]
-fn NoticePart<'a>(t: ListingNewMsg, screen: &'a NewListingScreen) -> impl Patch {
+fn NoticePart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> impl Patch {
     let selected = screen.selected();
     html! {
         <div id={NoticeMessageId} class={NoticeMessage}>
             if let Some(notice) = &screen.notice {
                 <div class={Banner} data-tone="danger">
-                    <p class={Strong}>{t.page_create_listing()}</p>
+                    <p class={Strong}>{p.listing_new_check_title()}</p>
                     <p>{notice}</p>
                 </div>
             }
@@ -250,7 +267,7 @@ fn ProductPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> 
             <CatalogPicker t={t} p={p} screen={screen} />
             <div class={Grid}>
                 <label class={Field}>
-                    <span class={Label}>{t.page_price()}</span>
+                    <span class={Label}>{p.listing_new_price()}</span>
                     <input
                         type="text"
                         name={f.price_amount}
@@ -261,19 +278,6 @@ fn ProductPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> 
                         {..e.aria(f.price_amount)}
                     >
                     {e.message(f.price_amount)}
-                </label>
-                <label class={Field}>
-                    <span class={Label}>{t.page_price_currency_code()}</span>
-                    <input
-                        type="text"
-                        name={f.price_currency_code}
-                        value={&d.price_currency_code}
-                        placeholder={t.page_price_currency_code_placeholder()}
-                        minlength="3"
-                        maxlength="3"
-                        autocapitalize="characters"
-                        required
-                    >
                 </label>
                 <label class={Field}>
                     <span class={Label}>{t.page_quantity_cap()}</span>
@@ -331,81 +335,82 @@ fn ProductPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> 
                     </div>
                 </fieldset>
             }
-            <details class={Advanced} open={!d.inventory_item_id.is_empty()}>
-                <summary class={Strong}>{t.page_advanced_inventory_and_limits()}</summary>
-                <div class={Column}>
-                    <p class={Links}>
-                        <a href={url::Inventory::default()}>{t.page_inventory()}</a>
-                        <a href={url::Imports::default()}>{t.page_import()}</a>
-                        <a href={url::Locations::default()}>{t.page_locations()}</a>
-                    </p>
-                    if screen.supply.is_empty() {
-                        <p class={Hint}>{t.page_no_advanced_inventory_available()}</p>
-                    } else {
-                        <div class={Inline}>
-                            <label class={Field}>
-                                <span class={Label}>{t.page_use_existing_inventory()}</span>
-                                <select name={f.inventory_item_id} data-redraw>
-                                    <option value="" selected={d.inventory_item_id.is_empty()}>
-                                        {t.page_automatic_listing_stock()}
-                                    </option>
-                                    for item in &screen.supply {
-                                        <option value={&item.item_id} selected={item.item_id == d.inventory_item_id}>
-                                            {inventory_label(t, item)}
+            <div id={StockId}>
+                <Fold title={t.page_advanced_inventory_and_limits()} note={None} open={stocked || d.stock_open}>
+                    <div class={Column}>
+                        <p class={Links}>
+                            <a href={url::Inventory::default()}>{t.page_inventory()}</a>
+                            <a href={url::Imports::default()}>{t.page_import()}</a>
+                            <a href={url::Locations::default()}>{t.page_locations()}</a>
+                        </p>
+                        if screen.supply.is_empty() {
+                            <p class={Hint}>{t.page_no_advanced_inventory_available()}</p>
+                        } else {
+                            <div class={Inline}>
+                                <label class={Field}>
+                                    <span class={Label}>{t.page_use_existing_inventory()}</span>
+                                    <select name={f.inventory_item_id} data-redraw>
+                                        <option value="" selected={d.inventory_item_id.is_empty()}>
+                                            {t.page_automatic_listing_stock()}
                                         </option>
-                                    }
-                                </select>
+                                        for item in &screen.supply {
+                                            <option value={&item.item_id} selected={item.item_id == d.inventory_item_id}>
+                                                {inventory_label(t, item)}
+                                            </option>
+                                        }
+                                    </select>
+                                </label>
+                                <button
+                                    class={outline()}
+                                    type="submit"
+                                    name={f.redraw}
+                                    value={STOCK}
+                                    formmethod="get"
+                                    formnovalidate
+                                >
+                                    {p.listing_new_use_inventory()}
+                                </button>
+                            </div>
+                        }
+                        <div class={Grid}>
+                            <label class={Field}>
+                                <span class={Label}>{t.page_limit_per_order()}</span>
+                                <input
+                                    type="number"
+                                    name={f.max_units_per_order}
+                                    value={&d.max_units_per_order}
+                                    min="1"
+                                    step="1"
+                                    inputmode="numeric"
+                                >
                             </label>
-                            <button
-                                class={(Button, Secondary)}
-                                type="submit"
-                                name={f.redraw}
-                                value="1"
-                                formmethod="get"
-                                formnovalidate
-                            >
-                                {p.listing_new_use_inventory()}
-                            </button>
+                            <label class={Field}>
+                                <span class={Label}>{t.page_limit_per_day()}</span>
+                                <input
+                                    type="number"
+                                    name={f.max_units_per_day}
+                                    value={&d.max_units_per_day}
+                                    min="1"
+                                    step="1"
+                                    inputmode="numeric"
+                                >
+                            </label>
+                            <label class={Field}>
+                                <span class={Label}>{t.page_limit_per_customer()}</span>
+                                <input
+                                    type="number"
+                                    name={f.max_units_per_customer_account}
+                                    value={&d.max_units_per_customer_account}
+                                    min="1"
+                                    step="1"
+                                    inputmode="numeric"
+                                >
+                            </label>
                         </div>
-                    }
-                    <div class={Grid}>
-                        <label class={Field}>
-                            <span class={Label}>{t.page_limit_per_order()}</span>
-                            <input
-                                type="number"
-                                name={f.max_units_per_order}
-                                value={&d.max_units_per_order}
-                                min="1"
-                                step="1"
-                                inputmode="numeric"
-                            >
-                        </label>
-                        <label class={Field}>
-                            <span class={Label}>{t.page_limit_per_day()}</span>
-                            <input
-                                type="number"
-                                name={f.max_units_per_day}
-                                value={&d.max_units_per_day}
-                                min="1"
-                                step="1"
-                                inputmode="numeric"
-                            >
-                        </label>
-                        <label class={Field}>
-                            <span class={Label}>{t.page_limit_per_customer()}</span>
-                            <input
-                                type="number"
-                                name={f.max_units_per_customer_account}
-                                value={&d.max_units_per_customer_account}
-                                min="1"
-                                step="1"
-                                inputmode="numeric"
-                            >
-                        </label>
+                        <p class={Hint}>{t.page_purchase_limits_copy()}</p>
                     </div>
-                    <p class={Hint}>{t.page_purchase_limits_copy()}</p>
-                </div>
-            </details>
+                </Fold>
+            </div>
         </div>
     }
 }
@@ -433,7 +438,7 @@ fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -
                             <p class={Muted}>{subtitle}</p>
                         }
                     </div>
-                    <button class={(Button, Ghost)} type="submit" name={f.change} value="1" formmethod="get" formnovalidate>
+                    <button class={ghost()} type="submit" name={f.change} value="1" formmethod="get" formnovalidate>
                         {p.listing_new_change_item()}
                     </button>
                 </div>
@@ -467,7 +472,7 @@ fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -
                     </div>
                     <p>
                         <button
-                            class={(Button, Secondary)}
+                            class={outline()}
                             type="submit"
                             name={f.redraw}
                             value="1"
@@ -494,7 +499,7 @@ fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -
                 <p id="catalog-search-hint" class={Hint}>{t.page_search_by_title_or_paste_catalog()}</p>
                 <div class={Inline}>
                     <button
-                        class={(Button, Secondary)}
+                        class={outline()}
                         type="submit"
                         name={f.redraw}
                         value="1"
@@ -519,7 +524,7 @@ fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -
                                     }
                                 </div>
                                 <button
-                                    class={(Button, Secondary)}
+                                    class={outline()}
                                     type="submit"
                                     name={f.choose}
                                     value={&item.catalog_item_id}
@@ -537,87 +542,41 @@ fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -
     }
 }
 
-/// The evidence the selected inventory item needs (`EvidenceReadinessChecklist`), or what to do
-/// to see it.
+/// The photos the chosen stock's item needs, or how to see them.
 #[component(css = NewListingPage)]
-fn ReadinessPart<'a>(t: ListingNewMsg, screen: &'a NewListingScreen) -> impl Patch {
+fn ReadinessPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> impl Patch {
     html! {
         <div id={ReadinessId} class={Column}>
             if let Some(readiness) = &screen.readiness {
-                <Checklist t={t} readiness={readiness} />
+                <div class={Banner} data-tone={if readiness.ready { "success" } else { "warning" }}>
+                    if readiness.ready {
+                        <p class={Strong}>{t.evidence_ready_title()}</p>
+                        <p>{t.evidence_ready_description()}</p>
+                    }
+                    if readiness.needs_photos() {
+                        <p class={Strong}>{t.evidence_required_title()}</p>
+                        <p>{t.evidence_required_description()}</p>
+                    }
+                    if readiness.needs_trust() {
+                        <p>{p.listing_page_need_trust()}</p>
+                    }
+                </div>
+                <PhotoChecks p={p} coverage={&readiness.coverage} requirements={&readiness.requirements} />
             } else {
                 <div class={Banner} data-tone="info">
-                    <p class={Strong}>{t.evidence_readiness_pending_title()}</p>
-                    <p>{t.evidence_readiness_select_inventory()}</p>
+                    if screen.draft.inventory_item_id.is_empty() {
+                        <p class={Strong}>{t.evidence_readiness_pending_title()}</p>
+                        <p>{t.evidence_readiness_select_inventory()}</p>
+                    } else {
+                        <p>{p.listing_new_photos_unknown()}</p>
+                    }
                 </div>
             }
         </div>
     }
 }
 
-/// An unmet code's words.
-fn coverage(t: ListingNewMsg, code: &str) -> &'static str {
-    match code {
-        "min-photo-count-unmet" => t.coverage_min_photo_count_unmet(),
-        "slot-view-mismatch" => t.coverage_slot_view_mismatch(),
-        "slot-dimensions-too-small" => t.coverage_slot_dimensions_too_small(),
-        "slot-expired" => t.coverage_slot_expired(),
-        "duplicate-source" => t.coverage_duplicate_source(),
-        _ => t.coverage_slot_missing(),
-    }
-}
-
-#[component(css = NewListingPage)]
-fn Checklist<'a>(t: ListingNewMsg, readiness: &'a EvidenceReadiness) -> impl Render {
-    let c = &readiness.coverage;
-    let enough = c.active_photo_count >= c.minimum_photo_count;
-    let state = |done: bool| if done { t.evidence_complete() } else { t.evidence_action_required() };
-    let slot = |id: &str| readiness.requirements.required_slots.iter().find(|s| s.slot_id == id);
-    html! {
-        <div class={Banner} data-tone={if readiness.ready { "success" } else { "warning" }}>
-            if readiness.ready {
-                <p class={Strong}>{t.evidence_ready_title()}</p>
-                <p>{t.evidence_ready_description()}</p>
-            } else {
-                <p class={Strong}>{t.evidence_required_title()}</p>
-                <p>{t.evidence_required_description()}</p>
-            }
-        </div>
-        <ul class={Checks}>
-            <li class={Check}>
-                <p class={Strong}>{t.evidence_minimum_photo_count(c.minimum_photo_count)}</p>
-                <span class={State} data-done={enough}>{state(enough)}</span>
-                <p class={Muted}>
-                    {t.evidence_photo_count_progress(crate::text::listing_new_msg::EvidencePhotoCountProgress { present: c.active_photo_count, required: c.minimum_photo_count })}
-                </p>
-                if !enough {
-                    <p>{t.coverage_min_photo_count_unmet()}</p>
-                }
-            </li>
-            for s in &c.slots {
-                <li class={Check}>
-                    <p class={Strong}>{t.evidence_required_view(&s.view_kind)}</p>
-                    <span class={State} data-done={s.satisfied}>{state(s.satisfied)}</span>
-                    <p class={Muted}>
-                        {match &s.unmet_code { Some(code) => coverage(t, code), None => t.evidence_view_ready() }}
-                    </p>
-                    if let Some(required) = slot(&s.slot_id) {
-                        <p class={Tags}>
-                            <span class={Tag}>{&required.slot_id}</span>
-                            if let (Some(w), Some(h)) = (required.minimum_width_pixels, required.minimum_height_pixels) {
-                                <span class={Tag}>
-                                    {t.evidence_minimum_dimensions(crate::text::listing_new_msg::EvidenceMinimumDimensions { width: w, height: h })}
-                                </span>
-                            }
-                        </p>
-                    }
-                </li>
-            }
-        </ul>
-    }
-}
-
-/// Create and publish, Preview fees and Save as draft.
+/// Create and publish, Check what you'd get and Save as draft.
 #[component(css = NewListingPage)]
 fn ActionsPart<'a>(t: ListingNewMsg, screen: &'a NewListingScreen) -> impl Patch {
     let f = ListingFields::FIELDS;
@@ -625,7 +584,7 @@ fn ActionsPart<'a>(t: ListingNewMsg, screen: &'a NewListingScreen) -> impl Patch
     html! {
         <div id={ActionsId} class={Actions}>
             <button
-                class={Button}
+                class={primary()}
                 type="submit"
                 name={f.intent}
                 value={Intent::Publish.as_str()}
@@ -634,7 +593,7 @@ fn ActionsPart<'a>(t: ListingNewMsg, screen: &'a NewListingScreen) -> impl Patch
                 {t.page_create_and_publish()}
             </button>
             <button
-                class={(Button, Secondary)}
+                class={outline()}
                 type="submit"
                 name={f.preview}
                 value="1"
@@ -645,7 +604,7 @@ fn ActionsPart<'a>(t: ListingNewMsg, screen: &'a NewListingScreen) -> impl Patch
                 {t.page_preview_fees()}
             </button>
             <button
-                class={(Button, Ghost)}
+                class={ghost()}
                 type="submit"
                 name={f.intent}
                 value={Intent::Draft.as_str()}
@@ -657,55 +616,41 @@ fn ActionsPart<'a>(t: ListingNewMsg, screen: &'a NewListingScreen) -> impl Patch
     }
 }
 
-/// The fee preview (`PriceBreakdown`), once asked for.
+/// What the price would pay, once asked for. The page keeps the status region around it, so a
+/// patch of the answer is read out.
 #[component(css = NewListingPage)]
-fn FeesPart<'a>(t: ListingNewMsg, screen: &'a NewListingScreen) -> impl Patch {
-    let currency = screen.draft.price_currency_code.as_str();
+fn FeesPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> impl Patch {
     html! {
         <div id={FeesId}>
             if let Some(preview) = &screen.preview {
-                <Fees t={t} preview={preview} currency={currency} />
+                <Fees t={t} p={p} preview={preview} />
             }
         </div>
     }
 }
 
 #[component(css = NewListingPage)]
-fn Fees<'a>(t: ListingNewMsg, preview: &'a TermsPreview, currency: &'a str) -> impl Render {
-    let credit = preview
-        .shipping_allowance_percentage_bps
-        .map(|bps| t.percent(corten::i18n::Decimal::new(i128::from(bps), 4), 2).to_string())
-        .unwrap_or_default();
+fn Fees<'a>(t: ListingNewMsg, p: Pilot, preview: &'a TermsPreview) -> impl Render {
+    let amount = |amount: &Option<String>| money(t, amount.as_deref());
+    let contribution = preview.shipping_allowance_percentage_bps.filter(|bps| *bps > 0).map(|bps| {
+        let percentage = t.percent(corten::i18n::Decimal::new(i128::from(bps), 4), 2).to_string();
+        p.listing_page_contribution_text(&percentage).to_string()
+    });
     html! {
-        <section class={Fees} aria-labelledby="fee-preview-title">
-            <h2 id="fee-preview-title" class={PartTitle}>{t.page_listing_fee_preview()}</h2>
-            <dl class={Lines}>
-                <div>
-                    <dt>{t.page_account_type()}</dt>
-                    <dd>{&preview.account_type}</dd>
-                </div>
-                <div>
-                    <dt>{t.page_basis_amount()}</dt>
-                    <dd>{money(t, preview.basis_amount.as_deref(), currency)}</dd>
-                </div>
-                <div>
-                    <dt>{t.page_locked_fee()}</dt>
-                    <dd>{money(t, preview.marketplace_sales_fee_unit_amount.as_deref(), currency)}</dd>
-                </div>
-                <div>
-                    <dt>{t.page_buyer_shipping_credit_summary(&credit)}</dt>
-                    <dd>{t.page_if_you_create_the_listing_now()}</dd>
-                </div>
-                <div>
-                    <dt>{t.page_terms_schedule()}</dt>
-                    <dd>{preview.schedule_id.as_deref().unwrap_or(t.page_no_schedule_available())}</dd>
-                </div>
-                <div class={Total}>
-                    <dt>{t.page_listing_fee_preview()}</dt>
-                    <dd>{money(t, preview.seller_net_unit_amount.as_deref(), currency)}</dd>
-                </div>
-            </dl>
-        </section>
+        <div class={Fees}>
+            <TakeHomeLine
+                p={p}
+                price={amount(&preview.basis_amount).as_deref()}
+                net={amount(&preview.seller_net_unit_amount).as_deref()}
+                fee={amount(&preview.marketplace_sales_fee_unit_amount).as_deref()}
+            />
+            <p class={Hint}>
+                if let Some(contribution) = &contribution {
+                    {contribution} " "
+                }
+                {t.page_if_you_create_the_listing_now()}
+            </p>
+        </div>
     }
 }
 
@@ -726,8 +671,8 @@ pub fn ListingAccessRequired<'a>(t: ListingNewMsg, back: &'a str) -> impl Render
             <h2 id="next-step-title" class={PartTitle}>{t.route_next_step()}</h2>
             <p>{t.route_use_an_account_with_listing_access()}</p>
             <p class={Actions}>
-                <a class={Button} href={&sign_in}>{t.route_use_a_different_account()}</a>
-                <a class={(Button, Secondary)} href={url::AccountHome::default()}>{t.route_view_account()}</a>
+                <a class={primary()} href={&sign_in}>{t.route_use_a_different_account()}</a>
+                <a class={outline()} href={url::AccountHome::default()}>{t.route_view_account()}</a>
             </p>
         </section>
     }

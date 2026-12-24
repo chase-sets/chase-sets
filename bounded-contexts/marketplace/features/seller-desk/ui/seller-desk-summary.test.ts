@@ -155,7 +155,7 @@ describe("resolveAttentionSummary", () => {
   });
 
   it.each([
-    ["repricing-halt-engaged", {}, "Repricing is halted. No prices change until you release the halt."],
+    ["repricing-halt-engaged", {}, "All repricing is stopped. No policy changes your prices until you start it again."],
     [
       "repricing-floor-binding",
       { count: 2341 },
@@ -165,6 +165,11 @@ describe("resolveAttentionSummary", () => {
       "repricing-paused-for-missing-input",
       { count: 12 },
       "Listings paused from repricing because required information is missing: 12",
+    ],
+    [
+      "repricing-notify-requested",
+      { count: 1500 },
+      "Listings your repricing policy could not price in the last day, so their prices did not change: 1,500",
     ],
     [
       "repricing-budget-exhausted",
@@ -240,7 +245,7 @@ describe("resolveAttentionSummary", () => {
       summary: { code: "channel-recovery", params: { connectionId: "connection-tcg" } },
       observedAt: "2026-09-10T12:00:00.000Z",
     });
-    expect(resolveAttentionSummary(item)).toBe("Some listings may still be paused after a manual sync");
+    expect(resolveAttentionSummary(item)).toBe("Some listings still need pausing for your manual sync");
   });
 });
 
@@ -262,7 +267,7 @@ describe("labels", () => {
     };
     expect(resolveAttentionSummary(health)).toBe("Connection problems to check: 1. First: Channel polling.");
     expect(resolveAttentionSummary(mixed)).toBe(
-      "Connection problems to check: 1. First: Channel polling. Some listings may still be paused after a manual sync.",
+      "Connection problems to check: 1. First: Channel polling. Some listings still need pausing for your manual sync.",
     );
     expect(attentionActionLabel(health)).toBe("Open sales channel");
     expect(attentionActionLabel(mixed)).toBe("Open manual sync");

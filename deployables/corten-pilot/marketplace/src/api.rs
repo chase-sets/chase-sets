@@ -36,9 +36,10 @@ pub struct Location {
 }
 
 /// A ship-from address (`AddressSnapshot`), exactly the fields a write may send: the Inventory
-/// API refuses any other key.
+/// API refuses any other key. A location saved before it needed one has an empty address, which must
+/// not fail the read of every location.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct Address {
     pub name: String,
     pub company: Option<String>,
@@ -334,7 +335,7 @@ pub fn source_order(source: Option<&serde_json::Value>) -> Option<&str> {
     source?.get("orderId")?.as_str()
 }
 
-/// What Adjust Quantity sends (`InventoryAdjustItemRequest`), the fields its form has.
+/// What Change quantity sends (`InventoryAdjustItemRequest`), the fields its form has.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdjustCommand {
@@ -352,7 +353,7 @@ pub struct Adjusted {
     pub message: Option<String>,
 }
 
-/// What Create Hold sends: a manual hold.
+/// What Hold stock sends: a manual hold.
 #[derive(Clone, Debug, Serialize)]
 pub struct HoldCommand {
     pub quantity: u64,
@@ -1256,7 +1257,6 @@ pub struct CompositeReview {
 pub struct SellListScreenReview {
     pub lines: std::collections::HashMap<String, SellListLineReview>,
     pub total_quantity: u64,
-    pub ready_line_count: u64,
     pub blocked_line_count: u64,
     pub can_continue: bool,
     pub payout_is_ready: bool,
@@ -3686,6 +3686,18 @@ pub struct EvidenceReadiness {
     pub public_gallery: Vec<GalleryImage>,
 }
 
+impl EvidenceReadiness {
+    /// Whether the policy asks for a seller with more reviews or a badge, which no photo answers.
+    pub fn needs_trust(&self) -> bool {
+        self.next_actions.iter().any(|action| action.code == "seller-trust-requirement-unmet")
+    }
+
+    /// Whether a photo is still needed.
+    pub fn needs_photos(&self) -> bool {
+        !self.ready && (!self.coverage.complete || !self.needs_trust())
+    }
+}
+
 /// A photo buyers see (`MarketplaceListingPublicGalleryImage`): its sizes.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -4739,6 +4751,7 @@ pub struct ShipmentList {
 pub struct ShipmentCard {
     pub shipment_id: String,
     pub display_reference: String,
+    pub seller_display_name: Option<String>,
     pub tracking_identifier: Option<String>,
     pub status: String,
     pub total_quantity: u64,
@@ -6337,6 +6350,13 @@ pub struct SellerListing {
     pub max_units_per_customer_account: Option<u64>,
     /// `draft`, `active`, `paused` or `withdrawn`.
     pub status: String,
+    /// `ListingPauseReason`: `seller`, `inventory-capacity`, `policy-input-missing` or
+    /// `channel-inbound-dark`. `None` when no reason was recorded.
+    pub pause_reason: Option<String>,
+    /// `InventoryCapacityRecoveryBlock`: stock is back, and this keeps the listing paused.
+    pub inventory_capacity_recovery_block: Option<String>,
+    /// The stock it sells.
+    pub inventory_item_id: Option<String>,
     #[serde(default)]
     pub evidence: Vec<ListingPhoto>,
     pub evidence_readiness: EvidenceReadiness,
@@ -6514,6 +6534,11 @@ impl ListingRecovery {
     /// The change was not sent (`failedListingPreparation`).
     pub fn failed_safe() -> Self {
         ListingRecovery { phase: RecoveryPhase::FailedSafe, ..ListingRecovery::default() }
+    }
+
+    /// Whether its words already say that nothing was saved.
+    pub fn not_saved(&self) -> bool {
+        matches!(self.phase, RecoveryPhase::Conflict | RecoveryPhase::FailedSafe)
     }
 
     /// Whether the page's changes are off while it shows this (`ListingRecoveryScope`'s
@@ -8569,6 +8594,12 @@ pub struct WalletEntry {
     pub description: Option<String>,
     pub posted_at: String,
     pub adjustment_display_reference: Option<String>,
+    /// `credit` (money in) or `debit` (money out); `amount` is never negative.
+    pub direction: String,
+    /// The order, payment or payout it came from, when it came from one.
+    pub order_id: Option<String>,
+    pub payment_id: Option<String>,
+    pub payout_id: Option<String>,
 }
 
 /// A payout (`SettlementPayoutRow`), the fields the money page shows and its rules read.
@@ -10232,6 +10263,191 @@ impl ChannelSkuReviews for Caller<'_> {
     }
 }
 
+/// What a seller has in stock that is not for sale yet (Marketplace's `unlisted-stock` routes).
+const UNLISTED_STOCK: &str = "/api/marketplace/account/unlisted-stock";
+
+/// Items and the copies they hold (`Tally`).
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+pub struct StockTally {
+    pub items: u64,
+    pub units: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StockReviewStatus {
+    Pricing,
+    Ready,
+    Listing,
+    Completed,
+}
+
+/// Where the review puts each item (`UnlistedStockView`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StockView {
+    Ready,
+    NeedsPrice,
+    LeftOut,
+    CannotList,
+    Listed,
+    NotListed,
+}
+
+impl StockView {
+    pub const ALL: [StockView; 6] = [
+        StockView::Ready,
+        StockView::NeedsPrice,
+        StockView::LeftOut,
+        StockView::CannotList,
+        StockView::Listed,
+        StockView::NotListed,
+    ];
+
+    /// Its name in the API and in the page's address.
+    pub fn param(self) -> &'static str {
+        match self {
+            StockView::Ready => "ready",
+            StockView::NeedsPrice => "needs-price",
+            StockView::LeftOut => "left-out",
+            StockView::CannotList => "cannot-list",
+            StockView::Listed => "listed",
+            StockView::NotListed => "not-listed",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<StockView> {
+        StockView::ALL.into_iter().find(|view| view.param() == text)
+    }
+}
+
+/// How many items each view holds.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct StockViews {
+    pub ready: StockTally,
+    pub needs_price: StockTally,
+    pub left_out: StockTally,
+    pub cannot_list: StockTally,
+    pub listed: StockTally,
+    pub not_listed: StockTally,
+}
+
+impl StockViews {
+    pub fn of(&self, view: StockView) -> StockTally {
+        match view {
+            StockView::Ready => self.ready,
+            StockView::NeedsPrice => self.needs_price,
+            StockView::LeftOut => self.left_out,
+            StockView::CannotList => self.cannot_list,
+            StockView::Listed => self.listed,
+            StockView::NotListed => self.not_listed,
+        }
+    }
+
+    pub fn total(&self) -> u64 {
+        StockView::ALL.into_iter().map(|view| self.of(view).items).sum()
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AskingTotal {
+    pub amount: String,
+    pub currency_code: String,
+}
+
+/// The seller's review of what to list (`UnlistedStockReview`).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StockReview {
+    pub status: StockReviewStatus,
+    /// Sent back with prices and with the confirmation: a review that changed since refuses both (409).
+    pub revision: u64,
+    pub priced_at: Option<String>,
+    pub prices_expired: bool,
+    pub views: StockViews,
+    #[serde(default)]
+    pub asking_totals: Vec<AskingTotal>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct UnlistedStock {
+    /// What is in stock and not for sale now, whatever the review holds.
+    pub unlisted: StockTally,
+    pub review: Option<StockReview>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnlistedItem {
+    pub inventory_item_id: String,
+    pub title: Option<String>,
+    pub subtitle: Option<String>,
+    pub product_summary: Option<String>,
+    pub quantity: u64,
+    pub price_amount: Option<String>,
+    pub price_currency_code: Option<String>,
+    /// `rules`, `market` or `seller`: where the price came from.
+    pub price_basis: Option<String>,
+    /// A code the page words itself (see `views::unlisted_stock_page`).
+    pub reason: Option<String>,
+    pub listing_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct UnlistedItemsBody {
+    items: Vec<UnlistedItem>,
+}
+
+/// A price the seller typed; `None` leaves the item out.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StockPrice {
+    pub inventory_item_id: String,
+    pub price_amount: Option<String>,
+}
+
+pub trait UnlistedStockCalls {
+    async fn unlisted_stock(&self) -> Result<UnlistedStock, ApiError>;
+    async fn unlisted_stock_items(&self, view: StockView, limit: u64, offset: u64) -> Result<Vec<UnlistedItem>, ApiError>;
+    /// Work out a price for everything not for sale; a review already at work carries on.
+    async fn price_unlisted_stock(&self) -> Result<UnlistedStock, ApiError>;
+    /// Keep the seller's own prices. The answer has the revision to send next.
+    async fn set_stock_prices(&self, revision: u64, prices: &[StockPrice]) -> Result<UnlistedStock, ApiError>;
+    /// Put every ready item on sale. Sending it again changes nothing.
+    async fn list_unlisted_stock(&self, revision: u64) -> Result<UnlistedStock, ApiError>;
+}
+
+impl UnlistedStockCalls for Caller<'_> {
+    async fn unlisted_stock(&self) -> Result<UnlistedStock, ApiError> {
+        self.read(UNLISTED_STOCK, MARKETPLACE).await
+    }
+
+    async fn unlisted_stock_items(&self, view: StockView, limit: u64, offset: u64) -> Result<Vec<UnlistedItem>, ApiError> {
+        let path = format!("{UNLISTED_STOCK}/items?view={}&limit={limit}&offset={offset}", view.param());
+        let body: UnlistedItemsBody = self.read(&path, MARKETPLACE).await?;
+        Ok(body.items)
+    }
+
+    async fn price_unlisted_stock(&self) -> Result<UnlistedStock, ApiError> {
+        let request = self.request(Method::POST, UNLISTED_STOCK, MARKETPLACE).json(&serde_json::json!({}));
+        Ok(self.write(request).await?.0)
+    }
+
+    async fn set_stock_prices(&self, revision: u64, prices: &[StockPrice]) -> Result<UnlistedStock, ApiError> {
+        let body = serde_json::json!({ "revision": revision, "prices": prices });
+        let path = format!("{UNLISTED_STOCK}/prices");
+        Ok(self.write(self.request(Method::POST, &path, MARKETPLACE).json(&body)).await?.0)
+    }
+
+    async fn list_unlisted_stock(&self, revision: u64) -> Result<UnlistedStock, ApiError> {
+        let body = serde_json::json!({ "revision": revision });
+        let path = format!("{UNLISTED_STOCK}/confirm");
+        Ok(self.write(self.request(Method::POST, &path, MARKETPLACE).json(&body)).await?.0)
+    }
+}
+
 /// Pricing health (marketplace's `account-desk-pricing-health`, Pricing's `pricing-health` routes).
 const PRICING_HEALTH: &str = "/api/marketplace/account/pricing-health";
 
@@ -11406,9 +11622,10 @@ pub struct ManualSyncPanel {
     pub inbound_coverage: InboundCoverage,
     pub run: Option<SyncRun>,
     /// `compose`, `download`, `retry-clamp`, `record-upload-attempt`,
-    /// `record-validation-cancellation`, `release`, `ingest-live`, `ingest-staged`, `verify`.
+    /// `record-validation-cancellation`, `release`, `ingest-live`, `ingest-staged`, `verify`, `resume-listings`.
     pub actions: Vec<String>,
-    pub lease_countdown_ms: Option<u64>,
+    /// A sync that is over still holds listings paused here.
+    pub listings_paused: bool,
     pub requested_listing_count: u64,
     pub composed_listing_count: u64,
     /// `ready`, `unknown` or `recovery`.
@@ -11488,19 +11705,13 @@ pub struct IngestReceipt {
 #[serde(rename_all = "camelCase", default)]
 pub struct IngestProbe {
     pub file_name: String,
-    pub byte_size: u64,
-    pub logical_rows: u64,
-    pub header_sha256: String,
-    pub observed_at: String,
 }
 
-/// `ingested` with its snapshot, or `refused` with Channels' reason.
+/// `ingested` with how many rows were read, or `refused` with Channels' reason.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct IngestOutcome {
     pub kind: String,
-    pub snapshot_id: Option<String>,
-    pub snapshot_generation: Option<u64>,
     pub parsed_row_count: Option<u64>,
     pub reason: Option<String>,
 }
@@ -11532,6 +11743,8 @@ pub trait ManualSyncCalls {
     async fn manual_sync(&self, id: &str) -> Result<ManualSyncPanel, ApiError>;
     /// Compose a Staged batch from the claimed publication work.
     async fn compose_manual_sync(&self, id: &str) -> Result<(), ApiError>;
+    /// Put back on sale what earlier syncs left paused: the panel after it, which says if any still are.
+    async fn resume_paused_listings(&self, id: &str) -> Result<ManualSyncPanel, ApiError>;
     /// A run's bodiless write: `retry-clamp`, `release` or `validation-cancelled`.
     async fn manual_sync_step(&self, id: &str, run: RunAt<'_>, step: &str) -> Result<(), ApiError>;
     async fn record_upload_attempt(&self, id: &str, run: RunAt<'_>, file_name: &str) -> Result<(), ApiError>;
@@ -11570,6 +11783,11 @@ impl ManualSyncCalls for Caller<'_> {
     async fn compose_manual_sync(&self, id: &str) -> Result<(), ApiError> {
         let path = format!("{}/compose", manual_sync_path(id));
         self.write::<serde_json::Value>(self.request(Method::POST, &path, CHANNELS)).await.map(|_| ())
+    }
+
+    async fn resume_paused_listings(&self, id: &str) -> Result<ManualSyncPanel, ApiError> {
+        let path = format!("{}/resume-listings", manual_sync_path(id));
+        Ok(self.write(self.request(Method::POST, &path, CHANNELS)).await?.0)
     }
 
     async fn manual_sync_step(&self, id: &str, run: RunAt<'_>, step: &str) -> Result<(), ApiError> {
