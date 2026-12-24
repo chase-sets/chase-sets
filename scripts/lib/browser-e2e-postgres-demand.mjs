@@ -674,7 +674,7 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
           );
         }
         // The native Discovery host beside the worker's pools: one direct session per binding (Catalog,
-        // Discovery, control) for each of its two services' single pass in flight, as in a dev stack.
+        // Discovery, control) for each of its two services' single pass in flight.
         for (const key of [
           "BOOTSTRAP_DATABASE_URL_CATALOG",
           "BOOTSTRAP_DATABASE_URL_DISCOVERY",

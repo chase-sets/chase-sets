@@ -35,6 +35,8 @@ import {
   resolveDevDiscoveryHost,
 } from "./dev-system-config.mjs";
 import { doksProductionNativeProjectionGroups } from "./render-platform-helm-values.mjs";
+import { loadNativeJobs } from "../deployables/platform-worker/src/native-jobs.ts";
+import { hostContexts, loadNativeProjectionGroups } from "../deployables/platform-worker/src/native-shared-groups.ts";
 
 const temporaryDirectories = [];
 
@@ -820,6 +822,10 @@ describe("native Discovery host in a development stack", () => {
       WORKER_DISCOVERY_HOST_BINARY: binary,
       CHASE_SETS_DEV_POSTGRES_CA: ca,
     });
+    // A group or job that production adds in another context needs its owner bound here too.
+    const groups = loadNativeProjectionGroups(env.WORKER_NATIVE_PROJECTION_GROUPS, "native");
+    const jobs = loadNativeJobs(env.WORKER_NATIVE_JOBS, "native");
+    expect(hostContexts(true, groups, jobs).filter((context) => !owners.includes(context))).toEqual([]);
     for (const [name, database] of [
       ...owners.map((owner) => {
         const token = owner.replaceAll("-", "_");
