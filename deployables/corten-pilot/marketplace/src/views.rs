@@ -137,7 +137,7 @@ pub use listing_page::{
     ListingGone, ListingNotice, ListingPage, fulfillment, grouped, listing_json_ld, listing_live_parts, listing_price, unbuyable,
 };
 pub use listing_recovery_notice::ListingRecoveryNotice;
-pub use location_card::{ArchiveForm, CardList, CreateForm, LocationCard, UpdateForm};
+pub use location_card::{ArchiveForm, CardList, CreateForm, Fold, LocationCard, UpdateForm};
 pub use market_following::MarketFollowing;
 pub use market_nav::{CartBadge, MarketNav, MarketPhoneNav};
 pub use money_page::{MoneyPage, PayoutPage, PayoutPreparing};
@@ -737,7 +737,7 @@ pub fn failed<'a>(title: &'a str, text: &'a str) -> impl Render + 'a {
     }
 }
 
-/// The page: what the last write did, the create form and every location.
+/// The page: what the last write did, a way to add a location and every location.
 pub fn page<'a>(
     t: Msg,
     p: Pilot,
@@ -784,36 +784,40 @@ pub fn page<'a>(
         if screen.pending {
             <Notice text={p.load_pending()} />
         }
-        <Section title={t.page_create_location()}>
-            <CreateForm t={t} viewer={viewer} draft={&create} enabled={enabled} />
-        </Section>
-        <Section title={t.page_current_locations()}>
-            <CardList>
-                for (location, update, archive) in &cards {
-                    <LocationCard
-                        t={t}
-                        viewer={viewer}
-                        location={location}
-                        update={update}
-                        archive={archive}
-                        enabled={enabled}
-                    />
-                }
-            </CardList>
-        </Section>
+        // The first location is the only thing to do here; after that, adding one more is not.
+        <Fold title={t.page_create_location()} open={(cards.is_empty() && !screen.pending) || !create.errors.is_empty()}>
+            <CreateForm t={t} p={p} viewer={viewer} draft={&create} enabled={enabled} />
+        </Fold>
+        if !cards.is_empty() {
+            <Section title={t.page_current_locations()}>
+                <CardList>
+                    for (location, update, archive) in &cards {
+                        <LocationCard
+                            t={t}
+                            p={p}
+                            viewer={viewer}
+                            location={location}
+                            update={update}
+                            archive={archive}
+                            enabled={enabled}
+                        />
+                    }
+                </CardList>
+            </Section>
+        }
     }
 }
 
 /// A refused write's patch: its form again, and a status that settles the posted attempt.
 #[component]
-pub fn Refused<'a>(t: Msg, viewer: &'a Viewer, write: &'a Which, draft: &'a Draft, status: &'a Status) -> impl Patch {
+pub fn Refused<'a>(t: Msg, p: Pilot, viewer: &'a Viewer, write: &'a Which, draft: &'a Draft, status: &'a Status) -> impl Patch {
     let (list, check) = (url::Locations::default().href(), Check::default());
     html! {
         <Recovery t={t} viewer={viewer} status={status} check={&check} again={&list} list={&list} />
         match write {
-            Which::Create => { <CreateForm t={t} viewer={viewer} draft={draft} enabled /> }
-            Which::Update(id) => { <UpdateForm t={t} viewer={viewer} id={id.as_str()} draft={draft} enabled /> }
-            Which::Archive(id) => { <ArchiveForm t={t} viewer={viewer} id={id.as_str()} draft={draft} enabled /> }
+            Which::Create => { <CreateForm t={t} p={p} viewer={viewer} draft={draft} enabled /> }
+            Which::Update(id) => { <UpdateForm t={t} p={p} viewer={viewer} id={id.as_str()} draft={draft} enabled /> }
+            Which::Archive(id) => { <ArchiveForm t={t} p={p} viewer={viewer} id={id.as_str()} draft={draft} enabled /> }
         }
     }
 }

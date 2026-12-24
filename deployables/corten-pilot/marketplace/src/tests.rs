@@ -4368,12 +4368,18 @@ async fn the_list_shows_archived_locations_and_data_clients_get_the_screen() {
     let (status, _, html) = pilot.send(get(SCREEN, Some("seller"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Main shelf") && html.contains("Old bin"), "{html}");
-    // The create form, both save forms and the active location's archive form, each its own attempt.
+    // The create form, and the save and archive forms of the location in use, each its own attempt.
+    // Inventory refuses every change to an archived location, so it has none.
     let mut attempts: Vec<_> = html.split(ATTEMPT_INPUT).skip(1).map(|rest| rest.split('"').next().unwrap()).collect();
-    assert_eq!(attempts.len(), 4, "{html}");
+    assert_eq!(attempts.len(), 3, "{html}");
     assert!(attempts.iter().all(|a| crate::recovery::valid_attempt(a)), "{attempts:?}");
     attempts.dedup();
-    assert_eq!(attempts.len(), 4, "{attempts:?}");
+    assert_eq!(attempts.len(), 3, "{attempts:?}");
+    assert!(!html.contains(r#"action="/account/inventory/locations/loc_old""#), "{html}");
+    // Each place reads as an address; the forms are folded until they are wanted.
+    let page = text(&html);
+    assert!(page.contains("Main shelf MAIN") && page.contains("Ships from"), "{page}");
+    assert_eq!(html.matches(r#"<details class="location-card__fold">"#).count(), 2, "Add and one Edit, both closed: {html}");
 
     let (status, _, body) = pilot.send(get_json(SCREEN)).await;
     assert_eq!(status, StatusCode::OK);
@@ -4468,6 +4474,7 @@ async fn a_refused_write_is_the_form_again_with_a_new_attempt() {
     let (status, _, html) = pilot.send(post(SCREEN, "seller", &location_body(&new_attempt(), "Refused"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.starts_with("<!DOCTYPE html>") && html.contains("Ship-from code is already in use."), "{html}");
+    assert!(html.contains(r#"<details class="location-card__fold" open>"#), "the refused form is not left folded: {html}");
 }
 
 #[tokio::test]

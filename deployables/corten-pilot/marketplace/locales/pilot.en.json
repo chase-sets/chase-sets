@@ -545,6 +545,12 @@
     "center_unconfirmed": "Shipment actions are paused until we can confirm whether it was saved. Check again in a moment.",
     "copied": "Copied"
   },
+  "locations": {
+    "ships_from": "Ships from",
+    "code_hint": "Shown after the name, like Main shelf (MAIN).",
+    "edit": "Edit",
+    "archive_help": "You can’t add stock to an archived location or bring it back."
+  },
   "addresses": {
     "close": "Close",
     "cancel": "Cancel",

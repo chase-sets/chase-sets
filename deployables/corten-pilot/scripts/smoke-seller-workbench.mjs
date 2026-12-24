@@ -320,9 +320,19 @@ async function seller(width, theme, js, forcedColors = "none") {
     await sellerStateEvidence(page, account, theme, js);
   }
   await visit(page, "/account/inventory/locations");
-  await checkSectionPanel(page, "Create Location");
-  await checkSectionPanel(page, "Current Locations");
+  await checkSectionPanel(page, "Your locations");
   if (js) await capture(page, "locations", theme);
+  const adding = page.locator("details", { has: page.locator("#create-form") });
+  await expect(adding.getByLabel("Name", { exact: true })).toBeHidden();
+  await adding.locator("summary").click();
+  await expect(adding.getByLabel("Name", { exact: true })).toBeVisible();
+  await expect(adding.getByRole("group", { name: "Ships from" }).getByLabel("Address line 1")).toBeVisible();
+  if (js) await capture(page, "location-add", theme);
+  await adding.locator("summary").click();
+  const editing = page.locator("li details").first();
+  await editing.locator("summary").click();
+  await expect(editing.getByRole("button", { name: "Save changes" })).toBeVisible();
+  if (js) await capture(page, "location-edit", theme);
   await visit(page, "/account/inventory/restock-decisions");
   await checkSectionPanel(page, "Waiting for you");
   if (js) await capture(page, "restock", theme);
