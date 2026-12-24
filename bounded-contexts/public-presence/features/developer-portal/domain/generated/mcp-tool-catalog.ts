@@ -3395,7 +3395,7 @@ export const mcpToolCatalog = [
               description: "Send this back with prices and with the confirmation.",
             },
             pricedAt: {
-              type: ["string", "null"],
+              type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
               description: "When every price was worked out.",
             },
             pricesExpired: {
@@ -4362,7 +4362,7 @@ export const mcpToolCatalog = [
               description: "Send this back with prices and with the confirmation.",
             },
             pricedAt: {
-              type: ["string", "null"],
+              type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
               description: "When every price was worked out.",
             },
             pricesExpired: {
@@ -4522,15 +4522,15 @@ export const mcpToolCatalog = [
                 description: "Inventory item identifier.",
               },
               title: {
-                type: ["string", "null"],
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
                 description: "Item title.",
               },
               subtitle: {
-                type: ["string", "null"],
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
                 description: "Item subtitle.",
               },
               productSummary: {
-                type: ["string", "null"],
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
                 description: "Condition, printing and other options.",
               },
               quantity: {
@@ -4538,23 +4538,23 @@ export const mcpToolCatalog = [
                 description: "Units left to sell when the review was priced.",
               },
               priceAmount: {
-                type: ["string", "null"],
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
                 description: "Unit price in decimal currency format.",
               },
               priceCurrencyCode: {
-                type: ["string", "null"],
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
                 description: "Three-letter ISO-4217 currency code.",
               },
               priceBasis: {
-                type: ["string", "null"],
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
                 description: "Where the price came from: rules, market or seller.",
               },
               reason: {
-                type: ["string", "null"],
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
                 description: "Why the item has no price or was not listed.",
               },
               listingId: {
-                type: ["string", "null"],
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
                 description: "The Listing made for the item.",
               },
             },
@@ -4948,7 +4948,7 @@ export const mcpToolCatalog = [
                 description: "Inventory item in the review.",
               },
               priceAmount: {
-                type: ["string", "null"],
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
                 description: "Unit price in decimal currency format, or null to leave the item out.",
               },
             },
@@ -5006,7 +5006,7 @@ export const mcpToolCatalog = [
               description: "Send this back with prices and with the confirmation.",
             },
             pricedAt: {
-              type: ["string", "null"],
+              type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
               description: "When every price was worked out.",
             },
             pricesExpired: {
@@ -5230,7 +5230,7 @@ export const mcpToolCatalog = [
               description: "Send this back with prices and with the confirmation.",
             },
             pricedAt: {
-              type: ["string", "null"],
+              type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
               description: "When every price was worked out.",
             },
             pricesExpired: {
