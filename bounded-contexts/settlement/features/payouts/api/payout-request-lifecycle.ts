@@ -1137,8 +1137,29 @@ export function createPayoutRequestLifecycle(
         },
       });
 
+      const recordPayoutNotSent = async (error: unknown) => {
+        const providerFailureMessage = providerErrorMessage(error, "Provider payout submission failed.");
+        await recordSettlementProviderOperationFailed(deps.db, {
+          operationKey: payoutOperationKey,
+          errorMessage: providerFailureMessage,
+        });
+        await recordOperation({
+          kind: "payout-failed",
+          accountId: params.accountId,
+          payoutId,
+          amount: netAmount,
+          requestedAmount: amount,
+          feeAmount,
+          netAmount,
+          currencyCode,
+          reason: providerFailureMessage,
+        });
+        return providerFailureMessage;
+      };
+
+      let providerPayout: Awaited<ReturnType<typeof deps.moneyMovementGateway.createConnectedAccountPayout>>;
       try {
-        const providerPayout = await deps.moneyMovementGateway.createConnectedAccountPayout({
+        providerPayout = await deps.moneyMovementGateway.createConnectedAccountPayout({
           payoutId,
           accountId: params.accountId,
           providerReference: readiness.provider_reference,
@@ -1146,6 +1167,34 @@ export function createPayoutRequestLifecycle(
           currencyCode,
           idempotencyKey: payoutIdempotencyKey,
         });
+      } catch (error) {
+        const providerFailureMessage = await recordPayoutNotSent(error);
+        if (!isTerminalProviderFailure(error)) {
+          return commandSnapshot;
+        }
+        // The provider will not pay this out. The transfer goes back to the platform and the money to the wallet.
+        const failedSnapshot = await failPayoutAndReverseWallet(
+          {
+            payoutId,
+            accountId: params.accountId,
+            failureReason: "Payout account details need review.",
+            providerStatus: "failed",
+            providerFailureMessage,
+            netAmount,
+            feeAmount,
+            currencyCode,
+            cause: "payout-refused",
+          },
+          context,
+        );
+        return {
+          payoutId,
+          version: failedSnapshot.version,
+          payout: failedSnapshot.payout,
+        };
+      }
+
+      try {
         await recordSettlementProviderOperationSucceeded(deps.db, {
           operationKey: payoutOperationKey,
           providerObjectReference: providerPayout.providerPayoutReference,
@@ -1198,22 +1247,8 @@ export function createPayoutRequestLifecycle(
           payout: requirePayoutSnapshot(inTransit.state, inTransit.version),
         };
       } catch (error) {
-        const providerFailureMessage = providerErrorMessage(error, "Provider payout submission failed.");
-        await recordSettlementProviderOperationFailed(deps.db, {
-          operationKey: payoutOperationKey,
-          errorMessage: providerFailureMessage,
-        });
-        await recordOperation({
-          kind: "payout-failed",
-          accountId: params.accountId,
-          payoutId,
-          amount: netAmount,
-          requestedAmount: amount,
-          feeAmount,
-          netAmount,
-          currencyCode,
-          reason: providerFailureMessage,
-        });
+        // The provider payout exists; what could not be recorded here is picked up by the reconciliation job.
+        await recordPayoutNotSent(error);
       }
 
       return commandSnapshot;

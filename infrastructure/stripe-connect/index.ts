@@ -732,10 +732,10 @@ export function createStripeConnectMoneyMovementGateway(
           ? stripeError.message
           : `Stripe request failed with status ${response.status}.`;
 
-      throw new ProviderAdapterError(
+      throw stripeAdapterError(
         providerFailureCategoryFromStripeError(message, response.status, stripeError?.code),
         message,
-        response.status,
+        { status: response.status, body },
       );
     }
 
@@ -1446,3 +1446,36 @@ type StripeListedPayout = Readonly<{
 
 /** How many pages of an account's payouts a lookup reads before it gives up and reports the answer unclear. */
 const PAYOUT_LOOKUP_PAGE_LIMIT = 10;
+
+/** Stripe codes that say "not now", or that the request itself is malformed. Neither is final for what was asked. */
+const STRIPE_CODES_NOT_FINAL: ReadonlySet<string> = new Set([
+  "balance_insufficient",
+  "idempotency_key_in_use",
+  "lock_timeout",
+  "payouts_limit_exceeded",
+  "rate_limit",
+]);
+
+/**
+ * The adapter error for a request Stripe refused. The refusal is definite only when Stripe answered that the request
+ * is invalid for a named reason that waiting cannot change. Anything else, including an answer without a reason
+ * code, may be tried again.
+ */
+function stripeAdapterError(
+  category: ConstructorParameters<typeof ProviderAdapterError>[0],
+  message: string,
+  answer: Readonly<{ status: number; body: unknown }>,
+) {
+  const error =
+    typeof answer.body === "object" && answer.body !== null && "error" in answer.body
+      ? (answer.body as Readonly<{ error?: Readonly<{ type?: unknown; code?: unknown }> | null }>).error
+      : null;
+  const code = typeof error?.code === "string" ? error.code : "";
+  const definiteRefusal =
+    (answer.status === 400 || answer.status === 404) &&
+    error?.type === "invalid_request_error" &&
+    code !== "" &&
+    !code.startsWith("parameter") &&
+    !STRIPE_CODES_NOT_FINAL.has(code);
+  return new ProviderAdapterError(category, message, answer.status, definiteRefusal);
+}

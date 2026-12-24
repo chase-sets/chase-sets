@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createStripeConnectMoneyMovementGateway } from "./index";
 import { STRIPE_API_VERSION } from "@chase-sets/stripe-config";
+import { isDefiniteProviderRefusal } from "@chase-sets/http/provider-errors";
 
 const originalFetch = globalThis.fetch;
 
@@ -1552,6 +1553,51 @@ describe("money movement adapters", () => {
         "Stripe did not return the requested transfer.",
       );
       expect(calls).toHaveLength(1);
+    });
+  });
+
+  describe("says when a refusal is definite", () => {
+    const transfer = {
+      payoutId: "pyo_123" as never,
+      accountId: "acc_seller" as never,
+      providerReference: "acct_v1",
+      amount: "12.21",
+      currencyCode: "usd",
+      idempotencyKey: "transfer-key",
+    } as const;
+
+    async function refusal(status: number, error: Readonly<Record<string, string>>) {
+      globalThis.fetch = vi.fn(async () => Response.json({ error: { message: "Refused.", ...error } }, { status }));
+      const adapter = createStripeConnectMoneyMovementGateway({
+        secretKey: "sk_test_SYNTHETIC",
+        webhookSecret: "whsec_SYNTHETIC",
+        apiBaseUrl: "https://stripe.test",
+      });
+      const thrown: unknown = await adapter.transferPlatformBalanceToConnectedAccount(transfer).catch((error) => error);
+      return isDefiniteProviderRefusal(thrown);
+    }
+
+    it.each([
+      [400, { type: "invalid_request_error", code: "insufficient_capabilities_for_transfer" }],
+      [400, { type: "invalid_request_error", code: "resource_missing" }],
+      [404, { type: "invalid_request_error", code: "resource_missing" }],
+    ])("treats %i %o as a request Stripe will keep refusing", async (status, error) => {
+      await expect(refusal(status, error)).resolves.toBe(true);
+    });
+
+    it.each([
+      [400, { type: "invalid_request_error", code: "balance_insufficient" }],
+      [400, { type: "invalid_request_error", code: "parameter_missing" }],
+      [400, { type: "invalid_request_error" }],
+      [400, { type: "idempotency_error", code: "idempotency_key_in_use" }],
+      [400, { code: "resource_missing" }],
+      [401, { type: "invalid_request_error", code: "api_key_expired" }],
+      [403, { type: "invalid_request_error", code: "account_invalid" }],
+      [409, { type: "invalid_request_error", code: "lock_timeout" }],
+      [429, { type: "invalid_request_error", code: "rate_limit" }],
+      [500, { type: "api_error", code: "resource_missing" }],
+    ])("leaves %i %o open to another attempt", async (status, error) => {
+      await expect(refusal(status, error)).resolves.toBe(false);
     });
   });
 

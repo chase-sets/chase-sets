@@ -14,6 +14,13 @@ import {
   type PayoutStatus,
 } from "../../../support/runtime-support/common";
 
+/**
+ * What the provider said, when that is why a payout failed: it refused to make the transfer, so no money left; it
+ * refused to create the connected account's payout, so the transfer is still in that account; or it reported that
+ * payout failed, so the money is back in that account.
+ */
+export type PayoutFailureCause = "transfer-refused" | "payout-refused" | "payout-failed";
+
 export type PayoutState = Readonly<{
   payoutId: PayoutId | null;
   accountId: AccountId | null;
@@ -35,6 +42,7 @@ export type PayoutState = Readonly<{
   completedAt: string | null;
   failedAt: string | null;
   failureReason: string | null;
+  failureCause: PayoutFailureCause | null;
 }>;
 
 export const initialPayoutState: PayoutState = {
@@ -58,6 +66,7 @@ export const initialPayoutState: PayoutState = {
   completedAt: null,
   failedAt: null,
   failureReason: null,
+  failureCause: null,
 };
 
 export type RequestPayoutCommand = Readonly<{
@@ -106,6 +115,7 @@ export type FailPayoutCommand = Readonly<{
   providerStatus?: string | null;
   providerFailureCode?: string | null;
   providerFailureMessage?: string | null;
+  cause?: PayoutFailureCause | null;
   failedAt: string;
 }>;
 
@@ -184,6 +194,8 @@ export type PayoutFailedEvent = DomainEvent<
     providerStatus: string | null;
     providerFailureCode: string | null;
     providerFailureMessage: string | null;
+    /** Absent on failures recorded before causes were kept, and when the provider gave none. */
+    cause?: PayoutFailureCause;
     requestedAmount: string;
     feeAmount: string;
     netAmount: string;
@@ -372,6 +384,7 @@ export const decidePayout: AggregateDecider<PayoutState, PayoutCommand, PayoutEv
             providerStatus: normalizeOptionalText(command.providerStatus),
             providerFailureCode: normalizeOptionalText(command.providerFailureCode),
             providerFailureMessage: normalizeOptionalText(command.providerFailureMessage),
+            ...(command.cause ? { cause: command.cause } : {}),
             requestedAmount: state.requestedAmount,
             feeAmount: state.feeAmount,
             netAmount: state.netAmount,
@@ -409,6 +422,7 @@ export const evolvePayout: AggregateEvolver<PayoutState, PayoutEvent> = (state, 
         completedAt: null,
         failedAt: null,
         failureReason: null,
+        failureCause: null,
       };
     case "settlement.payout.provider-references-recorded":
       return {
@@ -438,6 +452,7 @@ export const evolvePayout: AggregateEvolver<PayoutState, PayoutEvent> = (state, 
         completedAt: event.data.completedAt,
         failedAt: null,
         failureReason: null,
+        failureCause: null,
       };
     case "settlement.payout.failed":
       return {
@@ -448,6 +463,7 @@ export const evolvePayout: AggregateEvolver<PayoutState, PayoutEvent> = (state, 
         providerFailureMessage: event.data.providerFailureMessage,
         failedAt: event.data.failedAt,
         failureReason: event.data.failureReason,
+        failureCause: event.data.cause ?? null,
       };
     default:
       return assertNever(event);

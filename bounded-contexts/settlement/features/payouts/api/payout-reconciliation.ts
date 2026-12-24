@@ -492,11 +492,32 @@ export function createPayoutReconciliation(
           idempotencyKey: payoutIdempotencyKey,
         });
       } catch (error) {
+        const providerFailureMessage = providerErrorMessage(error, "Provider payout reconciliation failed.");
         await recordSettlementProviderOperationFailed(deps.db, {
           operationKey: payoutOperationKey,
-          errorMessage: providerErrorMessage(error, "Provider payout reconciliation failed."),
+          errorMessage: providerFailureMessage,
         });
-        return { received: true, ignored: true };
+        if (!isTerminalProviderFailure(error)) {
+          return { received: true, ignored: true };
+        }
+        // The provider will not pay this out. The transfer goes back to the platform and the money to the wallet.
+        const failedAmounts = payoutAmounts(payout);
+        await failPayoutAndReverseWallet(
+          {
+            payoutId: payout.payout_id,
+            accountId: payout.account_id,
+            failureReason: "Payout account details need review.",
+            providerStatus: "failed",
+            providerFailureMessage,
+            failedAt: new Date().toISOString(),
+            netAmount: failedAmounts.netAmount,
+            feeAmount: failedAmounts.feeAmount,
+            currencyCode: payout.currency_code,
+            cause: "payout-refused",
+          },
+          context,
+        );
+        return { received: true, ignored: false };
       }
     }
     await keepProviderPayout(providerPayout);

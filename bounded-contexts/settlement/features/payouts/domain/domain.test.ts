@@ -292,6 +292,29 @@ describe("settlement payout domain", () => {
     });
   });
 
+  it("keeps why the provider failed a payout with the failure, and replays failures recorded without it", () => {
+    const requested = decidePayout(initialPayoutState, {
+      type: "RequestPayout",
+      payoutId: "pyo_cause" as never,
+      accountId: "acc_seller" as never,
+      requestedAmount: "12.50",
+      feeAmount: "0.29",
+      netAmount: "12.21",
+      currencyCode: "usd",
+      requestedAt: "2026-04-02T00:00:00.000Z",
+    }).reduce(evolvePayout, initialPayoutState);
+    const fail = (cause?: "payout-refused") =>
+      decidePayout(requested, { type: "FailPayout", cause, failedAt: "2026-04-02T01:00:00.000Z" });
+
+    const [refused] = fail("payout-refused");
+    expect(refused).toMatchObject({ type: "settlement.payout.failed", data: { cause: "payout-refused" } });
+    expect(evolvePayout(requested, refused!)).toMatchObject({ status: "failed", failureCause: "payout-refused" });
+
+    const [recordedWithoutCause] = fail();
+    expect(recordedWithoutCause!.data).not.toHaveProperty("cause");
+    expect(evolvePayout(requested, recordedWithoutCause!)).toMatchObject({ status: "failed", failureCause: null });
+  });
+
   it("derives exact UTC calendar-month boundaries", () => {
     expect(payoutUtcMonthWindow("2026-12-31T23:59:59.999Z")).toEqual({
       startsAt: "2026-12-01T00:00:00.000Z",
