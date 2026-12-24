@@ -131,7 +131,10 @@ fn dimension(stored: &Value) -> Result<Dimension, Unreadable> {
     let clause = |clause: &Value| {
         let options = list(clause, "optionIds")?.iter();
         let options = options.map(|id| id.as_str().map(str::to_owned).ok_or(Unreadable));
-        Ok((text(clause, "dimensionId")?, options.collect::<Result<_, _>>()?))
+        Ok((
+            text(clause, "dimensionId")?,
+            options.collect::<Result<_, _>>()?,
+        ))
     };
     let option = |option: &Value| {
         Ok(Opt {

@@ -248,9 +248,10 @@ pub fn resolve(
                 if form.may_be_slab {
                     return ask(kind.question(), selected, None);
                 }
-                let raw = dimension.allowed.iter().find(|option| {
-                    key(&option.code) == "raw" && options.contains(&option.id)
-                });
+                let raw = dimension
+                    .allowed
+                    .iter()
+                    .find(|option| key(&option.code) == "raw" && options.contains(&option.id));
                 let Some(statement) = &form.raw else {
                     let raw = raw.and_then(|_| if_raw(facts, target, listing));
                     return ask("confirm-raw-listings", selected, raw);
@@ -327,10 +328,8 @@ fn needs_details(schema: Option<&Schema>, selected: Vec<Choice>) -> Resolution {
 /// `sameCardNumber`: a listing with another card number is another card. A side
 /// that is missing or has no digits proves nothing.
 fn same_number(listing: Option<&str>, item: Option<&str>) -> bool {
-    let (Some(listing), Some(item)) = (
-        listing.and_then(number_parts),
-        item.and_then(number_parts),
-    ) else {
+    let (Some(listing), Some(item)) = (listing.and_then(number_parts), item.and_then(number_parts))
+    else {
         return true;
     };
     listing.0 == item.0

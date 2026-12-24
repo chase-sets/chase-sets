@@ -3,13 +3,13 @@ use crate::{
     selection::{Choice, Schema, Unreadable, choices_json, read_choices},
     vocabulary::{Facts, is_foil},
 };
+pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
 use chase_sets_projection_runner::postgres::{
     Handler,
     job::Schedule,
     steps::{Steps, run_steps_fenced},
     sweeps::Failed,
 };
-pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
 use serde_json::{Value, json};
 use std::{num::NonZeroU32, time::Duration};
 
@@ -85,7 +85,8 @@ pub(crate) const REFERENCES: &str = "SELECT exact.catalog_item_id AS exact_item,
 FROM (SELECT 1) AS one
 LEFT JOIN inventory_catalog_external_product_references AS exact
   ON exact.provider_key = 'tcgplayer' AND exact.external_key = 'sku:' || $1::text";
-pub(crate) const ITEM: &str = "SELECT status, language_code, product_schema::text AS product_schema,
+pub(crate) const ITEM: &str =
+    "SELECT status, language_code, product_schema::text AS product_schema,
   card_variant, card_number
 FROM inventory_catalog_items WHERE catalog_item_id = $1 FOR SHARE";
 /// `holdsGradedChannelSkuUnit`.

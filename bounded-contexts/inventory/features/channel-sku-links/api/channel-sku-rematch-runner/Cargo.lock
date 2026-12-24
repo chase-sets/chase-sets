@@ -108,6 +108,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-event-core-postgres-read-model"
+version = "0.1.0"
+
+[[package]]
 name = "chase-sets-inventory-channel-sku-rematch-runner"
 version = "0.1.0"
 dependencies = [
@@ -116,10 +120,6 @@ dependencies = [
  "tokio",
  "url",
 ]
-
-[[package]]
-name = "chase-sets-event-core-postgres-read-model"
-version = "0.1.0"
 
 [[package]]
 name = "chase-sets-managed-postgres"
