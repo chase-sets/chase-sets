@@ -277,7 +277,11 @@ fn Panel<'a>(t: MoneyMsg, readiness: &'a PayoutReadiness, screen: &'a SetupScree
         <ol class={Steps}>
             for s in &screen.progress.steps {
                 <li class={Step}>
-                    <p><span class={Badge { tone: step(t, &s.status).1, emphasis: BadgeEmphasis::Soft }}>{step(t, &s.status).0}</span></p>
+                    <p>
+                        <span class={Badge { tone: step(t, &s.status).1, emphasis: BadgeEmphasis::Soft }}>
+                            {step(t, &s.status).0}
+                        </span>
+                    </p>
                     <p class={Strong}>{&s.label}</p>
                     <p class={Muted}>{&s.detail}</p>
                 </li>

@@ -263,7 +263,11 @@ pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen) ->
         </div>
         if matches!(screen.recovery, Some(Recovery::Pending | Recovery::ConfirmationPending)) {
             <div class={(Card, Tinted)} role="status">
-                <p class={Badges}><span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{t.page_sell_list_update_pending()}</span></p>
+                <p class={Badges}>
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                        {t.page_sell_list_update_pending()}
+                    </span>
+                </p>
                 <p class={Strong}>{t.page_sell_list_update_pending_title()}</p>
                 <p class={Muted}>
                     {if screen.recovery == Some(Recovery::ConfirmationPending) {
@@ -623,10 +627,14 @@ fn LineCard<'a>(t: SellListMsg, line: &'a Line, surface: Surface, selectable: bo
                 }
                 <div class={Tight}>
                     <p class={Badges}>
-                        <span class={Badge { tone: if row.is_offer() { BadgeTone::Success } else { BadgeTone::Info }, emphasis: BadgeEmphasis::Soft }}>
+                        <span
+                            class={Badge { tone: if row.is_offer() { BadgeTone::Success } else { BadgeTone::Info }, emphasis: BadgeEmphasis::Soft }}
+                        >
                             {if row.is_offer() { t.page_selected_offer() } else { t.page_product_line() }}
                         </span>
-                        <span class={Badge { tone: if ready.ready { BadgeTone::Success } else { BadgeTone::Warning }, emphasis: BadgeEmphasis::Soft }}>
+                        <span
+                            class={Badge { tone: if ready.ready { BadgeTone::Success } else { BadgeTone::Warning }, emphasis: BadgeEmphasis::Soft }}
+                        >
                             {label(t, ready.label)}
                         </span>
                     </p>
@@ -1019,7 +1027,9 @@ fn EvidenceReview<'a>(t: SellListMsg, e: &'a ListingEvidence, surface: Surface, 
         <section class={(Card, Tinted)} aria-label={t.page_evidence_required()}>
             <p class={Row}>
                 <span class={Strong}>{t.page_evidence_required()}</span>
-                <span class={Badge { tone: if e.coverage.complete { BadgeTone::Success } else { BadgeTone::Warning }, emphasis: BadgeEmphasis::Soft }}>
+                <span
+                    class={Badge { tone: if e.coverage.complete { BadgeTone::Success } else { BadgeTone::Warning }, emphasis: BadgeEmphasis::Soft }}
+                >
                     {if e.coverage.complete { t.page_evidence_complete() } else { t.page_evidence_needs_action() }}
                 </span>
             </p>

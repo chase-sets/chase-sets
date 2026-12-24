@@ -238,10 +238,14 @@ pub fn HistoryPage<'a>(t: Pilot, page: &'a Summary, notice: &'a Option<String>, 
                     <div class={Top}>
                         <strong>{t.history_order(&row.order_number)}</strong>
                         if row.source=="connector" {
-                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{t.history_channel()}</span>
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                {t.history_channel()}
+                            </span>
                             <span class={Muted}>{t.history_imported()}</span>
                         } else {
-                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{t.history_file_source()}</span>
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                {t.history_file_source()}
+                            </span>
                         }
                         <span>{date(t,&row.sold_at)}</span>
                         <strong>{status(t,&row.status)}</strong>

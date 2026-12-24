@@ -513,7 +513,11 @@ fn Purchase<'a>(t: PaymentMsg, orders: OrdersMsg, order: &'a PaymentOrder, curre
         <li class={(Card, Line)}>
             <div class={Tight}>
                 <p class={Strong}>{t.purchase()}{display_reference(&order.order_id)}</p>
-                <p><span class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Soft }}>{status_words(orders, &order.status)}</span></p>
+                <p>
+                    <span class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Soft }}>
+                        {status_words(orders, &order.status)}
+                    </span>
+                </p>
             </div>
             <div class={Tight}>
                 <p class={Muted}>{t.total()}</p>

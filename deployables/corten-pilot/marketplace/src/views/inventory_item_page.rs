@@ -173,7 +173,9 @@ pub fn InventoryItemPage<'a>(
                 <h1 class={Title}>{title}</h1>
                 <p class={Muted}>{item.item_subtitle.as_deref().unwrap_or(t.item_inventory_item_detail())}</p>
                 if let Some(code) = &item.language_code {
-                    <p class={Row}><span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{language(t, code)}</span></p>
+                    <p class={Row}>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{language(t, code)}</span>
+                    </p>
                 }
             </div>
             <p class={Row}>
@@ -203,7 +205,9 @@ pub fn InventoryItemPage<'a>(
                             <dt>{t.item_product()}</dt>
                             <dd class={Chips}>
                                 for option in options(item.product_summary.as_deref()) {
-                                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</span>
+                                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                        {option}
+                                    </span>
                                 }
                             </dd>
                         </div>
@@ -438,7 +442,9 @@ fn HoldCard<'a>(
         >
             <p class={Strong}>{format!("{} ({})", hold.reason, hold.quantity)}</p>
             <p class={Row}>
-                <span class={Badge { tone: if hold.purpose == "manual" { BadgeTone::Neutral } else { BadgeTone::Info }, emphasis: BadgeEmphasis::Soft }}>
+                <span
+                    class={Badge { tone: if hold.purpose == "manual" { BadgeTone::Neutral } else { BadgeTone::Info }, emphasis: BadgeEmphasis::Soft }}
+                >
                     {purpose(t, &hold.purpose)}
                 </span>
                 if let Some(left) = &left {

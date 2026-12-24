@@ -482,7 +482,9 @@ fn PolicyRow<'a>(
     html! {
         <tr data-repricing-policy={id}>
             <th scope="row" data-label={t.list_column_name()}><a href={&policy_href(id)}>{name}</a></th>
-            <td data-label={t.list_column_status()}><span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{label}</span></td>
+            <td data-label={t.list_column_status()}>
+                <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{label}</span>
+            </td>
             <td data-label={t.list_column_scope()}>{scope(t, policy.scope.as_ref())}</td>
             <td data-label={t.list_column_budget()}>{budget(t, policy.changes_used_today, policy.max_changes_per_day)}</td>
             if manage {
@@ -1469,7 +1471,11 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
         <header class={Header}>
             <p class={Eyebrow}>{t.detail_eyebrow()}</p>
             <h1 class={Title}>{name}</h1>
-            <p><span class={Badge { tone, emphasis: BadgeEmphasis::Soft }} data-repricing-policy-status={&policy.status}>{label}</span></p>
+            <p>
+                <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }} data-repricing-policy-status={&policy.status}>
+                    {label}
+                </span>
+            </p>
             <nav class={Row} aria-label={p.repricing_policy_actions()}>
                 <a class={(Button, Secondary)} href={url::Repricing::default()}>{t.detail_back()}</a>
                 if screen.manage && deletable {

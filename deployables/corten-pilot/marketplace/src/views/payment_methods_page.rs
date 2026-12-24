@@ -230,7 +230,11 @@ pub fn PaymentSetup<'a>(t: PaymentMethodsMsg, setup: &'a SetupSession) -> impl R
         <section class={Section} aria-labelledby="payment-setup-title">
             <h2 id="payment-setup-title" class={PartTitle}>{t.add_payment_method()}</h2>
             <div class={Card}>
-                <p><span class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Soft }}>{t.step_secure_payment()}</span></p>
+                <p>
+                    <span class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Soft }}>
+                        {t.step_secure_payment()}
+                    </span>
+                </p>
                 <p>{t.manage_payment_methods()}</p>
                 match stripe {
                     Some((secret, key)) => {

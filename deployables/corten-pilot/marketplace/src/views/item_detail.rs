@@ -1111,7 +1111,9 @@ fn Selector<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: 
                 } else {
                     <ul class={Chips}>
                         for (dimension, option) in &chosen {
-                            <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{*dimension} " " <strong>{*option}</strong></li>
+                            <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                {*dimension} " " <strong>{*option}</strong>
+                            </li>
                         }
                     </ul>
                 }
@@ -2611,7 +2613,13 @@ fn Details<'a>(t: ItemMsg, item: &'a Item) -> impl Render {
                 if !tags.is_empty() {
                     <div>
                         <dt>{t.page_tags()}</dt>
-                        <dd><ul class={Tags}>for tag in &tags { <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{*tag}</li> }</ul></dd>
+                        <dd>
+                            <ul class={Tags}>
+                                for tag in &tags {
+                                    <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{*tag}</li>
+                                }
+                            </ul>
+                        </dd>
                     </div>
                 }
                 <div>

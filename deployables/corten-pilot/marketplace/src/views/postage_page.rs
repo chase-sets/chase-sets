@@ -224,7 +224,9 @@ fn Choose<'a>(t: Pilot, input: &'a PostageInput, choice: &'a Choice, can_buy: bo
                             {t.postage_progress(pilot::PostageProgress{bought:batch.bought_count,total:batch.package_count}).to_string()}
                         </span>
                         if batch.checking_count > 0 {
-                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{t.postage_checking_count(batch.checking_count)}</span>
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                {t.postage_checking_count(batch.checking_count)}
+                            </span>
                         }
                         <div class={Tools}>
                             if can_buy && batch.to_ship_count > 0 {
@@ -572,7 +574,9 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
                 for package in attention {
                     <div class={Row}>
                         <strong>{t.postage_order(&package_name(t, &package.package))}</strong>
-                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{state(t, &package.state)}</span>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                            {state(t, &package.state)}
+                        </span>
                         if let Some(message) = &package.message { <p>{message}</p> }
                         if package.state == "checking" {
                             <form method="post" action={url::Postage{batch:None}} data-patch>

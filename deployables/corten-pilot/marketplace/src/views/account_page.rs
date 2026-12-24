@@ -325,14 +325,24 @@ fn Header<'a>(t: AccountMsg, account: &'a PublicAccount, name: &'a str) -> impl 
                 <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
                     <div class={Inline}>
                         <h1 id="account-name" class={Title}>{name}</h1>
-                        <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>{t.page_verified_account()}</span>
+                        <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
+                            {t.page_verified_account()}
+                        </span>
                         if account.badges.iter().any(|b| b == "trusted-seller") {
-                            <span class={Badge { tone: BadgeTone::Info, emphasis: BadgeEmphasis::Soft }} title={t.badges_trusted_seller_explainer()}>
+                            <span
+                                class={Badge { tone: BadgeTone::Info, emphasis: BadgeEmphasis::Soft }}
+                                title={t.badges_trusted_seller_explainer()}
+                            >
                                 {t.badges_trusted_seller()}
                             </span>
                         }
                         if let Some(founder) = &founder {
-                            <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }} title={t.badges_founder_explainer()}>{founder}</span>
+                            <span
+                                class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}
+                                title={t.badges_founder_explainer()}
+                            >
+                                {founder}
+                            </span>
                         }
                     </div>
                     <p class={Muted}>{summary}</p>
@@ -485,11 +495,15 @@ fn ReviewCard<'a>(t: AccountMsg, p: Pilot, screen: &'a AccountScreen, review: &'
                 </div>
                 <div class={Inline}>
                     <Stars value={f64::from(review.rating)} count={None} />
-                    <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>{p.account_verified_purchase()}</span>
+                    <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
+                        {p.account_verified_purchase()}
+                    </span>
                 </div>
             </div>
             if review.scoring_disposition.as_deref() == Some("context-only") {
-                <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{t.page_context_only_rating()}</span>
+                <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                    {t.page_context_only_rating()}
+                </span>
             }
             <Scoring t={t} review={review} />
             <p class={Body}>{review.feedback.as_deref().unwrap_or(t.page_no_written_feedback())}</p>
@@ -528,7 +542,9 @@ fn Scoring<'a>(t: AccountMsg, review: &'a AccountReview) -> impl Render {
         if review.scoring_disposition.is_some() {
             <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
                 <div class={Inline}>
-                    <span class={Badge { tone: if included { BadgeTone::Success } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}>
+                    <span
+                        class={Badge { tone: if included { BadgeTone::Success } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
+                    >
                         {if included { t.scoring_included() } else { t.scoring_excluded() }}
                     </span>
                     if let Some(outcome) = outcome {
@@ -725,9 +741,13 @@ fn ListingCard<'a>(t: AccountMsg, account: &'a PublicAccount, name: &'a str, lis
             <div class={ListingBody}>
                 <div class={Inline}>
                     if chips.is_empty() {
-                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{t.page_standard_product()}</span>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                            {t.page_standard_product()}
+                        </span>
                     } else {
-                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{&chips.join(" \u{2022} ")}</span>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                            {&chips.join(" \u{2022} ")}
+                        </span>
                     }
                     <span class={Faint}>{&available}</span>
                 </div>

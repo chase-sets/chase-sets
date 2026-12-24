@@ -273,7 +273,9 @@ fn CaseRow<'a>(t: SupportMsg, row: &'a SupportCaseRow, flows: &'a [SupportFlowSu
                     <p class={Row}>
                         <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{status}</span>
                         if row.priority == "urgent" && !over {
-                            <span class={Badge { tone: BadgeTone::Destructive, emphasis: BadgeEmphasis::Soft }}>{t.list_urgent()}</span>
+                            <span class={Badge { tone: BadgeTone::Destructive, emphasis: BadgeEmphasis::Soft }}>
+                                {t.list_urgent()}
+                            </span>
                         }
                     </p>
                     if required > 0 && !over {

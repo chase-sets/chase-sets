@@ -604,7 +604,9 @@ fn Checklist<'a>(t: ListingNewMsg, readiness: &'a EvidenceReadiness) -> impl Ren
                     </p>
                     if let Some(required) = slot(&s.slot_id) {
                         <p class={Tags}>
-                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{&required.slot_id}</span>
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                {&required.slot_id}
+                            </span>
                             if let (Some(w), Some(h)) = (required.minimum_width_pixels, required.minimum_height_pixels) {
                                 <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
                                     {t.evidence_minimum_dimensions(crate::text::listing_new_msg::EvidenceMinimumDimensions { width: w, height: h })}

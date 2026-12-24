@@ -194,7 +194,9 @@ pub fn AgentsPage<'a>(t: AgentsMsg, screen: &'a ListScreen) -> impl Render {
                     <li>
                         <a class={Card} href={url::AgentPage { id: &grant.id, place: Place::default() }}>
                             <span class={Name}>{grant.name()}</span>
-                            <span class={Badge { tone: status_tone(&grant.status), emphasis: BadgeEmphasis::Soft }}>{status(t, &grant.status)}</span>
+                            <span class={Badge { tone: status_tone(&grant.status), emphasis: BadgeEmphasis::Soft }}>
+                                {status(t, &grant.status)}
+                            </span>
                             <dl class={Facts}>
                                 <div>
                                     <dt>{t.list_scopes()}</dt>
@@ -269,7 +271,9 @@ pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Re
         </nav>
         <header class={Header}>
             <h1 class={Title}>{name}</h1>
-            <span class={Badge { tone: status_tone(&grant.status), emphasis: BadgeEmphasis::Soft }}>{status(t, &grant.status)}</span>
+            <span class={Badge { tone: status_tone(&grant.status), emphasis: BadgeEmphasis::Soft }}>
+                {status(t, &grant.status)}
+            </span>
         </header>
         <div class={Status} role="status" aria-live="polite">
             if let Some((tone, text)) = banner {
@@ -346,7 +350,11 @@ pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Re
                                     <div>
                                         <dt>{t.detail_activity_outcome()}</dt>
                                         <dd>
-                                            <span class={Badge { tone: outcome_tone(&call.outcome), emphasis: BadgeEmphasis::Soft }}>{outcome(t, &call.outcome)}</span>
+                                            <span
+                                                class={Badge { tone: outcome_tone(&call.outcome), emphasis: BadgeEmphasis::Soft }}
+                                            >
+                                                {outcome(t, &call.outcome)}
+                                            </span>
                                         </dd>
                                     </div>
                                     <div>

@@ -194,7 +194,11 @@ pub fn MarketFollowing<'a>(
                         <p>{problem_copy(t, problem)}</p>
                     </div>
                 }
-                <p><span class={Badge { tone: status_tone(status), emphasis: BadgeEmphasis::Soft }}>{status_label(t, status)}</span></p>
+                <p>
+                    <span class={Badge { tone: status_tone(status), emphasis: BadgeEmphasis::Soft }}>
+                        {status_label(t, status)}
+                    </span>
+                </p>
             </div>
             <div class={Notice}>
                 <p class={Strong}>{t.following_item_only()}</p>

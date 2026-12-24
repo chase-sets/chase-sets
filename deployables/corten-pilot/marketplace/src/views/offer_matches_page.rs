@@ -257,7 +257,11 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, offer: &'a OfferMatch) -> impl Ren
                 </p>
             }
             <p class={Badges}>
-                <span class={Badge { tone: if submitted { BadgeTone::Primary } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}>{&offer.status}</span>
+                <span
+                    class={Badge { tone: if submitted { BadgeTone::Primary } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
+                >
+                    {&offer.status}
+                </span>
                 if !inventory {
                     <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{ready}</span>
                 } else if let Some(state) = offer.managed_status.as_deref() {
@@ -270,10 +274,14 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, offer: &'a OfferMatch) -> impl Ren
                 <dt>{t.list_your_listing()}</dt>
                 <dd>
                     if inventory {
-                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{t.source_from_inventory()}</span>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                            {t.source_from_inventory()}
+                        </span>
                         <span class={Hint}>{t.source_inventory_quantity(offer.inventory_available_quantity)}</span>
                     } else {
-                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{t.source_from_listing()}</span>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                            {t.source_from_listing()}
+                        </span>
                         <span class={Strong}>
                             {money(&offer.listing_price_amount, Some(&offer.listing_price_currency_code), t)}
                         </span>
@@ -439,8 +447,14 @@ fn InventoryMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen)
             <h2 id="overview-title" class={PartTitle}>{t.detail_offer_match_overview()}</h2>
             <div class={Card}>
                 <p class={Badges}>
-                    <span class={Badge { tone: if submitted { BadgeTone::Primary } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}>{&offer.status}</span>
-                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{t.source_from_inventory()}</span>
+                    <span
+                        class={Badge { tone: if submitted { BadgeTone::Primary } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
+                    >
+                        {&offer.status}
+                    </span>
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                        {t.source_from_inventory()}
+                    </span>
                 </p>
                 <p class={Big}>{money(&offer.price_amount, offer.price_currency_code.as_deref(), t)}</p>
                 <p class={Strong}>{&offer.item_title}</p>
@@ -518,7 +532,11 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen) -
             <div class={Overview}>
                 <div class={Card}>
                     <p class={Badges}>
-                        <span class={Badge { tone: if submitted { BadgeTone::Primary } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}>{&offer.status}</span>
+                        <span
+                            class={Badge { tone: if submitted { BadgeTone::Primary } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
+                        >
+                            {&offer.status}
+                        </span>
                         <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{ready}</span>
                     </p>
                     <p class={Big}>{&offer_price}</p>

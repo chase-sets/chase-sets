@@ -368,7 +368,9 @@ fn AddressCard<'a>(
             <div class={CardHead}>
                 <p class={Strong}>{title}</p>
                 if address.is_default {
-                    <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>{t.page_default_badge()}</span>
+                    <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
+                        {t.page_default_badge()}
+                    </span>
                 }
             </div>
             <address class={Lines}>

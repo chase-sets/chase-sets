@@ -126,7 +126,9 @@ pub fn FeedSection<'a>(t: NotificationsMsg, feed: &'a Feed, notice: Option<&'a s
             }
             <div class={Inline}>
                 <h2 id="feed-heading" class={SectionTitle}>{t.page_feed_heading()}</h2>
-                <span class={Badge { tone: if feed.unread > 0 { BadgeTone::Primary } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}>
+                <span
+                    class={Badge { tone: if feed.unread > 0 { BadgeTone::Primary } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
+                >
                     {&t.page_feed_unread(feed.unread).to_string()}
                 </span>
             </div>
@@ -178,7 +180,9 @@ fn FeedCard<'a>(t: NotificationsMsg, item: &'a FeedItem) -> impl Render {
                     <p class={Strong}>{&item.title}</p>
                     <p class={Muted}>{&item.body}</p>
                 </div>
-                <span class={Badge { tone: if read { BadgeTone::Neutral } else { BadgeTone::Primary }, emphasis: BadgeEmphasis::Soft }}>
+                <span
+                    class={Badge { tone: if read { BadgeTone::Neutral } else { BadgeTone::Primary }, emphasis: BadgeEmphasis::Soft }}
+                >
                     {if read { t.page_feed_read() } else { t.page_feed_new() }}
                 </span>
             </div>
@@ -315,7 +319,9 @@ fn AlertCard<'a>(t: NotificationsMsg, alert: &'a ProductAlert) -> impl Render {
                     </p>
                     <p class={Muted}>{&detail(t, alert)}</p>
                 </div>
-                <span class={Badge { tone: if active { BadgeTone::Success } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}>
+                <span
+                    class={Badge { tone: if active { BadgeTone::Success } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
+                >
                     {if active { t.page_settings_product_alerts_status_active() } else { t.page_settings_product_alerts_status_paused() }}
                 </span>
             </div>

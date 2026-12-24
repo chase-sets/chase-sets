@@ -113,7 +113,11 @@ pub fn SessionsPage<'a>(t: SessionsMsg, p: Pilot, screen: &'a ListScreen) -> imp
             }
         </form>
         if let Some(chip) = screen.status.as_deref() {
-            <p><span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{t.list_status_filter_chip(&status(t, chip))}</span></p>
+            <p>
+                <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                    {t.list_status_filter_chip(&status(t, chip))}
+                </span>
+            </p>
         }
         if screen.sessions.is_empty() {
             <p class={Muted}>{t.list_no_sessions_yet()}</p>
@@ -137,7 +141,11 @@ pub fn SessionsPage<'a>(t: SessionsMsg, p: Pilot, screen: &'a ListScreen) -> imp
                                 </div>
                                 <div>
                                     <dt>{t.list_status()}</dt>
-                                    <dd><span class={Badge { tone: status_tone(&session.status), emphasis: BadgeEmphasis::Soft }}>{status(t, &session.status)}</span></dd>
+                                    <dd>
+                                        <span class={Badge { tone: status_tone(&session.status), emphasis: BadgeEmphasis::Soft }}>
+                                            {status(t, &session.status)}
+                                        </span>
+                                    </dd>
                                 </div>
                             </dl>
                         </a>

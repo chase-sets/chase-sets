@@ -671,7 +671,11 @@ fn Details<'a>(t: ShipmentsMsg, p: Pilot, s: &'a ShipmentDetail) -> impl Render 
                     </div>
                     <div>
                         <dt>{t.packing_status()}</dt>
-                        <dd><span class={Badge { tone: status_tone(&s.status), emphasis: BadgeEmphasis::Soft }}>{status_label(t, &s.status)}</span></dd>
+                        <dd>
+                            <span class={Badge { tone: status_tone(&s.status), emphasis: BadgeEmphasis::Soft }}>
+                                {status_label(t, &s.status)}
+                            </span>
+                        </dd>
                     </div>
                     <div>
                         <dt>{t.packing_buyer()}</dt>

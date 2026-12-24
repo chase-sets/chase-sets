@@ -223,13 +223,19 @@ pub fn SellerListingPage<'a>(
                     <p class={Badges}>
                         <span class={Badge { tone: tone(&l.status), emphasis: BadgeEmphasis::Soft }}>{status(p, &l.status)}</span>
                         if let Some(code) = &l.item_language_code {
-                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{language(t, code)}</span>
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                {language(t, code)}
+                            </span>
                         }
                         if l.status == "active" {
-                            <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>{t.page_verified_seller()}</span>
+                            <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
+                                {t.page_verified_seller()}
+                            </span>
                         }
                         if l.product_measure_snapshot.is_none() {
-                            <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>{t.page_shipping_measure_missing()}</span>
+                            <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                                {t.page_shipping_measure_missing()}
+                            </span>
                         }
                     </p>
                     if l.product_measure_snapshot.is_none() {
@@ -728,7 +734,9 @@ fn Checklist<'a>(t: SellerListingMsg, readiness: &'a EvidenceReadiness) -> impl 
                     </p>
                     if let Some(required) = slot(&s.slot_id) {
                         <p class={Tags}>
-                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{&required.slot_id}</span>
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                {&required.slot_id}
+                            </span>
                             if let (Some(w), Some(h)) = (required.minimum_width_pixels, required.minimum_height_pixels) {
                                 <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
                                     {t.evidence_minimum_dimensions(crate::text::seller_listing_msg::EvidenceMinimumDimensions { width: w, height: h })}

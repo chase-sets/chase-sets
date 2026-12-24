@@ -302,7 +302,9 @@ fn OrderCardView<'a>(t: OrdersMsg, side: Side, order: &'a OrderCard) -> impl Ren
                 <div class={(StackStart { gap: Gap::App }, gap_1())}>
                     <h3 class={Strong}>{&headline(t, &order.item_titles)}</h3>
                     <p class={Muted}>{&caption}</p>
-                    <span class={Badge { tone: tone(&order.status), emphasis: BadgeEmphasis::Soft }}>{&status_words(t, &order.status)}</span>
+                    <span class={Badge { tone: tone(&order.status), emphasis: BadgeEmphasis::Soft }}>
+                        {&status_words(t, &order.status)}
+                    </span>
                 </div>
             </div>
             <dl class={(Facts, CardFacts)}>
@@ -599,7 +601,9 @@ fn OrderView<'a>(
                                             <div>
                                                 <dt class={Muted}>{t.detail_status_2()}</dt>
                                                 <dd>
-                                                    <span class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Soft }}>
+                                                    <span
+                                                        class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Soft }}
+                                                    >
                                                         {&hold_status_words(t, &hold.status)}
                                                     </span>
                                                 </dd>
@@ -794,7 +798,9 @@ fn Outcome<'a>(t: OrdersMsg, facts: &'a Known<'a>) -> impl Render {
             <p class={Strong}>{t.outcome_title()}</p>
             <div class={(StackStart { gap: Gap::App }, gap_1())}>
                 <p class={Muted}>{t.outcome_order_status()}</p>
-                <span class={Badge { tone: if order.status == "cancelled" { BadgeTone::Neutral } else { BadgeTone::Success }, emphasis: BadgeEmphasis::Soft }}>
+                <span
+                    class={Badge { tone: if order.status == "cancelled" { BadgeTone::Neutral } else { BadgeTone::Success }, emphasis: BadgeEmphasis::Soft }}
+                >
                     {&status_words(t, &order.status)}
                 </span>
             </div>
@@ -875,7 +881,9 @@ fn Callout<'a>(t: OrdersMsg, facts: &'a Known<'a>, opportunity: &'a ReviewOpport
         <div class={(Card, Tinted)}>
             <p class={Strong}>{&heading}</p>
             if active.is_some() {
-                <span class={Badge { tone: if published { BadgeTone::Success } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}>
+                <span
+                    class={Badge { tone: if published { BadgeTone::Success } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
+                >
                     {if published { t.callout_revealed() } else { t.callout_awaiting_reveal() }}
                 </span>
             }
@@ -939,7 +947,9 @@ fn Timeline<'a>(t: OrdersMsg, facts: &'a Known<'a>, timeline: &'a MoneyTimeline)
                     </ol>
                     if !terminal.is_empty() {
                         <div class={Actions}>
-                            <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>{t.money_case_resolved()}</span>
+                            <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
+                                {t.money_case_resolved()}
+                            </span>
                             for (href, reference) in &terminal {
                                 <a class={Secondary} href={href}>{reference}</a>
                             }
@@ -957,7 +967,9 @@ fn Timeline<'a>(t: OrdersMsg, facts: &'a Known<'a>, timeline: &'a MoneyTimeline)
                         </p>
                     </div>
                     <div class={Actions}>
-                        <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>{t.money_hold_active()}</span>
+                        <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                            {t.money_hold_active()}
+                        </span>
                         for (href, reference) in &active {
                             <a class={Secondary} href={href}>{reference}</a>
                         }

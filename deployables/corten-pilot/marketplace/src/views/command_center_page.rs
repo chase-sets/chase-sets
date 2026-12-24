@@ -276,7 +276,9 @@ fn ItemCard<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, item: &'a Command
         <li class={Card}>
             <div class={(StackStart { gap: Gap::App }, gap_1())}>
                 <p class={CardTitle}>{item_title(t, item)}</p>
-                <span class={Badge { tone: status_tone(&item.status), emphasis: BadgeEmphasis::Soft }}>{status_label(t, &item.status)}</span>
+                <span class={Badge { tone: status_tone(&item.status), emphasis: BadgeEmphasis::Soft }}>
+                    {status_label(t, &item.status)}
+                </span>
             </div>
             <p class={Muted}>{&summary}</p>
             if let Some(kind) = item.current_exception_type.as_deref() {

@@ -1231,7 +1231,9 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen, in_disclosure: bool) -> impl 
                             if line.product_summary.is_some() {
                                 <ul class={Chips}>
                                     for option in options(line.product_summary.as_deref()) {
-                                        <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</li>
+                                        <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                            {option}
+                                        </li>
                                     }
                                 </ul>
                             }

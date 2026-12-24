@@ -281,7 +281,9 @@ fn Head<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render 
         <header id={ListingHeadId} class={Head}>
             <div class={Identity}>
                 <h1 class={Title}>{title}</h1>
-                <span class={Badge { tone: s.tone, emphasis: BadgeEmphasis::Soft }}>{if s.can { l.status.as_str() } else { t.page_unavailable() }}</span>
+                <span class={Badge { tone: s.tone, emphasis: BadgeEmphasis::Soft }}>
+                    {if s.can { l.status.as_str() } else { t.page_unavailable() }}
+                </span>
             </div>
             <p class={Subtitle}>{subtitle}</p>
             <Options t={t} chips={&s.chips} />

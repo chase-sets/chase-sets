@@ -287,7 +287,9 @@ fn OfferRow<'a>(t: SubmittedOffersMsg, p: Pilot, offer: &'a SubmittedOffer, mana
         <div class={Main}>
             <p class={Strong}>{title}</p>
             <p class={Badges}>
-                <span class={Badge { tone: tone(&offer.status), emphasis: BadgeEmphasis::Soft }}>{status_label(t, &offer.status)}</span>
+                <span class={Badge { tone: tone(&offer.status), emphasis: BadgeEmphasis::Soft }}>
+                    {status_label(t, &offer.status)}
+                </span>
             </p>
             if let Some(subtitle) = &offer.item_subtitle {
                 <p class={Hint}>{subtitle}</p>
@@ -566,7 +568,9 @@ pub fn SubmittedOfferPage<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a Offer
                         <p class={Strong}>{title}</p>
                         <p class={Badges}>
                             <span class={Strong}>{&price}</span>
-                            <span class={Badge { tone: tone(status), emphasis: BadgeEmphasis::Soft }}>{status_label(t, status)}</span>
+                            <span class={Badge { tone: tone(status), emphasis: BadgeEmphasis::Soft }}>
+                                {status_label(t, status)}
+                            </span>
                         </p>
                         if let Some(subtitle) = &offer.item_subtitle {
                             <p class={Hint}>{subtitle}</p>
@@ -574,7 +578,9 @@ pub fn SubmittedOfferPage<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a Offer
                         if offer.product_summary.is_some() {
                             <p class={Tags}>
                                 for option in options(offer.product_summary.as_deref()) {
-                                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</span>
+                                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                        {option}
+                                    </span>
                                 }
                             </p>
                         }

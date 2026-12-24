@@ -103,7 +103,9 @@ pub fn DecisionCard<'a>(
         <li class={Card} data-decision={id}>
             <div class={Badges}>
                 <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>{source(t, decision)}</span>
-                <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{t.queue_quantity(decision.quantity)}</span>
+                <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                    {t.queue_quantity(decision.quantity)}
+                </span>
             </div>
             <div class={Item}>
                 <p class={Title}>{title}</p>

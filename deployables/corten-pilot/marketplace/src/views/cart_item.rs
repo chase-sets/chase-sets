@@ -375,7 +375,10 @@ pub fn CartItem<'a>(t: CartMsg, p: Pilot, line: &'a Line, paused: bool) -> impl 
                     if let Some(code) = l.item_language_code.as_deref().filter(|c| !c.trim().is_empty()) {
                         <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{language(t, code)}</span>
                     }
-                    <span class={Badge { tone: if ready { BadgeTone::Success } else { BadgeTone::Warning }, emphasis: BadgeEmphasis::Soft }} data-reason>
+                    <span
+                        class={Badge { tone: if ready { BadgeTone::Success } else { BadgeTone::Warning }, emphasis: BadgeEmphasis::Soft }}
+                        data-reason
+                    >
                         {reason(t, line.reason)}
                     </span>
                     if options.is_empty() {
@@ -389,7 +392,11 @@ pub fn CartItem<'a>(t: CartMsg, p: Pilot, line: &'a Line, paused: bool) -> impl 
                 if locked.is_some() {
                     <p class={Muted}>{t.page_locked_listing_summary()}</p>
                 } else if let Some(id) = preferred {
-                    <p class={Badges}><span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{t.page_preferred_listing()}</span></p>
+                    <p class={Badges}>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                            {t.page_preferred_listing()}
+                        </span>
+                    </p>
                     <p class={Muted}>
                         if let Some(seller) = line.listing_seller(id) {
                             {t.page_preferred_listing_summary(seller)}
