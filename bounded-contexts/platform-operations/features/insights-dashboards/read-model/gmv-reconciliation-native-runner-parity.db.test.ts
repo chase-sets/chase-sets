@@ -314,7 +314,8 @@ it.skipIf(!config)(
       const ts = async (db = inc, c = otherControl) => {
         try {
           return `processed ${(await leased(c, "job:" + job, "gmv-reconciliation-incumbent", () => incumbent(db, c, sources).runOnce({} as never))).processed}`;
-        } catch {
+        } catch (error) {
+          console.info("incumbent failed: " + (error instanceof Error ? error.message : "unknown"));
           return "failed";
         }
       };
