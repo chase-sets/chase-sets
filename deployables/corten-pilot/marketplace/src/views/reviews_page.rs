@@ -27,7 +27,7 @@ use crate::{
     api::ReviewItem,
     app::url,
     auth::Viewer,
-    review::{MOST_REPLY, ReviewPlace, ReviewScreen, other_name, owns, role_in},
+    review::{MOST_REPLY, ReplyRefused, ReviewPlace, ReviewScreen, other_name, owns, role_in},
     reviews::{ReportInput, ReviewsScreen, Which},
     text::{Pilot, ReviewsMsg},
 };
@@ -297,8 +297,33 @@ pub fn ReviewPage<'a>(t: ReviewsMsg, p: Pilot, screen: &'a ReviewScreen) -> impl
                     <Section title={t.detail_reply_title()}>
                         <ReplyForm t={t} p={p} screen={screen} action={&action} />
                     </Section>
+                } else if let Some(refused) = &screen.reply {
+                    <Section title={t.detail_reply_feedback()}>
+                        <ReplyTooLate t={t} p={p} refused={refused} />
+                    </Section>
                 }
             </div>
+        </div>
+    }
+}
+
+/// Why a response was not posted.
+#[component(css = ReviewsPage)]
+fn ReplyNotPosted<'a, C: Render>(p: Pilot, refused: &'a ReplyRefused, children: C) -> impl Render {
+    let (title, text) = match refused.locked {
+        Some(locked) => unsettled(p, locked),
+        None => (p.reviews_response_not_posted(), refused.message.as_str()),
+    };
+    html! { <NotPosted title={title} text={text}>{children}</NotPosted> }
+}
+
+/// A response sent to a review that stopped taking one meanwhile: why, and the words, to copy.
+#[component(css = ReviewsPage)]
+fn ReplyTooLate<'a>(t: ReviewsMsg, p: Pilot, refused: &'a ReplyRefused) -> impl Render {
+    html! {
+        <div class={Stack { gap: Gap::Md }}>
+            <ReplyNotPosted p={p} refused={refused}>{()}</ReplyNotPosted>
+            <textarea class={Textarea {}} rows="4" readonly aria-label={t.detail_reply_feedback()}>{&refused.draft}</textarea>
         </div>
     }
 }
@@ -314,15 +339,11 @@ fn ReplyForm<'a>(t: ReviewsMsg, p: Pilot, screen: &'a ReviewScreen, action: &'a 
     html! {
         <form class={Stack { gap: Gap::Md }} method="post" action={action}>
             if let Some(refused) = refused {
-                if let Some(locked) = locked {
-                    <NotPosted title={unsettled(p, locked).0} text={unsettled(p, locked).1}>{()}</NotPosted>
-                } else {
-                    <NotPosted title={p.reviews_response_not_posted()} text={&refused.message}>
-                        if refused.field {
-                            <p><a href={ReplyFeedbackId.fragment()}>{t.detail_reply_feedback()}</a></p>
-                        }
-                    </NotPosted>
-                }
+                <ReplyNotPosted p={p} refused={refused}>
+                    if refused.field {
+                        <p><a href={ReplyFeedbackId.fragment()}>{t.detail_reply_feedback()}</a></p>
+                    }
+                </ReplyNotPosted>
             }
             <p>{t.detail_reply_description()}</p>
             <input type="hidden" name={f.intent} value="reply">

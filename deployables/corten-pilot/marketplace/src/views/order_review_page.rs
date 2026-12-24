@@ -37,6 +37,9 @@ corten::script::script!(pub mod draft = "order_review_draft.js");
 /// The words' field, which a refusal links to (marketplace's `review-feedback`).
 #[derive(Id)]
 pub struct ReviewFeedbackId;
+/// The stars, which a review sent without one links to.
+#[derive(Id)]
+struct ReviewRatingId;
 /// Resolve this order first?'s heading, focused when it opens.
 #[derive(Id)]
 pub struct ResolveTitleId;
@@ -121,11 +124,14 @@ fn ReviewForm<'a>(t: ReviewsMsg, p: Pilot, screen: &'a OrderReviewScreen) -> imp
                         if refused.field {
                             <p><a href={ReviewFeedbackId.fragment()}>{t.write_feedback()}</a></p>
                         }
+                        if refused.rating {
+                            <p><a href={ReviewRatingId.fragment()}>{t.write_rating()}</a></p>
+                        }
                     </NotPosted>
                 }
             }
             {SubmitKey::field(f.attempt)}
-            <fieldset class={Stars}>
+            <fieldset id={ReviewRatingId} class={Stars} tabindex="-1">
                 <legend class={Legend}>{t.write_rating()}</legend>
                 for n in 1..=5_i64 {
                     <label class={Star}>

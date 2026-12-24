@@ -97,6 +97,13 @@ fn Said<'a>(variant: AlertVariant, title: &'a str, text: &'a str) -> impl Render
     }
 }
 
+/// Why a form was refused, read first when the page comes back.
+#[component(css = SignInPage)]
+fn Refused<'a>(title: &'a str, text: &'a str) -> impl Render {
+    let said = html! { <Said variant={AlertVariant::Destructive} title={title} text={text} /> };
+    html! { <div class={Trouble} tabindex="-1" autofocus>{said}</div> }
+}
+
 /// What the passkey step shows and moves focus to when the browser could not use a passkey.
 #[component(css = SignInPage)]
 fn PasskeyTrouble<'a>(warning: Ref<el::HTMLDivElement>, title: &'a str, text: &'a str) -> impl Render {
@@ -331,7 +338,7 @@ pub fn AccountSelectPage<'a>(p: Pilot, memberships: &'a [Membership], error: Opt
                 <p>{p.sign_in_choose_about()}</p>
             </header>
             if let Some(error) = error {
-                <Said variant={AlertVariant::Destructive} title={p.sign_in_failed()} text={error} />
+                <Refused title={p.sign_in_failed()} text={error} />
             }
             <ul class={Accounts}>
                 for membership in memberships {
@@ -397,7 +404,7 @@ pub fn RegisterPage<'a>(p: Pilot, screen: &'a RegisterScreen) -> impl Render {
             }
             if let Some(error) = screen.error.as_deref().or(screen.social_error) {
                 <div on:connect={screen.failed.map(|reason| analytics::failed(method.key(), reason))}>
-                    <Said variant={AlertVariant::Destructive} title={p.sign_in_register_failed()} text={error} />
+                    <Refused title={p.sign_in_register_failed()} text={error} />
                 </div>
             }
             if let Some((title, text)) = &sent {
@@ -629,11 +636,7 @@ pub fn InvitePage<'a>(p: Pilot, screen: &'a InviteScreen) -> impl Render {
                             <p>{p.sign_in_join_as(email)}</p>
                         </header>
                         if screen.failed_safe {
-                            <Said
-                                variant={AlertVariant::Destructive}
-                                title={p.sign_in_join_failed()}
-                                text={p.sign_in_join_failed_about()}
-                            />
+                            <Refused title={p.sign_in_join_failed()} text={p.sign_in_join_failed_about()} />
                         }
                         <section class={(panel(), Body)}>
                             <nav class={SegmentedLinks { width: SegmentedWidth::Fill }} aria-label={p.sign_in_register_method()}>

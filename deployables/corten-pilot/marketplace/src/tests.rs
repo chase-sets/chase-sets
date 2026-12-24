@@ -21420,6 +21420,7 @@ async fn a_refused_registration_says_why_keeps_what_was_typed_and_names_no_accou
         let page = text(&html);
         assert!(page.contains("We couldn&#39;t create your account") && page.contains(says), "{email}: {page}");
         assert!(!page.contains("already exists"), "{page}");
+        assert!(html.contains(r#"tabindex="-1" autofocus>"#), "{email}: the refusal takes focus: {html}");
         assert!(
             html.contains(r#"value="Someone""#) && !html.contains("hunter22"),
             "the name stays, the password does not: {html}"
@@ -22975,6 +22976,14 @@ fn reviews_sent(pilot: &Pilot) -> Vec<Value> {
         .collect()
 }
 
+/// How many of a review form's five stars are chosen.
+fn stars_chosen(html: &str) -> usize {
+    let inputs = html.split("<input").filter_map(|input| input.split('>').next());
+    let stars: Vec<&str> = inputs.filter(|input| input.contains(r#"name="rating""#)).collect();
+    assert_eq!(stars.len(), 5, "{html}");
+    stars.iter().filter(|star| star.contains(" checked")).count()
+}
+
 #[tokio::test]
 async fn an_orders_review_form_needs_reputation_manage_and_asks_a_buyer_to_resolve_first() {
     let pilot = Pilot::new().await;
@@ -22984,13 +22993,7 @@ async fn an_orders_review_form_needs_reputation_manage_and_asks_a_buyer_to_resol
     assert_eq!(status, StatusCode::OK, "{html}");
     let words = text(&html);
     assert!(words.contains("Review Card Shop") && words.contains("Tell others how this seller did on order ord_rev."), "{words}");
-    let stars: Vec<&str> = html
-        .split("<input")
-        .filter_map(|input| input.split('>').next())
-        .filter(|input| input.contains(r#"name="rating""#))
-        .collect();
-    assert_eq!(stars.len(), 5, "{html}");
-    assert!(!stars.iter().any(|star| star.contains(" checked")), "no star is chosen for the person: {stars:?}");
+    assert_eq!(stars_chosen(&html), 0, "no star is chosen for the person: {html}");
     assert!(html.contains(r#"<input type="hidden" name="attempt" data-submit value=""#), "the form's attempt: {html}");
     assert!(words.contains("Item not received") && words.contains("Get help with this order"), "{words}");
     assert!(html.contains(r#"href="/account/purchases/ord_rev""#), "Back: {html}");
@@ -23006,7 +23009,8 @@ async fn an_orders_review_form_needs_reputation_manage_and_asks_a_buyer_to_resol
     let (status, _, html) = pilot.send(post(FORM, "reviewer", &keyed("feedback=fine"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("Choose a star rating.") && html.contains(">fine</textarea>"), "{html}");
-    assert!(html.contains(r#"aria-invalid="true""#) && !html.contains(" checked"), "{html}");
+    assert!(html.contains(r#"aria-invalid="true""#) && html.contains(r##"href="#review-rating""##), "{html}");
+    assert_eq!(stars_chosen(&html), 0, "{html}");
     // Two stars asks first, with nothing sent.
     let (status, _, html) = pilot.send(post(FORM, "reviewer", "rating=2&feedback=meh", false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
@@ -23299,6 +23303,13 @@ async fn a_reply_is_read_after_its_receipt_and_a_refused_one_keeps_its_words() {
     let (status, _, html) = pilot.send(send("intent=reply&feedback=twice")).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("This review already has a response."), "the API's words: {html}");
+    // The review stopped taking a response before this one came: why, and the words to copy, but no form.
+    let late = post(&format!("{REVIEWS}/rev_replied"), "reviewer", &keyed("intent=reply&feedback=twice"), false);
+    let (status, _, html) = pilot.send(late).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("This review already has a response.") && html.contains(" autofocus>"), "{html}");
+    assert!(html.contains("readonly") && html.contains(">twice</textarea>"), "the words are kept: {html}");
+    assert!(!html.contains("Post response") && !html.contains(r#"value="reply""#), "nothing to send: {html}");
 
     // An answer lost on the way is looked up by its attempt: not observed keeps the words to post
     // again; committed is the review read again; one that cannot be confirmed, or another reply's

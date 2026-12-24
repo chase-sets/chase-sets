@@ -1916,6 +1916,29 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
   await audit(main, "Resolve this order first");
   await capture(page, "review-write-resolve", theme, js);
 
+  // A refused form comes back with why first, and what was typed still in it.
+  const refused = async (words, name) => {
+    const why = main.locator("[tabindex='-1']:focus");
+    await expect(why).toContainText(words);
+    await expect(why).toBeInViewport({ ratio: 1 });
+    await audit(main, name);
+    await capture(page, name, theme, js);
+  };
+  await visit(page, "/account/reviews/rev_good");
+  await main.getByLabel("Your response").fill("See http://odd.example");
+  await main.getByRole("button", { name: "Post response" }).tap();
+  await refused("Links must start with https://", "review-reply-refused");
+  await expect(main.getByLabel("Your response")).toHaveValue("See http://odd.example");
+  await page.context().clearCookies({ name: "chase_sets_session" });
+  await visit(page, "/register?registrationMethod=password");
+  await main.getByLabel("Display name").fill("Someone");
+  await main.getByLabel("Email").fill("taken@example.test");
+  await main.getByLabel("Password").fill("hunter22-long");
+  await main.getByRole("button", { name: "Create account" }).tap();
+  await refused("If you already have an account, sign in instead.", "register-refused");
+  await expect(main.getByLabel("Email")).toHaveValue("taken@example.test");
+  await expect(main.getByLabel("Password")).toHaveValue("");
+
   await as("watcher");
   await look([
     ["notifications", "/account/notifications", "Notifications"],
