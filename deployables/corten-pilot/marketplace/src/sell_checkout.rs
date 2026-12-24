@@ -38,8 +38,8 @@ use serde_json::json;
 use crate::{
     api::{
         ApiError, CheckoutSessions as _, ConfirmError, LabelChoice, ReadinessDecisions, ReadinessEntry, ReadinessError,
-        SaleEstimate, SaleEstimateLine, SavedAddress, SellList as _, SellListConfirmation, SellListReview, SellListRow, SellListSnapshot, SellPayoutReadiness,
-        SellerChoices, ShipFromChoice,
+        SaleEstimate, SaleEstimateLine, SavedAddress, SellList as _, SellListConfirmation, SellListReview, SellListRow,
+        SellListSnapshot, SellPayoutReadiness, SellerChoices, ShipFromChoice,
     },
     app::{Shared, read_failed, sign_in_back_to, url},
     auth::Session,
