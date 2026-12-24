@@ -53,6 +53,7 @@
     "inventory.commit-import-batch",
     "inventory.adjust-item",
     "inventory.get-mutation-attempt",
+    "channels.get-sale-earnings",
     "marketplace.get-seller-attention-queue",
     "marketplace.get-unlisted-stock-review",
     "marketplace.start-unlisted-stock-review",

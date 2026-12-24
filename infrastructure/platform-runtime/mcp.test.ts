@@ -532,6 +532,7 @@ describe("MCP runtime routes", () => {
     const body = (await response.json()) as { tools: Array<{ name: string; annotations: { availability: string } }> };
     expect(body.tools.map((tool) => tool.name).sort()).toEqual([
       "authenticity.get-case-status",
+      "channels.get-sale-earnings",
       "checkout.add-cart-line",
       "checkout.cancel-session",
       "checkout.get-cart",
