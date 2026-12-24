@@ -165,7 +165,7 @@ async function checkInvitation(page, width) {
   }
 }
 
-async function capture(page, name) {
+async function capture(page, name, fullPage = false) {
   await page.evaluate(async () => {
     await document.fonts.ready;
     await Promise.all(
@@ -177,7 +177,39 @@ async function capture(page, name) {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   assert.ok(overflow <= 1, name + " overflows by " + overflow + "px");
   const path = fileURLToPath(new URL("../../../artifacts/corten-pilot/" + name + ".png", import.meta.url));
-  await page.screenshot({ path, animations: "disabled" });
+  await page.screenshot({ path, animations: "disabled", fullPage });
+}
+
+// The pages a visitor opens next, and the parts of the landing page no other picture shows.
+async function checkOtherPages(width) {
+  const page = await open(width);
+  for (const theme of ["dark", "light"]) {
+    await page.context().addCookies([{ name: "chase_sets_color_mode", value: theme, url: origin }]);
+    for (const [name, path, status] of [
+      ["compare", "/compare/ebay?price=40&cards=3", 200],
+      ["help", "/help", 200],
+      ["help-category", "/help/selling", 200],
+      ["welcome", "/welcome?signup=wls_01&role=sell", 200],
+      ["missing", "/no-such-page", 404],
+    ]) {
+      const response = await page.goto(path);
+      assert.equal(response.status(), status, path);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await capture(page, `public-${name}-${theme}-${width}`, true);
+    }
+    await page.goto("/");
+    const part = async (locator, name) => {
+      await expect(locator).toBeVisible();
+      const file = `public-${name}-${theme}-${width}.png`;
+      const path = fileURLToPath(new URL("../../../artifacts/corten-pilot/" + file, import.meta.url));
+      await locator.screenshot({ path, animations: "disabled" });
+    };
+    await part(page.getByRole("region", { name: "Marketplace announcements" }), "announcements");
+    await part(page.locator('section[data-section="founders_offer"]'), "founders_offer");
+    await page.locator('section[data-section="game_roster"]').evaluate((section) => section.scrollIntoView());
+    await part(page.locator(`[data-sticky="${width < 768 ? "mobile" : "desktop"}"]`), "sticky");
+  }
+  await page.context().close();
 }
 
 async function auditMain(page, name) {
@@ -480,6 +512,7 @@ try {
     if (choice === "dark") await choose(history, "Light", "Dark", null);
   }
   await history.context().close();
+  for (const width of [390, 1280]) await checkOtherPages(width);
   const noScript = await open(390, false);
   await choose(noScript, "Light", "Dark", null, false);
   await noScript.reload();
