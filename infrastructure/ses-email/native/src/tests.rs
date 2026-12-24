@@ -24,7 +24,10 @@ fn reply(status: &str, headers: &str, body: &str) -> String {
 
 /// Answers one request after another with `replies` and returns the result with
 /// every request's head and body.
-async fn sent(email: &Email<'_>, replies: &[String]) -> (Result<Sent, Error>, Vec<(String, Value)>) {
+async fn sent(
+    email: &Email<'_>,
+    replies: &[String],
+) -> (Result<Sent, Error>, Vec<(String, Value)>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let ses = Ses::new(SETTINGS, Some(&base)).unwrap();
@@ -156,10 +159,11 @@ async fn an_email_is_sent_as_the_incumbent_sends_it() {
 async fn the_signed_host_is_the_one_asked() {
     let to = addresses(&["a@example.test"]);
     let (_, asked) = sent(&email(&to), &[reply("200 OK", "", ACCEPTED)]).await;
-    let host = asked[0]
-        .0
-        .lines()
-        .find_map(|line| line.to_ascii_lowercase().strip_prefix("host: ").map(str::to_owned));
+    let host = asked[0].0.lines().find_map(|line| {
+        line.to_ascii_lowercase()
+            .strip_prefix("host: ")
+            .map(str::to_owned)
+    });
     let ses = Ses::new(SETTINGS, Some(&format!("http://{}", host.clone().unwrap()))).unwrap();
     assert_eq!(Some(ses.host), host);
     let own = Ses::new(SETTINGS, None).unwrap();
@@ -223,7 +227,11 @@ async fn only_an_email_ses_did_not_take_is_tried_again() {
     let long = " ".repeat(LARGEST_REPLY + 1);
     for (text, error, code) in [
         (
-            reply("400 Bad Request", rejected, r#"{"message":"a@example.test"}"#),
+            reply(
+                "400 Bad Request",
+                rejected,
+                r#"{"message":"a@example.test"}"#,
+            ),
             Error::Refused(400, Some("MessageRejected".into())),
             "ses-refused-400-MessageRejected",
         ),
@@ -237,9 +245,21 @@ async fn only_an_email_ses_did_not_take_is_tried_again() {
             Error::Refused(302, None),
             "ses-refused-302",
         ),
-        (reply("200 OK", "", "{}"), Error::Unreadable, "ses-unreadable"),
-        (reply("200 OK", "", r#"{"MessageId":""}"#), Error::Unreadable, "ses-unreadable"),
-        (reply("200 OK", "", &long), Error::Unreadable, "ses-unreadable"),
+        (
+            reply("200 OK", "", "{}"),
+            Error::Unreadable,
+            "ses-unreadable",
+        ),
+        (
+            reply("200 OK", "", r#"{"MessageId":""}"#),
+            Error::Unreadable,
+            "ses-unreadable",
+        ),
+        (
+            reply("200 OK", "", &long),
+            Error::Unreadable,
+            "ses-unreadable",
+        ),
         (cut.to_owned(), Error::NoReply, "ses-no-reply"),
         (String::new(), Error::NoReply, "ses-no-reply"),
     ] {
@@ -266,10 +286,30 @@ fn a_send_ends_within_its_limit() {
 
 #[test]
 fn only_settings_that_can_be_sent_are_taken() {
-    let from = |from_email| Ses::new(Settings { from_email, ..SETTINGS }, None).map(|ses| ses.from);
-    assert_eq!(from("a@example.test").unwrap(), "Chase Sets <a@example.test>");
-    assert_eq!(from(" Shop <a@example.test> ").unwrap(), "Shop <a@example.test>");
-    for wrong in ["", " ", "Chase Sets", "a@example.test\r\nBcc: b@example.test"] {
+    let from = |from_email| {
+        Ses::new(
+            Settings {
+                from_email,
+                ..SETTINGS
+            },
+            None,
+        )
+        .map(|ses| ses.from)
+    };
+    assert_eq!(
+        from("a@example.test").unwrap(),
+        "Chase Sets <a@example.test>"
+    );
+    assert_eq!(
+        from(" Shop <a@example.test> ").unwrap(),
+        "Shop <a@example.test>"
+    );
+    for wrong in [
+        "",
+        " ",
+        "Chase Sets",
+        "a@example.test\r\nBcc: b@example.test",
+    ] {
         assert!(from(wrong).is_none(), "{wrong:?}");
     }
     let taken = |change: fn(&mut Settings<'static>)| {
@@ -285,10 +325,19 @@ fn only_settings_that_can_be_sent_are_taken() {
     assert!(!taken(|s| s.secret_access_key = ""));
     assert!(!taken(|s| s.configuration_set = ""));
     assert!(!taken(|s| s.source_arn = ""));
-    for base in ["http://localhost:8025", "http://[::1]:8025", "https://ses.example.test"] {
+    for base in [
+        "http://localhost:8025",
+        "http://[::1]:8025",
+        "https://ses.example.test",
+    ] {
         assert!(Ses::new(SETTINGS, Some(base)).is_some(), "{base}");
     }
-    for base in ["", "http://ses.example.test", "https://user@example.test", "https://example.test/v2"] {
+    for base in [
+        "",
+        "http://ses.example.test",
+        "https://user@example.test",
+        "https://example.test/v2",
+    ] {
         assert!(Ses::new(SETTINGS, Some(base)).is_none(), "{base}");
     }
 }

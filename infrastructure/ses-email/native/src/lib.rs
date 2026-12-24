@@ -121,9 +121,14 @@ impl Ses {
         let from_email = from_email.trim();
         if region.is_empty()
             || !region.bytes().all(label)
-            || [access_key_id, secret_access_key, configuration_set, source_arn]
-                .iter()
-                .any(|text| text.is_empty() || !text.bytes().all(|b| b.is_ascii_graphic()))
+            || [
+                access_key_id,
+                secret_access_key,
+                configuration_set,
+                source_arn,
+            ]
+            .iter()
+            .any(|text| text.is_empty() || !text.bytes().all(|b| b.is_ascii_graphic()))
             || !from_email.contains('@')
             || from_email.contains(char::is_control)
         {
