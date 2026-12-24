@@ -256,3 +256,11 @@ windows-sys = { version = "0.61", optional = true, features = ["Win32_Foundation
 
 [dev-dependencies]
 chase-sets-event-core-postgres-read-model = { path = "../../../infrastructure/event-core-postgres/native-read-model" }
+
+# Every pass signs in to Postgres again, and a password sign-in hashes 4,096 rounds. Unoptimized, that takes
+# about ten times as long, so a development build would spend most of an idle pass on it.
+[profile.dev.package.postgres-protocol]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3

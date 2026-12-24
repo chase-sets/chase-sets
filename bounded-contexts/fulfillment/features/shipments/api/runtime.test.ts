@@ -630,7 +630,7 @@ function createPostageOperationDb(shipmentRow = createPackedShipmentRow()) {
 
 function createAuthoritativeVoidOperationDb(
   input: Readonly<{
-    status: "reserved" | "provider-succeeded";
+    status: "reserved" | "provider-succeeded" | "failed-safe";
     providerResult: Readonly<{ refundStatus: "refunded" | "rejected"; refundReference: string; voidedAt: string }>;
     reserveAsExisting?: boolean;
   }>,
@@ -2651,6 +2651,39 @@ describe("fulfillment shipment runtime", () => {
 
       expect(providerVoid).not.toHaveBeenCalled();
       expectStoredOriginalLabelFact(readAllEvents);
+    });
+
+    it("tells a retry that its void was closed before it reached the carrier", async () => {
+      const { eventStore } = createInMemoryEventStore();
+      const providerVoid = vi.fn();
+      const services = createFulfillmentShipmentRuntime({
+        eventStore,
+        checkpointStore: createCheckpointStore(),
+        db: createAuthoritativeVoidOperationDb({
+          status: "failed-safe",
+          providerResult: terminalResult,
+          reserveAsExisting: true,
+        }) as never,
+        postageLabelProvider: {
+          providerName: "synthetic-postage",
+          providerMode: "test",
+          purchaseUspsLabel: vi.fn(),
+          voidLabel: providerVoid,
+        },
+      });
+      await seedAttachedShipmentAggregate(services, context);
+
+      await expect(
+        services.voidLabel(
+          {
+            shipmentId: "shp_1",
+            sellerAccountId: "acc_seller",
+            mutationAttemptId: "118f47d2-9d2a-4d68-8f33-6fb718c7829b",
+          },
+          context,
+        ),
+      ).rejects.toThrow("Postage label void was closed before it reached the carrier. Start a new one.");
+      expect(providerVoid).not.toHaveBeenCalled();
     });
 
     it("stores the terminal fact when operation reconciliation finalizes the provider result", async () => {

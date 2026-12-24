@@ -315,12 +315,11 @@ describe("render platform Helm values", () => {
         componentEnvValue(values.components["platform-api"], "CHASE_SETS_CHECKOUT_CLOSED"),
     ).toBe("false");
     expect(production.global.envOverrides.CHASE_SETS_CHECKOUT_CLOSED).toBe("true");
-    // Offer lifecycle producers stay closed until a reviewed change opens them after the worker rollout.
+    // Offer lifecycle producers are open on staging. Production and previews stay closed until a reviewed change.
     expect(componentEnvValue(values.components["platform-api"], "CHASE_SETS_OFFER_LIFECYCLE_OPEN")).toBe("false");
-    expect(
-      staging.components["platform-api"].envOverrides?.CHASE_SETS_OFFER_LIFECYCLE_OPEN ??
-        staging.global?.envOverrides?.CHASE_SETS_OFFER_LIFECYCLE_OPEN,
-    ).toBeUndefined();
+    expect(staging.components["platform-api"].envOverrides.CHASE_SETS_OFFER_LIFECYCLE_OPEN).toBe("true");
+    expect(production.global.envOverrides.CHASE_SETS_OFFER_LIFECYCLE_OPEN).toBeUndefined();
+    expect(production.components["platform-api"].envOverrides?.CHASE_SETS_OFFER_LIFECYCLE_OPEN).toBeUndefined();
     for (const filename of [
       "infrastructure/helm/platform/values.yaml",
       "infrastructure/helm/platform/runtime-values.json",
@@ -992,7 +991,7 @@ describe("render platform Helm values", () => {
     });
     expect(stagingValues.components["platform-api"]).toMatchObject({
       replicas: 2,
-      envOverrides: { PROJECTION_INLINE_APPLY_ENABLED: "true" },
+      envOverrides: { PROJECTION_INLINE_APPLY_ENABLED: "true", CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true" },
       resources: {
         requests: { cpu: "250m", memory: "1536Mi" },
         limits: { cpu: "1", memory: "1536Mi" },
