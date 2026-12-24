@@ -885,6 +885,10 @@
       "requiredPermissions": ["support.manage"]
     }
   ],
+  "mcpCapabilities": {
+    "tools": [{ "name": "channels.get-sale-earnings", "ownerSlice": "sale-earnings" }],
+    "resources": []
+  },
   "readAfterWriteRouteInventory": [
     {
       "id": "channels.activation-to-manual-sync",

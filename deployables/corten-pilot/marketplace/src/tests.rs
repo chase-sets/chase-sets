@@ -11624,14 +11624,14 @@ async fn a_label_is_bought_from_its_page_with_the_service_addresses_and_package_
         )
     };
     let form = format!(
-        "attempt={ATTEMPT}&intent=buy-label&service_level=PRIORITY{}{}&override_reason=Suite\
+        "attempt={ATTEMPT}&intent=buy-label&service_level=Priority{}{}&override_reason=Suite\
          &package_length_inches=8.5&package_width_inches=&package_height_inches=2&package_weight_ounces=x",
         address("sender"),
         address("recipient"),
     );
     pilot.send(post("/account/sales/shipments/shp_lbl", "shipper", &form, false)).await;
     let body: Value = serde_json::from_str(&center_writes(&pilot)[1].2).unwrap();
-    assert_eq!(body["serviceLevel"], "PRIORITY");
+    assert_eq!(body["serviceLevel"], "Priority");
     assert_eq!((body["senderName"].as_str(), body["senderCountry"].as_str()), (Some("Chase Sets"), Some("US")));
     assert_eq!(body["recipientStreet1"], "1 Seller Way");
     assert_eq!(body["recipientStreet2"], "", "an empty field is sent as typed");
@@ -11670,7 +11670,7 @@ async fn a_parcels_label_form_is_filled_from_the_shipments_addresses() {
     ] {
         assert!(html.contains(&format!(r#"name="{name}" value="{value}""#)), "{name}: {html}");
     }
-    assert!(html.contains(r#"<option value="USPS_GROUND_ADVANTAGE" selected>"#), "{html}");
+    assert!(html.contains(r#"<option value="GroundAdvantage" selected>"#), "{html}");
 }
 
 #[tokio::test]
@@ -11687,13 +11687,13 @@ async fn a_refused_action_on_its_page_says_why_and_keeps_what_was_typed() {
 
     // A refused label keeps every field, with the addresses open to correct.
     let form = format!(
-        "attempt={ATTEMPT}&intent=buy-label&service_level=PRIORITY&recipient_street1=9+New+Road&override_reason=Moved\
+        "attempt={ATTEMPT}&intent=buy-label&service_level=Priority&recipient_street1=9+New+Road&override_reason=Moved\
          &package_weight_ounces=12"
     );
     let (status, _, html) = pilot.send(post("/account/sales/shipments/shp_parcel", "shipper", &form, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     for kept in [
-        r#"<option value="PRIORITY" selected>"#,
+        r#"<option value="Priority" selected>"#,
         r#"name="recipient_street1" value="9 New Road""#,
         r#"name="package_weight_ounces" value="12""#,
         ">Moved</textarea>",
