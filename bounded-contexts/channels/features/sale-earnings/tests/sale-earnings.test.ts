@@ -1,3 +1,4 @@
+import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import { findMcpTool } from "@chase-sets/platform-runtime/mcp-contracts";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
@@ -221,6 +222,15 @@ describe("the earnings tool", () => {
     const { read, answer } = call({ accountId: "acc_1" });
     await answer;
     expect(read).toHaveBeenCalledWith({ tenantId: "tnt_1", accountId: "acc_1", days: 30, offset: 0 });
+  });
+
+  // The page also needs channels.view. No agent scope grants it, so the tool cannot ask for it; this keeps the two
+  // open to the same people.
+  it("is open only to roles that can open the page", () => {
+    const roles = Object.values(ROLE_PERMISSIONS).map((permissions) => new Set<string>(permissions));
+    const allowed = roles.filter((role) => saleEarningsPermissions.every((permission) => role.has(permission)));
+    expect(allowed).not.toHaveLength(0);
+    expect(allowed.every((role) => role.has("channels.view"))).toBe(true);
   });
 
   it.each(all)("refuses someone without %s", async (missing) => {
