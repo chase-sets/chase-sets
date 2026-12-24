@@ -27,12 +27,19 @@ const batch = imports + "/imb_1";
 const unlisted = "/account/inventory/unlisted";
 const item = "/account/inventory/items/inv_1";
 const sales = "/account/sales/shipments";
+const create = "/account/listings/new?inventoryItemId=";
 
 async function capture(page, name, theme, js = true) {
   await page.evaluate(() => document.fonts.ready);
   const width = page.viewportSize().width;
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-  assert.ok(overflow <= 1, name + " overflows by " + overflow + "px at " + width);
+  const wide = await page.evaluate(() =>
+    Array.from(document.querySelectorAll("main *"))
+      .filter((node) => node.checkVisibility() && node.getBoundingClientRect().right > innerWidth + 1)
+      .slice(0, 5)
+      .map((node) => `${node.localName}.${node.className}`),
+  );
+  assert.ok(overflow <= 1, `${name} overflows by ${overflow}px at ${width}: ${wide.join(", ")}`);
   const forced = await page.evaluate(() => matchMedia("(forced-colors: active)").matches);
   const suffix = (js ? "" : "-no-script") + (forced ? "-forced" : "");
   const file = new URL(`../../../artifacts/corten-pilot/shop-${name}-${theme}-${width}${suffix}.png`, import.meta.url);
@@ -670,6 +677,12 @@ async function panels(width, theme) {
     ["payment", "payer", "/account/payments/pay_1"],
     ["pricing-health", "pricer", "/account/desk/pricing-health"],
     ["pricing-health-checking", "pricer", "/account/desk/pricing-health?policyId=rpp_busy"],
+    ["repricing", "pricer", "/account/desk/repricing"],
+    ["repricing-create", "pricer", "/account/desk/repricing?create=1"],
+    ["repricing-policy", "pricer", "/account/desk/repricing/pol_1"],
+    ["repricing-suggestions", "pricer", "/account/repricing"],
+    ["repricing-file", "lister", "/account/bulk-reprice"],
+    ["repricing-file-done", "lister", "/account/bulk-reprice?jobId=job_done"],
     ["import-check", "seller", imports + "/imb_check"],
     ["unlisted", "unlisted_ready", unlisted],
     ["unlisted-done", "unlisted_done", unlisted],
@@ -678,6 +691,10 @@ async function panels(width, theme) {
     ["sales", "merchant", "/account/sales"],
     ["sales-empty", "first_sale_channels", "/account/sales"],
     ["purchases", "shopper", "/account/purchases"],
+    ["channels", "channeler", "/account/channels"],
+    ["channel-sync", "channeler", "/account/channels/publication/conn_active"],
+    ["channel-sync-new", "channeler", "/account/channels/publication/conn_new"],
+    ["channel-sync-held", "channeler", "/account/channels/conn_held_basis"],
     ["sync-download", "channeler", "/account/channels/conn_active", "Manual TCGplayer sync"],
     ["sync-uploading", "channeler", "/account/channels/conn_uploading", "Manual TCGplayer sync"],
     ["sync-confirming", "channeler", "/account/channels/conn_confirming", "Manual TCGplayer sync"],
@@ -708,6 +725,19 @@ async function panels(width, theme) {
     ["shipment-ready", "shipper", sales + "/shp_rtd"],
     ["shipment-problem", "shipper", sales + "/shp_ex"],
     ["shipment-sold", "shipper", sales + "/shp_done"],
+    ["sell-list-photos", "lister", "/account/sell-list", "A photo of the front"],
+    ["create", "lister", "/account/listings/new"],
+    ["create-photos", "lister", create + "inv_bare", "Photos needed"],
+    ["create-price", "lister", create + "inv_etb&priceAmount=45.00&preview=1", "Create and publish"],
+    ["listing", "lister", "/account/listings/lst_active"],
+    ["listing-draft", "lister", "/account/listings/lst_draft"],
+    ["listing-photos", "lister", "/account/listings/lst_draft", "Photos"],
+    ["listing-unpriced", "lister", "/account/listings/lst_unpriced"],
+    ["listing-paused", "lister", "/account/listings/lst_paused"],
+    ["listing-paused-stock", "lister", "/account/listings/lst_paused_stock"],
+    ["listing-paused-channel", "lister", "/account/listings/lst_paused_channel"],
+    ["listing-withdrawn", "lister", "/account/listings/lst_withdrawn"],
+    ["listing-reader", "lookout", "/account/listings/lst_active"],
   ]) {
     await context.addCookies([
       { name: "chase_sets_session", value: session, url: origin },
@@ -740,9 +770,15 @@ async function panels(width, theme) {
     }
     if (name === "shipment-ready") await foldedAction(page);
     if (name === "shipment-label") await foldedAddress(page);
+    if (name === "listing") await foldedChange(page);
+    if (name === "create") await stockChoices(page);
+    if (name === "sell-list-photos") await openAround(page.locator('input[name="listingPhoto"]').first());
     await audit(page, page.locator("main"), theme);
     if (heading) {
-      const target = page.getByRole("heading", { name: heading });
+      const target = page
+        .getByRole("heading", { name: heading })
+        .or(page.getByText(heading, { exact: true }))
+        .first();
       await target.evaluate((node) => {
         node.style.scrollMarginTop = "9rem";
         node.scrollIntoView({ block: "start", behavior: "instant" });
@@ -876,6 +912,38 @@ async function foldedAction(page) {
   await expect(page.getByRole("button", { name: "Void label", exact: true })).toBeHidden();
 }
 
+// Opens every fold around a control, outermost first, as a person would.
+async function openAround(control) {
+  const closed = control.locator("xpath=ancestor::details[not(@open)]");
+  while (await closed.count()) await closed.first().locator("> summary").click();
+  await expect(control).toBeVisible();
+}
+
+// What a listing says now is on its folded forms, and the button that saves is there once one opens.
+async function foldedChange(page) {
+  const change = page.locator("details").filter({ hasText: "Change quantity" });
+  const save = page.getByRole("button", { name: "Save quantity", exact: true });
+  await expect(save).toBeHidden();
+  await change.locator("summary").click();
+  await expect(save).toBeVisible();
+}
+
+// Choosing stock, then going back to none, redraws the form around the select without hiding it.
+async function stockChoices(page) {
+  const stock = page.locator('select[name="inventoryItemId"]');
+  await openAround(stock);
+  for (const [value, says] of [
+    ["inv_etb", "Selling from your stock"],
+    ["", null],
+  ]) {
+    await stock.selectOption(value);
+    if (says) await expect(page.getByText(says, { exact: true })).toBeVisible();
+    else await expect(page.locator("#notice-message")).toBeEmpty();
+    await expect(stock).toBeVisible();
+    await expect(stock).toHaveValue(value);
+  }
+}
+
 // A complete address is one line. One that loses a required field cannot fold out of sight.
 async function foldedAddress(page) {
   const group = page.locator("details").filter({ has: page.locator('input[name="recipient_city"]') });
@@ -929,6 +997,80 @@ async function steadyRows() {
   await page.close();
 }
 
+// A stack of cards is counted in from one page: with or without a script, by touch or by keyboard.
+async function intake(width, theme, js) {
+  const context = await browser.newContext({
+    baseURL: origin,
+    viewport: { width, height: width < 600 ? 844 : 920 },
+    colorScheme: theme,
+    javaScriptEnabled: js,
+    serviceWorkers: "block",
+  });
+  await context.route("**/*", (route) =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+  );
+  await context.addCookies([
+    { name: "chase_sets_session", value: "intake_two", url: origin },
+    { name: "chase_sets_color_mode", value: theme, url: origin },
+  ]);
+  const page = await context.newPage();
+  await visit(page, "/account/inventory/add");
+  const main = page.locator("main");
+  const search = main.getByRole("searchbox");
+  await search.fill("time");
+  await search.press("Enter");
+  const counts = main.getByRole("textbox", { name: /^Copies of / });
+  await expect(counts).toHaveCount(49);
+  await expect(counts.first()).toHaveValue("");
+  await main.getByLabel("Add them to").selectOption({ label: "Main shelf" });
+
+  await counts.nth(0).fill("4");
+  await counts.nth(0).press("Enter");
+  if (js) {
+    await expect(counts.nth(1)).toBeFocused();
+    await counts.nth(1).pressSequentially("2");
+    await counts.nth(1).press("Enter");
+    await expect(counts.nth(2)).toBeFocused();
+  }
+  // Without a script Enter searches again, which adds nothing and keeps what was typed.
+  await expect(counts.nth(0)).toHaveValue("4");
+  await expect(main.getByLabel("Add them to")).toHaveValue("loc_main");
+
+  const add = main.getByRole("button", { name: "Add to inventory", exact: true });
+  await expect(add).toBeInViewport({ ratio: 1 });
+  if (width < 600) {
+    const reached = await add.boundingBox();
+    const dock = await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox();
+    assert.ok(reached.y + reached.height <= dock.y + 1, `the add button clears the bottom bar at ${width}`);
+  }
+  if (js) {
+    // A count reached by keyboard is never under the button that stays in view.
+    for (let at = 3; at < 16; at++) {
+      await counts.nth(at).focus();
+      const [field, bar] = [await counts.nth(at).boundingBox(), await add.boundingBox()];
+      assert.ok(field.y + field.height <= bar.y + 1, `count ${at} is clear of the add button at ${width}`);
+    }
+    await audit(page, main, theme);
+  }
+  await capture(page, "stock-intake", theme, js);
+
+  await main.getByRole("button", { name: "Next page", exact: true }).click();
+  await expect(main.getByText("51 to 100 of 120")).toBeVisible();
+  const kept = main.getByText(/counted, not on this page$/);
+  await kept.click();
+  const carried = main.getByRole("textbox", { name: "Copies of Card 1", exact: true });
+  await expect(carried).toHaveValue("4");
+  await carried.fill("many");
+  await add.click();
+  await expect(main.getByText("Type a whole number, up to 10,000.")).toBeVisible();
+  await capture(page, "stock-intake-error", theme, js);
+  await main.getByRole("textbox", { name: "Copies of Card 1", exact: true }).fill("3");
+  await add.click();
+  await expect(page).toHaveURL(/after_write=/);
+  await expect(main.getByText(/counted, not on this page$/)).toHaveCount(0);
+  await context.close();
+}
+
 // Move the second listing into first place using the real server's next window of
 // fixture rows. A live patch must not transfer keyboard focus to a different offer.
 async function liveListingFocus() {
@@ -972,6 +1114,10 @@ try {
   await seller(390, "dark", true, "active");
   for (const width of [390, 1280, 320, 768]) {
     for (const theme of ["dark", "light"]) await seller(width, theme, true);
+  }
+  await intake(390, "light", false);
+  for (const width of [390, 320, 1280]) {
+    for (const theme of ["dark", "light"]) await intake(width, theme, true);
   }
   for (const width of [320, 390, 768, 1280]) {
     for (const theme of ["dark", "light"]) await panels(width, theme);

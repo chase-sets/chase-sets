@@ -45,6 +45,7 @@ mod command_center_page;
 mod consents_page;
 mod decision_card;
 mod desk_page;
+mod fold;
 mod guest_claim_page;
 mod imports_page;
 mod inventory_item_page;
@@ -71,6 +72,7 @@ mod payment_methods_page;
 mod payment_page;
 mod payment_start_page;
 mod payout_setup_page;
+mod photo_checks;
 mod pick_page;
 mod postage_page;
 mod pricing_health_page;
@@ -93,10 +95,12 @@ mod shipment_page;
 mod shipping_setup_page;
 mod sign_in_page;
 mod sku_review_page;
+mod stock_intake_page;
 mod stripe_paper;
 mod submitted_offers_page;
 mod support_list_page;
 mod support_page;
+mod take_home_line;
 mod team_page;
 mod turnaround_page;
 mod unlisted_stock_page;
@@ -124,6 +128,7 @@ pub use command_center_page::CommandCenterPage;
 pub use consents_page::ConsentsPage;
 pub use decision_card::{Decided, DecisionCard, DecisionDraft, DecisionList, NoDecisions, RestockForm, WriteOffForm};
 pub use desk_page::DeskPage;
+pub use fold::Fold;
 pub use guest_claim_page::GuestClaimPage;
 pub(crate) use guest_claim_page::title as guest_claim_title;
 pub use imports_page::ImportsPage;
@@ -138,7 +143,7 @@ pub use listing_page::{
     ListingGone, ListingNotice, ListingPage, fulfillment, grouped, listing_json_ld, listing_live_parts, listing_price, unbuyable,
 };
 pub use listing_recovery_notice::ListingRecoveryNotice;
-pub use location_card::{ArchiveForm, CardList, CreateForm, Fold, LocationCard, UpdateForm};
+pub use location_card::{ArchiveForm, CardList, CreateForm, LocationCard, UpdateForm};
 pub use market_following::MarketFollowing;
 pub use market_nav::{CartBadge, MarketNav, MarketPhoneNav};
 pub use money_page::{MoneyPage, PayoutPage, PayoutPreparing};
@@ -154,6 +159,7 @@ pub use payment_methods_page::PaymentMethodsPage;
 pub use payment_page::{PaymentContent, PaymentNotice, PaymentPage, PaymentWatch};
 pub use payment_start_page::{PaymentStartMissing, PaymentStartPage};
 pub use payout_setup_page::{PayoutSetupAccessRequired, PayoutSetupPage};
+pub use photo_checks::PhotoChecks;
 pub use pick_page::{PickNotice, PickPage};
 pub use postage_page::PostagePage;
 pub use pricing_health_page::PricingHealthPage;
@@ -178,9 +184,11 @@ pub use shipment_page::{ShipmentList, ShipmentPage};
 pub use shipping_setup_page::ShippingSetupPage;
 pub use sign_in_page::{AccountSelectPage, InvitePage, MagicLinkFailed, RegisterPage, SignInPage};
 pub use sku_review_page::SkuReviewPage;
+pub use stock_intake_page::StockIntakePage;
 pub use submitted_offers_page::{SubmittedOfferPage, SubmittedOfferPreparing, SubmittedOffersPage, submitted_offers_live_parts};
 pub use support_list_page::SupportListPage;
 pub use support_page::SupportPage;
+pub use take_home_line::TakeHomeLine;
 pub use team_page::TeamPage;
 pub use turnaround_page::TurnaroundPage;
 pub use unlisted_stock_page::UnlistedStockPage;
@@ -227,12 +235,14 @@ pub const INVENTORY: &[Component] = &[
     PageActions,
     Recovery,
     handlers::COMPONENT,
+    Fold,
     LocationCard,
     DecisionCard,
     InventoryPage,
     InventoryItemPage,
     ImportsPage,
     SkuReviewPage,
+    StockIntakePage,
     UnlistedStockPage,
     crate::ledger::LedgerPage,
     listing_new_page::handlers::COMPONENT,
@@ -244,6 +254,7 @@ pub const INVENTORY: &[Component] = &[
 pub const CART: &[Component] = &[
     CartItem,
     CheckoutStartPage,
+    platform::ui::alert::Alert,
     cart_item::handlers::COMPONENT,
     corten_ui::NumberField,
     platform::ui::stepper::Stepper,
@@ -259,7 +270,7 @@ pub const CHECKOUT: &[Component] =
     &[CheckoutPage, stripe_paper::StripePaper, payment_page::stripe::COMPONENT, platform::ui::steps::Steps];
 
 /// Checkout start's components (`/checkout/buy/readiness`).
-pub const CHECKOUT_START: &[Component] = &[CheckoutStartPage];
+pub const CHECKOUT_START: &[Component] = &[CheckoutStartPage, platform::ui::alert::Alert];
 
 /// The item page's components (`/items`): its stylesheet, the Sales tab's chart, the kit's
 /// Stats for its figures, its Segmented for the rail's side and the chart's range, corten-ui's handler that makes Add to List's dialog modal when the
@@ -276,6 +287,7 @@ pub const ITEM: &[Component] = &[
     corten_ui::dialog::COMPONENT,
     item_detail::analytics::COMPONENT,
     CheckoutStartPage,
+    platform::ui::alert::Alert,
 ];
 
 /// Search's components (the home page, `/search`, `/categories`, and `/sets` for its cards): its
@@ -337,23 +349,30 @@ pub const AGENTS: &[Component] = &[AgentsPage, corten_ui::CopyButton];
 pub const SESSIONS: &[Component] = &[SessionsPage];
 
 /// Create listing's page and its script.
-pub const NEW_LISTING: &[Component] = &[NewListingPage, listing_new_page::handlers::COMPONENT];
+pub const NEW_LISTING: &[Component] = &[NewListingPage, listing_new_page::handlers::COMPONENT, Fold, PhotoChecks, TakeHomeLine];
 
 /// The seller's listings (`/account/listings`): the list with its script, a listing's page, what
-/// came of a change to either in the kit's alert and buttons, and Create listing's stylesheet for
+/// came of a change to either in the kit's alert and buttons, the folds and form parts a listing's
+/// page draws, and Create listing's stylesheet for
 /// its "Account access required" page (`ListingAccessRequired`).
 pub const SELLER_LISTING: &[Component] = &[
     SellerListingsPage,
     seller_listings_page::handlers::COMPONENT,
     SellerListingPage,
+    PhotoChecks,
+    TakeHomeLine,
     ListingRecoveryNotice,
+    Fold,
     platform::ui::alert::Alert,
+    platform::ui::dialog::Dialog,
+    platform::ui::field::Field,
+    platform::ui::select::Select,
     NewListingPage,
 ];
 
 /// The Sell List (`/account/sell-list`) and the Seller Desk's Offers & sell list (`/account/desk/offers`):
 /// its stylesheet. No script: Decline selected's dialog opens with `command="show-modal"`.
-pub const SELL_LIST: &[Component] = &[SellListPage, EmptyState];
+pub const SELL_LIST: &[Component] = &[SellListPage, PhotoChecks, EmptyState];
 
 /// Seller checkout (`/checkout/sell/session/{id}`) and its confirmation: their stylesheet. No script:
 /// each saved detail folds its fields under a `<details>`.
@@ -479,8 +498,13 @@ pub const SALE_SHIPMENTS: &[Component] = &[
 
 /// A listing's public page (`/listings`), and checkout start's page, which a guest's Buy now draws
 /// when it cannot start (`checkout_start::buy_as_guest`).
-pub const LISTING: &[Component] =
-    &[ListingPage, listing_evidence::ListingEvidence, platform::ui::motion::gesture::COMPONENT, CheckoutStartPage];
+pub const LISTING: &[Component] = &[
+    ListingPage,
+    listing_evidence::ListingEvidence,
+    platform::ui::motion::gesture::COMPONENT,
+    CheckoutStartPage,
+    platform::ui::alert::Alert,
+];
 
 /// Signing in's pages (`/sign-in`, `/account/select`): the sign-in page's stylesheet and the
 /// passkey step's script.
@@ -808,7 +832,11 @@ pub fn page<'a>(
             <Notice text={p.load_pending()} />
         }
         // The first location is the only thing to do here; after that, adding one more is not.
-        <Fold title={t.page_create_location()} open={(cards.is_empty() && !screen.pending) || !create.errors.is_empty()}>
+        <Fold
+            title={t.page_create_location()}
+            note={None}
+            open={(cards.is_empty() && !screen.pending) || !create.errors.is_empty()}
+        >
             <CreateForm t={t} p={p} viewer={viewer} draft={&create} enabled={enabled} />
         </Fold>
         if !cards.is_empty() {

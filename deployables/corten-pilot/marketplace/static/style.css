@@ -142,6 +142,23 @@ button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
+/* A file input is as wide as its button and the browser's own words unless it is told its place's width. */
+input[type="file"] {
+  width: 100%;
+  min-width: 0;
+}
+/* The browser draws a file input's button itself, in its own grey; this makes it an outline button. */
+input::file-selector-button {
+  min-height: var(--control-height);
+  margin-inline-end: var(--space-3);
+  padding: var(--control-py) var(--control-px);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: 600 0.875rem/1 var(--font-body);
+  cursor: pointer;
+}
 form[aria-busy="true"] {
   opacity: 0.6;
 }

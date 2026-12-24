@@ -47,6 +47,16 @@ describe("native projection recovery health", () => {
     });
   });
 
+  it("keeps a host degraded while a blocked stream holds its rebuild open", () => {
+    const health = createNativeProjectionRecoveryHealth({ now: () => 1_700_000_000_000 });
+
+    health.recordRecovery("native-group-host", "blocked");
+    expect(health.snapshot()).toMatchObject({ status: "degraded", hosts: [{ lastOutcome: "blocked" }] });
+
+    health.recordRecovery("native-group-host", "recovered");
+    expect(health.snapshot()).toMatchObject({ status: "healthy", hosts: [{ lastOutcome: "recovered" }] });
+  });
+
   it("keeps a pass failure visible until a later recovery", () => {
     const health = createNativeProjectionRecoveryHealth({ now: () => 1_700_000_000_000 });
 

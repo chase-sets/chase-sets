@@ -5,13 +5,14 @@
 // data-patch form, so those GETs answer its parts in place and the photo input keeps its files.
 
 /**
- * A select that changes what the form shows (an item's option, the inventory item): draw again.
+ * A select that changes what the form shows (an item's option, the inventory item): draw again,
+ * with the button of the fold it is in, which keeps that fold open.
  * @param {Event} event
  */
 export function redraw(event) {
   const field = event.target;
   if (!(field instanceof HTMLSelectElement) || !field.hasAttribute("data-redraw") || !field.form) return;
-  const button = field.form.querySelector('button[name="redraw"]');
+  const button = (field.closest("details") ?? field.form).querySelector('button[name="redraw"]');
   if (button instanceof HTMLButtonElement) field.form.requestSubmit(button);
 }
 

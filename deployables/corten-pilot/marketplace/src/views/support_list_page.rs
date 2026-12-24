@@ -698,7 +698,6 @@ fn ReviewStep<'a>(t: SupportMsg, screen: &'a SupportListScreen, intake: &'a Inta
                                 name={f.attachments}
                                 accept={PICTURES}
                                 multiple
-                                capture="environment"
                                 required
                             >
                         </label>
