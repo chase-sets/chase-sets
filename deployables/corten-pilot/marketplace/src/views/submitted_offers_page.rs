@@ -107,6 +107,8 @@ pub fn status_label(t: SubmittedOffersMsg, status: &str) -> String {
 enum Standing {
     Open,
     Following,
+    /// Open, but sellers see none of the account's offers while it is away.
+    Away,
     /// Open, but sellers cannot accept it while its automatic price is paused.
     HeldPaused,
     /// Open, but its automatic price was stopped, so no seller can accept it again.
@@ -117,10 +119,11 @@ enum Standing {
     Other,
 }
 
-fn standing(status: &str, managed: Option<&str>) -> Standing {
+fn standing(status: &str, managed: Option<&str>, away: bool) -> Standing {
     match (status, managed) {
         ("submitted", Some("paused")) => Standing::HeldPaused,
         ("submitted", Some("stopped")) => Standing::HeldStopped,
+        ("submitted", _) if away => Standing::Away,
         ("submitted", Some("active")) => Standing::Following,
         ("submitted", _) => Standing::Open,
         ("paused", _) => Standing::Paused,
@@ -131,8 +134,9 @@ fn standing(status: &str, managed: Option<&str>) -> Standing {
 }
 
 impl Standing {
-    fn held(self) -> bool {
-        matches!(self, Standing::HeldPaused | Standing::HeldStopped)
+    /// Open, but no seller can accept it.
+    fn hidden(self) -> bool {
+        matches!(self, Standing::Away | Standing::HeldPaused | Standing::HeldStopped)
     }
 
     /// Its automatic price is on this page.
@@ -143,9 +147,18 @@ impl Standing {
     fn tone(self) -> BadgeTone {
         match self {
             Standing::Open | Standing::Following => BadgeTone::Primary,
-            Standing::Paused | Standing::HeldPaused | Standing::HeldStopped => BadgeTone::Warning,
+            Standing::Paused | Standing::Away | Standing::HeldPaused | Standing::HeldStopped => BadgeTone::Warning,
             Standing::Accepted => BadgeTone::Success,
             Standing::Withdrawn | Standing::Other => BadgeTone::Neutral,
+        }
+    }
+
+    /// What a card's badge says; the list says once that the buyer is away.
+    fn badge(self, t: SubmittedOffersMsg, p: Pilot, status: &str) -> String {
+        match self {
+            Standing::Away => p.submitted_offers_away_badge().to_owned(),
+            Standing::HeldPaused | Standing::HeldStopped => p.submitted_offers_hold_badge().to_owned(),
+            _ => status_label(t, status),
         }
     }
 
@@ -157,7 +170,7 @@ impl Standing {
             Standing::HeldStopped => p.submitted_offers_hold_stopped(),
             Standing::Paused => p.submitted_offers_paused_about(),
             Standing::Accepted => p.submitted_offers_accepted_about(),
-            Standing::Open | Standing::Withdrawn | Standing::Other => return None,
+            Standing::Open | Standing::Away | Standing::Withdrawn | Standing::Other => return None,
         })
     }
 }
@@ -232,6 +245,7 @@ fn OffersForm<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> 
             <Rows t={t} p={p} screen={screen} />
             <div class={Bar}>
                 <output ref={count} class={Count}></output>
+                <button class={(ghost(), Clear)} type="reset">{p.submitted_offers_clear()}</button>
                 <div class={Choices}>
                     <button class={outline()} type="submit" name={f.lifecycle_action} value="pause">
                         {p.submitted_offers_pause()}
@@ -242,7 +256,6 @@ fn OffersForm<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> 
                     <button class={outline()} type="button" command="show-modal" commandfor={BulkWithdrawId}>
                         {p.submitted_offers_withdraw()}
                     </button>
-                    <button class={ghost()} type="reset">{p.submitted_offers_clear()}</button>
                 </div>
                 <dialog
                     id={BulkWithdrawId}
@@ -331,8 +344,19 @@ fn Rows<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> impl P
     }
     groups.sort_by_key(|(status, _)| order.iter().position(|known| known == status).unwrap_or(order.len()));
     let shown = items.len() as u64;
+    let away = items.iter().any(|o| o.status == "submitted" && o.offers_away);
     html! {
         <div id={SubmittedRowsId}>
+            if away {
+                <div class={Status}>
+                    <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                        <strong>{p.submitted_offers_away_all()}</strong>
+                        if screen.time_away {
+                            <p><a href={url::SellerListings::default()}>{p.submitted_offers_away_change()}</a></p>
+                        }
+                    </Alert>
+                </div>
+            }
             if items.is_empty() {
                 match screen.place.status() {
                     None => {
@@ -400,9 +424,9 @@ fn OfferCard<'a>(
 ) -> impl Render {
     let f = LifecycleForm::FIELDS;
     let (title, id) = (offer.item_title.as_str(), offer.offer_id.as_str());
-    let standing = standing(&offer.status, managed);
+    let standing = standing(&offer.status, managed, offer.offers_away);
     let can: &[&str] = if change { actions(&offer.status) } else { &[] };
-    let label = if standing.held() { p.submitted_offers_on_hold().to_owned() } else { status_label(t, &offer.status) };
+    let label = standing.badge(t, p, &offer.status);
     let rating = rating(p, offer);
     html! {
         <RecordCard
@@ -606,10 +630,11 @@ fn outcome_line(p: Pilot, outcome: &LifecycleOutcome, title: Option<&str>) -> St
 pub fn SubmittedOfferPage<'a>(p: Pilot, screen: &'a OfferScreen) -> impl Render {
     let offer = &screen.offer;
     let (id, title) = (offer.offer_id.as_str(), offer.item_title.as_str());
-    let standing = standing(&offer.status, screen.managed.as_deref());
+    let standing = standing(&offer.status, screen.managed.as_deref(), offer.offers_away);
     let (heading, about) = match standing {
         Standing::Open => (p.submitted_offers_open_title(), p.submitted_offers_open_about()),
         Standing::Following => (p.submitted_offers_open_title(), p.submitted_offers_follows()),
+        Standing::Away => (p.submitted_offers_away_title(), p.submitted_offers_away_about()),
         Standing::HeldPaused => (p.submitted_offers_hold_title(), p.submitted_offers_hold_paused()),
         Standing::HeldStopped => (p.submitted_offers_hold_title(), p.submitted_offers_hold_stopped()),
         Standing::Paused => (p.submitted_offers_paused_title(), p.submitted_offers_paused_about()),
@@ -635,10 +660,13 @@ pub fn SubmittedOfferPage<'a>(p: Pilot, screen: &'a OfferScreen) -> impl Render 
             <Outcomes p={p} outcomes={outcomes} title={|of: &str| (of == id).then_some(title)} />
         }
         <div class={Overview}>
-            <section class={(panel(), Part)} aria-labelledby="offer-standing" data-standing={standing.held().then_some("held")}>
+            <section class={(panel(), Part)} aria-labelledby="offer-standing" data-standing={standing.hidden().then_some("held")}>
                 <h2 id="offer-standing" class={PartTitle}>{heading}</h2>
                 if !about.is_empty() {
                     <p>{about}</p>
+                }
+                if standing == Standing::Away && screen.time_away {
+                    <p><a href={url::SellerListings::default()}>{p.submitted_offers_away_change()}</a></p>
                 }
                 if standing == Standing::Accepted {
                     <RecordActions>
@@ -708,13 +736,18 @@ mod tests {
 
     #[test]
     fn an_open_offer_says_when_its_automatic_price_keeps_sellers_from_accepting_it() {
-        assert_eq!(standing("submitted", None), Standing::Open);
-        assert_eq!(standing("submitted", Some("active")), Standing::Following);
-        assert_eq!(standing("submitted", Some("paused")), Standing::HeldPaused);
-        assert_eq!(standing("submitted", Some("stopped")), Standing::HeldStopped);
+        assert_eq!(standing("submitted", None, false), Standing::Open);
+        assert_eq!(standing("submitted", Some("active"), false), Standing::Following);
+        assert_eq!(standing("submitted", Some("paused"), false), Standing::HeldPaused);
+        assert_eq!(standing("submitted", Some("stopped"), false), Standing::HeldStopped);
+        // Being away hides every open offer; a stopped automatic price outlasts it, so it is said first.
+        assert_eq!(standing("submitted", None, true), Standing::Away);
+        assert_eq!(standing("submitted", Some("active"), true), Standing::Away);
+        assert_eq!(standing("submitted", Some("stopped"), true), Standing::HeldStopped);
+        assert_eq!(standing("paused", None, true), Standing::Paused);
         // An offer that is not open is what its own status says, whatever its automatic price does.
-        assert_eq!(standing("paused", Some("active")), Standing::Paused);
-        assert_eq!(standing("accepted", Some("stopped")), Standing::Accepted);
+        assert_eq!(standing("paused", Some("active"), false), Standing::Paused);
+        assert_eq!(standing("accepted", Some("stopped"), false), Standing::Accepted);
         assert!(ACTIONS.iter().all(|action| actions("submitted").contains(action) || actions("paused").contains(action)));
     }
 }

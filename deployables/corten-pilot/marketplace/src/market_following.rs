@@ -245,9 +245,10 @@ async fn preview(
         return refuse(Problem::Invalid);
     }
     // An offer stays bound to its policy, so one left out of the new terms could never be accepted.
-    let left_out = |id: &str| {
-        offers.iter().any(|o| o.offer_id == id && matches!(o.status.as_str(), "submitted" | "paused"))
-            && selected.iter().all(|o| o.offer_id != id)
+    // One the page does not list (it reads the first 100) may still be open, so it counts too.
+    let left_out = |id: &str| match offers.iter().find(|o| o.offer_id == id) {
+        Some(o) => matches!(o.status.as_str(), "submitted" | "paused") && selected.iter().all(|s| s.offer_id != id),
+        None => true,
     };
     if current.as_ref().and_then(|p| p.authority.as_ref()).is_some_and(|a| a.offers.iter().any(|o| left_out(&o.offer_id))) {
         return refuse(Problem::Invalid);

@@ -325,7 +325,8 @@ fn Review<'a>(
 }
 
 /// One policy: its rule, whether it is on, the offers it prices with their limits, and its steps. When
-/// it prices an offer this page does not show, it is changed on the whole list instead.
+/// it prices an offer this page does not show, it is changed on the whole list instead, and not at all
+/// when that list does not reach the offer either: new terms would leave it out for good.
 #[component(css = MarketFollowing)]
 fn PolicyCard<'a>(
     p: Pilot,
@@ -357,7 +358,8 @@ fn PolicyCard<'a>(
     let change = setup(following, offers, Some(policy));
     // New terms can only name open offers, and one they leave out could never be accepted again.
     let waits = offers.iter().any(|o| o.status == "paused" && change.kept.contains(&o.offer_id.as_str()));
-    let elsewhere = on.partial() && change.kept.iter().any(|kept| offers.iter().all(|o| o.offer_id != *kept));
+    let unlisted = change.kept.iter().any(|kept| offers.iter().all(|o| o.offer_id != *kept));
+    let elsewhere = unlisted && on.partial();
     let changes = match status {
         "paused" => (p.automatic_prices_turn_on_again(), p.automatic_prices_turn_back_on()),
         _ => (p.automatic_prices_change_this(), p.automatic_prices_change()),
@@ -393,7 +395,9 @@ fn PolicyCard<'a>(
                 </RecordActions>
                 if waits {
                     <p class={Hint}>{p.automatic_prices_resume_first()}</p>
-                } else if !elsewhere && !change.offers.is_empty() {
+                } else if unlisted && !elsewhere {
+                    <p class={Hint}>{p.automatic_prices_not_listed()}</p>
+                } else if !unlisted && !change.offers.is_empty() {
                     <Fold title={changes.0} note={None} open={change.refused}>
                         <PolicyForm p={p} setup={&change} on={on} held={held} />
                     </Fold>

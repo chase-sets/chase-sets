@@ -44,7 +44,7 @@ use serde::Deserialize;
 
 use crate::{
     api::{ApiError, LifecycleOutcome, OfferPolicyCalls as _, SubmittedOffer, SubmittedOfferCalls as _, SubmittedOffers},
-    app::{OFFERS_MANAGE, Shared, read_failed, sign_in},
+    app::{LISTINGS_VIEW, OFFERS_MANAGE, Shared, read_failed, sign_in},
     auth::{OfferBuyer, Viewer},
     email_verification,
     items::Raw,
@@ -93,6 +93,8 @@ pub struct OfferScreen {
     pub manage: bool,
     /// The reader may Pause, Resume and Withdraw ([`may_change`]).
     pub change: bool,
+    /// The reader may open the page where time away is set (`listings.view`).
+    pub time_away: bool,
     pub outcomes: Option<Vec<LifecycleOutcome>>,
     pub refusal: Option<&'static str>,
     /// The status of the automatic price it is bound to ([`market_following::managed`]).
@@ -134,6 +136,8 @@ pub struct OffersScreen {
     pub manage: bool,
     /// The reader may Pause, Resume and Withdraw ([`may_change`]).
     pub change: bool,
+    /// The reader may open the page where time away is set (`listings.view`).
+    pub time_away: bool,
     /// What the change before did to each offer.
     pub outcomes: Option<Vec<LifecycleOutcome>>,
     /// The items of changed offers the list does not show: a change can move one out of its status.
@@ -296,8 +300,9 @@ async fn render(
     let elsewhere = elsewhere(config, headers, &offers.items, outcomes.as_deref().unwrap_or_default()).await;
     let managed = market_following::managed(&following.policies);
     let (manage, change) = (may_follow(&viewer.actor), may_change(&viewer.actor));
+    let time_away = viewer.actor.can(LISTINGS_VIEW);
     let following = Some(following);
-    let screen = OffersScreen { offers, place, manage, change, outcomes, elsewhere, refusal, managed, following };
+    let screen = OffersScreen { offers, place, manage, change, time_away, outcomes, elsewhere, refusal, managed, following };
     let p: Pilot = req.t();
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={p.submitted_offers_route_title()} head={()}>
@@ -423,6 +428,7 @@ pub(crate) async fn live(
     let place = route.place;
     let (t, p): (SubmittedOffersMsg, Pilot) = (req.t(), req.t());
     let (manage, change) = (may_follow(&viewer.actor), may_change(&viewer.actor));
+    let time_away = viewer.actor.can(LISTINGS_VIEW);
     let topic = format!("account:{}:offers", viewer.actor.account_id);
     let changes = config.platform.caller(&headers, config.proto, None).changes(&[&topic], since.0);
     let fragments = changes
@@ -460,6 +466,7 @@ pub(crate) async fn live(
                     place,
                     manage,
                     change,
+                    time_away,
                     outcomes: None,
                     elsewhere: BTreeMap::new(),
                     refusal: None,
@@ -564,7 +571,8 @@ async fn render_offer(
     let status = step_status(status, step, &following);
     let managed = market_following::managed(&following.policies).remove(&offer.offer_id);
     let (manage, change) = (may_follow(&viewer.actor), may_change(&viewer.actor));
-    let screen = OfferScreen { offer, manage, change, outcomes, refusal, managed, following };
+    let time_away = viewer.actor.can(LISTINGS_VIEW);
+    let screen = OfferScreen { offer, manage, change, time_away, outcomes, refusal, managed, following };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={p.submitted_offers_offer_route_title()} head={()}>
             <views::SubmittedOfferPage p={p} screen={&screen} />

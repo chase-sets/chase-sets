@@ -1646,6 +1646,7 @@ async function accountPages(js, theme, forcedColors = "none") {
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
   const audit = (part, name) => (js ? auditPanel(page, part, name, theme) : undefined);
   const asks = async (name, button, title) => {
+    await button.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
     await button.tap();
     const dialog = page.getByRole("dialog", { name: title });
     await expect(dialog).toBeVisible();
@@ -1736,6 +1737,7 @@ async function buyerOffers(js, theme, forcedColors = "none") {
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
   const audit = (part, name) => (js ? auditPanel(page, part, name, theme) : undefined);
   const asks = async (name, button, title) => {
+    await button.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
     await button.tap();
     const dialog = page.getByRole("dialog", { name: title });
     await expect(dialog).toBeVisible();
@@ -1770,9 +1772,24 @@ async function buyerOffers(js, theme, forcedColors = "none") {
     }
   }
 
+  // While the buyer is away sellers see none of the open offers, on the list and on an offer's page.
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.context().addCookies([{ name: "chase_sets_session", value: "offers_away", url: origin }]);
+  for (const [name, path] of [
+    ["offers-away", list],
+    ["offer-away", list + "/off_open"],
+  ]) {
+    await visit(page, path);
+    await expect(main.getByRole("link", { name: "Change your time away", exact: true })).toBeVisible();
+    assert(await fits(), name + " fits at 320");
+    await audit(main, name);
+    await capture(page, name, theme, js);
+  }
+  await page.context().addCookies([{ name: "chase_sets_session", value: "trader", url: origin }]);
+
   await page.setViewportSize({ width: 390, height: 844 });
   await visit(page, list);
-  const bar = main.getByRole("button", { name: "Clear", exact: true }).locator("xpath=../..");
+  const bar = main.getByRole("button", { name: "Clear", exact: true }).locator("xpath=..");
   await expect(bar).toBeHidden();
   await main.getByLabel("Select your offer for Pikachu").tap();
   await expect(bar).toBeVisible();
