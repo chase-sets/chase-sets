@@ -180,6 +180,7 @@ components:
     replicas: 2
     envOverrides:
       PROJECTION_INLINE_APPLY_ENABLED: "true"
+      CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true"
     resources:
       requests:
         cpu: "250m"
