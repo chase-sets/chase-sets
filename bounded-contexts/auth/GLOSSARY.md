@@ -198,3 +198,11 @@ Notes:
 
 - Operator Scopes map to no permission, so they never widen an HTTP or commerce actor. An operator capability runs only when Identity's operator authority, reading the actor's Membership aggregate, finds an active `platform-admin` membership for the actor's user and account, and then runs with that authority's role permissions.
 - Registration accepts them from any client, but no OAuth metadata document, connector package or developer portal advertises them, and authorize refuses any request naming one until operator sign-in adds its own consent gate.
+
+## Agent Activity Reason
+
+An **Agent Activity Reason** is the closed value (`reason_code`) that says why a connected agent's call was refused, failed or not run again. It is read from the outcome and diagnostic text the MCP audit log stored, so older activity has one too; text that matches nothing reads as `other`.
+
+Notes:
+
+- The diagnostic text (`reason`) is an open set for operators. Pages word `reason_code` and never print or parse `reason`.
