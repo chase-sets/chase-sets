@@ -439,7 +439,7 @@ describe("shared E2E setup regression and enforcement", () => {
             catalogUatSyntheticRequired: false,
             cortenMarketplaceBrowserRequired: false,
             cortenAdminBrowserRequired: false,
-            cortenPublicBrowserRequired: false,
+            cortenPublicBrowserRequired: changedFiles.includes(helperPath),
             cortenPilotCheckRequired: false,
           });
           for (const mode of ["pull-request", "merge-group"]) {
@@ -1496,6 +1496,7 @@ describe("shared CI gate plan", () => {
       "scripts/dev-system-config.mjs",
       "scripts/platform-compose-ingress.mjs",
       "scripts/browser-e2e-readiness.mjs",
+      "scripts/playwright-chromium-install.mjs",
     ];
     const nearMisses = [
       "README.md",

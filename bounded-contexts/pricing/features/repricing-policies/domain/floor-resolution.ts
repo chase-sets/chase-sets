@@ -1,4 +1,4 @@
-import { addMoneyAmounts, applyBasisPointsToMoneyAmount } from "@chase-sets/primitives/money";
+import { addMoneyAmounts, applyMoneyRatio } from "@chase-sets/primitives/money";
 import type { RepricingFloor } from "./domain";
 
 /**
@@ -24,7 +24,8 @@ export function resolveRepricingFloorAmount(floor: RepricingFloor, costBasisAmou
     return floor.absoluteFallbackAmount;
   }
 
-  const marginAmount = applyBasisPointsToMoneyAmount(costBasisAmount, Math.round(floor.marginPercent * 100), "nearest");
+  // A policy may ask for a margin above 100 percent, which the basis-point helper refuses.
+  const marginAmount = applyMoneyRatio(costBasisAmount, Math.round(floor.marginPercent * 100), 10_000, "nearest");
   return addMoneyAmounts(costBasisAmount, marginAmount);
 }
 

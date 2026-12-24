@@ -94,11 +94,15 @@ Use `MARKETPLACE_E2E_EMAIL`, `MARKETPLACE_E2E_PASSWORD`, and `MARKETPLACE_E2E_SE
 
 ## CI
 
-The Platform PR workflow runs `E2E Tests` as a required full-battery job before `PR Required` can pass on merge-group runs and on pull requests labeled `full-ci` or `preview`. CI installs Chromium and Linux browser dependencies with:
+The Platform PR workflow runs `E2E Tests` as a required full-battery job before `PR Required` can pass on merge-group runs and on pull requests labeled `full-ci` or `preview`. CI installs Chromium with:
 
 ```bash
-pnpm exec playwright install --with-deps chromium
+pnpm exec playwright install chromium
 ```
+
+The `ubuntu-24.04` runner image already has the libraries Chromium needs, so CI installs no apt packages. A fresh Linux
+machine may need `--with-deps`. The image has no Chinese, Japanese or Thai fonts, so a job that draws that text must
+install them itself.
 
 The job then runs:
 
