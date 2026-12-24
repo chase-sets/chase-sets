@@ -1348,7 +1348,6 @@ pub struct CompositeReview {
 pub struct SellListScreenReview {
     pub lines: std::collections::HashMap<String, SellListLineReview>,
     pub total_quantity: u64,
-    pub ready_line_count: u64,
     pub blocked_line_count: u64,
     pub can_continue: bool,
     pub payout_is_ready: bool,
