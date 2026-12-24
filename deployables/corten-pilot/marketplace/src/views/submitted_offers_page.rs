@@ -348,7 +348,7 @@ fn Rows<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> impl P
     html! {
         <div id={SubmittedRowsId}>
             if away {
-                <div class={Status}>
+                <div class={Hidden}>
                     <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
                         <strong>{p.submitted_offers_away_all()}</strong>
                         if screen.time_away {
