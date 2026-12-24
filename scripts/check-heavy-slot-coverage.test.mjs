@@ -190,6 +190,7 @@ test("admits only production launchers of their own generated bundle without a t
   writeFileSync(
     path.join(root, "deployables/service/package.json"),
     manifest({
+      build: `node ../../${bundler} service`,
       start: "node dist/main.js",
       "start:production": "node --enable-source-maps dist/other.js",
       "bootstrap:production": "node --enable-source-maps dist/start.js",
@@ -202,6 +203,19 @@ test("admits only production launchers of their own generated bundle without a t
     "deployables/service: node --enable-source-maps dist/start.js",
     "deployables/service: node dist/main.js",
   ]);
+
+  // Without the service bundler as the package's build, nothing shows where the dist files come from.
+  for (const build of [undefined, "node ./own-build.mjs", `node ../../${bundler} service && node ./own-build.mjs`]) {
+    writeFileSync(
+      path.join(root, "deployables/service/package.json"),
+      manifest({ build, "bootstrap:production": "node --enable-source-maps dist/bootstrap.js" }),
+    );
+    assert.ok(
+      checkHeavySlotCoverage(root).unresolved.includes(
+        "deployables/service: node --enable-source-maps dist/bootstrap.js",
+      ),
+    );
+  }
 
   writeFileSync(
     path.join(root, "deployables/service/package.json"),
