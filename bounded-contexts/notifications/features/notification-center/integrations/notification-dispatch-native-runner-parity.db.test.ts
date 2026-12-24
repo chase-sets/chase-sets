@@ -30,12 +30,12 @@ import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/cont
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { createSesEmailNotificationAdapter, createSesSendRequest } from "@chase-sets/ses-email";
 import { module as notificationsModule } from "../../../index";
-import { platformEmailTemplateRenderer } from "../../../support/runtime-support/email-template-renderer";
 import {
   createMobileMessageAdapters,
+  createNotificationDispatchRunners,
   createPlatformEmailNotificationAdapter,
-} from "../../../support/runtime-support/worker-adapters";
-import { createNotificationDispatchRunners } from "../../../support/runtime-support/worker-jobs";
+  platformEmailTemplateRenderer,
+} from "../../../server";
 
 const name = "notification_dispatch_runner_parity";
 const worker = "dispatch-worker";
