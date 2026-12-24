@@ -1133,6 +1133,8 @@ async function auditPanel(page, panel, name, theme) {
 }
 
 async function inspectAppearance(page, panel, theme) {
+  // Saving dims the choices. Measure the settled sheet.
+  await expect(panel.locator('form[aria-busy="true"]')).toHaveCount(0);
   await capture(page, "appearance-buyer", theme);
   await auditPanel(page, panel, "Appearance", theme);
   // axe cannot resolve every label over the modal. Composite the flat backgrounds
@@ -1154,7 +1156,11 @@ async function inspectAppearance(page, panel, theme) {
       const styles = [];
       for (let node = el; node && dialog.contains(node); node = node.parentElement) {
         const style = getComputedStyle(node);
-        if (style.backgroundImage !== "none" || style.opacity !== "1") throw new Error("Check layered text manually");
+        if (style.backgroundImage !== "none" || style.opacity !== "1") {
+          throw new Error(
+            `Check layered text manually: "${el.textContent.trim()}" is under ${node.outerHTML.slice(0, 120)} at opacity ${style.opacity}`,
+          );
+        }
         styles.unshift(style.backgroundColor);
       }
       styles.forEach(paint);
