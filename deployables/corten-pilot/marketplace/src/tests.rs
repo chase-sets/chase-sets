@@ -12011,8 +12011,11 @@ async fn the_account_page_shows_who_is_signed_in_its_names_and_the_way_to_its_ot
     );
     assert!(html.contains("<title>Account | Marketplace</title>"), "{html}");
     assert!(html.contains(r#"method="post" action="/account""#), "{html}");
-    assert!(html.contains(r#"name="name" value="Synthetic Legal LLC" required"#) && !html.contains("pattern="), "{html}");
-    assert!(html.contains(r#"name="display_name" value="Synthetic Shop" required"#), "{html}");
+    assert!(
+        html.contains(r#"value="Synthetic Legal LLC" autocomplete="organization" required"#) && !html.contains("pattern="),
+        "{html}"
+    );
+    assert!(html.contains(r#"value="Synthetic Shop" autocomplete="off" required"#), "{html}");
     assert_eq!(html.matches(ATTEMPT_INPUT).count(), 1, "the update carries an attempt: {html}");
     assert!(!shown.contains("Contact support to find out why"), "nothing to say about an active account: {shown}");
 
@@ -12314,8 +12317,12 @@ async fn the_security_page_shows_the_user_its_own_keys_and_their_controls() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
     assert!(html.contains("<title>Security | Marketplace</title>"), "{html}");
-    assert!(html.contains(r#"name="display_name" value="Synthetic Seller" required autocomplete="nickname""#), "{html}");
-    assert!(html.contains(r#"name="given_name" value="Syn""#) && html.contains(r#"name="family_name" value="Seller""#), "{html}");
+    assert!(html.contains(r#"value="Synthetic Seller" autocomplete="nickname" required"#), "{html}");
+    assert!(
+        html.contains(r#"value="Syn" autocomplete="given-name""#)
+            && html.contains(r#"value="Seller" autocomplete="family-name""#),
+        "{html}"
+    );
     assert!(
         shown.contains("Email seller@chasesets.test Ways to sign in Password, Passkey, Hardware Token"),
         "an unknown method is shown as it reads: {shown}"
@@ -13282,7 +13289,7 @@ async fn the_first_address_is_asked_for_at_once_and_a_refused_form_is_not_left_f
     let form = html.split(open).nth(1).unwrap().split("</form>").next().unwrap();
     assert!(form.contains(r#"action="/account/shipping-addresses/adr_work""#), "Work's own form: {form}");
     assert!(form.contains(r#"value="0 Nowhere""#), "what was typed is kept: {form}");
-    assert!(form.contains(r#"<div tabindex="-1" autofocus><p class="form-error" role="alert">"#), "{form}");
+    assert!(form.contains(r#"tabindex="-1" autofocus><p class="form-error" role="alert">"#), "{form}");
 }
 
 #[tokio::test]
