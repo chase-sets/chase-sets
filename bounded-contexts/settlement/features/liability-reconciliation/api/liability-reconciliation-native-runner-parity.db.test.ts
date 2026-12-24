@@ -371,7 +371,10 @@ it.skipIf(!config)(
           .join("; ");
       };
       const receipts: string[] = [];
-      const note = (tag: string, receipt: string) => receipts.push(tag + "=" + receipt);
+      const note = (tag: string, receipt: string) => {
+        receipts.push(tag + "=" + receipt);
+        console.info(receipts.at(-1));
+      };
       const comeDue = async () => {
         for (const c of [control, otherControl])
           await c.query("UPDATE platform_scheduled_runners SET next_run_at=now()");
@@ -530,7 +533,6 @@ it.skipIf(!config)(
         await parity();
         console.info("h: handover and handback");
       });
-      console.info("receipts", JSON.stringify(receipts, null, 1));
       expect(receipts).toEqual(RECEIPTS);
     } finally {
       await stripe.close();
