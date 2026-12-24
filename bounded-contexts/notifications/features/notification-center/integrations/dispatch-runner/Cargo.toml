@@ -19,3 +19,13 @@ chrono = { version = "0.4", default-features = false, features = ["std", "now"],
 # which the plain email lists its data in.
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
+
+[dev-dependencies]
+# The parity example asks a follow-up's case for its leave as the host does.
+chase-sets-customer-feedback-case-reaction-runner = { path = "../../../../../customer-feedback/features/cases/integrations/case-reaction-runner", features = ["native-postgres"] }
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+url = "2"
+
+[[example]]
+name = "notification_dispatch_runner_parity"
+required-features = ["native-postgres"]
