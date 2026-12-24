@@ -65,6 +65,21 @@ async fn probe(data: Value) -> Option<String> {
         &comment,
     )?;
     let owner = "repricing-signals-native";
+    if let Some(interval) = data.get("sweep") {
+        let interval = i32::try_from(interval.as_i64()?).ok()?;
+        return Some(
+            match run_drift_sweep(interval, target, control, owner).await {
+                Ok(JobPass::Contended) => "contended".into(),
+                Ok(JobPass::NotDue) => "not due".into(),
+                Ok(JobPass::Ran { due, ran, acted }) => format!("ran {due} {ran} {acted}"),
+                Err(Error::Identity) => "identity refused".into(),
+                Err(Error::Lease) => "lease lost".into(),
+                Err(Error::Database) => "database refused".into(),
+                Err(Error::Drain) => "drain unconfirmed".into(),
+                Err(_) => "sweep refused".into(),
+            },
+        );
+    }
     let members = |members: Vec<MemberPass>| {
         members
             .iter()

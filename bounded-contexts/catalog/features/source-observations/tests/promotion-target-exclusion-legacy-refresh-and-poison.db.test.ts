@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { drainLocalProjectionHandlerSets } from "@chase-sets/bounded-context-runtime";
-import {
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-} from "@chase-sets/bounded-context-runtime/test-support";
+import { createTestDatabaseSnapshot } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { createCatalogServices, type CatalogServices } from "../../../support/authoring-support/services";
@@ -41,11 +37,7 @@ describeDb("promotion target exclusion through real Catalog services", () => {
   let pool: PgTransactionalPool;
   let services: CatalogServices;
   const { persistedMappingContract, record, retainedPlan, itemCreations } = usePromotionTargetExclusionFixture(
-    async () => {
-      const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["catalog"], "promotion_target_exclusion");
-      await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
-      return createMultiContextTestPools(urls).catalog;
-    },
+    (prepare) => createTestDatabaseSnapshot(databaseBaseUrl!, "catalog", "promotion_target_exclusion", prepare),
     (fresh) => {
       ({ pool, services } = fresh);
     },

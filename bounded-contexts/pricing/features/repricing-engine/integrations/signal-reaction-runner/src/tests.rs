@@ -238,6 +238,26 @@ fn the_incumbent_sources_are_the_ones_ported() {
             0x786b_59c5_2fc2_010b,
         ),
         (
+            "system context",
+            between(
+                RUNTIME,
+                "const REPRICING_SYSTEM_CONTEXT",
+                "export type RepricingEvaluationTrigger",
+            ),
+            214,
+            0x82d9_fad5_ec6e_3bff,
+        ),
+        (
+            "drift sweep",
+            between(
+                RUNTIME,
+                "  const enqueueDailyDriftSweep",
+                "  const previewProductRound",
+            ),
+            2880,
+            0xfd9f_8e91_c56f_e836,
+        ),
+        (
             "enqueue",
             between(
                 JOBS,
@@ -330,15 +350,24 @@ fn the_terminals_are_marketplaces() {
 #[cfg(feature = "native-postgres")]
 #[test]
 fn the_statements_are_the_incumbents() {
-    use crate::postgres::{FIRST_ROUND, PRODUCT, RESERVE};
+    use crate::postgres::{FIRST_ROUND, PRODUCT, RESERVE, drift_sweep};
     let queries = include_str!("../../../read-model/queries.ts");
     let documents = include_str!("../../../../../../../infrastructure/platform-policy/queries.ts");
     // Only the value and the window of a document are read.
     let active = policy::ACTIVE_SQL
         .strip_prefix("SELECT value, effective_from, effective_until")
         .unwrap();
+    let sweep = format!("DAILY_SWEEP_NAME = \"{}\"", drift_sweep::SWEEP);
+    assert!(RUNTIME.contains(&sweep));
+    // The sweep casts the times it writes, as they are bound as text.
+    let save = drift_sweep::SAVE
+        .replace("::text::date", "")
+        .replace("::text::timestamptz", "");
     for (source, sql) in [
         (queries, PRODUCT),
+        (queries, drift_sweep::PRODUCTS),
+        (RUNTIME, drift_sweep::CURSOR),
+        (RUNTIME, &save),
         (ROUNDS, FIRST_ROUND),
         (ROUNDS, RESERVE),
         (documents, active),
@@ -528,6 +557,79 @@ fn a_job_is_named_by_its_fact_and_carries_its_trigger() {
         let payload = moved.trigger.payload(&product);
         assert_eq!(payload["trigger"].get("signalVersion"), stored.as_ref());
     }
+}
+
+#[test]
+fn a_drift_job_is_named_by_its_day_and_product() {
+    let product = Product {
+        item: "cat_1".into(),
+        product: "prod_1".into(),
+    };
+    let trigger = Trigger::drift("2026-12-01", &product, AT);
+    assert_eq!(
+        trigger.job(),
+        "repricing-evaluation:daily-drift-sweep:2026-12-01:cat_1:prod_1"
+    );
+    assert_eq!(
+        trigger.payload(&product)["trigger"],
+        json!({
+            "kind": "daily-drift-sweep",
+            "eventId": "daily-drift-sweep:2026-12-01:cat_1:prod_1",
+            "signalVersion": "2026-12-01",
+            "occurredAt": AT,
+        })
+    );
+    assert_eq!(
+        context("tnt_1", "usr_1", "acc_1"),
+        json!({
+            "tenantId": "tnt_1",
+            "audit": { "performedByUserId": "usr_1", "forAccountId": "acc_1" },
+        })
+    );
+}
+
+#[cfg(feature = "native-postgres")]
+#[test]
+fn a_sweep_starts_where_its_day_left_off() {
+    use crate::postgres::drift_sweep::{Cursor, start};
+    let day = "2026-12-01";
+    let cursor = |at: &str, item: Option<&str>, product: Option<&str>, completed| {
+        let owned = |id: Option<&str>| id.map(String::from);
+        Some(Cursor {
+            day: at.into(),
+            item: owned(item),
+            product: owned(product),
+            completed,
+        })
+    };
+    let behind = Product {
+        item: "cat_1".into(),
+        product: "prod_1".into(),
+    };
+    let named = (Some("cat_1"), Some("prod_1"));
+    for (stored, expected) in [
+        (None, Some(None)),
+        (cursor(day, None, None, true), None),
+        (cursor("2026-11-30", None, None, true), Some(None)),
+        (cursor("2026-11-30", named.0, named.1, false), Some(None)),
+        (cursor(day, named.0, named.1, false), Some(Some(behind))),
+        (cursor(day, None, None, false), Some(None)),
+        (cursor(day, named.0, None, false), Some(None)),
+        (cursor(day, Some(""), named.1, false), Some(None)),
+    ] {
+        assert_eq!(start(stored, day), expected);
+    }
+}
+
+#[cfg(feature = "native-postgres")]
+#[test]
+fn only_the_last_product_read_moves_the_sweeps_place() {
+    use crate::postgres::drift_sweep::{After, after};
+    assert_eq!(after(0, 2), After::Keep);
+    assert_eq!(after(1, 2), After::Complete);
+    // A full page may have more behind it.
+    assert_eq!(after(4_998, 5_000), After::Keep);
+    assert_eq!(after(4_999, 5_000), After::Save);
 }
 
 #[test]

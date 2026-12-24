@@ -580,7 +580,7 @@ pub fn Frame<'a, H: Render, C: Render>(
     let choice = if req.is_current(&crate::app::url::offline::Offline, false) {
         platform::session::ColorMode::VISITOR_DEFAULT
     } else {
-        account.map_or_else(platform::session::ColorMode::current, |p| p.color_mode)
+        account.map_or_else(|| platform::session::ColorMode::of(req), |p| p.color_mode)
     };
     let theme = choice.theme();
     html! {
@@ -646,12 +646,7 @@ pub fn Frame<'a, H: Render, C: Render>(
 /// `corten dev` it shows the error; Corten sends it with `X-Robots-Tag: noindex`. Corten starts the
 /// layout's reads for a failure the request is at fault for, a handler's `Refused` too, so the
 /// cart's count is drawn as on every other page.
-pub async fn error_page(
-    failure: Failure,
-    req: Req,
-    session: Option<Caller<Session>>,
-    headers: corten::http::HeaderMap,
-) -> HtmlResult {
+pub async fn error_page(failure: Failure, req: Req, session: Option<Caller<Session>>) -> HtmlResult {
     let p: Pilot = req.t();
     let read = platform::session::Asked::repeatable(&req);
     let server_error = failure.status().is_server_error();
@@ -703,19 +698,17 @@ pub async fn error_page(
     // Browse is the second choice beside Try again, and the only one without it.
     let variant = if retry.is_some() { ButtonVariant::Secondary } else { ButtonVariant::Primary };
     let browse = url::Search { terms: Default::default() };
-    platform::session::Appearance::error_page(&headers, || {
-        req.page(html! {
-            <Frame req={&req} viewer={viewer} shell={shell} title={title} head="">
-                <RecoveryState title={title} text={text} brand={(!shell).then(|| p.shell_brand())} retry={retry}>
-                    if shell {
-                        <a class={Button { variant, size: ButtonSize::Md }} href={browse}>{p.error_browse()}</a>
-                    }
-                </RecoveryState>
-                if let Some(detail) = &detail {
-                    <pre>{detail}</pre>
+    req.page(html! {
+        <Frame req={&req} viewer={viewer} shell={shell} title={title} head="">
+            <RecoveryState title={title} text={text} brand={(!shell).then(|| p.shell_brand())} retry={retry}>
+                if shell {
+                    <a class={Button { variant, size: ButtonSize::Md }} href={browse}>{p.error_browse()}</a>
                 }
-            </Frame>
-        })
+            </RecoveryState>
+            if let Some(detail) = &detail {
+                <pre>{detail}</pre>
+            }
+        </Frame>
     })
 }
 

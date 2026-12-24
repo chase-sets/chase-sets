@@ -2,13 +2,16 @@ import { loadSubscriptionWriterReceipt, type ContextProjectionGroup } from "@cha
 import type { createProjectionReceiptPublisher } from "./control-plane";
 import {
   deadlineSignal,
+  explainPassFailure,
   IDLE_HOST_PASS_INTERVAL_MS,
   ProjectionDispatchBusyError,
   ProjectionDispatchRecoveryRequiredError,
   projectionRecoveryOwned,
   raceAbort,
+  UNVERIFIED,
   writerReceiptCurrent,
   type GroupBinding,
+  type PassProgress,
   type ProjectionBinding,
 } from "./projection-dispatch";
 import {
@@ -23,7 +26,7 @@ import {
 import { createProjectionGroupRunnerName } from "./worker-lease";
 
 function refuse(): never {
-  throw new Error("Unverified projection dispatch; handback required.");
+  throw new Error(UNVERIFIED);
 }
 
 // As for one subscription: a pass, including preflight, socket IPC and readback.
@@ -161,7 +164,7 @@ export function createGroupProjectionDispatch(
       () => detached--,
       () => detached--,
     );
-    return raceAbort(work, signal, () => new Error("Unverified projection dispatch; handback required."));
+    return raceAbort(work, signal, () => new Error(UNVERIFIED));
   }
   let generation: string | undefined;
   const lastPositions = members.map(() => 0n);
@@ -182,13 +185,16 @@ export function createGroupProjectionDispatch(
   }
   async function execute(admission: Admission) {
     const limit = deadlineSignal(PASS_LIMIT_MS);
+    const progress: PassProgress = { stage: "attest" };
     try {
-      return await executeWithin(admission, limit.signal);
+      return await executeWithin(admission, limit.signal, progress);
+    } catch (error) {
+      throw explainPassFailure(error, progress.stage, limit.signal.aborted);
     } finally {
       limit.clear();
     }
   }
-  async function executeWithin(admission: Admission, limit: AbortSignal) {
+  async function executeWithin(admission: Admission, limit: AbortSignal, progress: PassProgress) {
     const signal = AbortSignal.any([...(admission.signal ? [admission.signal] : []), drain.signal, limit]);
     const selected = memberIndex(admission.checkpointKey);
     function check() {
@@ -261,6 +267,7 @@ export function createGroupProjectionDispatch(
     check();
     if ((await port.attest(signal)) !== fingerprint) refuse();
     check();
+    progress.stage = "before";
     const before = await read(true);
     check();
     if (admission.requiredPosition !== undefined && before.position >= admission.requiredPosition)
@@ -272,15 +279,19 @@ export function createGroupProjectionDispatch(
     )
       return { kind: "satisfied" as const, before, after: before, processed: 0 };
     if (input.leaseHeld) {
+      progress.stage = "lease";
       const held = await bounded(input.leaseHeld(signal), signal);
       check();
       if (held) return { kind: "contended" as const, before, after: before, processed: 0 };
     }
+    progress.stage = "run";
     const reply = await port.run(fingerprint, signal);
     check();
     if (reply.kind === "failed") refuse();
+    progress.stage = "after";
     const after = await read();
     check();
+    progress.stage = "confirm";
     if (reply.kind !== "applied") return { kind: "contended" as const, before, after, processed: 0 };
     // The fence outranks every member's durable writer fence. Each member that
     // ran reports its checkpoint and applied at most its new positions, plus, for
