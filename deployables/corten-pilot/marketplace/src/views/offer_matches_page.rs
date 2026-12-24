@@ -147,7 +147,10 @@ pub fn OfferMatchesPage<'a>(t: OfferMatchesMsg, p: Pilot, matches: &'a OfferMatc
                 <p class={Muted}>{t.list_add_selected_offers_then_review()}</p>
             </div>
             <p class={Actions}>
-                <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={&crate::selling::sell_list_href("")}>
+                <a
+                    class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }}
+                    href={&crate::selling::sell_list_href("")}
+                >
                     {t.list_review_checkout_sell_list()}
                 </a>
                 <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::SellerListings::default()}>
