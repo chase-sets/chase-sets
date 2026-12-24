@@ -538,6 +538,9 @@ infrastructure/**/target
 !bounded-contexts/platform-operations/features/risk-alerts/read-model/risk-alert-runner/**/*.rs
 !bounded-contexts/platform-operations/features/risk-alerts/read-model/risk-alert-runner/**/Cargo.toml
 !bounded-contexts/platform-operations/features/risk-alerts/read-model/risk-alert-runner/**/Cargo.lock
+!bounded-contexts/platform-operations/features/seller-compliance-cohorts/read-model/cohort-sweep-runner/**/*.rs
+!bounded-contexts/platform-operations/features/seller-compliance-cohorts/read-model/cohort-sweep-runner/**/Cargo.toml
+!bounded-contexts/platform-operations/features/seller-compliance-cohorts/read-model/cohort-sweep-runner/**/Cargo.lock
 !bounded-contexts/platform-operations/features/seller-compliance-sales/read-model/seller-compliance-sales-runner/**/*.rs
 !bounded-contexts/platform-operations/features/seller-compliance-sales/read-model/seller-compliance-sales-runner/**/Cargo.toml
 !bounded-contexts/platform-operations/features/seller-compliance-sales/read-model/seller-compliance-sales-runner/**/Cargo.lock
@@ -850,6 +853,7 @@ bounded-contexts/platform-operations/features/support-requests/integrations/sour
 bounded-contexts/platform-operations/features/support-requests/read-model/cleanup-locator-runner/**/target
 bounded-contexts/platform-operations/features/reported-content/read-model/reported-content-runner/**/target
 bounded-contexts/platform-operations/features/risk-alerts/read-model/risk-alert-runner/**/target
+bounded-contexts/platform-operations/features/seller-compliance-cohorts/read-model/cohort-sweep-runner/**/target
 bounded-contexts/platform-operations/features/seller-compliance-sales/read-model/seller-compliance-sales-runner/**/target
 bounded-contexts/platform-operations/features/support-requests/integrations/source/affected-line-amount-runner/**/target
 bounded-contexts/platform-operations/features/support-requests/integrations/source/order-source-runner/**/target

@@ -2900,6 +2900,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
+    use chase_sets_platform_operations_cohort_sweep_runner::postgres as cohorts;
     use chase_sets_platform_operations_gmv_runner::postgres as gmv;
     use chase_sets_pricing_forecast_ledger_runner::postgres as forecasts;
     use chase_sets_pricing_market_estimate_runner::postgres as market_estimates;
@@ -2987,6 +2988,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <gmv::GmvReconciliation as Job>::SCHEDULE.name,
                 "platform-operations.gmv-reconciliation.run"
+            ),
+            (
+                <cohorts::CohortSweep as Job>::SCHEDULE.name,
+                "platform-operations.seller-compliance-cohort-sweep.run"
             ),
             (
                 <connection_health::ConnectorLiveness as Job>::SCHEDULE.name,

@@ -107,6 +107,11 @@ export const NATIVE_JOBS = Object.freeze({
     furtherContextNames: Object.freeze(["pricing", "settlement"] as const),
     intervalKey: "gmvReconciliationIntervalMs",
   }),
+  // Platform Operations: evaluates each seller whose sales, policy or due time moved for the seller compliance cohort.
+  "platform-operations.seller-compliance-cohort-sweep": Object.freeze({
+    targetContextName: "platform-operations",
+    intervalMs: 60_000,
+  }),
   // Channels: pauses a connection whose connector has stopped polling and lets it go on once it polls again.
   "channels.connector-liveness-sweep": Object.freeze({
     targetContextName: "channels",
