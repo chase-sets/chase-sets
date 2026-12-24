@@ -161,6 +161,9 @@ async function draw(route, how, cell) {
           await expect(said, `"${how.shows}"`).toBeVisible({ timeout: 1000 });
         }
       }).toPass({ timeout: 10_000 });
+      // A part Corten reads once the page is there (`ReadAgain::now`): the cart's costs, with its button.
+      const awaited = page.locator("template[data-corten-read-now]");
+      await expect(awaited, "a part of the page is still being read").toHaveCount(0);
       if (route.surfaceRole && how.state === "ready") {
         await expect(page.locator(`[data-surface-role="${route.surfaceRole}"]`).first()).toBeVisible();
       }
