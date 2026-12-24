@@ -4,7 +4,7 @@
 //! same wherever it is shown.
 use corten::{form::HintId, prelude::*};
 use platform::{
-    buttons::{ghost, outline},
+    buttons::{ghost, primary},
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -402,10 +402,8 @@ pub fn ReportReview<'a>(
                 open={failed.is_some()}
                 on:connect={corten_ui::dialog::modal(target, signal)}
             >
-                <div class={DialogHeader {}}>
-                    <h2 id={&title_id}>{t.report_title()}</h2>
-                    <p>{t.report_description()}</p>
-                </div>
+                <div class={DialogHeader {}}><h2 id={&title_id}>{t.report_title()}</h2></div>
+                <p>{t.report_description()}</p>
                 <form class={Stack { gap: Gap::Md }} method="post" action={action}>
                     if let Some((title, text)) = failed {
                         <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
@@ -453,7 +451,7 @@ pub fn ReportReview<'a>(
                         <button class={ghost()} type="button" command="close" commandfor={ReportReviewDialogId(review)}>
                             {p.addresses_cancel()}
                         </button>
-                        <button class={outline()} type="submit" disabled={held}>{t.report_submit()}</button>
+                        <button class={primary()} type="submit" disabled={held}>{t.report_submit()}</button>
                     </div>
                 </form>
             </dialog>
