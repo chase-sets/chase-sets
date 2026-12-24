@@ -7,16 +7,16 @@ use crate::{
     liveness::{Authority, Heartbeat, evaluate, happened},
     observed,
 };
-pub use chase_sets_projection_runner::postgres::{
-    Endpoint, Error,
-    job::{Job, JobPass, Schedule},
-};
 use chase_sets_projection_runner::postgres::{
     Audit, Handler,
     append::{Context, Decided, now},
-    job::run_job_fenced,
+    job::{Job, run_job_fenced},
 };
-use serde_json::{Value, json};
+pub use chase_sets_projection_runner::postgres::{
+    Endpoint, Error,
+    job::{JobPass, Schedule},
+};
+use serde_json::json;
 use std::num::NonZeroU32;
 use std::time::Duration;
 use tokio_postgres::{Row, types::ToSql};
@@ -89,7 +89,8 @@ pub(crate) const LATER_ATTEMPT: &str = "SELECT 1 FROM channel_health_observation
 pub(crate) const RECORD: &str = "INSERT INTO channel_health_observations (source_kind, source_work_id, source_attempt, result_ordinal,
           connection_id, reason_code, reason_generation, fingerprint, outcome, occurred_at, observation)
           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text::timestamptz, $11::text::jsonb)";
-pub(crate) const FAILURES: &str = "SELECT reason_code, reason_generation, count(*) FROM channel_health_observations
+pub(crate) const FAILURES: &str =
+    "SELECT reason_code, reason_generation, count(*) FROM channel_health_observations
      WHERE connection_id = $1 AND occurred_at >= $2::text::timestamptz - make_interval(secs => $3)
        AND occurred_at <= $2::text::timestamptz AND outcome = 'failure'
      GROUP BY reason_code, reason_generation";
@@ -317,7 +318,11 @@ impl Health {
                 ],
             )
             .await?;
-        if saved == 1 { Ok(()) } else { Err(Error::State) }
+        if saved == 1 {
+            Ok(())
+        } else {
+            Err(Error::State)
+        }
     }
 }
 
@@ -382,12 +387,14 @@ impl Submission<'_> {
         handler: &mut Handler<'_>,
         seen: &Observation,
     ) -> Result<bool, Error> {
-        let attempt: [&(dyn ToSql + Sync); 3] =
-            [&seen.source_kind, &seen.source_work_id, &seen.source_attempt];
+        let attempt: [&(dyn ToSql + Sync); 3] = [
+            &seen.source_kind,
+            &seen.source_work_id,
+            &seen.source_attempt,
+        ];
         for row in rows(handler, ATTEMPTS, &attempt).await? {
             let stored: String = row.try_get(0).map_err(state)?;
-            let earlier: Observation =
-                serde_json::from_str(&stored).map_err(|_| Error::Handler)?;
+            let earlier: Observation = serde_json::from_str(&stored).map_err(|_| Error::Handler)?;
             // A replay, or a result this attempt can no longer have.
             if earlier.result_ordinal >= seen.result_ordinal
                 || earlier.outcome == seen.outcome
@@ -463,12 +470,16 @@ impl Submission<'_> {
     /// `readTrailingFailures`: each reason's failures inside the policy's window.
     async fn failures(&self, handler: &Handler<'_>) -> Result<Vec<Failures>, Error> {
         let window = f64::from(self.policy.policy.window_seconds);
-        rows(handler, FAILURES, &[&self.connection.id, &self.now, &window])
-            .await?
-            .iter()
-            .map(|row| Ok((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?)))
-            .collect::<Result<_, tokio_postgres::Error>>()
-            .map_err(state)
+        rows(
+            handler,
+            FAILURES,
+            &[&self.connection.id, &self.now, &window],
+        )
+        .await?
+        .iter()
+        .map(|row| Ok((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?)))
+        .collect::<Result<_, tokio_postgres::Error>>()
+        .map_err(state)
     }
 
     /// `recordAttentionHealthTransition`, then the health fact. A reason closes

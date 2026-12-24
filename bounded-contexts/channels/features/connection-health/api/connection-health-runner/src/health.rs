@@ -255,9 +255,10 @@ pub fn rollup(reasons: &[Reason]) -> &'static str {
         "failing"
     } else if any(State::Degraded) {
         "degraded"
-    } else if REASONS.iter().all(|code| {
-        *code == LIVENESS || reasons.iter().any(|reason| reason.reason_code == *code)
-    }) {
+    } else if REASONS
+        .iter()
+        .all(|code| *code == LIVENESS || reasons.iter().any(|reason| reason.reason_code == *code))
+    {
         "healthy"
     } else {
         "unknown"

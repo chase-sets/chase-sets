@@ -45,10 +45,7 @@ fn open() -> Reason {
 
 #[test]
 fn a_late_connector_fails_once_for_each_window_it_missed() {
-    assert_eq!(
-        swept(&authority(), None, "2026-10-07T12:00:59.999Z"),
-        None
-    );
+    assert_eq!(swept(&authority(), None, "2026-10-07T12:00:59.999Z"), None);
     assert_eq!(
         serde_json::to_value(failure()).unwrap(),
         json!({
@@ -310,7 +307,8 @@ fn a_policy_s_revision_is_the_incumbent_s() {
         updated: "2026-10-07T12:00:00.123Z".into(),
         event: "evt_1".into(),
     };
-    let policy = json!({"failureBudgetCount": 2, "windowSeconds": 60, "consecutiveFailureThreshold": 1});
+    let policy =
+        json!({"failureBudgetCount": 2, "windowSeconds": 60, "consecutiveFailureThreshold": 1});
     assert_eq!(
         revision(Some(&source), &Policy::decode(policy).unwrap()),
         "8b9694116b728c4a0ca6382e1a660ce6d3bb3546083d1655aa06e9a18d57f523"
@@ -328,7 +326,13 @@ fn a_policy_out_of_its_range_is_refused() {
     };
     assert_eq!(decode(json!(900)), Ok(Policy::LAUNCH));
     assert!(decode(json!(2_592_000)).is_ok());
-    for window in [json!(0), json!(2_592_001), json!(1.5), json!("900"), json!(null)] {
+    for window in [
+        json!(0),
+        json!(2_592_001),
+        json!(1.5),
+        json!("900"),
+        json!(null),
+    ] {
         assert_eq!(decode(window.clone()), Err(Invalid), "{window}");
     }
     for policy in [
@@ -357,7 +361,8 @@ fn fact(kind: &str, payload: Value) -> Fact {
 
 #[test]
 fn a_connection_is_what_its_stream_says() {
-    let connected = fact(
+    let connected = || {
+        fact(
         CONNECTED,
         json!({
             "connectionId": "chn_1",
@@ -366,14 +371,15 @@ fn a_connection_is_what_its_stream_says() {
             "environment": "production",
             "createdAt": SEEN,
         }),
-    );
+    )
+    };
     let activated = json!({
         "connectionId": "chn_1",
         "credentialReference": null,
         "bindings": [{"storageLocationId": "loc_1", "revision": 1}],
     });
     let only = |kind| fact(kind, json!({"connectionId": "chn_1"}));
-    let mut history = vec![connected.clone()];
+    let mut history = vec![connected()];
     let mut then = |next: Option<Fact>| {
         history.extend(next);
         Connection::fold(&history).unwrap().status
@@ -388,9 +394,9 @@ fn a_connection_is_what_its_stream_says() {
     for refused in [
         vec![],
         vec![only(PAUSED)],
-        vec![connected.clone(), only("channels.connection.renamed")],
-        vec![connected.clone(), fact(PAUSED, json!({}))],
-        vec![connected, fact(PAUSED, json!([]))],
+        vec![connected(), only("channels.connection.renamed")],
+        vec![connected(), fact(PAUSED, json!({}))],
+        vec![connected(), fact(PAUSED, json!([]))],
     ] {
         assert_eq!(Connection::fold(&refused), Err(Invalid));
     }
@@ -440,7 +446,11 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
         ),
         (
             "the transaction",
-            section(RUNTIME_TS, "  async function transact<T>(", "  function read("),
+            section(
+                RUNTIME_TS,
+                "  async function transact<T>(",
+                "  function read(",
+            ),
         ),
         (
             "the submission",
@@ -487,6 +497,7 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
 mod statements {
     use super::*;
     use crate::postgres::*;
+    use chase_sets_projection_runner::postgres::job::Job;
 
     const STORE_TS: &str = include_str!("../../../read-model/store.ts");
 
@@ -510,12 +521,27 @@ mod statements {
     #[test]
     fn are_the_incumbent_s() {
         for (native, incumbent) in [
-            (CREATE_HEALTH, literal(RUNTIME_TS, "INSERT INTO channel_connection_health")),
-            (RECORD, literal(RUNTIME_TS, "INSERT INTO channel_health_observations")),
+            (
+                CREATE_HEALTH,
+                literal(RUNTIME_TS, "INSERT INTO channel_connection_health"),
+            ),
+            (
+                RECORD,
+                literal(RUNTIME_TS, "INSERT INTO channel_health_observations"),
+            ),
             (ATTEMPTS, literal(RUNTIME_TS, "SELECT observation FROM")),
-            (LATER_ATTEMPT, literal(RUNTIME_TS, "SELECT 1 FROM channel_health_observations")),
-            (OPEN_ATTENTION, literal(ATTENTION_TS, "INSERT INTO channel_connection_attention")),
-            (RESOLVE_ATTENTION, literal(ATTENTION_TS, "UPDATE channel_connection_attention")),
+            (
+                LATER_ATTEMPT,
+                literal(RUNTIME_TS, "SELECT 1 FROM channel_health_observations"),
+            ),
+            (
+                OPEN_ATTENTION,
+                literal(ATTENTION_TS, "INSERT INTO channel_connection_attention"),
+            ),
+            (
+                RESOLVE_ATTENTION,
+                literal(ATTENTION_TS, "UPDATE channel_connection_attention"),
+            ),
         ] {
             assert_eq!(bare(native), bare(incumbent));
         }
@@ -544,7 +570,10 @@ mod statements {
 
     #[test]
     fn list_as_many_late_connections_as_the_incumbent() {
-        let incumbent = bare(literal(FEED_TS, "SELECT ${columns} FROM channel_connector_liveness_authority a\n     JOIN"));
+        let incumbent = bare(literal(
+            FEED_TS,
+            "SELECT ${columns} FROM channel_connector_liveness_authority a\n     JOIN",
+        ));
         let (filter, order) = bare(LATE)
             .split_once(" AND NOT EXISTS (")
             .map(|(filter, rest)| {
