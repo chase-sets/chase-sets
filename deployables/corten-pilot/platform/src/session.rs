@@ -2,7 +2,7 @@
 //! `GET /api/auth/session`) and the color mode the user chose (`chase_sets_color_mode`).
 use corten::{
     Req, Signal,
-    http::{HeaderMap, HeaderValue, Request, Response, header, uri::PathAndQuery},
+    http::{HeaderMap, HeaderValue, Request, Response, header, request::Parts, uri::PathAndQuery},
     middleware::{Middleware, Next},
     security::cookie,
 };
@@ -60,8 +60,11 @@ impl ColorMode {
         if proto == "http" { choice.insecure() } else { choice }
     }
 
-    pub fn current() -> Self {
-        APPEARANCE.try_with(|(choice, _)| *choice).unwrap_or(Self::VISITOR_DEFAULT)
+    /// The visitor's choice, which [`Appearance`] provides, for a page or an error page. Reading it
+    /// makes the answer private. A write another site sent is refused before the middleware runs, so
+    /// its error page draws the default.
+    pub fn of(req: &Req) -> Self {
+        req.provided().unwrap_or(Self::VISITOR_DEFAULT)
     }
 
     /// `data-theme` on `<html>`; `None` follows the system.
@@ -74,12 +77,13 @@ impl ColorMode {
     }
 }
 
-// Req has no headers, and a deferred layout read cannot set attributes on <html> (workarounds/open/corten-3481.md).
-// Scope the choice to the request future, never the thread or the shared app state.
-tokio::task_local! {
-    static APPEARANCE: (ColorMode, Option<PathAndQuery>);
-    static FRESH_ZONE: std::cell::OnceCell<String>;
-}
+/// The address asked for with its query, which `Req::path` leaves out.
+#[derive(Clone)]
+struct Address(PathAndQuery);
+
+/// The account's time zone, when this request is the one that read it from Identity.
+#[derive(Clone)]
+struct FreshZone(String);
 
 /// Whether the request read or wrote. An error page asks here, not a `Method` argument: Corten draws
 /// it for a rebuilt request, which says `GET` for a failed write too.
@@ -96,42 +100,39 @@ impl Asked {
     }
 }
 
+/// Provides what a page draws from the request itself: the visitor's color mode, whether they read
+/// or wrote, and the address to come back to.
 #[derive(Clone, Copy)]
 pub struct Appearance;
 
 impl Appearance {
     // Only the document that actually read Identity can reuse the time zone for a seller form.
     // Later visits must not draw a date using a stale zone from the display cache.
-    fn remember_zone(zone: String) {
-        let _ = FRESH_ZONE.try_with(|fresh| fresh.set(zone));
+    fn remember_zone(parts: &Parts, zone: String) {
+        if let Some(signal) = parts.extensions.get::<Signal>() {
+            signal.provide(FreshZone(zone));
+        }
     }
 
-    pub fn fresh_zone() -> Option<String> {
-        FRESH_ZONE.try_with(|fresh| fresh.get().cloned()).ok().flatten()
+    pub fn fresh_zone(req: &Req) -> Option<String> {
+        req.provided().map(|FreshZone(zone)| zone)
     }
 
-    /// Corten can render a failure outside the matched route's middleware, including a 404.
-    pub fn error_page<T>(headers: &HeaderMap, render: impl FnOnce() -> T) -> T {
-        APPEARANCE.sync_scope((ColorMode::visitor(headers), None), render)
-    }
-
-    pub fn return_to() -> String {
-        APPEARANCE.try_with(|(_, path)| path.as_ref().map(ToString::to_string)).ok().flatten().unwrap_or_default()
+    pub fn return_to(req: &Req) -> String {
+        req.provided().map(|Address(address)| address.to_string()).unwrap_or_default()
     }
 }
 
 impl Middleware for Appearance {
     async fn call(&self, req: Request, next: impl Next) -> Response {
-        let choice = ColorMode::visitor(req.headers());
-        let path = req.uri().path_and_query().cloned();
         if let Some(signal) = req.extensions().get::<Signal>() {
+            signal.provide(ColorMode::visitor(req.headers()));
             signal.provide(if req.method().is_safe() { Asked::Read } else { Asked::Write });
+            if let Some(address) = req.uri().path_and_query() {
+                signal.provide(Address(address.clone()));
+            }
         }
-        let mut response = APPEARANCE.scope((choice, path), FRESH_ZONE.scope(Default::default(), next.run(req))).await;
-        if response.headers().get(header::CONTENT_TYPE).is_some_and(|value| value.as_bytes().starts_with(b"text/html")) {
-            response.headers_mut().append(header::VARY, HeaderValue::from_static("cookie"));
-        }
-        response
+        next.run(req).await
     }
 }
 

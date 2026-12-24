@@ -389,6 +389,8 @@ async fn only_the_data_is_shared_between_themed_pages() {
 #[tokio::test]
 async fn appearance_posts_a_host_only_choice_and_redirects_only_to_local_pages() {
     let site = Site::new(true, "https://chasesets.com").await;
+    let (_, _, page) = site.get("/?game=magic", None).await;
+    assert!(page.contains(r#"name="return_to" value="/?game=magic""#), "the form comes back to this page: {page}");
     for value in ["light", "dark", "system"] {
         let (status, headers, _) = site.post("/appearance", &format!("choice={value}&return_to=%2F%3Fgame%3Dmagic"), None).await;
         assert_eq!(status, StatusCode::SEE_OTHER);
@@ -430,7 +432,6 @@ async fn a_market_page_draws_the_items_stats_and_links_with_a_private_theme() {
     let (status, headers, page) = site.get("/market/twilight", None).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(cache(&headers), "private, no-cache");
-    assert!(headers.get_all(header::VARY).iter().any(|v| v.to_str().unwrap().contains("cookie")), "{headers:?}");
     assert!(page.contains("<title>Twilight Masquerade Elite Trainer Box Price History | Chase Sets</title>"), "{page}");
     assert!(page.contains(r#"<link rel="canonical" href="https://chasesets.com/market/twilight""#), "{page}");
     assert!(page.contains(r#"<meta property="og:url" content="https://chasesets.com/market/twilight""#), "{page}");
