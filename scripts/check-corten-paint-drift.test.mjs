@@ -122,7 +122,10 @@ describe("Corten paint drift guard", () => {
     });
     expect(counts).toEqual({ [page]: 2 });
     expect(compareLocalButtonCounts(counts, { [page]: 2 })).toEqual([]);
-    expect(compareLocalButtonCounts(counts, { [page]: 3 })).toEqual([]);
+    expect(compareLocalButtonCounts(counts, { [page]: 3 })).toEqual([
+      `${page}: 2 button rules, 3 budgeted; run node scripts/check-corten-paint-drift.mjs --write.`,
+    ]);
+    expect(compareLocalButtonCounts({}, { [page]: 1 })).toHaveLength(1);
     expect(compareLocalButtonCounts(counts, { [page]: 1 })).toEqual([
       `${page}: 2 button rules, 1 allowed; use platform::ui::button::Button.`,
     ]);

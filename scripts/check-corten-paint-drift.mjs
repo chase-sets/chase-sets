@@ -156,15 +156,23 @@ export function collectLocalButtonCounts(sources) {
 
 /**
  * A button is the kit's Button. The pages' own copies differ in size, focus and hover, and a fix to
- * the kit's never reaches them, so their number may only go down.
+ * the kit's never reaches them, so their number may only go down. A page that drew fewer also has to
+ * lower its budget, or the next change could use up what this one saved.
  */
 export function compareLocalButtonCounts(current, baseline) {
-  return Object.entries(current)
-    .filter(([file, count]) => count > (baseline[file] ?? 0))
-    .map(
-      ([file, count]) =>
-        `${file}: ${count} button rules, ${baseline[file] ?? 0} allowed; use platform::ui::button::Button.`,
-    );
+  return [...new Set([...Object.keys(current), ...Object.keys(baseline)])].flatMap((file) => {
+    const count = current[file] ?? 0;
+    const allowed = baseline[file] ?? 0;
+    if (count > allowed) {
+      return [`${file}: ${count} button rules, ${allowed} allowed; use platform::ui::button::Button.`];
+    }
+    if (count < allowed) {
+      return [
+        `${file}: ${count} button rules, ${allowed} budgeted; run node scripts/check-corten-paint-drift.mjs --write.`,
+      ];
+    }
+    return [];
+  });
 }
 
 async function readCortenStyles(rootDir) {
