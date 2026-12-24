@@ -72,6 +72,13 @@
 .controls :is(a[href], button, summary) {
   transition:
     scale var(--motion-base) var(--motion-ease),
+    filter var(--motion-fast) var(--motion-ease);
+}
+/* Color eases only in answer to a person. A row that `content-visibility` skipped would otherwise
+   fade its controls in from the browser's own link color as it scrolls into view. */
+.controls :is(a[href], button, summary):is(:hover, :focus-visible, :active) {
+  transition:
+    scale var(--motion-base) var(--motion-ease),
     filter var(--motion-fast) var(--motion-ease),
     background-color var(--motion-base) var(--motion-ease),
     color var(--motion-fast) var(--motion-ease);

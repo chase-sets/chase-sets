@@ -20,10 +20,9 @@ const logoStops = /var\(--(chase-logo-(?:start|mid|end))\)/g;
 if (!gradient || [...gradient.matchAll(logoStops)].length !== 3) {
   throw new Error("Missing the design system's three-stop brand foil gradient");
 }
-const themes = (["light", "dark"] as const).map((mode) => ({
-  mode,
-  gradient: gradient.replace(logoStops, (_, token: string) => designToken(mode === "light" ? token : `dark-${token}`)),
-}));
+// The hero is a dark field in both page palettes, so its foil always takes the dark palette's stops.
+const heroGradient = gradient.replace(logoStops, (_, token: string) => designToken(`dark-${token}`));
+const modes = ["light", "dark"] as const;
 
 function primaryFamily(role: "body" | "display" | "mono") {
   const family = designToken(`${role}-font`).split(",")[0]?.trim().replaceAll('"', "");
@@ -70,8 +69,9 @@ async function expectHero(page: Page, cdp: CDPSession, main: Locator) {
   await expectPaintedFont(cdp, foil, "display");
   await expectPaintedFont(cdp, main.locator("p.search-page__kicker"), "body");
 
-  for (const theme of themes) {
-    await page.emulateMedia({ colorScheme: theme.mode, forcedColors: "none" });
+  await expect(headline.locator("xpath=ancestor::section[1]")).toHaveAttribute("data-theme", "dark");
+  for (const mode of modes) {
+    await page.emulateMedia({ colorScheme: mode, forcedColors: "none" });
     const field = main.getByRole("combobox", { name: "Marketplace search" });
     await expect(field).toHaveAttribute("aria-autocomplete", "list");
     await expect(field).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
@@ -83,12 +83,9 @@ async function expectHero(page: Page, cdp: CDPSession, main: Locator) {
       const resolved = getComputedStyle(sample).backgroundImage;
       sample.remove();
       return resolved;
-    }, theme.gradient);
-    expect(expectedGradient, `${theme.mode} design-system gradient resolves`).toMatch(/^linear-gradient\(/);
-    await expect(foil, `${theme.mode} foil paints all three canonical stops`).toHaveCSS(
-      "background-image",
-      expectedGradient,
-    );
+    }, heroGradient);
+    expect(expectedGradient, `${mode} design-system gradient resolves`).toMatch(/^linear-gradient\(/);
+    await expect(foil, `${mode} foil paints all three canonical stops`).toHaveCSS("background-image", expectedGradient);
     await expect(foil).toHaveCSS("background-clip", "text");
     await expect(foil).toHaveCSS("color", "rgba(0, 0, 0, 0)");
   }

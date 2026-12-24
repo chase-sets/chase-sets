@@ -407,7 +407,7 @@ pub fn ItemDetail<'a>(
             </ol>
         </nav>
         <div
-            class={(Detail, Surface { elevation: Elevation::Tinted }, Motion { effect: Effect::Controls })}
+            class={(Detail, Surface { elevation: Elevation::Flush }, Motion { effect: Effect::Controls })}
             data-surface-role="item-detail"
         >
             <header class={Summary}>
