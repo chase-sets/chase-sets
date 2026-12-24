@@ -268,9 +268,11 @@ async fn the_route_visual_contract_says_what_the_landing_page_says() {
         let origin = if how["catalog"] == "empty" { "https://chasesets.com" } else { "https://catalog.example.test" };
         let (status, _, page) = Site::new(false, origin).await.get(address, None).await;
         assert_eq!(status, StatusCode::OK, "{state}");
+        // The words as read: the headline marks one of its own.
+        let words: String = page.split('<').map(|part| part.split_once('>').map_or(part, |(_, after)| after)).collect();
         for said in ["heading", "shows", "action"] {
             let said = how[said].as_str().unwrap();
-            assert!(page.contains(said), "ROUTE_VISUAL_CONTRACT.json, landing {state}: no {said:?}");
+            assert!(words.contains(said), "ROUTE_VISUAL_CONTRACT.json, landing {state}: no {said:?}");
         }
     }
 }
