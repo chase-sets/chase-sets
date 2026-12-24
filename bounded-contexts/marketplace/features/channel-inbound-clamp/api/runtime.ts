@@ -162,6 +162,7 @@ async function engage(
   };
 }
 
+/** A recovery may have released the attempt while its pause was still on the way. A pause that landed is owned again. */
 async function markPendingEngaged(
   pool: PgQueryable,
   input: MarketplaceChannelInboundClampInput,
@@ -173,7 +174,7 @@ async function markPendingEngaged(
     `UPDATE marketplace_channel_inbound_clamps
         SET state='engaged', paused_stream_version=$5, updated_at=now()
       WHERE account_id=$1 AND connection_id=$2 AND run_id=$3 AND listing_id=$4
-        AND state='pending' AND observed_stream_version=$6`,
+        AND state IN ('pending','released') AND observed_stream_version=$6`,
     [input.accountId, input.connectionId, input.runId, listingId, pausedVersion, observedVersion],
   );
   return updated.rowCount ?? 0;
@@ -251,11 +252,12 @@ async function recover(
   await assertRequestedListings(pool, input);
   const rows = await pool.query<{
     listing_id: string;
-    paused_stream_version: string | number;
+    observed_stream_version: string | number;
+    paused_stream_version: string | number | null;
   }>(
-    `SELECT listing_id,paused_stream_version
+    `SELECT listing_id,observed_stream_version,paused_stream_version
        FROM marketplace_channel_inbound_clamps
-      WHERE account_id=$1 AND connection_id=$2 AND run_id=$3 AND state='engaged'
+      WHERE account_id=$1 AND connection_id=$2 AND run_id=$3 AND state IN ('pending','engaged')
       ORDER BY listing_id`,
     [input.accountId, input.connectionId, input.runId],
   );
@@ -264,7 +266,21 @@ async function recover(
   let recoveryListingCount = 0;
 
   for (const row of rows.rows) {
-    const pausedVersion = toPositiveInteger(row.paused_stream_version);
+    const pausedVersion =
+      row.paused_stream_version === null
+        ? await settlePending(
+            pool,
+            listings,
+            input,
+            row.listing_id,
+            toPositiveInteger(row.observed_stream_version),
+            context,
+          )
+        : toPositiveInteger(row.paused_stream_version);
+    if (typeof pausedVersion === "string") {
+      if (pausedVersion === "unknown") recoveryListingCount += 1;
+      continue;
+    }
     const otherOwners = await pool.query(
       `SELECT 1
          FROM marketplace_channel_inbound_clamps AS owner
@@ -307,8 +323,9 @@ async function recover(
     }
   }
 
-  const unresolved = await pool.query<{ unresolved: string | number }>(
-    `SELECT count(*) AS unresolved FROM marketplace_channel_inbound_clamps
+  const unresolved = await pool.query<{ unresolved: string | number; held: string | number }>(
+    `SELECT count(*) AS unresolved, count(*) FILTER (WHERE state IN ('pending','engaged')) AS held
+       FROM marketplace_channel_inbound_clamps
       WHERE account_id=$1 AND connection_id=$2 AND run_id=$3 AND state<>'released'`,
     [input.accountId, input.connectionId, input.runId],
   );
@@ -319,7 +336,41 @@ async function recover(
     releasedListingCount,
     retainedListingCount,
     recoveryListingCount,
+    heldListingCount: toNonNegativeInteger(unresolved.rows[0]?.held),
   };
+}
+
+/**
+ * A pause whose outcome was never recorded either landed as the run's own next version, and is then owned like any
+ * other, or did not, and leaves nothing to put back.
+ */
+async function settlePending(
+  pool: PgQueryable,
+  listings: MarketplaceChannelInboundClampListings,
+  input: MarketplaceChannelInboundClampInput,
+  listingId: string,
+  observedVersion: number,
+  context: EventStoreContext,
+): Promise<number | "none" | "unknown"> {
+  const ownership = await heldByClamp(listings, input.accountId, listingId, observedVersion + 1);
+  if (ownership === "unknown") return "unknown";
+  if (ownership === "held") {
+    // Another writer's dark pause looks the same, so only the run's own receipt proves this one. The stream is
+    // already past the observed version, so asking again cannot pause anything.
+    const pause = await pauseOnce(listings, input, listingId, observedVersion, context);
+    if (pause.kind === "unknown") return "unknown";
+    if (pause.kind === "paused") {
+      const engaged = await markPendingEngaged(pool, input, listingId, observedVersion, pause.version);
+      return engaged === 1 ? pause.version : "unknown";
+    }
+  }
+  await pool.query(
+    `UPDATE marketplace_channel_inbound_clamps SET state='released', updated_at=now()
+      WHERE account_id=$1 AND connection_id=$2 AND run_id=$3 AND listing_id=$4
+        AND state='pending' AND observed_stream_version=$5`,
+    [input.accountId, input.connectionId, input.runId, listingId, observedVersion],
+  );
+  return "none";
 }
 
 async function readCandidates(

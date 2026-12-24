@@ -1,8 +1,8 @@
 //! The seller's offer matches (marketplace's `MarketplaceOfferMatchListPage` and
-//! `MarketplaceOfferMatchDetailPage`): the list with its best-match snapshot, the Sell List card
-//! and each match's item, listing, best offer, offer vs ask, quantities, status and actions; and an
-//! offer match's page with its overview, the fee terms accepting it would be priced with, the
-//! shipping allowance and the steps. A match from inventory (`InventoryOfferMatchAction`) has no
+//! `MarketplaceOfferMatchDetailPage`): the list with its figures, the way to the Sell List and
+//! each match's item, listing, best offer, how it compares with the seller's price, quantities and
+//! actions; and an offer match's page with its overview, the fee terms accepting it would be priced
+//! with, the shipping allowance and what happens next. A match from inventory (`InventoryOfferMatchAction`) has no
 //! listing: its row and page show the inventory it could be filled from and link to Create listing
 //! for the item at the offer's price, or say there is not enough stock.
 //!
@@ -16,8 +16,12 @@ use corten::{
 use platform::{
     theme::gap_3,
     ui::{
+        alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        button::{Button, ButtonSize, ButtonVariant},
+        empty_state::EmptyState,
         stack::{Gap, Stack as KitStack},
+        stats::{Stat, StatTone, Stats, StatsSurface},
     },
 };
 
@@ -79,6 +83,23 @@ fn readiness(t: OfferMatchesMsg, offer: &OfferMatch) -> (String, BadgeTone) {
     }
 }
 
+/// An offer's status in the words the buyer's own offers use (`submittedOfferStatusLabel`).
+fn status(t: OfferMatchesMsg, offer: &OfferMatch) -> &str {
+    match offer.status.as_str() {
+        "submitted" => t.status_submitted(),
+        "paused" => t.status_paused(),
+        "withdrawn" => t.status_withdrawn(),
+        "accepted" => t.status_accepted(),
+        other => other,
+    }
+}
+
+/// The offer's price, for one item when the buyer asks for several.
+fn price(t: OfferMatchesMsg, offer: &OfferMatch) -> String {
+    let price = money(&offer.price_amount, offer.price_currency_code.as_deref(), t);
+    if offer.quantity_requested > 1 { t.list_price_each(&price).to_string() } else { price }
+}
+
 fn managed(t: OfferMatchesMsg, state: &str) -> &str {
     match state {
         "unavailable" => t.managed_unavailable(),
@@ -105,7 +126,9 @@ fn InventoryAction<'a>(t: OfferMatchesMsg, offer: &'a OfferMatch) -> impl Render
     html! {
         if offer.status == "submitted" {
             if offer.inventory_available_quantity >= offer.quantity_requested {
-                <a class={Button} href={&inventory_listing_href(offer)}>{t.source_list_to_fill_offer()}</a>
+                <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={&inventory_listing_href(offer)}>
+                    {t.source_list_to_fill_offer()}
+                </a>
             } else {
                 <p class={Hint}>{t.source_not_enough_stock()}</p>
             }
@@ -119,29 +142,23 @@ pub fn OfferMatchesPage<'a>(t: OfferMatchesMsg, p: Pilot, matches: &'a OfferMatc
     html! {
         <header class={Header}>
             <div class={Heading}>
-                <p class={Eyebrow}>{t.list_seller()}</p>
                 <h1 class={Title}>{t.list_offer_matches()}</h1>
                 <p class={Muted}>{t.list_compare_best_offers_to_your_listing()}</p>
+                <p class={Muted}>{t.list_add_selected_offers_then_review()}</p>
             </div>
             <p class={Actions}>
-                <a class={(Button, Secondary)} href={url::SellerListings::default()}>{t.list_view_listings()}</a>
+                <a
+                    class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }}
+                    href={&crate::selling::sell_list_href("")}
+                >
+                    {t.list_review_checkout_sell_list()}
+                </a>
+                <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::SellerListings::default()}>
+                    {t.list_view_listings()}
+                </a>
             </p>
         </header>
         <Snapshot t={t} matches={matches} />
-        <section class={Section} aria-labelledby="sell-list-title">
-            <h2 id="sell-list-title" class={PartTitle}>{t.list_sell_list()}</h2>
-            <div class={(Card, Tinted)}>
-                <div class={Banner}>
-                    <p class={Strong}>{t.list_checkout_sell_list()}</p>
-                    <p>{t.list_offer_matches_source_checkout_sell_list()}</p>
-                </div>
-                <p class={Hint}>{t.list_add_selected_offers_then_review()}</p>
-                <p class={Actions}>
-                    <a class={Button} href={&crate::selling::sell_list_href("")}>{t.list_review_checkout_sell_list()}</a>
-                    <a class={(Button, Secondary)} href={url::SellerListings::default()}>{t.list_view_listings()}</a>
-                </p>
-            </div>
-        </section>
         <section class={Section} aria-labelledby="matches-title">
             <h2 id="matches-title" class={PartTitle}>{t.list_best_offer_matches()}</h2>
             <Rows t={t} p={p} matches={matches} />
@@ -160,7 +177,7 @@ pub fn offer_matches_live_parts<'a>(t: OfferMatchesMsg, p: Pilot, matches: &'a O
     }
 }
 
-/// The best-match snapshot (`MarketplaceDashboardPanel`), and that listings are off. The ask and
+/// The offers' figures (`MarketplaceDashboardPanel`), and that listings are off. The price and
 /// listings-off figures are the listings' matches only, since a match from inventory has no ask.
 #[component(css = OfferMatchesPage)]
 fn Snapshot<'a>(t: OfferMatchesMsg, matches: &'a OfferMatches) -> impl Patch {
@@ -168,43 +185,24 @@ fn Snapshot<'a>(t: OfferMatchesMsg, matches: &'a OfferMatches) -> impl Patch {
     let listed = || items.iter().filter(|o| !o.is_from_inventory());
     let ready = items.iter().filter(|o| o.can_fulfill).count();
     let at_ask = listed().filter(|o| o.offer_to_listing_price_bps >= 10_000).count();
-    let best = bps(t, listed().map(|o| o.offer_to_listing_price_bps).max().unwrap_or(0));
+    let best = listed().map(|o| o.offer_to_listing_price_bps).max().map_or_else(|| "\u{2013}".to_owned(), |best| bps(t, best));
+    let count = |n: usize| t.number(u64::try_from(n).unwrap_or(u64::MAX)).to_string();
     let off = listed().any(|o| o.seller_listing_availability_status == "unavailable");
     html! {
         <div id={OfferSnapshotId} class={(KitStack { gap: Gap::App }, gap_3(), Stack)}>
-            <section class={Panel} aria-labelledby="snapshot-title">
-                <div class={Tight}>
-                    <h2 id="snapshot-title" class={PartTitle}>{t.list_best_match_snapshot()}</h2>
-                    <p class={Muted}>{t.list_best_match_snapshot_description()}</p>
-                </div>
-                <dl class={Metrics}>
-                    <div>
-                        <dt>{t.list_active_matches()}</dt>
-                        <dd class={Big}>{items.len()}</dd>
-                    </div>
-                    <div>
-                        <dt>{t.list_ready_to_accept()}</dt>
-                        <dd class={Big}>{ready}</dd>
-                    </div>
-                    <div>
-                        <dt>{t.list_at_or_above_ask()}</dt>
-                        <dd class={Big}>{at_ask}</dd>
-                    </div>
-                    <div>
-                        <dt>{t.list_best_match()}</dt>
-                        <dd class={Big}>{best}</dd>
-                    </div>
-                    <div>
-                        <dt>{t.list_source_list()}</dt>
-                        <dd class={Strong}>{t.list_checkout_sell_list()}</dd>
-                    </div>
+            if !items.is_empty() {
+                <dl class={Stats { surface: StatsSurface::Cards }}>
+                    <Stat label={t.list_active_matches()} value={count(items.len())} note="" tone={StatTone::Neutral} />
+                    <Stat label={t.list_ready_to_accept()} value={count(ready)} note="" tone={StatTone::Neutral} />
+                    <Stat label={t.list_at_or_above_ask()} value={count(at_ask)} note="" tone={StatTone::Neutral} />
+                    <Stat label={t.list_best_match()} value={best} note={t.list_best_match_note()} tone={StatTone::Neutral} />
                 </dl>
-            </section>
+            }
             if off {
-                <div class={Banner} data-tone="warning">
-                    <p class={Strong}>{t.list_listings_unavailable()}</p>
+                <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                    <strong>{t.list_listings_unavailable()}</strong>
                     <p>{t.list_turn_listings_on_before_accepting()}</p>
-                </div>
+                </Alert>
             }
         </div>
     }
@@ -216,10 +214,9 @@ fn Rows<'a>(t: OfferMatchesMsg, p: Pilot, matches: &'a OfferMatches) -> impl Pat
     html! {
         <div id={OfferRowsId} class={(KitStack { gap: Gap::App }, gap_3(), Stack)}>
             if matches.items.is_empty() {
-                <div class={Card}>
-                    <p class={Strong}>{t.list_no_offer_matches()}</p>
-                    <p class={Muted}>{t.list_offer_matches_appear_here_when_submitted()}</p>
-                </div>
+                <EmptyState title={t.list_no_offer_matches()}>
+                    <p>{t.list_offer_matches_appear_here_when_submitted()}</p>
+                </EmptyState>
             } else {
                 <ul class={Matches}>
                     for offer in &matches.items {
@@ -231,9 +228,9 @@ fn Rows<'a>(t: OfferMatchesMsg, p: Pilot, matches: &'a OfferMatches) -> impl Pat
     }
 }
 
-/// A match: the item, the listing or the inventory, the best offer, offer vs ask (a listing's), the
-/// quantities, the status and the actions, each labelled, since a phone shows them one under
-/// another.
+/// A match: the item, whether the seller can fill it, the listing or the inventory, the best offer,
+/// how it compares with a listing's price, the quantities and the actions, each labelled, since a
+/// phone shows them one under another. The status shows only once the offer is no longer open.
 #[component(css = OfferMatchesPage)]
 fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, offer: &'a OfferMatch) -> impl Render {
     let open = url::OfferMatch { id: &offer.offer_id };
@@ -257,11 +254,9 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, offer: &'a OfferMatch) -> impl Ren
                 </p>
             }
             <p class={Badges}>
-                <span
-                    class={Badge { tone: if submitted { BadgeTone::Primary } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
-                >
-                    {&offer.status}
-                </span>
+                if !submitted {
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{status(t, offer)}</span>
+                }
                 if !inventory {
                     <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{ready}</span>
                 } else if let Some(state) = offer.managed_status.as_deref() {
@@ -294,7 +289,7 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, offer: &'a OfferMatch) -> impl Ren
             <div>
                 <dt>{t.list_best_offer()}</dt>
                 <dd>
-                    <span class={Strong}>{money(&offer.price_amount, offer.price_currency_code.as_deref(), t)}</span>
+                    <span class={Strong}>{price(t, offer)}</span>
                     <Buyer t={t} p={p} offer={offer} />
                 </dd>
             </div>
@@ -327,7 +322,7 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, offer: &'a OfferMatch) -> impl Ren
             <div class={Row}>
                 <InventoryAction t={t} offer={offer} />
                 <a
-                    class={(Button, Secondary)}
+                    class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
                     href={&open}
                     aria-label={p.offer_matches_open_for(crate::text::pilot::OfferMatchesOpenFor { buyer: who, title }).to_string()}
                 >
@@ -340,7 +335,7 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, offer: &'a OfferMatch) -> impl Ren
                     <input type="hidden" name={f.intent} value="add-selected-offer">
                     {SubmitKey::field(f.attempt_id)}
                     <button
-                        class={(Button, Secondary)}
+                        class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }}
                         type="submit"
                         disabled={!offer.can_fulfill || !submitted}
                         aria-label={p.offer_matches_add_for(crate::text::pilot::OfferMatchesAddFor { buyer: who, title }).to_string()}
@@ -349,7 +344,7 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, offer: &'a OfferMatch) -> impl Ren
                     </button>
                 </form>
                 <a
-                    class={(Button, Secondary)}
+                    class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
                     href={&open}
                     aria-label={p.offer_matches_open_for(crate::text::pilot::OfferMatchesOpenFor { buyer: who, title }).to_string()}
                 >
@@ -359,7 +354,7 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, offer: &'a OfferMatch) -> impl Ren
                     <input type="hidden" name={f.intent} value="decline-offer">
                     {SubmitKey::field(f.attempt_id)}
                     <button
-                        class={(Button, Secondary)}
+                        class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }}
                         type="submit"
                         disabled={!submitted}
                         aria-label={p.offer_matches_decline_for(crate::text::pilot::OfferMatchesDeclineFor { buyer: who, title }).to_string()}
@@ -426,22 +421,20 @@ fn InventoryMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen)
                 <p class={Muted}>{t.source_list_before_responding()}</p>
             </div>
             <p class={Actions}>
-                <a class={(Button, Secondary)} href={url::OfferMatches::default()}>{t.detail_back_to_offer_matches()}</a>
+                <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::OfferMatches::default()}>
+                    {t.detail_back_to_offer_matches()}
+                </a>
             </p>
         </header>
         <div class={Notes} role="status" aria-live="polite">
             if let Some(refusal) = &screen.refusal {
                 <div class={Banner} data-tone="danger" tabindex="-1">
-                    <p class={Strong}>{t.detail_offer_match_overview()}</p>
                     <p>{refusal}</p>
                 </div>
             }
         </div>
         if let Some(state) = offer.managed_status.as_deref() {
-            <div class={Banner} data-tone="warning">
-                <p class={Strong}>{t.detail_offer_match_overview()}</p>
-                <p>{managed(t, state)}</p>
-            </div>
+            <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}><p>{managed(t, state)}</p></Alert>
         }
         <section class={Section} aria-labelledby="overview-title">
             <h2 id="overview-title" class={PartTitle}>{t.detail_offer_match_overview()}</h2>
@@ -450,14 +443,13 @@ fn InventoryMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen)
                     <span
                         class={Badge { tone: if submitted { BadgeTone::Primary } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
                     >
-                        {&offer.status}
+                        {status(t, offer)}
                     </span>
                     <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
                         {t.source_from_inventory()}
                     </span>
                 </p>
-                <p class={Big}>{money(&offer.price_amount, offer.price_currency_code.as_deref(), t)}</p>
-                <p class={Strong}>{&offer.item_title}</p>
+                <p class={Big}>{price(t, offer)}</p>
                 if let Some(subtitle) = &offer.item_subtitle {
                     <p class={Muted}>{subtitle}</p>
                 }
@@ -494,7 +486,7 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen) -
     let offer = &screen.offer;
     let submitted = offer.status == "submitted";
     let (ready, tone) = readiness(t, offer);
-    let offer_price = money(&offer.price_amount, offer.price_currency_code.as_deref(), t);
+    let offer_price = price(t, offer);
     let listing_price = money(&offer.listing_price_amount, Some(&offer.listing_price_currency_code), t);
     html! {
         <header class={Header}>
@@ -504,28 +496,26 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen) -
                 <p class={Muted}>{t.detail_review_an_offer_match_that_matches()}</p>
             </div>
             <p class={Actions}>
-                <a class={(Button, Secondary)} href={url::OfferMatches::default()}>{t.detail_back_to_offer_matches()}</a>
+                <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::OfferMatches::default()}>
+                    {t.detail_back_to_offer_matches()}
+                </a>
             </p>
         </header>
         <div class={Notes} role="status" aria-live="polite">
             if let Some(refusal) = &screen.refusal {
                 <div class={Banner} data-tone="danger" tabindex="-1">
-                    <p class={Strong}>{t.detail_offer_match_overview()}</p>
                     <p>{refusal}</p>
                 </div>
             }
         </div>
         if let Some(state) = offer.managed_status.as_deref() {
-            <div class={Banner} data-tone="warning">
-                <p class={Strong}>{t.detail_offer_match_overview()}</p>
-                <p>{managed(t, state)}</p>
-            </div>
+            <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}><p>{managed(t, state)}</p></Alert>
         }
         if offer.seller_listing_availability_status == "unavailable" {
-            <div class={Banner} data-tone="warning">
-                <p class={Strong}>{t.detail_listings_unavailable()}</p>
+            <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                <strong>{t.detail_listings_unavailable()}</strong>
                 <p>{t.detail_turn_listings_on_before_accepting()}</p>
-            </div>
+            </Alert>
         }
         <section class={Section} aria-labelledby="overview-title">
             <h2 id="overview-title" class={PartTitle}>{t.detail_offer_match_overview()}</h2>
@@ -535,7 +525,7 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen) -
                         <span
                             class={Badge { tone: if submitted { BadgeTone::Primary } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
                         >
-                            {&offer.status}
+                            {status(t, offer)}
                         </span>
                         <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{ready}</span>
                     </p>
@@ -543,7 +533,6 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen) -
                     <p class={Muted}>
                         {t.detail_offer_is_percentage_of_ask(crate::text::offer_matches_msg::DetailOfferIsPercentageOfAsk { percentage: &bps(t, offer.offer_to_listing_price_bps), gap: &gap(t, &offer.offer_price_gap_amount) })}
                     </p>
-                    <p class={Strong}>{&offer.item_title}</p>
                     if let Some(subtitle) = &offer.item_subtitle {
                         <p class={Muted}>{subtitle}</p>
                     }
@@ -564,14 +553,6 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen) -
                             <dd>{&listing_price}</dd>
                         </div>
                         <div>
-                            <dt>{t.detail_offer_vs_ask().trim_end_matches([':', ' '])}</dt>
-                            <dd>{bps(t, offer.offer_to_listing_price_bps)}</dd>
-                        </div>
-                        <div>
-                            <dt>{t.detail_ask_gap().trim_end_matches([':', ' '])}</dt>
-                            <dd>{gap(t, &offer.offer_price_gap_amount)}</dd>
-                        </div>
-                        <div>
                             <dt>{t.detail_quantity_requested().trim_end_matches([':', ' '])}</dt>
                             <dd>{offer.quantity_requested}</dd>
                         </div>
@@ -582,31 +563,15 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen) -
                     </dl>
                 </div>
                 if let Some(terms) = &screen.terms {
-                    <Terms t={t} p={p} terms={terms} offer_price={&offer_price} listing_price={&listing_price} />
+                    <Terms t={t} p={p} terms={terms} offer_price={&offer_price} />
                 }
-                <div class={Card}>
-                    <p class={PartTitle}>{t.detail_seller_shipping_allowance()}</p>
-                    <p class={Muted}>
-                        match screen.terms.as_ref().and_then(|terms| terms.shipping_allowance_percentage_bps) {
-                            Some(rate) => { {t.detail_accepting_this_offer_earns_percentage_toward_shipping(&bps(t, rate))} }
-                            None => { {t.detail_standard_terms()} }
-                        }
-                    </p>
-                    <dl class={Facts}>
-                        <div>
-                            <dt>{t.detail_can_fulfill()}</dt>
-                            <dd>if offer.can_fulfill { {t.detail_can_fulfill()} } else { {t.detail_needs_supply()} }</dd>
-                        </div>
-                        <div>
-                            <dt>{t.detail_quote_time().trim_end_matches([':', ' '])}</dt>
-                            <dd>
-                                {screen.terms.as_ref().and_then(|terms| terms.resolved_at.as_deref()).and_then(parse_timestamp)
-                                    .map_or_else(|| t.detail_standard_terms().to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())}
-                            </dd>
-                        </div>
-                    </dl>
-                </div>
-                <Timeline t={t} offer={offer} />
+                if let Some(rate) = screen.terms.as_ref().and_then(|terms| terms.shipping_allowance_percentage_bps) {
+                    <div class={Card}>
+                        <h3 class={PartTitle}>{t.detail_seller_shipping_allowance()}</h3>
+                        <p class={Muted}>{t.detail_accepting_this_offer_earns_percentage_toward_shipping(&bps(t, rate))}</p>
+                    </div>
+                }
+                <Next t={t} offer={offer} />
             </div>
             if submitted {
                 <OfferActions t={t} offer={offer} price={&offer_price} ready={&ready} />
@@ -615,8 +580,7 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen) -
     }
 }
 
-/// Accept offer match (adds it to the Sell List, as marketplace's does), Add selected offer to
-/// Sell List and Decline: after the overview from 48rem, at the bottom of the screen on a phone
+/// Add to Sell List, where the seller reviews the fees and accepts it, and Decline: after the overview from 48rem, at the bottom of the screen on a phone
 /// for the whole page.
 #[component(css = OfferMatchesPage)]
 fn OfferActions<'a>(t: OfferMatchesMsg, offer: &'a OfferMatch, price: &'a str, ready: &'a str) -> impl Render {
@@ -628,19 +592,22 @@ fn OfferActions<'a>(t: OfferMatchesMsg, offer: &'a OfferMatch, price: &'a str, r
                 <form method="post">
                     <input type="hidden" name={f.intent} value="add-selected-offer">
                     {SubmitKey::field(f.attempt_id)}
-                    <button class={Button} type="submit" disabled={!offer.can_fulfill}>{t.detail_accept_offer_match()}</button>
-                </form>
-                <form method="post">
-                    <input type="hidden" name={f.intent} value="add-selected-offer">
-                    {SubmitKey::field(f.attempt_id)}
-                    <button class={(Button, Secondary)} type="submit">{t.detail_add_to_sell_list()}</button>
+                    <button
+                        class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }}
+                        type="submit"
+                        disabled={!offer.can_fulfill}
+                    >
+                        {t.detail_add_to_sell_list()}
+                    </button>
                 </form>
                 // Marketplace's Decline here is off while the seller cannot fulfill the offer, which is
                 // when declining it matters most; the list's is not, and the pilot follows the list.
                 <form method="post">
                     <input type="hidden" name={f.intent} value="decline-offer">
                     {SubmitKey::field(f.attempt_id)}
-                    <button class={(Button, Secondary)} type="submit">{t.detail_decline()}</button>
+                    <button class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} type="submit">
+                        {t.detail_decline()}
+                    </button>
                 </form>
             </div>
         </div>
@@ -649,75 +616,56 @@ fn OfferActions<'a>(t: OfferMatchesMsg, offer: &'a OfferMatch, price: &'a str, r
 
 /// What accepting it would be priced with (`PriceBreakdown`).
 #[component(css = OfferMatchesPage)]
-fn Terms<'a>(
-    t: OfferMatchesMsg,
-    p: Pilot,
-    terms: &'a AcceptanceTerms,
-    offer_price: &'a str,
-    listing_price: &'a str,
-) -> impl Render {
+fn Terms<'a>(t: OfferMatchesMsg, p: Pilot, terms: &'a AcceptanceTerms, offer_price: &'a str) -> impl Render {
     let usd = |amount: Option<&str>| amount.map(|a| money(a, Some("USD"), t)).unwrap_or_default();
     let label = |text: &'a str| text.trim_end_matches([':', ' ']);
     html! {
         <div class={Card}>
+            <h3 class={PartTitle}>{t.detail_payout_title()}</h3>
             <dl class={Facts}>
                 <div>
                     <dt>{label(t.detail_offer_price())}</dt>
                     <dd>{offer_price}</dd>
                 </div>
                 <div>
-                    <dt>{label(t.detail_listing_price())}</dt>
-                    <dd>{listing_price}</dd>
-                </div>
-                <div>
                     <dt>{label(t.detail_marketplace_fee())}</dt>
                     <dd>{usd(terms.marketplace_sales_fee_unit_amount.as_deref())}</dd>
                 </div>
-                <div>
-                    <dt>{label(t.detail_shipping_allowance_rate())}</dt>
-                    <dd>{bps(t, terms.shipping_allowance_percentage_bps.unwrap_or_default())}</dd>
-                </div>
-                <div>
-                    <dt>{label(t.detail_terms_source())}</dt>
-                    <dd>
-                        if terms.agreement_id.is_some() { {p.offer_matches_seller_terms()} } else { {t.detail_standard_terms()} }
-                    </dd>
-                </div>
+                if terms.agreement_id.is_some() {
+                    <div>
+                        <dt>{label(t.detail_terms_source())}</dt>
+                        <dd>{p.offer_matches_seller_terms()}</dd>
+                    </div>
+                }
                 <div class={Sum}>
                     <dt>{label(t.detail_seller_net())}</dt>
                     <dd>{usd(terms.seller_net_unit_amount.as_deref())}</dd>
                 </div>
             </dl>
+            <p class={Hint}>{t.detail_payout_basis()}</p>
+            if let Some(at) = terms.resolved_at.as_deref().and_then(parse_timestamp) {
+                <p class={Hint}>
+                    {t.detail_quote_time(&t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string()).to_string()}
+                </p>
+            }
         </div>
     }
 }
 
-/// The three steps (`MarketplaceStatusTimeline`).
+/// What happens next (`MarketplaceStatusTimeline`): nothing once it is accepted, else how to accept
+/// it or what stands in the way.
 #[component(css = OfferMatchesPage)]
-fn Timeline<'a>(t: OfferMatchesMsg, offer: &'a OfferMatch) -> impl Render {
-    let accepted = offer.status == "accepted";
-    let supply = format!("{}{}", t.detail_active_supply_available(), offer.seller_available_quantity);
-    let last = if accepted {
-        t.detail_this_offer_match_has_already_been()
-    } else if offer.can_fulfill {
-        t.detail_accept_this_match_to_create_the_sale()
-    } else {
-        t.detail_add_enough_available_supply_before_accepting()
+fn Next<'a>(t: OfferMatchesMsg, offer: &'a OfferMatch) -> impl Render {
+    let words = match offer.status.as_str() {
+        "accepted" => t.detail_this_offer_match_has_already_been(),
+        "submitted" if offer.can_fulfill => t.detail_accept_this_match_to_create_the_sale(),
+        "submitted" => t.detail_add_enough_available_supply_before_accepting(),
+        _ => t.detail_no_longer_open(),
     };
     html! {
-        <ol class={Steps}>
-            <li data-state={if accepted { "complete" } else { "current" }}>
-                <p class={Strong}>{&offer.status}</p>
-                <p class={Hint}>{t.detail_review_an_offer_match_that_matches()}</p>
-            </li>
-            <li data-state={if offer.can_fulfill { "complete" } else { "issue" }}>
-                <p class={Strong}>if offer.can_fulfill { {t.detail_can_fulfill()} } else { {t.detail_needs_supply()} }</p>
-                <p class={Hint}>{supply}</p>
-            </li>
-            <li data-state={if accepted { "complete" } else { "upcoming" }}>
-                <p class={Strong}>{t.detail_accept_offer_match()}</p>
-                <p class={Hint}>{last}</p>
-            </li>
-        </ol>
+        <div class={Card}>
+            <h3 class={PartTitle}>{t.detail_next_title()}</h3>
+            <p class={Muted}>{words}</p>
+        </div>
     }
 }

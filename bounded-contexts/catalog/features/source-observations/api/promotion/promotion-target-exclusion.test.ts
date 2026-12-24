@@ -24,7 +24,11 @@ import { createPromotionTargetExclusion } from "./promotion-target-exclusion";
 import { sourceObservationLinkExternalKey } from "../../domain/domain";
 import { guardPromotionMaterial } from "./promotion-material-guards";
 import { requireCatalogItemPromotionObservation } from "../source-observation-promotion-execution";
-import { discoverPromotionTargets, foldPromotionTargetSource } from "./promotion-target-discovery";
+import {
+  discoverPromotionTargets,
+  foldPromotionTargetSource,
+  readPromotionTargetSourcePayload,
+} from "./promotion-target-discovery";
 import { promotionTargetBindingStream, type PromotionReferenceKey } from "./promotion-target-identity";
 import { canonicalPromotionReferenceText as canonical } from "./promotion-reference-canonicalization";
 import { requireCatalogProviderSourceObservation } from "./provider-source-observation-normalizer";
@@ -260,7 +264,27 @@ describe("promotion target retained-reference exclusion", () => {
       expect(source.state.normalized).toEqual(observation.normalized);
       expect(source.state.pendingSourcePayloadChunks).toBeNull();
       expect(source.state.pendingNormalizedEvidenceChunks).toBeNull();
+
+      const loadedChunks = discovered.histories
+        .get(streamId)!
+        .filter(({ payload }) => "encodedPayload" in payload || "sourcePayload" in payload);
+      expect(loadedChunks).toHaveLength(observation === inline.observation ? 1 : 0);
+      expect(source.state.sourcePayload).toBeNull();
+      await expect(
+        readPromotionTargetSourcePayload(eventStore, discovered.histories.get(streamId)!, source.revisionVersions[0]!),
+      ).resolves.toEqual(observation.sourcePayload);
     }
+
+    const legacyStreamId = "catalog.source-observation-legacy-source";
+    const incomplete = (await eventStore.readStream({ streamId: legacyStreamId })).slice(0, -1);
+    expect(() => foldPromotionTargetSource("legacy-source", incomplete)).toThrow("promotion-target-incomplete-source");
+    await expect(
+      readPromotionTargetSourcePayload(
+        { ...eventStore, readStream: async ({ fromVersion = 1 }) => incomplete.slice(fromVersion - 1) },
+        incomplete,
+        incomplete.length,
+      ),
+    ).rejects.toThrow("promotion-target-incomplete-source");
 
     const chunkedHistory = await eventStore.readStream({ streamId: "catalog.source-observation-chunked-source" });
     const finalNormalizedChunk = chunkedHistory.reduce(

@@ -162,7 +162,7 @@ async function begin(page, shipment) {
   }
   await page.waitForURL(/\/packing/);
   await page
-    .getByText("Order changes locked while packing")
+    .getByText("Order changes are locked")
     .or(page.getByText("We could not confirm your last packing change"))
     .waitFor();
 }
@@ -178,7 +178,7 @@ async function begin(page, shipment) {
   check(ours === 1, `the shipment's page offers Start or Resume packing once (${ours})`);
   await page.goto(`${base}/account/sales/shipments/${shipment.shipment_id}/packing`);
   const text = await main(page);
-  check(/Ready to start|Order changes locked while packing/.test(text), "the packing page says where packing stands");
+  check(/Ready to start|Order changes are locked/.test(text), "the packing page says where packing stands");
   const layout = await page.evaluate(() => {
     const small = [...document.querySelectorAll("main button, main a, main input:not([type=hidden])")]
       .filter((el) => el.offsetParent !== null && el.getBoundingClientRect().height < 40)
@@ -205,7 +205,7 @@ async function begin(page, shipment) {
   for (const pattern of [
     /Pack shipment/,
     /Order [A-Z0-9-]+ for [^.]+\./,
-    /Order changes locked while packing/,
+    /Order changes are locked/,
     /\d+ of \d+ items packed/,
   ]) {
     const said = ours.match(pattern)?.[0];

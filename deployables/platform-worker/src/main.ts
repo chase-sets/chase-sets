@@ -18,7 +18,7 @@ import {
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { createChannelsWorkerExternalChannelSaleRecorder, isChannelsServices } from "@chase-sets/channels/server";
-import { createBuyerOfferPricing, createPricingHostPorts } from "@chase-sets/pricing/server";
+import { createBuyerOfferPricing, createOpeningPriceReader, createPricingHostPorts } from "@chase-sets/pricing/server";
 import {
   collectNotificationOutboxContextNames,
   createMobileMessageAdapters,
@@ -362,7 +362,12 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
           }
         : {}),
       ...supportEvidenceCleanupHostPort,
-      ...(pools.pricing ? { managedOfferPricing: createBuyerOfferPricing(pools.pricing) } : {}),
+      ...(pools.pricing
+        ? {
+            managedOfferPricing: createBuyerOfferPricing(pools.pricing),
+            openingPrices: createOpeningPriceReader(() => runtime?.services.pricing),
+          }
+        : {}),
       processorGateway: paymentProcessorGateway,
       moneyMovementGateway,
       operationsRecorder: settlementOperationsRecorder,
@@ -611,7 +616,7 @@ const jobComposition = createPlatformWorkerJobComposition(
   {
     workSignalCleanup: () => ({
       workSignalStore,
-      intervalMs: config.projectionWakeScheduler.cleanupIntervalMs,
+      intervalMs: config.workSignalCleanupIntervalMs,
       observer: createProjectionWakeSchedulerLogObserver(),
     }),
     retentionSweep: () => ({

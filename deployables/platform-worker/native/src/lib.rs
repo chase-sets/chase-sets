@@ -32,6 +32,10 @@ pub mod durable_jobs;
 #[cfg(feature = "discovery-projections")]
 #[path = "projections/dispatchers.rs"]
 pub mod dispatchers;
+/// What the wake scheduler leaves behind in the control plane.
+#[cfg(feature = "discovery-projections")]
+#[path = "projections/work_signals.rs"]
+pub mod work_signals;
 
 use chase_sets_bounded_context_runtime::{
     ApplicationLease, IdleCheckpointClock, SubscriptionHandlerFailureEvidence,

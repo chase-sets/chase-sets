@@ -63,6 +63,7 @@ function buildApp(
     attention: vi.fn(async (account) => ({
       floorBinding: account === "account-a" ? 1 : 2,
       pausedForMissingInput: 0,
+      notifyRequested: 0,
       budgetExhaustedToday: [],
       haltEngaged: false,
       frozenProducts: [],

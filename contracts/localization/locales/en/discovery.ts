@@ -56,7 +56,7 @@ export const discoveryEnglishTranslations = {
   "discovery.features.itemDetail.ui.itemDetailPage.buyers": "Accounts",
   "discovery.features.itemDetail.ui.itemDetailPage.buyers.have.not.placed.offers.for":
     "No accounts have placed offers for this item yet.",
-  "discovery.features.itemDetail.ui.itemDetailPage.can.fulfill": "Can fulfill",
+  "discovery.features.itemDetail.ui.itemDetailPage.can.fulfill": "You have enough",
   "discovery.features.itemDetail.ui.itemDetailPage.catalog.imagery.has.not.been.added":
     "Catalog imagery has not been added yet.",
   "discovery.features.itemDetail.ui.itemDetailPage.categories": "Categories",
@@ -109,7 +109,7 @@ export const discoveryEnglishTranslations = {
   "discovery.features.itemDetail.ui.itemDetailPage.availability": "Availability",
   "discovery.features.itemDetail.ui.itemDetailPage.fulfillment": "Fulfillment",
   "discovery.features.itemDetail.ui.itemDetailPage.ships.from": "Ships from",
-  "discovery.features.itemDetail.ui.itemDetailPage.needs.supply": "Needs supply",
+  "discovery.features.itemDetail.ui.itemDetailPage.needs.supply": "Not enough stock",
   "discovery.features.itemDetail.ui.itemDetailPage.no.feedback.yet": "No feedback yet",
   "discovery.features.itemDetail.ui.itemDetailPage.no.active.listings": "No active listings",
   "discovery.features.itemDetail.ui.itemDetailPage.no.active.listings.match.these.filters":
@@ -391,7 +391,7 @@ export const discoveryEnglishTranslations = {
   "discovery.routes.itemDetail.checkout.immediately.with.best.matching.live.listing":
     "Check out with the selected listing.",
   "discovery.routes.itemDetail.buy.selected.product": "Buy selected product",
-  "discovery.routes.itemDetail.can.fulfill": "Can fulfill",
+  "discovery.routes.itemDetail.can.fulfill": "You have enough",
   "discovery.routes.itemDetail.choose.action": "Selected product",
   "discovery.routes.itemDetail.choose.inventory": "Choose inventory",
   "discovery.routes.itemDetail.choose.options.to.add.this.product":
@@ -441,7 +441,7 @@ export const discoveryEnglishTranslations = {
     "Name your price. A seller with a matching item can accept it.",
   "discovery.routes.itemDetail.matching.offers.need.more.active.supply": "Matching offers need more active supply.",
   "discovery.routes.itemDetail.matching.listings": "Matching listings",
-  "discovery.routes.itemDetail.needs.supply": "Needs supply",
+  "discovery.routes.itemDetail.needs.supply": "Not enough stock",
   "discovery.routes.itemDetail.no.offers.match.this.product.yet": "No offers match this product yet.",
   "discovery.routes.itemDetail.offer.applies.to.matching.product.criteria":
     "Sellers can review this offer for the selected product.",

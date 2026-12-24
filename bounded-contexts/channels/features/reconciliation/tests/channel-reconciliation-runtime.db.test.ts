@@ -7,10 +7,9 @@ import ts from "@chase-sets/typescript-compiler-api";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
+  createMultiContextTestSnapshots,
   resetMultiContextTestSchemas,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import {
   createPgPool,
@@ -85,21 +84,17 @@ const context: EventStoreContext = {
 };
 
 describeDb("Channel Reconciliation guarded production path", () => {
+  let snapshots: MultiContextTestSnapshots<"channels" | "inventory"> | undefined;
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(
-      databaseBaseUrl!,
-      ["channels", "inventory"],
-      "channel_reconciliation",
-    );
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
-    pools = createMultiContextTestPools(urls);
+    snapshots = await createMultiContextTestSnapshots(databaseBaseUrl!, "channel_reconciliation", {
+      channels: (pool) => bootstrapContextDatabase(channelsModule, pool),
+      inventory: (pool) => bootstrapContextDatabase(inventoryModule, pool),
+    });
   });
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await bootstrapContextDatabase(channelsModule, pools.channels);
-    await bootstrapContextDatabase(inventoryModule, pools.inventory);
+    pools = await snapshots!.restore();
   });
-  afterAll(async () => closeMultiContextTestPools(pools));
+  afterAll(async () => snapshots?.close());
 
   it("claimed-reconcile-fallback-b production matching, old-clean, held, restarted and day-after never clean or sales-held", async () => {
     const fixture = await materialRuntime();

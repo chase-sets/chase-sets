@@ -166,7 +166,9 @@ describe("SellerDeskHomePage", () => {
     const queue = await aggregateSellerAttentionQueue([staticSource("channel-action", [item])], CONTEXT);
     render(<SellerDeskHomePage queue={queue} kpis={KPIS} />);
     expect(document.querySelectorAll('[data-seller-desk-item="channel-action:synthetic-connection"]')).toHaveLength(1);
-    expect(screen.getByText(/Connection problems to check: 1.*Some listings may still be paused/)).toBeTruthy();
+    expect(
+      screen.getByText(/Connection problems to check: 1.*Some listings still need pausing for your manual sync/),
+    ).toBeTruthy();
     expect(screen.getByRole("link", { name: "Open manual sync" }).getAttribute("href")).toBe(
       "/account/channels/synthetic-connection",
     );

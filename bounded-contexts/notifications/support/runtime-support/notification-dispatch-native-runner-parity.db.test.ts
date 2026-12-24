@@ -172,10 +172,12 @@ async function startSes() {
       asked.push({
         id,
         path: `${request.method} ${request.url}`,
-        credential: /Credential=([^,]+),/u.exec(request.headers.authorization ?? "")?.[1],
+        credential: request.headers.authorization?.split("Credential=")[1]?.split(",")[0],
         body,
       });
-      const answer = plans.get(id)?.(asked.filter((other) => other.id === id).length) ?? {};
+      const plan = plans.get(id);
+      const time = asked.filter((other) => other.id === id).length;
+      const answer = typeof plan === "function" ? plan(time) : {};
       void (async () => {
         await before?.();
         if (answer.after) await new Promise((resolve) => setTimeout(resolve, answer.after));

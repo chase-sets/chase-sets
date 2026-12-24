@@ -24,6 +24,7 @@ const visualEvidence = createVisualEvidenceRecorder({
 const imports = "/account/inventory/imports";
 const workspace = ["Shipping", "Inventory", "Listings", "Sales", "Browse"];
 const batch = imports + "/imb_1";
+const unlisted = "/account/inventory/unlisted";
 const item = "/account/inventory/items/inv_1";
 const sales = "/account/sales/shipments";
 
@@ -321,11 +322,21 @@ async function seller(width, theme, js, forcedColors = "none") {
     await sellerStateEvidence(page, account, theme, js);
   }
   await visit(page, "/account/inventory/locations");
-  await checkSectionPanel(page, "Create Location");
-  await checkSectionPanel(page, "Current Locations");
+  await expect(page.getByRole("region", { name: "Your locations" }).getByRole("listitem").first()).toBeVisible();
   if (js) await capture(page, "locations", theme);
+  const adding = page.locator("details", { has: page.locator("#create-form") });
+  await expect(adding.getByLabel("Name", { exact: true })).toBeHidden();
+  await adding.locator("summary").click();
+  await expect(adding.getByLabel("Name", { exact: true })).toBeVisible();
+  await expect(adding.getByRole("group", { name: "Ships from" }).getByLabel("Address line 1")).toBeVisible();
+  if (js) await capture(page, "location-add", theme);
+  await adding.locator("summary").click();
+  const editing = page.locator("main li details").first();
+  await editing.locator("summary").click();
+  await expect(editing.getByRole("button", { name: "Save changes" })).toBeVisible();
+  if (js) await capture(page, "location-edit", theme);
   await visit(page, "/account/inventory/restock-decisions");
-  await checkSectionPanel(page, "Pending decisions");
+  await checkSectionPanel(page, "Waiting for you");
   if (js) await capture(page, "restock", theme);
   await visit(page, imports);
   if (width < 600) await checkDock(page, ["Inventory", "Browse"], "Inventory");
@@ -411,7 +422,7 @@ async function seller(width, theme, js, forcedColors = "none") {
   await adjust.locator("input[name=quantityDelta]").fill("-9");
   await adjust.locator("select[name=reasonCode]").selectOption("lost");
   await adjust.locator("input[name=reason]").fill("Refused");
-  await adjust.getByRole("button", { name: "Apply adjustment" }).click();
+  await adjust.getByRole("button", { name: "Save change" }).click();
   await expect(adjust).toContainText("Adjustment would make on-hand stock negative.");
   await expect(adjust.locator("input[name=quantityDelta]")).toBeVisible();
   await expect(adjust.locator("input[name=quantityDelta]")).toHaveValue("-9");
@@ -603,7 +614,7 @@ async function largeCatalog(page, width, theme, js) {
   const selection = page.locator("main input[name=listingIds]");
   await expect(selection).toHaveCount(250);
   await expect(page.getByText("Page 799 of 800", { exact: true })).toBeVisible();
-  await expect(page.getByText("160000", { exact: true })).toBeVisible();
+  await expect(page.getByText("160,000", { exact: true })).toBeVisible();
   const figures = health.locator("dd:visible");
   const clipped = await figures.evaluateAll((nodes) =>
     nodes
@@ -660,6 +671,9 @@ async function panels(width, theme) {
     ["pricing-health", "pricer", "/account/desk/pricing-health"],
     ["pricing-health-checking", "pricer", "/account/desk/pricing-health?policyId=rpp_busy"],
     ["import-check", "seller", imports + "/imb_check"],
+    ["unlisted", "unlisted_ready", unlisted],
+    ["unlisted-done", "unlisted_done", unlisted],
+    ["unlisted-banner", "unlisted_new", "/account/inventory"],
     ["inventory-empty", "stock_empty", "/account/inventory"],
     ["sales", "merchant", "/account/sales"],
     ["sales-empty", "first_sale_channels", "/account/sales"],
@@ -667,10 +681,21 @@ async function panels(width, theme) {
     ["sync-download", "channeler", "/account/channels/conn_active", "Manual TCGplayer sync"],
     ["sync-uploading", "channeler", "/account/channels/conn_uploading", "Manual TCGplayer sync"],
     ["sync-confirming", "channeler", "/account/channels/conn_confirming", "Manual TCGplayer sync"],
-    ["sync-paused", "channeler", "/account/channels/conn_recovery", "Manual TCGplayer sync"],
+    ["sync-pausing", "channeler", "/account/channels/conn_recovery", "Manual TCGplayer sync"],
+    ["sync-paused", "channeler", "/account/channels/conn_left_paused", "Manual TCGplayer sync"],
+    ["sync-returning", "channeler", "/account/channels/conn_returning", "Manual TCGplayer sync"],
     ["desk", "banker", "/account/desk"],
     ["desk-empty", "empty_shop", "/account/desk"],
     ["desk-error", "lookout", "/account/desk"],
+    ["money", "banker", "/account/desk/money"],
+    ["money-reader", "payout_reader", "/account/desk/money"],
+    ["money-incomplete", "busy_banker", "/account/desk/money"],
+    ["payout-moving", "banker", "/account/desk/payouts/pyo_moving"],
+    ["payout-failed", "banker", "/account/desk/payouts/pyo_failed"],
+    ["payout-paid", "banker", "/account/desk/payouts/pyo_paid"],
+    ["payout-account", "setter", "/account/desk/settings"],
+    ["payout-account-held", "restricted_setter", "/account/desk/settings"],
+    ["payout-account-ready", "banker", "/account/desk/settings"],
     ["pricing-verdict", "pricer", "/account/desk/pricing-health"],
     ["inventory", "seller", "/account/inventory"],
     ["inventory-item", "seller", item],
@@ -729,6 +754,74 @@ async function panels(width, theme) {
       assert.deepEqual(faint, [], `${name} buttons read while a pointer is over them`);
     }
   }
+  await context.close();
+}
+
+// Everything in stock goes on sale from one tap on a phone, and Enter in a price only saves it.
+async function sellStock(js) {
+  const context = await browser.newContext({
+    baseURL: origin,
+    viewport: { width: 390, height: 844 },
+    javaScriptEnabled: js,
+    hasTouch: true,
+    serviceWorkers: "block",
+  });
+  const page = await context.newPage();
+  await context.addCookies([{ name: "chase_sets_session", value: "unlisted_ready", url: origin }]);
+  const intents = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === unlisted) {
+      intents.push(new URLSearchParams(request.postData()).get("intent"));
+    }
+  });
+  await page.goto("/account/inventory");
+  await page.getByRole("link", { name: "Review prices" }).tap();
+  await expect(page).toHaveURL(unlisted);
+  const list = page.getByRole("button", { name: "Put 298 items on sale", exact: true });
+  await page.waitForLoadState();
+  await page.evaluate(() => document.fonts.ready);
+  await expect(list).toBeInViewport({ ratio: 1 });
+  const dock = await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox();
+  const box = await list.boundingBox();
+  assert.ok(
+    Math.round(box.height) >= 44 && box.y + box.height <= dock.y,
+    `One tap puts everything on sale, without scrolling: ${JSON.stringify({ js, box, dock })}`,
+  );
+  assert.deepEqual(intents, [], "Opening the page lists nothing");
+
+  const price = page.getByRole("textbox", { name: "Price for Card 0", exact: true });
+  await price.fill("5.25");
+  await price.press("Enter");
+  await expect(page.getByText("Prices saved.", { exact: true })).toBeVisible();
+  assert.deepEqual(intents, ["save"], "Enter in a price saves it and lists nothing");
+
+  await page.getByRole("textbox", { name: "Price for Card 1", exact: true }).fill("five");
+  await page.getByRole("button", { name: "Save prices", exact: true }).tap();
+  const wrong = page.getByRole("textbox", { name: "Price for Card 1", exact: true });
+  await expect(page.getByText("Some prices need fixing. Nothing was saved.", { exact: true })).toBeVisible();
+  await expect(wrong).toHaveValue("five");
+  await expect(wrong).toHaveAttribute("aria-invalid", "true");
+  await wrong.fill("4.50");
+  // It comes back to the same address, so only a form that is not this one shows that it has arrived.
+  await wrong.evaluate((field) => field.form.setAttribute("data-left", ""));
+  await list.tap();
+  await expect.poll(() => intents.at(-1)).toBe("confirm");
+  await expect(page.locator("form[data-left]")).toHaveCount(0);
+  await expect(list).toBeVisible();
+  await page.waitForLoadState();
+  await expect(page).toHaveURL(unlisted);
+
+  // Listing begins elsewhere while a price is typed, and saving it gets no answer.
+  await context.addCookies([{ name: "chase_sets_color_mode", value: "light", url: origin }]);
+  await page.goto(unlisted);
+  await price.fill("5.25");
+  await context.addCookies([{ name: "chase_sets_session", value: "unlisted_lost_listing", url: origin }]);
+  await page.getByRole("button", { name: "Save prices", exact: true }).tap();
+  await expect(page.getByRole("heading", { name: "We couldn’t confirm 1 price you changed" })).toBeVisible();
+  await expect(page.getByText("$5.25", { exact: true })).toBeVisible();
+  await page.waitForLoadState();
+  if (js) await audit(page, page.locator("main"), "light");
+  await capture(page, "unlisted-late", "light", js);
   await context.close();
 }
 
@@ -873,6 +966,7 @@ async function liveListingFocus() {
 try {
   await liveListingFocus();
   await steadyRows();
+  for (const js of [true, false]) await sellStock(js);
   await catalogBar();
   await seller(390, "dark", false);
   await seller(390, "dark", true, "active");

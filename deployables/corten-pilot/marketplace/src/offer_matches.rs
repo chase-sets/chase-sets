@@ -11,7 +11,7 @@
 //! offer's price, as marketplace's does.
 //!
 //! Writes, each a form posting an `intent` to the offer match's page, as marketplace's do:
-//! `add-selected-offer` (Accept offer match and Add selected offer to Sell List) reads the offer
+//! `add-selected-offer` (Add to Sell List) reads the offer
 //! as Checkout's sell list does and adds its line as the form's attempt (a Sell List command
 //! attempt, chase-sets/chase-sets#9995), then goes to the sell list, which reads the write;
 //! `decline-offer` declines it as the form's attempt (`attemptId`, a `SubmitKey`; a post without
@@ -206,7 +206,7 @@ pub(crate) async fn page(
     render(&req, &viewer, &config, &headers, &id, None, StatusCode::OK).await
 }
 
-/// Add selected offer to Sell List (and Accept offer match, which adds it too) and Decline.
+/// Add to Sell List and Decline.
 pub(crate) async fn write(
     req: Req,
     Caller(OfferReviewer(viewer)): Caller<OfferReviewer>,

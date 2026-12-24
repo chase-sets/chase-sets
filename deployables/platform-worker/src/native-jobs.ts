@@ -189,6 +189,12 @@ export const NATIVE_JOBS = Object.freeze({
     furtherContextNames: Object.freeze(["discovery", "inventory", "pricing", "settlement"] as const),
     intervalMs: 3_600_000,
   }),
+  // The control plane alone: expires overdue wake intents and deletes what the wake scheduler
+  // leaves behind. Every host binds its target, which it does not open.
+  "work-signals.cleanup": Object.freeze({
+    targetContextName: "catalog",
+    intervalKey: "workSignalCleanupIntervalMs",
+  }),
   // Every context with a notification outbox: sends what it holds by email and to the feed.
   "auth.notification-dispatcher": notificationDispatcher("auth"),
   "discovery.notification-dispatcher": notificationDispatcher("discovery"),

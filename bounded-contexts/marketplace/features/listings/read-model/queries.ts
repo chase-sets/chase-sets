@@ -267,6 +267,43 @@ const activeSupplyHoldQuantityJoinSql = `
         AND supply_hold.status = 'active'
     ) AS active_holds ON TRUE`;
 
+/** A supply item's options in words, and the shipping measure Catalog resolved for its product. */
+const supplyProductColumnsSql = `(
+        CASE
+          WHEN catalog_item.product_schema IS NULL THEN NULL
+          ELSE (
+            SELECT string_agg(part, ' | ' ORDER BY ordinality)
+            FROM (
+              SELECT
+                ordinality,
+                COALESCE(dimension->>'dimensionName', dimension->>'dimensionId') || ': ' ||
+                COALESCE(
+                  option->'labels'->0->>'value',
+                  option->>'code',
+                  selection->>'optionId'
+                ) AS part
+              FROM jsonb_array_elements(item.selected_options) WITH ORDINALITY AS selected(selection, ordinality)
+              LEFT JOIN LATERAL (
+                SELECT dimension
+                FROM jsonb_array_elements(COALESCE(catalog_item.product_schema->'dimensions', '[]'::jsonb)) AS dimension
+                WHERE dimension->>'dimensionId' = selection->>'dimensionId'
+              ) matched_dimension ON TRUE
+              LEFT JOIN LATERAL (
+                SELECT option
+                FROM jsonb_array_elements(COALESCE(matched_dimension.dimension->'allowedOptions', '[]'::jsonb)) AS option
+                WHERE option->>'optionId' = selection->>'optionId'
+              ) matched_choice ON TRUE
+            ) parts
+          )
+        END
+      ) AS product_summary,
+      (
+        SELECT measure
+        FROM jsonb_array_elements(COALESCE(catalog_item.product_measure_snapshots, '[]'::jsonb)) AS measure
+        WHERE measure->>'productId' = item.product_id
+        LIMIT 1
+      ) AS product_measure_snapshot`;
+
 /** A seller's Listing with what is left to sell. A Listing whose stock is unknown has none. */
 const sellerListingColumnsSql = `listing.*, COALESCE((
          SELECT LEAST(listing.quantity_cap, GREATEST(item.total_quantity - active_holds.held_quantity, 0))
@@ -403,41 +440,7 @@ export async function getInventoryItemSupply(
        catalog_item.subtitle AS item_subtitle,
        item.selected_options,
        item.graded_card,
-       (
-         CASE
-           WHEN catalog_item.product_schema IS NULL THEN NULL
-           ELSE (
-             SELECT string_agg(part, ' | ' ORDER BY ordinality)
-             FROM (
-               SELECT
-                 ordinality,
-                 COALESCE(dimension->>'dimensionName', dimension->>'dimensionId') || ': ' ||
-                 COALESCE(
-                   option->'labels'->0->>'value',
-                   option->>'code',
-                   selection->>'optionId'
-                 ) AS part
-               FROM jsonb_array_elements(item.selected_options) WITH ORDINALITY AS selected(selection, ordinality)
-               LEFT JOIN LATERAL (
-                 SELECT dimension
-                 FROM jsonb_array_elements(COALESCE(catalog_item.product_schema->'dimensions', '[]'::jsonb)) AS dimension
-                 WHERE dimension->>'dimensionId' = selection->>'dimensionId'
-               ) matched_dimension ON TRUE
-               LEFT JOIN LATERAL (
-                 SELECT option
-                 FROM jsonb_array_elements(COALESCE(matched_dimension.dimension->'allowedOptions', '[]'::jsonb)) AS option
-                 WHERE option->>'optionId' = selection->>'optionId'
-               ) matched_choice ON TRUE
-             ) parts
-           )
-         END
-       ) AS product_summary,
-       (
-         SELECT measure
-         FROM jsonb_array_elements(COALESCE(catalog_item.product_measure_snapshots, '[]'::jsonb)) AS measure
-         WHERE measure->>'productId' = item.product_id
-         LIMIT 1
-       ) AS product_measure_snapshot,
+       ${supplyProductColumnsSql},
        item.storage_location_id,
        location.name AS storage_location_name,
        location.ship_from_code,
@@ -516,41 +519,7 @@ export async function listSellerInventoryItemSupply(
       catalog_item.subtitle AS item_subtitle,
       item.selected_options,
       item.graded_card,
-      (
-        CASE
-          WHEN catalog_item.product_schema IS NULL THEN NULL
-          ELSE (
-            SELECT string_agg(part, ' | ' ORDER BY ordinality)
-            FROM (
-              SELECT
-                ordinality,
-                COALESCE(dimension->>'dimensionName', dimension->>'dimensionId') || ': ' ||
-                COALESCE(
-                  option->'labels'->0->>'value',
-                  option->>'code',
-                  selection->>'optionId'
-                ) AS part
-              FROM jsonb_array_elements(item.selected_options) WITH ORDINALITY AS selected(selection, ordinality)
-              LEFT JOIN LATERAL (
-                SELECT dimension
-                FROM jsonb_array_elements(COALESCE(catalog_item.product_schema->'dimensions', '[]'::jsonb)) AS dimension
-                WHERE dimension->>'dimensionId' = selection->>'dimensionId'
-              ) matched_dimension ON TRUE
-              LEFT JOIN LATERAL (
-                SELECT option
-                FROM jsonb_array_elements(COALESCE(matched_dimension.dimension->'allowedOptions', '[]'::jsonb)) AS option
-                WHERE option->>'optionId' = selection->>'optionId'
-              ) matched_choice ON TRUE
-            ) parts
-          )
-        END
-      ) AS product_summary,
-      (
-        SELECT measure
-        FROM jsonb_array_elements(COALESCE(catalog_item.product_measure_snapshots, '[]'::jsonb)) AS measure
-        WHERE measure->>'productId' = item.product_id
-        LIMIT 1
-      ) AS product_measure_snapshot,
+      ${supplyProductColumnsSql},
       item.storage_location_id,
       location.name AS storage_location_name,
       location.ship_from_code,
@@ -635,6 +604,70 @@ export async function listSellerInventoryItemSupply(
     })),
     total: Number(countResult.rows[0]?.count ?? 0),
   };
+}
+
+export type MarketplaceUnlistedStockItem = Readonly<{
+  item_id: string;
+  catalog_catalog_item_id: string;
+  product_id: string;
+  item_title: string | null;
+  item_subtitle: string | null;
+  product_summary: string | null;
+  is_graded: boolean;
+  has_shipping_measure: boolean;
+  available_quantity: number;
+}>;
+
+/** Stock with units left to sell and no Listing, not even a draft or a paused one. */
+const unlistedStockSql = `
+    FROM marketplace_supply_items AS item
+    INNER JOIN marketplace_supply_locations AS location
+      ON location.storage_location_id = item.storage_location_id
+    LEFT JOIN marketplace_catalog_items AS catalog_item
+      ON catalog_item.catalog_item_id = item.catalog_catalog_item_id
+    ${activeSupplyHoldQuantityJoinSql}
+    WHERE item.account_id = $1
+      AND item.total_quantity - active_holds.held_quantity > 0
+      AND NOT EXISTS (
+        SELECT 1 FROM marketplace_listing_pages AS listing
+        WHERE listing.inventory_item_id = item.item_id AND listing.status <> 'withdrawn'
+      )`;
+
+export async function countUnlistedStock(
+  db: PgQueryable,
+  accountId: string,
+): Promise<Readonly<{ items: number; units: number }>> {
+  const result = await db.query<{ items: number; units: number }>(
+    `SELECT COUNT(*)::integer AS items,
+       COALESCE(SUM(item.total_quantity - active_holds.held_quantity), 0)::integer AS units
+     ${unlistedStockSql}`,
+    [accountId],
+  );
+  return result.rows[0] ?? { items: 0, units: 0 };
+}
+
+export async function listUnlistedStock(
+  db: PgQueryable,
+  params: Readonly<{ accountId: string; afterItemId: string; limit: number }>,
+): Promise<readonly MarketplaceUnlistedStockItem[]> {
+  const result = await db.query<MarketplaceUnlistedStockItem>(
+    `SELECT stock.item_id, stock.catalog_catalog_item_id, stock.product_id, stock.item_title, stock.item_subtitle,
+       stock.product_summary, stock.is_graded, stock.available_quantity,
+       COALESCE(jsonb_typeof(stock.product_measure_snapshot) = 'object', false) AS has_shipping_measure
+     FROM (
+       SELECT item.item_id, item.catalog_catalog_item_id, item.product_id, catalog_item.title AS item_title,
+         catalog_item.subtitle AS item_subtitle, COALESCE(jsonb_typeof(item.graded_card) = 'object', false) AS is_graded,
+         item.total_quantity - active_holds.held_quantity AS available_quantity,
+         ${supplyProductColumnsSql}
+       ${unlistedStockSql}
+         AND item.item_id > $2
+       ORDER BY item.item_id
+       LIMIT $3
+     ) AS stock
+     ORDER BY stock.item_id`,
+    [params.accountId, params.afterItemId, params.limit],
+  );
+  return result.rows;
 }
 
 export async function hasSellerSupplyLocationNamed(
