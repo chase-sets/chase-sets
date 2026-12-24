@@ -686,8 +686,7 @@ describe("managed Postgres Rust client recognition", () => {
     const ok = scanNativeFixture(files);
     expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
     expect(member(ok, hostManifest)?.class).toBe("rust-bound-writer-manifest");
-    for (const path of hostSources)
-      expect(member(ok, path)?.class).toBe("rust-validated-seam-writer");
+    for (const path of hostSources) expect(member(ok, path)?.class).toBe("rust-validated-seam-writer");
     const other = hostDir + "/src/bin/other.rs";
     const extra = scanNativeFixture({ ...files, [other]: files[hostMain] });
     expect(managedPostgresClientPolicyFailures(extra)).toEqual(["indeterminate-members"]);
