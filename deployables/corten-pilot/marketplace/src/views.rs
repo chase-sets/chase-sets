@@ -102,6 +102,7 @@ mod support_page;
 mod take_home_line;
 mod team_page;
 mod turnaround_page;
+mod unlisted_stock_page;
 
 pub use account_home_page::AccountHomePage;
 pub use account_page::{AccountPage, FeedbackId, ReviewId, account_live_parts};
@@ -188,6 +189,7 @@ pub use support_page::SupportPage;
 pub use take_home_line::TakeHomeLine;
 pub use team_page::TeamPage;
 pub use turnaround_page::TurnaroundPage;
+pub use unlisted_stock_page::UnlistedStockPage;
 
 /// Every component with a stylesheet or a script that pages in both areas render, tokens first.
 /// The kit's `Stack` is most screens' columns and its `Badge` is every screen's status and tag, so
@@ -238,6 +240,7 @@ pub const INVENTORY: &[Component] = &[
     InventoryItemPage,
     ImportsPage,
     SkuReviewPage,
+    UnlistedStockPage,
     crate::ledger::LedgerPage,
     listing_new_page::handlers::COMPONENT,
     corten_ui::dialog::COMPONENT,

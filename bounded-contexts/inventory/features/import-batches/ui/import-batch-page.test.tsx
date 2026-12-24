@@ -263,9 +263,7 @@ describe("Import job recovery", () => {
     });
     const attempt = new FormData(form).get("inventoryMutationAttemptId");
     expect(attempt).toMatch(/^[a-f0-9-]{36}$/);
-    await waitFor(() =>
-      expect(screen.getByText("Saving your change.", { selector: '[role="status"]' })).toBeTruthy(),
-    );
+    await waitFor(() => expect(screen.getByText("Saving your change.", { selector: '[role="status"]' })).toBeTruthy());
     expect(fetch).not.toHaveBeenCalled();
     if (completion === "pageshow") {
       await act(async () => {

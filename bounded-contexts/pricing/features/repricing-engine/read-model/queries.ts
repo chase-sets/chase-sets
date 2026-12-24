@@ -46,6 +46,8 @@ export type RepricingRoundCapture = Readonly<{
   includeHealth?: boolean;
   /** Exact acceptance has already captured the evaluated seller's canonical Listing and assignment. */
   ownAuthority?: RepricingRoundListing;
+  /** Stock priced before it is listed: these stand in for the stored listings, which are not read. */
+  proposedListings?: readonly RepricingRoundListing[];
   capturedAsks?: RepricingRoundInputs["competingAsks"];
   economicsScope?: EconomicsScope;
   sellerMarketPolicies?: SellerMarketCurvePolicies;
@@ -185,10 +187,13 @@ export async function loadRepricingRoundInputsPage(
   if (!products.length) return rounds;
   if (input.ownAuthority && (products.length !== 1 || input.candidate))
     throw new Error("Exact authority captures one Product without a candidate.");
+  if (input.ownAuthority && input.proposedListings)
+    throw new Error("A round captures either an existing listing or proposed ones.");
+  const suppliedListings = input.ownAuthority ? [input.ownAuthority] : input.proposedListings;
   const keys = [products.map((key) => key.catalogItemId), products.map((key) => key.productId)];
   const reads = [
     Promise.resolve().then(() =>
-      input.ownAuthority
+      suppliedListings
         ? { rows: [] }
         : db.query<ListingRow>(
             `WITH ${productKeysCte}, ${repricingCandidateCte}
@@ -295,7 +300,7 @@ export async function loadRepricingRoundInputsPage(
         productId: row.product_id,
       }),
     )!;
-  if (input.ownAuthority) rounds.get(repricingProductKey(input.ownAuthority))!.listings.push(input.ownAuthority);
+  for (const listing of suppliedListings ?? []) rounds.get(repricingProductKey(listing))!.listings.push(listing);
   if (input.capturedAsks) {
     if (products.length !== 1) throw new Error("Exact competitor capture belongs to one Product.");
     rounds.get(repricingProductKey(products[0]!))!.competingAsks.push(...input.capturedAsks);
@@ -353,18 +358,14 @@ export async function loadRepricingRoundInputsPage(
       price_currency_code: row.price_currency_code,
       grading: row.grading,
     })),
-    ...(input.ownAuthority
-      ? [
-          {
-            listing_id: input.ownAuthority.listingId,
-            seller_account_id: input.ownAuthority.sellerAccountId,
-            catalog_catalog_item_id: input.ownAuthority.catalogItemId,
-            product_id: input.ownAuthority.productId,
-            price_currency_code: input.ownAuthority.priceCurrencyCode,
-            grading: input.ownAuthority.grading,
-          },
-        ]
-      : []),
+    ...(suppliedListings ?? []).map((listing) => ({
+      listing_id: listing.listingId,
+      seller_account_id: listing.sellerAccountId,
+      catalog_catalog_item_id: listing.catalogItemId,
+      product_id: listing.productId,
+      price_currency_code: listing.priceCurrencyCode,
+      grading: listing.grading,
+    })),
   ];
   const curveCandidates = privateCandidates.filter((row) => {
     if (!row.price_currency_code) return false;
