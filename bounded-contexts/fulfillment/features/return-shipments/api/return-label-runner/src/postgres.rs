@@ -158,7 +158,15 @@ pub async fn run_deadline_sweep(
         }
         Ok(done.into())
     };
-    run_steps_fenced(&DeadlineSweep::SCHEDULE, interval_ms, target, control, owner, sweep).await
+    run_steps_fenced(
+        &DeadlineSweep::SCHEDULE,
+        interval_ms,
+        target,
+        control,
+        owner,
+        sweep,
+    )
+    .await
 }
 
 /// One leased pass of `fulfillment.return-label-purchase-reconciliation`, for which
