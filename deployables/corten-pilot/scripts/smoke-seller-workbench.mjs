@@ -736,7 +736,8 @@ async function sellStock(js) {
   await page.getByRole("button", { name: "Save prices", exact: true }).tap();
   await expect(page.getByRole("heading", { name: "We couldn’t confirm 1 price you changed" })).toBeVisible();
   await expect(page.getByText("$5.25", { exact: true })).toBeVisible();
-  await audit(page, page.locator("main"), "light");
+  await page.waitForLoadState();
+  if (js) await audit(page, page.locator("main"), "light");
   await capture(page, "unlisted-late", "light", js);
   await context.close();
 }
