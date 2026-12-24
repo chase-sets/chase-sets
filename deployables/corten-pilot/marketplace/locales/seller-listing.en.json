@@ -96,7 +96,7 @@
   "page.price": "Price: ",
   "page.price.2": "Price",
   "page.price.currency.code": "Price currency code",
-  "page.price.currency.code.placeholder": "ISO 4217",
+  "page.price.currency.code.placeholder": "USD",
   "page.price.incomplete": "Incomplete price",
   "page.price.incomplete.description": "This historical listing has an amount but no currency. Enter both to repair its price before publishing.",
   "page.publish.listing": "Publish listing",

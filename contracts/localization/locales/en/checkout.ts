@@ -512,7 +512,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.sellListPage.add.inventory": "Add inventory",
   "checkout.features.sellList.ui.sellListPage.estimated.payout": "Estimated payout",
   "checkout.features.sellList.ui.sellListPage.estimated.payout.aria": "View estimated payout details",
-  "checkout.features.sellList.ui.sellListPage.estimated.payout.facts": "Payout facts",
+  "checkout.features.sellList.ui.sellListPage.estimated.payout.facts": "How it is worked out",
   "checkout.features.sellList.ui.sellListPage.estimated.payout.summary": "Estimated payout uses {source}.",
   "checkout.features.sellList.ui.sellListPage.final.registered.payout": "Final registered payout",
   "checkout.features.sellList.ui.sellListPage.final.terms.source": "Final terms source",
@@ -567,8 +567,8 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.sellListPage.latest.confirmation.view.seller.activity": "View seller activity",
   "checkout.features.sellList.ui.sellListPage.line.readiness": "Line readiness",
   "checkout.features.sellList.ui.sellListPage.listing.price": "Listing price",
-  "checkout.features.sellList.ui.sellListPage.listing.price.currency.code": "Listing price currency code",
-  "checkout.features.sellList.ui.sellListPage.listing.price.currency.code.placeholder": "ISO 4217",
+  "checkout.features.sellList.ui.sellListPage.listing.price.currency.code": "Currency",
+  "checkout.features.sellList.ui.sellListPage.listing.price.currency.code.placeholder": "USD",
   "checkout.features.sellList.ui.sellListPage.matching.offers": "Matching offers",
   "checkout.features.sellList.ui.sellListPage.marketplace.fee": "Sales fee, each",
   "checkout.features.sellList.ui.sellListPage.seller.terms": "Seller terms",
@@ -640,14 +640,14 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.sellListPage.public.standard.terms.line2":
     "After registration, Checkout refreshes seller-specific terms before any offer acceptance or sale commitment.",
   "checkout.features.sellList.ui.sellListPage.quantity": "Quantity",
-  "checkout.features.sellList.ui.sellListPage.quote.time": "Quote time",
+  "checkout.features.sellList.ui.sellListPage.quote.time": "Fee checked",
   "checkout.features.sellList.ui.sellListPage.offer": "Offer, each",
   "checkout.features.sellList.ui.sellListPage.offer.terms.need.refresh":
     "This offer's terms are out of date. Refresh the page before you continue.",
   "checkout.features.sellList.ui.sellListPage.no.change": "No change",
   "checkout.features.sellList.ui.sellListPage.payout.change": "Payout change",
   "checkout.features.sellList.ui.sellListPage.registered.terms.line1":
-    "Seller checkout revalidates the current fee quote before committing a sale.",
+    "We check the sales fee again before you confirm the sale.",
   "checkout.features.sellList.ui.sellListPage.refresh.needed": "Refresh needed",
   "checkout.features.sellList.ui.sellListPage.refresh.sell.list": "Refresh Sell List",
   "checkout.features.sellList.ui.sellListPage.ready": "Ready",
@@ -736,7 +736,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.sellListPage.standard.estimate": "Standard estimate",
   "checkout.features.sellList.ui.sellListPage.standard.estimate.comparison": "Standard estimate comparison",
   "checkout.features.sellList.ui.sellListPage.standard.terms": "Standard terms",
-  "checkout.features.sellList.ui.sellListPage.terms.source": "Terms source",
+  "checkout.features.sellList.ui.sellListPage.terms.source": "Fee rate used",
   "checkout.features.sellList.ui.sellListPage.terms.comparison.better.line":
     "Final registered payout is higher than the standard estimate. Review the difference before continuing.",
   "checkout.features.sellList.ui.sellListPage.terms.comparison.changed.inline":

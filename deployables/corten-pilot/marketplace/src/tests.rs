@@ -6748,7 +6748,7 @@ async fn make_offer_is_checked_then_checkout_start_for_the_offer() {
     assert!(html.contains(r#"action="/items/charizard/offer""#), "{html}");
     assert!(text(&html).contains("Make an offer Name your price. A seller with a matching item can accept it."), "{html}");
     assert!(text(&html).contains("Current lowest listing is $389.00."), "{html}");
-    assert!(html.contains(r#"name="currency" minlength="3" maxlength="3" autocapitalize="characters" placeholder="ISO 4217" required value="USD""#), "{html}");
+    assert!(html.contains(r#"name="currency" minlength="3" maxlength="3" autocapitalize="characters" placeholder="USD" required value="USD""#), "{html}");
 
     let body = format!("product={}&price=24.5&currency=usd&quantity=2", crate::api::segment(VAULT));
     let (status, headers, html) = pilot.send(post("/items/charizard/offer", "buyer", &body, false)).await;
@@ -7102,7 +7102,7 @@ async fn the_watch_tab_is_the_pilots_with_a_form_for_listings_and_one_for_offers
     );
     assert!(
         html.contains(
-            r#"name="currency" minlength="3" maxlength="3" autocapitalize="characters" placeholder="ISO 4217" value="USD""#
+            r#"name="currency" minlength="3" maxlength="3" autocapitalize="characters" placeholder="USD" value="USD""#
         ),
         "{html}"
     );
@@ -24138,7 +24138,7 @@ async fn a_photo_is_classified_or_added_to_the_offers_listing_from_the_sell_list
         .send(post(SELL_LIST_PAGE, "lister", "intent=classify-listing-evidence&listingId=lst_pika&photoId=ph_extra", false))
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Choose required view"), "{html}");
+    assert!(text(&html).contains("Choose what it shows"), "{html}");
 
     let fields = [("surface", "sell-list"), ("listingId", "lst_pika"), ("listingPhotoAltText", "Back of the card")];
     let (status, headers, html) = pilot

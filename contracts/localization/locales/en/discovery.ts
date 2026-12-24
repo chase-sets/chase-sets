@@ -429,8 +429,8 @@ export const discoveryEnglishTranslations = {
   "discovery.routes.itemDetail.list.for.sale.action.description": "Set price and quantity to create a listing.",
   "discovery.routes.itemDetail.listing.is": "listing is $",
   "discovery.routes.itemDetail.listing.price": "Listing price",
-  "discovery.routes.itemDetail.listing.price.currency.code": "Listing price currency code",
-  "discovery.routes.itemDetail.listing.price.currency.code.placeholder": "ISO 4217",
+  "discovery.routes.itemDetail.listing.price.currency.code": "Currency",
+  "discovery.routes.itemDetail.listing.price.currency.code.placeholder": "USD",
   "discovery.routes.itemDetail.listing.stock.created.automatically": "Listing stock is created automatically.",
   "discovery.routes.itemDetail.just.now": "just now",
   "discovery.routes.itemDetail.manage.listing": "Manage listing",
@@ -836,7 +836,7 @@ export const discoveryEnglishTranslations = {
   "discovery.routes.itemDetail.referenceInfo.createListing.title": "Creating a listing",
   "discovery.routes.itemDetail.referenceInfo.createListing.trigger": "Creating a listing",
   "discovery.routes.itemDetail.referenceInfo.estimatedPayout.aria": "View estimated payout details",
-  "discovery.routes.itemDetail.referenceInfo.estimatedPayout.facts": "Payout facts",
+  "discovery.routes.itemDetail.referenceInfo.estimatedPayout.facts": "How it is worked out",
   "discovery.routes.itemDetail.referenceInfo.estimatedPayout.line1":
     "It starts from the offer total, subtracts the marketplace sales fee, and shows the current shipping allowance.",
   "discovery.routes.itemDetail.referenceInfo.estimatedPayout.line2":
@@ -881,8 +881,8 @@ export const discoveryEnglishTranslations = {
     "The Sell List saves this product and selected options.",
   "discovery.routes.itemDetail.referenceInfo.productSellList.title": "Product in Sell List",
   "discovery.routes.itemDetail.referenceInfo.productSellList.trigger": "Product in Sell List",
-  "discovery.routes.itemDetail.referenceInfo.quoteTime": "Quote time",
-  "discovery.routes.itemDetail.referenceInfo.termsSource": "Terms source",
+  "discovery.routes.itemDetail.referenceInfo.quoteTime": "Fee checked",
+  "discovery.routes.itemDetail.referenceInfo.termsSource": "Fee rate used",
   "discovery.routes.itemDetail.referenceInfo.watchListings.aria": "View listing alert details",
   "discovery.routes.itemDetail.referenceInfo.watchListings.line1":
     "Alerts are created after account registration so notifications have an account destination.",
