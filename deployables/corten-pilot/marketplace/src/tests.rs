@@ -4894,6 +4894,7 @@ async fn the_restock_list_shows_each_decision_and_data_clients_get_the_screen() 
         r#"href="http://localhost:7753/account/inventory/items/inv_1" aria-describedby="decision-item-rstk_1">View stock history</a>"#,
         r#"name="expected_version" value="2""#,
         "Damage note",
+        r#"role="group" aria-labelledby="decision-item-rstk_1""#,
     ] {
         assert!(html.contains(text), "{text}: {html}");
     }

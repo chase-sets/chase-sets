@@ -914,7 +914,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.description":
     "Choose how you want to get the shipping label.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.row.supporting":
-    "We check that a label is available for your address before buying it.",
+    "We check that prepaid labels are available for your address.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.preference": "Label preference",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.prepaid": "Use prepaid labels",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.later": "Decide later",

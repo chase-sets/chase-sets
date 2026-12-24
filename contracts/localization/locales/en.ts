@@ -4659,7 +4659,7 @@ export const englishTranslations = {
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.later": "Decide later",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.preference": "Label preference",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.prepaid": "Use prepaid labels",
-  "checkout.features.sellList.ui.signedInSellCheckoutPage.label.row.supporting": "We check that a label is available for your address before buying it.",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.label.row.supporting": "We check that prepaid labels are available for your address.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.title": "Label",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.mobile.summary": "Sale summary",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.payout.description": "Use the saved payout setup for this seller account.",

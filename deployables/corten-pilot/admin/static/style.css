@@ -46,8 +46,8 @@ a {
   color: var(--color-primary);
 }
 /* A press answers at once on every page: the control darkens instead of the browser's own colored
-   flash. It has no weight, so a control with its own pressed look keeps it. `Motion`'s Controls adds
-   movement to a group. */
+   flash. It has no weight, so a control that sets its own pressed `filter` keeps it. `Motion`'s Controls
+   adds movement to a group. */
 :root {
   -webkit-tap-highlight-color: transparent;
 }

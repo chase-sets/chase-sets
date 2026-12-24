@@ -130,7 +130,7 @@
   "signed.seller.readiness.detail": "We check your account and shipping choices when you confirm, before anything is sold.",
   "signed.label.title": "Label",
   "signed.label.description": "Choose how you want to get the shipping label.",
-  "signed.label.row.supporting": "We check that a label is available for your address before buying it.",
+  "signed.label.row.supporting": "We check that prepaid labels are available for your address.",
   "signed.label.preference": "Label preference",
   "signed.label.prepaid": "Use prepaid labels",
   "signed.label.later": "Decide later",
