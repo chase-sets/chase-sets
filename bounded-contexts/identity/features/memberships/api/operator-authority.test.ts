@@ -118,7 +118,7 @@ describe("Identity operator authority", () => {
   it("denies an inactive platform-admin membership", async () => {
     const { authority, grant, run, actor } = createFixture();
     await grant("mem_revoked", "platform-admin");
-    await run("mem_revoked", { type: "RevokeMembership" });
+    await run("mem_revoked", { type: "RevokeMembership", assignmentAuthority: { type: "system" } });
 
     await expect(authority.forGrantCreator({ userId: "usr_op", membershipId: "mem_revoked" })).resolves.toEqual({
       kind: "denied",

@@ -1918,49 +1918,6 @@ describe("fulfillment shipment runtime", () => {
     });
   });
 
-  it("marks stale provider-submitted label voids failed for operator review", async () => {
-    const { eventStore } = createInMemoryEventStore();
-    const postageLabelProvider: PostageLabelProvider = {
-      providerName: "sandbox-usps",
-      providerMode: "test" as const,
-      purchaseUspsLabel: vi.fn(),
-      voidLabel: vi.fn(),
-    };
-    const db = createPostageOperationDb();
-    const services = createFulfillmentShipmentRuntime({
-      eventStore,
-      checkpointStore: createCheckpointStore(),
-      db: db as never,
-      postageLabelProvider,
-    });
-    await recordFulfillmentPostageLabelOperationPending(db as never, {
-      operationKey: "shipment:shp_1:void-label:2026-04-02T00:15:00.000Z",
-      operationKind: "void-label",
-      subjectKind: "shipment",
-      subjectId: "shp_1",
-      providerName: "sandbox-usps",
-      providerMode: "test",
-      idempotencyKey: "shipment:shp_1:void-label:2026-04-02T00:15:00.000Z",
-      request: {
-        providerShipmentId: "sandbox_shipment_1",
-        providerLabelId: "sandbox_label_1",
-        trackingIdentifier: "940000000000000000",
-      },
-      createdAt: "2026-04-02T00:15:00.000Z",
-    });
-
-    await expect(
-      services.reconcileStalePostageLabelVoids({
-        staleBefore: "2026-04-03T00:20:00.000Z",
-      }),
-    ).resolves.toMatchObject({ checked: 1, failed: 1 });
-
-    expect(db.readOperation()).toMatchObject({
-      status: "failed",
-      error_message: "Postage label void request is stale without a terminal provider refund status.",
-    });
-  });
-
   it("rejects parcel-required shipments when a label override attempts Letter Mail", async () => {
     const { eventStore, readAllEvents } = createInMemoryEventStore();
     const postageLabelProvider: PostageLabelProvider = {

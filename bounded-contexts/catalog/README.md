@@ -327,7 +327,7 @@ Product Contents authoring, review, provider evidence, and configuration events 
 1. Dimensions create variation; Fields describe Catalog Items.
 2. A Product always belongs to exactly one Catalog Item.
 3. Options belong to exactly one Dimension.
-4. Published identity-bearing structure is append-only.
+4. Published identity-bearing structure is append-only. An active Blueprint may only make a required Field optional, which changes no Product identity.
 5. Downstream contexts must carry the Product identity tuple `(catalog_item_id, selected_options)`; `product_id` may carry its derived `ProductKey` for display and selection lookup, never as standalone identity.
 6. Reference Records enrich descriptive item information but do not change `product_id`.
 7. Reusable descriptive hierarchy belongs on Reference Records, not repeated Catalog Item fields. Catalog Items should keep only item-specific facts such as printed name, card number, HP, attacks, and direct reference selections.

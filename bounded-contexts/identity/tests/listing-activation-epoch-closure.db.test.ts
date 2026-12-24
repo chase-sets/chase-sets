@@ -177,7 +177,7 @@ describeDb("Identity physical writer epoch closure against a separate consumer s
       if (writer.name === "membership command handler")
         return memberships.commandHandler({
           streamId: "identity.membership-mem_synthetic",
-          command: { type: "RevokeMembership" },
+          command: { type: "RevokeMembership", assignmentAuthority: { type: "system" } },
           context,
         });
       const change: AppendToStreamInput = {
