@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { checkSectionPanel } from "./check-section-panel.mjs";
+import { unreadableWhenHovered } from "./hovered-buttons.mjs";
 
 const origin = process.argv[2];
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -70,6 +71,9 @@ async function operator(width, theme, js) {
     }, selector);
     audits.push({ surface, width, theme, ...findings });
     if (findings.violations.length) console.log("Axe:", surface, width, theme, JSON.stringify(findings.violations));
+    if (phone) return;
+    const faint = await unreadableWhenHovered(page, page.locator(selector));
+    assert.deepEqual(faint, [], `${surface} buttons read while a pointer is over them`);
   }
   // A page that could not be shown keeps the navigation, and offers another try only when one could help.
   async function failures() {
