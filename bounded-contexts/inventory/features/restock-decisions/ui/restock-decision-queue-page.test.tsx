@@ -100,7 +100,7 @@ describe("issue-7169-c2-route-isolation: AC9/10/11/13 restock form restore", () 
       completedAt: "2026-10-14T00:00:01Z",
     });
     view();
-    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("confirmed"));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("change is saved"));
     expect(inventoryApi.getMutationAttempt).toHaveBeenCalledWith(id);
     expect(sessionStorage.length).toBe(0);
     act(() => {

@@ -587,6 +587,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // Sellers whose storage locations (`stock_dark`) or recent imports (`batches_dark`)
             // cannot be read for now.
             "stock_dark" | "batches_dark" | "batches_empty" => actor(&["inventory.view", "inventory.manage"]),
+            // A seller with nothing in stock yet.
+            "stock_empty" => actor(&["inventory.view", "inventory.manage"]),
             // Sellers whose proceeds turnaround cannot be read for now (`turnaround_dark`), has
             // nothing recorded yet (`turnaround_empty`), had every channel fee netted
             // (`turnaround_net`), or has a fee Inventory could not split across refused units
@@ -622,6 +624,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // may only read its purchases.
             "shopper" => actor(&["orders.view", "orders.manage"]),
             "merchant" => actor(&["orders.view", "orders.manage", "listings.view"]),
+            // Accounts with no orders yet; `first_sale_channels` may see its channels too.
+            "first_sale" => actor(&["orders.view", "listings.view"]),
+            "first_sale_channels" => actor(&["orders.view", "listings.view", "channels.view"]),
             "history_seller" => actor(&["orders.view","orders.manage","listings.view","channels.view","channels.manage"]),
             "sync_hold" | "sync_clear" | "sync_down" | "sync_slow" | "no_channel" | "orders_down" => {
                 actor(&["orders.view", "listings.view", "channels.view"])
@@ -839,7 +844,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
                 tokio::time::sleep(std::time::Duration::from_secs(4)).await;
                 Json(json!({ "items": [] })).into_response()
             }
-            "sync_clear" => Json(json!({ "items": [] })).into_response(),
+            "sync_clear" | "first_sale_channels" => Json(json!({ "items": [] })).into_response(),
             _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
         };
     }
@@ -9745,7 +9750,10 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
     if rest.is_empty() {
         let limit: u64 = query.get("limit").and_then(|l| l.parse().ok()).unwrap_or(0);
         let offset: u64 = query.get("offset").and_then(|o| o.parse().ok()).unwrap_or(0);
+        let session = headers.get(header::COOKIE).and_then(|c| c.to_str().ok()).unwrap_or_default();
+        let none = session.contains("chase_sets_session=first_sale");
         let items = match side {
+            _ if none => Vec::new(),
             "buyer" => vec![
                 order("ord_open", "pending-payment", Some("payment-pending")),
                 order("ord_packed", "cancelled", Some("already-cancelled")),
@@ -9753,8 +9761,16 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
             _ if offset > 0 => Vec::new(),
             _ => vec![order("ord_sold", "ready-for-fulfillment", Some("fulfillment-started"))],
         };
-        let total = if side == "buyer" { 205 } else { 1 };
-        let summary = json!({ "total_quantity": 7, "pending_count": 1 });
+        let total = match side {
+            _ if none => 0,
+            "buyer" => 205,
+            _ => 1,
+        };
+        let summary = if none {
+            json!({ "total_quantity": 0, "pending_count": 0 })
+        } else {
+            json!({ "total_quantity": 7, "pending_count": 1 })
+        };
         return Some(
             Json(json!({ "items": items, "total": total, "count": 2, "limit": limit, "offset": offset, "summary": summary }))
                 .into_response(),
@@ -9964,6 +9980,9 @@ async fn the_purchases_are_cards_with_their_counts_and_pages_as_links() {
     let shown = text(&html);
     assert!(shown.contains("BUYER") || shown.contains("Buyer"), "{shown}");
     assert!(shown.contains("205 Purchases 7 Items 1 Pending") || shown.contains("Purchases 205 Items 7 Pending 1"), "{shown}");
+    assert!(shown.contains("Everything you&#39;ve bought, and where each order stands."), "{shown}");
+    assert_eq!(shown.matches("Everything you&#39;ve bought").count(), 1, "said once: {shown}");
+    assert!(html.contains(r#"id="order-list""#) && shown.contains("All purchases"), "{html}");
     assert!(
         shown.contains(
             "Twilight Masquerade Elite Trainer Box +1 more Purchase \u{b7} Oct 25, 2026 \u{b7} ORD-OPEN Pending payment"
@@ -9971,7 +9990,7 @@ async fn the_purchases_are_cards_with_their_counts_and_pages_as_links() {
         "{shown}"
     );
     assert!(shown.contains("Quantity 2 Total $57.32 Open order"), "{shown}");
-    assert!(!shown.contains("Seller payout"), "a buyer sees no payout: {shown}");
+    assert!(!shown.contains("Your payout"), "a buyer sees no payout: {shown}");
     assert!(html.contains(r#"href="/account/purchases/ord_open">Open order</a>"#), "{html}");
     // Page 2 of 3, as links that work without a script.
     assert!(html.contains(r#"href="/account/purchases?limit=100&amp;offset=0">Previous page</a>"#), "{html}");
@@ -10010,12 +10029,24 @@ async fn sales_shows_only_current_inventory_holds_to_channel_viewers_without_hid
     let (_, _, html) = pilot.send(get("/account/sales", Some("no_channel"))).await;
     assert!(html.contains("Open order") && !html.contains("TCGplayer inventory"), "{html}");
     // With no sales here, a seller who sells elsewhere is sent to those orders, not to go shopping.
-    let (_, _, html) = pilot.send(get("/account/sales?offset=50", Some("sync_clear"))).await;
+    let (_, _, html) = pilot.send(get("/account/sales", Some("first_sale_channels"))).await;
     let (_, list) = html.split_once(r#"id="order-list""#).unwrap();
     assert!(text(list).contains("No sales yet") && text(list).contains("Already selling on TCGplayer?"), "{list}");
     assert!(list.contains(r#"href="/account/sales/history""#) && !list.contains("Browse marketplace"), "{list}");
-    let (_, _, html) = pilot.send(get("/account/sales?offset=50", Some("merchant"))).await;
+    let (_, _, html) = pilot.send(get("/account/sales", Some("first_sale"))).await;
     assert!(text(&html).contains("No sales yet") && !text(&html).contains("Already selling on TCGplayer?"), "{html}");
+    assert_eq!(hrefs(&html, "Go to your listings"), ["/account/listings"], "where a sale comes from: {html}");
+    assert!(!main_content_of(&html).contains("Browse marketplace"), "{html}");
+    let (_, _, html) = pilot.send(get("/account/purchases", Some("first_sale"))).await;
+    assert!(text(&html).contains("No purchases yet") && text(&html).contains("Browse marketplace"), "{html}");
+    assert!(!html.contains("order-page__counts"), "nothing to count yet: {html}");
+    // Past the last page there are sales, only not here.
+    let (_, _, html) = pilot.send(get("/account/sales?offset=50", Some("merchant"))).await;
+    let page = text(&html);
+    assert!(page.contains("There are no more orders on this page.") && !page.contains("No sales yet"), "{page}");
+    assert!(html.contains("order-page__counts"), "{html}");
+    assert_eq!(hrefs(&html, "Back to first page"), ["/account/sales?limit=100&amp;offset=0"], "{html}");
+    assert!(!html.contains("Previous page") && !html.contains("Next page"), "{html}");
     let (_, _, html) = pilot.send(get("/account/sales", Some("sync_slow"))).await;
     assert!(html.contains("Inventory status is unavailable") && html.contains("Open order"), "{html}");
     let (status, _, _) = pilot.send(get("/account/sales", Some("orders_down"))).await;
@@ -10032,7 +10063,7 @@ async fn a_sale_card_shows_the_sellers_payout_and_a_data_client_gets_the_list() 
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/account/sales", Some("merchant"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Quantity 2 Total $57.32 Seller payout $53.70 Open order"), "{}", text(&html));
+    assert!(text(&html).contains("Quantity 2 Total $57.32 Your payout $53.70 Open order"), "{}", text(&html));
     assert!(!html.contains("Previous page") && !html.contains("Next page"), "one page has no pager: {html}");
     let mut req = get("/account/sales", Some("merchant"));
     req.headers_mut().insert(header::ACCEPT, "application/json".parse().unwrap());
@@ -16179,15 +16210,21 @@ fn inventory_items(stand: &Stand, method: &Method, uri: &Uri, headers: &HeaderMa
             if waits_for(headers).as_deref() == Some("43") {
                 return Some(StatusCode::SERVICE_UNAVAILABLE.into_response());
             }
-            let all = [
-                inventory_item("inv_1", Some("Charizard"), 2, Some(("4.25", Some("USD")))),
-                inventory_item("inv_2", None, 0, Some(("5.00", None))),
-            ];
+            let session = headers.get(header::COOKIE).and_then(|c| c.to_str().ok()).unwrap_or_default();
+            let all = if session.contains("chase_sets_session=stock_empty") {
+                vec![]
+            } else {
+                vec![
+                    inventory_item("inv_1", Some("Charizard"), 2, Some(("4.25", Some("USD")))),
+                    inventory_item("inv_2", None, 0, Some(("5.00", None))),
+                ]
+            };
             let q = query(&uri.to_string());
             let limit: usize = q.get("limit").and_then(|l| l.parse().ok()).unwrap_or(50);
             let offset: usize = q.get("offset").and_then(|o| o.parse().ok()).unwrap_or(0);
             let page: Vec<Value> = all.iter().skip(offset).take(limit).cloned().collect();
-            Json(json!({ "items": page, "total": 2, "count": page.len(), "limit": limit, "offset": offset })).into_response()
+            Json(json!({ "items": page, "total": all.len(), "count": page.len(), "limit": limit, "offset": offset }))
+                .into_response()
         }
         ("GET", "/inv_1") => match waits_for(headers).as_deref() {
             Some("43") => refusal(StatusCode::SERVICE_UNAVAILABLE, "projection_freshness_timeout", "Not caught up."),
@@ -16314,6 +16351,12 @@ async fn the_inventory_list_shows_each_item_and_data_clients_get_the_screen() {
     assert!(html.contains(r#"surface__process" aria-labelledby="create-item-title""#), "{html}");
     assert!(html.contains(r#"surface__flush" aria-labelledby="inventory-items-title""#), "{html}");
     assert!(!html.contains(r#"data-elevation-role="entity""#), "the list is a workbench: {html}");
+    // What the seller has comes first, with a link to the form under it.
+    let at = |text: &str| html.find(text).unwrap_or_else(|| panic!("{text}: {html}"));
+    assert!(at(r#"data-surface-role="inventory-list""#) < at(r#"data-surface-role="inventory-create""#), "{html}");
+    assert_eq!(hrefs(&html, "Add stock"), ["/account/inventory#add-stock"], "{html}");
+    assert_eq!(html.matches(r#"id="add-stock""#).count(), 1, "{html}");
+    assert!(html.contains(r#"tabindex="-1"></p>"#), "nothing to say about a change: {html}");
     let page = text(&html);
     for shown in ["Charizard", "English", "Base Set 4/102", "Near Mint", "$4.25", "5.00 (currency not recorded)", "Main shelf"] {
         assert!(page.contains(shown), "{shown}: {page}");
@@ -16344,16 +16387,37 @@ async fn the_inventory_list_pages_and_a_slow_read_says_so() {
         pilot.send(get(&format!("/account/inventory?after_write={}", receipt_at("43")), Some("seller"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(text(&html).contains("Inventory items are taking longer than expected."), "{html}");
+    assert!(!html.contains("Nothing in stock yet"), "it does not know: {html}");
 }
 
 #[tokio::test]
 async fn an_empty_inventory_list_uses_the_shared_empty_state_surface() {
     let pilot = Pilot::new().await;
-    let (status, _, html) = pilot.send(get("/account/inventory?offset=100", Some("seller"))).await;
+    let (status, _, html) = pilot.send(get(INVENTORY_SCREEN, Some("stock_empty"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(r#"class="empty-state__empty-state""#), "{html}");
-    assert!(html.contains(r#"aria-label="No inventory items yet" data-state="empty""#), "{html}");
-    assert!(html.contains("Create your first inventory item to start tracking availability."), "{html}");
+    assert!(html.contains(r#"aria-label="Nothing in stock yet" data-state="empty""#), "{html}");
+    assert!(html.contains("Add what you have in stock, then list it for sale."), "{html}");
+    // With nothing to show, the form is what the page is for.
+    let at = |text: &str| html.find(text).unwrap_or_else(|| panic!("{text}: {html}"));
+    assert!(at(r#"data-surface-role="inventory-create""#) < at(r#"data-surface-role="inventory-list""#), "{html}");
+    assert!(hrefs(&html, "Add stock").is_empty(), "no link to a form already at the top: {html}");
+}
+
+#[tokio::test]
+async fn an_inventory_page_past_the_last_one_leads_back_and_a_started_addition_comes_first() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/inventory?limit=25&offset=100", Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(text(&html).contains("There is no more stock on this page.") && !html.contains("Nothing in stock yet"), "{html}");
+    assert_eq!(hrefs(&html, "Back to first page"), ["/account/inventory?limit=25"], "{html}");
+    assert!(!html.contains(r#"aria-label="Inventory item pages""#), "no pages from a page that is none: {html}");
+    for started in ["?q=twilight&redraw=1", "?choose=cat_card", "?returnTo=%2Faccount%2Flistings%2Fnew"] {
+        let (_, _, html) = pilot.send(get(&format!("/account/inventory{started}"), Some("seller"))).await;
+        let at = |text: &str| html.find(text).unwrap_or_else(|| panic!("{text}: {html}"));
+        let form = at(r#"data-surface-role="inventory-create""#);
+        assert!(form < at(r#"data-surface-role="inventory-list""#), "{started}: {html}");
+    }
 }
 
 #[tokio::test]
@@ -16362,6 +16426,8 @@ async fn the_inventory_list_needs_inventory_view_and_record_sale_inventory_manag
     let (status, _, html) = pilot.send(get(INVENTORY_SCREEN, Some("reader"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(!html.contains("?sale="), "a reader records no sale");
+    assert!(!html.contains(r#"data-surface-role="inventory-create""#), "and adds no stock: {html}");
+    assert!(hrefs(&html, "Add stock").is_empty(), "{html}");
     let (status, _, _) = pilot.send(get("/account/inventory?sale=inv_1", Some("reader"))).await;
     assert_eq!(status, StatusCode::OK);
     let (status, _, _) = pilot.send(get(INVENTORY_SCREEN, Some("other"))).await;
@@ -16518,7 +16584,7 @@ async fn a_recorded_sale_goes_back_to_the_list_which_says_what_it_did() {
     assert!(sent.get("confirmSellerCannotFulfill").is_none());
     let (_, _, html) = pilot.send(get(&to, Some("seller"))).await;
     let page = text(&html);
-    assert!(page.contains("Completed: 2 units recorded as sold. Authoritative available quantity: 1."), "{page}");
+    assert!(page.contains("2 sold. 1 still available."), "{page}");
     let fresh =
         pilot.inventory_calls().into_iter().find(|c| c.path == "/api/inventory/items/inv_1").expect("the item read again");
     assert_eq!(waits_for(&fresh.headers).as_deref(), Some("42"), "after the sale's receipt");
@@ -16526,12 +16592,12 @@ async fn a_recorded_sale_goes_back_to_the_list_which_says_what_it_did() {
     let (_, headers, _) = pilot.send(post("/account/inventory/items/inv_1/offline-sales", "seller", &sale(5), false)).await;
     let to = headers[header::LOCATION].to_str().unwrap().to_owned();
     let (_, _, html) = pilot.send(get(&to, Some("seller"))).await;
-    assert!(text(&html).contains("Recorded 2 units. 3 units were not recorded."), "{html}");
+    assert!(text(&html).contains("2 sold. 3 could not be recorded."), "{html}");
     assert!(html.contains(r#"href="/account/sales/ord_1""#), "{html}");
     // Without the receipt, the page cannot say.
     let (_, _, html) =
         pilot.send(get("/account/inventory?offlineSaleItemId=inv_1&requested=2&applied=2&refused=0", Some("seller"))).await;
-    assert!(text(&html).contains("The sale result could not be verified."), "{html}");
+    assert!(text(&html).contains("We couldn&#39;t confirm how many are left."), "{html}");
 }
 
 #[tokio::test]
@@ -16817,11 +16883,11 @@ async fn a_sale_from_the_item_page_says_what_it_did_there() {
     let q = query(&to);
     assert_eq!((q["requested"].as_str(), q["applied"].as_str(), q["refused"].as_str()), ("2", "2", "0"));
     let (_, _, html) = pilot.send(get(&to, Some("seller"))).await;
-    assert!(text(&html).contains("Completed: 2 units recorded as sold. Authoritative available quantity: 1."), "{html}");
+    assert!(text(&html).contains("2 sold. 1 still available."), "{html}");
     let (_, headers, _) = pilot.send(post("/account/inventory/items/inv_1/sale", "seller", &sale(5), false)).await;
     let to = headers[header::LOCATION].to_str().unwrap().to_owned();
     let (_, _, html) = pilot.send(get(&to, Some("seller"))).await;
-    assert!(text(&html).contains("Recorded 2 units. 3 units were not recorded."), "{html}");
+    assert!(text(&html).contains("2 sold. 3 could not be recorded."), "{html}");
     assert!(html.contains(r#"href="/account/sales/ord_1""#), "{html}");
     let body = format!("idempotencyKey={}&quantity=1&channel=other&note=Refused&collisionMode=protect-orders", new_attempt());
     let (status, _, html) = pilot.send(post("/account/inventory/items/inv_1/sale", "seller", &body, true)).await;
@@ -24771,7 +24837,7 @@ fn import_job(id: &str, status: &str) -> Value {
 /// `imb_done` (committed, nothing to commit), `imb_held` (accepted rows Inventory will not commit
 /// yet), `imb_gone` unknown; a read that waits for 43 is
 /// still catching up. Jobs: `job_run` running, `job_done` finished with `imb_1` and a receipt at
-/// 42, `job_fail` failed, `job_other` another account's. A create needs its attempt and refuses
+/// 42, `job_fail` failed, `job_code` failed with only a code, `job_other` another account's. A create needs its attempt and refuses
 /// rows that say `bad`; a commit needs its attempt and refuses `imb_done`. A row's fix needs its
 /// attempt and exactly the five members, and is refused (409) when its version is not the row's.
 fn imports_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Option<Response> {
@@ -24824,6 +24890,11 @@ fn imports_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> O
                 job["errorMessage"] = json!("The CSV header is missing a quantity column.");
                 Json(job).into_response()
             }
+            "job_code" => {
+                let mut job = import_job("job_code", "failed");
+                job["errorMessage"] = json!("import_job_failed_reconciliation_required");
+                Json(job).into_response()
+            }
             _ => refusal(StatusCode::NOT_FOUND, "not_found", "Import batch not found."),
         },
         ("GET", batch) => {
@@ -24845,7 +24916,14 @@ fn imports_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> O
                     detail
                 }
                 "imb_big" => import_batch("imb_big", "ready-to-commit", 150, 150, 0, 0),
-                "imb_done" => import_batch("imb_done", "committed", 1, 1, 0, 1),
+                "imb_done" => {
+                    let mut detail = import_batch("imb_done", "committed", 1, 1, 0, 1);
+                    let mut row = import_row("row_1", 1, "committed", "resolved", Some("prd_1"), &[]);
+                    row["committed_inventory_item_id"] = json!("inv_done");
+                    row["committed_listing_id"] = json!("lst_done");
+                    detail["rows"] = json!([row]);
+                    detail
+                }
                 "imb_held" => {
                     let mut detail = import_batch("imb_held", "ready-to-commit", 2, 2, 0, 0);
                     detail["can_commit"] = json!(false);
@@ -24971,6 +25049,15 @@ async fn the_imports_page_lists_batches_and_offers_the_upload_form() {
             && html.contains(r#"href="/account/inventory/imports/imb_done""#),
         "{html}"
     );
+    // A batch is named by its source and date and says where it stands in words, never by its codes.
+    let ready = text(recent_row(&html, "imb_1"));
+    assert!(ready.contains("Chase Sets CSV") && ready.contains("Ready to import"), "{ready}");
+    assert!(text(recent_row(&html, "imb_done")).contains("Imported"), "{html}");
+    for code in ["ready-to-commit", "committed", "imb_1"] {
+        assert!(!shown.contains(code), "{code}: {shown}");
+    }
+    assert!(shown.contains("Adds each row&#39;s quantity to what you have."), "each choice says what it does: {shown}");
+    assert!(!html.contains(r#"class="imports-page__paste" open"#), "pasting stays folded until it is wanted: {html}");
     assert!(html.contains(r#"action="/account/inventory/imports" enctype="multipart/form-data""#), "{html}");
     assert!(html.contains(r#"<option value="loc_main">Main shelf</option>"#), "{html}");
     assert!(html.contains(r#"href="/account/inventory/imports/template.csv" download"#), "{html}");
@@ -24987,7 +25074,7 @@ async fn an_empty_import_list_uses_the_shared_empty_state_surface() {
         html.contains(r#"class="empty-state__empty-state" aria-label="No imports yet" data-state="empty""#),
         "the empty imports state uses the shared surface: {html}"
     );
-    assert!(text(&html).contains("Upload a CSV to start a review-first stock intake."), "{html}");
+    assert!(text(&html).contains("Upload a CSV and check it before anything is added to your stock."), "{html}");
     assert!(!html.contains(r#"class="empty""#), "the route-local empty state did not return: {html}");
 }
 
@@ -24996,7 +25083,7 @@ async fn an_import_job_is_followed_until_it_sends_the_page_to_its_batch() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}?jobId=job_run"), Some("seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Import job running Validated 2 of 3 rows."), "{}", text(&html));
+    assert!(text(&html).contains("Working on your import Validated 2 of 3 rows."), "{}", text(&html));
     assert!(html.contains(r#"data-corten-read-again="2""#), "read again while it runs: {html}");
 
     let (status, headers, _) = pilot.send(get(&format!("{IMPORTS_SCREEN}?jobId=job_done"), Some("seller"))).await;
@@ -25011,11 +25098,20 @@ async fn an_import_job_is_followed_until_it_sends_the_page_to_its_batch() {
     let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}?jobId=job_fail"), Some("seller"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(text(&html).contains("The CSV header is missing a quantity column."), "{}", text(&html));
+    assert!(html.contains(r#"href="/account/inventory/imports">Start a new import</a>"#), "the way on leaves the job: {html}");
+
+    // A failure Inventory names with a code says what it means for the seller's stock instead.
+    let (_, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}?jobId=job_code"), Some("seller"))).await;
+    assert!(text(&html).contains("nothing was added to your stock"), "{}", text(&html));
+    let (_, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_1?jobId=job_code"), Some("seller"))).await;
+    assert!(text(&html).contains("We couldn&#39;t confirm that every row was imported."), "{}", text(&html));
+    assert!(!html.contains("reconciliation_required"), "{html}");
+    assert!(html.contains(r#"href="/account/inventory/imports/imb_1""#) && html.contains("Back to this import"), "{html}");
     assert!(!html.contains("data-corten-read-again"), "a failed job is not followed: {html}");
 
     let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}?jobId=job_other"), Some("seller"))).await;
     assert_eq!(status, StatusCode::OK, "another account's job says nothing");
-    assert!(!text(&html).contains("Import job running") && !html.contains("data-corten-read-again"), "{html}");
+    assert!(!text(&html).contains("Working on your import") && !html.contains("data-corten-read-again"), "{html}");
 }
 
 #[tokio::test]
@@ -25024,23 +25120,35 @@ async fn a_batch_shows_its_rows_the_rows_that_need_the_seller_and_commit() {
     let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_1"), Some("seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Review batch 1 row needs you"), "only the unresolved rejected row: {shown}");
+    assert!(shown.contains("Review rows 1 row needs you"), "only the unresolved rejected row: {shown}");
     assert!(
         html.contains(r#"href="/account/inventory/imports/imb_1?resolveRowId=row_2""#),
         "Resolve opens the drawer here: {html}"
     );
-    assert!(shown.contains("1 accepted row is ready to commit. Commit accepted rows"), "{shown}");
+    assert!(shown.contains("1 row is ready to import. Adds each row&#39;s quantity to what you have. Nothing changes in your stock until you import the ready rows. Import ready rows"), "{shown}");
     assert!(html.contains(r#"action="/account/inventory/imports/imb_1/commit""#), "{html}");
     assert!(
         shown.contains("No catalog product matches this row.") && shown.contains("Quantity must be a whole number."),
         "{shown}"
     );
 
+    for word in ["Chase Sets CSV", "Main shelf", "Reference imb_1", "Passed", "Needs you", "Problem", "No match yet"] {
+        assert!(shown.contains(word), "{word}: {shown}");
+    }
+    for code in ["accepted", "rejected", "unresolved", "loc_main", "fp_row", "prd_1", "Adapter v"] {
+        assert!(!shown.contains(code), "{code}: {shown}");
+    }
+
     let (_, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_done"), Some("seller"))).await;
     assert!(!html.contains("/commit\""), "nothing left to commit: {html}");
+    let shown = text(&html);
+    assert!(shown.contains("1 row imported") && shown.contains("See draft listings"), "what to do next: {shown}");
+    assert!(html.contains(r#"href="/account/inventory/items/inv_done""#), "the row opens its stock: {html}");
+    assert!(html.contains(r#"href="/account/listings?status=draft""#), "drafts are listed together: {html}");
+    assert!(!shown.contains("inv_done") && !shown.contains("lst_done"), "by name, not by id: {shown}");
     let (_, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_held"), Some("seller"))).await;
     assert!(!html.contains("/commit\""), "Commit follows Inventory, not the accepted count: {html}");
-    assert!(!text(&html).contains("Ready to commit"), "held stock is not ready even when every row is accepted");
+    assert!(!text(&html).contains("ready to import."), "held stock is not ready even when every row is accepted");
 
     let (_, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_big"), Some("seller"))).await;
     assert!(html.contains(r#"href="/account/inventory/imports/imb_big?offset=100""#), "the next 100: {html}");
@@ -25066,7 +25174,7 @@ async fn a_batch_shows_its_rows_the_rows_that_need_the_seller_and_commit() {
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(text(&html).contains("Import still updating"), "{}", text(&html));
     assert!(html.contains(r#"data-corten-read-again="2""#), "{html}");
-    assert!(html.contains(" disabled>Validate import</button>"), "no write while the batch catches up: {html}");
+    assert!(html.contains(" disabled>Check rows</button>"), "no write while the batch catches up: {html}");
     assert!(!html.contains(r#"aria-labelledby="import-recent-title""#), "nor the recent imports: {html}");
 }
 
@@ -25078,30 +25186,27 @@ async fn an_import_page_goes_without_a_read_that_fails_for_now_and_holds_its_wri
     let (status, _, html) = pilot.send(get(&here, Some("stock_dark"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Storage locations are temporarily unavailable. Reload this page in a moment."), "{shown}");
-    assert!(html.contains(&format!(r#"href="{here}">Check original result</a>"#)), "{html}");
+    assert!(shown.contains("Storage locations are temporarily unavailable. Check again in a moment."), "{shown}");
+    assert!(html.contains(&format!(r#"href="{here}">Check again</a>"#)), "{html}");
     assert!(shown.contains("1 row needs you"), "the batch is still shown: {shown}");
-    assert!(html.contains(" disabled>Validate import</button>"), "{html}");
-    assert!(html.contains(" disabled>Apply row fix</button>"), "{html}");
-    assert!(
-        html.contains(">Commit accepted rows</button>") && !html.contains(" disabled>Commit accepted rows</button>"),
-        "{html}"
-    );
+    assert!(html.contains(" disabled>Check rows</button>"), "{html}");
+    assert!(html.contains(" disabled>Save fix</button>"), "{html}");
+    assert!(html.contains(">Import ready rows</button>") && !html.contains(" disabled>Import ready rows</button>"), "{html}");
 
     // No recent imports: said in place of the list; the upload form is as it was.
     let (status, _, html) = pilot.send(get(IMPORTS_SCREEN, Some("batches_dark"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Recent imports are temporarily unavailable. Reload this page in a moment."), "{html}");
+    assert!(text(&html).contains("Recent imports are temporarily unavailable. Check again in a moment."), "{html}");
     assert!(!html.contains(r#"aria-labelledby="import-recent-title""#), "not an empty list: {html}");
     assert!(html.contains(r#"<option value="loc_main">Main shelf</option>"#), "{html}");
-    assert!(html.contains(">Validate import</button>") && !html.contains(" disabled>Validate import</button>"), "{html}");
+    assert!(html.contains(">Check rows</button>") && !html.contains(" disabled>Check rows</button>"), "{html}");
 
     // A job the page follows holds every write until it is done.
     let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_1?jobId=job_run"), Some("seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains(" disabled>Commit accepted rows</button>"), "{html}");
-    assert!(html.contains(" disabled>Validate import</button>"), "{html}");
-    assert!(html.contains(r#"href="/account/inventory/imports/imb_1?jobId=job_run">Check original result</a>"#), "{html}");
+    assert!(html.contains(" disabled>Import ready rows</button>"), "{html}");
+    assert!(html.contains(" disabled>Check rows</button>"), "{html}");
+    assert!(html.contains(r#"href="/account/inventory/imports/imb_1?jobId=job_run">Check again</a>"#), "{html}");
 
     // The drawer offers only the locations still in use.
     let (_, _, html) = pilot.send(get(&here, Some("seller"))).await;
@@ -25165,6 +25270,7 @@ async fn an_ebay_import_conflict_points_to_the_rows_or_the_file_without_starting
     assert!(text(&html).contains("Check your eBay rows before adding stock Rows 2 and 3 have the same grader"));
     assert!(html.contains("<li>Rows 4 and 5 share an eBay listing."));
     assert!(html.contains(r##"href="#import-rows""##) && html.contains(csv));
+    assert!(html.contains(r#"class="imports-page__paste" open"#), "the rows to fix are in view: {html}");
     assert!(!html.contains("Resume an import"));
     let fields = [("attempt", attempt.as_str()), ("sourceKey", "ebay-csv"), ("csvText", "not the chosen source")];
     let (status, _, html) =
@@ -25268,9 +25374,12 @@ async fn the_resolution_drawer_finds_an_item_sends_the_fix_and_moves_to_the_next
         "{html}"
     );
     let shown = text(&html);
-    assert!(shown.contains("Resolve import row 2 Close Row 1 of 1 to resolve No catalog product matches this row."), "{shown}");
+    assert!(shown.contains("Fix row 2 Close 1 of 1 to fix No catalog product matches this row."), "{shown}");
     let drawer = html.split_once(r#"id="fix-dialog""#).unwrap().1.split_once("</dialog>").unwrap().0;
-    assert!(text(drawer).contains("fp_row_2"), "the original row stays visible during matching");
+    assert!(
+        text(drawer).contains("Row from your file Quantity 2") && !text(drawer).contains("fp_row_2"),
+        "the original row stays visible during matching, without its code"
+    );
     assert!(
         html.contains("ui.dialog.failed(")
             && html.contains(r#"hidden>That did not go through, and may not have been saved. Check and try again.</p>"#),
@@ -31780,7 +31889,7 @@ async fn a_connector_check_shows_what_it_would_change_and_offers_nothing_to_appl
         "1 listing is held for review",
         "Your TCGplayer listings review shows why each one is held.",
         "Show listings (4)",
-        "Would link to this catalog item",
+        "Would link to a catalog item",
         "Held for review Confirm which printing this is in your TCGplayer listing review to stock it.",
         "Can’t be linked",
         "Quantity must be a whole number.",
@@ -31790,9 +31899,7 @@ async fn a_connector_check_shows_what_it_would_change_and_offers_nothing_to_appl
     // The one next step: the TCGplayer listings review, from the summary and from the held listing.
     assert_eq!(html.matches(r#"href="/account/inventory/tcgplayer-listings""#).count(), 2, "{html}");
     assert!(!listings_fold(&html).contains(" open"), "the listings start folded: {html}");
-    for absent in
-        ["/commit", "/resolve", "resolveRowId", "Resolve rows", "Commit accepted rows", "Upload CSV", "Resume an import"]
-    {
+    for absent in ["/commit", "/resolve", "resolveRowId", "Fix rows", "Import ready rows", "Upload CSV", "Resume an import"] {
         assert!(!html.contains(absent), "{absent}: {html}");
     }
     assert!(!html.contains("data-corten-read-again"), "a finished check is not read again: {html}");
@@ -31872,7 +31979,7 @@ async fn the_recent_imports_label_a_connector_check_as_not_applied() {
 
 /// The recent imports' row for `batch`.
 fn recent_row<'a>(html: &'a str, batch: &str) -> &'a str {
-    let at = html.find(&format!(">{batch}<")).expect("the batch's row");
+    let at = html.find(&format!(r#"href="/account/inventory/imports/{batch}""#)).expect("the batch's row");
     let start = html[..at].rfind("<tr").unwrap();
     &html[start..at + html[at..].find("</tr>").unwrap()]
 }

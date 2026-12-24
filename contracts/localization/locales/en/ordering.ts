@@ -157,7 +157,12 @@ export const orderingEnglishTranslations = {
   "ordering.features.orders.ui.moneyTimeline.refunded": "Refunded",
   "ordering.features.orders.ui.moneyTimeline.retained": "Retained",
   "ordering.features.orders.ui.moneyTimeline.title": "Money timeline",
+  "ordering.features.orders.ui.orderListPage.all.purchases": "All purchases",
+  "ordering.features.orders.ui.orderListPage.all.sales": "All sales",
+  "ordering.features.orders.ui.orderListPage.empty.page": "There are no more orders on this page.",
+  "ordering.features.orders.ui.orderListPage.first.page": "Back to first page",
   "ordering.features.orders.ui.orderListPage.items": "Items",
+  "ordering.features.orders.ui.orderListPage.your.listings": "Go to your listings",
   "ordering.features.orders.ui.orderListPage.browse.marketplace": "Browse marketplace",
   "ordering.features.orders.ui.orderListPage.kind.purchase": "Purchase",
   "ordering.features.orders.ui.orderListPage.kind.sale": "Sale",
@@ -171,9 +176,9 @@ export const orderingEnglishTranslations = {
   "ordering.features.orders.ui.orderListPage.pending": "Pending",
   "ordering.features.orders.ui.orderListPage.quantity": "Quantity",
   "ordering.features.orders.ui.orderListPage.review.pending.commercial.commitments.created.by":
-    "Review pending commercial commitments created by checkout or accepted offers.",
+    "Your orders from checkout and accepted offers, and where each one stands.",
   "ordering.features.orders.ui.orderListPage.seller.net": "Seller net",
-  "ordering.features.orders.ui.orderListPage.seller.payout": "Seller payout",
+  "ordering.features.orders.ui.orderListPage.seller.payout": "Your payout",
   "ordering.features.orders.ui.orderListPage.total": "Total",
   "ordering.features.orders.ui.orderReviewOpportunityCallout.leave.account.review": "Leave account review",
   "ordering.features.orders.ui.orderReviewOpportunityCallout.awaiting.reveal": "Awaiting publication",
@@ -213,9 +218,9 @@ export const orderingEnglishTranslations = {
   "ordering.routes.accountPurchases.purchases": "Purchases",
   "ordering.routes.accountPurchases.purchases.marketplace": "Purchases | Marketplace",
   "ordering.routes.accountPurchases.track.purchases.and.drill.into.each":
-    "Track purchases and drill into each purchase's shipping state.",
+    "Everything you've bought, and where each order stands.",
   "ordering.routes.accountPurchases.your.checkout.activity.and.accepted.offers":
-    "Your checkout activity and accepted offers will appear here.",
+    "Orders show up here when you check out or a seller accepts your offer.",
   "ordering.routes.accountSale.forbidden": "Forbidden.",
   "ordering.routes.accountSale.inspect.a.sale.cancel.it.while":
     "Inspect a sale, cancel it while open, and review the counterpart feedback workflow.",
@@ -226,11 +231,11 @@ export const orderingEnglishTranslations = {
   "ordering.routes.accountSale.sale.marketplace": "Sale | Marketplace",
   "ordering.routes.accountSale.sale.not.found": "Sale not found.",
   "ordering.routes.accountSales.accepted.offers.and.checkout.activity.create":
-    "Accepted offers and checkout activity create sales.",
+    "Orders show up here when a buyer checks out or you accept an offer.",
   "ordering.routes.accountSales.forbidden": "Forbidden.",
   "ordering.routes.accountSales.no.sales.yet": "No sales yet",
   "ordering.routes.accountSales.review.sales.created.by.checkout.and":
-    "Review sales created by checkout and accepted offers.",
+    "Every order buyers placed with you, and where each one stands.",
   "ordering.routes.accountSales.sales": "Sales",
   "ordering.routes.accountSales.sales.marketplace": "Sales | Marketplace",
   "ordering.routes.accountSales.seller": "Seller",

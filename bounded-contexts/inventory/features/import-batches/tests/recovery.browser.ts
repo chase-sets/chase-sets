@@ -14,7 +14,7 @@ export function registerImportRecoveryBrowserTests(
       await signIn(page, String(testInfo.project.use.baseURL));
       await page.goto("/account/inventory/imports");
       const form = page.locator("form").filter({ has: page.locator('input[name="intent"][value="create-batch"]') });
-      const submit = form.getByRole("button", { name: "Validate import", exact: true });
+      const submit = form.getByRole("button", { name: "Check rows", exact: true });
       await expect(submit).toBeEnabled();
       const sentinel = `ignored-private-${randomUUID()}`;
       await form.locator('input[type="file"]').setInputFiles({
@@ -56,7 +56,7 @@ export function registerImportRecoveryBrowserTests(
       );
       expect(JSON.stringify(metadata)).not.toContain(sentinel);
       expect(JSON.stringify(metadata)).not.toContain("private-upload.csv");
-      const status = page.getByRole("status").filter({ hasText: "original Inventory change is confirmed" });
+      const status = page.getByRole("status").filter({ hasText: "inventory change is saved" });
       await expect(status).toBeVisible();
       await expect(status).toBeFocused();
       await expect(status).toHaveAttribute("aria-live", "polite");
@@ -78,7 +78,7 @@ export function registerImportRecoveryBrowserTests(
       test(`restored upload ${recovery} is read-only, focused and responsive`, async ({ page }, testInfo) => {
         await signIn(page, String(testInfo.project.use.baseURL));
         await page.goto("/account/inventory/imports");
-        await expect(page.getByRole("button", { name: "Validate import", exact: true })).toBeEnabled();
+        await expect(page.getByRole("button", { name: "Check rows", exact: true })).toBeEnabled();
         const attemptId = randomUUID();
         await page.evaluate(
           ({ attemptId, recovery, accountId, userId }) => {
@@ -122,7 +122,7 @@ export function registerImportRecoveryBrowserTests(
           const status = page.getByRole("status").filter({ hasText: message });
           await expect(status).toBeVisible();
           await expect(status).toBeFocused();
-          await expect(page.getByRole("button", { name: "Validate import", exact: true })).toBeDisabled();
+          await expect(page.getByRole("button", { name: "Check rows", exact: true })).toBeDisabled();
           await testInfo.attach(`import-${recovery}-${width}.png`, {
             body: await page.screenshot({ fullPage: true }),
             contentType: "image/png",
