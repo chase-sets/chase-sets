@@ -224,38 +224,6 @@
 .aside {
   display: none;
 }
-/* On a phone the summary folds above the lines: one row with the amount, as checkout's does. */
-.mobile-summary {
-  min-width: 0;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-}
-.mobile-summary-bar {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  gap: var(--space-2);
-  align-items: center;
-  min-height: var(--control-height);
-  padding: var(--space-2) var(--space-4);
-  cursor: pointer;
-  list-style: none;
-}
-.mobile-summary-bar::-webkit-details-marker {
-  display: none;
-}
-.mobile-summary-bar svg {
-  color: var(--color-primary);
-}
-.mobile-summary[open] > .mobile-summary-bar svg {
-  rotate: 180deg;
-}
-.mobile-summary-body {
-  display: grid;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4) var(--space-4);
-  border-block-start: 1px solid var(--color-border);
-}
 .cards {
   display: grid;
   gap: var(--space-3);
@@ -385,7 +353,6 @@
   font: inherit;
 }
 .field input[type="file"] {
-  max-width: 100%;
   min-height: var(--control-height);
 }
 .total {
@@ -472,7 +439,6 @@
     position: sticky;
     top: var(--space-4);
   }
-  .mobile-summary,
   .cta {
     display: none;
   }

@@ -86,9 +86,9 @@ describe("policy union control rendering", () => {
       "Percentile (1-99)",
       "Adjustment amount",
       "Margin above cost (%)",
-      "Minimum price when cost is unavailable",
+      "Minimum price when we don&#x27;t know your cost",
       "Maximum price",
-      "Tolerance amount",
+      "Smallest change to make",
       "Rounding increment",
       "Pause reason",
     ])

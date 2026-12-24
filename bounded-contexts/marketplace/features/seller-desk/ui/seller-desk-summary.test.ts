@@ -155,7 +155,7 @@ describe("resolveAttentionSummary", () => {
   });
 
   it.each([
-    ["repricing-halt-engaged", {}, "Repricing is halted. No prices change until you release the halt."],
+    ["repricing-halt-engaged", {}, "All repricing is stopped. No policy changes your prices until you start it again."],
     [
       "repricing-floor-binding",
       { count: 2341 },

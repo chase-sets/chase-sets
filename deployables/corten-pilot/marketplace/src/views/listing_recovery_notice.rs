@@ -1,5 +1,6 @@
 //! What came of a seller's Listing change (marketplace's `ListingRecoveryNotice`), on the list of
-//! listings and a listing's page: its phase, each target's outcome, that the same form may be
+//! listings and a listing's page: its phase, each target's outcome by its title for a change to
+//! many, that the same form may be
 //! entered again while nothing is recorded, Retry for a bulk change's listings whose outcome is
 //! unknown, and Start another change (the page without the change) or, when nothing is
 //! confirmed, Check the recorded result again.
@@ -25,11 +26,13 @@ fn outcome(t: ListingRecoveryMsg, outcome: TargetOutcome) -> &'static str {
 }
 
 /// `here` is the page with the change, which Retry posts to and Check again reads; `clear` is the
-/// page without it.
+/// page without it. `names` are the titles of the listings the page shows, by their ids: another
+/// page's is said to be one.
 #[component(css)]
 pub fn ListingRecoveryNotice<'a>(
     t: ListingRecoveryMsg,
     recovery: &'a ListingRecovery,
+    names: &'a [(&'a str, &'a str)],
     here: &'a str,
     clear: &'a str,
 ) -> impl Render {
@@ -47,6 +50,9 @@ pub fn ListingRecoveryNotice<'a>(
         RecoveryPhase::Succeeded => AlertVariant::Success,
         RecoveryPhase::Confirming | RecoveryPhase::Partial => AlertVariant::Info,
     };
+    // One listing's change is said by the title; a list of one would only repeat it.
+    let many = recovery.items.len() > 1 || recovery.identity.as_ref().is_some_and(|identity| identity.bulk);
+    let name = |id: &str| names.iter().find(|(listing, _)| *listing == id).map_or(t.elsewhere(), |(_, title)| *title);
     let ambiguous = recovery.phase == RecoveryPhase::Ambiguous;
     let reenter = recovery.reentry.is_some() && !recovery.identity.as_ref().is_some_and(|identity| identity.bulk);
     let secondary = Button { variant: ButtonVariant::Secondary, size: ButtonSize::Md };
@@ -54,12 +60,12 @@ pub fn ListingRecoveryNotice<'a>(
         <div class={Notice}>
             <Alert variant={variant} emphasis={AlertEmphasis::Soft}>
                 <strong>{&title}</strong>
-                if !recovery.items.is_empty() {
+                if many && !recovery.items.is_empty() {
                     <ul>
                         for item in &recovery.items {
                             <li>
                                 {t.target(listing_recovery_msg::Target {
-                                    target: &item.target_id,
+                                    target: name(&item.target_id),
                                     outcome: outcome(t, item.outcome),
                                 })}
                             </li>

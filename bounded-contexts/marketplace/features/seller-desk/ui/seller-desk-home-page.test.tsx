@@ -141,7 +141,7 @@ describe("SellerDeskHomePage", () => {
     const queue = await aggregateSellerAttentionQueue([staticSource("listing-action", [item])], CONTEXT);
     render(<SellerDeskHomePage queue={queue} kpis={KPIS} />);
     expect(screen.getByText(/Lugia is back in stock, but its listing is still paused/)).toBeTruthy();
-    expect(screen.getByText(/Finish its evidence checklist, then publish it/)).toBeTruthy();
+    expect(screen.getByText(/It isn't ready to publish yet/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Open listing" }).getAttribute("href")).toBe(
       "/account/listings/lst_capacity",
     );

@@ -48,12 +48,14 @@ export async function collectCortenPaintCounts({ rootDir = repoRoot } = {}) {
 
 function loadBaseline(rootDir) {
   const absolutePath = path.join(rootDir, baselineRelativePath);
-  if (!existsSync(absolutePath)) return {};
+  if (!existsSync(absolutePath)) return { files: {}, buttons: {} };
   const parsed = JSON.parse(readFileSync(absolutePath, "utf8"));
-  if (!parsed || typeof parsed !== "object" || !parsed.files || typeof parsed.files !== "object") {
-    throw new Error(`${baselineRelativePath} must contain a files object`);
+  for (const key of ["files", "buttons"]) {
+    if (!parsed?.[key] || typeof parsed[key] !== "object") {
+      throw new Error(`${baselineRelativePath} must contain a ${key} object`);
+    }
   }
-  return parsed.files;
+  return parsed;
 }
 
 export function compareCortenPaintCounts(current, baseline) {
@@ -134,6 +136,58 @@ export function checkLocalBadges(sources) {
   return violations;
 }
 
+/** The summary folded above a page's work on a phone is the kit's, so all of them open, wrap and hide alike. */
+export function checkLocalPhoneSummaries(sources) {
+  return Object.entries(sources).flatMap(([file, source]) => {
+    if (!file.startsWith(`${governedPrefix}marketplace/`)) return [];
+    const rules = source.replace(/\/\*[\s\S]*?\*\//g, "");
+    return /\.(?:mobile|phone)-summary/.test(rules)
+      ? [
+          `${file}: draw the folded summary with platform::ui::phone_summary::PhoneSummary instead of a page's own rule.`,
+        ]
+      : [];
+  });
+}
+
+/** Counts the rules in which a page draws its own button. `.danger` alone also names warnings, so it does not count. */
+export function countLocalButtons(source) {
+  const rules = source.replace(/\/\*[\s\S]*?\*\//g, "");
+  return [...rules.matchAll(/([^{}]+)\{/g)].filter(([, selector]) =>
+    /\.(?:button|primary|secondary|outline|ghost|danger-button|destructive)(?![\w-])/.test(selector),
+  ).length;
+}
+
+export function collectLocalButtonCounts(sources) {
+  return Object.fromEntries(
+    Object.entries(sources)
+      .filter(([file]) => /^deployables\/corten-pilot\/(?:admin|marketplace|public)\//.test(file))
+      .map(([file, source]) => [file, countLocalButtons(source)])
+      .filter(([, count]) => count > 0)
+      .sort(([left], [right]) => left.localeCompare(right, "en")),
+  );
+}
+
+/**
+ * A button is the kit's Button. The pages' own copies differ in size, focus and hover, and a fix to
+ * the kit's never reaches them, so their number may only go down. A page that drew fewer also has to
+ * lower its budget, or the next change could use up what this one saved.
+ */
+export function compareLocalButtonCounts(current, baseline) {
+  return [...new Set([...Object.keys(current), ...Object.keys(baseline)])].flatMap((file) => {
+    const count = current[file] ?? 0;
+    const allowed = baseline[file] ?? 0;
+    if (count > allowed) {
+      return [`${file}: ${count} button rules, ${allowed} allowed; use platform::ui::button::Button.`];
+    }
+    if (count < allowed) {
+      return [
+        `${file}: ${count} button rules, ${allowed} budgeted; run node scripts/check-corten-paint-drift.mjs --write.`,
+      ];
+    }
+    return [];
+  });
+}
+
 async function readCortenStyles(rootDir) {
   const files = await collectFiles(path.join(rootDir, "deployables", "corten-pilot"), {
     extensions: new Set([".css"]),
@@ -168,16 +222,21 @@ async function collectCortenViews(rootDir) {
 export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
   const current = await collectCortenPaintCounts({ rootDir });
   const baseline = loadBaseline(rootDir);
+  const styles = await readCortenStyles(rootDir);
+  const buttons = collectLocalButtonCounts(styles);
   const violations = [
-    ...compareCortenPaintCounts(current, baseline),
+    ...compareCortenPaintCounts(current, baseline.files),
+    ...compareLocalButtonCounts(buttons, baseline.buttons),
     ...checkSemanticPaintFiles(current),
     ...checkSpotlightTheme(await collectCortenViews(rootDir)),
     ...checkSharedHoverFill(readAppStyles(rootDir)),
-    ...checkLocalBadges(await readCortenStyles(rootDir)),
+    ...checkLocalBadges(styles),
+    ...checkLocalPhoneSummaries(styles),
   ].sort();
   return {
     passed: violations.length === 0,
     current,
+    buttons,
     baseline,
     violations,
   };
@@ -185,11 +244,14 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const rootDir = repoRoot;
-  const current = await collectCortenPaintCounts({ rootDir });
   if (process.argv.includes("--write")) {
+    const current = await collectCortenPaintCounts({ rootDir });
+    const buttons = collectLocalButtonCounts(await readCortenStyles(rootDir));
+    const description =
+      "Counts that may only go down. files: raw paint literals; move a file to semantic tokens. buttons: rules that draw a page's own button; use platform::ui::button::Button.";
     writeFileSync(
       path.join(rootDir, baselineRelativePath),
-      `${JSON.stringify({ version: 1, description: "Ratcheted raw paint literal counts for governed Corten CSS. Migrate a file to semantic tokens before lowering its count.", files: current }, null, 2)}\n`,
+      `${JSON.stringify({ version: 1, description, files: current, buttons }, null, 2)}\n`,
       "utf8",
     );
     console.log(`Wrote ${baselineRelativePath} (${Object.keys(current).length} files).`);

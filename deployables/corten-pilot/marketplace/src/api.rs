@@ -36,9 +36,10 @@ pub struct Location {
 }
 
 /// A ship-from address (`AddressSnapshot`), exactly the fields a write may send: the Inventory
-/// API refuses any other key.
+/// API refuses any other key. A location saved before it needed one has an empty address, which must
+/// not fail the read of every location.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct Address {
     pub name: String,
     pub company: Option<String>,
@@ -334,7 +335,7 @@ pub fn source_order(source: Option<&serde_json::Value>) -> Option<&str> {
     source?.get("orderId")?.as_str()
 }
 
-/// What Adjust Quantity sends (`InventoryAdjustItemRequest`), the fields its form has.
+/// What Change quantity sends (`InventoryAdjustItemRequest`), the fields its form has.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdjustCommand {
@@ -352,7 +353,7 @@ pub struct Adjusted {
     pub message: Option<String>,
 }
 
-/// What Create Hold sends: a manual hold.
+/// What Hold stock sends: a manual hold.
 #[derive(Clone, Debug, Serialize)]
 pub struct HoldCommand {
     pub quantity: u64,
@@ -3685,6 +3686,18 @@ pub struct EvidenceReadiness {
     pub public_gallery: Vec<GalleryImage>,
 }
 
+impl EvidenceReadiness {
+    /// Whether the policy asks for a seller with more reviews or a badge, which no photo answers.
+    pub fn needs_trust(&self) -> bool {
+        self.next_actions.iter().any(|action| action.code == "seller-trust-requirement-unmet")
+    }
+
+    /// Whether a photo is still needed.
+    pub fn needs_photos(&self) -> bool {
+        !self.ready && (!self.coverage.complete || !self.needs_trust())
+    }
+}
+
 /// A photo buyers see (`MarketplaceListingPublicGalleryImage`): its sizes.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -6337,6 +6350,13 @@ pub struct SellerListing {
     pub max_units_per_customer_account: Option<u64>,
     /// `draft`, `active`, `paused` or `withdrawn`.
     pub status: String,
+    /// `ListingPauseReason`: `seller`, `inventory-capacity`, `policy-input-missing` or
+    /// `channel-inbound-dark`. `None` when no reason was recorded.
+    pub pause_reason: Option<String>,
+    /// `InventoryCapacityRecoveryBlock`: stock is back, and this keeps the listing paused.
+    pub inventory_capacity_recovery_block: Option<String>,
+    /// The stock it sells.
+    pub inventory_item_id: Option<String>,
     #[serde(default)]
     pub evidence: Vec<ListingPhoto>,
     pub evidence_readiness: EvidenceReadiness,
@@ -6514,6 +6534,11 @@ impl ListingRecovery {
     /// The change was not sent (`failedListingPreparation`).
     pub fn failed_safe() -> Self {
         ListingRecovery { phase: RecoveryPhase::FailedSafe, ..ListingRecovery::default() }
+    }
+
+    /// Whether its words already say that nothing was saved.
+    pub fn not_saved(&self) -> bool {
+        matches!(self.phase, RecoveryPhase::Conflict | RecoveryPhase::FailedSafe)
     }
 
     /// Whether the page's changes are off while it shows this (`ListingRecoveryScope`'s
@@ -8569,6 +8594,12 @@ pub struct WalletEntry {
     pub description: Option<String>,
     pub posted_at: String,
     pub adjustment_display_reference: Option<String>,
+    /// `credit` (money in) or `debit` (money out); `amount` is never negative.
+    pub direction: String,
+    /// The order, payment or payout it came from, when it came from one.
+    pub order_id: Option<String>,
+    pub payment_id: Option<String>,
+    pub payout_id: Option<String>,
 }
 
 /// A payout (`SettlementPayoutRow`), the fields the money page shows and its rules read.
@@ -11052,7 +11083,6 @@ pub struct MappingCandidate {
     pub dimension: String,
     pub source_key: String,
     pub target_key: Option<String>,
-    pub confidence_tier: String,
     /// `proposed`, `rejected` or `revoked`.
     pub review_status: String,
 }

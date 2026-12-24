@@ -180,7 +180,7 @@ async fn write(
     // The form is drawn with a new SubmitKey; the posted attempt applied nothing.
     let draft = Draft { input, errors };
     let t: Msg = req.t();
-    let patch = views::Refused { t, viewer, write: &write.view(), draft: &draft, status: &status };
+    let patch = views::Refused { t, p, viewer, write: &write.view(), draft: &draft, status: &status };
     let forms = Forms { status: Some(status.clone()), draft: Some((write.view(), draft.clone())) };
     let page = Check::default();
     req.invalid(&draft.errors, patch, || render(req, viewer, config, headers, &page, forms)).await

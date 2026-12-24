@@ -197,47 +197,6 @@
 .aside {
   display: none;
 }
-.mobile-summary {
-  min-width: 0;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-}
-.mobile-summary > .panel {
-  border: 0;
-  border-block-start: 1px solid var(--color-border);
-  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
-}
-.mobile-summary-bar {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  gap: var(--space-2);
-  align-items: center;
-  min-height: var(--control-height);
-  padding: var(--space-2) var(--space-4);
-  cursor: pointer;
-  list-style: none;
-}
-.mobile-summary-bar::-webkit-details-marker {
-  display: none;
-}
-.summary-label {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-2);
-  overflow-wrap: anywhere;
-}
-.mobile-summary-bar .amount {
-  max-inline-size: 12ch;
-  overflow-wrap: anywhere;
-  text-align: end;
-}
-.mobile-summary-bar svg {
-  color: var(--color-primary);
-}
-.mobile-summary[open] > .mobile-summary-bar svg {
-  rotate: 180deg;
-}
 @media (min-width: 64rem) {
   .flow {
     grid-template-columns: minmax(0, 1fr) minmax(18rem, 24rem);
@@ -246,9 +205,6 @@
     display: block;
     position: sticky;
     top: var(--space-4);
-  }
-  .mobile-summary {
-    display: none;
   }
 }
 

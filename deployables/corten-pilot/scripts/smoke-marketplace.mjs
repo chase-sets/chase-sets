@@ -15,8 +15,7 @@ const text = {
   // Nothing to say about a change: the line is there, empty.
   ready: "",
   confirmed: "Your inventory change is saved.",
-  uncertain:
-    "The Inventory result is uncertain. Check the original result or contact support before making another change.",
+  uncertain: "We couldn't confirm your last change. Check it, or contact support, before you make another.",
   pending: "Storage locations are still updating",
 };
 let failures = 0;
@@ -40,19 +39,29 @@ async function settled(page) {
   }
 }
 
-const status = (page) => page.locator('[role="status"]').first().textContent();
+const status = (page) => page.locator("#recovery [role=status]").textContent();
 const card = (page, name) =>
   page.locator("li", { has: page.locator(".location-card__name", { hasText: new RegExp(`^${name}$`) }) });
+
+/** Opens the fold that holds a form, and answers the form. */
+async function unfolded(form) {
+  const fold = form.locator("xpath=ancestor::details[1]");
+  if ((await fold.getAttribute("open")) === null) await fold.locator("summary").click();
+  await form.waitFor();
+  return form;
+}
+const createForm = (page) => unfolded(page.locator("#create-form"));
+const editForm = (page, name) => unfolded(card(page, name).locator("form").first());
 
 /** Fills a location form's required fields. */
 async function fill(form, name, code) {
   await form.getByLabel("Name", { exact: true }).fill(name);
-  await form.getByLabel("Ship-from code").fill(code);
-  await form.getByLabel("Ship-from name").fill("Smoke Seller");
-  await form.getByLabel("Ship-from line 1").fill("1 Smoke Way");
-  await form.getByLabel("Ship-from city").fill("Austin");
-  await form.getByLabel("Ship-from state").fill("TX");
-  await form.getByLabel("Ship-from postal code").fill("78701");
+  await form.getByLabel("Short code").fill(code);
+  await form.getByLabel("Sender name").fill("Smoke Seller");
+  await form.getByLabel("Address line 1").fill("1 Smoke Way");
+  await form.getByLabel("City").fill("Austin");
+  await form.getByLabel("State").fill("TX");
+  await form.getByLabel("Postal code").fill("78701");
 }
 
 const browser = await chromium.launch();
@@ -73,13 +82,13 @@ async function context(javaScriptEnabled) {
   await page.goto(list);
   await settled(page);
   await page.waitForFunction(() => /** @type {any} */ (window).__hydratedAt > 0);
-  check((await page.locator("h1").textContent()) === "Storage Locations", "the list renders in the shell");
+  check((await page.locator("h1").textContent()) === "Storage locations", "the list renders in the shell");
   check((await status(page)) === text.ready, "nothing to confirm on a fresh page");
 
-  const create = page.locator("#create-form");
+  const create = await createForm(page);
   await fill(create, `Smoke ${stamp}`, `SMK-${stamp}`);
-  await create.getByLabel("Ship-from city").fill("   ");
-  await create.getByRole("button", { name: "Create location" }).click();
+  await create.getByLabel("City").fill("   ");
+  await create.getByRole("button", { name: "Add location" }).click();
   await page.locator("#create-form-ship_from_city-error").waitFor();
   check(
     (await page.locator("#create-form-ship_from_city-error").textContent()) === "Enter a value.",
@@ -91,8 +100,8 @@ async function context(javaScriptEnabled) {
     "typed values survive the patch",
   );
 
-  await create.getByLabel("Ship-from city").fill("Austin");
-  await create.getByRole("button", { name: "Create location" }).click();
+  await create.getByLabel("City").fill("Austin");
+  await create.getByRole("button", { name: "Add location" }).click();
   await page.waitForURL(/attempt=/);
   await settled(page);
   check((await status(page)) === text.confirmed, "create redirects and the list confirms the attempt");
@@ -105,16 +114,16 @@ async function context(javaScriptEnabled) {
   );
   check(left.length === 0, `the confirmed attempt is forgotten${left.length ? `: ${left}` : ""}`);
 
-  const saved = card(page, `Smoke ${stamp}`).locator("form").first();
+  const saved = await editForm(page, `Smoke ${stamp}`);
   await saved.getByLabel("Name", { exact: true }).fill(`Smoke ${stamp} saved`);
-  await saved.getByRole("button", { name: "Save location" }).click();
+  await saved.getByRole("button", { name: "Save changes" }).click();
   await page.waitForURL(/family=location-update/);
   await settled(page);
   check((await card(page, `Smoke ${stamp} saved`).count()) === 1, "a save shows after the redirect");
 
   // The answer to a save is lost: the API applies it, the browser never hears back.
-  const lost = card(page, `Smoke ${stamp} saved`).locator("form").first();
-  await lost.getByLabel("Description").fill(`lost answer ${stamp}`);
+  const lost = await editForm(page, `Smoke ${stamp} saved`);
+  await lost.getByLabel("Description (optional)").fill(`lost answer ${stamp}`);
   let sent = 0;
   await page.route("**/account/inventory/locations/*", async (route) => {
     if (route.request().method() !== "POST") return route.continue();
@@ -122,7 +131,7 @@ async function context(javaScriptEnabled) {
     await route.fetch();
     await route.abort("connectionreset");
   });
-  await lost.getByRole("button", { name: "Save location" }).click();
+  await lost.getByRole("button", { name: "Save changes" }).click();
   await page.waitForTimeout(1_500);
   await page.unroute("**/account/inventory/locations/*");
   check(sent >= 1, `the save reached the API (${sent} sent)`);
@@ -166,22 +175,24 @@ async function context(javaScriptEnabled) {
   await page.waitForURL(/attempt=/);
   await settled(page);
   check((await status(page)) === text.uncertain, "an unknown attempt is uncertain");
-  const createButton = page.locator("#create-form").getByRole("button", { name: "Create location" });
+  const createButton = (await createForm(page)).getByRole("button", { name: "Add location" });
   check(await createButton.isDisabled(), "writes are off while it is uncertain");
   page.once("dialog", (d) => d.accept());
-  await page.getByRole("button", { name: "Discard recovery metadata" }).click();
+  await page.getByRole("button", { name: "Stop checking" }).click();
   await page.waitForURL((u) => !u.searchParams.has("attempt"));
   await settled(page);
+  await createForm(page);
   check(
     (await status(page)) === text.ready && (await createButton.isEnabled()),
     "discarding the record turns writes back on",
   );
 
+  await editForm(page, `Smoke ${stamp} saved`);
   await card(page, `Smoke ${stamp} saved`).getByRole("button", { name: "Archive location" }).click();
   await page.waitForURL(/family=location-archive/);
   await settled(page);
   check(
-    (await card(page, `Smoke ${stamp} saved`).locator(".location-card__pill").textContent()) === "Archived",
+    (await card(page, `Smoke ${stamp} saved`).getByText("Archived", { exact: true }).count()) === 1,
     "archive shows the location archived",
   );
 
@@ -197,32 +208,33 @@ async function context(javaScriptEnabled) {
 {
   const { ctx, page } = await context(false);
   await page.goto(list);
-  check((await page.locator("h1").textContent()) === "Storage Locations", "the list renders without JavaScript");
-  const create = page.locator("#create-form");
+  check((await page.locator("h1").textContent()) === "Storage locations", "the list renders without JavaScript");
+  const create = await createForm(page);
   await fill(create, `Smoke ${stamp} plain`, `SMP-${stamp}`);
-  await create.getByLabel("Ship-from state").fill(" ");
+  await create.getByLabel("State").fill(" ");
   const [refused] = await Promise.all([
     page.waitForResponse((r) => r.request().method() === "POST"),
-    create.getByRole("button", { name: "Create location" }).click(),
+    create.getByRole("button", { name: "Add location" }).click(),
   ]);
   check(refused.status() === 422, "a refused post answers 422 with the whole page");
   check(
     (await page.locator("#create-form-ship_from_state-error").textContent()) === "Enter a value.",
     "with the field's message",
   );
-  await page.locator("#create-form").getByLabel("Ship-from state").fill("TX");
-  await page.locator("#create-form").getByRole("button", { name: "Create location" }).click();
+  await page.locator("#create-form").getByLabel("State").fill("TX");
+  await page.locator("#create-form").getByRole("button", { name: "Add location" }).click();
   await page.waitForURL(/attempt=/);
   await settled(page);
   check(
     (await status(page)) === text.confirmed,
     "a post redirects and the server confirms the attempt without a script",
   );
+  await editForm(page, `Smoke ${stamp} plain`);
   await card(page, `Smoke ${stamp} plain`).getByRole("button", { name: "Archive location" }).click();
   await page.waitForURL(/family=location-archive/);
   await settled(page);
   check(
-    (await card(page, `Smoke ${stamp} plain`).locator(".location-card__pill").textContent()) === "Archived",
+    (await card(page, `Smoke ${stamp} plain`).getByText("Archived", { exact: true }).count()) === 1,
     "archive works without JavaScript",
   );
   await ctx.close();

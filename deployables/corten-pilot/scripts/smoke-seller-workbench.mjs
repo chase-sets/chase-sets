@@ -27,12 +27,19 @@ const batch = imports + "/imb_1";
 const unlisted = "/account/inventory/unlisted";
 const item = "/account/inventory/items/inv_1";
 const sales = "/account/sales/shipments";
+const create = "/account/listings/new?inventoryItemId=";
 
 async function capture(page, name, theme, js = true) {
   await page.evaluate(() => document.fonts.ready);
   const width = page.viewportSize().width;
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-  assert.ok(overflow <= 1, name + " overflows by " + overflow + "px at " + width);
+  const wide = await page.evaluate(() =>
+    Array.from(document.querySelectorAll("main *"))
+      .filter((node) => node.checkVisibility() && node.getBoundingClientRect().right > innerWidth + 1)
+      .slice(0, 5)
+      .map((node) => `${node.localName}.${node.className}`),
+  );
+  assert.ok(overflow <= 1, `${name} overflows by ${overflow}px at ${width}: ${wide.join(", ")}`);
   const forced = await page.evaluate(() => matchMedia("(forced-colors: active)").matches);
   const suffix = (js ? "" : "-no-script") + (forced ? "-forced" : "");
   const file = new URL(`../../../artifacts/corten-pilot/shop-${name}-${theme}-${width}${suffix}.png`, import.meta.url);
@@ -322,11 +329,21 @@ async function seller(width, theme, js, forcedColors = "none") {
     await sellerStateEvidence(page, account, theme, js);
   }
   await visit(page, "/account/inventory/locations");
-  await checkSectionPanel(page, "Create Location");
-  await checkSectionPanel(page, "Current Locations");
+  await expect(page.getByRole("region", { name: "Your locations" }).getByRole("listitem").first()).toBeVisible();
   if (js) await capture(page, "locations", theme);
+  const adding = page.locator("details", { has: page.locator("#create-form") });
+  await expect(adding.getByLabel("Name", { exact: true })).toBeHidden();
+  await adding.locator("summary").click();
+  await expect(adding.getByLabel("Name", { exact: true })).toBeVisible();
+  await expect(adding.getByRole("group", { name: "Ships from" }).getByLabel("Address line 1")).toBeVisible();
+  if (js) await capture(page, "location-add", theme);
+  await adding.locator("summary").click();
+  const editing = page.locator("main li details").first();
+  await editing.locator("summary").click();
+  await expect(editing.getByRole("button", { name: "Save changes" })).toBeVisible();
+  if (js) await capture(page, "location-edit", theme);
   await visit(page, "/account/inventory/restock-decisions");
-  await checkSectionPanel(page, "Pending decisions");
+  await checkSectionPanel(page, "Waiting for you");
   if (js) await capture(page, "restock", theme);
   await visit(page, imports);
   if (width < 600) await checkDock(page, ["Inventory", "Browse"], "Inventory");
@@ -412,7 +429,7 @@ async function seller(width, theme, js, forcedColors = "none") {
   await adjust.locator("input[name=quantityDelta]").fill("-9");
   await adjust.locator("select[name=reasonCode]").selectOption("lost");
   await adjust.locator("input[name=reason]").fill("Refused");
-  await adjust.getByRole("button", { name: "Apply adjustment" }).click();
+  await adjust.getByRole("button", { name: "Save change" }).click();
   await expect(adjust).toContainText("Adjustment would make on-hand stock negative.");
   await expect(adjust.locator("input[name=quantityDelta]")).toBeVisible();
   await expect(adjust.locator("input[name=quantityDelta]")).toHaveValue("-9");
@@ -660,6 +677,12 @@ async function panels(width, theme) {
     ["payment", "payer", "/account/payments/pay_1"],
     ["pricing-health", "pricer", "/account/desk/pricing-health"],
     ["pricing-health-checking", "pricer", "/account/desk/pricing-health?policyId=rpp_busy"],
+    ["repricing", "pricer", "/account/desk/repricing"],
+    ["repricing-create", "pricer", "/account/desk/repricing?create=1"],
+    ["repricing-policy", "pricer", "/account/desk/repricing/pol_1"],
+    ["repricing-suggestions", "pricer", "/account/repricing"],
+    ["repricing-file", "lister", "/account/bulk-reprice"],
+    ["repricing-file-done", "lister", "/account/bulk-reprice?jobId=job_done"],
     ["import-check", "seller", imports + "/imb_check"],
     ["unlisted", "unlisted_ready", unlisted],
     ["unlisted-done", "unlisted_done", unlisted],
@@ -668,6 +691,10 @@ async function panels(width, theme) {
     ["sales", "merchant", "/account/sales"],
     ["sales-empty", "first_sale_channels", "/account/sales"],
     ["purchases", "shopper", "/account/purchases"],
+    ["channels", "channeler", "/account/channels"],
+    ["channel-sync", "channeler", "/account/channels/publication/conn_active"],
+    ["channel-sync-new", "channeler", "/account/channels/publication/conn_new"],
+    ["channel-sync-held", "channeler", "/account/channels/conn_held_basis"],
     ["sync-download", "channeler", "/account/channels/conn_active", "Manual TCGplayer sync"],
     ["sync-uploading", "channeler", "/account/channels/conn_uploading", "Manual TCGplayer sync"],
     ["sync-confirming", "channeler", "/account/channels/conn_confirming", "Manual TCGplayer sync"],
@@ -675,6 +702,15 @@ async function panels(width, theme) {
     ["desk", "banker", "/account/desk"],
     ["desk-empty", "empty_shop", "/account/desk"],
     ["desk-error", "lookout", "/account/desk"],
+    ["money", "banker", "/account/desk/money"],
+    ["money-reader", "payout_reader", "/account/desk/money"],
+    ["money-incomplete", "busy_banker", "/account/desk/money"],
+    ["payout-moving", "banker", "/account/desk/payouts/pyo_moving"],
+    ["payout-failed", "banker", "/account/desk/payouts/pyo_failed"],
+    ["payout-paid", "banker", "/account/desk/payouts/pyo_paid"],
+    ["payout-account", "setter", "/account/desk/settings"],
+    ["payout-account-held", "restricted_setter", "/account/desk/settings"],
+    ["payout-account-ready", "banker", "/account/desk/settings"],
     ["pricing-verdict", "pricer", "/account/desk/pricing-health"],
     ["inventory", "seller", "/account/inventory"],
     ["inventory-item", "seller", item],
@@ -687,6 +723,19 @@ async function panels(width, theme) {
     ["shipment-ready", "shipper", sales + "/shp_rtd"],
     ["shipment-problem", "shipper", sales + "/shp_ex"],
     ["shipment-sold", "shipper", sales + "/shp_done"],
+    ["sell-list-photos", "lister", "/account/sell-list", "A photo of the front"],
+    ["create", "lister", "/account/listings/new"],
+    ["create-photos", "lister", create + "inv_bare", "Photos needed"],
+    ["create-price", "lister", create + "inv_etb&priceAmount=45.00&preview=1", "Create and publish"],
+    ["listing", "lister", "/account/listings/lst_active"],
+    ["listing-draft", "lister", "/account/listings/lst_draft"],
+    ["listing-photos", "lister", "/account/listings/lst_draft", "Photos"],
+    ["listing-unpriced", "lister", "/account/listings/lst_unpriced"],
+    ["listing-paused", "lister", "/account/listings/lst_paused"],
+    ["listing-paused-stock", "lister", "/account/listings/lst_paused_stock"],
+    ["listing-paused-channel", "lister", "/account/listings/lst_paused_channel"],
+    ["listing-withdrawn", "lister", "/account/listings/lst_withdrawn"],
+    ["listing-reader", "lookout", "/account/listings/lst_active"],
   ]) {
     await context.addCookies([
       { name: "chase_sets_session", value: session, url: origin },
@@ -719,9 +768,15 @@ async function panels(width, theme) {
     }
     if (name === "shipment-ready") await foldedAction(page);
     if (name === "shipment-label") await foldedAddress(page);
+    if (name === "listing") await foldedChange(page);
+    if (name === "create") await stockChoices(page);
+    if (name === "sell-list-photos") await openAround(page.locator('input[name="listingPhoto"]').first());
     await audit(page, page.locator("main"), theme);
     if (heading) {
-      const target = page.getByRole("heading", { name: heading });
+      const target = page
+        .getByRole("heading", { name: heading })
+        .or(page.getByText(heading, { exact: true }))
+        .first();
       await target.evaluate((node) => {
         node.style.scrollMarginTop = "9rem";
         node.scrollIntoView({ block: "start", behavior: "instant" });
@@ -853,6 +908,38 @@ async function foldedAction(page) {
   await report.locator("summary").click();
   await expect(send).toBeVisible();
   await expect(page.getByRole("button", { name: "Void label", exact: true })).toBeHidden();
+}
+
+// Opens every fold around a control, outermost first, as a person would.
+async function openAround(control) {
+  const closed = control.locator("xpath=ancestor::details[not(@open)]");
+  while (await closed.count()) await closed.first().locator("> summary").click();
+  await expect(control).toBeVisible();
+}
+
+// What a listing says now is on its folded forms, and the button that saves is there once one opens.
+async function foldedChange(page) {
+  const change = page.locator("details").filter({ hasText: "Change quantity" });
+  const save = page.getByRole("button", { name: "Save quantity", exact: true });
+  await expect(save).toBeHidden();
+  await change.locator("summary").click();
+  await expect(save).toBeVisible();
+}
+
+// Choosing stock, then going back to none, redraws the form around the select without hiding it.
+async function stockChoices(page) {
+  const stock = page.locator('select[name="inventoryItemId"]');
+  await openAround(stock);
+  for (const [value, says] of [
+    ["inv_etb", "Selling from your stock"],
+    ["", null],
+  ]) {
+    await stock.selectOption(value);
+    if (says) await expect(page.getByText(says, { exact: true })).toBeVisible();
+    else await expect(page.locator("#notice-message")).toBeEmpty();
+    await expect(stock).toBeVisible();
+    await expect(stock).toHaveValue(value);
+  }
 }
 
 // A complete address is one line. One that loses a required field cannot fold out of sight.

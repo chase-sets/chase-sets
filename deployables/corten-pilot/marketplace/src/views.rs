@@ -14,6 +14,7 @@ use platform::{
         badge::Badge,
         button::{Button, ButtonSize, ButtonVariant},
         empty_state::EmptyState,
+        phone_summary::PhoneSummary,
         recovery_state::RecoveryState,
         toasts::Toasts,
     },
@@ -45,6 +46,7 @@ mod command_center_page;
 mod consents_page;
 mod decision_card;
 mod desk_page;
+mod fold;
 mod guest_claim_page;
 mod imports_page;
 mod inventory_item_page;
@@ -71,6 +73,7 @@ mod payment_methods_page;
 mod payment_page;
 mod payment_start_page;
 mod payout_setup_page;
+mod photo_checks;
 mod pick_page;
 mod postage_page;
 mod pricing_health_page;
@@ -97,6 +100,7 @@ mod stripe_paper;
 mod submitted_offers_page;
 mod support_list_page;
 mod support_page;
+mod take_home_line;
 mod team_page;
 mod turnaround_page;
 mod unlisted_stock_page;
@@ -124,6 +128,7 @@ pub use command_center_page::CommandCenterPage;
 pub use consents_page::ConsentsPage;
 pub use decision_card::{Decided, DecisionCard, DecisionDraft, DecisionList, NoDecisions, RestockForm, WriteOffForm};
 pub use desk_page::DeskPage;
+pub use fold::Fold;
 pub use guest_claim_page::GuestClaimPage;
 pub(crate) use guest_claim_page::title as guest_claim_title;
 pub use imports_page::ImportsPage;
@@ -154,6 +159,7 @@ pub use payment_methods_page::PaymentMethodsPage;
 pub use payment_page::{PaymentContent, PaymentNotice, PaymentPage, PaymentWatch};
 pub use payment_start_page::{PaymentStartMissing, PaymentStartPage};
 pub use payout_setup_page::{PayoutSetupAccessRequired, PayoutSetupPage};
+pub use photo_checks::PhotoChecks;
 pub use pick_page::{PickNotice, PickPage};
 pub use postage_page::PostagePage;
 pub use pricing_health_page::PricingHealthPage;
@@ -181,6 +187,7 @@ pub use sku_review_page::SkuReviewPage;
 pub use submitted_offers_page::{SubmittedOfferPage, SubmittedOfferPreparing, SubmittedOffersPage, submitted_offers_live_parts};
 pub use support_list_page::SupportListPage;
 pub use support_page::SupportPage;
+pub use take_home_line::TakeHomeLine;
 pub use team_page::TeamPage;
 pub use turnaround_page::TurnaroundPage;
 pub use unlisted_stock_page::UnlistedStockPage;
@@ -227,6 +234,7 @@ pub const INVENTORY: &[Component] = &[
     PageActions,
     Recovery,
     handlers::COMPONENT,
+    Fold,
     LocationCard,
     DecisionCard,
     InventoryPage,
@@ -244,6 +252,7 @@ pub const INVENTORY: &[Component] = &[
 pub const CART: &[Component] = &[
     CartItem,
     CheckoutStartPage,
+    platform::ui::alert::Alert,
     cart_item::handlers::COMPONENT,
     corten_ui::NumberField,
     platform::ui::stepper::Stepper,
@@ -256,10 +265,10 @@ pub const OFFLINE: &[Component] = &[OfflinePage];
 /// The buy checkout page (`/checkout/buy/session/{id}`) and the script that says a changed field
 /// needs its totals updated.
 pub const CHECKOUT: &[Component] =
-    &[CheckoutPage, stripe_paper::StripePaper, payment_page::stripe::COMPONENT, platform::ui::steps::Steps];
+    &[CheckoutPage, stripe_paper::StripePaper, payment_page::stripe::COMPONENT, PhoneSummary, platform::ui::steps::Steps];
 
 /// Checkout start's components (`/checkout/buy/readiness`).
-pub const CHECKOUT_START: &[Component] = &[CheckoutStartPage];
+pub const CHECKOUT_START: &[Component] = &[CheckoutStartPage, platform::ui::alert::Alert];
 
 /// The item page's components (`/items`): its stylesheet, the Sales tab's chart, the kit's
 /// Stats for its figures, its Segmented for the rail's side and the chart's range, corten-ui's handler that makes Add to List's dialog modal when the
@@ -276,6 +285,7 @@ pub const ITEM: &[Component] = &[
     corten_ui::dialog::COMPONENT,
     item_detail::analytics::COMPONENT,
     CheckoutStartPage,
+    platform::ui::alert::Alert,
 ];
 
 /// Search's components (the home page, `/search`, `/categories`, and `/sets` for its cards): its
@@ -337,27 +347,34 @@ pub const AGENTS: &[Component] = &[AgentsPage, corten_ui::CopyButton];
 pub const SESSIONS: &[Component] = &[SessionsPage];
 
 /// Create listing's page and its script.
-pub const NEW_LISTING: &[Component] = &[NewListingPage, listing_new_page::handlers::COMPONENT];
+pub const NEW_LISTING: &[Component] = &[NewListingPage, listing_new_page::handlers::COMPONENT, Fold, PhotoChecks, TakeHomeLine];
 
 /// The seller's listings (`/account/listings`): the list with its script, a listing's page, what
-/// came of a change to either in the kit's alert and buttons, and Create listing's stylesheet for
+/// came of a change to either in the kit's alert and buttons, the folds and form parts a listing's
+/// page draws, and Create listing's stylesheet for
 /// its "Account access required" page (`ListingAccessRequired`).
 pub const SELLER_LISTING: &[Component] = &[
     SellerListingsPage,
     seller_listings_page::handlers::COMPONENT,
     SellerListingPage,
+    PhotoChecks,
+    TakeHomeLine,
     ListingRecoveryNotice,
+    Fold,
     platform::ui::alert::Alert,
+    platform::ui::dialog::Dialog,
+    platform::ui::field::Field,
+    platform::ui::select::Select,
     NewListingPage,
 ];
 
 /// The Sell List (`/account/sell-list`) and the Seller Desk's Offers & sell list (`/account/desk/offers`):
 /// its stylesheet. No script: Decline selected's dialog opens with `command="show-modal"`.
-pub const SELL_LIST: &[Component] = &[SellListPage, EmptyState];
+pub const SELL_LIST: &[Component] = &[SellListPage, PhotoChecks, EmptyState, PhoneSummary];
 
 /// Seller checkout (`/checkout/sell/session/{id}`) and its confirmation: their stylesheet. No script:
 /// each saved detail folds its fields under a `<details>`.
-pub const SELL_CHECKOUT: &[Component] = &[SellCheckoutPage];
+pub const SELL_CHECKOUT: &[Component] = &[SellCheckoutPage, PhoneSummary];
 
 /// The Seller Desk home (`/account/desk`).
 pub const DESK: &[Component] = &[DeskPage, platform::ui::alert::Alert, platform::ui::stats::Stats, EmptyState];
@@ -365,22 +382,36 @@ pub const DESK: &[Component] = &[DeskPage, platform::ui::alert::Alert, platform:
 /// Channel sale proceeds turnaround by currency (`/account/desk/turnaround`).
 pub const TURNAROUND: &[Component] = &[TurnaroundPage];
 
-/// The Seller Desk's money page (`/account/desk/money`). A payout's breakdown opens with
-/// `command="show-modal"`; a wallet adjustment's is drawn open (corten-ui's `dialog::modalClosedBy`).
-pub const MONEY: &[Component] = &[MoneyPage];
+/// The Seller Desk's money page (`/account/desk/money`). A balance correction's breakdown is drawn
+/// open (corten-ui's `dialog::modalClosedBy`).
+pub const MONEY: &[Component] = &[
+    MoneyPage,
+    EmptyState,
+    platform::ui::alert::Alert,
+    platform::ui::dialog::Dialog,
+    platform::ui::field::Field,
+    platform::ui::stats::Stats,
+];
 /// A payout's page (`/account/desk/payouts/{id}`), with its status timeline in the kit's `Steps`.
-pub const PAYOUT: &[Component] = &[MoneyPage, platform::ui::steps::Steps];
-/// Payout setup (`/account/desk/settings`), with Stripe's Connect components and the Stripe.js
-/// module their script's URL comes from.
+pub const PAYOUT: &[Component] = &[MoneyPage, platform::ui::alert::Alert, platform::ui::steps::Steps];
 /// Seller shipping setup's (`/sell/shipping-setup`): its page and the kit's form parts.
 pub const SHIPPING_SETUP: &[Component] =
     &[ShippingSetupPage, platform::ui::alert::Alert, platform::ui::field::Field, platform::ui::select::Select];
 
-pub const PAYOUT_SETUP: &[Component] = &[PayoutSetupPage, payout_setup_page::ConnectSurface, payment_page::stripe::COMPONENT];
+/// Payout setup (`/account/desk/settings`), with Stripe's Connect components and the Stripe.js
+/// module their script's URL comes from.
+pub const PAYOUT_SETUP: &[Component] =
+    &[PayoutSetupPage, payout_setup_page::ConnectSurface, payment_page::stripe::COMPONENT, platform::ui::alert::Alert];
 /// A buyer's payment, with Stripe's step and the Stripe.js loader it imports, and starting a payment
 /// for the buyer's orders (`/account/payments/new`, no script).
-pub const PAYMENT: &[Component] =
-    &[PaymentPage, payment_page::PaymentEntry, stripe_paper::StripePaper, payment_page::stripe::COMPONENT, PaymentStartPage];
+pub const PAYMENT: &[Component] = &[
+    PaymentPage,
+    payment_page::PaymentEntry,
+    stripe_paper::StripePaper,
+    payment_page::stripe::COMPONENT,
+    PaymentStartPage,
+    PhoneSummary,
+];
 /// A guest's payment: the same.
 pub const GUEST_PAYMENT: &[Component] = PAYMENT;
 /// Save this order (`/checkout/claim/{id}`): the payment page's stylesheet, which the claim's view
@@ -471,8 +502,13 @@ pub const SALE_SHIPMENTS: &[Component] = &[
 
 /// A listing's public page (`/listings`), and checkout start's page, which a guest's Buy now draws
 /// when it cannot start (`checkout_start::buy_as_guest`).
-pub const LISTING: &[Component] =
-    &[ListingPage, listing_evidence::ListingEvidence, platform::ui::motion::gesture::COMPONENT, CheckoutStartPage];
+pub const LISTING: &[Component] = &[
+    ListingPage,
+    listing_evidence::ListingEvidence,
+    platform::ui::motion::gesture::COMPONENT,
+    CheckoutStartPage,
+    platform::ui::alert::Alert,
+];
 
 /// Signing in's pages (`/sign-in`, `/account/select`): the sign-in page's stylesheet and the
 /// passkey step's script.
@@ -752,7 +788,7 @@ pub fn failed<'a>(title: &'a str, text: &'a str) -> impl Render + 'a {
     }
 }
 
-/// The page: what the last write did, the create form and every location.
+/// The page: what the last write did, a way to add a location and every location.
 pub fn page<'a>(
     t: Msg,
     p: Pilot,
@@ -799,14 +835,20 @@ pub fn page<'a>(
         if screen.pending {
             <Notice text={p.load_pending()} />
         }
-        <Section title={t.page_create_location()}>
-            <CreateForm t={t} viewer={viewer} draft={&create} enabled={enabled} />
-        </Section>
-        <Section title={t.page_current_locations()}>
-            <CardList>
+        // The first location is the only thing to do here; after that, adding one more is not.
+        <Fold
+            title={t.page_create_location()}
+            note={None}
+            open={(cards.is_empty() && !screen.pending) || !create.errors.is_empty()}
+        >
+            <CreateForm t={t} p={p} viewer={viewer} draft={&create} enabled={enabled} />
+        </Fold>
+        if !cards.is_empty() {
+            <CardList title={t.page_current_locations()}>
                 for (location, update, archive) in &cards {
                     <LocationCard
                         t={t}
+                        p={p}
                         viewer={viewer}
                         location={location}
                         update={update}
@@ -815,20 +857,20 @@ pub fn page<'a>(
                     />
                 }
             </CardList>
-        </Section>
+        }
     }
 }
 
 /// A refused write's patch: its form again, and a status that settles the posted attempt.
 #[component]
-pub fn Refused<'a>(t: Msg, viewer: &'a Viewer, write: &'a Which, draft: &'a Draft, status: &'a Status) -> impl Patch {
+pub fn Refused<'a>(t: Msg, p: Pilot, viewer: &'a Viewer, write: &'a Which, draft: &'a Draft, status: &'a Status) -> impl Patch {
     let (list, check) = (url::Locations::default().href(), Check::default());
     html! {
         <Recovery t={t} viewer={viewer} status={status} check={&check} again={&list} list={&list} />
         match write {
-            Which::Create => { <CreateForm t={t} viewer={viewer} draft={draft} enabled /> }
-            Which::Update(id) => { <UpdateForm t={t} viewer={viewer} id={id.as_str()} draft={draft} enabled /> }
-            Which::Archive(id) => { <ArchiveForm t={t} viewer={viewer} id={id.as_str()} draft={draft} enabled /> }
+            Which::Create => { <CreateForm t={t} p={p} viewer={viewer} draft={draft} enabled /> }
+            Which::Update(id) => { <UpdateForm t={t} p={p} viewer={viewer} id={id.as_str()} draft={draft} enabled /> }
+            Which::Archive(id) => { <ArchiveForm t={t} p={p} viewer={viewer} id={id.as_str()} draft={draft} enabled /> }
         }
     }
 }

@@ -7,6 +7,7 @@
 //! kit's Stats.
 use corten::prelude::*;
 use platform::{
+    buttons::{ghost, outline, primary},
     numeric_value::MoneyDisplay,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -153,19 +154,19 @@ fn Part<'a>(t: RepricingMsg, p: Pilot, screen: &'a RecommendationsScreen) -> imp
                 <h1 class={Title}>{t.recs_recommendations()}</h1>
                 <p class={Muted}>{t.recs_review_market_signals_and_copy()}</p>
                 <nav class={Row} aria-label={p.recommendations_pages()}>
-                    <a class={(Button, Secondary)} href={url::Repricing::default()}>{t.list_caption()}</a>
+                    <a class={outline()} href={url::Repricing::default()}>{t.list_caption()}</a>
                     if screen.manage {
                         <form class={Inline} method="post" action={&action_url}>
-                            <button type="submit" class={Button} name={f.intent} value="refresh-recommendations" disabled={busy}>
+                            <button type="submit" class={outline()} name={f.intent} value="refresh-recommendations" disabled={busy}>
                                 {t.recs_refresh()}
                             </button>
                         </form>
                     }
-                    <a class={(Button, Secondary)} href={url::SellerListings::default()}>{t.recs_listings()}</a>
+                    <a class={outline()} href={url::SellerListings::default()}>{t.recs_listings()}</a>
                     if screen.bulk_reprice {
-                        <a class={(Button, Secondary)} href={url::BulkReprice::default()}>{t.recs_bulk_reprice()}</a>
+                        <a class={outline()} href={url::BulkReprice::default()}>{t.recs_bulk_reprice()}</a>
                     }
-                    <a class={(Button, Ghost)} href={url::Imports::default()}>{t.recs_import()}</a>
+                    <a class={outline()} href={url::Imports::default()}>{t.recs_import()}</a>
                 </nav>
             </header>
             <section class={(Card, Section)} aria-labelledby="recs-signals-title">
@@ -195,7 +196,7 @@ fn Part<'a>(t: RepricingMsg, p: Pilot, screen: &'a RecommendationsScreen) -> imp
                             <p class={Row}>
                                 <button
                                     type="submit"
-                                    class={Button}
+                                    class={primary()}
                                     name={f.intent}
                                     value="apply-recommendations"
                                     disabled={busy}
@@ -204,7 +205,7 @@ fn Part<'a>(t: RepricingMsg, p: Pilot, screen: &'a RecommendationsScreen) -> imp
                                 </button>
                                 <button
                                     type="submit"
-                                    class={(Button, Ghost)}
+                                    class={ghost()}
                                     name={f.intent}
                                     value="dismiss-recommendations"
                                     disabled={busy}

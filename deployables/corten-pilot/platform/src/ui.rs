@@ -31,6 +31,7 @@ pub mod motion;
 pub mod nav_bar;
 pub mod orientation;
 pub mod pagination;
+pub mod phone_summary;
 pub mod popover;
 pub mod progress;
 pub mod radio_group;
@@ -80,6 +81,7 @@ pub const COMPONENTS: &[Component] = &[
     nav_bar::NavBar,
     orientation::OrientationRail,
     pagination::Pagination,
+    phone_summary::PhoneSummary,
     popover::Popover,
     progress::Progress,
     radio_group::RadioGroup,

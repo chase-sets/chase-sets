@@ -93,16 +93,16 @@ describe("Import job recovery", () => {
     expect(screen.getByRole("button", { name: "Check rows" }).matches(":disabled")).toBe(true);
     const { observer } = observations[0]!;
     act(() => observer.onConnectionStateChange?.(false));
-    expect(screen.getByText(/The Inventory result is uncertain/).closest('[role="status"]')).toBeTruthy();
+    expect(screen.getByText(/We couldn't confirm your last change/).closest('[role="status"]')).toBeTruthy();
     expect(document.activeElement?.getAttribute("role")).toBe("status");
     act(() => observer.onError?.(new Event("error")));
-    expect(screen.getByText(/The Inventory result is uncertain/)).toBeTruthy();
+    expect(screen.getByText(/We couldn't confirm your last change/)).toBeTruthy();
     act(() => {
       observer.onConnectionStateChange?.(true);
       observer.onStatus(snapshot("job_a"));
     });
     expect(screen.getByText("Progress job_a")).toBeTruthy();
-    expect(screen.queryByText(/The Inventory result is uncertain/)).toBeNull();
+    expect(screen.queryByText(/We couldn't confirm your last change/)).toBeNull();
     act(() => {
       const failed = snapshot("job_a", { status: "failed", errorMessage: "Import safely refused" });
       observer.onStatus(failed);
@@ -133,7 +133,7 @@ describe("Import job recovery", () => {
     });
     expect(screen.getByText("Progress job_b")).toBeTruthy();
     expect(screen.queryByText("Progress job_a")).toBeNull();
-    expect(screen.queryByText(/The Inventory result is uncertain/)).toBeNull();
+    expect(screen.queryByText(/We couldn't confirm your last change/)).toBeNull();
     expect(replace).not.toHaveBeenCalled();
     rendered.rerender(view(null));
     expect(second.close).toHaveBeenCalledOnce();
@@ -171,7 +171,7 @@ describe("Import job recovery", () => {
     expect(old.close).toHaveBeenCalledOnce();
     expect(replace).not.toHaveBeenCalled();
     expect(screen.queryByText("Progress job_old")).toBeNull();
-    expect(screen.queryByText(/The Inventory result is uncertain/)).toBeNull();
+    expect(screen.queryByText(/We couldn't confirm your last change/)).toBeNull();
 
     if (disposition === "unmounted") rendered.rerender(<CommitWitness jobId="job_current" />);
     const { observer } = observations[1]!;
@@ -223,7 +223,7 @@ describe("Import job recovery", () => {
         family === "import-create" ? "draft" : "imr_1",
       );
       const rendered = render(recoveryView());
-      await waitFor(() => expect(screen.getByRole("button", { name: "Check original result" })).toBeTruthy());
+      await waitFor(() => expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy());
       if (family === "import-resolve-row") {
         await screen.findByText("This catalog item does not require product options.");
         expect(screen.getByRole("complementary").contains(applyButton())).toBe(true);
@@ -234,7 +234,7 @@ describe("Import job recovery", () => {
           ":disabled",
         ),
       ).toBe(true);
-      fireEvent.click(screen.getByRole("button", { name: "Check original result" }));
+      fireEvent.click(screen.getByRole("button", { name: "Check again" }));
       rendered.unmount();
       render(recoveryView());
       await waitFor(() =>
@@ -263,9 +263,7 @@ describe("Import job recovery", () => {
     });
     const attempt = new FormData(form).get("inventoryMutationAttemptId");
     expect(attempt).toMatch(/^[a-f0-9-]{36}$/);
-    await waitFor(() =>
-      expect(screen.getByText("Submitting Inventory change.", { selector: '[role="status"]' })).toBeTruthy(),
-    );
+    await waitFor(() => expect(screen.getByText("Saving your change.", { selector: '[role="status"]' })).toBeTruthy());
     expect(fetch).not.toHaveBeenCalled();
     if (completion === "pageshow") {
       await act(async () => {
@@ -275,7 +273,7 @@ describe("Import job recovery", () => {
       rendered.rerender(view(null, true));
       rendered.rerender(view(null, false));
     }
-    await waitFor(() => expect(screen.getByRole("button", { name: "Check original result" })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy());
     expect(fetch).toHaveBeenCalledOnce();
     expect(String(fetch.mock.calls[0]![0])).toContain(`/mutation-attempts/${attempt}`);
     expect(fetch.mock.calls[0]![1]?.method ?? "GET").toBe("GET");

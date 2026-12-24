@@ -1,8 +1,18 @@
 use corten::{form::Within, prelude::*, view::Id};
-use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
+use platform::ui::{
+    badge::{Badge, BadgeEmphasis, BadgeTone},
+    button::{Button, ButtonSize, ButtonVariant},
+};
 
-use super::{Draft, WriteForm};
-use crate::{api::Location, app::url, auth::Viewer, form::LocationInput, recovery::Family, text::Msg};
+use super::{Draft, Fold, WriteForm};
+use crate::{
+    api::Location,
+    app::url,
+    auth::Viewer,
+    form::LocationInput,
+    recovery::Family,
+    text::{Msg, Pilot},
+};
 
 /// The create form's id: a refused create's patch replaces it.
 #[derive(Id, Clone, Copy)]
@@ -21,6 +31,7 @@ pub struct ArchiveFormId<'a>(pub &'a str);
 pub enum Kind {
     Text,
     Email,
+    Tel,
     Area,
 }
 
@@ -32,23 +43,27 @@ pub fn Field<'a, I: Id>(
     name: FieldName<String>,
     value: &'a str,
     kind: Kind,
+    auto: &'a str,
     required: bool,
+    hint: Option<&'a str>,
     errors: &'a Within<'a, I>,
 ) -> impl Render {
+    let input = match kind {
+        Kind::Email => "email",
+        Kind::Tel => "tel",
+        Kind::Text | Kind::Area => "text",
+    };
     html! {
         <div class={Field}>
             <label class={Field}>
                 <span class={Label}>{label}</span>
-                match kind {
-                    Kind::Area => {
-                        <textarea name={name} rows="3" required={required} {..errors.aria(name)}>{value}</textarea>
-                    }
-                    Kind::Email => {
-                        <input type="email" name={name} value={value} required={required} {..errors.aria(name)}>
-                    }
-                    Kind::Text => {
-                        <input type="text" name={name} value={value} required={required} {..errors.aria(name)}>
-                    }
+                if matches!(kind, Kind::Area) {
+                    <textarea name={name} rows="2" required={required} {..errors.aria(name)}>{value}</textarea>
+                } else {
+                    <input type={input} name={name} value={value} autocomplete={auto} required={required} {..errors.aria(name)}>
+                }
+                if let Some(hint) = hint {
+                    <span class={Hint}>{hint}</span>
                 }
             </label>
             {errors.message(name)}
@@ -59,7 +74,7 @@ pub fn Field<'a, I: Id>(
 /// A location's fields: the create form and each location's save form. marketplace labels the
 /// two from separate keys (`name` and `name.2`, ...), which hold the same text.
 #[component(css = LocationCard)]
-pub fn LocationFields<'a, I: Id + Copy>(t: Msg, form_id: I, draft: &'a Draft, create: bool) -> impl Render {
+pub fn LocationFields<'a, I: Id + Copy>(t: Msg, p: Pilot, form_id: I, draft: &'a Draft, create: bool) -> impl Render {
     let f = LocationInput::FIELDS;
     let (i, e) = (&draft.input, draft.errors.within(form_id));
     let (name, description, code) = if create {
@@ -67,105 +82,66 @@ pub fn LocationFields<'a, I: Id + Copy>(t: Msg, form_id: I, draft: &'a Draft, cr
     } else {
         (t.page_name_2(), t.page_description_2(), t.page_ship_from_code_2())
     };
+    // Where the stock is sent from: its label, field, value, input, autofill name and whether it is required.
+    let address = [
+        (t.page_ship_from_name(), f.ship_from_name, &i.ship_from_name, Kind::Text, "name", true),
+        (t.page_ship_from_company(), f.ship_from_company, &i.ship_from_company, Kind::Text, "organization", false),
+        (t.page_ship_from_line1(), f.ship_from_line1, &i.ship_from_line1, Kind::Text, "address-line1", true),
+        (t.page_ship_from_line2(), f.ship_from_line2, &i.ship_from_line2, Kind::Text, "address-line2", false),
+        (t.page_ship_from_city(), f.ship_from_city, &i.ship_from_city, Kind::Text, "address-level2", true),
+        (t.page_ship_from_state(), f.ship_from_state, &i.ship_from_state, Kind::Text, "address-level1", true),
+        (t.page_ship_from_postal_code(), f.ship_from_postal_code, &i.ship_from_postal_code, Kind::Text, "postal-code", true),
+        (t.page_ship_from_country(), f.ship_from_country, &i.ship_from_country, Kind::Text, "country", true),
+        (t.page_ship_from_phone(), f.ship_from_phone, &i.ship_from_phone, Kind::Tel, "tel", false),
+        (t.page_ship_from_email(), f.ship_from_email, &i.ship_from_email, Kind::Email, "email", false),
+    ];
     html! {
         <div class={Fields}>
-            <Field label={name} name={f.name} value={&i.name} kind={Kind::Text} required errors={&e} />
+            <Field label={name} name={f.name} value={&i.name} kind={Kind::Text} auto="off" required hint={None} errors={&e} />
+            <Field
+                label={code}
+                name={f.ship_from_code}
+                value={&i.ship_from_code}
+                kind={Kind::Text}
+                auto="off"
+                required
+                hint={Some(p.locations_code_hint())}
+                errors={&e}
+            />
             <Field
                 label={description}
                 name={f.description}
                 value={&i.description}
                 kind={Kind::Area}
+                auto="off"
                 required={false}
-                errors={&e}
-            />
-            <Field label={code} name={f.ship_from_code} value={&i.ship_from_code} kind={Kind::Text} required errors={&e} />
-            <Field
-                label={t.page_ship_from_name()}
-                name={f.ship_from_name}
-                value={&i.ship_from_name}
-                kind={Kind::Text}
-                required
-                errors={&e}
-            />
-            <Field
-                label={t.page_ship_from_company()}
-                name={f.ship_from_company}
-                value={&i.ship_from_company}
-                kind={Kind::Text}
-                required={false}
-                errors={&e}
-            />
-            <Field
-                label={t.page_ship_from_line1()}
-                name={f.ship_from_line1}
-                value={&i.ship_from_line1}
-                kind={Kind::Text}
-                required
-                errors={&e}
-            />
-            <Field
-                label={t.page_ship_from_line2()}
-                name={f.ship_from_line2}
-                value={&i.ship_from_line2}
-                kind={Kind::Text}
-                required={false}
-                errors={&e}
-            />
-            <Field
-                label={t.page_ship_from_city()}
-                name={f.ship_from_city}
-                value={&i.ship_from_city}
-                kind={Kind::Text}
-                required
-                errors={&e}
-            />
-            <Field
-                label={t.page_ship_from_state()}
-                name={f.ship_from_state}
-                value={&i.ship_from_state}
-                kind={Kind::Text}
-                required
-                errors={&e}
-            />
-            <Field
-                label={t.page_ship_from_postal_code()}
-                name={f.ship_from_postal_code}
-                value={&i.ship_from_postal_code}
-                kind={Kind::Text}
-                required
-                errors={&e}
-            />
-            <Field
-                label={t.page_ship_from_country()}
-                name={f.ship_from_country}
-                value={&i.ship_from_country}
-                kind={Kind::Text}
-                required
-                errors={&e}
-            />
-            <Field
-                label={t.page_ship_from_phone()}
-                name={f.ship_from_phone}
-                value={&i.ship_from_phone}
-                kind={Kind::Text}
-                required={false}
-                errors={&e}
-            />
-            <Field
-                label={t.page_ship_from_email()}
-                name={f.ship_from_email}
-                value={&i.ship_from_email}
-                kind={Kind::Email}
-                required={false}
+                hint={None}
                 errors={&e}
             />
         </div>
+        <fieldset class={Group}>
+            <legend class={Legend}>{p.locations_ships_from()}</legend>
+            <div class={Fields}>
+                for (label, name, value, kind, auto, required) in address {
+                    <Field
+                        label={label}
+                        name={name}
+                        value={value}
+                        kind={kind}
+                        auto={auto}
+                        required={required}
+                        hint={None}
+                        errors={&e}
+                    />
+                }
+            </div>
+        </fieldset>
     }
 }
 
 /// Create a location.
 #[component(css = LocationCard)]
-pub fn CreateForm<'a>(t: Msg, viewer: &'a Viewer, draft: &'a Draft, enabled: bool) -> impl Patch {
+pub fn CreateForm<'a>(t: Msg, p: Pilot, viewer: &'a Viewer, draft: &'a Draft, enabled: bool) -> impl Patch {
     html! {
         <WriteForm
             t={t}
@@ -178,15 +154,19 @@ pub fn CreateForm<'a>(t: Msg, viewer: &'a Viewer, draft: &'a Draft, enabled: boo
             errors={&draft.errors}
             enabled={enabled}
         >
-            <LocationFields t={t} form_id={CreateFormId} draft={draft} create />
-            <div class={Buttons}><button type="submit">{t.page_create_location_2()}</button></div>
+            <LocationFields t={t} p={p} form_id={CreateFormId} draft={draft} create />
+            <p class={Buttons}>
+                <button class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} type="submit">
+                    {t.page_create_location_2()}
+                </button>
+            </p>
         </WriteForm>
     }
 }
 
 /// Save a location.
 #[component(css = LocationCard)]
-pub fn UpdateForm<'a>(t: Msg, viewer: &'a Viewer, id: &'a str, draft: &'a Draft, enabled: bool) -> impl Patch {
+pub fn UpdateForm<'a>(t: Msg, p: Pilot, viewer: &'a Viewer, id: &'a str, draft: &'a Draft, enabled: bool) -> impl Patch {
     html! {
         <WriteForm
             t={t}
@@ -199,15 +179,19 @@ pub fn UpdateForm<'a>(t: Msg, viewer: &'a Viewer, id: &'a str, draft: &'a Draft,
             errors={&draft.errors}
             enabled={enabled}
         >
-            <LocationFields t={t} form_id={LocationFormId(id)} draft={draft} create={false} />
-            <div class={Buttons}><button type="submit" class={Secondary}>{t.page_save_location()}</button></div>
+            <LocationFields t={t} p={p} form_id={LocationFormId(id)} draft={draft} create={false} />
+            <p class={Buttons}>
+                <button class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} type="submit">
+                    {t.page_save_location()}
+                </button>
+            </p>
         </WriteForm>
     }
 }
 
 /// Archive a location: its current fields go along as hidden inputs, as marketplace sends them.
 #[component(css = LocationCard)]
-pub fn ArchiveForm<'a>(t: Msg, viewer: &'a Viewer, id: &'a str, draft: &'a Draft, enabled: bool) -> impl Patch {
+pub fn ArchiveForm<'a>(t: Msg, p: Pilot, viewer: &'a Viewer, id: &'a str, draft: &'a Draft, enabled: bool) -> impl Patch {
     let f = LocationInput::FIELDS;
     let i = &draft.input;
     let hidden = [
@@ -240,22 +224,50 @@ pub fn ArchiveForm<'a>(t: Msg, viewer: &'a Viewer, id: &'a str, draft: &'a Draft
             for (name, value) in &hidden {
                 <input type="hidden" name={*name} value={value.as_str()}>
             }
-            <div class={Buttons}><button type="submit" class={Danger}>{t.page_archive_location()}</button></div>
+            <p class={Buttons}>
+                <button class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Md }} type="submit">
+                    {t.page_archive_location()}
+                </button>
+                <span class={Hint}>{p.locations_archive_help()}</span>
+            </p>
         </WriteForm>
     }
 }
 
-/// The locations, one card each.
+/// The locations under their title, one card each.
 #[component(css = LocationCard)]
-pub fn CardList<C: Render>(children: C) -> impl Render {
-    html! { <ul class={List}>{children}</ul> }
+pub fn CardList<'a, C: Render>(title: &'a str, children: C) -> impl Render {
+    html! {
+        <section class={Locations} aria-labelledby="your-locations">
+            <h2 id="your-locations" class={ListTitle}>{title}</h2>
+            <ul class={List}>{children}</ul>
+        </section>
+    }
 }
 
-/// One location: its name, description and state, its save form and, while active, its archive
-/// form.
+/// The address a location ships from, as it is written on a label.
+fn lines(location: &Location) -> Vec<String> {
+    let a = &location.ship_from_address;
+    [
+        Some(a.name.clone()),
+        a.company.clone(),
+        Some(a.line1.clone()),
+        a.line2.clone(),
+        (!a.city.trim().is_empty()).then(|| format!("{}, {} {}", a.city, a.state, a.postal_code)),
+        Some(a.country.clone()),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|line| !line.trim().is_empty())
+    .collect()
+}
+
+/// One location: its name, code and description, the address it ships from and, while it is in use,
+/// its save and archive forms. Inventory refuses every change to an archived one, so it has none.
 #[component(css)]
 pub fn LocationCard<'a>(
     t: Msg,
+    p: Pilot,
     viewer: &'a Viewer,
     location: &'a Location,
     update: &'a Draft,
@@ -263,19 +275,37 @@ pub fn LocationCard<'a>(
     enabled: bool,
 ) -> impl Render {
     let id = location.storage_location_id.as_str();
-    let description = location.description.as_deref().unwrap_or(t.page_no_description());
-    let (tone, state) =
-        if location.is_archived { (BadgeTone::Warning, t.page_archived()) } else { (BadgeTone::Success, t.page_active()) };
+    let refused = !update.errors.is_empty() || !archive.errors.is_empty();
     html! {
-        <li class={Card}>
+        <li class={Card} data-archived={location.is_archived.then_some("")}>
             <div class={Head}>
                 <p class={Name}>{&location.name}</p>
-                <p class={Muted}>{description}</p>
-                <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{state}</span>
+                <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{&location.ship_from_code}</span>
+                if location.is_archived {
+                    <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>{t.page_archived()}</span>
+                }
             </div>
-            <UpdateForm t={t} viewer={viewer} id={id} draft={update} enabled={enabled} />
+            if let Some(description) = location.description.as_deref().filter(|d| !d.trim().is_empty()) {
+                <p class={Muted}>{description}</p>
+            }
+            <div class={Address}>
+                <p class={Label}>{p.locations_ships_from()}</p>
+                let written = lines(location);
+                if written.is_empty() {
+                    <p class={Muted}>{p.locations_no_address()}</p>
+                } else {
+                    <address class={Lines}>
+                        for line in written {
+                            <span>{line}</span>
+                        }
+                    </address>
+                }
+            </div>
             if !location.is_archived {
-                <ArchiveForm t={t} viewer={viewer} id={id} draft={archive} enabled={enabled} />
+                <Fold title={p.locations_edit()} note={None} open={refused}>
+                    <UpdateForm t={t} p={p} viewer={viewer} id={id} draft={update} enabled={enabled} />
+                    <ArchiveForm t={t} p={p} viewer={viewer} id={id} draft={archive} enabled={enabled} />
+                </Fold>
             }
         </li>
     }

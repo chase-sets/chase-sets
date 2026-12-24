@@ -114,6 +114,8 @@
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-3);
   justify-content: space-between;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
 }
 .facts dt {
   color: var(--color-text-secondary);
@@ -134,8 +136,6 @@
   align-content: space-between;
   min-width: 0;
   gap: var(--space-2);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--color-border);
 }
 .quantity dt {
   font-size: 0.8125rem;
@@ -144,11 +144,8 @@
 .quantity .number {
   text-align: start;
 }
-.quantity:nth-last-child(2) .number {
+.quantity[data-held] .number {
   color: var(--color-warning);
-}
-.quantity:last-child .number {
-  color: var(--color-primary);
 }
 .tool {
   min-width: 0;
@@ -202,15 +199,6 @@
 .holds [data-active] {
   box-shadow: inset 3px 0 var(--color-warning);
 }
-.holds .muted {
-  font-size: 0.875rem;
-}
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  justify-content: flex-end;
-}
 .holds {
   display: grid;
   gap: var(--space-3);
@@ -234,41 +222,22 @@
   width: 100%;
   box-sizing: border-box;
 }
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--control-height);
-  padding: var(--control-py) var(--control-px);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font: inherit;
-  font-weight: 600;
-  text-decoration: none;
-  text-align: center;
-  cursor: pointer;
-}
-.button:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-.secondary {
-  background: var(--color-surface);
-  color: var(--color-text);
-  border-color: var(--color-border-strong);
-}
-.small {
-  font-size: 0.875rem;
-}
-/* The ledger filter that is shown. */
-.secondary[aria-current="page"] {
+/* The history filter that is shown. */
+.choice[aria-current="page"] {
   background: var(--color-primary);
   color: var(--color-primary-foreground);
   border-color: var(--color-primary);
 }
-/* The ledger: a line down the side, a dot per movement, an issue's dot in the danger color. */
+/* A row's title with how many at its end. */
+.lead {
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+.why {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+/* The history: a line down the side, a dot per movement, an issue's dot in the danger color. */
 .timeline {
   display: grid;
   gap: var(--space-3);
@@ -283,6 +252,9 @@
   gap: var(--space-1);
   justify-items: start;
   min-width: 0;
+}
+.step .lead {
+  justify-self: stretch;
 }
 .step::before {
   content: "";
