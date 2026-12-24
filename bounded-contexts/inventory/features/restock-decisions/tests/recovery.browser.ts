@@ -201,7 +201,7 @@ export function registerRestockRecoveryBrowserTests(
           const responseLoss = page.waitForEvent("requestfailed", { predicate: mutationRequest });
           await button.click({ noWaitAfter: true });
           try {
-            await expect(page.getByRole("status").filter({ hasText: "Submitting" })).toBeVisible();
+            await expect(page.getByRole("status").filter({ hasText: "Saving" })).toBeVisible();
             await expect(forms.getByRole("button", { name: "Restock", exact: true })).toBeDisabled();
             await expect(forms.getByRole("button", { name: "Write off", exact: true })).toBeDisabled();
           } finally {

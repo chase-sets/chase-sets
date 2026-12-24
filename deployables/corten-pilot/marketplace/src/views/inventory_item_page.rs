@@ -225,16 +225,22 @@ pub fn InventoryItemPage<'a>(
                             <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</span>
                         }
                         if let Some(code) = &item.language_code {
-                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{language(t, code)}</span>
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                {language(t, code)}
+                            </span>
                         }
                     </p>
                 }
             </div>
             <p class={Row}>
                 if screen.can_manage && item.available_quantity > 0 {
-                    <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={&listing}>{t.list_create_listing()}</a>
+                    <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={&listing}>
+                        {t.list_create_listing()}
+                    </a>
                 }
-                <a class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Md }} href={url::Inventory::default()}>{t.item_back_to_inventory()}</a>
+                <a class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Md }} href={url::Inventory::default()}>
+                    {t.item_back_to_inventory()}
+                </a>
             </p>
         </header>
         <super::Recovery t={m} viewer={viewer} status={&screen.status} check={&again.check} again={&again.href()} list={&here} />
@@ -405,7 +411,9 @@ pub fn AdjustForm<'a>(
                     <textarea name={f.note} rows="3">{&input.note}</textarea>
                 </label>
                 <p class={Row}>
-                    <button class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} type="submit">{t.item_apply_adjustment()}</button>
+                    <button class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} type="submit">
+                        {t.item_apply_adjustment()}
+                    </button>
                 </p>
             </div>
         </WriteForm>
@@ -468,7 +476,9 @@ pub fn HoldForm<'a>(
                     <textarea name={f.notes} rows="3">{&input.notes}</textarea>
                 </label>
                 <p class={Row}>
-                    <button class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} type="submit">{t.item_create_hold_2()}</button>
+                    <button class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} type="submit">
+                        {t.item_create_hold_2()}
+                    </button>
                 </p>
             </div>
         </WriteForm>
@@ -516,7 +526,10 @@ fn HoldCard<'a>(
                     <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>{left}</span>
                 }
                 if let Some(order) = order {
-                    <a class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }} href={url::Sale { id: order, after: Default::default() }}>
+                    <a
+                        class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }}
+                        href={url::Sale { id: order, after: Default::default() }}
+                    >
                         {t.item_view_order(order)}
                     </a>
                 }
@@ -558,7 +571,9 @@ pub fn ReleaseForm<'a>(
             enabled={screen.status.writes()}
         >
             <p class={Row}>
-                <button class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Md }} type="submit">{t.item_release_hold()}</button>
+                <button class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Md }} type="submit">
+                    {t.item_release_hold()}
+                </button>
             </p>
         </WriteForm>
     }
@@ -638,7 +653,10 @@ fn Ledger<'a>(t: InventoryMsg, p: Pilot, screen: &'a ItemScreen) -> impl Render 
                                 <span>{if entry.actor == "seller" { t.item_actor_seller() } else { t.item_actor_system() }}</span>
                             </p>
                             if let Some(order) = source_order(entry.source_ref.as_ref()) {
-                                <a class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }} href={url::Sale { id: order, after: Default::default() }}>
+                                <a
+                                    class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }}
+                                    href={url::Sale { id: order, after: Default::default() }}
+                                >
                                     {t.item_view_order(order)}
                                 </a>
                             }

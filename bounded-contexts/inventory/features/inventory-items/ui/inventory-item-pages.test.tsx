@@ -249,12 +249,12 @@ describe("inventory item pages", () => {
     expect(html).toContain('<option value="damaged">Damaged</option>');
     expect(html).toContain('<option value="lost">Lost</option>');
     expect(html).toContain('<option value="found">Found</option>');
-    expect(html).toContain('<option value="correction">Correction</option>');
+    expect(html).toContain('<option value="correction">Count was wrong</option>');
     expect(html).toMatch(/<input(?=[^>]*name="reason")(?=[^>]*required)/);
     expect(html).toMatch(/<textarea[^>]*name="note"/);
   });
 
-  it("renders the localized Stock consumed label for the producer-only sale-consumed reason", () => {
+  it("renders the localized label for the producer-only sale-consumed reason", () => {
     const detail: InventoryItemDetail = {
       ...inventoryItem,
       holds: [],
@@ -283,7 +283,7 @@ describe("inventory item pages", () => {
       ],
     };
     const html = renderToString(<InventoryItemDetailPage item={detail} />);
-    expect(html).toContain("Stock consumed");
+    expect(html).toContain("Sold");
   });
 
   it("offers a list-from-inventory action when stock is available", () => {
@@ -416,7 +416,7 @@ describe("inventory item pages", () => {
     expect(html).toContain("Order");
     expect(html).toContain("/account/sales/ord_1");
     expect(html).toContain("View order ord_1");
-    expect(html).toContain("Manual");
+    expect(html).toContain("Your hold");
     expect(html.match(/name="intent" value="release-hold"/g) ?? []).toHaveLength(1);
   });
 
@@ -507,12 +507,12 @@ describe("inventory item pages", () => {
 
     expect(markedRoleCount(html, "entity")).toBe(1);
     expect(markedRoleCount(html, "furniture")).toBe(4);
-    expect(html).toContain("Inventory Item Summary");
+    expect(html).toContain(">Stock</h2>");
     expect(html).toContain("Ordering commitment");
     expect(html).toContain("Shelf audit");
     expect(html).toContain("Inventory item created");
     expect(html).not.toContain("Nothing has been put on hold");
-    expect(html).not.toContain("No stock movements");
+    expect(html).not.toContain("No stock changes");
     expect({
       headings: (html.match(/<h[1-6]\b/g) ?? []).length,
       forms: (html.match(/<form\b/g) ?? []).length,
@@ -543,15 +543,15 @@ describe("inventory item pages", () => {
 
   it("renders its own localized Stock Ledger label for every kind in the ledger contract", () => {
     const expectedLabels = {
-      created: "Created",
-      adjusted: "Adjusted",
+      created: "Added to stock",
+      adjusted: "Quantity changed",
       "offline-sale": "Sold outside Chase Sets",
-      "hold-placed": "Hold placed",
-      "hold-converted": "Hold converted",
-      "hold-consumed": "Stock consumed",
+      "hold-placed": "Put on hold",
+      "hold-converted": "Reserved for an order",
+      "hold-consumed": "Hold used for a sale",
       "hold-released": "Hold released",
-      "hold-expired": "Hold expired",
-      "restock-decision": "Restock decision",
+      "hold-expired": "Hold ended",
+      "restock-decision": "Return checked",
     } satisfies Record<InventoryItemLedgerEntry["kind"], string>;
     const kinds = Object.keys(expectedLabels) as InventoryItemLedgerEntry["kind"][];
     const detail: InventoryItemDetail = {

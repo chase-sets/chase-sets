@@ -110,7 +110,7 @@ describe("OfflineSaleForm", () => {
 
     expect(document.querySelector('input[name="confirmSellerCannotFulfill"]')).toBeNull();
     fireEvent.change(screen.getByLabelText("If an order already needs this stock"), { target: { value: "honor-offline" } });
-    expect((screen.getByLabelText(/I understand that affected orders/) as HTMLInputElement).required).toBe(true);
+    expect((screen.getByLabelText(/I understand the affected orders/) as HTMLInputElement).required).toBe(true);
   });
 
   it("does not expose honor-offline controls to a normal inventory manager", () => {
@@ -207,7 +207,7 @@ describe("OfflineSaleForm", () => {
       state: "pending" as const,
       result: { ...partialResult, requestedQuantity: 2, appliedQuantity: 2, refusedQuantity: 0, collision: null },
       expected: null,
-      verification: "Verifying the recorded sale",
+      verification: "Checking how many are left.",
       role: "alert",
     },
     {
@@ -231,7 +231,7 @@ describe("OfflineSaleForm", () => {
       state: "pending" as const,
       result: partialResult,
       expected: "2 recorded as sold. 1 couldn't be taken out of stock.",
-      verification: "Verifying the recorded sale",
+      verification: "Checking how many are left.",
       role: "alert",
     },
     {
@@ -255,7 +255,7 @@ describe("OfflineSaleForm", () => {
       state: "pending" as const,
       result: { ...partialResult, appliedQuantity: 0, refusedQuantity: 3 },
       expected: "This sale wasn't recorded. 3 couldn't be taken out of stock.",
-      verification: "Verifying the recorded sale",
+      verification: "Checking how many are left.",
       role: "alert",
     },
     {
