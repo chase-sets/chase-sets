@@ -990,7 +990,7 @@ describe("DB duration scheduling", () => {
     },
   );
 
-  it("retains the real DB sweep membership and invokes seed and API partitions only", async () => {
+  it("retains the real DB sweep membership, the single seed command and the API partitions only", async () => {
     const workspaces = listWorkspacePackages();
     const output = await captureDbRun({
       workspaces,
@@ -1003,7 +1003,7 @@ describe("DB duration scheduling", () => {
       eligible.map((entry) => entry.name).sort(),
     );
     for (const [name, scripts] of [
-      ["@chase-sets/marketplace-seed-testing", ["test:db:1", "test:db:2", "test:db:3", "test:db:4"]],
+      ["@chase-sets/marketplace-seed-testing", ["test:db"]],
       ["@chase-sets/app-platform-api", ["test:db:1", "test:db:2", "test:db:3", "test:db:4"]],
     ]) {
       expect(output.invocations.filter((args) => args[1] === name).map((args) => args[3])).toEqual(scripts);
@@ -1029,14 +1029,13 @@ describe("DB duration scheduling", () => {
         .map((file) => path.resolve(seed.dir, file).replaceAll("\\", "/"))
         .sort();
       expect(aggregate).toEqual(onDisk);
-      const partitions = await Promise.all(output.invocations.map((args) => discover(scripts[args[3]])));
-      const assertCompleteDisjoint = (groups) => expect(groups.flat().sort()).toEqual(aggregate);
-      assertCompleteDisjoint(partitions);
-      expect(partitions.map((files) => files.length)).toEqual([1, 2, 1, 1]);
-      expect(partitions[3].map((file) => path.basename(file))).toEqual(["marketplace-seed.test.ts"]);
-      const omittedFile = await discover(scripts["test:db:2"].split(/\s+/).slice(0, -1).join(" "));
-      expect(() => assertCompleteDisjoint([partitions[0], omittedFile, ...partitions.slice(2)])).toThrow();
-      expect(() => assertCompleteDisjoint([...partitions, partitions[0]])).toThrow();
+      const selected = await Promise.all(output.invocations.map((args) => discover(scripts[args[3]])));
+      const assertCompleteDisjoint = (groups) => expect(groups.flat().sort()).toEqual(onDisk);
+      assertCompleteDisjoint(selected);
+      const oneFile = await discover(`${scripts["test:db"]} tests/marketplace-seed.test.ts`);
+      expect(oneFile.map((file) => path.basename(file))).toEqual(["marketplace-seed.test.ts"]);
+      expect(() => assertCompleteDisjoint([oneFile])).toThrow();
+      expect(() => assertCompleteDisjoint([...selected, oneFile])).toThrow();
     } finally {
       await vitest.close();
     }

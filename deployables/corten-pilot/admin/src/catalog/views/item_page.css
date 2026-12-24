@@ -53,9 +53,11 @@
   font-weight: 600;
   text-decoration: none;
 }
-.link:hover {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
+@media (hover: hover) {
+  .link:hover {
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+  }
 }
 .cue {
   padding: 0;
@@ -171,8 +173,10 @@
   border-color: var(--color-danger);
   color: var(--color-danger-contrast);
 }
-.danger:hover:not(:disabled) {
-  background: var(--color-danger-hover);
+@media (hover: hover) {
+  .danger:hover:not(:disabled) {
+    background: var(--color-danger-hover);
+  }
 }
 /* A reference field takes a record, any other field text (admin-web switches the input). */
 .reference {

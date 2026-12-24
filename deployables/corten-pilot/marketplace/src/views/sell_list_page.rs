@@ -21,6 +21,7 @@ use platform::{
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         empty_state::EmptyState,
+        phone_summary::PhoneSummary,
         stack::{Gap, Stack as KitStack},
     },
 };
@@ -394,22 +395,15 @@ fn Review<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, continue_lab
         </form>
         <div class={Layout}>
             <div class={Main}>
-                <details class={MobileSummary}>
-                    <summary class={MobileSummaryBar}>
-                        <span class={Strong}>{t.page_sale_checkout_summary()}</span>
-                        <span class={Strong}>{&payout_amount}</span>
-                        <platform::ui::icon::Icon glyph={platform::glyphs::CHEVRON_DOWN} />
-                    </summary>
-                    <div class={MobileSummaryBody}>
-                        <Summary
-                            t={t}
-                            totals={&totals}
-                            payout={(!payout_ready).then_some(payout_value)}
-                            payout_label={payout_label}
-                            payout_amount={&payout_amount}
-                        />
-                    </div>
-                </details>
+                <PhoneSummary title={t.page_sale_checkout_summary()} note={None} amount={&payout_amount}>
+                    <Summary
+                        t={t}
+                        totals={&totals}
+                        payout={(!payout_ready).then_some(payout_value)}
+                        payout_label={payout_label}
+                        payout_amount={&payout_amount}
+                    />
+                </PhoneSummary>
                 if held_back {
                     <div class={Banner} data-tone="warning">
                         if blocked == 1 {

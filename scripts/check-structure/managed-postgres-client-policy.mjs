@@ -220,7 +220,7 @@ const projectionRunner = {
     // Product Measure Publication checks, assembly and digest.
     "src/measures.rs": "590593e69b16eb3efbbf0e78d0334cf12dfc7ecc17d2c5d34222a6c69f1e13c0",
     // Decides stored realtime payload text and topic normalization.
-    "src/js.rs": "3f4413c4f2b2c41f8c6c40b7658f170b74759f5e873f45a9d060465a07a9f7e7",
+    "src/js.rs": "cfff26e3e7de321a782f2efcf95593ea810ebe404a1edd03d16ec4f2f9678d19",
     // Decides the package plan an order or a shipment stores.
     "src/package_plan.rs": "e952cd03013c28166cb00cb0cbe8a35d0fbd85d1a08676cff181f2d3bf8df73d",
     // Reads and renders stored times as JavaScript does.
@@ -266,7 +266,7 @@ const projectionRunner = {
     "src/postgres/recovery.rs": "35f39e3beb554bf3fc09312056c136dcf6983c7d5718270de13b84a3d322481a",
     "src/postgres/retry.rs": "9039639cfbf79b680c96260b566994b995a7662a97d38a536e457dee211a6b98",
     "src/pass.rs": "03ed364dbed78eca289a07cc81f8741490d28af5cf356191dd623dbd3428898d",
-    "src/postgres.rs": "fa72da2405b103264cf59f42a448857276b6bac132f13d40093b69060efde0bb",
+    "src/postgres.rs": "779fd5786fb0604a2b6a3c7b89ac789dfa30b5185c13427b68fdd69c3ffedf71",
     // Census only: copies a group's reference tables from a read-only source into the target.
     "src/postgres/reference.rs": "49dc4da361152ec8097627951d3bf197ece6ddd69ed66febaba5e6cd74332cf6",
     "src/postgres/row.rs": "f69e4ffc24f9bd412e7b0ef05548bb7cf227fcfc4c393927f91dea8f6af00ea2",
@@ -286,6 +286,10 @@ const projectionRunner = {
     "src/postgres/drain.rs": "d90f5a9ad0854ca89a0570ddedbd54e2aa39d0256ddf0b676d5b55d8d87bc5d1",
     // Runs a job of fixed tasks over several contexts, and deletes ended durable jobs.
     "src/postgres/tasks.rs": "b9d821edabed1c76c3373008e4db71df8f3144a34cf69ba463357e117d6be50c",
+    // Runs a job whose items each move through several contexts' databases.
+    "src/postgres/handoffs.rs": "02453931ec3fa7175b1e8cd0b0997bfc44a97340623524b6ac9b9e441c9004d9",
+    // Ends a request whose preparation stopped, and releases what it reserved.
+    "src/postgres/terminal_recovery.rs": "b9f593fbe2eeb1220b3c8106a80903ca5947d8d59b4290415df0b47e2a91447e",
     // Runs a job that calls something outside the database between its transactions.
     "src/postgres/steps.rs": "1fbbc5b5b705be110f9274f67d4d7ff8414d69965a1cdc8c8e29511ffdbed006",
     // Runs a group's member subscriptions under its one lease.
@@ -297,7 +301,7 @@ const projectionRunner = {
     // A read-only session on each further database a runner reads or settles requests on.
     "src/postgres/contexts.rs": "f54fda5c58443aa8ae997c15d1ed33886fcb2785d3e6aa6f65a2b32461ccda75",
     // Reads and settles the reservation an append to a listing must respect.
-    "src/postgres/predicate.rs": "1a0a6a430af8acc94cfb8d13e029fe121959f9837a8e497737bbcfc74f969f3c",
+    "src/postgres/predicate.rs": "a12a181642f3d5cdec76481eb32b42d199ac3e596e44d471885232b24793a99d",
     // Reads the platform policy document a job's dials come from.
     "src/postgres/policy.rs": "b52a759f11d044dc0c9be5e4befbf8ec8dc4e9115d62de58d367a6250df88196",
     "src/postgres/handler.rs": "f04266e8a2cd87d6462a6fd7439b53b7d2e3b7c0040ad38cf1152ac6e7aa968f",
@@ -329,22 +333,24 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "8d5facfa460d98e2a6a92fcc0f6151f82a174e18fda901f9c740eb7a511369fe",
+  manifest: "822e62e02eb9705c133ad9cc97efe595c667bcd252b03f24d9b9c5915afcadbe",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
-    "src/lib.rs": "5956cf3c6dbd008d5b0a2fb9e9b5138bcc523f897a01e55864b22c752df99aa1",
-    "src/bin/discovery-projections.rs": "d57b957b4073377b3a78f4cb427bd98c214a85a3f8baffbd609fe4be223db836",
-    "src/projections/config.rs": "3e9a1096a2cd8f37372aff494812e0abcd59a09a5a538e06d4060218e83a6056",
+    "src/lib.rs": "290396e19d199942d45a59bb3714ce926f17080e65a60c034364e22f29c77677",
+    "src/bin/discovery-projections.rs": "022f8c4a2ce3cca6610c96c2dc0f623767f86b481aae7ccadad1b1bdb5ce7eb4",
+    "src/projections/config.rs": "26f8999bd755e1620ee1803929ff078c201db9f11e9bdeb5698727fb603b9cdf",
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "21070230587930c36e1f0b51b7c2f486394b7899f14be6a5bb3a6f5baa7f6e22",
     // The registry of scheduled jobs served through the shared runner's job pass.
-    "src/projections/jobs.rs": "098550491e031d235807c90ac0c5baf99f5cc1961220bb497588cb405c9e95ff",
+    "src/projections/jobs.rs": "818bd520ab2d991560edbe31b7f07f5cf8187fab0dc250fbfff14d8e76c26c3a",
     // Every retention sweep, run by the one job that crosses contexts.
     "src/projections/retention.rs": "2543fe76b0c9ddc627b9311e7b81d465281aa1b2b7576dced13e30703d25ffe4",
     // Runs the retention job against the parity test's databases.
     "examples/retention_sweeps_runner_parity.rs": "1faa5144736ab1c82e08c8cab636f9f1e1d719c355402791440f671f931e5f6d",
     // Every context's ended durable jobs, deleted by the one job that crosses contexts.
     "src/projections/durable_jobs.rs": "c7531bcb71dc25c1beb18c17baf947d252f2f116dcd7d0f6b3be0831f15df94a",
+    // Each context's notification dispatcher, sent through the dispatch crate's pinned statements.
+    "src/projections/dispatchers.rs": "cde01ea9dc2d0e6f530c44e720043d954c5be0a8e588502416c5111354a731fc",
     // Runs the durable job retention against the parity test's databases.
     "examples/durable_job_retention_runner_parity.rs":
       "e5a0f53747b279053ea7abe4b25b540d91cca744bbb3342c9ba867d452e46fc8",
@@ -352,7 +358,7 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "6ba949d73bdc0af63def7dc2f5968f24014baf719419ae439927f6568bf38d8d",
+    "src/projections/tests.rs": "9d9ee029e4d5cadc0c788016f3844a19f9ad204c9f84303f154b0b4771ff09cb",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "6fab1d8225f485f758d0daef5189b008a65c90fe3f34715c2df18d28cd92b9f9",
   },

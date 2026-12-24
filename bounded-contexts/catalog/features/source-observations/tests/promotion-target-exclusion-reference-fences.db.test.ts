@@ -306,6 +306,8 @@ describeDb("promotion target exclusion through real Catalog services", () => {
         };
       }),
     );
+    // Without statistics the planner expects one row and evaluates every source per lookup.
+    await pool.query("ANALYZE event_store_events");
     const key = { level: "item", providerKey: "tcgplayer", externalKey: "product:synthetic-493958" } as const;
     expect(await locatePromotionReferenceStreams(pool, key)).toHaveLength(501);
     await expect(

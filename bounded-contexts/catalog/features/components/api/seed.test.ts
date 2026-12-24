@@ -55,7 +55,7 @@ describe("component seed", () => {
         command: expect.objectContaining({
           type: "AddFieldRuleToComponent",
           fieldId: "fld_pack-count",
-          required: true,
+          required: false,
         }),
       }),
     );

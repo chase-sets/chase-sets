@@ -1,11 +1,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as pricingModule } from "../../../index";
 import type { RepricingRuleDirective } from "../../repricing-policies/domain/domain";
@@ -194,20 +191,18 @@ function normalized(trace: RepricingListingEvaluation | RepricingPolicyListingTr
 }
 
 describeDb("independent repricing plan parity through preview/live/dry-run", () => {
+  let snapshots: MultiContextTestSnapshots<"pricing"> | undefined;
   let pools: Readonly<Record<"pricing", PgTransactionalPool>>;
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["pricing"], "repricing_plan_parity_7910");
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
-    pools = createMultiContextTestPools(urls);
+    snapshots = await createMultiContextTestSnapshots(databaseBaseUrl!, "repricing_plan_parity_7910", {
+      pricing: (pool) => pool.query(pricingModule.schemaSql),
+    });
   });
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await pools.pricing.query(pricingModule.schemaSql);
+    pools = await snapshots!.restore();
   });
   afterEach(() => vi.restoreAllMocks());
-  afterAll(async () => {
-    await closeMultiContextTestPools(pools);
-  });
+  afterAll(async () => snapshots?.close());
 
   it.each(matrix)("$name", async (row) => {
     const pool = pools.pricing;

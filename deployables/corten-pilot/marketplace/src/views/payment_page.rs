@@ -33,7 +33,10 @@ use crate::{
 use platform::{
     money::cents,
     surface::{Elevation, Surface},
-    ui::badge::{Badge, BadgeEmphasis, BadgeTone},
+    ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        phone_summary::PhoneSummary,
+    },
 };
 
 // Stripe.js and the theme in Stripe's terms, which both secure steps' scripts import
@@ -181,13 +184,9 @@ pub fn PaymentContent<'a>(t: PaymentMsg, orders: OrdersMsg, screen: &'a PaymentS
                     <a class={(Button, Secondary)} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
                 }
             </header>
-            <details class={MobileSummary}>
-                <summary class={MobileSummaryBar}>
-                    <span class={Strong}>{t.payment_summary()}</span>
-                    <span class={Amount}>{&total}</span>
-                </summary>
+            <PhoneSummary title={t.payment_summary()} note={None} amount={&total}>
                 <Summary t={t} payment={payment} />
-            </details>
+            </PhoneSummary>
             <div class={Flow}>
                 <div class={Main}>
                     // Why Retry payment did not start one, even when the payment is no longer one to

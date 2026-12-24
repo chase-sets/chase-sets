@@ -148,6 +148,26 @@ describe("identity membership MCP handlers", () => {
     expect(f.commandHandler).toHaveBeenCalledTimes(3);
   });
 
+  it.each([
+    ["identity.change-membership-role", { membershipId: "mbr_1", roleKey: "viewer" }],
+    ["identity.revoke-membership", { membershipId: "mbr_1" }],
+    ["identity.reinstate-membership", { membershipId: "mbr_1" }],
+  ])("%s refuses a manager acting on an owner", async (tool, arguments_) => {
+    const f = services();
+    const handlers = createMembershipMcpHandlers(f.services, f.accounts as never).toolHandlers;
+    f.getMembership.mockResolvedValueOnce({ ...membership, role_key: "owner" });
+    await expect(handlers[tool]!(request(arguments_, { ...actor, roleKey: "manager" }))).rejects.toThrow(
+      "cannot manage",
+    );
+    expect(f.commandHandler).not.toHaveBeenCalled();
+    await handlers[tool]!(request(arguments_, { ...actor, roleKey: "manager" }));
+    expect(f.commandHandler).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        command: expect.objectContaining({ assignmentAuthority: { type: "actor", roleKey: "manager" } }),
+      }),
+    );
+  });
+
   it("rejects wrong accounts, privileged targets, and last-owner removal before effects", async () => {
     const f = services();
     const handlers = createMembershipMcpHandlers(f.services, f.accounts as never).toolHandlers;

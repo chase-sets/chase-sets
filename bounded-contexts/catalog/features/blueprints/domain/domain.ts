@@ -248,7 +248,9 @@ export const decideBlueprint: AggregateDecider<BlueprintState, BlueprintCommand,
         },
       ];
     case "SetBlueprintFields":
-      requireMutableBlueprint(state);
+      if (!(state.status === "active" && onlyMakesFieldsOptional(state.fieldRules, command.fieldRules))) {
+        requireMutableBlueprint(state);
+      }
 
       return [
         {
@@ -405,6 +407,20 @@ function requireCreatedBlueprint(state: BlueprintState): void {
 function requireMutableBlueprint(state: BlueprintState): void {
   requireCreatedBlueprint(state);
   assert(state.status === "draft", "Only draft blueprints can change identity-bearing structure.");
+}
+
+/** Items that already satisfy the rules still do, so an active blueprint can take the change. */
+export function onlyMakesFieldsOptional(
+  current: readonly BlueprintFieldRule[],
+  next: readonly BlueprintFieldRule[],
+): boolean {
+  const required = new Map(current.map((rule) => [rule.fieldId, rule.required]));
+  return (
+    next.length === required.size &&
+    new Set(next.map((rule) => rule.fieldId)).size === next.length &&
+    next.every((rule) => required.has(rule.fieldId) && (!rule.required || required.get(rule.fieldId))) &&
+    next.some((rule) => rule.required !== required.get(rule.fieldId))
+  );
 }
 
 function normalizeFieldRule(rule: BlueprintFieldRule): BlueprintFieldRule {
