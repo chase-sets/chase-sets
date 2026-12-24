@@ -45,8 +45,7 @@ fn user_label(m: &Membership) -> &str {
 }
 
 /// What the reader may do with the team: nothing without `memberships.manage`, and nothing to someone
-/// whose role is above theirs. Identity refuses only giving a role above one's own, so the page does
-/// not offer the rest.
+/// whose role is above theirs. Identity refuses the same, so the page does not offer it.
 #[derive(Clone, Copy)]
 struct May<'a> {
     manage: bool,
