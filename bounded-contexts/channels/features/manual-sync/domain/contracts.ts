@@ -33,6 +33,7 @@ export const manualSyncActionIds = [
   "ingest-live",
   "ingest-staged",
   "verify",
+  "resume-listings",
 ] as const;
 export type ManualSyncActionId = (typeof manualSyncActionIds)[number];
 
@@ -49,6 +50,8 @@ export type ManualSyncPanel = Readonly<{
   inboundCoverage: ChannelInboundCoverage;
   run: ChannelSyncRun | null;
   actions: readonly ManualSyncActionId[];
+  /** A run that has ended still holds listings paused here. */
+  listingsPaused: boolean;
   leaseCountdownMs: number | null;
   requestedListingCount: number;
   composedListingCount: number;

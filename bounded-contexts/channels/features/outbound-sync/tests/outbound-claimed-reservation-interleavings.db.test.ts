@@ -1,11 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
@@ -71,20 +68,20 @@ const createOutboundSyncRuntime = (
 describeDb(
   "outbound-transition-matrix / outbound-steady-state-and-restart / outbound-claimed-reservation-interleavings",
   () => {
+    let snapshots: MultiContextTestSnapshots<"channels"> | undefined;
     beforeAll(async () => {
-      const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["channels"], "outbound_claimed_interleavings");
-      await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
-      pools = createMultiContextTestPools(urls);
+      snapshots = await createMultiContextTestSnapshots(databaseBaseUrl!, "outbound_claimed_interleavings", {
+        channels: (pool) => bootstrapContextDatabase(channelsModule, pool),
+      });
     });
 
     beforeEach(async () => {
-      await resetMultiContextTestSchemas(pools);
-      await bootstrapContextDatabase(channelsModule, pools.channels);
+      pools = await snapshots!.restore();
       await createBoundRunFixtureTable(pools.channels);
       await insertConnection(pools.channels, "connection-a", "synthetic-claimed");
     });
 
-    afterAll(async () => closeMultiContextTestPools(pools));
+    afterAll(async () => snapshots?.close());
 
     it("outbound-per-listing-ordering / outbound-claimed-lane-parking preserves fences without a budget", async () => {
       let current = new Date("2026-09-07T19:00:00.000Z");

@@ -89,6 +89,8 @@ export function resolveAttentionSummary(item: SellerAttentionItem): string {
       return t("marketplace.features.sellerDesk.summary.repricingFloorBinding", withFormattedCount(params));
     case "repricing-paused-for-missing-input":
       return t("marketplace.features.sellerDesk.summary.repricingPausedForMissingInput", withFormattedCount(params));
+    case "repricing-notify-requested":
+      return t("marketplace.features.sellerDesk.summary.repricingNotifyRequested", withFormattedCount(params));
     case "repricing-budget-exhausted":
       return t("marketplace.features.sellerDesk.summary.repricingBudgetExhausted", withFormattedCount(params));
     case "repricing-frozen":

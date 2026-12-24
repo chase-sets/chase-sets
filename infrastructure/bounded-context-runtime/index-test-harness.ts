@@ -239,6 +239,16 @@ export function createMockPool(): MockPool {
       }
 
       if (sql.includes("recovery_global_position") && sql.includes("event_projection_recovery_markers")) {
+        if (sql.includes("checkpoint.checkpoint_key = ANY($1::text[])")) {
+          return {
+            rows: (params[0] as readonly string[]).flatMap((key) => {
+              const value = getCheckpointStore(pool).get(key);
+              return value
+                ? [{ checkpoint_key: key, last_global_position: value, recovery_global_position: value }]
+                : [];
+            }),
+          };
+        }
         const checkpointKey = String(params[0]);
         const value = getCheckpointStore(pool).get(checkpointKey);
         return {

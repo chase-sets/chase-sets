@@ -18,6 +18,7 @@ function summary(overrides: Partial<RepricingAttentionSummary> = {}): RepricingA
   return {
     floorBinding: 0,
     pausedForMissingInput: 0,
+    notifyRequested: 0,
     budgetExhaustedToday: [],
     haltEngaged: false,
     frozenProducts: [],
@@ -28,6 +29,7 @@ function summary(overrides: Partial<RepricingAttentionSummary> = {}): RepricingA
 const everyCondition = summary({
   floorBinding: 2341,
   pausedForMissingInput: 12,
+  notifyRequested: 1500,
   budgetExhaustedToday: [
     { policyId: "rpp_a", count: 4 },
     { policyId: "rpp_b", count: 1 },
@@ -53,6 +55,7 @@ describe("toRepricingAttentionItems", () => {
       ["pricing-repricing:halt", "repricing-halt-engaged", {}],
       ["pricing-repricing:floor-binding", "repricing-floor-binding", { count: 2341 }],
       ["pricing-repricing:paused-for-missing-input", "repricing-paused-for-missing-input", { count: 12 }],
+      ["pricing-repricing:notify-requested", "repricing-notify-requested", { count: 1500 }],
       ["pricing-repricing:budget-exhausted:rpp_a", "repricing-budget-exhausted", { count: 4 }],
       ["pricing-repricing:budget-exhausted:rpp_b", "repricing-budget-exhausted", { count: 1 }],
       ["pricing-repricing:frozen:cat_1:prd_1", "repricing-frozen", { count: 3 }],

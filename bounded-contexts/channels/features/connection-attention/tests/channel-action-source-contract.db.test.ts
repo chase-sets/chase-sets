@@ -112,7 +112,8 @@ describeDb("channel-action-source-contract", () => {
   it.each([
     { state: "composed" as const, recovery: false, reason: "ready", severity: "info" },
     { state: "application-unknown" as const, recovery: false, reason: "unknown", severity: "warning" },
-    { state: "application-unknown" as const, recovery: true, reason: "recovery", severity: "warning" },
+    { state: "application-unknown" as const, recovery: true, reason: "unknown", severity: "warning" },
+    { state: "composed" as const, recovery: true, reason: "recovery", severity: "warning" },
   ])("preserves real manual-only $reason, latest eligible run and pg Date normalization", async (scenario) => {
     const id = await h.connection();
     await project(id);

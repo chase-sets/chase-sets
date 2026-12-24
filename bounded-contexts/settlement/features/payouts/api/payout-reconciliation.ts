@@ -36,6 +36,7 @@ import {
   payoutAmounts,
   payoutReconciliationJobProgress,
   providerErrorMessage,
+  providerOperationByKind,
   type PayoutPrimitives,
 } from "./payout-primitives";
 import type {
@@ -177,7 +178,7 @@ export function createPayoutReconciliation(
 
     if (["failed", "canceled", "cancelled"].includes(providerPayout.providerStatus)) {
       const failedAmounts = payoutAmounts(payout);
-      await failPayoutAndReverseWallet(
+      const failure = await failPayoutAndReverseWallet(
         {
           payoutId: payout.payout_id,
           accountId: payout.account_id,
@@ -188,27 +189,23 @@ export function createPayoutReconciliation(
           netAmount: failedAmounts.netAmount,
           feeAmount: failedAmounts.feeAmount,
           currencyCode: payout.currency_code,
+          cause: "payout-failed",
         },
         context,
       );
-      await recordOperation({
-        kind: "payout-failed",
-        accountId: payout.account_id,
-        payoutId: payout.payout_id,
-        providerPayoutReference: params.providerPayoutReference,
-        reason: providerPayout.failureMessage,
-      });
-      return { received: true, ignored: false };
+      if (failure.changed) {
+        await recordOperation({
+          kind: "payout-failed",
+          accountId: payout.account_id,
+          payoutId: payout.payout_id,
+          providerPayoutReference: params.providerPayoutReference,
+          reason: providerPayout.failureMessage,
+        });
+      }
+      return { received: true, ignored: !failure.changed };
     }
 
     return { received: true, ignored: true };
-  }
-
-  function providerOperationByKind(
-    operations: readonly SettlementProviderOperationRow[],
-    operationKind: string,
-  ): SettlementProviderOperationRow | null {
-    return operations.find((operation) => operation.operation_kind === operationKind) ?? null;
   }
 
   function providerOperationRequest(
@@ -236,11 +233,7 @@ export function createPayoutReconciliation(
     funds: Awaited<ReturnType<typeof loadCommittedPayoutFunds>>,
     context: EventStoreContext,
   ): Promise<{ received: boolean; ignored: boolean }> {
-    const operations = await listSettlementProviderOperationsForPayout(deps.db, payout.payout_id);
-    const transferOperation = providerOperationByKind(operations, "platform-transfer-create");
-    const providerTransferReference =
-      payout.provider_transfer_reference ?? transferOperation?.provider_object_reference ?? null;
-    const requireReview = async (reason: string) => {
+    const requireReview = async (reason: string, providerTransferReference: string | null) => {
       await recordOperation({
         kind: "payout-review-required",
         accountId: payout.account_id,
@@ -250,17 +243,18 @@ export function createPayoutReconciliation(
       });
       return { received: true, ignored: true };
     };
-    const alreadySettled = funds.status === "failed" && !funds.heldByWallet;
-    // A transfer without a reference may still have gone through, so its money is not given back here.
-    if (providerTransferReference || (transferOperation && !alreadySettled)) {
-      return requireReview("A payout that must not be sent has a transfer on record.");
-    }
-    if (alreadySettled) {
-      return { received: true, ignored: true };
+    if (funds.status !== "failed") {
+      const operations = await listSettlementProviderOperationsForPayout(deps.db, payout.payout_id);
+      const transferOperation = providerOperationByKind(operations, "platform-transfer-create");
+      const providerTransferReference =
+        payout.provider_transfer_reference ?? transferOperation?.provider_object_reference ?? null;
+      if (providerTransferReference || transferOperation) {
+        return requireReview("A payout that must not be sent has a transfer on record.", providerTransferReference);
+      }
     }
 
     const { netAmount, feeAmount } = payoutAmounts(payout);
-    await failPayoutAndReverseWallet(
+    const closed = await failPayoutAndReverseWallet(
       {
         payoutId: payout.payout_id,
         accountId: payout.account_id,
@@ -272,10 +266,13 @@ export function createPayoutReconciliation(
       },
       context,
     );
-    if ((await loadCommittedPayoutFunds(payout.payout_id, payout.account_id)).heldByWallet) {
-      return requireReview("A failed payout still holds wallet money that could not be matched to its debit.");
+    if (!closed.needsReview && (await loadCommittedPayoutFunds(payout.payout_id, payout.account_id)).heldByWallet) {
+      return requireReview(
+        "A failed payout still holds wallet money that could not be matched to its debit.",
+        closed.payout.provider_transfer_reference,
+      );
     }
-    return { received: true, ignored: false };
+    return { received: true, ignored: !closed.changed };
   }
 
   async function reconcilePayoutProviderState(
@@ -365,6 +362,7 @@ export function createPayoutReconciliation(
               netAmount: failedAmounts.netAmount,
               feeAmount: failedAmounts.feeAmount,
               currencyCode: payout.currency_code,
+              cause: "transfer-refused",
             },
             context,
           );

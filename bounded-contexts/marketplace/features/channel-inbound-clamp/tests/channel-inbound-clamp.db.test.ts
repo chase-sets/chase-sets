@@ -95,6 +95,7 @@ describeDb("manual-sync-dark-inbound-clamp and recovery", () => {
       releasedListingCount: 2,
       retainedListingCount: 0,
       recoveryListingCount: 0,
+      heldListingCount: 0,
     });
     expect((await services.listings.loadListingState("lst_requested")).status).toBe("active");
     expect((await services.listings.loadListingState("lst_sibling")).status).toBe("active");
@@ -267,6 +268,7 @@ describeDb("manual-sync-dark-inbound-clamp and recovery", () => {
       releasedListingCount: 1,
       retainedListingCount: 1,
       recoveryListingCount: 0,
+      heldListingCount: 0,
     });
     expect(await streamVersion(pools.marketplace, "lst_shared_owner")).toBe(pausedVersion);
     expect(await services.listings.loadListingState("lst_shared_owner")).toMatchObject({
@@ -280,6 +282,7 @@ describeDb("manual-sync-dark-inbound-clamp and recovery", () => {
       releasedListingCount: 1,
       retainedListingCount: 0,
       recoveryListingCount: 0,
+      heldListingCount: 0,
     });
     expect(await streamVersion(pools.marketplace, "lst_shared_owner")).toBe(pausedVersion + 2);
     expect((await services.listings.loadListingState("lst_shared_owner")).status).toBe("active");
@@ -318,6 +321,7 @@ describeDb("manual-sync-dark-inbound-clamp and recovery", () => {
       releasedListingCount: 0,
       retainedListingCount: 0,
       recoveryListingCount: 1,
+      heldListingCount: 1,
     });
     expect(publishListing).toHaveBeenCalledOnce();
     expect(await services.listings.loadListingState("lst_publication_failure")).toMatchObject({
@@ -338,6 +342,7 @@ describeDb("manual-sync-dark-inbound-clamp and recovery", () => {
       releasedListingCount: 1,
       retainedListingCount: 0,
       recoveryListingCount: 0,
+      heldListingCount: 0,
     });
     expect(publishListing).toHaveBeenCalledTimes(2);
     expect(publishListing.mock.calls[1]).toEqual(publishListing.mock.calls[0]);
