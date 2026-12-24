@@ -5,6 +5,10 @@
 //! stored state, not the state the page was drawn with; the page draws it and posts which
 //! shipment and which action.
 //!
+//! Above them is what the seller's sales-channel orders need (`postage::work`): the label batches
+//! to finish, the orders ready to ship and those that need a fix, each with the page that does it.
+//! It never holds the page up: when the API does not say in time, the page says that instead.
+//!
 //! Each action carries its attempt (the form's `SubmitKey`) as the `Idempotency-Key`, and is
 //! recovered as packing's writes are (`packing`): a refusal asks the API what came of the attempt;
 //! the page's script remembers it, per shipment, before it is sent; and a page that finds a record
@@ -29,6 +33,7 @@ use crate::{
     app::{Shared, read_failed, sign_in, url},
     auth::{Shipper, Viewer},
     packing::{Failed, Outcome, check, failed},
+    postage::{self, Work},
     recovery::attempt_text,
     text::ShipmentsMsg,
     views::{self, Layout},
@@ -58,11 +63,13 @@ pub struct ActionInput {
     pub notes: String,
 }
 
-/// The command center (none while it is catching up with a write), the receipt of the last
-/// write, what the page says about it and the shipment it was on.
+/// The command center (none while it is catching up with a write), what the sales-channel orders
+/// need (none when the API did not say), the receipt of the last write, what the page says about it
+/// and the shipment it was on.
 #[derive(Serialize, ToJson)]
 pub struct CenterScreen {
     pub center: Option<CommandCenter>,
+    pub channel: Option<Work>,
     pub after_write: Option<String>,
     pub outcome: Outcome,
     pub shipment: String,
@@ -100,14 +107,15 @@ async fn render(
 ) -> HtmlResult {
     let receipt = Receipt::from_param(after_write.as_deref());
     let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
-    let center = match caller.command_center().await {
+    let (center, channel) = tokio::join!(caller.command_center(), postage::work(config, headers));
+    let center = match center {
         Ok(center) => Some(center),
         // The write's projection is not readable yet: the page says so and reads itself again.
         Err(error) if receipt.is_some() && error.catching_up() => None,
         Err(error) => return read_failed(req, Some(viewer), error, None),
     };
     let pending = center.is_none();
-    let screen = CenterScreen { center, after_write, outcome, shipment };
+    let screen = CenterScreen { center, channel, after_write, outcome, shipment };
     let t: ShipmentsMsg = req.t();
     let head = html! {
         if pending {
