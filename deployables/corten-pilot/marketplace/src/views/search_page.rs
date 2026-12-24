@@ -602,7 +602,11 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
                     </li>
                 }
             </ul>
-            <section class={(Window, Surface { elevation: Elevation::Spotlight })} data-surface-role="discovery-feature">
+            <section
+                class={(Window, Surface { elevation: Elevation::Spotlight })}
+                data-theme="dark"
+                data-surface-role="discovery-feature"
+            >
                 <img class={Sky} src={req.asset(crate::app::Static::NEBULA_SVG)} alt="" fetchpriority="high">
                 if let Some((href, title, image)) = &featured {
                     <a class={Spotlight} href={href} aria-label={&t.card_view_details_for(title).to_string()}>

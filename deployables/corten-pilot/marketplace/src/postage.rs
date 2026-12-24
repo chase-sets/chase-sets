@@ -70,8 +70,8 @@ pub struct Choice {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Work {
-    pub order_count: u64,
-    pub quantity: u64,
+    pub ready_count: u64,
+    pub ready_quantity: u64,
     pub blocked_count: u64,
     /// Some orders are for the account owner to look at.
     #[serde(default)]
@@ -83,7 +83,7 @@ pub struct Work {
 impl Work {
     /// Whether any of it needs the seller.
     pub fn any(&self) -> bool {
-        self.order_count > 0 || self.blocked_count > 0 || self.needs_owner || !self.unfinished.is_empty()
+        self.ready_count > 0 || self.blocked_count > 0 || self.needs_owner || !self.unfinished.is_empty()
     }
 }
 

@@ -147,6 +147,15 @@ const operatorBash =
     ? resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
     : "bash";
 
+// The extracted steps run in an empty directory, so give them the script the repository checkout provides.
+function copyIncidentScript(root) {
+  mkdirSync(join(root, "scripts"));
+  writeFileSync(
+    join(root, "scripts/file-incident.sh"),
+    readFileSync(resolve("scripts/file-incident.sh"), "utf8").replaceAll("\r\n", "\n"),
+  );
+}
+
 function executeOperatorBlock(block, overrides = {}, run = block.source.run) {
   const root = mkdtempSync(join(tmpdir(), "operator-input-control-"));
   const env = {
@@ -208,6 +217,7 @@ function executeOperatorBlock(block, overrides = {}, run = block.source.run) {
     docker() { trace docker "$@"; [[ "$CONTROL_FAILURE" != image ]]; }
     jq() { trace jq "$@"; if [[ "$1" == -cn ]]; then printf '[]'; else printf '{}'; fi; }
     date() { printf '2026-10-07T00:00:00Z'; }
+    export -f trace gh
     control_use() {
       [[ "$1" == *'=~'* || "$1" == '[ -z '* || "$1" == 'fail '* || "$1" == "$CONTROL_NAME="* ]] && return 0
       if [[ "$1" == *"\\$$CONTROL_NAME"* || "$1" == *"\\\${$CONTROL_NAME}"* ]]; then
@@ -217,6 +227,7 @@ function executeOperatorBlock(block, overrides = {}, run = block.source.run) {
     if [[ -n "$CONTROL_NAME" ]]; then trap 'control_use "$BASH_COMMAND"' DEBUG; fi
   `;
   try {
+    copyIncidentScript(root);
     run = run
       .replaceAll("\${{ inputs.platform_image }}", env.PLATFORM_IMAGE)
       .replaceAll("\${{ inputs.platform_image_digest }}", env.PLATFORM_IMAGE_DIGEST);
@@ -981,6 +992,7 @@ function executeAdvisoryNotify({
         "issue list") printf '123\n' ;;
       esac
     }
+    export -f gh
   `;
   const workflow = parse(platformStagingAdvisoryEvidenceWorkflow);
   const notifyStep = workflow.jobs["notify-staging-advisory-evidence"].steps.find(
@@ -1042,6 +1054,7 @@ function executeAdvisoryNotify({
   };
   try {
     const command = `${stubs}\n${run}`;
+    copyIncidentScript(root);
     const resultProcess = spawnSync(operatorBash, ["-c", command], { cwd: root, env, encoding: "utf8" });
     return {
       ...resultProcess,
@@ -5245,6 +5258,12 @@ describe("DigitalOcean platform configuration", () => {
     );
     expect(dbProfileJob).toContain("TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres");
     expect(dbProfileJob).toContain("target_max_locks_per_transaction=512");
+    const relaxed = dbProfileJob.indexOf(
+      `for setting in "fsync = off" "full_page_writes = off" "max_wal_size = '4GB'"; do`,
+    );
+    expect(relaxed).toBeGreaterThan(-1);
+    expect(relaxed).toBeLessThan(dbProfileJob.indexOf('docker restart "$POSTGRES_CONTAINER_ID"'));
+    expect(dbProfileJob).toContain('if [ "$effective" != "off,off,4GB" ]; then');
     expect(dbProfileJob).toContain("id: platform-api-selected");
     const idIdx = dbProfileJob.indexOf("id: platform-api-selected");
     const runIdx = dbProfileJob.indexOf("- name: Run DB-profile tests");
@@ -7283,8 +7302,8 @@ cat "$GITHUB_OUTPUT"`,
     expect(advisoryNotificationJob).toContain("needs: staging-advisory-evidence");
     expect(advisoryNotificationJob).toContain("issues: write");
     expect(advisoryNotificationJob).toContain("Incident: Staging advisory evidence failing");
-    expect(advisoryNotificationJob).toContain("gh issue comment");
-    expect(advisoryNotificationJob).toContain("gh issue close");
+    expect(advisoryNotificationJob).toContain("file-incident.sh file ");
+    expect(advisoryNotificationJob).toContain("file-incident.sh resolve ");
     expect(advisoryDispatchFailureJob).toContain("needs: deploy-staging");
     expect(advisoryDispatchFailureJob).toContain("issues: write");
     expect(advisoryDispatchFailureJob).toContain("advisory_dispatch_result == 'failure'");

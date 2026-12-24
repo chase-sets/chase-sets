@@ -231,8 +231,13 @@
 .conflicts {
   padding-inline-start: var(--space-4);
 }
-.card:has(option[value="ebay-csv"]:checked) .native-hint,
-.card:not(:has(option[value="ebay-csv"]:checked)) .ebay-hint {
+.upload {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.upload:has(option[value="ebay-csv"]:checked) .native-hint,
+.upload:not(:has(option[value="ebay-csv"]:checked)) .ebay-hint {
   display: none;
 }
 
@@ -332,13 +337,6 @@
 .overview {
   display: grid;
   gap: var(--space-3);
-  padding: var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-xl);
-  background:
-    radial-gradient(ellipse at 90% 0%, color-mix(in srgb, var(--color-primary) 13%, transparent), transparent 64%),
-    var(--color-surface-elevated);
-  box-shadow: var(--shadow-sm);
 }
 .batch-head,
 .provenance,
@@ -579,9 +577,6 @@
 @media (min-width: 64rem) {
   .intake:has(.history) {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.22fr);
-  }
-  .overview {
-    padding: var(--space-5);
   }
   .table:not(.history) {
     table-layout: fixed;

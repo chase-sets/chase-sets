@@ -1,6 +1,7 @@
 //! The account's support page (Platform Operations' `SupportRequestListPage`): the header, what the
 //! last post said, Report a problem (the intake's three steps for an order, or where to start
-//! one), the buyer's and the seller's cases with their resolution's progress, and the flows.
+//! one), the buyer's and the seller's cases with their resolution's progress, and what usually
+//! happens for each problem. A side without cases is left out while the other has some.
 //!
 //! The intake's first two steps are GET forms to the page (a step and its choices are the
 //! address); the last posts the address with the photos. The affected items are corten-ui's
@@ -16,17 +17,18 @@ use corten_ui::CheckboxGroup;
 use platform::{
     theme::gap_2,
     ui::{
+        accordion::Accordion,
         checkboxes::Checkboxes,
         empty_state::EmptyState,
         stack::{Gap, Stack as KitStack},
     },
 };
 
-use super::{on_marketplace, order_page::display_reference, product_options::options_text};
+use super::{on_marketplace, order_page::display_reference, product_options::options_text, support_page};
 use crate::{
     api::{CustomerRemedyStatus, RemedyState, ReturnShipping, SupportCaseRow, SupportFlowSummary},
     app::url,
-    support::Role,
+    support::{Role, terminal},
     support_list::{Intake, OpenInput, PICTURES, Step, SupportListScreen, checklist},
     text::SupportMsg,
 };
@@ -44,25 +46,39 @@ fn money(t: SupportMsg, amount: &str, currency: &str) -> String {
     }
 }
 
-/// A moment, short (`formatDateTime(.., { preset: "short" })`), or N/A.
+/// A deadline, or that there is none.
 fn when(t: SupportMsg, at: Option<&str>) -> String {
     match at.and_then(|at| parse_timestamp(at).map(|m| (at, m))) {
-        Some((_, moment)) => t.date_time(moment, DateStyle::Short, TimeStyle::Short).to_string(),
+        Some((_, moment)) => t.date_time(moment, DateStyle::Medium, TimeStyle::Short).to_string(),
         None => at.map_or_else(|| t.list_not_applicable().to_owned(), str::to_owned),
     }
 }
 
-/// A case's status badge tone (`statusTone`).
-fn status_tone(status: &str) -> &'static str {
-    match status {
-        "resolved" | "closed" => "success",
-        "ready-for-support" => "warning",
-        _ => "neutral",
+/// A case's status as `role` reads it, and its badge's tone: the one that waits on them stands out.
+pub(super) fn case_status(t: SupportMsg, status: &str, role: Role) -> (&'static str, &'static str) {
+    match (status, role) {
+        ("waiting-on-buyer", Role::Buyer) | ("waiting-on-seller", Role::Seller) => (t.list_status_waiting_on_you(), "warning"),
+        ("resolved" | "closed", _) => (support_page::status(t, status), "success"),
+        _ => (support_page::status(t, status), "neutral"),
     }
 }
 
-/// A flow's default outcome (`resolutionLabel`).
-fn resolution(t: SupportMsg, resolution: &str) -> String {
+/// A code without a label, in words: `ready-for-fulfillment` is Ready for fulfillment.
+fn words(code: &str) -> String {
+    let mut text = code.replace(['-', '_'], " ");
+    if let Some(first) = text.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    text
+}
+
+/// A case's problem: its flow's title.
+fn issue(flows: &[SupportFlowSummary], flow_type: &str) -> String {
+    flows.iter().find(|f| f.flow_type == flow_type).map_or_else(|| words(flow_type), |f| f.title.clone())
+}
+
+/// A case's outcome (`resolutionLabel`).
+pub(super) fn resolution(t: SupportMsg, resolution: &str) -> String {
     match resolution {
         "full-refund" => t.resolution_full_refund(),
         "partial-refund" => t.resolution_partial_refund(),
@@ -71,9 +87,17 @@ fn resolution(t: SupportMsg, resolution: &str) -> String {
         "cancel-order" => t.resolution_cancel_order(),
         "no-action" => t.resolution_no_action(),
         "support-reviewed" => t.resolution_support_reviewed(),
-        other => return other.to_owned(),
+        other => return words(other),
     }
     .to_owned()
+}
+
+/// What a flow usually ends with.
+fn usual_outcome(t: SupportMsg, flow: &SupportFlowSummary) -> String {
+    match flow.default_resolution.as_str() {
+        "support-reviewed" => t.list_support_decides().to_owned(),
+        outcome => resolution(t, outcome),
+    }
 }
 
 /// A flow's seller response window, or support's.
@@ -89,6 +113,7 @@ fn window(t: SupportMsg, flow: &SupportFlowSummary) -> String {
 pub fn SupportListPage<'a>(t: SupportMsg, screen: &'a SupportListScreen) -> impl Render {
     let said = &screen.said;
     let opened = screen.ask.opened.as_deref().filter(|o| !o.is_empty());
+    let none = screen.buyer.is_empty() && screen.seller.is_empty();
     html! {
         <header class={Header}>
             <h1 class={Title}>{t.list_title()}</h1>
@@ -147,103 +172,128 @@ pub fn SupportListPage<'a>(t: SupportMsg, screen: &'a SupportListScreen) -> impl
                 }
             }
         </section>
-        <section class={Section} aria-labelledby="support-buyer-title">
-            <h2 id="support-buyer-title" class={PartTitle}>{t.list_buyer_requests()}</h2>
-            <CaseTable t={t} rows={&screen.buyer} role={Role::Buyer} />
-        </section>
-        <section class={Section} aria-labelledby="support-seller-title">
-            <h2 id="support-seller-title" class={PartTitle}>{t.list_seller_requests()}</h2>
-            <CaseTable t={t} rows={&screen.seller} role={Role::Seller} />
-        </section>
+        if screen.cases_unread {
+            <section class={Section} aria-labelledby="support-cases-title">
+                <h2 id="support-cases-title" class={PartTitle}>{t.list_cases()}</h2>
+                <p>{t.list_cases_unread()} " " <a class={Link} href={url::SupportList::default()}>{t.list_cases_reload()}</a></p>
+            </section>
+        } else if none {
+            <section class={Section} aria-labelledby="support-cases-title">
+                <h2 id="support-cases-title" class={PartTitle}>{t.list_cases()}</h2>
+                <EmptyState title={t.list_no_requests()}>
+                    <p class={Muted}>{t.list_no_requests_description()}</p>
+                </EmptyState>
+            </section>
+        }
+        if !screen.buyer.is_empty() {
+            <section class={Section} aria-labelledby="support-buyer-title">
+                <h2 id="support-buyer-title" class={PartTitle}>{t.list_buyer_requests()}</h2>
+                <CaseTable t={t} rows={&screen.buyer} flows={&screen.flows} role={Role::Buyer} />
+            </section>
+        }
+        if !screen.seller.is_empty() {
+            <section class={Section} aria-labelledby="support-seller-title">
+                <h2 id="support-seller-title" class={PartTitle}>{t.list_seller_requests()}</h2>
+                <CaseTable t={t} rows={&screen.seller} flows={&screen.flows} role={Role::Seller} />
+            </section>
+        }
         <section class={Section} aria-labelledby="support-flows-title">
             <div class={Tight}>
                 <h2 id="support-flows-title" class={PartTitle}>{t.list_available_flows()}</h2>
                 <p class={Muted}>{t.list_available_flows_description()}</p>
             </div>
-            <table class={Table}>
-                <thead>
-                    <tr>
-                        <th scope="col">{t.list_flow()}</th>
-                        <th scope="col">{t.list_default_outcome()}</th>
-                        <th scope="col">{t.list_response_window()}</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    for flow in &screen.flows {
+            <details class={(Accordion {}, Fold)}>
+                <summary>{t.list_available_flows_show()}</summary>
+                <table class={Table}>
+                    <thead>
                         <tr>
-                            <td data-label={t.list_flow()}>{&flow.title}</td>
-                            <td data-label={t.list_default_outcome()}>{resolution(t, &flow.default_resolution)}</td>
-                            <td data-label={t.list_response_window()}>{window(t, flow)}</td>
+                            <th scope="col">{t.list_flow()}</th>
+                            <th scope="col">{t.list_default_outcome()}</th>
+                            <th scope="col">{t.list_response_window()}</th>
                         </tr>
-                    }
-                </tbody>
-            </table>
+                    </thead>
+                    <tbody>
+                        for flow in &screen.flows {
+                            <tr>
+                                <td><span class={Strong}>{&flow.title}</span></td>
+                                <td data-label={t.list_default_outcome()}>{usual_outcome(t, flow)}</td>
+                                <td data-label={t.list_response_window()}>{window(t, flow)}</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </details>
         </section>
     }
 }
 
-/// The buyer's or the seller's cases (`SupportRequestTable`).
+/// The buyer's or the seller's cases (`SupportRequestTable`), at least one.
 #[component(css = SupportListPage)]
-fn CaseTable<'a>(t: SupportMsg, rows: &'a [SupportCaseRow], role: Role) -> impl Render {
+fn CaseTable<'a>(t: SupportMsg, rows: &'a [SupportCaseRow], flows: &'a [SupportFlowSummary], role: Role) -> impl Render {
     html! {
-        if rows.is_empty() {
-            <EmptyState title={t.list_no_requests()}>
-                <p class={Muted}>{t.list_no_requests_description()}</p>
-            </EmptyState>
-        } else {
-            <table class={Table}>
-                <thead>
-                    <tr>
-                        <th scope="col">{t.list_reference()}</th>
-                        <th scope="col">{t.list_issue()}</th>
-                        <th scope="col">{t.list_order()}</th>
-                        <th scope="col">{t.list_status()}</th>
-                        <th scope="col">{t.list_priority()}</th>
-                        <th scope="col">{t.list_next_deadline()}</th>
-                        <th scope="col">{t.list_checklist()}</th>
-                        <th scope="col">{t.list_resolution()}</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    for row in rows {
-                        <CaseRow t={t} row={row} role={role} />
-                    }
-                </tbody>
-            </table>
-        }
+        <table class={(Table, Cases)}>
+            <thead>
+                <tr>
+                    <th scope="col">{t.list_case()}</th>
+                    <th scope="col">{t.list_status()}</th>
+                    <th scope="col">{t.list_next_deadline()}</th>
+                    <th scope="col">{t.list_resolution()}</th>
+                </tr>
+            </thead>
+            <tbody>
+                for row in rows {
+                    <CaseRow t={t} row={row} flows={flows} role={role} />
+                }
+            </tbody>
+        </table>
     }
 }
 
 #[component(css = SupportListPage)]
-fn CaseRow<'a>(t: SupportMsg, row: &'a SupportCaseRow, role: Role) -> impl Render {
+fn CaseRow<'a>(t: SupportMsg, row: &'a SupportCaseRow, flows: &'a [SupportFlowSummary], role: Role) -> impl Render {
     let reference = if row.display_reference.is_empty() { &row.support_request_id } else { &row.display_reference };
     let (done, required) = checklist(row);
+    let (status, tone) = case_status(t, &row.status, role);
+    let over = terminal(&row.status);
     html! {
         <tr>
-            <td data-label={t.list_reference()}>
-                <a class={(Link, Strong)} href={url::SupportCase { id: &row.support_request_id, place: Default::default() }}>
-                    {reference}
-                </a>
+            <td>
+                <div class={Tight}>
+                    <a class={(Link, Strong)} href={url::SupportCase { id: &row.support_request_id, place: Default::default() }}>
+                        {issue(flows, &row.flow_type)} " " <span class={Reference}>{reference}</span>
+                    </a>
+                    <span class={(Small, Muted)}>{t.list_order_reference(&display_reference(&row.order_id))}</span>
+                </div>
             </td>
-            <td data-label={t.list_issue()}>{&row.flow_type}</td>
-            <td data-label={t.list_order()}>{&row.order_id}</td>
-            <td data-label={t.list_status()}><span class={Badge} data-tone={status_tone(&row.status)}>{&row.status}</span></td>
-            <td data-label={t.list_priority()}>
-                <span class={Badge} data-tone={if row.priority == "urgent" { "danger" } else { "neutral" }}>{&row.priority}</span>
-            </td>
-            <td data-label={t.list_next_deadline()}>{when(t, row.next_deadline.as_deref())}</td>
-            <td data-label={t.list_checklist()}>
-                {t.list_checklist_summary(crate::text::support_msg::ListChecklistSummary { satisfied: done, required })}
-            </td>
-            <td data-label={t.list_resolution()}>
-                <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
-                    if let Some(status) = &row.customer_remedy_status {
-                        <RemedyStatus t={t} status={status} role={role} />
-                    }
-                    if let Some(shipping) = &row.return_shipping {
-                        <ReturnShippingStatus t={t} shipping={shipping} role={role} />
+            <td data-label={t.list_status()}>
+                <div class={Tight}>
+                    <p class={Row}>
+                        <span class={Badge} data-tone={tone}>{status}</span>
+                        if row.priority == "urgent" && !over {
+                            <span class={Badge} data-tone="danger">{t.list_urgent()}</span>
+                        }
+                    </p>
+                    if required > 0 && !over {
+                        <span class={(Small, Muted)}>
+                            {t.list_checklist_summary(crate::text::support_msg::ListChecklistSummary { satisfied: done, required })}
+                        </span>
                     }
                 </div>
+            </td>
+            <td data-label={t.list_next_deadline()}>{when(t, row.next_deadline.as_deref())}</td>
+            <td data-label={t.list_resolution()}>
+                if row.customer_remedy_status.is_none() && row.return_shipping.is_none() {
+                    <span class={Muted}>{if over { t.list_resolution_in_case() } else { t.list_resolution_none() }}</span>
+                } else {
+                    <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
+                        if let Some(status) = &row.customer_remedy_status {
+                            <RemedyStatus t={t} status={status} role={role} />
+                        }
+                        if let Some(shipping) = &row.return_shipping {
+                            <ReturnShippingStatus t={t} shipping={shipping} role={role} />
+                        }
+                    </div>
+                }
             </td>
         </tr>
     }
@@ -347,23 +397,28 @@ fn RemedyStatus<'a>(t: SupportMsg, status: &'a CustomerRemedyStatus, role: Role)
         <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
             <span class={Badge} data-tone={tone}>{title}</span>
             <p class={(Small, Strong)}>{outcome(t, status)}</p>
-            if let Some(coverage) = coverage(t, status) {
-                <p class={Small}>{coverage}</p>
-            }
-            if status.no_fault_finding {
-                <p class={(Small, Muted)}>{t.remedy_coverage_no_fault_finding()}</p>
-            }
-            <p class={(Small, Muted)}>{return_copy(t, status, role)}</p>
-            <p class={(Small, Muted)}>{refund_timing(t, status)}</p>
             if let Some(next) = next_action(t, status).filter(|_| !status.terminal) {
                 <div class={Next}>
                     <p class={(Small, Muted)}>{t.remedy_next_action_label()}</p>
                     <p class={(Small, Strong)}>{next}</p>
                 </div>
             }
-            <a class={(Link, Small)} href={&on_marketplace("/help/buying/order-protection#platform-covered-resolutions")}>
-                {t.remedy_policy_link()}
-            </a>
+            <details class={(Accordion {}, Fold)}>
+                <summary>{t.remedy_details()}</summary>
+                <div class={Tight}>
+                    if let Some(coverage) = coverage(t, status) {
+                        <p class={Small}>{coverage}</p>
+                    }
+                    if status.no_fault_finding {
+                        <p class={(Small, Muted)}>{t.remedy_coverage_no_fault_finding()}</p>
+                    }
+                    <p class={(Small, Muted)}>{return_copy(t, status, role)}</p>
+                    <p class={(Small, Muted)}>{refund_timing(t, status)}</p>
+                    <a class={(Link, Small)} href={&on_marketplace("/help/buying/order-protection#platform-covered-resolutions")}>
+                        {t.remedy_policy_link()}
+                    </a>
+                </div>
+            </details>
         </div>
     }
 }
@@ -420,6 +475,7 @@ fn IntakePanel<'a>(t: SupportMsg, screen: &'a SupportListScreen, intake: &'a Int
     let order = &intake.order;
     let currency = order.lines.first().map_or("USD", |l| l.currency_code.as_str());
     let current = Step::ALL.iter().position(|s| *s == intake.step).unwrap_or(0);
+    let role = if order.opened_by_role == "seller" { Role::Seller } else { Role::Buyer };
     html! {
         if let Some(existing) = order.existing_open_request.as_ref().filter(|_| intake.duplicate) {
             <div class={Banner} data-tone="warning">
@@ -439,17 +495,17 @@ fn IntakePanel<'a>(t: SupportMsg, screen: &'a SupportListScreen, intake: &'a Int
                             {&existing.display_reference}
                         }
                     </a>
-                    <span class={Badge} data-tone={status_tone(&existing.status)}>{&existing.status}</span>
+                    <span class={Badge} data-tone={case_status(t, &existing.status, role).1}>
+                        {case_status(t, &existing.status, role).0}
+                    </span>
                 </p>
-                <p class={Muted}>
-                    {screen.flows.iter().find(|f| f.flow_type == existing.flow_type).map_or(existing.flow_type.as_str(), |f| f.title.as_str())}
-                </p>
+                <p class={Muted}>{issue(&screen.flows, &existing.flow_type)}</p>
             </div>
         } else {
             <div class={Card}>
                 <p class={Row}>
-                    <span class={Strong}>{&order.order_id}</span>
-                    <span class={Badge} data-tone="neutral">{&order.status}</span>
+                    <span class={Strong}>{t.list_order_reference(&display_reference(&order.order_id))}</span>
+                    <span class={Badge} data-tone="neutral">{words(&order.status)}</span>
                     <span class={Muted}>{money(t, &order.total_amount, currency)}</span>
                 </p>
                 <ol class={Steps}>
@@ -598,7 +654,7 @@ fn ReviewStep<'a>(t: SupportMsg, screen: &'a SupportListScreen, intake: &'a Inta
                 </div>
                 <div>
                     <dt>{t.list_default_outcome()}</dt>
-                    <dd>{resolution(t, &flow.default_resolution)}</dd>
+                    <dd>{usual_outcome(t, flow)}</dd>
                 </div>
                 <div>
                     <dt>{t.list_intake_seller_window()}</dt>

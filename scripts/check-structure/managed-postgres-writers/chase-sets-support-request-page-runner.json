@@ -1,15 +1,19 @@
 {
   "dir": "bounded-contexts/platform-operations/features/support-requests/read-model/support-request-page-runner",
-  "holds": "The support request page runner holds Platform Operations' support request page statements, reads a page before a remedy fact writes it, writes the Operations Attention realtime patch through the shared outbox, and reads the shared Fact.",
-  "manifest": "0044bd3a9d604700ef2df7168972ffae906055b1ec4b318b368793ef39159c03",
+  "holds": "The support request page runner holds Platform Operations' support request page statements, reads a page before a remedy fact writes it, writes the Operations Attention realtime patch through the shared outbox, and reads the shared Fact. It also runs the leased deadline sweep, which reads the pages that are due and appends each case's resolution, reminder, escalation, closure or refund release.",
+  "manifest": "47a5fa7d130e466429d66621422ead6b74e24c6ba845dc1068fd2c074a1ac22b",
   "consumers": {
+    "examples/support_request_deadline_sweep_runner_parity.rs": "4210c02bd023bface095d557dfbc60a0155e265379aebc6907ce4776c97ee8fd",
     "examples/support_request_page_runner_parity.rs": "c6613e490aa9207fabf9d901ce8c93ee9049e8a754deb76dee2ee93994ef7618",
-    "src/lib.rs": "2c9e0870619a68d5fd7368fb5d34048652a4b5a3da6647a7c33a99787f39c9db",
-    "src/postgres.rs": "68833b34aa3b61a9da5e221956fa81afbf94220bcfdb0cb11d321e3d5db361e3",
+    "src/deadlines.rs": "53aae8bae0dad71f645745935f5c45cd3c44c9caa5b3dcc07d605aa203467e72",
+    "src/deadlines/tests.rs": "815f0a9be2b66c1c2ebc3afe7113802fd58fa81571a73f4e6a381ed0a20acc3c",
+    "src/lib.rs": "9e2c1fb439e774f4cdd7461e79d0ecd7cc4e11031fb0d05a6c29601014b0ae45",
+    "src/postgres.rs": "dbceba3a3716e7f01a6e2b9a383519c76260c4dc1c64be11f539521e32f3b8d0",
+    "src/postgres/deadlines.rs": "e395b9e06583e03f597d46273add65b8534ed05e1c84c2e060d808836eb81150",
     "src/remedy.rs": "36c199733e70b8ece559036d1ce78b3fa4d72d2f3a50c230532163221f1367a5",
     "src/resolution.rs": "66e24f238312d875e7346ad646ec6628d5f9ac17c9d02ad0528ddff04a3496d7",
     "src/sql.rs": "eedbebf0cdf2d164bf02fdefbfa7e2b88db79600a0e3005811a94022ace8485e",
-    "src/tests.rs": "cd1b8ab32b34e445c038ce323c1371b241b93ca1f33e35362a15c2a69a2dca4d",
+    "src/tests.rs": "9991240cfcf1f3ebf16dfacccbcdeb111daf1fe0f0daaae9a31ab8235203f94e",
     "src/value.rs": "5d51e7b7b107786a3a70e19acbf761057986a42a41268616d5f18c890e3c55dd"
   }
 }

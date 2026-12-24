@@ -152,6 +152,39 @@ describe("visual evidence recorder", () => {
     }
   });
 
+  it("waits for a page's first frame, for a while", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "chase-sets-visual-evidence-frame-"));
+    try {
+      const refusal = "page.screenshot: Protocol error (Page.captureScreenshot): Unable to capture screenshot";
+      const page = renderedPage({ colorScheme: "light" });
+      const drawn = page.screenshot;
+      const screenshot = join(directory, "browse.png");
+      const ready = { theme: "light", state: "ready" };
+      const output = join(directory, "manifest.json");
+
+      const recorder = createVisualEvidenceRecorder({ output, producer: "test" });
+      page.screenshot = vi
+        .fn(drawn)
+        .mockRejectedValueOnce(new Error(refusal))
+        .mockRejectedValueOnce(new Error(refusal));
+      await recorder.capture(page, screenshot, ready);
+      expect(page.screenshot).toHaveBeenCalledTimes(3);
+      expect(await readFile(screenshot, "utf8")).toBe("rendered");
+
+      const impatient = createVisualEvidenceRecorder({ output, producer: "test", firstFrameWithin: 0 });
+      page.screenshot = vi.fn().mockRejectedValue(new Error(refusal));
+      await expect(impatient.capture(page, screenshot, ready)).rejects.toThrow("Unable to capture screenshot");
+      expect(impatient.entries).toEqual([]);
+
+      const other = createVisualEvidenceRecorder({ output, producer: "test" });
+      page.screenshot = vi.fn().mockRejectedValue(new Error("Target page has been closed"));
+      await expect(other.capture(page, screenshot, ready)).rejects.toThrow("Target page has been closed");
+      expect(page.screenshot).toHaveBeenCalledTimes(1);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("accepts several captures of one route in the same state", async () => {
     const directory = await mkdtemp(join(tmpdir(), "chase-sets-visual-evidence-states-"));
     try {

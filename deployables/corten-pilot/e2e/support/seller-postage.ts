@@ -195,6 +195,8 @@ function postageApi({ loseFirstAnswer = false } = {}) {
     return {
       orderCount: items.length,
       quantity: items.length,
+      readyCount: items.length,
+      readyQuantity: items.length,
       blockedCount: 0,
       blocked: [],
       items,

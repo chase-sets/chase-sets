@@ -644,6 +644,7 @@ async function buyerStateEvidence(page, js, theme) {
   await visitStatus(page, "/account/cart", 503);
   await expect(page.locator("h1")).toHaveCount(1);
   await expect(page.getByText("We could not check who you are. Try again in a moment.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Try again", exact: true })).toBeVisible();
   await expect(page.locator('form[action="/account/cart/checkout"]')).toHaveCount(0);
   if (js) await capture(page, "cart-error", theme);
   await page.context().clearCookies({ name: "chase_sets_session" });
@@ -895,12 +896,24 @@ async function mixedCart(page, js, theme) {
   await page.setViewportSize({ width: 320, height: 640 });
   await page.context().addCookies([{ name: "chase_sets_session", value: "blocked", url: origin }]);
   await visit(page, "/account/cart");
-  await expect(page.getByText("Some items need attention")).toBeVisible();
+  await expect(page.getByText("Some items need attention", { exact: true })).toBeVisible();
   await expect(page.locator("[data-total]")).toHaveText("Priced at checkout");
   await expect(page.locator("[data-price]").filter({ hasText: "from $53.85" })).toHaveCount(1);
-  await expect(page.getByRole("link", { name: "Continue to checkout" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Check out" })).toHaveCount(0);
   const merged = page.locator('[data-cart-line="cli_pikachu_a"]');
+  // The cart's one action is the first line to fix, below the header and with its badge in view.
+  await page.getByRole("link", { name: "Review items" }).tap();
+  await expect(merged).toBeFocused();
+  await expect(merged.locator("[data-reason]")).toBeInViewport({ ratio: 1 });
+  // On a taller phone, landing on that line keeps the checkout bar at the screen edge.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(merged).toBeFocused();
+  await expect(page.locator(".cart-item__bar")).toHaveCSS("position", "sticky");
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    window.scrollTo(0, 0);
+  });
   const input = merged.getByRole("spinbutton", { name: "Quantity" });
   await expect(input).toHaveValue("3");
   // The warning and merged lines extend below the short viewport. Pan as a buyer
