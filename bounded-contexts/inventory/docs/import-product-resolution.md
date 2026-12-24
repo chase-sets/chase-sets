@@ -30,9 +30,9 @@ Product stops, even when a lower-priority candidate would be valid. Titles and
 other descriptive evidence never auto-link a Product.
 
 Rejected rows staged before that rule existed were repaired once, by the
-`inventory-import-product-resolution-maintenance` job. It has finished and was
-removed. Retention keeps its row in `inventory_import_batch_jobs`, because the
-receipt in its result is the only record of what it changed.
+`inventory-import-product-resolution-maintenance` job. It completed on staging and
+production without finding a row to repair, and was removed. Retention keeps its
+row in `inventory_import_batch_jobs`, because its result holds the receipt.
 
 `InventoryHostPorts.importProductRollout` can disable stock progression: commits are
 refused while review stays open for every source. Unresolved rows cannot
