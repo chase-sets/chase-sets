@@ -1784,7 +1784,9 @@ fn ActivityPart<'a>(t: RepricingMsg, screen: &'a PolicyScreen) -> impl Render {
                         for row in rows {
                             <tr data-repricing-activity-row={&row.listing_id}>
                                 <th scope="row" class={Code} data-label={t.activity_column_listing()}>
-                                    <a href={url::SellerListing { id: &row.listing_id, place: Default::default() }}>{&row.listing_id}</a>
+                                    <a href={url::SellerListing { id: &row.listing_id, place: Default::default() }}>
+                                        {&row.listing_id}
+                                    </a>
                                 </th>
                                 <td data-label={t.activity_column_result()}>
                                     <span class={Badge { tone: outcome_tone(&row.trace.outcome), emphasis: BadgeEmphasis::Soft }}>
