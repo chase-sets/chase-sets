@@ -629,7 +629,9 @@ export function createNativeProjectionDispatchRecovery(
     }
   }
   async function recover(signal: AbortSignal, request: RecoveryRequest, progress: RecoveryProgress) {
-    // The source heads this group was last seen behind, which a finished replay has reached.
+    // The source heads before the first step, which a finished replay has reached. Read here
+    // because an operator's rebuild can be this worker's first read of the group.
+    for (const runner of group.subscriptionRunners) await runner.refreshStatus();
     const heads = group.getStatus().subscriptions.map((status) => BigInt(status.sourceHeadGlobalPosition));
     let resets = 0;
     let cleared = false;
@@ -657,7 +659,9 @@ export function createNativeProjectionDispatchRecovery(
     }
   }
   // Why the host refused the step, read back inside exclusive(). Anything but a finished
-  // replay that a blocked stream holds open stays a failed step.
+  // replay that a blocked stream holds open stays a failed step. Whatever else went wrong
+  // while completing the rebuild, it could not have completed; a fault that stops new facts
+  // from applying leaves the group behind its heads, so the next call fails.
   async function throwIfBlocked(signal: AbortSignal, heads: readonly bigint[], cleared: boolean): Promise<void> {
     const revision = await group.refreshStatus({ captureRevisionSyncToken: true });
     // After the revision, so that a reset in between shows as positions behind the heads.
