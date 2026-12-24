@@ -365,7 +365,13 @@ fn Go<'a>(screen: &'a StockScreen, view: StockView, offset: u64, current: bool, 
     let current = current.then_some("page");
     html! {
         if screen.editable() {
-            <button class={Tab} type="submit" name={StockForm::FIELDS.go} value={format!("{}.{offset}", view.param())} aria-current={current}>
+            <button
+                class={Tab}
+                type="submit"
+                name={StockForm::FIELDS.go}
+                value={format!("{}.{offset}", view.param())}
+                aria-current={current}
+            >
                 {label}
             </button>
         } else {
