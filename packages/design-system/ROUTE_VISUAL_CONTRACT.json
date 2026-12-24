@@ -469,7 +469,7 @@
       "surfaceRole": "seller-queue",
       "states": {
         "loading": {
-          "leaving": "/account/listings"
+          "leaving": "/search?q=orbit"
         },
         "ready": {
           "address": "/account/desk",
