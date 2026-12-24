@@ -13,6 +13,8 @@ pub struct Unready(pub &'static str);
 pub(crate) const UNLINKED: &str = "invalid-return-linkage";
 pub(crate) const CONFLICT: &str = "duplicate-authorization";
 pub(crate) const ENDED: &str = "policy-cancelled";
+/// A label was bought, and its return had ended by then. Nobody asks for the money back.
+pub(crate) const LEFT_OVER: &str = "label-left-over";
 /// Why a purchase failed, in the same words.
 pub(crate) const UNSUPPORTED: &str = "unsupported-parcel";
 pub(crate) const REJECTED: &str = "label-purchase-rejected";

@@ -7,7 +7,7 @@ use super::{
 use crate::{
     Event, Return,
     support::{
-        CANCELLED, CONFLICT, Case, Directive, ENDED, PROVIDER_ERROR, REJECTED, Source, UNLINKED,
+        CANCELLED, CONFLICT, Case, Directive, ENDED, LEFT_OVER, PROVIDER_ERROR, REJECTED, Source, UNLINKED,
         UNSUPPORTED, marks, remedy_id, return_id,
     },
 };
@@ -314,7 +314,7 @@ async fn issue(
             Ok(if ready {
                 End::Settled(true)
             } else {
-                End::Refused(ENDED.into())
+                End::Refused(LEFT_OVER.into())
             })
         })
         .await?;

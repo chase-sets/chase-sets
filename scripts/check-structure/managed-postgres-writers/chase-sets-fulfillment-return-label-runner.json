@@ -7,8 +7,8 @@
     "src/lib.rs": "86373eb8181a5e14b1bab05493889849f55e079b08ae456f26729af95f6c22d6",
     "src/postgres.rs": "1e1b0346b1d3ff4ba9fdf816f1bfa23fe4f177b60cf4c5128ac638002d8f7c9d",
     "src/tests.rs": "09a1cc22801f18b38a55ae603a032b273c196a0be0028a4b0d43575984f6f352",
-    "src/support.rs": "cb472ae03a98e56d4deab488373f6f05323f195b38f098cc52630eb67277ad11",
-    "src/postgres/support.rs": "1c445e9b3c74af3d952be48f951c945431cc2173a34500567069017191a9e83e",
+    "src/support.rs": "622de0c064560e1720ce9c12d1da8dfc27fe4a1e8570c294e26c9c86ad65668e",
+    "src/postgres/support.rs": "7788e3afa094750a1eb90d7ca0d85e9b287f99dd3ff0d92f8a9ada1638c08d27",
     "src/tests/support.rs": "754d390f8588ccd9d990668aae96ecda4e5d6927231035f2555e908a99792c5c"
   }
 }

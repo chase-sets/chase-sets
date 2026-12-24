@@ -61,6 +61,11 @@ The support label job differs in these too:
 - A pass claims nothing after its first three seconds and asks nothing after five. What
   it did not reach waits for the next.
 
+- A return can be cancelled while its label is being bought. The native job then ends the
+  work with `label-left-over`, where the incumbent tries it again for as long as the work
+  stands. Neither asks for the money back, so somebody has to do that at EasyPost: the
+  purchase is in `fulfillment_return_shipment_label_operations`.
+
 As with the incumbent, a cancelled case's label whose parcel is already in custody is
 asked about again, up to once an hour, for as long as the work stands.
 
@@ -71,7 +76,7 @@ A pass names each item it could not settle, by return and a short code:
 
 The support label job names its work by support case and operation. These are final:
 `invalid-return-linkage`, `duplicate-authorization`, `policy-cancelled`,
-`label-purchase-rejected`, `not-purchased`, `refund-refused`, `carrier-no-rate` and, for
+`label-left-over`, `label-purchase-rejected`, `not-purchased`, `refund-refused`, `carrier-no-rate` and, for
 an issue, `carrier-refused-<status>` with a 4xx other than 408. Everything else is tried
 again after one minute, then two, four and so on up to an hour: the codes above, and
 `source-missing`, `flow-unsupported`, `package-missing`, `address-unreadable`,
@@ -101,5 +106,7 @@ The host binds Fulfillment and the control plane. The target role needs:
 Before the cutover, confirm that the worker's pods reach EasyPost directly, since the
 host uses no proxy, and that the configured address is the one that sells labels: an
 address that answers 404 to every request would mark each stale purchase failed for
-good. Before the support label job, also count the work that is due: with a production
-account its first passes buy a label for each case that waits.
+good. So would a key EasyPost refuses for the support label job: every label that is due
+fails for good with `carrier-refused-401` or `carrier-refused-403`. Before the support
+label job, also count the work that is due: with a production account its first passes buy
+a label for each case that waits.

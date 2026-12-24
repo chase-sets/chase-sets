@@ -535,8 +535,12 @@ it.skipIf(!config)(
       const settled = () =>
         each("UPDATE fulfillment_support_return_label_work SET due_at=NULL WHERE due_at IS NOT NULL");
 
-      const command = async (id: string, given: Readonly<{ type: string; [field: string]: unknown }>) => {
-        for (const { services } of sides)
+      const command = async (
+        id: string,
+        given: Readonly<{ type: string; [field: string]: unknown }>,
+        on: readonly Side[] = sides,
+      ) => {
+        for (const { services } of on)
           await services.returnShipments.commandHandler({
             streamId: "fulfillment.return-shipment-rsh_" + id,
             context,
@@ -929,6 +933,28 @@ it.skipIf(!config)(
         note("l-slow", await probe("support"), abouts(easypost.asked()));
         await alone("l-after");
         console.info("l: answers nobody has");
+
+        // A return cancelled while its label is bought leaves a label neither asks the money back for. The native job
+        // says so once, and the incumbent never gets past it.
+        await cases("left");
+        await asks("left");
+        let running: Side = ours;
+        const cancels = () => command("left", steps.cancelled(), [running]);
+        easypost.says({ ...sells("left"), "POST eps_left/buy": { ...bought("left"), first: cancels } });
+        const became = async (db: PgQueryable) =>
+          (
+            await all(
+              db,
+              "SELECT status FROM fulfillment_return_shipment_label_operations WHERE return_shipment_id='rsh_left'",
+            )
+          )
+            .map(({ status }) => status)
+            .join(" ");
+        await alone("m-left");
+        note("m-left-purchase", await became(native));
+        running = theirs;
+        note("m-incumbent", await incumbent("support", theirs), abouts(easypost.asked()), await became(inc));
+        console.info("m: cancelled while the label is bought");
       });
       // Every request named the account, and said nothing else.
       expect([...easypost.headers]).toEqual([`Basic ${Buffer.from(key + ":").toString("base64")} application/json`]);
@@ -977,4 +1003,7 @@ const RECEIPTS: string[] = [
   "l-settled=ran 2 1 0 gone:issue:not-purchased |  | gone+label-purchase-failed | ",
   "l-slow=ran 1 1 1 | new slow, POST eps_slow/buy",
   "l-after=ran 1 1 1 | new after, POST eps_after/buy | slow+requested slow+label-ready after+requested after+label-ready | ",
+  "m-left=ran 1 0 0 left:issue:label-left-over | new left, POST eps_left/buy | left+requested | ",
+  "m-left-purchase=succeeded",
+  "m-incumbent=left:issue:error | new left, POST eps_left/buy | provider-succeeded",
 ];
