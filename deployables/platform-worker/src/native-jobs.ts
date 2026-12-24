@@ -101,6 +101,12 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "platform-operations",
     intervalKey: "supportRequestDeadlineSweepIntervalMs",
   }),
+  // Platform Operations: records whether last month's sales in Settlement's ledger fit its trades in Pricing.
+  "platform-operations.gmv-reconciliation": Object.freeze({
+    targetContextName: "platform-operations",
+    furtherContextNames: Object.freeze(["pricing", "settlement"] as const),
+    intervalKey: "gmvReconciliationIntervalMs",
+  }),
   // Channels: pauses a connection whose connector has stopped polling and lets it go on once it polls again.
   "channels.connector-liveness-sweep": Object.freeze({
     targetContextName: "channels",
