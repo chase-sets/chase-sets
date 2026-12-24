@@ -36,9 +36,10 @@ pub struct Location {
 }
 
 /// A ship-from address (`AddressSnapshot`), exactly the fields a write may send: the Inventory
-/// API refuses any other key.
+/// API refuses any other key. A location saved before it needed one has an empty address, which must
+/// not fail the read of every location.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct Address {
     pub name: String,
     pub company: Option<String>,
@@ -334,7 +335,7 @@ pub fn source_order(source: Option<&serde_json::Value>) -> Option<&str> {
     source?.get("orderId")?.as_str()
 }
 
-/// What Adjust Quantity sends (`InventoryAdjustItemRequest`), the fields its form has.
+/// What Change quantity sends (`InventoryAdjustItemRequest`), the fields its form has.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdjustCommand {
@@ -352,7 +353,7 @@ pub struct Adjusted {
     pub message: Option<String>,
 }
 
-/// What Create Hold sends: a manual hold.
+/// What Hold stock sends: a manual hold.
 #[derive(Clone, Debug, Serialize)]
 pub struct HoldCommand {
     pub quantity: u64,
@@ -8569,6 +8570,12 @@ pub struct WalletEntry {
     pub description: Option<String>,
     pub posted_at: String,
     pub adjustment_display_reference: Option<String>,
+    /// `credit` (money in) or `debit` (money out); `amount` is never negative.
+    pub direction: String,
+    /// The order, payment or payout it came from, when it came from one.
+    pub order_id: Option<String>,
+    pub payment_id: Option<String>,
+    pub payout_id: Option<String>,
 }
 
 /// A payout (`SettlementPayoutRow`), the fields the money page shows and its rules read.

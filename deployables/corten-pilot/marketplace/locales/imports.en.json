@@ -5,7 +5,7 @@
   "import.expired.description": "An import has to be finished within 24 hours. You can still see what happened to each row here. Choose the file again to start a new import; checking a file never changes your stock.",
   "import.rows.previous": "Previous 100 rows",
   "import.rows.next": "Next 100 rows",
-  "recovery.check": "Check original result",
+  "recovery.check": "Check again",
   "api.import.source.not.accepted": "We couldn't read this import. Check the file and where it is from, then try again.",
   "api.ebay.slab": "Rows {first} and {second} have the same grader and certificate number. Keep one row for this card.",
   "api.ebay.listing": "Rows {first} and {second} share an eBay listing. Keep one row per item and variation, even across storage locations.",

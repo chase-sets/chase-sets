@@ -689,9 +689,12 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "card_reader" => actor(&["orders.view"]),
             "card_none" => actor(&["orders.view", "orders.manage"]),
             // The Seller Desk's money page: `banker` may request, reconcile and set up payouts,
-            // `payout_reader` may only see them; `busy_banker` has more payouts than Settlement's
-            // summary reads.
-            "banker" | "busy_banker" => actor(&["payouts.view", "payouts.request", "payouts.reconcile", "payouts.setup"]),
+            // `payout_reader` may only see them; `busy_banker`, who may open sales too, has more
+            // payouts than Settlement's summary reads.
+            "banker" => actor(&["payouts.view", "payouts.request", "payouts.reconcile", "payouts.setup"]),
+            "busy_banker" => actor(&[
+                "payouts.view", "payouts.request", "payouts.reconcile", "payouts.setup", "orders.view", "listings.view",
+            ]),
             "payout_reader" => actor(&["payouts.view"]),
             // Payout setup: `setter` has not started, `restricted_setter` is restricted with a
             // provider account (its management session asks it to sign in again).
@@ -1236,8 +1239,12 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             _ if session == "channel_solo" => {
                 Json(json!({ "items": [location("loc_main", "Main shelf", false)] })).into_response()
             }
-            _ => Json(json!({ "items": [location("loc_main", "Main shelf", false), location("loc_old", "Old bin", true)] }))
-                .into_response(),
+            // The archived one is from before a location needed an address.
+            _ => {
+                let mut old = location("loc_old", "Old bin", true);
+                old["ship_from_address"] = json!({});
+                Json(json!({ "items": [location("loc_main", "Main shelf", false), old] })).into_response()
+            }
         };
     }
     let attempt = headers.get("inventory-mutation-attempt").and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
@@ -4471,12 +4478,19 @@ async fn the_list_shows_archived_locations_and_data_clients_get_the_screen() {
     let (status, _, html) = pilot.send(get(SCREEN, Some("seller"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Main shelf") && html.contains("Old bin"), "{html}");
-    // The create form, both save forms and the active location's archive form, each its own attempt.
+    // The create form, and the save and archive forms of the location in use, each its own attempt.
+    // Inventory refuses every change to an archived location, so it has none.
     let mut attempts: Vec<_> = html.split(ATTEMPT_INPUT).skip(1).map(|rest| rest.split('"').next().unwrap()).collect();
-    assert_eq!(attempts.len(), 4, "{html}");
+    assert_eq!(attempts.len(), 3, "{html}");
     assert!(attempts.iter().all(|a| crate::recovery::valid_attempt(a)), "{attempts:?}");
     attempts.dedup();
-    assert_eq!(attempts.len(), 4, "{attempts:?}");
+    assert_eq!(attempts.len(), 3, "{attempts:?}");
+    assert!(!html.contains(r#"action="/account/inventory/locations/loc_old""#), "{html}");
+    // Each place reads as an address; the forms are folded until they are wanted.
+    let page = text(&html);
+    assert!(page.contains("Main shelf MAIN") && page.contains("Ships from"), "{page}");
+    assert_eq!(page.matches("Ships from No address saved").count(), 1, "only the old one has no address: {page}");
+    assert_eq!(html.matches(r#"<details class="location-card__fold">"#).count(), 2, "Add and one Edit, both closed: {html}");
 
     let (status, _, body) = pilot.send(get_json(SCREEN)).await;
     assert_eq!(status, StatusCode::OK);
@@ -4571,6 +4585,7 @@ async fn a_refused_write_is_the_form_again_with_a_new_attempt() {
     let (status, _, html) = pilot.send(post(SCREEN, "seller", &location_body(&new_attempt(), "Refused"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.starts_with("<!DOCTYPE html>") && html.contains("Ship-from code is already in use."), "{html}");
+    assert!(html.contains(r#"<details class="location-card__fold" open>"#), "the refused form is not left folded: {html}");
 }
 
 #[tokio::test]
@@ -4674,14 +4689,14 @@ async fn the_restock_list_shows_each_decision_and_data_clients_get_the_screen() 
     let (status, _, html) = pilot.send(get(RESTOCK_SCREEN, Some("seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     for text in [
-        "<title>Restock Decisions | Marketplace</title>",
+        "<title>Returned stock | Marketplace</title>",
         "Shipment returned",
         "1 returned",
         "Twilight Masquerade Elite Trainer Box",
         "Mar 22, 2026, 12:00 PM UTC",
         "Carrier return to sender",
         r#"href="http://localhost:7753/account/sales/ord_1">View order ord_1</a>"#,
-        r#"href="http://localhost:7753/account/inventory/items/inv_1">View ledger</a>"#,
+        r#"href="http://localhost:7753/account/inventory/items/inv_1">View stock history</a>"#,
         r#"name="expected_version" value="2""#,
         "Damage note",
     ] {
@@ -16433,25 +16448,28 @@ fn inventory_items(stand: &Stand, method: &Method, uri: &Uri, headers: &HeaderMa
 }
 
 /// `inv_1` as its page reads it: an active manual hold, an order's hold and a released one, and
-/// three movements, newest first.
+/// four movements, newest first, with the reasons Inventory itself writes.
 fn inventory_detail() -> Value {
     let mut item = inventory_item("inv_1", Some("Charizard"), 1, Some(("4.25", Some("USD"))));
     item["ship_from_code"] = json!("MAIN");
     item["holds"] = json!([
         { "hold_id": "hld_manual", "quantity": 1, "reason": "Show stock", "notes": "Back table", "purpose": "manual",
           "source_ref": null, "expires_at": null, "status": "active", "created_at": "2026-10-20T15:00:00.000Z" },
-        { "hold_id": "hld_order", "quantity": 1, "reason": "Order", "notes": null, "purpose": "order",
+        { "hold_id": "hld_order", "quantity": 1, "reason": "Ordering commitment", "notes": null, "purpose": "order",
           "source_ref": { "orderId": "ord_1" }, "expires_at": "2099-01-01T00:00:00.000Z", "status": "active", "created_at": "2026-10-21T15:00:00.000Z" },
         { "hold_id": "hld_old", "quantity": 2, "reason": "Old show", "notes": null, "purpose": "manual",
           "source_ref": null, "expires_at": null, "status": "released", "created_at": "2026-10-01T15:00:00.000Z" },
     ]);
     item["ledger"] = json!([
+        { "ledger_entry_id": "led_4", "occurred_at": "2026-10-23T15:00:00.000Z", "kind": "hold-released", "quantity_delta": null,
+          "hold_quantity": 1, "purpose": "order", "reason": "order-cancelled", "reason_code": null, "note": null,
+          "source_ref": { "orderId": "ord_1" }, "actor": "system" },
         { "ledger_entry_id": "led_3", "occurred_at": "2026-10-22T15:00:00.000Z", "kind": "offline-sale", "quantity_delta": -1,
-          "hold_quantity": null, "purpose": null, "reason": "", "reason_code": null, "note": "Card show table", "source_ref": null, "actor": "seller" },
+          "hold_quantity": null, "purpose": null, "reason": "Offline sale", "reason_code": null, "note": "Card show table", "source_ref": null, "actor": "seller" },
         { "ledger_entry_id": "led_2", "occurred_at": "2026-10-21T15:00:00.000Z", "kind": "adjusted", "quantity_delta": 1,
           "hold_quantity": null, "purpose": null, "reason": "Found in box", "reason_code": "found", "note": null, "source_ref": null, "actor": "seller" },
         { "ledger_entry_id": "led_1", "occurred_at": "2026-10-01T15:00:00.000Z", "kind": "created", "quantity_delta": 3,
-          "hold_quantity": null, "purpose": null, "reason": "", "reason_code": null, "note": null, "source_ref": null, "actor": "system" },
+          "hold_quantity": null, "purpose": null, "reason": "Inventory item created", "reason_code": null, "note": null, "source_ref": null, "actor": "system" },
     ]);
     item
 }
@@ -16688,17 +16706,17 @@ async fn record_sale_is_a_dialog_on_the_list_and_honoring_is_the_owners() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/account/inventory?sale=inv_1", Some("seller"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("<dialog") && text(&html).contains("Record a sale for Charizard without leaving Inventory."), "{html}");
+    assert!(html.contains("<dialog") && text(&html).contains("Record a sale of Charizard made outside Chase Sets."), "{html}");
     assert!(html.contains(r#"action="/account/inventory/items/inv_1/offline-sales?sale=inv_1""#), "{html}");
     assert!(
         html.contains("ui.dialog.failed(")
             && html.contains(r#"hidden>That did not go through, and may not have been saved. Check and try again.</p>"#),
         "a sale that gets no answer is said in the dialog, hidden until then: {html}"
     );
-    assert!(!text(&html).contains("Order commitments"), "a seller cannot honor a sale");
+    assert!(!text(&html).contains("If an order already needs this stock"), "a seller cannot honor a sale");
     assert!(html.contains(r#"name="collisionMode" value="protect-orders""#));
     let (_, _, html) = pilot.send(get("/account/inventory?sale=inv_1", Some("keeper"))).await;
-    assert!(text(&html).contains("Order commitments") && html.contains(r#"value="honor-offline""#), "{html}");
+    assert!(text(&html).contains("If an order already needs this stock") && html.contains(r#"value="honor-offline""#), "{html}");
 }
 
 #[tokio::test]
@@ -16732,7 +16750,7 @@ async fn a_recorded_sale_goes_back_to_the_list_which_says_what_it_did() {
     let (_, headers, _) = pilot.send(post("/account/inventory/items/inv_1/offline-sales", "seller", &sale(5), false)).await;
     let to = headers[header::LOCATION].to_str().unwrap().to_owned();
     let (_, _, html) = pilot.send(get(&to, Some("seller"))).await;
-    assert!(text(&html).contains("2 sold. 3 could not be recorded."), "{html}");
+    assert!(text(&html).contains("2 recorded as sold. 3 couldn&#39;t be taken out of stock."), "{html}");
     assert!(html.contains(r#"href="/account/sales/ord_1""#), "{html}");
     // Without the receipt, the page cannot say.
     let (_, _, html) =
@@ -16753,14 +16771,17 @@ async fn a_refused_sale_is_its_dialog_again() {
         "Enter a whole number of 1 or more.",
         "Enter a price like 12.50.",
         "Enter a value.",
-        "Only an account owner or manager can honor an offline sale.",
+        "Only an account owner or manager can keep a sale that cancels orders.",
     ] {
         assert!(page.contains(why), "{why}: {page}");
     }
     assert!(html.contains("<dialog") && html.contains(r#"value="3.999""#), "the dialog, as typed: {html}");
     let (_, _, html) =
         pilot.send(post(url, "keeper", &body.replace("quantity=0", "quantity=1").replace("3.999", ""), true)).await;
-    assert!(!html.contains("<html") && text(&html).contains("Confirm what honoring this sale means"), "{html}");
+    assert!(
+        !html.contains("<html") && text(&html).contains("Confirm that you understand what happens to the affected orders."),
+        "{html}"
+    );
     assert!(pilot.writes().is_empty(), "nothing was sent");
     let body = format!("idempotencyKey={key}&quantity=1&channel=other&note=Refused&collisionMode=protect-orders");
     let (status, _, html) = pilot.send(post(url, "seller", &body, true)).await;
@@ -16802,19 +16823,23 @@ async fn the_item_page_shows_its_holds_and_ledger_and_data_clients_get_the_scree
     for shown in [
         "Charizard",
         "Main shelf (MAIN)",
-        "Show stock (1)",
+        "Show stock 1 item",
         "Back table",
-        "Active hold",
-        "Released hold",
+        "Held Your hold",
+        "For an order 1 item Held Expires in ",
+        " days Created Oct 21, 2026",
+        "Old show 2 items Released Your hold",
         "View order ord_1",
-        "Sold offline",
-        "Found in box",
-        "Card show table",
-        "Created",
+        "Sold outside Chase Sets \u{2212}1 Card show table",
+        "Quantity changed +1 Found Found in box",
+        "Added to stock +3 Oct 1, 2026",
+        "Hold released 1 item For an order The order was cancelled",
     ] {
         assert!(page.contains(shown), "{shown}: {page}");
     }
-    assert!(!page.contains("offline-sale"), "no raw kind: {page}");
+    for raw in ["offline-sale", "Offline sale", "order-cancelled", "Ordering commitment", "Inventory item created", "cat_"] {
+        assert!(!page.contains(raw), "no code or fixed API text: {raw}: {page}");
+    }
     assert!(html.contains(r#"surface__elevated" data-elevation-role="entity">"#), "{html}");
     assert_eq!(html.matches(r#"surface__tinted" data-elevation-role="furniture">"#).count(), 6, "three forms and three holds");
     assert!(html.contains(r#"action="/account/inventory/items/inv_1/holds/hld_manual/release""#), "{html}");
@@ -16863,7 +16888,7 @@ async fn the_ledger_filter_renders_the_address_and_keeps_the_other_movements_hid
         assert!(local_filters.contains(id), "the filter keeps its stable focus id: {html}");
     }
     let (_, _, html) = pilot.send(get("/account/inventory/items/inv_1?ledgerKind=hold-expired", Some("seller"))).await;
-    let empty = html.split_once("No stock movements match this filter.").expect("ledger empty message").0;
+    let empty = html.split_once("No stock changes match this filter.").expect("ledger empty message").0;
     let tag = empty.rsplit_once("<p ").expect("empty panel").1;
     assert!(tag.contains("surface__tinted") && !tag.contains(" hidden"), "{html}");
     let (_, _, html) = pilot
@@ -16883,7 +16908,7 @@ async fn the_item_page_needs_inventory_view_and_its_writes_inventory_manage() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(STOCK_ITEM, Some("reader"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(text(&html).contains("Show stock (1)"), "{html}");
+    assert!(text(&html).contains("Show stock 1 item"), "{html}");
     assert!(
         !html.contains(r#"name="quantityDelta""#) && !html.contains("/release") && !html.contains("inventoryItemId="),
         "{html}"
@@ -16938,8 +16963,8 @@ async fn a_refused_adjustment_is_its_form_again_with_why() {
     let (status, _, html) = pilot.send(post(url, "seller", &body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let page = text(&html);
-    assert!(page.contains("Enter a whole number other than 0, like -1 or 5.") && page.contains("Enter a value."), "{page}");
-    assert!(html.contains("<html") && page.contains("Show stock (1)"), "the whole page without the script");
+    assert!(page.contains("Enter a whole number other than 0, like 5 or -1.") && page.contains("Enter a value."), "{page}");
+    assert!(html.contains("<html") && page.contains("Show stock 1 item"), "the whole page without the script");
     assert!(pilot.writes().is_empty());
     let attempt = new_attempt();
     let body = format!("inventoryMutationAttemptId={attempt}&quantityDelta=-9&reasonCode=lost&reason=Refused");
@@ -17027,7 +17052,7 @@ async fn a_sale_from_the_item_page_says_what_it_did_there() {
     let (_, headers, _) = pilot.send(post("/account/inventory/items/inv_1/sale", "seller", &sale(5), false)).await;
     let to = headers[header::LOCATION].to_str().unwrap().to_owned();
     let (_, _, html) = pilot.send(get(&to, Some("seller"))).await;
-    assert!(text(&html).contains("2 sold. 3 could not be recorded."), "{html}");
+    assert!(text(&html).contains("2 recorded as sold. 3 couldn&#39;t be taken out of stock."), "{html}");
     assert!(html.contains(r#"href="/account/sales/ord_1""#), "{html}");
     let body = format!("idempotencyKey={}&quantity=1&channel=other&note=Refused&collisionMode=protect-orders", new_attempt());
     let (status, _, html) = pilot.send(post("/account/inventory/items/inv_1/sale", "seller", &body, true)).await;
@@ -21307,8 +21332,10 @@ fn turnaround_fees(known: u64, not_reported: u64, not_allocated: u64, sale_to_li
 /// one failed, one in transit since Monday the 26th with no provider reference, one paid, with
 /// Settlement's summary of them: the one in transit arrives first, the other two are blocked, and
 /// only an account that may request can. `busy_banker`'s summary is past Settlement's cap, so it
-/// leaves the next payout and the blocked ones out. The wallet's activity: a sale and the
-/// adjustment `WADJ-1`, which is the only one the account has. A preview of 1.00 is refused below the
+/// leaves the next payout and the blocked ones out. The wallet's activity, which adds up to the
+/// balance: a sale, a dispute of its payment that was won, its three payouts with the failed one's
+/// money returned, a purchase, and, pending, the adjustment `WADJ-1`; `WADJ-2` to `WADJ-4` are
+/// under review, not applied and reversed. A preview of 1.00 is refused below the
 /// minimum; Request a payout of 13.00 is refused for the policy's hold, and any other is `pyo_new`,
 /// at position 42.
 fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Response> {
@@ -21329,15 +21356,29 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
             "account_id": "acc_seller", "currency_code": "usd", "available_balance_amount": "26.83", "pending_balance_amount": "106.96",
         }))
         .into_response(),
-        ("GET", "/api/settlement/wallet/entries") => Json(json!({ "items": [
-            { "ledger_entry_id": "led_sale", "kind": "sale", "direction": "credit", "amount": "56.83", "currency_code": "usd",
-              "funds_status": "available", "description": "Sale of Charizard", "posted_at": "2026-10-20T15:00:00.000Z",
-              "adjustment_display_reference": null },
-            { "ledger_entry_id": "led_adj", "kind": "adjustment", "direction": "credit", "amount": "30.00", "currency_code": "usd",
-              "funds_status": "pending", "description": null, "posted_at": "2026-10-21T15:00:00.000Z",
-              "adjustment_display_reference": "WADJ-1" },
-        ], "total": 2, "count": 2 }))
-        .into_response(),
+        ("GET", "/api/settlement/wallet/entries") => {
+            let entry = |id: &str, kind: &str, direction: &str, amount: &str, more: Value| {
+                let mut entry = json!({ "ledger_entry_id": id, "kind": kind, "direction": direction, "amount": amount,
+                    "currency_code": "usd", "funds_status": "available", "order_id": null, "payment_id": null, "payout_id": null,
+                    "description": "Posted for led_internal by an operator", "posted_at": "2026-10-23T15:00:00.000Z",
+                    "adjustment_display_reference": null });
+                entry.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+                entry
+            };
+            Json(json!({ "items": [
+                entry("led_purchase", "platform-purchase", "debit", "10.00", json!({ "payment_id": "pay_1" })),
+                entry("led_moving", "payout", "debit", "10.00", json!({ "payout_id": "pyo_moving" })),
+                entry("led_paid", "payout", "debit", "10.00", json!({ "payout_id": "pyo_paid" })),
+                entry("led_back", "payout-reversal", "credit", "10.00", json!({ "payout_id": "pyo_failed" })),
+                entry("led_failed", "payout", "debit", "10.00", json!({ "payout_id": "pyo_failed" })),
+                entry("led_won", "adjustment", "credit", "12.00", json!({ "order_id": "ord_sold", "payment_id": "pay_2" })),
+                entry("led_disputed", "adjustment", "debit", "12.00", json!({ "order_id": "ord_sold", "payment_id": "pay_2" })),
+                entry("led_adj", "adjustment", "credit", "30.00",
+                    json!({ "funds_status": "pending", "adjustment_display_reference": "WADJ-1", "posted_at": "2026-10-21T15:00:00.000Z" })),
+                entry("led_sale", "sale", "credit", "56.83", json!({ "order_id": "ord_sold", "posted_at": "2026-10-20T15:00:00.000Z" })),
+            ], "total": 9, "count": 9 }))
+            .into_response()
+        }
         ("GET", "/api/settlement/payouts") => {
             let complete = session != "busy_banker";
             let blocked = |id: &str, reason: &str, kind: &str, next: &str| {
@@ -21393,12 +21434,18 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
                 one["last_reconciled_at"] = json!("2026-10-24T15:30:00.000Z");
             }
             if one["status"] == "requested" {
+                // The money is in the seller's Stripe account; the payout to their bank is not made.
+                one["provider_transfer_reference"] = json!("tr_2");
                 one["note"] = json!("Rent for November");
             }
             Json(one).into_response()
         }
-        ("GET", "/api/settlement/wallet/adjustments/WADJ-1") => Json(json!({
-            "status": "posted", "display_reference": "WADJ-1", "direction": "credit", "amount": "30.00", "currency_code": "usd",
+        ("GET", path @ ("/api/settlement/wallet/adjustments/WADJ-1"
+            | "/api/settlement/wallet/adjustments/WADJ-2"
+            | "/api/settlement/wallet/adjustments/WADJ-3"
+            | "/api/settlement/wallet/adjustments/WADJ-4")) => Json(json!({
+            "status": match &path[path.len() - 1..] { "1" => "posted", "2" => "requested", "3" => "rejected", _ => "reversed" },
+            "display_reference": &path[path.len() - 6..], "direction": "credit", "amount": "30.00", "currency_code": "usd",
             "reason_code": "goodwill-cash-credit", "requested_at": "2026-10-21T15:00:00.000Z", "posted_at": "2026-10-21T15:05:00.000Z",
             "available_balance_before": "0.00", "available_balance_after": "30.00", "reversed_at": null,
             "reversal_of_display_reference": null, "reversed_by_display_reference": null,
@@ -21486,8 +21533,11 @@ fn payout_setup_api(session: &str, method: &Method, uri: &Uri) -> Option<Respons
             let advisory = if restricted { json!([{ "id": "identity-and-business", "count": 1 }]) } else { json!([]) };
             Json(json!({
                 "missing_requirement_groups": groups, "advisory_requirement_groups": advisory,
-                "steps": [step("payout-setup", "Payout setup", if ready { "ready" } else { "not-started" }),
-                          step("payout-destination", "Payout destination", if ready { "ready" } else { "needs-attention" })],
+                "steps": [
+                    step("payout-setup", "Payout setup", if ready { "ready" } else if restricted { "pending" } else { "not-started" }),
+                    step("payout-capability", "Payouts enabled", if ready { "ready" } else { "needs-attention" }),
+                    step("payout-destination", "Payout destination", if ready { "ready" } else { "needs-attention" }),
+                ],
             }))
             .into_response()
         }
@@ -21515,28 +21565,20 @@ async fn payout_setup_shows_the_status_what_it_needs_and_stripes_form() {
     let (status, headers, html) = pilot.send(get(PAYOUT_SETUP, Some("setter"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Settlement Payout setup Keep payout destination"), "{shown}");
-    assert!(shown.contains("Not started Start payout setup Add the required account and payout destination details"), "{shown}");
-    assert!(shown.contains("Set up payouts") && shown.contains("Last checked: Not checked yet"), "{shown}");
-    // Not ready and something to do (Settlement's `complete_requirements`): the groups' words.
-    assert!(shown.contains("Payout setup details need attention Open payout setup to complete: Verification review."), "{shown}");
-    assert!(
-        shown.contains("Payout setup: not-started.") && shown.contains("Payout destination: needs-attention."),
-        "the steps: {shown}"
-    );
-    assert!(
-        shown.contains("Support details 2 provider details available")
-            && shown.contains("Verification review: 2 detail(s) need attention"),
-        "{shown}"
-    );
+    assert!(shown.contains("Payout setup Where we send the money from your sales."), "{shown}");
+    // One status and one thing to do: the form below. What is missing and the steps are for a setup
+    // that has started.
+    assert!(shown.contains("Set up payouts Add your details below"), "{shown}");
+    assert!(shown.contains("Not checked yet Check now") && shown.contains("Contact support"), "{shown}");
+    assert!(!shown.contains("still needed") && !shown.contains("Setup progress"), "{shown}");
     assert!(
         html.contains(r#"name="intent" value="refresh-payout-setup""#) && html.contains(r#"name="mode" value="setup""#),
         "{html}"
     );
     // Stripe's onboarding form, its session from the pilot; no notifications without a provider account.
     assert!(html.contains("/account/desk/settings/session?which=onboarding"), "{html}");
-    assert!(!html.contains("which=notifications") && !shown.contains("Manage details"), "{html}");
-    assert!(shown.contains("Loading secure payout setup"), "{shown}");
+    assert!(!html.contains("which=notifications") && !shown.contains("Change payout details"), "{html}");
+    assert!(shown.contains("Your payout details") && shown.contains("Loading Stripe’s secure form"), "{shown}");
     // Connect.js's sources on this page, and the opener Stripe's sign-in needs (todd-skelton/corten#318).
     let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
     assert!(
@@ -21558,26 +21600,31 @@ async fn restricted_payout_setup_says_why_offers_support_and_manages_with_a_prov
     let (status, _, html) = pilot.send(get(PAYOUT_SETUP, Some("restricted_setter"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Needs attention Payout setup needs attention."), "{shown}");
-    assert!(shown.contains("Payout setup is restricted Required payout details are overdue."), "past_due: {shown}");
+    assert!(shown.contains("Payouts are paused Some details Stripe asked for are overdue."), "past_due: {shown}");
     assert!(shown.contains("Contact support"), "{shown}");
-    assert!(shown.contains("Upcoming payout requirements"), "{shown}");
-    assert!(html.contains("<details") && html.contains(" open"), "restricted opens the fold: {html}");
-    assert!(shown.contains("Payout destination Missing") && shown.contains("Act by"), "{shown}");
+    assert!(shown.contains("What’s still needed Finish by Nov"), "{shown}");
+    assert!(shown.contains("Payout account Add or confirm where we send your money."), "{shown}");
+    assert!(shown.contains("Needed later These don’t stop your payouts today. Identity and business details"), "{shown}");
+    // The approval is Stripe's to give, so it is not the seller's to do.
+    assert!(
+        shown.contains("Setup progress Start payout setup Done Approved for payouts Not yet Payout account added To do"),
+        "{shown}"
+    );
     assert!(html.contains("which=notifications") && html.contains("which=onboarding"), "{html}");
-    assert!(html.contains(r#"href="/account/desk/settings?mode=manage""#) && shown.contains("Manage details"), "{html}");
+    assert!(html.contains(r#"href="/account/desk/settings?mode=manage""#) && shown.contains("Change payout details"), "{html}");
 
     let (_, _, html) = pilot.send(get(&format!("{PAYOUT_SETUP}?mode=manage"), Some("restricted_setter"))).await;
-    assert!(html.contains("which=management") && text(&html).contains("Manage payout details"), "{html}");
-    assert!(html.contains(r#"name="mode" value="management""#) && text(&html).contains("Setup view"), "{html}");
+    assert!(html.contains("which=management") && text(&html).contains("Change payout details"), "{html}");
+    assert!(html.contains(r#"name="mode" value="management""#) && text(&html).contains("Back to payout setup"), "{html}");
     // Management without a provider account is setup (`resolvePayoutSetupMode`).
     let (_, _, html) = pilot.send(get(&format!("{PAYOUT_SETUP}?mode=manage"), Some("setter"))).await;
     assert!(html.contains("which=onboarding") && !html.contains("which=management"), "{html}");
 
-    // Ready: no form, Request payout instead.
+    // Ready: no form and nothing left to list, Request a payout instead.
     let (_, _, html) = pilot.send(get(PAYOUT_SETUP, Some("banker"))).await;
     let shown = text(&html);
-    assert!(shown.contains("Payouts are ready You can request payouts") && shown.contains("Request payout"), "{shown}");
+    assert!(shown.contains("Payouts are ready You can request a payout") && shown.contains("Request a payout"), "{shown}");
+    assert!(!shown.contains("Setup progress") && !shown.contains("still needed"), "{shown}");
     assert!(!html.contains("which=onboarding") && html.contains("which=notifications"), "{html}");
 }
 
@@ -21587,7 +21634,7 @@ async fn payout_setup_needs_payouts_setup_and_a_visitor_signs_in() {
     let (status, _, html) = pilot.send(get(&format!("{PAYOUT_SETUP}?mode=manage"), Some("payout_reader"))).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let shown = text(&html);
-    assert!(shown.contains("Use a payout-enabled account for setup") && shown.contains("Use a different account"), "{shown}");
+    assert!(shown.contains("This account can’t change payout setup") && shown.contains("Use a different account"), "{shown}");
     assert!(html.contains("returnTo=%2Faccount%2Fdesk%2Fsettings%3Fmode%3Dmanage"), "{html}");
     let (status, _, _) = pilot.send(post(PAYOUT_SETUP, "payout_reader", "intent=refresh-payout-setup", false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
@@ -21609,7 +21656,7 @@ async fn refresh_reads_the_page_after_it_or_goes_back_once_setup_is_ready() {
     let to = headers[header::LOCATION].to_str().unwrap().to_owned();
     assert!(to.starts_with("/account/desk/settings?mode=manage&setup=updated&afterWrite="), "{to}");
     let (_, _, html) = pilot.send(get(&to, Some("setter"))).await;
-    assert!(text(&html).contains("Setup status checked Payout setup status was refreshed."), "{html}");
+    assert!(text(&html).contains("We checked your payout setup again."), "{html}");
     let read =
         pilot.stand.calls.lock().unwrap().iter().rev().find(|c| c.path == "/api/settlement/payout-readiness").cloned().unwrap();
     assert_eq!(waits_for(&read.headers).as_deref(), Some("51"), "read after the refresh");
@@ -21695,38 +21742,46 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(MONEY, Some("banker"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("Money at a glance") && html.contains("$26.83") && html.contains("$106.96 pending"), "{html}");
-    for amount in ["$26.83", "$9.73"] {
-        assert!(
-            html.contains(&format!(r#"<dd class="money-page__number"><span class="numeric-value__amount">{amount}</span></dd>"#)),
-            "{html}"
-        );
-    }
-    assert!(html.contains("$106.96 pending</dd>"), "{html}");
+    let shown = text(&html);
+    assert!(shown.contains("Available balance $26.83 $106.96 pending"), "{shown}");
     // Settlement's next payout and blocked ones, as it answers them.
-    assert!(html.contains("$9.73") && html.contains("Estimated by Oct 29, 2026"), "the next payout: {html}");
-    assert!(html.contains("2 payouts need attention"), "the failed one and the one with no provider reference: {html}");
-    assert!(
-        html.contains(r#"data-blocked-payout="pyo_failed""#) && html.contains("Bank account temporarily unavailable"),
-        "{html}"
-    );
-    assert!(html.contains(r#"data-blocked-payout="pyo_moving""#) && html.contains("Awaiting payout confirmation"), "{html}");
-    assert!(html.contains(r#"value="retry""#) && html.contains(r#"value="run-reconciliation""#), "each one's next step: {html}");
-    assert!(!html.contains(r#"data-blocked-payout="pyo_paid""#), "{html}");
-    assert!(
-        html.contains(r#"commandfor="payout-breakdown-pyo_paid""#) && html.contains(r#"<dialog id="payout-breakdown-pyo_paid""#),
-        "{html}"
-    );
-    let (_, breakdown) = html.split_once(r#"<dialog id="payout-breakdown-pyo_paid""#).unwrap();
-    let (breakdown, _) = breakdown.split_once("</dialog>").unwrap();
-    for amount in ["$10.00", "$0.27", "$9.73"] {
-        assert!(breakdown.contains(&format!(r#"<dd><span class="numeric-value__amount">{amount}</span></dd>"#)), "{breakdown}");
+    assert!(shown.contains("Next payout $9.73 Estimated by Oct 29, 2026"), "{shown}");
+    assert!(shown.contains("Payouts to look at $9.73 Failed"), "the ones to act on come first: {shown}");
+    let blocked = |id: &str| {
+        let (_, row) = html.split_once(&format!(r#"data-blocked-payout="{id}""#)).unwrap_or_else(|| panic!("{id}: {html}"));
+        row.split_once("</li>").unwrap().0.to_owned()
+    };
+    // A failed one says its money is back only because the wallet shows it, and offers no other
+    // payout, which Settlement refuses for a week.
+    let failed = blocked("pyo_failed");
+    let words = text(&failed);
+    assert!(words.contains("$9.73 Failed") && words.contains("Reason: Bank account temporarily unavailable"), "{words}");
+    assert!(words.contains("The money is back in your available balance."), "{words}");
+    assert!(words.contains("You can’t request another payout for a week"), "{words}");
+    assert!(failed.contains(r#"href="/account/desk/settings?mode=manage""#) && !failed.contains("<form"), "{failed}");
+    let moving = blocked("pyo_moving");
+    assert!(text(&moving).contains("Not confirmed yet") && moving.contains(r#"value="run-reconciliation""#), "{moving}");
+    assert!(!html.contains(r#"data-blocked-payout="pyo_paid""#) && !html.contains(r#"value="retry""#), "{html}");
+    // Every payout, by what reaches the seller and the last thing that happened to it.
+    for says in ["$9.73 Failed Oct 23, 2026", "$9.73 On the way Sent Oct 26, 2026", "$9.73 Paid Oct 24, 2026"] {
+        assert!(shown.contains(says), "{says}: {shown}");
     }
-    assert!(html.contains("Sale of Charizard") && html.contains("Wallet adjustment"), "the activity: {html}");
-    assert!(html.contains(r#"<span class="numeric-value__amount">$56.83</span>"#), "{html}");
-    assert!(html.contains("drawer=wallet-adjustment&amp;entity=WADJ-1"), "the adjustment's breakdown: {html}");
-    assert!(html.contains("Minimum · $5.00") && html.contains("Full available · $26.83"), "the policy's amounts: {html}");
-    assert!(html.contains("Manage payout account") && !html.contains("Finish payout setup"), "setup is done: {html}");
+    // What moved the balance, which way, and where it came from; never an entry's own description.
+    for says in [
+        "Purchase paid from your balance Oct 23, 2026 −$10.00",
+        "Payout Oct 23, 2026 −$10.00 See payout",
+        "Payout returned Oct 23, 2026 +$10.00 See payout",
+        "Payment dispute Oct 23, 2026 −$12.00",
+        "Payment dispute money returned Oct 23, 2026 +$12.00",
+        "Balance correction Pending Oct 21, 2026 +$30.00 See details",
+        "Sale Oct 20, 2026 +$56.83",
+    ] {
+        assert!(shown.contains(says), "{says}: {shown}");
+    }
+    assert!(!shown.contains("led_internal") && !shown.contains("See sale"), "{shown}");
+    assert!(html.contains("drawer=wallet-adjustment&amp;entity=WADJ-1"), "the correction's breakdown: {html}");
+    assert!(shown.contains("Minimum, $5.00") && shown.contains("All of it, $26.83"), "the policy's amounts: {shown}");
+    assert!(shown.contains("Manage payout account") && !shown.contains("Finish payout setup"), "setup is done: {shown}");
     assert!(!html.contains(r#"id="adjustment-dialog""#), "no adjustment open: {html}");
 
     let mut req = get(MONEY, Some("banker"));
@@ -21742,18 +21797,27 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
 
     let (status, _, html) = pilot.send(get(MONEY, Some("payout_reader"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(!html.contains(r#"value="retry""#) && !html.contains("Manage payout account"), "a reader's page: {html}");
-    let preview = html.find("Preview payout</button>").map(|i| &html[i.saturating_sub(80)..i]).unwrap_or_default();
-    assert!(preview.contains("disabled"), "a reader may not request: {preview}");
-    assert!(text(&html).contains("Request permission is required to request a"), "Settlement's reason: {html}");
+    let shown = text(&html);
+    assert!(
+        !html.contains(r#"value="run-reconciliation""#) && !html.contains("/account/desk/settings"),
+        "a reader's page: {html}"
+    );
+    // A form nobody may send is not drawn: the page says why there is none.
+    assert!(!html.contains(r#"value="preview-payout""#), "{html}");
+    assert!(
+        shown.contains("You can’t request a payout right now Your role on this account doesn&#39;t include requesting payouts."),
+        "Settlement's reason: {shown}"
+    );
 
     // Past Settlement's cap the summary leaves out the next payout and the blocked ones, and says so.
     let (status, _, html) = pilot.send(get(MONEY, Some("busy_banker"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Payout history is incomplete"), "{shown}");
-    assert!(html.contains(r#"<dd class="money-page__number">Payout history is incomplete"#), "{html}");
-    assert!(!shown.contains("Estimated by") && !html.contains("data-blocked-payout"), "{html}");
+    assert!(shown.contains("Your next payout isn’t shown here You have 251 payouts,"), "{shown}");
+    assert!(shown.contains("Sale Oct 20, 2026 +$56.83 See sale"), "one who may open sales can open this one: {shown}");
+    assert!(shown.contains("Payment dispute Oct 23, 2026 −$12.00 See sale"), "a dispute names the sale it is about: {shown}");
+    assert!(html.contains(r#"href="/account/sales/ord_sold""#), "{html}");
+    assert!(!shown.contains("Estimated by") && !shown.contains("Next payout") && !html.contains("data-blocked-payout"), "{html}");
 
     let (status, _, _) = pilot.send(get(MONEY, Some("buyer"))).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "without payouts.view");
@@ -21880,12 +21944,25 @@ async fn a_wallet_adjustment_the_address_names_opens_its_breakdown() {
         html.contains("connect:ui.dialog.modalClosedBy($t,@close,$s)") && html.contains(r#"<a data-ref="close""#),
         "Escape goes to Close's address: {html}"
     );
-    assert!(html.contains("Wallet adjustment WADJ-1") && html.contains("Goodwill credit"), "{html}");
-    assert!(html.contains("Resulting available balance") && html.contains("$30.00"), "{html}");
-    assert!(html.contains(r#"<dd><span class="numeric-value__amount">$30.00</span></dd>"#), "{html}");
+    let shown = text(&html);
+    assert!(shown.contains("Balance correction WADJ-1") && shown.contains("Goodwill credit"), "{shown}");
+    assert!(shown.contains("We corrected your balance."), "{shown}");
+    for (reference, says) in [
+        ("WADJ-2", "We’re reviewing this correction."),
+        ("WADJ-3", "We didn’t make this correction, so it didn’t change your balance."),
+        ("WADJ-4", "We made this correction, then took it back."),
+    ] {
+        let page = format!("{MONEY}?drawer=wallet-adjustment&entity={reference}");
+        let (_, _, html) = pilot.send(get(&page, Some("banker"))).await;
+        let shown = text(&html);
+        assert!(shown.contains(says) && !shown.contains("We corrected your balance."), "{reference}: {shown}");
+    }
+    let (_, _, html) = pilot.send(get(&format!("{MONEY}?drawer=wallet-adjustment&entity=WADJ-1"), Some("banker"))).await;
+    let shown = text(&html);
+    assert!(shown.contains("Amount +$30.00") && shown.contains("Available balance after $30.00"), "{shown}");
     let (status, _, html) = pilot.send(get(&format!("{MONEY}?drawer=wallet-adjustment&entity=WADJ-9"), Some("banker"))).await;
     assert_eq!(status, StatusCode::OK, "one the account has not is the page without it");
-    assert!(!html.contains("Wallet adjustment WADJ-9"), "{html}");
+    assert!(!html.contains("Balance correction WADJ-9"), "{html}");
 }
 
 #[tokio::test]
@@ -21895,15 +21972,17 @@ async fn a_payout_is_previewed_then_confirmed_with_its_attempt() {
     let (status, _, html) =
         pilot.send(post(MONEY, "banker", "intent=preview-payout&amount=%241%2C299.50&note=Rent", false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("Confirm payout") && html.contains("$1,299.50") && html.contains("$21.83 available after"), "{html}");
+    let shown = text(&html);
+    assert!(shown.contains("Check your payout Payout amount $1,299.50 Payout fee −$0.27"), "{shown}");
+    assert!(shown.contains("You’ll have $21.83 left") && shown.contains("Confirm payout Change it Cancel"), "{shown}");
+    assert!(!html.contains(r#"value="preview-payout""#), "one step at a time: {html}");
     assert!(html.contains(r#"name="note" value="Rent""#), "the note goes with it: {html}");
     let (status, _, html) = pilot.send(post(MONEY, "banker", "intent=preview-payout&quickAmount=minimum&amount=", false)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains(r#"name="amount" value="5.00""#), "Settlement's resolved amount is what Confirm sends: {html}");
     let (_, _, html) = pilot.send(post(MONEY, "banker", "intent=preview-payout&quickAmount=available&amount=", false)).await;
     assert!(html.contains("Recent sales are held until delivery and risk checks clear."), "why it cannot be: {html}");
-    let confirm = html.find("Confirm payout</button>").map(|i| &html[i.saturating_sub(60)..i]).unwrap_or_default();
-    assert!(confirm.contains("disabled"), "{confirm}");
+    assert!(!html.contains(r#"value="confirm-payout""#) && html.contains(r#"value="edit-payout""#), "nothing to confirm: {html}");
     let previews: Vec<Value> = money_writes(&pilot).into_iter().map(|(_, body, _)| body).collect();
     assert_eq!(
         previews,
@@ -21913,11 +21992,12 @@ async fn a_payout_is_previewed_then_confirmed_with_its_attempt() {
     let (status, _, html) = pilot.send(post(MONEY, "banker", "intent=preview-payout&amount=1.00", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("Enter an amount above the minimum payout."), "Settlement's words: {html}");
-    assert!(html.contains(r#"name="amount" value="1.00""#), "the amount stays: {html}");
+    let kept = |html: &str, value: &str| html.contains(&format!(r#"type="text" value="{value}""#));
+    assert!(kept(&html, "1.00"), "the amount stays: {html}");
 
     let (status, _, html) = pilot.send(post(MONEY, "banker", "intent=edit-payout&amount=5.00&note=Rent", false)).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains(r#"name="amount" value="5.00""#) && html.contains(r#"value="Rent""#), "{html}");
+    assert!(kept(&html, "5.00") && kept(&html, "Rent"), "{html}");
 
     let body = format!("intent=confirm-payout&amount=5.00&note=Rent&attempt={ATTEMPT}");
     post_write_outcomes();
@@ -21930,7 +22010,7 @@ async fn a_payout_is_previewed_then_confirmed_with_its_attempt() {
     let (status, _, html) = pilot.send(get(&to, Some("banker"))).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{html}");
     assert_eq!(post_write_outcomes(), [("read_pending", "refreshable-catching-up", "fresh-write-read-transient", String::new())]);
-    assert!(text(&html).contains("Preparing payout"), "{html}");
+    assert!(text(&html).contains("Getting your payout ready"), "{html}");
     assert!(html.contains(r#"<noscript data-corten-read-again="2" data-corten-head>"#), "{html}");
     let (path, sent, key) = money_writes(&pilot).pop().unwrap();
     assert_eq!(path, "/api/settlement/payouts");
@@ -21940,7 +22020,7 @@ async fn a_payout_is_previewed_then_confirmed_with_its_attempt() {
     let (status, _, html) =
         pilot.send(post(MONEY, "banker", &format!("intent=confirm-payout&amount=13.00&attempt={ATTEMPT}"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(html.contains("We could not complete that action") && html.contains("Recent sales are held"), "{html}");
+    assert!(html.contains("That didn’t work") && html.contains("Recent sales are held"), "{html}");
     let (status, _, _) = pilot.send(post(MONEY, "banker", "intent=confirm-payout&amount=5.00&attempt=nope", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "no attempt, nothing sent");
     assert_eq!(money_writes(&pilot).iter().filter(|(p, ..)| p == "/api/settlement/payouts").count(), 2);
@@ -21954,40 +22034,34 @@ async fn a_payouts_page_shows_its_status_amounts_moments_and_timeline() {
     assert_eq!(status, StatusCode::OK, "{html}");
     assert_eq!(post_write_outcomes(), [("read_data", "none", "fresh", String::new())]);
     let words = text(&html);
-    assert!(words.contains("Payout PYO-pyo_paid") && words.contains("Net payout: $9.73"), "{words}");
-    assert!(words.contains("Payout account: Saved payout account"), "no note, no failure: {words}");
-    assert!(words.contains("$10.00") && words.contains("$0.27") && words.contains("Completed"), "{words}");
-    for amount in ["$10.00", "$0.27", "$9.73"] {
-        assert!(html.contains(&format!(r#"<dd><span class="numeric-value__amount">{amount}</span></dd>"#)), "{html}");
-    }
-    assert!(html.contains("Net payout: $9.73</p>"), "{html}");
-    assert!(words.contains("Last provider check"), "{words}");
-    assert!(words.contains("The payout provider accepted the transfer."), "{words}");
+    assert!(words.contains("Payout PYO-pyo_paid") && words.contains("Paid $9.73 was paid to your payout account."), "{words}");
+    assert!(words.contains("Payout amount $10.00 Payout fee −$0.27 You get $9.73"), "{words}");
+    assert!(words.contains("Last checked Oct 24, 2026"), "{words}");
     // The kit's Steps as a timeline, an <ol> named by its label (no <nav>), every step done.
-    assert!(html.contains(r#"<div class="steps__steps steps__timeline"><ol aria-label="Status Timeline">"#), "{html}");
-    assert_eq!(words.matches("(done)").count(), 5, "every step done: {words}");
-    assert!(!words.contains("Payout requested") && !words.contains("needs review"), "{words}");
-    assert!(html.contains(r#"href="/account/desk/money""#), "Back to payouts: {html}");
+    assert!(html.contains(r#"<div class="steps__steps steps__timeline"><ol aria-label="Progress">"#), "{html}");
+    assert_eq!(words.matches("(done)").count(), 3, "every step done: {words}");
+    assert!(!words.contains("Your note") && !words.contains("Reason:"), "no note, no failure: {words}");
+    assert!(html.contains(r#"href="/account/desk/money""#), "Back to money: {html}");
 
     let (_, _, html) = pilot.send(get("/account/desk/payouts/pyo_failed", Some("banker"))).await;
     let words = text(&html);
-    assert!(words.contains("Needs attention") && words.contains("Bank account temporarily unavailable"), "{words}");
-    assert!(words.contains("Payout account needs review"), "{words}");
-    assert!(html.contains(r#"href="/account/desk/settings?mode=manage""#), "Review payout details is the pilot's: {html}");
+    assert!(words.contains("This payout failed") && words.contains("Reason: Bank account temporarily unavailable"), "{words}");
+    // This page does not read the wallet, so it says where the money goes, not that it is there.
+    assert!(words.contains("its money goes back to your available balance") && !words.contains("The money is back"), "{words}");
+    assert!(words.contains("Would have been sent $9.73") && !words.contains("You get"), "{words}");
+    assert!(html.contains(r#"href="/account/desk/settings?mode=manage""#), "Check payout account: {html}");
     assert!(html.contains(r#"href="/account/support""#), "Contact support is the pilot's: {html}");
     // The last step failed, drawn with the kit's failed mark and read with its words.
-    assert!(html.contains(r#"<li class="steps__failed">"#), "{html}");
-    assert!(words.contains("Needs attention (failed) Bank account temporarily unavailable"), "{words}");
+    assert!(html.contains(r#"<li class="steps__failed">"#) && words.contains("Failed (failed)"), "{html}");
+    let (_, _, html) = pilot.send(get("/account/desk/payouts/pyo_failed", Some("payout_reader"))).await;
+    assert!(!html.contains("/account/desk/settings"), "one who may not change the account is not sent to it: {html}");
 
     let (_, _, html) = pilot.send(get("/account/desk/payouts/pyo_noted?requested=1", Some("banker"))).await;
     let words = text(&html);
-    assert!(
-        words.contains("Payout requested") && words.contains("$9.73 is being sent to your saved payout destination."),
-        "{words}"
-    );
-    assert!(words.contains("Rent for November"), "the seller's note: {words}");
-    assert!(words.contains("Waiting for provider transfer reference"), "{words}");
-    assert!(html.contains(r#"aria-current="step""#), "the last step is the current one: {html}");
+    assert!(words.contains("Payout requested We’ll send $9.73 to your saved payout account."), "{words}");
+    assert!(words.contains("Your note Rent for November"), "the seller's note: {words}");
+    assert!(words.contains("Not sent yet"), "{words}");
+    assert!(html.contains(r#"aria-current="step""#), "sending is the current step: {html}");
 
     let mut req = get("/account/desk/payouts/pyo_moving", Some("banker"));
     req.headers_mut().insert(header::ACCEPT, "application/json".parse().unwrap());
@@ -22035,15 +22109,15 @@ async fn a_status_check_says_what_settlement_did_and_each_write_needs_its_permis
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(post(MONEY, "banker", "intent=run-reconciliation", false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("Payout status check queued") && html.contains("Checked 1 payout with the provider."), "{html}");
+    assert!(text(&html).contains("We’re checking your payouts") && !html.contains("with the provider"), "{html}");
     assert_eq!(money_writes(&pilot)[0].1, json!({ "limit": 100 }));
 
     let (status, _, html) = pilot.send(post(MONEY, "payout_reader", "intent=retry", false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    assert!(html.contains("You do not have permission to retry or reconcile payouts."), "{html}");
+    assert!(html.contains("Your role on this account doesn’t include checking payouts."), "{html}");
     let (status, _, html) = pilot.send(post(MONEY, "payout_reader", "intent=preview-payout&amount=5", false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    assert!(html.contains("You do not have permission to request payouts."), "{html}");
+    assert!(html.contains("Your role on this account doesn’t include requesting payouts."), "{html}");
     assert_eq!(money_writes(&pilot).len(), 1, "nothing sent for either");
 
     let (status, headers, _) = pilot.send(post(MONEY, "banker", "intent=forget", false)).await;

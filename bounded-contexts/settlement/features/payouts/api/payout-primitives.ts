@@ -16,7 +16,16 @@ import {
   SettlementDomainError,
 } from "../../../support/runtime-support/common";
 import { classifySettlementProviderError, type SettlementOperationsRecorder } from "./operations";
-import { getPayout, listActivePayoutIdsInUtcMonth } from "../read-model/queries";
+import {
+  getPayout,
+  listActivePayoutIdsInUtcMonth,
+  listSettlementProviderOperationsForPayout,
+  recordSettlementProviderIdempotencyKey,
+  recordSettlementProviderOperationFailed,
+  recordSettlementProviderOperationPending,
+  recordSettlementProviderOperationSucceeded,
+  type SettlementProviderOperationRow,
+} from "../read-model/queries";
 import {
   decidePayout,
   evolvePayout,
@@ -49,6 +58,12 @@ export type PayoutAggregates = Readonly<{
 
 export type PayoutPrimitives = ReturnType<typeof createPayoutPrimitives>;
 
+/**
+ * What the provider said when that is why the payout failed: it refused the transfer, so no money left, or it
+ * reported the connected account's payout failed, so the money is back in that account.
+ */
+export type PayoutFailureCause = "transfer-refused" | "payout-failed";
+
 export function payoutDebitLedgerEntryId(payoutId: string): LedgerEntryId {
   return `led_payout_${payoutId}` as LedgerEntryId;
 }
@@ -63,6 +78,13 @@ export function payoutFeeDebitLedgerEntryId(payoutId: string): LedgerEntryId {
 
 function payoutFeeReversalLedgerEntryId(payoutId: string): LedgerEntryId {
   return `led_payout_fee_reversal_${payoutId}` as LedgerEntryId;
+}
+
+export function providerOperationByKind(
+  operations: readonly SettlementProviderOperationRow[],
+  operationKind: string,
+): SettlementProviderOperationRow | null {
+  return operations.find((operation) => operation.operation_kind === operationKind) ?? null;
 }
 
 export function payoutAmounts(value: object) {
@@ -305,7 +327,7 @@ export function createPayoutPrimitives(
       });
       if (payoutEvents.length === 0 && monthEvents.length === 0) {
         return {
-          payoutId: params.payoutId,
+          changed: false,
           version: payout.version,
           payout: requirePayoutSnapshot(payout.state, payout.version),
         };
@@ -331,7 +353,7 @@ export function createPayoutPrimitives(
         );
         const nextState = applyEvents(payout.state, evolvePayout, payoutEvents);
         return {
-          payoutId: params.payoutId,
+          changed: payoutEvents.length > 0,
           version: payout.version + payoutEvents.length,
           payout: requirePayoutSnapshot(nextState, payout.version + payoutEvents.length),
         };
@@ -344,6 +366,81 @@ export function createPayoutPrimitives(
     throw new SettlementDomainError("Payout failure did not converge.");
   }
 
+  /** The transfer a payout has on record, and whether it was returned to the platform. */
+  async function loadPayoutTransfer(payout: PayoutCommandSnapshot) {
+    const operations = await listSettlementProviderOperationsForPayout(deps.db, payout.payout_id);
+    const transfer = providerOperationByKind(operations, "platform-transfer-create");
+    return {
+      attempted: transfer !== null,
+      reference: payout.provider_transfer_reference ?? transfer?.provider_object_reference ?? null,
+      returned: providerOperationByKind(operations, "platform-transfer-reversal")?.status === "succeeded",
+      payoutAttempted:
+        payout.provider_payout_reference !== null ||
+        providerOperationByKind(operations, "connected-account-payout-create") !== null,
+    };
+  }
+
+  /**
+   * Makes sure the platform has a failed payout's money, returning its transfer when there is one. Answers why the
+   * payout needs review when that is not certain; the wallet is credited only when it is.
+   */
+  async function returnPayoutTransfer(
+    payout: PayoutCommandSnapshot,
+    transfer: Awaited<ReturnType<typeof loadPayoutTransfer>>,
+    cause: PayoutFailureCause | undefined,
+  ): Promise<string | null> {
+    if (transfer.returned) {
+      return null;
+    }
+    if (!transfer.reference) {
+      const nothingSent = cause === "transfer-refused" || (!transfer.attempted && cause === undefined);
+      return nothingSent ? null : "A payout that must not be sent has a transfer on record.";
+    }
+    if (transfer.payoutAttempted && cause !== "payout-failed") {
+      return "A payout that must not be sent has a transfer on record.";
+    }
+
+    const operationKey = `payout:${payout.payout_id}:transfer-reversal`;
+    const operation = {
+      operationKey,
+      providerName: deps.moneyMovementGateway.providerName,
+      operationKind: "platform-transfer-reversal",
+      accountId: payout.account_id,
+      payoutId: payout.payout_id,
+      idempotencyKey: `settlement:payout:${payout.payout_id}:transfer-reversal`,
+    };
+    const request = {
+      payoutId: payout.payout_id as PayoutId,
+      accountId: payout.account_id as AccountId,
+      providerTransferReference: transfer.reference,
+      amount: payout.net_amount,
+      idempotencyKey: operation.idempotencyKey,
+    };
+    await recordSettlementProviderOperationPending(deps.db, { ...operation, request });
+    let providerObjectReference: string;
+    try {
+      providerObjectReference = (await deps.moneyMovementGateway.reversePlatformTransfer(request))
+        .providerReversalReference;
+    } catch (error) {
+      await recordSettlementProviderOperationFailed(deps.db, {
+        operationKey,
+        errorMessage: providerErrorMessage(error, "Provider transfer reversal failed."),
+      });
+      return "The provider did not return a failed payout's transfer.";
+    }
+    await recordSettlementProviderOperationSucceeded(deps.db, { operationKey, providerObjectReference });
+    await recordSettlementProviderIdempotencyKey(deps.db, {
+      ...operation,
+      providerObjectReference,
+      createdAt: new Date().toISOString(),
+    });
+    return null;
+  }
+
+  /**
+   * Records the failure, then gives the wallet its money back once the platform has it. `changed` says whether this
+   * call recorded anything; `needsReview` that money is still unaccounted for, which reconciliation tries again.
+   */
   async function failPayoutAndReverseWallet(
     params: Readonly<{
       payoutId: string;
@@ -356,6 +453,7 @@ export function createPayoutPrimitives(
       netAmount?: string;
       feeAmount?: string;
       currencyCode?: string;
+      cause?: PayoutFailureCause;
     }>,
     context: EventStoreContext,
   ) {
@@ -380,6 +478,37 @@ export function createPayoutPrimitives(
     const amounts = payoutAmounts(payout);
     const failedAt = params.failedAt ?? new Date().toISOString();
     const result = await commitPayoutFailure({ ...params, failedAt }, context);
+    let changed = result.changed;
+    const outcome = (needsReview: boolean) => ({
+      payoutId: params.payoutId,
+      version: result.version,
+      payout: result.payout,
+      changed,
+      needsReview,
+    });
+
+    const transfer = await loadPayoutTransfer(result.payout);
+    const awaitsCredit =
+      (await getCommittedPayoutLedgerEntry(payout.account_id, payoutDebitLedgerEntryId(payout.payout_id))) !== null &&
+      (await getCommittedPayoutLedgerEntry(payout.account_id, payoutReversalLedgerEntryId(payout.payout_id))) === null;
+    const reviewReason = awaitsCredit
+      ? await returnPayoutTransfer(result.payout, transfer, params.cause)
+      : transfer.reference && !transfer.returned
+        ? "A closed payout still has a transfer that was not returned."
+        : null;
+    if (reviewReason) {
+      await recordOperation({
+        kind: "payout-review-required",
+        accountId: payout.account_id,
+        payoutId: payout.payout_id,
+        providerTransferReference: transfer.reference,
+        reason: reviewReason,
+      });
+      if (awaitsCredit) {
+        return outcome(true);
+      }
+    }
+
     const reversals = [
       {
         debitLedgerEntryId: payoutDebitLedgerEntryId(payout.payout_id),
@@ -423,6 +552,7 @@ export function createPayoutPrimitives(
           },
           context,
         );
+        changed = true;
       } catch (error) {
         if (!isDuplicateLedgerEntryError(error)) {
           throw error;
@@ -441,11 +571,7 @@ export function createPayoutPrimitives(
       });
     }
 
-    return {
-      payoutId: params.payoutId,
-      version: result.version,
-      payout: result.payout,
-    };
+    return outcome(reviewReason !== null);
   }
 
   return {

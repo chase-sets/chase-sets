@@ -623,6 +623,13 @@
     "center_unconfirmed": "Shipment actions are paused until we can confirm whether it was saved. Check again in a moment.",
     "copied": "Copied"
   },
+  "locations": {
+    "ships_from": "Ships from",
+    "no_address": "No address saved",
+    "code_hint": "Shown after the name, like Main shelf (MAIN).",
+    "edit": "Edit",
+    "archive_help": "You can’t add stock to an archived location or bring it back."
+  },
   "addresses": {
     "close": "Close",
     "cancel": "Cancel",
@@ -798,8 +805,8 @@
   "inventory": {
     "quantity": "Enter a whole number of 1 or more.",
     "price": "Enter a price like 12.50.",
-    "honor_role": "Only an account owner or manager can honor an offline sale.",
-    "honor_confirm": "Confirm what honoring this sale means for the affected orders.",
+    "honor_role": "Only an account owner or manager can keep a sale that cancels orders.",
+    "honor_confirm": "Confirm that you understand what happens to the affected orders.",
     "items_slow": "Inventory items are taking longer than expected. Reload this page in a moment.",
     "locations_slow": "Storage locations are taking longer than expected. Reload this page in a moment.",
     "pages": "Inventory item pages",
@@ -809,7 +816,19 @@
     "record_sale_for": "Record sale for {item}",
     "options": "Product options",
     "choose_option": "Choose an option",
-    "delta": "Enter a whole number other than 0, like -1 or 5.",
+    "delta": "Enter a whole number other than 0, like 5 or -1.",
+    "delta_hint": "For example, 5 adds five and -1 removes one.",
+    "hold_hint": "Held stock can’t be sold until you release it.",
+    "count_one": "{count} item",
+    "count_other": "{count} items",
+    "expires_in_days": "Expires in {count} days",
+    "why_order_cancelled": "The order was cancelled",
+    "why_checkout_cancelled": "The buyer left checkout",
+    "why_checkout_expired": "The buyer ran out of time at checkout",
+    "why_payment_deadline": "The buyer didn’t pay in time",
+    "why_collision": "The stock was sold somewhere else",
+    "why_written_off": "Not put back in stock",
+    "why_listing": "Added for a listing",
     "item_pending_title": "Inventory item is still updating",
     "item_pending": "Your change was saved. This page reads the item again in a moment.",
     "item_unverified": "Inventory item update could not be verified. Reload this page and try again."
@@ -1409,6 +1428,249 @@
     "history": {
       "title": "Label history",
       "description": "Codes and records to share with support."
+    }
+  },
+  "money": {
+    "description": "Your balance, your payouts and everything that moved your money.",
+    "figures": "Your balance and payouts",
+    "available": "Available balance",
+    "attention": "Payouts to look at",
+    "attention_title": "Payouts to look at",
+    "too_many_title": "Your next payout isn’t shown here",
+    "too_many_one": "You have {count} payout, more than this page can sum up. Check each payout’s status in the list below.",
+    "too_many_other": "You have {count} payouts, more than this page can sum up. Check each payout’s status in the list below.",
+    "checking": "We’re checking your payouts",
+    "checking_note": "Reload this page in a moment to see what changed.",
+    "failed_action": "That didn’t work",
+    "failed_note": "Nothing changed. Try again in a moment.",
+    "no_request": "Your role on this account doesn’t include requesting payouts.",
+    "no_check": "Your role on this account doesn’t include checking payouts.",
+    "request": {
+      "title": "Request a payout",
+      "unavailable": "You can’t request a payout right now",
+      "amount": "Payout amount",
+      "amount_hint": "Up to {amount}.",
+      "minimum": "Minimum, {amount}",
+      "all": "All of it, {amount}",
+      "note": "Note (optional)",
+      "note_hint": "Saved with the payout for your records.",
+      "review": "Review payout",
+      "fee_terms": "About the payout fee",
+      "seller_fees": "Seller fees"
+    },
+    "confirm": {
+      "title": "Check your payout",
+      "account": "It goes to your saved payout account.",
+      "after": "You’ll have {amount} left in your available balance.",
+      "blocked": "You can’t request this payout",
+      "confirm": "Confirm payout",
+      "edit": "Change it",
+      "cancel": "Cancel"
+    },
+    "amounts": {
+      "payout": "Payout amount",
+      "fee": "Payout fee",
+      "net": "You get",
+      "net_failed": "Would have been sent",
+      "note": "Your note"
+    },
+    "status": {
+      "requested": "Requested",
+      "sent": "On the way",
+      "paid": "Paid",
+      "failed": "Failed",
+      "unconfirmed": "Not confirmed yet",
+      "delayed": "Delayed"
+    },
+    "on": {
+      "sent": "Sent {date}"
+    },
+    "look": {
+      "failed": "This payout didn’t reach your payout account.",
+      "returned": "The money is back in your available balance.",
+      "returns": "When a payout fails, its money goes back to your available balance.",
+      "wait": "You can’t request another payout for a week after one fails.",
+      "unconfirmed": "It was sent, but we don’t have confirmation yet.",
+      "delayed": "It hasn’t been sent yet. You can’t request another payout until it is.",
+      "reason": "Reason: {reason}",
+      "check": "Check status",
+      "account": "Check payout account",
+      "support": "Contact support"
+    },
+    "payouts": {
+      "title": "Payouts",
+      "empty": "No payouts yet",
+      "empty_note": "Payouts you request show here with their status.",
+      "open": "See payout",
+      "open_named": "See payout {reference}"
+    },
+    "activity": {
+      "title": "Activity",
+      "empty": "Nothing has moved your balance yet",
+      "empty_note": "Sales, payouts and fees show here.",
+      "pending": "Pending",
+      "sale": "Sale",
+      "sale_change": "Sale change",
+      "shipping": "Shipping credit",
+      "shipping_change": "Shipping credit taken back",
+      "refund": "Refund to a buyer",
+      "refund_back": "Refund returned",
+      "purchase": "Purchase paid from your balance",
+      "purchase_back": "Purchase refund",
+      "label": "Shipping label",
+      "label_back": "Shipping label refund",
+      "payout": "Payout",
+      "payout_back": "Payout returned",
+      "payout_fee": "Payout fee",
+      "payout_fee_back": "Payout fee returned",
+      "fee": "Fee",
+      "fee_back": "Fee returned",
+      "authenticity": "Authenticity check fee",
+      "dispute": "Payment dispute",
+      "dispute_back": "Payment dispute money returned",
+      "adjustment": "Balance correction",
+      "other": "Other",
+      "see_sale": "See sale",
+      "see_payout": "See payout",
+      "see_details": "See details"
+    },
+    "correction": {
+      "title": "Balance correction {reference}",
+      "reviewing": "We’re reviewing this correction. Contact support if you have a question about it.",
+      "not_applied": "We didn’t make this correction, so it didn’t change your balance.",
+      "applied": "We corrected your balance. Contact support if it doesn’t look right.",
+      "reversed": "We made this correction, then took it back. Contact support if that doesn’t look right.",
+      "amount": "Amount",
+      "reason": "Reason",
+      "requested": "Requested",
+      "after": "Available balance after",
+      "close": "Close"
+    },
+    "payout": {
+      "back": "Back to money",
+      "requested_title": "Payout requested",
+      "requested": "We’ll send {amount} to your saved payout account. Most payouts arrive within 1 to 3 business days of being sent.",
+      "sent_title": "On the way",
+      "sent": "{amount} is on its way to your saved payout account. Most payouts arrive within 1 to 3 business days.",
+      "paid_title": "Paid",
+      "paid": "{amount} was paid to your payout account.",
+      "failed_title": "This payout failed",
+      "amounts": "Amounts",
+      "progress": "Progress",
+      "step_requested": "Requested",
+      "step_sent": "Sent",
+      "step_paid": "Paid",
+      "step_failed": "Failed",
+      "not_sent": "Not sent yet",
+      "arrives": "Usually within 1 to 3 business days",
+      "checked": "Last checked {time}",
+      "preparing": "Getting your payout ready",
+      "preparing_note": "Your request is in. This page updates by itself in a moment."
+    }
+  },
+  "payout_account": {
+    "title": "Payout setup",
+    "description": "Where we send the money from your sales.",
+    "back": "Back to money",
+    "change": "Change payout details",
+    "back_to_setup": "Back to payout setup",
+    "checked_now": "We checked your payout setup again.",
+    "last_checked": "Last checked {time}",
+    "never_checked": "Not checked yet",
+    "check_now": "Check now",
+    "check_again": "Check again",
+    "support": "Contact support",
+    "try_again": "Try again",
+    "check_failed": "We couldn’t check your payout setup",
+    "ready": {
+      "title": "Payouts are ready",
+      "note": "You can request a payout from your available balance.",
+      "action": "Request a payout"
+    },
+    "start": {
+      "title": "Set up payouts",
+      "note": "Add your details below so we can send you the money from your sales."
+    },
+    "unfinished": {
+      "title": "Finish your payout setup",
+      "note": "You can’t request a payout until this is done."
+    },
+    "destination": {
+      "title": "Add where to send your money",
+      "note": "Add a payout account below so we can send your money."
+    },
+    "reviewing": {
+      "title": "Stripe is checking your details",
+      "note": "There’s nothing for you to do right now. Check again later."
+    },
+    "ours": {
+      "title": "We need to finish this for you",
+      "note": "Contact support and we’ll complete your payout setup."
+    },
+    "paused": {
+      "title": "Payouts are paused",
+      "overdue": "Some details Stripe asked for are overdue. Add them below to turn payouts back on.",
+      "review": "Stripe is reviewing your account. You can request payouts again once the review is done.",
+      "paused": "Your payout account is paused. Contact support to turn it back on.",
+      "other": "Check your details below. If payouts stay paused, contact support."
+    },
+    "rejected": {
+      "title": "Stripe can’t pay out to this account",
+      "note": "Contact support to find out what you can do."
+    },
+    "needed": {
+      "title": "What’s still needed",
+      "deadline": "Finish by {time}",
+      "later": "Needed later",
+      "later_note": "These don’t stop your payouts today."
+    },
+    "group": {
+      "account": "Payout account",
+      "account_do": "Add or confirm where we send your money.",
+      "identity": "Identity and business details",
+      "identity_do": "Check the details Stripe asks for.",
+      "agreement": "Account agreement",
+      "agreement_do": "Read and accept it.",
+      "ours": "Our review",
+      "ours_do": "Contact support. There’s nothing to fill in.",
+      "verification": "Verification",
+      "verification_do": "Answer what Stripe still asks for."
+    },
+    "steps": {
+      "title": "Setup progress",
+      "start": "Start payout setup",
+      "identity": "Identity and business details",
+      "transfers": "Approved to receive sales money",
+      "payouts": "Approved for payouts",
+      "destination": "Payout account added",
+      "done": "Done",
+      "to_do": "To do",
+      "checking": "Being checked",
+      "not_yet": "Not yet",
+      "not_started": "Not started"
+    },
+    "form": {
+      "setup": "Your payout details",
+      "change": "Change payout details",
+      "loading": "Loading Stripe’s secure form",
+      "no_script": "Stripe’s secure form needs JavaScript. Turn it on in your browser, then reload this page.",
+      "failed": "The payout form didn’t load",
+      "failed_note": "Stripe’s form couldn’t load.",
+      "no_session": "We couldn’t open Stripe’s form.",
+      "not_configured": "Payout setup isn’t available here right now.",
+      "confirm": "Confirm it’s you",
+      "confirm_note": "Sign in again to change where your money is sent.",
+      "sign_in": "Sign in again"
+    },
+    "messages": {
+      "label": "Messages from Stripe",
+      "failed": "Stripe’s messages about your payout account couldn’t load."
+    },
+    "access": {
+      "title": "This account can’t change payout setup",
+      "note": "Your role on it doesn’t include payout setup. Switch to an account that does.",
+      "switch": "Use a different account",
+      "view": "View account"
     }
   }
 }
