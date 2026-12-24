@@ -33,7 +33,7 @@ use super::{
 use crate::{
     api::{LifecycleOutcome, OfferStatusCounts, SubmittedOffer},
     app::url,
-    submitted_offers::{ACTIONS, LifecycleForm, OfferPlace, OfferScreen, OffersScreen, Place, STATUSES, actions},
+    submitted_offers::{LifecycleForm, OfferPlace, OfferScreen, OffersScreen, Place, STATUSES, actions},
     text::{Pilot, SubmittedOffersMsg, pilot},
 };
 
@@ -171,7 +171,7 @@ pub fn SubmittedOffersPage<'a>(
     back: Option<(String, &'static str)>,
 ) -> impl Render {
     html! {
-        <AccountHeader p={p} title={p.submitted_offers_title()} description={p.submitted_offers_about()} back={back} />
+        <AccountHeader p={p} title={p.submitted_offers_title()} description={p.submitted_offers_about()} back={back.clone()} />
         <LastWrite
             p={p}
             outcome={screen.refusal.map(|said| (AlertVariant::Destructive, said))}
@@ -622,7 +622,7 @@ pub fn SubmittedOfferPage<'a>(p: Pilot, screen: &'a OfferScreen) -> impl Render 
     let (total, rating) = (item_total(p, offer), rating(p, offer));
     let back = (url::SubmittedOffers::default().href(), p.submitted_offers_back());
     let subtitle = offer.item_subtitle.as_deref().unwrap_or_default();
-    let panel = CardPanel { size: CardSize::Md, surface: CardSurface::Outline };
+    let panel = || CardPanel { size: CardSize::Md, surface: CardSurface::Outline };
     html! {
         <AccountHeader p={p} title={title} description={subtitle} back={Some(back)} />
         <LastWrite
@@ -635,7 +635,7 @@ pub fn SubmittedOfferPage<'a>(p: Pilot, screen: &'a OfferScreen) -> impl Render 
             <Outcomes p={p} outcomes={outcomes} title={|of: &str| (of == id).then_some(title)} />
         }
         <div class={Overview}>
-            <section class={(panel, Part)} aria-labelledby="offer-standing" data-standing={standing.held().then_some("held")}>
+            <section class={(panel(), Part)} aria-labelledby="offer-standing" data-standing={standing.held().then_some("held")}>
                 <h2 id="offer-standing" class={PartTitle}>{heading}</h2>
                 if !about.is_empty() {
                     <p>{about}</p>
@@ -651,7 +651,7 @@ pub fn SubmittedOfferPage<'a>(p: Pilot, screen: &'a OfferScreen) -> impl Render 
                     </form>
                 }
             </section>
-            <section class={(panel, Part)} aria-labelledby="offer-facts">
+            <section class={(panel(), Part)} aria-labelledby="offer-facts">
                 <h2 id="offer-facts" class={PartTitle}>{p.submitted_offers_what_offered()}</h2>
                 <FactList>
                     <Fact name={p.submitted_offers_price_each()} value={&price(p, offer)} />
@@ -704,6 +704,7 @@ pub fn SubmittedOfferPreparing(p: Pilot, refresh: String) -> impl Render {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::submitted_offers::ACTIONS;
 
     #[test]
     fn an_open_offer_says_when_its_automatic_price_keeps_sellers_from_accepting_it() {
