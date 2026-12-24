@@ -69,7 +69,7 @@ describe("inventory hold routes", () => {
     expect(body).toEqual({
       error: {
         code: "inventory_hold_not_seller_releasable",
-        message: "You can only release a hold you placed yourself.",
+        message: "You can only release holds that were added by hand. Holds for orders and checkouts end on their own.",
       },
     });
   });
