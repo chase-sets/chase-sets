@@ -709,6 +709,8 @@ export function createSourceObservationIntegrationJobRuntime({
           claimed.action,
           error instanceof SourceObservationJobCancelledError ? "cancelled" : "released",
         );
+        // False when the claim was lost or an operator cancelled the job: then it is not this worker's to return.
+        await integrationJobStore.handOffClaim({ jobId: claimed.jobId, claimOwnerId: input.claimOwnerId });
         return 0;
       }
 

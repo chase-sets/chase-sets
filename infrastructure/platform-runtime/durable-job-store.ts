@@ -14,6 +14,8 @@ const DEFAULT_DURABLE_JOB_MAX_ATTEMPTS = 10;
 const DURABLE_JOB_CLAIM_EXHAUSTION_REASON = "Durable job retry attempts exhausted.";
 const DEFAULT_DURABLE_JOB_RETRY_BACKOFF_BASE_MS = 1_000;
 const DEFAULT_DURABLE_JOB_RETRY_BACKOFF_MAX_MS = 60_000;
+/** How long a handed-off job waits, so that a write its last worker already sent settles before the next claim. */
+const DURABLE_JOB_HANDOFF_DELAY_MS = 10_000;
 const MAX_POSTGRES_INTEGER = 2_147_483_647;
 
 export type DurableJobRecord<TPayload, TProgress, TResult> = Readonly<{
@@ -96,6 +98,12 @@ export type DurableJobStore<
     progress: TProgress;
     result?: TResult | null;
   }) => Promise<boolean>;
+  /**
+   * Gives an interrupted claim back: the worker was stopped, so the job did not fail. Its saved progress stays, and
+   * the attempt does not count, so deploys and scale-downs cannot use up a job's attempts. A claim whose worker
+   * crashed is never handed back and still counts. False when the claim is no longer this owner's.
+   */
+  handOffClaim: (input: { jobId: string; claimOwnerId: string }) => Promise<boolean>;
   requeue: (input: {
     jobId: string;
     progress: TProgress;
@@ -578,6 +586,24 @@ export function createPostgresDurableJobStore<
           defaultRetryBackoffBaseMs,
           defaultRetryBackoffMaxMs,
         ],
+      );
+      return Boolean(job);
+    },
+    handOffClaim: async (input) => {
+      const job = await updateAndAppend(
+        `UPDATE ${jobsTable}
+         SET status = 'queued',
+             claim_owner_id = NULL,
+             claimed_until = NULL,
+             attempt_count = GREATEST(attempt_count - 1, 0),
+             next_eligible_at = now() + ($3::text || ' milliseconds')::interval,
+             updated_at = now()
+         WHERE job_id = $1
+           AND claim_owner_id = $2
+           AND status = 'running'
+           AND claimed_until > now()
+         RETURNING ${DURABLE_JOB_COLUMNS}`,
+        [input.jobId, input.claimOwnerId, DURABLE_JOB_HANDOFF_DELAY_MS],
       );
       return Boolean(job);
     },

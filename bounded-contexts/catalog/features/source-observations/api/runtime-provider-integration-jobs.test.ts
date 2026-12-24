@@ -1584,7 +1584,11 @@ describe("source observation runtime: provider integration jobs", () => {
           if (foundCandidates && sql.includes("UPDATE catalog_source_observation_integration_durable_jobs")) {
             if (Date.now() >= claimDeadline) return { rowCount: 0, rows: [] as Row[] };
             if (sql.includes("SET claimed_until")) {
-              if (!canRenew) return { rowCount: 0, rows: [] as Row[] };
+              if (!canRenew) {
+                // The claim is no longer this worker's, so it cannot hand it back either.
+                claimDeadline = 0;
+                return { rowCount: 0, rows: [] as Row[] };
+              }
               claimDeadline = Date.now() + claimTtlMs;
             }
           }
@@ -2578,6 +2582,46 @@ describe("source observation runtime: provider integration jobs", () => {
     expect(harness.job.error_message).toBeNull();
     expect(harness.appendedSourceEvents).toEqual([]);
     expect(harness.renewAttempts).toBe(1);
+  });
+
+  it("hands an import back to the queue, attempt uncounted, when its worker is stopped", async () => {
+    const harness = createIntegrationJobClaimHandoffHarness({ renewSucceeds: true });
+    const worker = new AbortController();
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      worker.abort();
+      return Response.json({
+        id: "base1",
+        name: "Base Set",
+        serie: { id: "base", name: "Base" },
+        cardCount: { official: 102, total: 102 },
+        cards: [{ id: "base1-1", localId: "1", name: "Abra" }],
+      });
+    });
+    const services = createSourceObservationRuntime(harness.deps, {} as CatalogItemServices, harness.referenceData);
+
+    try {
+      await expect(
+        services.processNextIntegrationJob({
+          claimOwnerId: "worker-1",
+          claimTtlMs: 120_000,
+          signal: worker.signal,
+        }),
+      ).resolves.toBe(0);
+    } finally {
+      fetch.mockRestore();
+    }
+
+    expect(worker.signal.aborted).toBe(true);
+    expect(harness.job).toMatchObject({
+      status: "queued",
+      claim_owner_id: null,
+      claimed_until: null,
+      attempt_count: 0,
+      progress: { phase: "processing", completed: 0, total: 1, currentName: "base1", status: null },
+      result: null,
+      error_message: null,
+    });
+    expect(harness.appendedSourceEvents).toEqual([]);
   });
 
   it("continues an interrupted import instead of recording the same cards again", async () => {
