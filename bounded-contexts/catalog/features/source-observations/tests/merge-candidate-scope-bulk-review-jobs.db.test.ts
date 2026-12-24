@@ -1,14 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
-import {
-  bootstrapContextDatabase,
-  createProjectionAwarePool,
-  drainLocalProjectionHandlerSets,
-} from "@chase-sets/bounded-context-runtime";
+import { drainLocalProjectionHandlerSets } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
   createMultiContextTestPools,
+  createTestDatabaseSnapshot,
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
@@ -28,7 +25,6 @@ import { module as catalogModule } from "../../../index";
 import type { CatalogItemId } from "../../../ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import { createCatalogServices, type CatalogServices } from "../../../support/authoring-support/services";
-import { seedCatalogDatabase } from "../../../support/authoring-support/seed";
 import { evolveCatalogItem, initialCatalogItemState, type CatalogItemEvent } from "../../catalog-items/domain/domain";
 import type { ProviderScopeMappingRow } from "../../provider-scope-mapping/read-model/queries";
 import { queryProductionCatalogCompletionFacts } from "../../completion-report/read-model/query";
@@ -80,6 +76,7 @@ import {
 import { catalogMergeCandidateStreamId } from "../api/source-observation-stream-identity";
 import { getSourceObservationDetail, listCatalogMergeCandidates } from "../read-model/queries";
 import { furySliver, magicCandidate, magicObservation, registeredMagicProfile } from "./magic-provider-role-fixture";
+import { useSeededCatalogDatabase } from "./seeded-catalog-database";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) {
@@ -715,24 +712,17 @@ describeDb("Catalog Merge Candidate application through real Catalog services (d
   let services: CatalogServices;
   let store: ReturnType<typeof createPostgresEventStore>;
 
-  beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(
-      databaseBaseUrl!,
-      ["catalog"],
-      "catalog_merge_candidate_application",
-    );
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
-    pool = createMultiContextTestPools(urls).catalog;
-  });
+  useSeededCatalogDatabase(
+    (prepare) =>
+      createTestDatabaseSnapshot(databaseBaseUrl!, "catalog", "catalog_merge_candidate_application", prepare),
+    (fresh) => {
+      ({ pool, services } = fresh);
+      store = createPostgresEventStore({ pool });
+    },
+  );
   beforeEach(async () => {
-    await resetMultiContextTestSchemas({ catalog: pool });
-    await bootstrapContextDatabase(catalogModule, pool);
-    await seedCatalogDatabase(pool, undefined, { enabledDataProfiles: ["catalog-integration-bootstrap"] });
-    services = createCatalogServices(createProjectionAwarePool(pool));
-    store = createPostgresEventStore({ pool });
     await seedScopeRecord(pool, applicationScopeId);
   });
-  afterAll(async () => closeMultiContextTestPools({ catalog: pool }));
 
   async function mappingContract(
     identity: Pick<

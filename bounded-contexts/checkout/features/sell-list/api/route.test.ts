@@ -101,6 +101,7 @@ function createServices(): CheckoutSellListServices {
       sellerReadiness: readySellerReadiness,
       customerSafeFacts: ["Ready for seller checkout."],
     })),
+    estimateGuestSale: vi.fn(async () => ({ payoutAmount: null, lines: [] })),
     listLines: vi.fn(async () => []),
     projectors: [],
   } as unknown as CheckoutSellListServices;
@@ -1123,7 +1124,7 @@ describe("API-owned Sell List review readiness", () => {
     expect(f.memory.allEvents).toHaveLength(0);
   });
 
-  it("keeps no-selection guest readiness unchanged", async () => {
+  it("answers guest readiness with the sale's estimate and no kept review", async () => {
     const services = createServices();
     const app = buildApp({ actor: null, services });
     const response = await app.fetch(
@@ -1134,7 +1135,8 @@ describe("API-owned Sell List review readiness", () => {
       }),
     );
     expect(response.status).toBe(200);
-    expect(Object.keys(await response.json())).toEqual(["readiness"]);
+    expect(Object.keys(await response.json())).toEqual(["readiness", "saleEstimate"]);
+    expect(services.estimateGuestSale).toHaveBeenCalledWith("anon_sell_1", ["sll_1"]);
     expect(services.createReadinessSnapshot).toHaveBeenCalledWith({
       sellerAccountId: "anon_sell_1",
       decisions: { lineActions: [], lineOutcomes: [] },

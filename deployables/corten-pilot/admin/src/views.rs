@@ -217,7 +217,7 @@ fn Frame<'a, H: Render, T: Render, C: Render>(
     let choice = if req.is_current(&crate::site::offline_page::Offline, false) {
         platform::session::ColorMode::VISITOR_DEFAULT
     } else {
-        account.map_or_else(platform::session::ColorMode::current, |p| p.color_mode)
+        account.map_or_else(|| platform::session::ColorMode::of(req), |p| p.color_mode)
     };
     let theme = choice.theme();
     html! {
@@ -269,12 +269,7 @@ fn Frame<'a, H: Render, T: Render, C: Render>(
 /// The page for a failed request, in the layout (`App::error_page`), for who is asking: the staff
 /// member's nav and theme, and none for someone not signed in or when the session could not be
 /// read. Under `corten dev` it shows the error; Corten sends it with `X-Robots-Tag: noindex`.
-pub async fn error_page(
-    failure: Failure,
-    req: Req,
-    viewer: Option<Caller<Viewer>>,
-    headers: corten::http::HeaderMap,
-) -> HtmlResult {
+pub async fn error_page(failure: Failure, req: Req, viewer: Option<Caller<Viewer>>) -> HtmlResult {
     let p: Pilot = req.t();
     let site: SiteMsg = req.t();
     let read = platform::session::Asked::repeatable(&req);
@@ -314,21 +309,19 @@ pub async fn error_page(
     let retry = (read && server_error).then(|| p.error_retry());
     // Home is the second choice beside Try again, and the only one without it.
     let variant = if retry.is_some() { ButtonVariant::Secondary } else { ButtonVariant::Primary };
-    platform::session::Appearance::error_page(&headers, || {
-        req.page(html! {
-            <Layout req={&req} viewer={viewer.as_ref()} title={title} head="">
-                <RecoveryState title={title} text={text} brand={brand} retry={retry}>
-                    if identified {
-                        <a class={Button { variant, size: ButtonSize::Md }} href={crate::site::files::Home}>
-                            {site.root_go_to_admin_home()}
-                        </a>
-                    }
-                </RecoveryState>
-                if let Some(detail) = &detail {
-                    <pre>{detail}</pre>
+    req.page(html! {
+        <Layout req={&req} viewer={viewer.as_ref()} title={title} head="">
+            <RecoveryState title={title} text={text} brand={brand} retry={retry}>
+                if identified {
+                    <a class={Button { variant, size: ButtonSize::Md }} href={crate::site::files::Home}>
+                        {site.root_go_to_admin_home()}
+                    </a>
                 }
-            </Layout>
-        })
+            </RecoveryState>
+            if let Some(detail) = &detail {
+                <pre>{detail}</pre>
+            }
+        </Layout>
     })
 }
 

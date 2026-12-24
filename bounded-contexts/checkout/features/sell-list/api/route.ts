@@ -572,7 +572,10 @@ export function createGuestSellListRoutes(
       ...parseSellerCheckoutChoices(body),
     });
 
-    return c.json({ readiness: snapshot });
+    return c.json({
+      readiness: snapshot,
+      saleEstimate: await services.estimateGuestSale(ownerId, snapshot.includedLineIds),
+    });
   });
 
   app.post("/sell-list", async (c) => {
