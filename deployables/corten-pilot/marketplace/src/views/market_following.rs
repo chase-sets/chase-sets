@@ -103,7 +103,7 @@ fn held(p: Pilot, reason: &str) -> &'static str {
         "market-price-currency-mismatch" => p.automatic_prices_held_currency(),
         "market-price-stale" => p.automatic_prices_held_stale(),
         "target-below-minimum" => p.automatic_prices_held_low(),
-        _ => p.automatic_prices_held_other(),
+        _ => p.automatic_prices_held_unknown(),
     }
 }
 

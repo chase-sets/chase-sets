@@ -2192,7 +2192,7 @@
     "held_currency": "The Market Price is in a different currency, so sellers couldn't accept this offer.",
     "held_stale": "The Market Price is being updated. Sellers can't accept this offer until it is.",
     "held_low": "The price would be too low to offer, so sellers couldn't accept it.",
-    "held_other": "We can't work out a price for this offer right now. Sellers can't accept it until we can.",
+    "held_unknown": "We can't work out a price for this offer right now. Sellers can't accept it until we can.",
     "consent": "I agree that Chase Sets may change the prices of these offers as the Market Price moves, using the rule and limits shown here, and that a seller can accept an offer at its price at that moment.",
     "turn_on": "Turn on automatic price",
     "problem_missing": "We couldn't open that automatic price. Try again from the list below.",

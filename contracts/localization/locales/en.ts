@@ -9403,7 +9403,7 @@ export const englishTranslations = {
   "marketplace.shell.offerMatches.label": "Offer Matches",
   "marketplace.shell.reviews.label": "Reviews",
   "marketplace.shell.sellingWorkspace.label": "Sell",
-  "marketplace.shell.submittedOffers.label": "Submitted Offers",
+  "marketplace.shell.submittedOffers.label": "Your offers",
   "notifications.api.authentication.required": "Authentication required.",
   "notifications.api.email.webhook.failed": "Email webhook failed.",
   "notifications.api.forbidden": "Forbidden.",

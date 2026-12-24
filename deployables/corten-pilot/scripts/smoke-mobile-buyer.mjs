@@ -1727,7 +1727,109 @@ async function accountPages(js, theme, forcedColors = "none") {
   await page.context().close();
 }
 
+/** The buyer's offers and their automatic prices: choosing, withdrawing, setting a limit and checking before it is on. */
+async function buyerOffers(js, theme, forcedColors = "none") {
+  const page = await open(js, "reduce", theme, forcedColors);
+  await page.context().addCookies([{ name: "chase_sets_session", value: "trader", url: origin }]);
+  const main = page.locator("main");
+  const list = "/account/offers/submitted";
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
+  const audit = (part, name) => (js ? auditPanel(page, part, name, theme) : undefined);
+  const asks = async (name, button, title) => {
+    await button.tap();
+    const dialog = page.getByRole("dialog", { name: title });
+    await expect(dialog).toBeVisible();
+    assert(await dialog.evaluate((el) => el.matches(":modal")), title + " asks in a modal");
+    await audit(dialog, title);
+    await capture(page, name, theme, js);
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).tap();
+    await expect(dialog).toBeHidden();
+  };
+  for (const [name, path, heading] of [
+    ["offers", list, "Your offers"],
+    ["offers-empty", list + "?status=withdrawn", "Your offers"],
+    ["offers-review", list + "?policy=bop_new1", "Your offers"],
+    ["offer-open", list + "/off_open", "Pikachu"],
+    ["offer-held", list + "/off_open?policy=bop_held", "Pikachu"],
+    ["offer-paused", list + "/off_paused", "Charizard"],
+    ["offer-accepted", list + "/off_taken", "Mewtwo"],
+  ]) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await visit(page, path);
+    await expect(page.getByRole("heading", { level: 1, name: heading, exact: true })).toBeVisible();
+    await audit(main, name);
+    const review = main.getByRole("region", { name: "Check this before you turn it on" });
+    if (name === "offers-review") await expect(review).toContainText("Your price changes from $17.75 to $16.50 each.");
+    for (const width of [320, 390, 1280]) {
+      await page.setViewportSize({ width, height: width === 1280 ? 900 : 844 });
+      assert(await fits(), name + " fits at " + width);
+      if (name === "offers-review") {
+        await review.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      }
+      if (width !== 320) await capture(page, name + "-" + width, theme, js);
+    }
+  }
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await visit(page, list);
+  const bar = main.getByRole("button", { name: "Clear", exact: true }).locator("xpath=../..");
+  await expect(bar).toBeHidden();
+  await main.getByLabel("Select your offer for Pikachu").tap();
+  await expect(bar).toBeVisible();
+  if (js) await expect(bar).toContainText("1 selected");
+  const dock = await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox();
+  const box = await bar.boundingBox();
+  assert(box.y + box.height <= dock.y + 1, "the chosen offers' actions clear the phone navigation");
+  await audit(bar, "Chosen offers");
+  await capture(page, "offers-chosen", theme, js);
+  await asks(
+    "offers-withdraw-chosen",
+    bar.getByRole("button", { name: "Withdraw", exact: true }),
+    "Withdraw the selected offers?",
+  );
+  await bar.getByRole("button", { name: "Clear", exact: true }).tap();
+  await expect(bar).toBeHidden();
+  await asks(
+    "offers-withdraw",
+    main.getByRole("button", { name: "Withdraw your offer for Pikachu" }),
+    "Withdraw your offer for Pikachu?",
+  );
+
+  const automatic = main.getByRole("region", { name: "Automatic offer prices" });
+  await asks(
+    "offers-stop-automatic",
+    automatic.getByRole("button", { name: "Stop", exact: true }),
+    "Stop this automatic price for good?",
+  );
+  await automatic.getByText("Set up an automatic price", { exact: true }).tap();
+  const include = automatic.getByLabel(/^Pikachu: /);
+  const limit = automatic.getByLabel("Highest price each for Pikachu");
+  await expect(include).toBeChecked();
+  await expect(limit).toBeVisible();
+  await expect(limit).toHaveAccessibleDescription(/^At least your price now/);
+  await include.uncheck();
+  await expect(limit).toBeHidden();
+  await include.check();
+  await expect(limit).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 740 });
+  assert(await fits(), "setting up an automatic price fits at 320");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await limit.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  await audit(automatic, "Set up an automatic price");
+  await capture(page, "offers-set-up-automatic", theme, js);
+
+  await visit(page, list);
+  await main.getByRole("button", { name: "Pause your offer for Pikachu" }).tap();
+  const said = main.getByText("Your offer for Pikachu is paused.");
+  await expect(said).toBeInViewport({ ratio: 1 });
+  await capture(page, "offers-paused-one", theme, js);
+  await page.context().close();
+}
+
 try {
+  await buyerOffers(true, "light");
+  await buyerOffers(false, "dark");
+  await buyerOffers(true, "dark", "active");
   await accountPages(true, "light");
   await accountPages(false, "dark");
   await accountPages(true, "dark", "active");
