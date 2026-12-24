@@ -242,7 +242,7 @@ async fn settle(steps: &mut Steps<'_>, easypost: &EasyPost, of: &Locator) -> Res
     }
 }
 
-/// Reads an operation and its shipment, and claims what can go on. A reservation that
+/// Reads an operation and its shipment, and claims what can go on. A reservation
 /// that is not reached by `asked_by` stays as it was (`Error::Unsettled`).
 async fn take<'a>(
     handler: &mut Handler<'_>,
