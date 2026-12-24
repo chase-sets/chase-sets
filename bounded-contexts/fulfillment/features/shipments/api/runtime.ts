@@ -1826,7 +1826,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         providerResult,
       });
     } catch (error) {
-      const unbought = unboughtPurchaseError(error);
+      const unbought = operation.operation_kind === "purchase-usps-label" ? unboughtPurchaseError(error) : null;
       if (
         unbought &&
         (await closeUnboughtPurchase(

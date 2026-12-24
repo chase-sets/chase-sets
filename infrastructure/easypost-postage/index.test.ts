@@ -633,11 +633,15 @@ describe("EasyPost postage adapter", () => {
     });
     await provider.purchaseUspsLabel(sampleRequest);
     await provider.recoverPurchasedUspsLabel!({ idempotencyKey: "cs_ful_1" });
+    // A return label is looked up only once, so its purchase is never cut short.
+    await provider.purchaseUspsLabel({ ...sampleRequest, subjectKind: "return-shipment" });
     expect(waits).toEqual([
       ["shipments", true],
       ["buy", true],
       ["cs_ful_1", true],
       ["shipments?page_size=100", true],
+      ["shipments", true],
+      ["buy", false],
     ]);
   });
 
@@ -662,6 +666,10 @@ describe("EasyPost postage adapter", () => {
     await expect(
       recover(unread, Response.json({ id: "shp_1", mode: "test", postage_label: null })),
     ).resolves.toBeNull();
+    // An answer that is cut off or is no shipment says nothing about the label.
+    for (const unreadable of [new Response('{"id":"shp_1","postage_'), Response.json(null), Response.json({})]) {
+      await expect(recover(unread, unreadable)).rejects.toThrow("could not be read");
+    }
     // Bought, though its tracking number is not back yet.
     const bought = { id: "shp_1", mode: "test", postage_label: label };
     await expect(recover(unread, Response.json(bought))).rejects.toMatchObject({ capability: "tracking" });

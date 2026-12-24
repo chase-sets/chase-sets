@@ -587,10 +587,12 @@ export function createEasyPostPostageLabelProvider(
         createRatedShipment(request, AbortSignal.timeout(15_000)),
       );
 
-      // Ends inside the caller's one-minute claim. Whether it bought is then for the recovery to find out.
+      // Ends inside the caller's one-minute claim. Whether it bought is then for the recovery to find
+      // out. A return label is looked up only once, straight away, so its purchase waits for the answer.
+      const signal = request.subjectKind === "return-shipment" ? undefined : AbortSignal.timeout(40_000);
       const purchased = await easyPostRequest<EasyPostShipment>(`/shipments/${shipment.id}/buy`, {
         method: "POST",
-        signal: AbortSignal.timeout(40_000),
+        signal,
         body: JSON.stringify({
           rate: { id: selectedRate.id },
           ...(request.insuranceAmount ? { insurance: request.insuranceAmount } : {}),
@@ -620,6 +622,15 @@ export function createEasyPostPostageLabelProvider(
         shipment = recent.shipments.find((candidate) => candidate.reference === request.idempotencyKey);
       } else {
         shipment = await parseEasyPostResponse<EasyPostShipment>(response, providerMode);
+        // An answer that is no shipment, such as one cut off, does not say that nothing was bought.
+        if (typeof shipment?.id !== "string") {
+          throw new PostageLabelProviderError({
+            kind: "provider",
+            message: "EasyPost's answer about this label could not be read.",
+            providerName: "easypost",
+            providerMode,
+          });
+        }
       }
       if (!shipment?.postage_label) {
         return null;

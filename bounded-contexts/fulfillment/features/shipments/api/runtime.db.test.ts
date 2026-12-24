@@ -1160,8 +1160,10 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
       nothingBought: true,
     });
 
-    it("lets the seller buy again after the carrier refused before anything was bought", async () => {
-      const { repository, runtime, provider } = await packedShipment();
+    /** A packed shipment whose seller asks for a label from its page. */
+    async function sellerPurchase() {
+      const harness = await packedShipment();
+      const { repository, runtime } = harness;
       const { state: created } = await repository.load(`fulfillment.shipment-${shipmentId}`);
       await pool.query(
         `UPDATE fulfillment_shipment_pages
@@ -1183,6 +1185,11 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
           },
           context,
         );
+      return { ...harness, purchase };
+    }
+
+    it("lets the seller buy again after the carrier refused before anything was bought", async () => {
+      const { repository, provider, purchase } = await sellerPurchase();
       const refused = "00000000-0000-4000-8000-000000000001";
       provider.purchaseUspsLabel.mockRejectedValueOnce(refusal);
       await expect(purchase(refused, "Express")).rejects.toThrow(refusal.message);
@@ -1202,6 +1209,25 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
       expect(await purchase("00000000-0000-4000-8000-000000000002", "GroundAdvantage")).toMatchObject({
         trackingIdentifier: label.trackingIdentifier,
       });
+    });
+
+    it("holds back another purchase while the first may have bought a label", async () => {
+      const { provider, purchase } = await sellerPurchase();
+      provider.purchaseUspsLabel.mockRejectedValueOnce(
+        new PostageLabelProviderError({ kind: "provider", message: "No answer to the purchase." }),
+      );
+      await expect(purchase("00000000-0000-4000-8000-000000000001", "GroundAdvantage")).rejects.toThrow(
+        "outcome is ambiguous",
+      );
+      await expect(purchase("00000000-0000-4000-8000-000000000002", "GroundAdvantage")).rejects.toThrow(
+        "already owns this label target",
+      );
+      expect(provider.purchaseUspsLabel).toHaveBeenCalledOnce();
+      const { rows } = await pool.query(
+        "SELECT status, provider_invoked FROM fulfillment_postage_label_operations WHERE subject_id = $1",
+        [shipmentId],
+      );
+      expect(rows).toEqual([{ status: "ambiguous", provider_invoked: true }]);
     });
 
     it("closes a reservation the carrier refuses before anything is bought", async () => {
