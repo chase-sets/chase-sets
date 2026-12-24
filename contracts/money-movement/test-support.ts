@@ -3,6 +3,7 @@ import {
   centsToMoneyAmount,
   compareMoneyAmounts,
   subtractNonNegativeMoneyAmounts,
+  sumMoneyAmounts,
   tryMoneyToCents,
 } from "@chase-sets/primitives/money";
 import type {
@@ -16,6 +17,7 @@ import type {
   ProviderPayoutReadiness,
   ProviderPlatformBalance,
   RetrievedProviderPayout,
+  ReversedProviderTransfer,
 } from "./index";
 
 export type FakeMoneyMovementGatewayOptions = Readonly<{
@@ -92,6 +94,7 @@ export function createFakeMoneyMovementGateway(
 ): FakeMoneyMovementGateway {
   const accounts = new Map<AccountId, ProviderPayoutReadiness>();
   const payouts = new Map<string, RetrievedProviderPayout>();
+  const reversedTransfers = new Set<string>();
   const usedIdempotencyKeys: string[] = [];
   let availableAmount = normalizeMoneyAmount(options.availableAmount ?? "999999.00", "Platform balance");
 
@@ -180,6 +183,14 @@ export function createFakeMoneyMovementGateway(
         providerTransferReference: `tr_${input.payoutId}`,
         providerStatus: "paid",
       };
+    },
+    async reversePlatformTransfer(input): Promise<ReversedProviderTransfer> {
+      usedIdempotencyKeys.push(input.idempotencyKey);
+      if (!reversedTransfers.has(input.providerTransferReference)) {
+        reversedTransfers.add(input.providerTransferReference);
+        availableAmount = sumMoneyAmounts([availableAmount, normalizeMoneyAmount(input.amount, "Reversal amount")]);
+      }
+      return { providerReversalReference: `trr_${input.providerTransferReference}` };
     },
     async createConnectedAccountPayout(input): Promise<CreatedProviderPayout> {
       usedIdempotencyKeys.push(input.idempotencyKey);

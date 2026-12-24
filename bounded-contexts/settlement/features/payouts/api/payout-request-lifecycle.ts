@@ -1108,6 +1108,7 @@ export function createPayoutRequestLifecycle(
             netAmount,
             feeAmount,
             currencyCode,
+            cause: "transfer-refused",
           },
           context,
         );
