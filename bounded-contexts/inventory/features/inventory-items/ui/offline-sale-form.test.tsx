@@ -109,7 +109,9 @@ describe("OfflineSaleForm", () => {
     renderOfflineSaleForm({ canHonorOffline: true });
 
     expect(document.querySelector('input[name="confirmSellerCannotFulfill"]')).toBeNull();
-    fireEvent.change(screen.getByLabelText("If an order already needs this stock"), { target: { value: "honor-offline" } });
+    fireEvent.change(screen.getByLabelText("If an order already needs this stock"), {
+      target: { value: "honor-offline" },
+    });
     expect((screen.getByLabelText(/I understand the affected orders/) as HTMLInputElement).required).toBe(true);
   });
 
@@ -189,7 +191,9 @@ describe("OfflineSaleForm", () => {
     expect(document.activeElement).toBe(screen.getByRole("alert"));
 
     rerender(<OfflineSaleResult result={{ ...partialResult, appliedQuantity: 0, refusedQuantity: 3 }} />);
-    expect(screen.getByRole("alert").textContent).toContain("This sale wasn't recorded. 3 couldn't be taken out of stock.");
+    expect(screen.getByRole("alert").textContent).toContain(
+      "This sale wasn't recorded. 3 couldn't be taken out of stock.",
+    );
     expect(screen.queryByText(/Completed:/)).toBeNull();
   });
 
