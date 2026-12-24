@@ -7,10 +7,6 @@
   margin: 0;
   font: 600 1.125rem/1.4 var(--font-display);
 }
-/* The panel is quiet, but the forms and decisions inside it are primary content. */
-.part > .body {
-  color: var(--color-text);
-}
 .header {
   display: grid;
   gap: var(--space-1);

@@ -1,5 +1,5 @@
-//! The account's own page (Identity's marketplace `account` route): the profile, who is signed
-//! in, the readiness signals and trust details, and Update Profile. Every rule is the API's.
+//! The account's own page (Identity's marketplace `account` route): its names, who is signed in,
+//! and the way to each of the account's other pages. Every rule is the API's.
 //!
 //! The profile write is an Identity account-management attempt (`update-profile`, its target
 //! the account), as the shipping addresses' are: the form's `SubmitKey` is the `Idempotency-Key`,
@@ -195,7 +195,7 @@ async fn render(
             <ReadAgain after={std::time::Duration::from_secs(2)} />
         }
     };
-    let view = html! { <views::AccountHomePage t={t} p={req.t()} screen={&screen} /> };
+    let view = html! { <views::AccountHomePage t={t} p={req.t()} viewer={viewer} screen={&screen} /> };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_title()} head={head}>{view}</Layout>
     };

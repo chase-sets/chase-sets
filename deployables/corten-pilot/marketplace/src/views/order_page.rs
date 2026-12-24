@@ -32,7 +32,7 @@ use platform::{
 use super::{
     account_page::page_range,
     marketplace,
-    place_card::{country_name, written},
+    place_lines::{country_name, written},
     product_options::options,
     shipment_page::speed,
 };
