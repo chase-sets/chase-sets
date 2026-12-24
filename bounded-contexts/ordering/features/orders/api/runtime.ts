@@ -2986,7 +2986,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
 function paidOrderCancellationRefusal(order: "Purchase" | "Sale", reason: string | null) {
   switch (reason) {
     case "fulfillment-pending":
-      return `${order} cancellation is not ready yet because its shipment is still being set up. Try again in a few minutes.`;
+      return `${order} cancellation is not ready yet because its shipment is still being set up. Try again in a few minutes, and contact support if this does not change.`;
     case "shipment-cancelled":
       return `${order} cancellation is now handled through support because its shipment was cancelled.`;
     case "fulfillment-started":

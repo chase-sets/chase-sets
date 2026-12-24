@@ -64,6 +64,10 @@ export const orderingEnglishTranslations = {
   "ordering.features.orders.ui.orderDetailPage.cancel.sale.confirm.title": "Cancel this sale?",
   "ordering.features.orders.ui.orderDetailPage.cancellation.window.fulfillment.started":
     "The seller has started packing. Contact support for help with this {projectionLabel}.",
+  "ordering.features.orders.ui.orderDetailPage.cancellation.window.fulfillment.pending":
+    "This {projectionLabel} can't be cancelled yet because its shipment is still being set up. Try again in a few minutes. If this doesn't change, contact support.",
+  "ordering.features.orders.ui.orderDetailPage.cancellation.window.shipment.cancelled":
+    "The shipment for this {projectionLabel} was cancelled. Contact support to cancel the {projectionLabel} too.",
   "ordering.features.orders.ui.orderDetailPage.cancellation.window.open":
     "You can cancel this {projectionLabel} until the seller starts packing.",
   "ordering.features.orders.ui.orderDetailPage.inventory.holds": "Inventory Holds",

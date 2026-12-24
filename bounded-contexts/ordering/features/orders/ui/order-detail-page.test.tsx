@@ -373,6 +373,24 @@ describe("ordering order detail page", () => {
     },
   );
 
+  it.each([
+    ["shipment-cancelled", "Ask to cancel", "The shipment for this purchase was cancelled."],
+    ["fulfillment-pending", "Report a problem", "its shipment is still being set up"],
+  ] as const)("says why a paid purchase cannot be cancelled here (%s)", (reason, link, notice) => {
+    render(
+      <OrderingOrderDetailPage
+        role="buyer"
+        backHref="/account/purchases"
+        supportHref="/account/support?orderId=ord_1"
+        order={{ ...packedOrder, cancellation_unavailable_reason: reason }}
+      />,
+    );
+    expect(screen.getByText(notice, { exact: false })).toBeTruthy();
+    expect(screen.queryByText("started packing", { exact: false })).toBeNull();
+    expect(screen.getByRole("link", { name: link })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Cancel purchase" })).toBeNull();
+  });
+
   it.each(["buyer", "seller"] as const)(
     "suppresses cancellation-window status and actions for a cancelled $role",
     (role) => {
