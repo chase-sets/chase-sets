@@ -198,7 +198,7 @@ export function createUnlistedStockRuntime(
     };
   }
 
-  async function listItems(
+  async function listReviewItems(
     params: Readonly<{ accountId: string; view: UnlistedStockView; limit: number; offset: number }>,
   ): Promise<readonly UnlistedStockItem[]> {
     const result = await db.query<UnlistedStockItem>(
@@ -543,7 +543,7 @@ export function createUnlistedStockRuntime(
     return failure;
   }
 
-  return { read, listItems, start, setPrices, confirm, run };
+  return { read, listReviewItems, start, setPrices, confirm, run };
 }
 
 export type UnlistedStockServices = ReturnType<typeof createUnlistedStockRuntime>;

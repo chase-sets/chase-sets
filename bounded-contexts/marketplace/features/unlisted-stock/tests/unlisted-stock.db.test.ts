@@ -309,8 +309,8 @@ async function fixture(
       while ((await review.run()) > 0 || ["pricing", "listing"].includes((await review.read(seller)).review!.status));
       await project();
     },
-    items: (view: Parameters<typeof review.listItems>[0]["view"]) =>
-      review.listItems({ accountId: seller, view, limit: 200, offset: 0 }),
+    items: (view: Parameters<typeof review.listReviewItems>[0]["view"]) =>
+      review.listReviewItems({ accountId: seller, view, limit: 200, offset: 0 }),
     listings: async () =>
       (
         await pool.query<{

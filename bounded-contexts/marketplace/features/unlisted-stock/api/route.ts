@@ -29,7 +29,7 @@ const pricesSchema = z.strictObject({ revision: unlistedStockRevisionSchema, pri
 const confirmSchema = z.strictObject({ revision: unlistedStockRevisionSchema });
 
 export function createUnlistedStockRoutes(
-  services: Pick<UnlistedStockServices, "read" | "listItems" | "start" | "setPrices" | "confirm">,
+  services: Pick<UnlistedStockServices, "read" | "listReviewItems" | "start" | "setPrices" | "confirm">,
 ) {
   const app = new Hono<MarketplaceApiEnv>();
   app.use("*", async (c, next) => {
@@ -53,7 +53,7 @@ export function createUnlistedStockRoutes(
   app.get("/", async (c) => c.json(await services.read(seller(c))));
   app.get("/items", async (c) => {
     const page = unlistedStockPageSchema.parse(c.req.query());
-    return c.json({ items: await services.listItems({ accountId: seller(c), ...page }) });
+    return c.json({ items: await services.listReviewItems({ accountId: seller(c), ...page }) });
   });
   app.post("/", async (c) => {
     startSchema.parse(await c.req.json());

@@ -13,7 +13,7 @@ function readActor(input: Parameters<McpToolHandler>[0]) {
 }
 
 export function createUnlistedStockMcpHandlers(
-  services: Pick<UnlistedStockServices, "read" | "listItems" | "start" | "setPrices" | "confirm">,
+  services: Pick<UnlistedStockServices, "read" | "listReviewItems" | "start" | "setPrices" | "confirm">,
 ): UnlistedStockMcpHandlers {
   return {
     toolHandlers: {
@@ -23,7 +23,7 @@ export function createUnlistedStockMcpHandlers(
         const page = unlistedStockPageSchema.parse({ view, limit, offset });
         // The revision first: items that changed after it are refused when it is sent back.
         const summary = await services.read(accountId);
-        const items = await services.listItems({ accountId, ...page });
+        const items = await services.listReviewItems({ accountId, ...page });
         return { ...summary, view: page.view, items };
       },
       "marketplace.start-unlisted-stock-review": async (input) => services.start(readActor(input).accountId),

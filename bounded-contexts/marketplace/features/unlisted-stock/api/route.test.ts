@@ -23,12 +23,12 @@ const context = {
 } as never;
 const summary: UnlistedStockSummary = { unlisted: { items: 3, units: 9 }, review: null };
 
-type Services = Pick<UnlistedStockServices, "read" | "listItems" | "start" | "setPrices" | "confirm">;
+type Services = Pick<UnlistedStockServices, "read" | "listReviewItems" | "start" | "setPrices" | "confirm">;
 
 function setup(signedInAs: ResolvedActor | null = actor) {
   const services = {
     read: vi.fn<Services["read"]>(async () => summary),
-    listItems: vi.fn<Services["listItems"]>(async () => []),
+    listReviewItems: vi.fn<Services["listReviewItems"]>(async () => []),
     start: vi.fn<Services["start"]>(async () => summary),
     setPrices: vi.fn<Services["setPrices"]>(async () => summary),
     confirm: vi.fn<Services["confirm"]>(async () => summary),
@@ -77,7 +77,7 @@ describe("unlisted stock routes", () => {
     expect((await f.post("/prices", { revision: 2, prices })).status).toBe(200);
     expect((await f.post("/confirm", { revision: 3 })).status).toBe(200);
     expect(f.services.read).toHaveBeenCalledWith("acc_seller");
-    expect(f.services.listItems.mock.calls).toEqual([
+    expect(f.services.listReviewItems.mock.calls).toEqual([
       [{ accountId: "acc_seller", view: "needs-price", limit: 20, offset: 40 }],
       [{ accountId: "acc_seller", view: "ready", limit: 50, offset: 0 }],
     ]);
@@ -130,7 +130,7 @@ describe("unlisted stock routes", () => {
     async (query) => {
       const f = setup();
       expect((await f.get(`/items${query}`)).status).toBe(400);
-      expect(f.services.listItems).not.toHaveBeenCalled();
+      expect(f.services.listReviewItems).not.toHaveBeenCalled();
     },
   );
 
@@ -157,9 +157,9 @@ describe("unlisted stock MCP tools", () => {
       view: "ready",
       items: [],
     });
-    expect(f.services.listItems).toHaveBeenCalledWith({ accountId, view: "ready", limit: 50, offset: 0 });
+    expect(f.services.listReviewItems).toHaveBeenCalledWith({ accountId, view: "ready", limit: 50, offset: 0 });
     // Items are read after the revision, so ones that changed in between are refused when it is sent back.
-    expect(f.services.read.mock.invocationCallOrder[0]).toBeLessThan(f.services.listItems.mock.invocationCallOrder[0]!);
+    expect(f.services.read.mock.invocationCallOrder[0]).toBeLessThan(f.services.listReviewItems.mock.invocationCallOrder[0]!);
     expect(await f.tool("marketplace.start-unlisted-stock-review", { accountId })).toEqual(summary);
     expect(f.services.start).toHaveBeenCalledWith(accountId);
     await f.tool("marketplace.set-unlisted-stock-prices", { accountId, revision: 2, prices });
