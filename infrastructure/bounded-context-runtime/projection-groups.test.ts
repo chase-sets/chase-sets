@@ -377,6 +377,26 @@ describe("bounded context projection groups", () => {
       ]);
       expect(getCheckpointStore(f.pools.upstream).get(upstreamKey)).toBe("1");
     });
+
+    it("settles every group once, then only the groups whose source grew", async () => {
+      const f = repeatedDrains();
+      await f.drain();
+      f.reactions.onUpstreamItem = () => {
+        f.reactions.onUpstreamItem = undefined;
+        f.append("downstream", "2");
+      };
+      f.append("upstream", "2");
+
+      expect(await f.drain({ settleIdleCheckpoints: true })).toEqual([
+        "downstream-items",
+        "upstream-items",
+        "downstream-view",
+        "downstream-items",
+      ]);
+      expect(getCheckpointStore(f.pools.downstream).get("downstream-items:downstream:v1")).toBe("2");
+      expect(getCheckpointStore(f.pools.upstream).get(upstreamKey)).toBe("2");
+      expect(getCheckpointStore(f.pools.downstream).get(viewKey)).toBe("2");
+    });
   });
 
   it("resetting a projection group clears every contributing checkpoint", async () => {

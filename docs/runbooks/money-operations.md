@@ -731,7 +731,7 @@ reconciliation path after the underlying issue is fixed.
 
 1. Open the payout timeline and confirm whether failure came from transfer submission, connected-account payout submission, or a provider webhook.
 2. If the payout has a Stripe transfer, confirm the transfer was reversed in full, then confirm the payout has exactly one reversal ledger entry. The wallet is credited only after Stripe returns the transfer.
-3. Run payout reconciliation if the provider payout reference exists and the local status is stale.
+3. Run payout reconciliation if the provider payout reference exists and the local status is stale. A bank can return a payout after Stripe reported it paid; `payout.failed` for that same Stripe payout then turns a completed payout into a failed one and refunds the wallet.
 4. If Stripe reports an external account or requirement issue, ask the account operator to continue payout setup through the embedded payout setup page.
 5. Retry only after readiness shows transfer capability, payout capability, and payout destination are ready.
 6. If operations report `payout-review-required`, compare the payout with its Stripe transfer and payout before changing any balance. Reconciliation reports these payouts again on each run. When Stripe refused to return a transfer, each run asks again and credits the wallet once it succeeds; every other case waits for a person.

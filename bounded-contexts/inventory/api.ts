@@ -6,6 +6,7 @@ import { inventoryCheckoutReservationRoutes, inventoryHoldRoutes } from "./featu
 import { inventoryImportBatchRoutes } from "./features/import-batches/api/route";
 import { ledgerRoutes } from "./features/import-batches/api/ledger-route";
 import { inventoryItemRoutes } from "./features/inventory-items/api/route";
+import { inventoryStockIntakeRoutes } from "./features/inventory-items/api/stock-intake-route";
 import { inventoryRestockDecisionRoutes } from "./features/restock-decisions/api/route";
 import { inventoryStorageLocationRoutes } from "./features/storage-locations/api/route";
 import { inventoryRecoveredItemRoutes } from "./features/recovered-items/api/route";
@@ -95,6 +96,7 @@ export function buildInventoryApi(services: InventoryServices) {
   app.route("/import-batches", inventoryImportBatchRoutes(services.importBatches));
   app.route("/switching-tools", ledgerRoutes(services.pool));
   app.route("/items", inventoryItemRoutes(services.items, services.holds, services.holdCollisions));
+  app.route("/stock-intake", inventoryStockIntakeRoutes(services.items));
   app.route("/items", inventoryChannelStockAllocationRoutes(services.channelStockAllocations));
   app.route("/channel-skus", inventoryChannelSkuLinkRoutes(services.channelSkuLinks));
   app.route("/restock-decisions", inventoryRestockDecisionRoutes(services.restockDecisions));

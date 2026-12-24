@@ -602,6 +602,8 @@ function itemServices(
       return { itemId: params.itemId, version: 2 };
     },
     ensureListingStock: vi.fn(async () => undefined) as never,
+    readIntakeCards: async () => [],
+    intakeStock: vi.fn(async () => undefined) as never,
     listItems: async () => ({ items: [], total: 0 }),
     getItem: async () => null,
     projectors: [],

@@ -10,6 +10,45 @@ pub fn stringify(value: &Value) -> String {
     out
 }
 
+/// `reservationIdentity` of event-core: `JSON.stringify` with each object's keys
+/// in the order JavaScript sorts them, so the order jsonb keeps them in does not
+/// count.
+pub fn identity(value: &Value) -> String {
+    let mut out = String::new();
+    write_sorted(value, &mut out);
+    out
+}
+
+fn write_sorted(value: &Value, out: &mut String) {
+    match value {
+        Value::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_sorted(item, out);
+            }
+            out.push(']');
+        }
+        Value::Object(fields) => {
+            let mut fields: Vec<_> = fields.iter().collect();
+            fields.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
+            out.push('{');
+            for (i, (key, item)) in fields.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                string(key, out);
+                out.push(':');
+                write_sorted(item, out);
+            }
+            out.push('}');
+        }
+        scalar => write(scalar, out),
+    }
+}
+
 fn write(value: &Value, out: &mut String) {
     match value {
         Value::Null => out.push_str("null"),
@@ -133,6 +172,18 @@ mod tests {
         ] {
             assert_eq!(to_fixed_2(value), text);
         }
+    }
+
+    #[test]
+    fn an_identity_sorts_every_object_s_keys_by_utf_16_units() {
+        let value: Value = serde_json::from_str(
+            "{\"\u{ff61}\":1.0,\"\u{1f600}\":[{\"b\":null,\"a\":\"x\"}],\"10\":true,\"9\":-0}",
+        )
+        .unwrap();
+        assert_eq!(
+            identity(&value),
+            "{\"10\":true,\"9\":0,\"\u{1f600}\":[{\"a\":\"x\",\"b\":null}],\"\u{ff61}\":1}"
+        );
     }
 
     #[test]

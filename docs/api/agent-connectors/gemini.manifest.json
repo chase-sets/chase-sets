@@ -52,6 +52,8 @@
     "inventory.get-import-batch",
     "inventory.commit-import-batch",
     "inventory.adjust-item",
+    "inventory.list-intake-cards",
+    "inventory.add-stock",
     "inventory.get-mutation-attempt",
     "marketplace.get-seller-attention-queue",
     "marketplace.get-unlisted-stock-review",
