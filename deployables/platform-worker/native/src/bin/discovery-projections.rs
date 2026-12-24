@@ -387,7 +387,8 @@ fn build_valid(build: &str) -> bool {
 /// projection, revision and lease, then each member in member order (its
 /// source, subscription, checkpoint, manifest order, events and any stream
 /// prefixes), that it is a reaction, the indexing decision of a group that reads
-/// it, then the bindings of every source, the target and the control plane.
+/// it, then the bindings of every source, the target, each further context its
+/// handlers read and the control plane.
 fn group_fingerprint(
     build: &str,
     members: &[shared::Member],

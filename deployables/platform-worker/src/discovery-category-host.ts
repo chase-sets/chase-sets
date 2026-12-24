@@ -276,6 +276,7 @@ export function sharedGroupMultiBinding(
   const registered = NATIVE_SHARED_GROUPS[name];
   const sources = sharedGroupSources(name);
   const reacts = sharedGroupReacts(name);
+  const further = sharedGroupFurtherContexts(name);
   const found = projectionGroups.filter(
     (group) =>
       group.targetContextName === registered.targetContextName && group.projectionName === registered.projectionName,
@@ -304,6 +305,7 @@ export function sharedGroupMultiBinding(
     projectionName: registered.projectionName,
     projectionRevision: group.projectionRevision,
     ...(reacts ? { handlerKind: "reaction" as const } : {}),
+    ...(further.length ? { furtherContextNames: further } : {}),
     members: Object.freeze(
       runners.map((subscription) =>
         Object.freeze({
