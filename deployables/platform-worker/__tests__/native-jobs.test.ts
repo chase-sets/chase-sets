@@ -1026,9 +1026,15 @@ describe("platform-worker native job wiring", () => {
     expect(flat).toContain(
       "constscheduledJobRunners=jobComposition.scheduled.filter((runner)=>!nativeJobRunners.some((native)=>native.name===runner.name),);",
     );
-    expect(flat).toContain("createRunnerGroup(NATIVE_JOBS_RUNNER_GROUP,nativeJobRunners,1),");
+    // One slot for each of the host's admissions, so a long pass holds back no short job.
     expect(flat).toContain(
-      "runnerGroupCapacityInputs(runnerGroups.filter((group)=>group.name!==NATIVE_JOBS_RUNNER_GROUP)),",
+      "createRunnerGroup(NATIVE_JOBS_RUNNER_GROUP,nativeJobRunners.filter((runner)=>!nativeJobRunsApart(runner.nameasNativeJobName)),1,),",
+    );
+    expect(flat).toContain(
+      "createRunnerGroup(APART_NATIVE_JOBS_RUNNER_GROUP,nativeJobRunners.filter((runner)=>nativeJobRunsApart(runner.nameasNativeJobName)),1,),",
+    );
+    expect(flat).toContain(
+      "runnerGroupCapacityInputs(runnerGroups.filter((group)=>group.name!==NATIVE_JOBS_RUNNER_GROUP&&group.name!==APART_NATIVE_JOBS_RUNNER_GROUP,),),",
     );
   });
 });
