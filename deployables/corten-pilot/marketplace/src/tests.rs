@@ -2193,6 +2193,20 @@ fn sell_terms(fingerprint: &str) -> Value {
     })
 }
 
+/// What Checkout estimates the lines `included` pay on `sell_terms`: 2 sold each at 16.86 after
+/// fees, and the product line's third listed at 21.00, which pays nothing yet.
+fn sell_estimate(included: &[Value]) -> Value {
+    let lines: Vec<Value> = included
+        .iter()
+        .map(|id| {
+            let listing = (id == "sll_product").then(|| json!({ "quantity": 1, "priceAmount": "21.00" }));
+            json!({ "lineId": id, "saleQuantity": 2, "payoutAmount": "33.72", "listing": listing })
+        })
+        .collect();
+    let payout = ["0.00", "33.72", "67.44"][lines.len()];
+    json!({ "payoutAmount": payout, "lines": lines })
+}
+
 /// A Sell List readiness answer for `snapshot` (at `rev_7`) with the line actions in `decisions`:
 /// ready with each as a line seller checkout takes, else needing resolution; the seller's readiness
 /// `seller`, or not evaluated.
@@ -2202,7 +2216,7 @@ fn sell_review(snapshot: &str, decisions: &Value, seller: Option<&str>) -> Value
     let outcomes: Vec<Value> =
         acts.iter().map(|a| json!({ "lineId": a["lineId"], "outcome": "checkout", "action": a["action"] })).collect();
     let included: Vec<Value> = outcomes.iter().map(|o| o["lineId"].clone()).collect();
-    json!({ "readiness": {
+    json!({ "saleEstimate": sell_estimate(&included), "readiness": {
         "snapshotId": snapshot, "sourceRevision": "rev_7",
         "status": if ready { "ready" } else { "needs-resolution" },
         "unresolvedLineIds": if ready { json!([]) } else { json!(["sll_offer"]) },
@@ -2332,7 +2346,7 @@ fn sell_list_page(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
             match kept {
                 Some(kept) if sent["readinessSourceRevision"] == "rev_7" => {
                     let mut review = sell_review(snapshot, &kept["decisions"], None);
-                    for key in ["reviewPlan", "decisions"] {
+                    for key in ["reviewPlan", "decisions", "saleEstimate"] {
                         if let Some(value) = kept.get(key) {
                             review[key] = value.clone();
                         }
@@ -2381,7 +2395,7 @@ fn sell_list_page(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
                 StatusCode::OK,
                 "checkout",
                 "71",
-                json!({ "readiness": {
+                json!({ "saleEstimate": sell_estimate(&included), "readiness": {
                 "snapshotId": "srs_1", "sourceRevision": "rev_7",
                 "status": if ready { "ready" } else { "needs-resolution" }, "unresolvedLineIds": unresolved,
                 "includedLineIds": included, "lineOutcomes": outcomes, "sellerReadiness": { "status": seller },
@@ -4808,7 +4822,8 @@ async fn delivered_cart_refuses_guests_and_distinguishes_unknown_from_free() {
     assert!(!pilot.stand.calls.lock().unwrap().iter().any(|c| c.path == QUOTE));
     let (status, _, html) = pilot.send(get(DELIVERED, Some("collector"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("Add a shipping address") && html.contains("Unavailable") && !html.contains("$0.00"), "{html}");
+    assert!(html.contains("Add a shipping address") && html.contains("<small>At checkout</small>"), "{html}");
+    assert!(!html.contains("Unavailable") && !html.contains("$0.00"), "a cost that waits for an address did not fail: {html}");
     assert_eq!(html.matches(r#"id="cart-costs""#).count(), 1);
     assert_eq!(checkout_forms(&html).len(), 1);
     assert!(html.contains(r#"name="offer" value="""#));
@@ -4869,7 +4884,7 @@ async fn the_cart_shows_each_line_the_total_and_the_lower_price_the_api_offers()
     assert!(pikachu < charizard, "{page}");
     assert_eq!(html.matches("data-reason>Ready<").count(), 2, "{html}");
     assert!(page.contains("Raw Near Mint"), "{page}");
-    assert!(page.contains("Chase Sets is locked for checkout unless availability changes."), "{page}");
+    assert!(page.contains("You picked this listing. We won") && page.contains("switch sellers unless you ask."), "{page}");
     assert!(page.contains("Chase Sets \u{2605} 5.0 (1)"), "{page}");
     assert!(page.contains("$21.50") && page.contains("$399.99"), "{page}");
     assert!(page.contains("Estimated item subtotal $421.49 Final total confirmed at checkout"), "the API's subtotal: {page}");
@@ -4904,7 +4919,7 @@ async fn a_cart_that_cannot_check_out_says_which_lines_need_attention() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(main_content_of(&html));
     assert!(page.contains("Some items need attention"), "{page}");
-    assert!(page.contains("2 items need fulfillment, shipping measure, or availability resolved before checkout."), "{page}");
+    assert!(page.contains("Change the quantity, find another listing, or remove them to continue."), "{page}");
     assert!(!page.contains("Save "), "a cart that needs attention offers no lower price: {page}");
     // The two Pikachu lines are one, quantity 3, before the older Mew; Smart Match prices it "from".
     assert_eq!(html.matches("data-cart-line=").count(), 2, "{html}");
@@ -4915,15 +4930,19 @@ async fn a_cart_that_cannot_check_out_says_which_lines_need_attention() {
         html.contains(r#"<p class="cart-item__price" data-price><span class="cart-item__from">from</span> <span class="numeric-value__amount">$53.85</span></p>"#),
         "only the amount in an indicative cart price gets the numeric role: {html}"
     );
-    assert!(html.contains("data-reason>Needs fulfillment<"), "{html}");
+    assert!(html.contains("data-reason>Not enough available<"), "{html}");
+    assert!(page.contains("You picked Card Vault") && page.contains("Smart Match may use a different one"), "{page}");
     // The API says the other currency's line needs review.
     assert!(html.contains("data-reason>Needs review<"), "{html}");
     assert!(page.contains("Priced at checkout"), "a line without a priced listing, and the total: {page}");
     assert!(html.contains("data-price>Priced at checkout</p>"), "a deferred price stays plain text: {html}");
     assert_eq!(page.matches("Find alternatives").count(), 1, "only the line with no fulfillment: {page}");
     assert!(html.contains(r#"href="http://localhost:7753/search?q=Pikachu""#), "{html}");
-    assert!(html.contains(">Continue to checkout<") && !html.contains(">Check out<"), "{html}");
-    assert!(page.contains("Resolve item availability before payment starts."), "{page}");
+    // Checkout would refuse this cart, so its one action goes to the first line to fix.
+    assert!(html.contains(r##"href="#cart-line-cli_pikachu_a">Review items<"##), "{html}");
+    assert_eq!(html.matches(r#"id="cart-line-cli_pikachu_a""#).count(), 1, "{html}");
+    assert!(!html.contains(">Continue to checkout<") && !html.contains(">Check out<"), "{html}");
+    assert!(page.contains("Some items need attention first."), "{page}");
     assert!(!page.contains("Use lower price"), "{page}");
 }
 
@@ -4953,7 +4972,8 @@ async fn an_empty_cart_offers_to_keep_shopping() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     assert!(page.contains("Your buy cart is empty"), "{page}");
-    assert!(page.contains("Checkout protection stays visible"), "{page}");
+    assert!(page.contains("Know your total before you pay"), "{page}");
+    assert!(!page.contains("Review your items"), "nothing to review yet: {page}");
     assert!(
         html.contains(r#"class="empty-state__empty-state" aria-label="Your buy cart is empty" data-state="empty"#),
         "the empty cart keeps the focused empty-state treatment: {html}"
@@ -23748,9 +23768,22 @@ async fn seller_checkout_shows_the_reviewed_lines_the_payout_and_one_form_from_t
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(r#"<meta name="robots" content="noindex""#), "{html}");
     let page = text(&html);
-    // 2 offered at 17.75 and 3 from 20.00.
-    for words in ["Review sale checkout", "Pikachu", "$95.50", "Selected offer", "Product line"] {
+    // The Sell List's own payout: 2 offered and 2 matched, each 16.86 after fees. The third is a new
+    // listing at 21.00, which is said beside its line and never added to the payout.
+    for words in [
+        "Review sale checkout",
+        "Pikachu",
+        "$67.44",
+        "$33.72",
+        "Selected offer",
+        "Product line",
+        "New listing: 1 at $21.00 each",
+        "After sales fees, before shipping and order protection, for the offers you accept in this sale. New listings pay when they sell.",
+    ] {
         assert!(page.contains(words), "{words}: {page}");
+    }
+    for gross in ["$95.50", "$35.50", "$60.00", "Not quoted yet"] {
+        assert!(!page.contains(gross), "{gross}: {page}");
     }
     // Seller readiness is not assessed on entry: checkout's confirm tells it, so the row has no
     // verdict and no status.
@@ -23770,6 +23803,32 @@ async fn seller_checkout_shows_the_reviewed_lines_the_payout_and_one_form_from_t
         json!({ "readinessSnapshotId": "srs_1", "readinessSourceRevision": "rev_7", "confirmationId": "slc_chk_one" })
     );
     assert!(handoff_calls(&pilot).is_empty(), "a read writes nothing");
+}
+
+/// The page never fills a payout in from the offer price: not while Checkout has no quote, and not
+/// for an answer from before the estimate.
+#[tokio::test]
+async fn seller_checkout_says_a_payout_is_not_quoted_instead_of_guessing_it() {
+    let pilot = Pilot::new().await;
+    let plan = sell_plan("off_short", 1);
+    let unquoted = json!({ "payoutAmount": null, "lines": [
+        { "lineId": "sll_offer", "saleQuantity": 2, "payoutAmount": null, "listing": null },
+        { "lineId": "sll_product", "saleQuantity": 0, "payoutAmount": "0.00", "listing": { "quantity": 3, "priceAmount": "21.00" } },
+    ] });
+    for (snapshot, estimate) in [("srs_unquoted", unquoted), ("srs_older", Value::Null)] {
+        keep_review(&pilot, snapshot, &plan, SELL_DECISIONS);
+        let key = format!("sell_review:{snapshot}");
+        pilot.stand.kept.lock().unwrap().get_mut(&key).unwrap()["saleEstimate"] = estimate;
+        let (status, _, html) = pilot.send(get(&sell_checkout("chk_one", snapshot), Some("trader"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let page = text(&html);
+        assert!(page.contains("Not quoted yet"), "{snapshot}: {page}");
+        assert_eq!(page.contains("Pays when it sells"), snapshot == "srs_unquoted", "{snapshot}: {page}");
+        for guess in ["$95.50", "$35.50", "$0.00", "After sales fees"] {
+            assert!(!page.contains(guess), "{snapshot} {guess}: {page}");
+        }
+        assert!(!html.contains(r#"type="submit" disabled"#), "{snapshot} still goes on: {html}");
+    }
 }
 
 #[tokio::test]
@@ -24006,6 +24065,13 @@ async fn a_guests_seller_checkout_checks_the_form_and_goes_to_registration() {
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(text(&html).contains("Pikachu") && html.contains(r#"name="payoutHandoff""#), "{html}");
     assert!(!html.contains(r#"name="payoutMethod""#), "a guest has no saved payout: {html}");
+    let words = text(&html);
+    assert!(words.contains("$33.72") && !words.contains("$35.50"), "the payout is after fees: {words}");
+    assert!(
+        words.contains("After sales fees, before shipping and order protection, for the offers you accept in this sale."),
+        "{words}"
+    );
+    assert!(!words.contains("New listings pay when they sell."), "the sale lists nothing: {words}");
 
     let at = "/checkout/sell/session/chk_guest";
     let missing = sell_form(&[("payoutHandoff", "")]);
