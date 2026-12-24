@@ -35,10 +35,9 @@ fn ready() -> Fact {
     fact("label-ready.v1", payload)
 }
 
-fn read(then: &[Fact]) -> Return {
-    let history: Vec<_> = std::iter::once(requested(json!(" returns-3 ")))
-        .chain(then.iter().cloned())
-        .collect();
+fn read<const N: usize>(then: [Fact; N]) -> Return {
+    let mut history = vec![requested(json!(" returns-3 "))];
+    history.extend(then);
     Return::read(&history).unwrap()
 }
 
@@ -52,7 +51,7 @@ fn void(state: &Return) -> Result<Option<Event>, Refused> {
 
 #[test]
 fn a_waiting_return_is_voided_and_expired_as_the_incumbent_does() {
-    let state = read(&[ready()]);
+    let state = read([ready()]);
     assert!(state.waiting() && !state.requested());
     let label = state.bought().unwrap();
     assert_eq!(
@@ -102,7 +101,7 @@ fn a_return_waits_until_its_parcel_moves_or_it_ends() {
         ("cancelled.v1", false),
         ("expired.v1", false),
     ] {
-        let state = read(&[ready(), moved(kind)]);
+        let state = read([ready(), moved(kind)]);
         assert_eq!(state.waiting(), waits, "{kind}");
         assert_eq!(state.expire("rsh_1", AT).is_ok(), waits, "{kind}");
     }
@@ -114,23 +113,23 @@ fn a_return_waits_until_its_parcel_moves_or_it_ends() {
 #[test]
 fn only_a_label_that_stands_is_voided() {
     // Never bought, not bought, voided before, or without all its ids.
-    assert_eq!(read(&[]).bought(), None);
-    assert_eq!(void(&read(&[])), Err(Refused));
-    let failed = read(&[moved("label-purchase-failed.v1")]);
+    assert_eq!(read([]).bought(), None);
+    assert_eq!(void(&read([])), Err(Refused));
+    let failed = read([moved("label-purchase-failed.v1")]);
     assert_eq!((failed.bought(), failed.requested()), (None, true));
-    let voided = read(&[ready(), moved("label-voided.v1")]);
+    let voided = read([ready(), moved("label-voided.v1")]);
     assert_eq!((voided.bought(), void(&voided)), (None, Ok(None)));
     for missing in ["postageProviderShipmentId", "postageProviderLabelId", "trackingIdentifier"] {
         for value in [Value::Null, json!("")] {
             let mut label = ready();
             label.payload[missing] = value;
-            let state = read(&[label]);
+            let state = read([label]);
             assert_eq!((state.bought(), state.waiting()), (None, true));
         }
     }
     // With the carrier it may still be refunded, but the return must go on.
-    assert_eq!(void(&read(&[ready(), moved("carrier-accepted.v1")])), Err(Refused));
-    assert!(void(&read(&[ready(), moved("cancelled.v1")])).unwrap().is_some());
+    assert_eq!(void(&read([ready(), moved("carrier-accepted.v1")])), Err(Refused));
+    assert!(void(&read([ready(), moved("cancelled.v1")])).unwrap().is_some());
 }
 
 #[test]
@@ -171,20 +170,20 @@ fn a_found_label_is_attached_to_a_return_that_still_wants_one() {
         },
         "readyAt": AT,
     });
-    assert_eq!(attach(&read(&[]), &sold), Ok((LABEL_READY, attached)));
+    assert_eq!(attach(&read([]), &sold), Ok((LABEL_READY, attached)));
     let unpriced = Sold {
         amount_cents: None,
         currency: " ",
         ..sold.clone()
     };
-    let (_, payload) = attach(&read(&[]), &unpriced).unwrap();
+    let (_, payload) = attach(&read([]), &unpriced).unwrap();
     assert!(payload["postageAmountCents"].is_null() && payload["postageCurrency"].is_null());
     let blank = Sold {
         carrier: " ",
         ..sold.clone()
     };
-    assert_eq!(attach(&read(&[]), &blank), Err(Refused));
-    assert_eq!(attach(&read(&[ready()]), &sold), Err(Refused));
+    assert_eq!(attach(&read([]), &blank), Err(Refused));
+    assert_eq!(attach(&read([ready()]), &sold), Err(Refused));
 }
 
 #[test]
