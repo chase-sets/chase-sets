@@ -1,11 +1,11 @@
 //! An inventory item's page (marketplace's `/account/inventory/items/{id}`): the item, Record
-//! sale, Adjust Quantity, Create Hold, its holds (a manual one released from its card) and its
+//! sale, Change quantity, Put on hold, its holds (a manual one released from its card) and its
 //! stock ledger, filtered by kind.
 //!
-//! Adjust Quantity, Create Hold and Release hold are Inventory writes confirmed as the list's are
+//! Change quantity, Put on hold and Release hold are Inventory writes confirmed as the list's are
 //! (`item-adjust`, `hold-create` and `hold-release`, see `recovery`): each form carries its attempt,
 //! the browser remembers it, and an applied write comes back to the page with its receipt and the
-//! attempt to confirm. Adjust Quantity posts to the page's own address: an adjustment the API
+//! attempt to confirm. Change quantity posts to the page's own address: an adjustment the API
 //! recorded as a collision with orders' holds is not a change, and the page says the API's words
 //! for it there, as marketplace does. Record sale is the list's form
 //! (`inventory_list::SaleInput`), drawn on the page; a recorded sale comes back with what it did in
@@ -28,7 +28,7 @@ use crate::{
     views::{self, Layout},
 };
 
-/// The adjustment reasons a seller may give (marketplace's Adjust Quantity choices).
+/// The adjustment reasons a seller may give (marketplace's Change quantity choices).
 pub const REASONS: [&str; 4] = ["damaged", "lost", "found", "correction"];
 
 /// What the item page's address carries besides a write to confirm: the ledger's filter and what
@@ -76,7 +76,7 @@ impl ItemPlace {
     }
 }
 
-/// Adjust Quantity's fields, in marketplace's names.
+/// Change quantity's fields, in marketplace's names.
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AdjustInput {
@@ -116,7 +116,7 @@ impl AdjustInput {
     }
 }
 
-/// Create Hold's fields, in marketplace's names.
+/// Put on hold's fields, in marketplace's names.
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HoldInput {
@@ -374,7 +374,7 @@ async fn refused(
     }
 }
 
-/// Adjust Quantity: the page again after an applied adjustment, or with the API's words for one it
+/// Change quantity: the page again after an applied adjustment, or with the API's words for one it
 /// recorded as a collision; a refused one is its form again.
 pub(crate) async fn adjust(
     req: Req,
@@ -410,7 +410,7 @@ pub(crate) async fn adjust(
     render(&req, &viewer, &config, &headers, &id, &ItemPlace::default(), &Check::default(), drafts, posted).await
 }
 
-/// Create Hold: the page again after an applied hold; a refused one is its form again.
+/// Put on hold: the page again after an applied hold; a refused one is its form again.
 pub(crate) async fn hold(
     req: Req,
     Caller(Seller(viewer)): Caller<Seller>,

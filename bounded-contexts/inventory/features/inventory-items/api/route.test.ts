@@ -375,7 +375,7 @@ describe("inventory item routes", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({
       status: "hold-collision-recorded",
-      message: "2 units are committed and were not removed. Protected online orders: ord_1.",
+      message: "2 are set aside for orders, so they weren't removed. Orders that need this stock: ord_1.",
       collision: {
         mode: "protect-orders",
         appliedQuantity: 2,

@@ -49,6 +49,7 @@
 .form {
   display: grid;
   gap: var(--space-4);
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   padding: var(--space-4);
   border: 1px solid var(--color-border);
@@ -112,6 +113,7 @@
 .column {
   display: grid;
   gap: var(--space-3);
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   min-width: 0;
 }
@@ -138,6 +140,8 @@
 .photos {
   display: grid;
   gap: var(--space-2);
+  /* A file input is as wide as its words, so the column must not grow to fit it. */
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -150,7 +154,7 @@
   background: var(--color-surface);
 }
 .photos input[type="file"] {
-  max-width: 100%;
+  width: 100%;
   min-height: var(--control-height);
 }
 .inline {
@@ -165,6 +169,7 @@
 .picker {
   display: grid;
   gap: var(--space-2);
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
 }
 .chosen {
@@ -225,113 +230,15 @@
   display: grid;
   gap: var(--space-1);
 }
-.checks {
-  display: grid;
-  gap: var(--space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.check {
-  display: grid;
-  gap: var(--space-1);
-  grid-template-columns: minmax(0, 1fr) auto;
-  padding: var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-}
-.check > :not(.strong):not(.state) {
-  grid-column: 1 / -1;
-  margin: 0;
-}
-.state {
-  align-self: start;
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-full);
-  background: var(--color-warning-soft);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-.state[data-done="true"] {
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-}
-.tag {
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-full);
-  background: var(--color-surface-2);
-  font-size: 0.75rem;
-}
 .actions {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   margin: 0;
 }
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--control-height);
-  padding: var(--control-py) var(--control-px);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font-weight: 600;
-  text-decoration: none;
-}
-.button:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-.secondary {
-  background: var(--color-surface);
-  color: var(--color-text);
-  border-color: var(--color-border-strong);
-}
-.ghost {
-  background: transparent;
-  border-color: transparent;
-  color: var(--color-text);
-}
 .fees {
   display: grid;
   gap: var(--space-2);
-  padding: var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-}
-.lines {
-  display: grid;
-  gap: var(--space-2);
-  margin: 0;
-}
-.lines > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
-  justify-content: space-between;
-}
-.lines dt {
-  color: var(--color-text-secondary);
-}
-.lines dd {
-  margin: 0;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-.total {
-  padding-block-start: var(--space-2);
-  border-top: 1px solid var(--color-border);
-  font-weight: 600;
 }
 @media (--md) {
   .grid {

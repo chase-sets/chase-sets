@@ -19,7 +19,10 @@ use corten::{
 use platform::{
     numeric_value::MoneyDisplay,
     theme::gap_3,
-    ui::stack::{Gap, Stack as KitStack},
+    ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        stack::{Gap, Stack as KitStack},
+    },
 };
 
 use crate::{
@@ -442,9 +445,11 @@ fn Summary<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen, total: &'a Mone
             <p class={Row}>
                 <span class={Hint}>{count}</span>
                 if ready {
-                    <span class={Badge} data-tone="success">{w.summary_ready}</span>
+                    <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>{w.summary_ready}</span>
                 } else {
-                    <span class={Badge} data-tone="warning">{w.summary_needs_review}</span>
+                    <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                        {w.summary_needs_review}
+                    </span>
                 }
             </p>
             <ul class={Lines}>
@@ -610,7 +615,7 @@ fn SavedStatus(t: SellCheckoutMsg, ready: bool, edit: &'static str) -> impl Rend
     html! {
         <span class={Status}>
             if ready {
-                <span class={Badge} data-tone="success">{t.signed_ready()}</span>
+                <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>{t.signed_ready()}</span>
             }
             <span class={Edit} aria-hidden="true">{edit}</span>
         </span>
@@ -835,9 +840,15 @@ pub fn confirmation_words(t: SellCheckoutMsg, confirmation: &SellListConfirmatio
 /// The saved confirmation (`SellCheckoutConfirmationPage`): what was confirmed and its one reference,
 /// each line's outcome, and what happens next.
 #[component(css = SellCheckoutPage)]
-pub fn SellConfirmationPage<'a>(t: SellCheckoutMsg, s: SellListMsg, confirmation: &'a SellListConfirmation) -> impl Render {
+pub fn SellConfirmationPage<'a>(
+    t: SellCheckoutMsg,
+    s: SellListMsg,
+    p: Pilot,
+    confirmation: &'a SellListConfirmation,
+) -> impl Render {
     let summary = &confirmation.handoff_summary;
     let (title, description) = confirmation_words(t, confirmation);
+    let (sold, listed) = (summary.accepted_offer_count > 0, summary.published_listing_count > 0);
     // What the confirm did; a count of none is not a fact worth a row.
     let counts = [
         (s.page_latest_confirmation_accepted_offers(), summary.accepted_offer_count),
@@ -854,8 +865,17 @@ pub fn SellConfirmationPage<'a>(t: SellCheckoutMsg, s: SellListMsg, confirmation
                 <p class={Muted}>{description}</p>
             </div>
             <p class={Row}>
-                <a class={Button} href={<url::Sales as Route>::PATH}>{t.signed_view_committed_sales()}</a>
-                <a class={(Button, Secondary)} href={url::SellList::PATH}>{t.signed_back_to_sell_list()}</a>
+                // Where what was confirmed goes on: a sale, else a listing, else the list it came from.
+                if sold {
+                    <a class={Button} href={<url::Sales as Route>::PATH}>{t.signed_view_committed_sales()}</a>
+                } else if listed {
+                    <a class={Button} href={<url::SellerListings as Route>::PATH}>{p.sell_list_view_listings()}</a>
+                }
+                if sold || listed {
+                    <a class={(Button, Secondary)} href={url::SellList::PATH}>{t.signed_back_to_sell_list()}</a>
+                } else {
+                    <a class={Button} href={url::SellList::PATH}>{t.signed_back_to_sell_list()}</a>
+                }
             </p>
         </header>
         <div class={Layout}>
@@ -874,25 +894,36 @@ pub fn SellConfirmationPage<'a>(t: SellCheckoutMsg, s: SellListMsg, confirmation
                                     <p class={Hint}>{&line.detail}</p>
                                 }
                                 <p class={Row}>
-                                    <span class={Badge}>{crate::views::sell_list_status(s, &line.action)}</span>
+                                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                        {crate::views::sell_list_status(s, &line.action)}
+                                    </span>
                                     if line.status != "completed" {
-                                        <span class={Badge} data-tone="warning">
+                                        <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
                                             {crate::views::sell_list_status(s, &line.status)}
                                         </span>
                                     }
                                     if line.remaining_quantity > 0 {
-                                        <span class={Badge} data-tone="warning">{s.page_latest_confirmation_remaining()}</span>
+                                        <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                                            {s.page_latest_confirmation_remaining()}
+                                        </span>
                                     }
                                 </p>
                             </li>
                         }
                     </ul>
                 </section>
-                <section class={(Card, Section)} aria-labelledby="sell-confirmation-next">
-                    <h2 id="sell-confirmation-next" class={PartTitle}>{t.signed_confirmation_label_title()}</h2>
-                    <p>{t.signed_confirmation_label_description()}</p>
-                    <p class={Hint}>{t.signed_confirmation_side_effects_description()}</p>
-                </section>
+                if sold || listed {
+                    <section class={(Card, Section)} aria-labelledby="sell-confirmation-next">
+                        <h2 id="sell-confirmation-next" class={PartTitle}>{t.signed_confirmation_label_title()}</h2>
+                        if sold {
+                            <p>{t.signed_confirmation_label_description()}</p>
+                        }
+                        if listed {
+                            <p>{p.sell_list_listing_next()}</p>
+                        }
+                        <p class={Hint}>{t.signed_confirmation_side_effects_description()}</p>
+                    </section>
+                }
             </div>
             <section class={(Card, Section)} aria-labelledby="sell-confirmation-facts">
                 <h2 id="sell-confirmation-facts" class={PartTitle}>{t.signed_summary_title()}</h2>

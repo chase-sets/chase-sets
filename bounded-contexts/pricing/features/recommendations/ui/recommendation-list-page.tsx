@@ -46,6 +46,32 @@ function actionLabel(row: AccountRecommendationListItem) {
   }
 }
 
+function anchorLabel(row: AccountRecommendationListItem) {
+  switch (row.market_signal_type) {
+    case "offer":
+      return t("pricing.features.recommendations.ui.recommendationListPage.offer.anchor");
+    case "market-estimate":
+      return t("pricing.features.recommendations.ui.recommendationListPage.market.anchor");
+    default:
+      return t("pricing.features.recommendations.ui.recommendationListPage.competition.anchor");
+  }
+}
+
+function statusLabel(row: AccountRecommendationListItem) {
+  switch (row.status) {
+    case "applied":
+      return t("pricing.features.recommendations.ui.recommendationListPage.status.applied");
+    case "dismissed":
+      return t("pricing.features.recommendations.ui.recommendationListPage.status.dismissed");
+    case "failed":
+      return t("pricing.features.recommendations.ui.recommendationListPage.status.failed");
+    case "proposed":
+      return t("pricing.features.recommendations.ui.recommendationListPage.status.proposed");
+    default:
+      return row.status;
+  }
+}
+
 function statusTone(row: AccountRecommendationListItem) {
   switch (row.status) {
     case "applied":
@@ -226,11 +252,12 @@ export function PricingRecommendationListPage({
                         {row.catalog_item_language_code ? (
                           <Badge tone="neutral">{formatLanguageCodeLabel(row.catalog_item_language_code)}</Badge>
                         ) : null}
-                        <Badge tone={row.catalog_item_status === "active" ? "success" : "neutral"}>
-                          {row.catalog_item_status ??
-                            t("pricing.features.recommendations.ui.recommendationListPage.unknown")}
-                        </Badge>
-                        <Badge tone={statusTone(row)}>{row.status}</Badge>
+                        {row.catalog_item_status && row.catalog_item_status !== "active" ? (
+                          <Badge tone="neutral">
+                            {t("pricing.features.recommendations.ui.recommendationListPage.item.unavailable")}
+                          </Badge>
+                        ) : null}
+                        <Badge tone={statusTone(row)}>{statusLabel(row)}</Badge>
                       </Inline>
                     </Stack>
                   ),
@@ -242,9 +269,7 @@ export function PricingRecommendationListPage({
                     <Stack gap={1}>
                       <Text>{actionLabel(row)}</Text>
                       <Text size="sm" tone="secondary">
-                        {row.market_signal_type === "offer"
-                          ? t("pricing.features.recommendations.ui.recommendationListPage.offer.anchor")
-                          : t("pricing.features.recommendations.ui.recommendationListPage.competition.anchor")}
+                        {anchorLabel(row)}
                       </Text>
                     </Stack>
                   ),

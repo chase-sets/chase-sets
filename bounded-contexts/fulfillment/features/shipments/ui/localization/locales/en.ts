@@ -76,7 +76,7 @@ export const shipmentsEnglishTranslations = {
   "fulfillment.features.shipments.ui.shipmentPackingPage.lines": "lines",
   "fulfillment.features.shipments.ui.shipmentPackingPage.locked.description":
     "Started {timestamp}. The buyer can no longer cancel this order themselves.",
-  "fulfillment.features.shipments.ui.shipmentPackingPage.locked.title": "Order changes locked while packing",
+  "fulfillment.features.shipments.ui.shipmentPackingPage.locked.title": "Order changes are locked",
   "fulfillment.features.shipments.ui.shipmentPackingPage.not.recorded": "Not recorded",
   "fulfillment.features.shipments.ui.shipmentPackingPage.order.line.reference.label": "Order",
   "fulfillment.features.shipments.ui.shipmentPackingPage.package.count": "Package count",

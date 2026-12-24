@@ -65,7 +65,7 @@ describe("issue-7169-c2-route-isolation: AC9/10/11/13 restock form restore", () 
     });
     expect(Object.keys(JSON.parse(metadata))).toHaveLength(7);
     expect(metadata).not.toContain(decision.item_title);
-    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Submitting"));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Saving your change"));
     expect(screen.getByRole("button", { name: "Restock" }).matches(":disabled")).toBe(true);
     expect(screen.getByRole("button", { name: "Write off" }).matches(":disabled")).toBe(true);
     expect(inventoryApi.getMutationAttempt).not.toHaveBeenCalled();
@@ -76,7 +76,7 @@ describe("issue-7169-c2-route-isolation: AC9/10/11/13 restock form restore", () 
     vi.stubGlobal("fetch", send);
     const id = createInventoryMutationRecovery(authority, "restock-record", sessionStorage).begin(decision.decision_id);
     const rendered = view();
-    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("uncertain"));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("couldn't confirm your last change"));
     expect(inventoryApi.getMutationAttempt).toHaveBeenCalledWith(id);
     for (const form of rendered.container.querySelectorAll("form")) {
       act(() => {

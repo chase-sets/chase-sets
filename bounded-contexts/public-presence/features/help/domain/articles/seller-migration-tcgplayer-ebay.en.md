@@ -63,25 +63,25 @@ This is a beta on-ramp, not a promise of a one-click marketplace migration or a 
 
 ## Before you upload
 
-Keep a copy of the source export. Decide which active Chase Sets storage location should receive the rows. For an export that represents the exact current stock, choose **replace** quantity mode; use **add** only when the file contains intentional stock adjustments.
+Keep a copy of the source export. Decide which active Chase Sets storage location should receive the rows. For an export that represents the exact current stock, choose **Replace stock**; use **Add stock** only when the file contains intentional stock adjustments.
 
-The seller-facing flow is [Inventory imports](/account/inventory/imports). You can upload from that page, choose the matching source profile, review accepted and rejected rows, fix rows that need a catalog or option choice, and commit the accepted rows.
+The seller-facing flow is [Inventory imports](/account/inventory/imports). You can upload from that page, choose where the file is from, review the rows that passed and the ones with problems, fix rows that need a catalog or option choice, and import the ready rows.
 
 ## Move TCGplayer inventory
 
 1. Export your TCGplayer inventory as CSV and keep the provider's `TCGplayer SKU` or `Product ID` columns in the file. Include `Condition`, `Quantity`, and `TCG Marketplace Price` when you want stock, condition, and a starting listing price carried into review.
-2. Open [Inventory imports](/account/inventory/imports), choose **TCGplayer CSV**, choose **replace** for an exact inventory export, select a storage location, and upload the file.
-3. Review the batch. Chase Sets tries `TCGplayer SKU` first and falls back to `Product ID`. A `Product ID` row still needs an inferable condition or another option choice before it can be accepted. An unmapped reference stays rejected for review instead of being guessed.
-4. Commit the accepted rows. If a row includes a listing price and quantity cap, the commit can create a **draft** listing alongside the inventory item. Publishing is a separate action in [your listings](/account/listings), so inspect the draft before it goes live.
+2. Open [Inventory imports](/account/inventory/imports), choose **TCGplayer CSV**, choose **Replace stock** for an exact inventory export, select a storage location, and upload the file.
+3. Review the rows. Chase Sets tries `TCGplayer SKU` first and falls back to `Product ID`. A `Product ID` row still needs an inferable condition or another option choice before it can pass. An unmapped reference stays in review instead of being guessed.
+4. Choose **Import ready rows**. If a row includes a listing price, its currency and a quantity cap, the import can create a **draft** listing alongside the inventory item. Publishing is a separate action in [your listings](/account/listings), so inspect the draft before it goes live.
 
 The importer also carries a `Seller SKU` when present. When it is absent in a TCGplayer row, the source SKU is used as the account SKU candidate; keep your own SKU scheme stable if you plan to reprice by SKU later.
 
 ## Move eBay inventory
 
 1. Export the eBay inventory or active-listing rows you want to migrate as CSV. Keep any identifiers your export provides: `Item ID`, `Variation ID`, `Custom label`, `ePID`, `GTIN`, `Quantity`, `Current price`, and `Condition`.
-2. In [Inventory imports](/account/inventory/imports), choose **eBay CSV**, choose **replace** for an exact snapshot, choose a storage location, and upload the file.
-3. Review the batch. The eBay profile tries listing and variation references, then seller SKU, catalog identifiers, and GTIN candidates. Condition is used for selected-option inference when available. Rows that do not resolve remain visible as rejected rows for correction.
-4. Commit accepted rows, then review any resulting drafts in [your listings](/account/listings). The import does not silently publish an eBay row as a Chase Sets listing.
+2. In [Inventory imports](/account/inventory/imports), choose **eBay CSV**, choose **Replace stock** for an exact snapshot, choose a storage location, and upload the file.
+3. Review the rows. The eBay profile tries listing and variation references, then seller SKU, catalog identifiers, and GTIN candidates. Condition is used for selected-option inference when available. Rows that do not match stay in review for correction.
+4. Choose **Import ready rows**, then review any resulting drafts in [your listings](/account/listings). The import does not silently publish an eBay row as a Chase Sets listing.
 
 ## Reprice listings in bulk
 
@@ -105,9 +105,9 @@ Sale proceeds do not become immediately available just because a buyer paid. Del
 
 ## Migration checklist
 
-- Preserve your source CSV and choose the correct source profile.
-- Use **replace** for an exact inventory snapshot and **add** only for deliberate adjustments.
-- Review rejected rows and selected condition or other options before committing.
+- Keep your source CSV and choose where the file is from.
+- Use **Replace stock** for an exact inventory snapshot and **Add stock** only for deliberate adjustments.
+- Review rows with problems and selected condition or other options before importing.
 - Treat imported listings as drafts until you inspect and publish them.
 - Use bulk reprice only for existing listings, and keep its results CSV.
 - Compare the same item price on the comparison pages and calculator.

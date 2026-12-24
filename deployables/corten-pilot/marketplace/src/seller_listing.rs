@@ -28,9 +28,9 @@ use platform::{post_write::Surface, receipt::Receipt};
 use crate::{
     api::{
         ApiError, Caller as Api, CommandError, EvidenceReadiness, FeeHistoryEntry, ListingCommand, ListingCreate as _,
-        ListingRecovery, ListingReference, Photo, SellerListing, SellerListings as _, TermsPreview,
+        ListingRecovery, ListingReference, Photo, RecoveryPhase, SellerListing, SellerListings as _, TermsPreview,
     },
-    app::{Shared, read_failed, sign_in, url},
+    app::{LISTINGS_MANAGE, Shared, read_failed, sign_in, url},
     auth::{ListingManager, Viewer},
     items::Raw,
     listing_new::LIMITS,
@@ -114,6 +114,12 @@ pub struct Edits {
     pub alt_text: Option<AltTextRefused>,
     /// A refused photo write drawn as a page: its files are not kept.
     pub photos_lost: bool,
+    /// Marketplace refused the prepared change this page sent, with a definite answer: nothing was
+    /// saved, and nothing is left to confirm.
+    pub refused: bool,
+    /// The intent of a write the page drew itself instead of sending, because of the change its
+    /// address names (`ListingScreen::unsent`).
+    pub unsent: Option<String>,
     /// What came of a change the page did not send, or of one refused; else what came of the
     /// change the address names is read.
     pub recovery: Option<ListingRecovery>,
@@ -131,24 +137,68 @@ pub struct ListingScreen {
 }
 
 impl ListingScreen {
-    /// Whether the page's writes are off: what it says came of a change is recorded, or nothing
-    /// is confirmed (`ListingRecovery::blocks`).
+    /// Whether the change the page is about is over: it applied, or Marketplace refused it when this
+    /// page sent it. The page then shows the listing as it is, so its forms are the next change's,
+    /// each under an attempt of its own.
+    pub fn settled(&self) -> bool {
+        self.recovery.as_ref().is_some_and(|recovery| {
+            recovery.identity.as_ref().is_some_and(|change| !change.bulk)
+                && match recovery.phase {
+                    RecoveryPhase::Succeeded => true,
+                    RecoveryPhase::Conflict | RecoveryPhase::FailedSafe => self.edits.refused,
+                    _ => false,
+                }
+        })
+    }
+
+    /// Whether the page's writes are off: what came of a change is not confirmed, or is recorded
+    /// and not settled (`ListingRecovery::blocks`).
     pub fn blocked(&self) -> bool {
-        self.recovery.as_ref().is_some_and(ListingRecovery::blocks)
+        !self.settled() && self.recovery.as_ref().is_some_and(ListingRecovery::blocks)
     }
 
-    /// Where the forms post: the page, naming the change it names.
+    /// Whether the page must say that what was just entered was not sent. What came of the earlier
+    /// change says nothing about it, and a saved one would look like this one. A listing already as
+    /// the form asked needs no words, and neither does a change reported as not saved.
+    pub fn unsent(&self) -> bool {
+        let (l, e) = (&self.listing, &self.edits);
+        let Some(intent) = &e.unsent else { return false };
+        let same = |typed: &str, now: Option<u64>| count(typed) == Ok(now);
+        let as_asked = match intent.as_str() {
+            "publish" => l.status == "active",
+            "pause" => l.status == "paused",
+            "withdraw" => l.status == "withdrawn",
+            "update-price" => {
+                e.price_amount.as_deref().is_some_and(|typed| plain(typed) == plain(&l.price_amount))
+                    && e.price_currency_code.as_deref().map(|code| code.trim().to_uppercase()) == l.price_currency_code
+            }
+            "update-quantity-cap" => {
+                e.quantity_cap.as_deref().is_some_and(|typed| same(typed, (!l.follows_stock).then_some(l.quantity_cap)))
+            }
+            "update-purchase-limits" => e.limits.as_ref().is_some_and(|[order, day, customer]| {
+                same(order, l.max_units_per_order)
+                    && same(day, l.max_units_per_day)
+                    && same(customer, l.max_units_per_customer_account)
+            }),
+            _ => false,
+        };
+        let earlier = self.recovery.as_ref().is_some_and(|recovery| {
+            matches!(recovery.phase, RecoveryPhase::Succeeded | RecoveryPhase::Confirming | RecoveryPhase::Ambiguous)
+        });
+        !as_asked && (earlier || e.photos_lost)
+    }
+
+    /// Where the forms post: the page, naming the change it names until that is settled.
     pub fn place(&self) -> Place {
-        Place { listing_recovery: self.naming.clone(), ..Place::default() }
+        let naming = self.naming.clone().filter(|_| !self.settled());
+        Place { listing_recovery: naming, ..Place::default() }
     }
 
-    /// Publish is off for a listing active or withdrawn, without a currency or a shipping
-    /// measure, without the evidence its policy requires, or graded without its certification
-    /// number (`publishDisabled`).
-    pub fn publish_disabled(&self) -> bool {
+    /// Whether the listing misses something Publish needs: a currency, a shipping measure, the
+    /// photos its policy requires, or a graded card's certification number.
+    pub fn incomplete(&self) -> bool {
         let l = &self.listing;
-        matches!(l.status.as_str(), "active" | "withdrawn")
-            || l.price_currency_code.is_none()
+        l.price_currency_code.is_none()
             || l.product_measure_snapshot.is_none()
             || !l.evidence_readiness.ready
             || l.requires_certification()
@@ -161,6 +211,12 @@ impl ListingScreen {
             .as_ref()
             .and_then(|p| p.fee_quote_fingerprint.as_deref())
             .or(self.listing.fee_quote_fingerprint.as_deref())
+    }
+
+    /// The fee quote a write that keeps the price sends: the listing's, or the current one
+    /// Marketplace answered such a write with. A preview of another price is not it.
+    pub fn listed_fingerprint(&self) -> Option<&str> {
+        if self.edits.price_amount.is_some() { self.listing.fee_quote_fingerprint.as_deref() } else { self.fingerprint() }
     }
 
     /// The currency the price form and its preview are in.
@@ -232,7 +288,17 @@ async fn render(
     }
     let screen = ListingScreen { listing, fees, edits, recovery, naming: naming.map(str::to_owned) };
     let title = screen.listing.item_title.clone().unwrap_or_else(|| screen.listing.catalog_catalog_item_id.clone());
-    let view = html! { <views::SellerListingPage t={t} p={req.t()} r={req.t()} s={req.t()} id={id} screen={&screen} /> };
+    let view = html! {
+        <views::SellerListingPage
+            t={t}
+            p={req.t()}
+            r={req.t()}
+            s={req.t()}
+            id={id}
+            screen={&screen}
+            manage={viewer.actor.can(LISTINGS_MANAGE)}
+        />
+    };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={&title} head={()}>{view}</Layout>
     };
@@ -244,7 +310,7 @@ fn recovery_only(req: &Req, viewer: &Viewer, id: &str, naming: Option<&str>, rec
     let t: SellerListingMsg = req.t();
     let here = url::SellerListing { id, place: Place { listing_recovery: naming.map(str::to_owned), ..Place::default() } };
     let (here, clear) = (here.href(), url::SellerListing { id, place: Place::default() }.href());
-    let view = html! { <views::ListingRecoveryNotice t={req.t()} recovery={recovery} here={&here} clear={&clear} /> };
+    let view = html! { <views::ListingRecoveryNotice t={req.t()} recovery={recovery} names={&[]} here={&here} clear={&clear} /> };
     req.page(html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_listing_marketplace()} head={()}>{view}</Layout>
     })
@@ -255,7 +321,7 @@ fn preparing(req: &Req, viewer: &Viewer, again: &url::SellerListing<'_>) -> Html
     let t: SellerListingMsg = req.t();
     let head = html! { <ReadAgain after={Duration::from_secs(2)} /> };
     let again = again.href();
-    let view = html! { <views::ListingPreparing t={t} again={&again} /> };
+    let view = html! { <views::ListingPreparing t={t} p={req.t()} again={&again} /> };
     req.page(html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_listing_preparing()} head={head}>{view}</Layout>
     })
@@ -351,6 +417,12 @@ fn count(text: &str) -> Result<Option<u64>, ()> {
         "" => Ok(None),
         text => text.parse::<u64>().ok().filter(|n| *n >= 1).map(Some).ok_or(()),
     }
+}
+
+/// An amount without the zeros that do not change it: "12.00" and "12" are one price.
+fn plain(amount: &str) -> &str {
+    let amount = amount.trim().trim_start_matches('0');
+    if amount.contains('.') { amount.trim_end_matches('0').trim_end_matches('.') } else { amount }
 }
 
 fn some(text: &str) -> Option<String> {
@@ -483,8 +555,8 @@ fn kept(form: &ListingForm, errors: Errors) -> Edits {
 }
 
 /// A write's failure: sign in, the page again with what was refused, or the error page. A
-/// prepared change refused is also said as a change (`reference`): in conflict for a 409, else
-/// not applied, and the page's writes are off until another change is started.
+/// prepared change refused (`reference`) is over: nothing was saved, so the page says why and its
+/// forms are ready for the next change.
 #[allow(clippy::too_many_arguments)]
 async fn refused(
     req: &Req,
@@ -505,6 +577,7 @@ async fn refused(
         CommandError::StaleQuote(_) | CommandError::EvidenceIncomplete { .. } => true,
         CommandError::Api(error) => error.status() == Some(StatusCode::CONFLICT),
     };
+    edits.refused = reference.is_some();
     edits.recovery = reference.map(|reference| listing_recovery::refused(reference, id, conflict));
     let mut readiness = None;
     let status = match error {
@@ -556,7 +629,8 @@ async fn shown(
     recovery: ListingRecovery,
     photos: bool,
 ) -> HtmlResult {
-    let edits = Edits { recovery: Some(recovery), photos_lost: photos, ..kept(form, Errors::new()) };
+    let unsent = Some(form.intent.clone());
+    let edits = Edits { recovery: Some(recovery), unsent, photos_lost: photos, ..kept(form, Errors::new()) };
     render(req, viewer, config, headers, id, (None, None), place.listing_recovery.as_deref(), edits, None, StatusCode::CONFLICT)
         .await
 }
@@ -731,5 +805,13 @@ mod tests {
         assert_eq!(count(""), Ok(None));
         assert_eq!(count("0"), Err(()));
         assert_eq!(count("1.5"), Err(()));
+    }
+
+    #[test]
+    fn an_amount_is_the_same_price_with_or_without_its_zeros() {
+        assert_eq!(plain("12.00"), plain(" 12 "));
+        assert_eq!(plain("0.50"), plain(".5"));
+        assert_ne!(plain("120"), plain("12"));
+        assert_ne!(plain("12.05"), plain("12.5"));
     }
 }

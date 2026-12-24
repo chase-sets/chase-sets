@@ -11,6 +11,7 @@ use platform::{
     surface::Surface,
     theme,
     ui::{
+        badge::Badge,
         button::{Button, ButtonSize, ButtonVariant},
         empty_state::EmptyState,
         recovery_state::RecoveryState,
@@ -44,6 +45,7 @@ mod command_center_page;
 mod consents_page;
 mod decision_card;
 mod desk_page;
+mod fold;
 mod guest_claim_page;
 mod imports_page;
 mod inventory_item_page;
@@ -70,6 +72,7 @@ mod payment_methods_page;
 mod payment_page;
 mod payment_start_page;
 mod payout_setup_page;
+mod photo_checks;
 mod pick_page;
 mod postage_page;
 mod pricing_health_page;
@@ -96,6 +99,7 @@ mod stripe_paper;
 mod submitted_offers_page;
 mod support_list_page;
 mod support_page;
+mod take_home_line;
 mod team_page;
 mod turnaround_page;
 
@@ -122,6 +126,7 @@ pub use command_center_page::CommandCenterPage;
 pub use consents_page::ConsentsPage;
 pub use decision_card::{Decided, DecisionCard, DecisionDraft, DecisionList, NoDecisions, RestockForm, WriteOffForm};
 pub use desk_page::DeskPage;
+pub use fold::Fold;
 pub use guest_claim_page::GuestClaimPage;
 pub(crate) use guest_claim_page::title as guest_claim_title;
 pub use imports_page::ImportsPage;
@@ -152,6 +157,7 @@ pub use payment_methods_page::PaymentMethodsPage;
 pub use payment_page::{PaymentContent, PaymentNotice, PaymentPage, PaymentWatch};
 pub use payment_start_page::{PaymentStartMissing, PaymentStartPage};
 pub use payout_setup_page::{PayoutSetupAccessRequired, PayoutSetupPage};
+pub use photo_checks::PhotoChecks;
 pub use pick_page::{PickNotice, PickPage};
 pub use postage_page::PostagePage;
 pub use pricing_health_page::PricingHealthPage;
@@ -179,11 +185,13 @@ pub use sku_review_page::SkuReviewPage;
 pub use submitted_offers_page::{SubmittedOfferPage, SubmittedOfferPreparing, SubmittedOffersPage, submitted_offers_live_parts};
 pub use support_list_page::SupportListPage;
 pub use support_page::SupportPage;
+pub use take_home_line::TakeHomeLine;
 pub use team_page::TeamPage;
 pub use turnaround_page::TurnaroundPage;
 
 /// Every component with a stylesheet or a script that pages in both areas render, tokens first.
-/// The kit's `Stack` is most screens' columns, so it is here rather than in each area's list.
+/// The kit's `Stack` is most screens' columns and its `Badge` is every screen's status and tag, so
+/// both are here rather than in each area's list.
 /// Any address can fail, so the error page's `RecoveryState` and its `Button` are here too.
 pub const COMPONENTS: &[Component] = &[
     theme::TOKENS,
@@ -200,6 +208,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::icon::Icon,
     platform::ui::missing_picture::MissingPicture,
     Button,
+    Badge,
     RecoveryState,
     platform::ui::orientation::OrientationRail,
     platform::ui::input::Input,
@@ -222,14 +231,13 @@ pub const INVENTORY: &[Component] = &[
     PageActions,
     Recovery,
     handlers::COMPONENT,
+    Fold,
     LocationCard,
     DecisionCard,
     InventoryPage,
     InventoryItemPage,
     ImportsPage,
-    EmptyState,
     SkuReviewPage,
-    platform::ui::badge::Badge,
     crate::ledger::LedgerPage,
     listing_new_page::handlers::COMPONENT,
     corten_ui::dialog::COMPONENT,
@@ -258,8 +266,7 @@ pub const CHECKOUT: &[Component] =
 pub const CHECKOUT_START: &[Component] = &[CheckoutStartPage];
 
 /// The item page's components (`/items`): its stylesheet, the Sales tab's chart, the kit's
-/// Stats for its figures, its Segmented for the rail's side and the chart's range and its Badge
-/// for a seller's Can fulfill, corten-ui's handler that makes Add to List's dialog modal when the
+/// Stats for its figures, its Segmented for the rail's side and the chart's range, corten-ui's handler that makes Add to List's dialog modal when the
 /// server draws it open, the analytics, and checkout start's page, which a guest's Buy now draws
 /// when it cannot start (`checkout_start::buy_as_guest`).
 pub const ITEM: &[Component] = &[
@@ -270,7 +277,6 @@ pub const ITEM: &[Component] = &[
     platform::chart::TimeSeries,
     platform::ui::stats::Stats,
     platform::ui::segmented::Segmented,
-    platform::ui::badge::Badge,
     corten_ui::dialog::COMPONENT,
     item_detail::analytics::COMPONENT,
     CheckoutStartPage,
@@ -335,47 +341,61 @@ pub const AGENTS: &[Component] = &[AgentsPage, corten_ui::CopyButton];
 pub const SESSIONS: &[Component] = &[SessionsPage];
 
 /// Create listing's page and its script.
-pub const NEW_LISTING: &[Component] = &[NewListingPage, listing_new_page::handlers::COMPONENT];
+pub const NEW_LISTING: &[Component] = &[NewListingPage, listing_new_page::handlers::COMPONENT, PhotoChecks, TakeHomeLine];
 
 /// The seller's listings (`/account/listings`): the list with its script, a listing's page, what
-/// came of a change to either in the kit's alert and buttons, and Create listing's stylesheet for
+/// came of a change to either in the kit's alert and buttons, the folds and form parts a listing's
+/// page draws, and Create listing's stylesheet for
 /// its "Account access required" page (`ListingAccessRequired`).
 pub const SELLER_LISTING: &[Component] = &[
     SellerListingsPage,
     seller_listings_page::handlers::COMPONENT,
     SellerListingPage,
+    PhotoChecks,
+    TakeHomeLine,
     ListingRecoveryNotice,
+    Fold,
     platform::ui::alert::Alert,
+    platform::ui::dialog::Dialog,
+    platform::ui::field::Field,
+    platform::ui::select::Select,
     NewListingPage,
 ];
 
 /// The Sell List (`/account/sell-list`) and the Seller Desk's Offers & sell list (`/account/desk/offers`):
 /// its stylesheet. No script: Decline selected's dialog opens with `command="show-modal"`.
-pub const SELL_LIST: &[Component] = &[SellListPage, EmptyState];
+pub const SELL_LIST: &[Component] = &[SellListPage, PhotoChecks, EmptyState];
 
 /// Seller checkout (`/checkout/sell/session/{id}`) and its confirmation: their stylesheet. No script:
 /// each saved detail folds its fields under a `<details>`.
 pub const SELL_CHECKOUT: &[Component] = &[SellCheckoutPage];
 
 /// The Seller Desk home (`/account/desk`).
-pub const DESK: &[Component] =
-    &[DeskPage, platform::ui::alert::Alert, platform::ui::badge::Badge, platform::ui::stats::Stats, EmptyState];
+pub const DESK: &[Component] = &[DeskPage, platform::ui::alert::Alert, platform::ui::stats::Stats, EmptyState];
 
 /// Channel sale proceeds turnaround by currency (`/account/desk/turnaround`).
 pub const TURNAROUND: &[Component] = &[TurnaroundPage];
 
-/// The Seller Desk's money page (`/account/desk/money`). A payout's breakdown opens with
-/// `command="show-modal"`; a wallet adjustment's is drawn open (corten-ui's `dialog::modalClosedBy`).
-pub const MONEY: &[Component] = &[MoneyPage];
+/// The Seller Desk's money page (`/account/desk/money`). A balance correction's breakdown is drawn
+/// open (corten-ui's `dialog::modalClosedBy`).
+pub const MONEY: &[Component] = &[
+    MoneyPage,
+    EmptyState,
+    platform::ui::alert::Alert,
+    platform::ui::dialog::Dialog,
+    platform::ui::field::Field,
+    platform::ui::stats::Stats,
+];
 /// A payout's page (`/account/desk/payouts/{id}`), with its status timeline in the kit's `Steps`.
-pub const PAYOUT: &[Component] = &[MoneyPage, platform::ui::steps::Steps];
-/// Payout setup (`/account/desk/settings`), with Stripe's Connect components and the Stripe.js
-/// module their script's URL comes from.
+pub const PAYOUT: &[Component] = &[MoneyPage, platform::ui::alert::Alert, platform::ui::steps::Steps];
 /// Seller shipping setup's (`/sell/shipping-setup`): its page and the kit's form parts.
 pub const SHIPPING_SETUP: &[Component] =
     &[ShippingSetupPage, platform::ui::alert::Alert, platform::ui::field::Field, platform::ui::select::Select];
 
-pub const PAYOUT_SETUP: &[Component] = &[PayoutSetupPage, payout_setup_page::ConnectSurface, payment_page::stripe::COMPONENT];
+/// Payout setup (`/account/desk/settings`), with Stripe's Connect components and the Stripe.js
+/// module their script's URL comes from.
+pub const PAYOUT_SETUP: &[Component] =
+    &[PayoutSetupPage, payout_setup_page::ConnectSurface, payment_page::stripe::COMPONENT, platform::ui::alert::Alert];
 /// A buyer's payment, with Stripe's step and the Stripe.js loader it imports, and starting a payment
 /// for the buyer's orders (`/account/payments/new`, no script).
 pub const PAYMENT: &[Component] =
@@ -415,7 +435,6 @@ pub const PRICING_HEALTH: &[Component] = &[
     PricingHealthPage,
     platform::ui::accordion::Accordion,
     platform::ui::alert::Alert,
-    platform::ui::badge::Badge,
     platform::ui::dialog::Dialog,
     platform::ui::select::Select,
     platform::ui::stats::Stats,
@@ -425,8 +444,9 @@ pub const CHANNELS: &[Component] = &[ChannelsPage, ListingDifferencesPage, Empty
 /// Bulk reprice (`/account/bulk-reprice`) and the kit's Stats for its job's counts.
 pub const BULK_REPRICE: &[Component] = &[BulkRepricePage, platform::ui::stats::Stats];
 
-/// The seller's offer matches (`/account/offers/matches`), the list and a match's page.
-pub const OFFER_MATCHES: &[Component] = &[OfferMatchesPage];
+/// The seller's offer matches (`/account/offers/matches`), the list and a match's page, and the kit's
+/// notices, figures and empty list.
+pub const OFFER_MATCHES: &[Component] = &[OfferMatchesPage, platform::ui::alert::Alert, platform::ui::stats::Stats, EmptyState];
 /// The buyer's submitted offers (`/account/offers/submitted`), with market following and the kit's
 /// Checkbox for its choices.
 pub const SUBMITTED_OFFERS: &[Component] =
@@ -441,7 +461,6 @@ pub const SHIPMENTS: &[Component] = &[
     EmptyState,
     platform::ui::accordion::Accordion,
     platform::ui::alert::Alert,
-    platform::ui::badge::Badge,
     platform::ui::select::Select,
     platform::ui::steps::Steps,
     platform::ui::textarea::Textarea,
@@ -458,7 +477,6 @@ pub const SALE_SHIPMENTS: &[Component] = &[
     ShipmentPage,
     platform::ui::accordion::Accordion,
     platform::ui::alert::Alert,
-    platform::ui::badge::Badge,
     platform::ui::select::Select,
     platform::ui::textarea::Textarea,
     PackingPage,
@@ -753,7 +771,7 @@ pub fn failed<'a>(title: &'a str, text: &'a str) -> impl Render + 'a {
     }
 }
 
-/// The page: what the last write did, the create form and every location.
+/// The page: what the last write did, a way to add a location and every location.
 pub fn page<'a>(
     t: Msg,
     p: Pilot,
@@ -800,14 +818,20 @@ pub fn page<'a>(
         if screen.pending {
             <Notice text={p.load_pending()} />
         }
-        <Section title={t.page_create_location()}>
-            <CreateForm t={t} viewer={viewer} draft={&create} enabled={enabled} />
-        </Section>
-        <Section title={t.page_current_locations()}>
-            <CardList>
+        // The first location is the only thing to do here; after that, adding one more is not.
+        <Fold
+            title={t.page_create_location()}
+            note={None}
+            open={(cards.is_empty() && !screen.pending) || !create.errors.is_empty()}
+        >
+            <CreateForm t={t} p={p} viewer={viewer} draft={&create} enabled={enabled} />
+        </Fold>
+        if !cards.is_empty() {
+            <CardList title={t.page_current_locations()}>
                 for (location, update, archive) in &cards {
                     <LocationCard
                         t={t}
+                        p={p}
                         viewer={viewer}
                         location={location}
                         update={update}
@@ -816,20 +840,20 @@ pub fn page<'a>(
                     />
                 }
             </CardList>
-        </Section>
+        }
     }
 }
 
 /// A refused write's patch: its form again, and a status that settles the posted attempt.
 #[component]
-pub fn Refused<'a>(t: Msg, viewer: &'a Viewer, write: &'a Which, draft: &'a Draft, status: &'a Status) -> impl Patch {
+pub fn Refused<'a>(t: Msg, p: Pilot, viewer: &'a Viewer, write: &'a Which, draft: &'a Draft, status: &'a Status) -> impl Patch {
     let (list, check) = (url::Locations::default().href(), Check::default());
     html! {
         <Recovery t={t} viewer={viewer} status={status} check={&check} again={&list} list={&list} />
         match write {
-            Which::Create => { <CreateForm t={t} viewer={viewer} draft={draft} enabled /> }
-            Which::Update(id) => { <UpdateForm t={t} viewer={viewer} id={id.as_str()} draft={draft} enabled /> }
-            Which::Archive(id) => { <ArchiveForm t={t} viewer={viewer} id={id.as_str()} draft={draft} enabled /> }
+            Which::Create => { <CreateForm t={t} p={p} viewer={viewer} draft={draft} enabled /> }
+            Which::Update(id) => { <UpdateForm t={t} p={p} viewer={viewer} id={id.as_str()} draft={draft} enabled /> }
+            Which::Archive(id) => { <ArchiveForm t={t} p={p} viewer={viewer} id={id.as_str()} draft={draft} enabled /> }
         }
     }
 }

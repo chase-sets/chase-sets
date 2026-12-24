@@ -15,7 +15,11 @@ use corten::{
     i18n::{Currency, DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::ui::{checkbox::Checkbox, input::Input};
+use platform::ui::{
+    badge::{Badge, BadgeEmphasis, BadgeTone},
+    checkbox::Checkbox,
+    input::Input,
+};
 
 use crate::{
     api::{OfferPolicy, PolicyOutcome, PolicyTerms, SubmittedOffer},
@@ -36,6 +40,14 @@ fn money(t: SubmittedOffersMsg, amount: &str, currency: &str) -> String {
     match (platform::money::decimal(amount), Currency::parse(currency.trim())) {
         (Some(value), Some(currency)) => t.money(value, currency).to_string(),
         _ => amount.to_owned(),
+    }
+}
+
+fn status_tone(status: &str) -> BadgeTone {
+    match status {
+        "active" => BadgeTone::Success,
+        "paused" => BadgeTone::Warning,
+        _ => BadgeTone::Neutral,
     }
 }
 
@@ -182,7 +194,11 @@ pub fn MarketFollowing<'a>(
                         <p>{problem_copy(t, problem)}</p>
                     </div>
                 }
-                <p><span class={Badge} data-status={status}>{status_label(t, status)}</span></p>
+                <p>
+                    <span class={Badge { tone: status_tone(status), emphasis: BadgeEmphasis::Soft }}>
+                        {status_label(t, status)}
+                    </span>
+                </p>
             </div>
             <div class={Notice}>
                 <p class={Strong}>{t.following_item_only()}</p>

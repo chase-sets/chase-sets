@@ -77,7 +77,7 @@ describe("MarketplaceOfferMatchDetailPage", () => {
       expect(loaderData.can_fulfill).toBe(false);
       expect(dom).toContain("disabled");
       expect(dom).toContain(
-        managed_status === "held" ? "held" : managed_status === "unavailable" ? "unavailable" : "refreshing",
+        managed_status === "held" ? "held" : managed_status === "unavailable" ? "unavailable" : "terms changed",
       );
     },
   );
@@ -140,7 +140,7 @@ describe("MarketplaceOfferMatchDetailPage for an inventory Match", () => {
     const markup = renderToString(<RoutedOfferMatchPage offer={inventoryOffer} canAccept />);
 
     expect(markup).toContain('href="/account/listings/new?inventoryItemId=inv_1&amp;recommendedPrice=20.00"');
-    expect(markup).toContain("List to fill this Offer");
+    expect(markup).toContain("List it to fill this offer");
     expect(markup).not.toContain("Accept offer match");
     expect(markup).not.toContain("decline-offer");
     expect(markup).not.toContain("add-selected-offer");

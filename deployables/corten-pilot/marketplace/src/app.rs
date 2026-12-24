@@ -641,7 +641,7 @@ pub mod url {
         }
 
         /// An inventory item's page: the ledger's filter, what the last sale did, and the write
-        /// to confirm. Adjust Quantity posts here: an adjustment the API records as a collision
+        /// to confirm. Change quantity posts here: an adjustment the API records as a collision
         /// with orders' holds changes nothing on hand and is drawn at the page's own address.
         #[derive(Clone, Debug)]
         #[route("/account/inventory/items/{id}", get = crate::inventory_item::open, post = crate::inventory_item::adjust)]
@@ -653,7 +653,7 @@ pub mod url {
             pub check: Check,
         }
 
-        /// Create Hold, from the item's page.
+        /// Put on hold, from the item's page.
         #[route("/account/inventory/items/{id}/holds", post = crate::inventory_item::hold)]
         pub struct StockHold<'a> {
             pub id: &'a str,
@@ -1621,7 +1621,7 @@ pub mod url {
         #[route("/account/offers/matches/live", get = crate::offer_matches::live)]
         pub struct OfferMatchesLive;
 
-        /// A match, and its writes: Add selected offer to Sell List (and Accept offer match) and
+        /// A match, and its writes: Add to Sell List and
         /// Decline.
         #[route("/account/offers/matches/{id}", get = crate::offer_matches::page, post = crate::offer_matches::write)]
         pub struct OfferMatch<'a> {

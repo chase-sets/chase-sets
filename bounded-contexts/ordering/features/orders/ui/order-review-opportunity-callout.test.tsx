@@ -45,11 +45,11 @@ const states: readonly {
   expected: string;
   action?: "leave" | "view";
 }[] = [
-  { name: "allowed", slot, expected: "ready for your", action: "leave" },
+  { name: "allowed", slot, expected: "to help others", action: "leave" },
   {
     name: "active-unrevealed",
     slot: { ...slot, activeReviewId: "rev_1" },
-    expected: "Awaiting publication",
+    expected: "Not public yet",
     action: "view",
   },
   {
@@ -69,7 +69,7 @@ const states: readonly {
     name: "pending-after-expiry",
     slot: { ...slot, activeReviewId: "rev_1" },
     now: "2026-05-01T00:00:00.000Z",
-    expected: "Awaiting publication",
+    expected: "Not public yet",
     action: "view",
   },
   { name: "held", slot: { ...slot, held: true }, expected: "Review paused" },
@@ -83,7 +83,7 @@ const states: readonly {
   {
     name: "withdrawn/open-window",
     slot: { ...slot, activeReviewId: null },
-    expected: "ready for your",
+    expected: "to help others",
     action: "leave",
   },
   { name: "current-null", slot: null, expected: "Review not available yet" },
@@ -136,7 +136,7 @@ describe.each(["purchase", "sale"] as const)("canonical %s outcome matrix", (tra
     expect(markup).toContain("Track issue");
     expect(markup).toContain(state.expected);
     for (const label of [
-      "Awaiting publication",
+      "Not public yet",
       "Published",
       "Review paused",
       "Review window closed",
@@ -144,7 +144,7 @@ describe.each(["purchase", "sale"] as const)("canonical %s outcome matrix", (tra
       "Review status is temporarily unavailable",
     ])
       if (label !== state.expected) expect(markup).not.toContain(label);
-    expect(markup.includes("Leave account review")).toBe(state.action === "leave");
+    expect(markup.includes("Leave a review")).toBe(state.action === "leave");
     expect(markup.includes("Open your review")).toBe(state.action === "view");
     expect(markup.includes('href="/account/reviews/rev_1"')).toBe(state.action === "view");
     expect(markup.includes(`/ord_1/review"`)).toBe(state.action === "leave");
@@ -173,9 +173,9 @@ describe.each(["purchase", "sale"] as const)("canonical %s outcome matrix", (tra
     expect(markup).toContain("Review status is temporarily unavailable");
     for (const forbidden of [
       "Published",
-      "Awaiting publication",
+      "Not public yet",
       "Open your review",
-      "Leave account review",
+      "Leave a review",
       "/forbidden/review",
       "/account/reviews/rev_1",
     ])
@@ -201,9 +201,9 @@ describe.each(["purchase", "sale"] as const)("canonical %s outcome matrix", (tra
         transactionLabel={transactionLabel}
       />,
     );
-    expect(markup).toContain(revealed ? "Published" : "Awaiting publication");
+    expect(markup).toContain(revealed ? "Published" : "Not public yet");
     expect(markup).toContain('href="/account/reviews/rev_1"');
-    for (const forbidden of ["Review window closed", "Leave account review", "/forbidden/review"])
+    for (const forbidden of ["Review window closed", "Leave a review", "/forbidden/review"])
       expect(markup).not.toContain(forbidden);
   });
 });
@@ -236,7 +236,7 @@ describe("order review opportunity callout", () => {
           transactionLabel="purchase"
         />,
       );
-      expect(markup).not.toContain("Leave account review");
+      expect(markup).not.toContain("Leave a review");
       expect(markup).not.toContain("Open your review");
       expect(markup).not.toContain("/forbidden/review");
     },
@@ -251,7 +251,7 @@ describe("order review opportunity callout", () => {
       />,
     );
 
-    expectTintedCard(screen.getByText("Leave account review").closest(".rounded-tokenLg"), "review opportunity");
+    expectTintedCard(screen.getByText("Leave a review").closest(".rounded-tokenLg"), "review opportunity");
   });
 
   it("renders a neutral account-review CTA for a new review", () => {
@@ -267,8 +267,8 @@ describe("order review opportunity callout", () => {
       />,
     );
 
-    expect(markup).toContain("This verified sale is ready for your buyer counterparty review.");
-    expect(markup).toContain("Leave account review");
+    expect(markup).toContain("How was the buyer? Review this sale to help others.");
+    expect(markup).toContain("Leave a review");
     expect(markup).toContain("/account/sales/ord_1/review");
     expect(markup).not.toContain("Reviews open only after delivery verifies both accounts in the transaction.");
   });
@@ -286,7 +286,7 @@ describe("order review opportunity callout", () => {
       />,
     );
 
-    expect(markup).toContain("Your account review is already active.");
+    expect(markup).toContain("You reviewed this order.");
     expect(markup).toContain("Open your review");
     expect(markup).toContain("/account/reviews/rev_1");
   });
@@ -355,7 +355,7 @@ describe("order outcome panel", () => {
     expect(markup).toContain("Review paused");
     expect(markup).toContain("Issue is being resolved before feedback continues.");
     expect(markup).toContain("Track issue");
-    expect(markup).not.toContain("Leave account review");
+    expect(markup).not.toContain("Leave a review");
   });
 
   it("renders an honest recoverable review error while preserving the rest of the outcome", () => {
@@ -422,6 +422,6 @@ describe("order outcome panel", () => {
     );
 
     expect(markup).toContain("Review not available yet");
-    expect(markup).toContain("updates after the transaction reaches an eligible outcome");
+    expect(markup).toContain("You can review this order once it has been completed.");
   });
 });

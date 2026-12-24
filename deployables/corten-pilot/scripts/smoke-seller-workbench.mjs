@@ -26,12 +26,19 @@ const workspace = ["Shipping", "Inventory", "Listings", "Sales", "Browse"];
 const batch = imports + "/imb_1";
 const item = "/account/inventory/items/inv_1";
 const sales = "/account/sales/shipments";
+const create = "/account/listings/new?inventoryItemId=";
 
 async function capture(page, name, theme, js = true) {
   await page.evaluate(() => document.fonts.ready);
   const width = page.viewportSize().width;
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-  assert.ok(overflow <= 1, name + " overflows by " + overflow + "px at " + width);
+  const wide = await page.evaluate(() =>
+    Array.from(document.querySelectorAll("main *"))
+      .filter((node) => node.checkVisibility() && node.getBoundingClientRect().right > innerWidth + 1)
+      .slice(0, 5)
+      .map((node) => `${node.localName}.${node.className}`),
+  );
+  assert.ok(overflow <= 1, `${name} overflows by ${overflow}px at ${width}: ${wide.join(", ")}`);
   const forced = await page.evaluate(() => matchMedia("(forced-colors: active)").matches);
   const suffix = (js ? "" : "-no-script") + (forced ? "-forced" : "");
   const file = new URL(`../../../artifacts/corten-pilot/shop-${name}-${theme}-${width}${suffix}.png`, import.meta.url);
@@ -260,7 +267,7 @@ async function sellerStateEvidence(page, account, theme, js) {
   await visit(page, imports);
   await expect(page.getByRole("main").locator("h1")).toHaveCount(1);
   await expect(
-    page.getByText("Recent imports are temporarily unavailable. Reload this page in a moment.", { exact: true }),
+    page.getByText("Recent imports are temporarily unavailable. Check again in a moment.", { exact: true }),
   ).toBeVisible();
   if (js) await capture(page, "imports-error", theme);
 
@@ -321,11 +328,21 @@ async function seller(width, theme, js, forcedColors = "none") {
     await sellerStateEvidence(page, account, theme, js);
   }
   await visit(page, "/account/inventory/locations");
-  await checkSectionPanel(page, "Create Location");
-  await checkSectionPanel(page, "Current Locations");
+  await expect(page.getByRole("region", { name: "Your locations" }).getByRole("listitem").first()).toBeVisible();
   if (js) await capture(page, "locations", theme);
+  const adding = page.locator("details", { has: page.locator("#create-form") });
+  await expect(adding.getByLabel("Name", { exact: true })).toBeHidden();
+  await adding.locator("summary").click();
+  await expect(adding.getByLabel("Name", { exact: true })).toBeVisible();
+  await expect(adding.getByRole("group", { name: "Ships from" }).getByLabel("Address line 1")).toBeVisible();
+  if (js) await capture(page, "location-add", theme);
+  await adding.locator("summary").click();
+  const editing = page.locator("main li details").first();
+  await editing.locator("summary").click();
+  await expect(editing.getByRole("button", { name: "Save changes" })).toBeVisible();
+  if (js) await capture(page, "location-edit", theme);
   await visit(page, "/account/inventory/restock-decisions");
-  await checkSectionPanel(page, "Pending decisions");
+  await checkSectionPanel(page, "Waiting for you");
   if (js) await capture(page, "restock", theme);
   await visit(page, imports);
   if (width < 600) await checkDock(page, ["Inventory", "Browse"], "Inventory");
@@ -339,16 +356,16 @@ async function seller(width, theme, js, forcedColors = "none") {
     .locator('a[href="' + batch + '"]')
     .filter({ hasText: "Open" })
     .click();
-  await expect(page.getByRole("heading", { name: "Batch summary" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Import summary" })).toBeVisible();
   await expect(art).toHaveCount(0);
   await expect(page.locator("#import-file")).toBeHidden();
-  await expect(page.getByRole("link", { name: "Resolve", exact: true })).toHaveCount(1);
-  const commit = page.getByRole("button", { name: "Commit accepted rows" });
+  await expect(page.getByRole("link", { name: "Fix", exact: true })).toHaveCount(1);
+  const commit = page.getByRole("button", { name: "Import ready rows" });
   await expect(commit).toBeVisible();
   await expect(page.getByRole("link", { name: "Upload CSV" })).toHaveAttribute("href", imports);
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
   if (js) await capture(page, "batch", theme);
-  const resolve = page.getByRole("link", { name: "Resolve rows" });
+  const resolve = page.getByRole("link", { name: "Fix rows" });
   if (width < 600) {
     const box = await resolve.boundingBox();
     const dock = await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox();
@@ -357,8 +374,8 @@ async function seller(width, theme, js, forcedColors = "none") {
   } else await resolve.click();
   const drawer = page.getByRole("dialog");
   await expect(drawer).toBeVisible();
-  await expect(drawer).toContainText("fp_row_2");
-  await expect(drawer.getByRole("button", { name: "Apply row fix" })).toBeDisabled();
+  await expect(drawer).toContainText("Row from your file");
+  await expect(drawer.getByRole("button", { name: "Save fix" })).toBeDisabled();
   if (js) await expect(page.locator("dialog:modal")).toBeVisible();
   assert.ok(await drawer.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "row picker overflow");
   if (js) await capture(page, "resolve", theme);
@@ -367,7 +384,7 @@ async function seller(width, theme, js, forcedColors = "none") {
   await drawer.locator('button[name="choose"][value="cat_etb"]').click();
   const location = drawer.locator('select[name="storageLocationId"]');
   await location.selectOption("loc_main");
-  const apply = drawer.getByRole("button", { name: "Apply row fix" });
+  const apply = drawer.getByRole("button", { name: "Save fix" });
   await expect(apply).toBeEnabled();
   await apply.scrollIntoViewIfNeeded();
   await apply.click({ trial: true });
@@ -381,7 +398,7 @@ async function seller(width, theme, js, forcedColors = "none") {
     assert.deepEqual(commands, [batch + "/rows/row_2/resolve"]);
     await visit(page, batch);
   }
-  await expect(page.getByText(/ready to commit\./)).toBeVisible();
+  await expect(page.getByText(/ready to import\./)).toBeVisible();
   await expect(commit).toBeEnabled();
   if (!js) {
     await commit.click();
@@ -390,7 +407,13 @@ async function seller(width, theme, js, forcedColors = "none") {
   }
   await visit(page, imports + "/imb_held");
   await expect(page.locator('form[action$="/commit"]')).toHaveCount(0);
-  await expect(page.getByText("Ready to commit", { exact: true })).toHaveCount(0);
+  await expect(page.getByText(/ready to import\./)).toHaveCount(0);
+  await visit(page, imports + "/imb_done");
+  await expect(page.getByRole("link", { name: "See draft listings" })).toHaveAttribute(
+    "href",
+    "/account/listings?status=draft",
+  );
+  if (js) await capture(page, "imported", theme);
   await visit(page, imports + "/imb_big");
   await expect(page.locator("tbody tr")).toHaveCount(100);
   await page.getByRole("link", { name: "Next 100 rows" }).click();
@@ -405,7 +428,7 @@ async function seller(width, theme, js, forcedColors = "none") {
   await adjust.locator("input[name=quantityDelta]").fill("-9");
   await adjust.locator("select[name=reasonCode]").selectOption("lost");
   await adjust.locator("input[name=reason]").fill("Refused");
-  await adjust.getByRole("button", { name: "Apply adjustment" }).click();
+  await adjust.getByRole("button", { name: "Save change" }).click();
   await expect(adjust).toContainText("Adjustment would make on-hand stock negative.");
   await expect(adjust.locator("input[name=quantityDelta]")).toBeVisible();
   await expect(adjust.locator("input[name=quantityDelta]")).toHaveValue("-9");
@@ -597,7 +620,7 @@ async function largeCatalog(page, width, theme, js) {
   const selection = page.locator("main input[name=listingIds]");
   await expect(selection).toHaveCount(250);
   await expect(page.getByText("Page 799 of 800", { exact: true })).toBeVisible();
-  await expect(page.getByText("160000", { exact: true })).toBeVisible();
+  await expect(page.getByText("160,000", { exact: true })).toBeVisible();
   const figures = health.locator("dd:visible");
   const clipped = await figures.evaluateAll((nodes) =>
     nodes
@@ -665,6 +688,15 @@ async function panels(width, theme) {
     ["desk", "banker", "/account/desk"],
     ["desk-empty", "empty_shop", "/account/desk"],
     ["desk-error", "lookout", "/account/desk"],
+    ["money", "banker", "/account/desk/money"],
+    ["money-reader", "payout_reader", "/account/desk/money"],
+    ["money-incomplete", "busy_banker", "/account/desk/money"],
+    ["payout-moving", "banker", "/account/desk/payouts/pyo_moving"],
+    ["payout-failed", "banker", "/account/desk/payouts/pyo_failed"],
+    ["payout-paid", "banker", "/account/desk/payouts/pyo_paid"],
+    ["payout-account", "setter", "/account/desk/settings"],
+    ["payout-account-held", "restricted_setter", "/account/desk/settings"],
+    ["payout-account-ready", "banker", "/account/desk/settings"],
     ["pricing-verdict", "pricer", "/account/desk/pricing-health"],
     ["inventory", "seller", "/account/inventory"],
     ["inventory-item", "seller", item],
@@ -677,6 +709,22 @@ async function panels(width, theme) {
     ["shipment-ready", "shipper", sales + "/shp_rtd"],
     ["shipment-problem", "shipper", sales + "/shp_ex"],
     ["shipment-sold", "shipper", sales + "/shp_done"],
+    ["sell-list-photos", "lister", "/account/sell-list"],
+    ["create", "lister", "/account/listings/new"],
+    ["create-photos", "lister", create + "inv_bare", "Photos needed"],
+    [
+      "create-price",
+      "lister",
+      create + "inv_etb&priceAmount=45.00&priceCurrencyCode=USD&preview=1",
+      "Create and publish",
+    ],
+    ["listing", "lister", "/account/listings/lst_active"],
+    ["listing-draft", "lister", "/account/listings/lst_draft"],
+    ["listing-photos", "lister", "/account/listings/lst_draft", "Photos"],
+    ["listing-unpriced", "lister", "/account/listings/lst_unpriced"],
+    ["listing-paused", "lister", "/account/listings/lst_paused"],
+    ["listing-withdrawn", "lister", "/account/listings/lst_withdrawn"],
+    ["listing-reader", "lookout", "/account/listings/lst_active"],
   ]) {
     await context.addCookies([
       { name: "chase_sets_session", value: session, url: origin },
@@ -709,9 +757,13 @@ async function panels(width, theme) {
     }
     if (name === "shipment-ready") await foldedAction(page);
     if (name === "shipment-label") await foldedAddress(page);
+    if (name === "listing") await foldedChange(page);
     await audit(page, page.locator("main"), theme);
     if (heading) {
-      const target = page.getByRole("heading", { name: heading });
+      const target = page
+        .getByRole("heading", { name: heading })
+        .or(page.getByText(heading, { exact: true }))
+        .first();
       await target.evaluate((node) => {
         node.style.scrollMarginTop = "9rem";
         node.scrollIntoView({ block: "start", behavior: "instant" });
@@ -777,6 +829,15 @@ async function foldedAction(page) {
   await expect(page.getByRole("button", { name: "Void label", exact: true })).toBeHidden();
 }
 
+// What a listing says now is on its folded forms, and the button that saves is there once one opens.
+async function foldedChange(page) {
+  const change = page.locator("details").filter({ hasText: "Change quantity" });
+  const save = page.getByRole("button", { name: "Save quantity", exact: true });
+  await expect(save).toBeHidden();
+  await change.locator("summary").click();
+  await expect(save).toBeVisible();
+}
+
 // A complete address is one line. One that loses a required field cannot fold out of sight.
 async function foldedAddress(page) {
   const group = page.locator("details").filter({ has: page.locator('input[name="recipient_city"]') });
@@ -805,10 +866,12 @@ async function steadyRows() {
   });
   await page.context().addCookies([{ name: "chase_sets_session", value: "seller", url: origin }]);
   await visit(page, imports);
-  const skipped = page.getByRole("main").getByRole("link", { name: "Open", exact: true });
+  // Each batch's link reads "Open" and is named after its batch.
+  const skipped = page.getByRole("main").getByRole("link", { name: /^Open / });
   const drawn = () =>
     skipped.evaluateAll((all) => all.filter((el) => el.checkVisibility({ contentVisibilityAuto: true })).length);
   const before = await drawn();
+  assert.ok(before < (await skipped.count()), "some rows start out of view and undrawn");
   await page.evaluate(() => {
     window.faded = [];
     addEventListener("transitionrun", (event) => {
@@ -819,7 +882,7 @@ async function steadyRows() {
   await expect(async () => {
     await page.mouse.wheel(0, 300);
     assert.ok((await drawn()) > before, "scrolling draws a skipped row");
-  }).toPass({ intervals: [50] });
+  }).toPass({ intervals: [50], timeout: 10_000 });
   for (let turn = 0; turn < 10; turn++) {
     await page.mouse.wheel(0, 300);
     await page.waitForTimeout(50);

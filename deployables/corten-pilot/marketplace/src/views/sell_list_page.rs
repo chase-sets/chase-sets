@@ -19,12 +19,13 @@ use platform::{
     numeric_value::MoneyDisplay,
     theme::gap_3,
     ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
         empty_state::EmptyState,
         stack::{Gap, Stack as KitStack},
     },
 };
 
-use super::product_options::options_text;
+use super::{photo_checks::PhotoChecks, product_options::options_text};
 use crate::{
     api::{ListingEvidence, OfferReview, SellListConfirmation, SellTerms},
     app::url,
@@ -262,7 +263,11 @@ pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen) ->
         </div>
         if matches!(screen.recovery, Some(Recovery::Pending | Recovery::ConfirmationPending)) {
             <div class={(Card, Tinted)} role="status">
-                <p class={Badges}><span class={Badge}>{t.page_sell_list_update_pending()}</span></p>
+                <p class={Badges}>
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                        {t.page_sell_list_update_pending()}
+                    </span>
+                </p>
                 <p class={Strong}>{t.page_sell_list_update_pending_title()}</p>
                 <p class={Muted}>
                     {if screen.recovery == Some(Recovery::ConfirmationPending) {
@@ -292,7 +297,7 @@ pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen) ->
                 <p class={Row}><a class={Button} href={url::Search::PATH}>{t.page_browse_products()}</a></p>
             </EmptyState>
         } else {
-            <Review t={t} screen={screen} continue_label={continue_label} />
+            <Review t={t} p={p} screen={screen} continue_label={continue_label} />
         }
         if let Some(confirmation) = &screen.confirmation {
             <ConfirmationPanel t={t} confirmation={confirmation} />
@@ -346,7 +351,7 @@ fn AttemptBanner<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, attem
 
 /// The lines, the readiness and the summary.
 #[component(css = SellListPage)]
-fn Review<'a>(t: SellListMsg, screen: &'a SellListScreen, continue_label: &'a str) -> impl Render {
+fn Review<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, continue_label: &'a str) -> impl Render {
     let totals = screen.totals();
     let blocked = screen.blocked();
     let (recovery_href, recovery) = screen.recovery();
@@ -444,7 +449,7 @@ fn Review<'a>(t: SellListMsg, screen: &'a SellListScreen, continue_label: &'a st
                     <h2 id="sell-list-items-title" class={PartTitle}>{t.page_review_items()}</h2>
                     <ul class={Cards}>
                         for line in &screen.lines {
-                            <LineCard t={t} line={line} surface={screen.surface} selectable={screen.account} held={held} />
+                            <LineCard t={t} p={p} line={line} surface={screen.surface} selectable={screen.account} held={held} />
                         }
                     </ul>
                 </section>
@@ -596,7 +601,7 @@ fn Summary<'a>(
 
 /// A line's card: what it is, what it needs, and its actions: its offers and terms folded, then Remove.
 #[component(css = SellListPage)]
-fn LineCard<'a>(t: SellListMsg, line: &'a Line, surface: Surface, selectable: bool, held: bool) -> impl Render {
+fn LineCard<'a>(t: SellListMsg, p: Pilot, line: &'a Line, surface: Surface, selectable: bool, held: bool) -> impl Render {
     let row = &line.row;
     let ready = &line.readiness;
     let best = line.best();
@@ -622,10 +627,14 @@ fn LineCard<'a>(t: SellListMsg, line: &'a Line, surface: Surface, selectable: bo
                 }
                 <div class={Tight}>
                     <p class={Badges}>
-                        <span class={Badge} data-tone={if row.is_offer() { "success" } else { "info" }}>
+                        <span
+                            class={Badge { tone: if row.is_offer() { BadgeTone::Success } else { BadgeTone::Info }, emphasis: BadgeEmphasis::Soft }}
+                        >
                             {if row.is_offer() { t.page_selected_offer() } else { t.page_product_line() }}
                         </span>
-                        <span class={Badge} data-tone={if ready.ready { "success" } else { "warning" }}>
+                        <span
+                            class={Badge { tone: if ready.ready { BadgeTone::Success } else { BadgeTone::Warning }, emphasis: BadgeEmphasis::Soft }}
+                        >
                             {label(t, ready.label)}
                         </span>
                     </p>
@@ -755,11 +764,11 @@ fn LineCard<'a>(t: SellListMsg, line: &'a Line, surface: Surface, selectable: bo
                         if let Some(review) = &line.offer_review {
                             <OfferTerms t={t} review={review} quantity={row.quantity} />
                             if let Some(evidence) = &review.evidence {
-                                <Evidence t={t} evidence={evidence.as_ref()} surface={surface} held={held} />
+                                <Evidence t={t} p={p} evidence={evidence.as_ref()} surface={surface} held={held} />
                             }
                         }
                         if !row.is_offer() {
-                            <ProductAction t={t} line={line} surface={surface} held={held} />
+                            <ProductAction t={t} p={p} line={line} surface={surface} held={held} />
                         }
                     </div>
                 </details>
@@ -996,14 +1005,14 @@ fn Payout<'a>(t: SellListMsg, review: &'a OfferReview, terms: &'a SellTerms, qua
     }
 }
 
-/// A listing's required evidence: what it misses, its photos (each unmatched one with Classify),
+/// The photos a listing needs: which are still missing, its photos (each unmatched one with Classify),
 /// and Add photo while it is not complete (`SellListOfferEvidenceReview`). Classify and Add photo
 /// wait, as the page's other writes do, while a write is held.
 #[component(css = SellListPage)]
-fn Evidence<'a>(t: SellListMsg, evidence: Option<&'a ListingEvidence>, surface: Surface, held: bool) -> impl Render {
+fn Evidence<'a>(t: SellListMsg, p: Pilot, evidence: Option<&'a ListingEvidence>, surface: Surface, held: bool) -> impl Render {
     html! {
         if let Some(e) = evidence {
-            <EvidenceReview t={t} e={e} surface={surface} held={held} />
+            <EvidenceReview t={t} p={p} e={e} surface={surface} held={held} />
         } else {
             <p class={Hint}>{t.page_evidence_unavailable()}</p>
         }
@@ -1011,21 +1020,23 @@ fn Evidence<'a>(t: SellListMsg, evidence: Option<&'a ListingEvidence>, surface: 
 }
 
 #[component(css = SellListPage)]
-fn EvidenceReview<'a>(t: SellListMsg, e: &'a ListingEvidence, surface: Surface, held: bool) -> impl Render {
+fn EvidenceReview<'a>(t: SellListMsg, p: Pilot, e: &'a ListingEvidence, surface: Surface, held: bool) -> impl Render {
     let matched: Vec<&str> = e.coverage.slots.iter().filter_map(|s| s.matched_photo_id.as_deref()).collect();
     let slots = &e.requirements.required_slots;
     html! {
         <section class={(Card, Tinted)} aria-label={t.page_evidence_required()}>
             <p class={Row}>
                 <span class={Strong}>{t.page_evidence_required()}</span>
-                <span class={Badge} data-tone={if e.coverage.complete { "success" } else { "warning" }}>
+                <span
+                    class={Badge { tone: if e.coverage.complete { BadgeTone::Success } else { BadgeTone::Warning }, emphasis: BadgeEmphasis::Soft }}
+                >
                     {if e.coverage.complete { t.page_evidence_complete() } else { t.page_evidence_needs_action() }}
                 </span>
             </p>
-            <p class={Hint}>{t.page_evidence_listing()} ": " {&e.listing_id}</p>
-            for code in &e.coverage.unmet_codes {
-                <p class={Hint}>{coverage(t, code)}</p>
-            }
+            <PhotoChecks p={p} coverage={&e.coverage} requirements={&e.requirements} />
+            <p class={Hint}>
+                <a href={crate::seller_listing::at(&e.listing_id, None, None).href()}>{t.page_evidence_listing()}</a>
+            </p>
             <ul class={Photos}>
                 for photo in e.evidence.iter().filter(|p| p.status == "active") {
                     <li class={Tight}>
@@ -1086,7 +1097,7 @@ fn EvidenceReview<'a>(t: SellListMsg, e: &'a ListingEvidence, surface: Surface, 
 /// whenever there is inventory; Keep in Sell List then needs them too until a script or the
 /// browser can make a field required for one choice (todd-skelton/corten#269).
 #[component(css = SellListPage)]
-fn ProductAction<'a>(t: SellListMsg, line: &'a Line, surface: Surface, held: bool) -> impl Render {
+fn ProductAction<'a>(t: SellListMsg, p: Pilot, line: &'a Line, surface: Surface, held: bool) -> impl Render {
     let row = &line.row;
     let inventory = line.default_inventory();
     let fallback = line.fallback_default();
@@ -1098,7 +1109,7 @@ fn ProductAction<'a>(t: SellListMsg, line: &'a Line, surface: Surface, held: boo
             for o in line.product_review.iter().flat_map(|r| &r.offers) {
                 <div class={Tight}>
                     <p class={Row}>
-                        <span class={Badge} data-tone="success">
+                        <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
                             {t.page_use_smart_match_offer(&buyer(t, o.offer.buyer_display_name.as_deref()))}
                         </span>
                         <span class={Hint}>
@@ -1106,7 +1117,7 @@ fn ProductAction<'a>(t: SellListMsg, line: &'a Line, surface: Surface, held: boo
                         </span>
                     </p>
                     if let Some(evidence) = &o.evidence {
-                        <Evidence t={t} evidence={evidence.as_ref()} surface={surface} held={held} />
+                        <Evidence t={t} p={p} evidence={evidence.as_ref()} surface={surface} held={held} />
                     }
                 </div>
             }
