@@ -46,7 +46,7 @@ import {
   type PayoutMonthEvent,
   type PayoutState,
 } from "../domain/domain";
-import { createPayoutPrimitives } from "./payout-primitives";
+import { createPayoutPrimitives, type PayoutFailureCause } from "./payout-primitives";
 import { createPayoutProviderEvents } from "./payout-provider-events";
 import { createPayoutReconciliation } from "./payout-reconciliation";
 import { createPayoutReconciliationJobs } from "./payout-reconciliation-jobs";
@@ -293,9 +293,16 @@ export type PayoutServices = Readonly<{
       netAmount?: string;
       feeAmount?: string;
       currencyCode?: string;
+      cause?: PayoutFailureCause;
     }>,
     context: EventStoreContext,
-  ) => Promise<{ payoutId: string; version: number; payout: PayoutCommandSnapshot }>;
+  ) => Promise<{
+    payoutId: string;
+    version: number;
+    payout: PayoutCommandSnapshot;
+    changed: boolean;
+    needsReview: boolean;
+  }>;
   processMoneyMovementWebhook: (
     params: Readonly<{ rawBody: string; signatureHeader: string | null }>,
     context: EventStoreContext,

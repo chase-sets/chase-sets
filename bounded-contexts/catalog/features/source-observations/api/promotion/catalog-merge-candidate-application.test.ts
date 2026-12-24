@@ -1108,8 +1108,11 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
         metadata: event.metadata ?? {},
       }));
     const guard = vi.fn();
-    const readStream = vi.fn<EventStore["readStream"]>(async ({ streamId, fromVersion = 1, limit = 1000 }) =>
-      rows(streamId).slice(fromVersion - 1, fromVersion - 1 + limit),
+    const readStream = vi.fn<EventStore["readStream"]>(
+      async ({ streamId, fromVersion = 1, limit = 1000, omitPayloadOf = [] }) =>
+        rows(streamId)
+          .slice(fromVersion - 1, fromVersion - 1 + limit)
+          .map((event) => (omitPayloadOf.includes(event.eventType) ? { ...event, payload: {} } : event)),
     );
     const eventStore: EventStore = {
       readStream,
@@ -1996,6 +1999,37 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     fixture.forgetCardVariant();
     await expect(fixture.apply("job_synthetic_magic_finish")).resolves.toMatchObject({ status: "promoted" });
     expect(variantValues(fixture.item())).toEqual([label]);
+  });
+
+  it("reads a Magic card's finish without loading the payloads of its other revisions", async () => {
+    const large = { padding: "x".repeat(120_000), card: { finishes: ["nonfoil", "foil"] } };
+    const foil = magicPrint({ ...large, finish: { key: "foil", variant: "Foil" } }, { cardVariantLabel: "Standard" });
+    const revised = (sourceRecordHash: string) => ({
+      ...foil.observation,
+      sourcePayload: { ...large, finish: { key: "etched", variant: "Etched Foil" } },
+      sourceRecordHash,
+    });
+    const fixture = await arrange([foil]);
+    fixture.recordObservation(revised("synthetic-hash-2"));
+    fixture.recordObservation(revised("synthetic-hash-3"));
+    const streamId = sourceObservationStreamId(foil.observation.observationId);
+
+    await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+    expect(variantValues(fixture.item())).toEqual(["Foil"]);
+
+    const reads = fixture.readStream.mock.calls.flatMap(([input], index) =>
+      input.streamId === streamId ? [fixture.readStream.mock.settledResults[index]!.value as StoredEvent[]] : [],
+    );
+    const loadedVersions = new Set(
+      reads.flat().flatMap(({ payload, streamVersion }) => ("encodedPayload" in payload ? [streamVersion] : [])),
+    );
+    const complete = reads[0]!;
+    const headers = complete.filter(({ payload }) => "sourcePayloadChunkCount" in payload);
+    expect(headers).toHaveLength(3);
+    const approvedChunks = Array.from({ length: headers[1]!.streamVersion - 2 }, (_, index) => index + 2);
+    expect(approvedChunks.length).toBeGreaterThan(1);
+    const currentChunks = complete.slice(headers[2]!.streamVersion).map(({ streamVersion }) => streamVersion);
+    expect([...loadedVersions].sort((a, b) => a - b)).toEqual([...approvedChunks, ...currentChunks]);
   });
 
   it("sets an already-applied Pokemon candidate's missing card variant once", async () => {

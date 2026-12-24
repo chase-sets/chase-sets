@@ -5,8 +5,9 @@ import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
   createMultiContextTestPools,
+  createTestDatabaseSnapshot,
   ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  type TestDatabaseSnapshot,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import {
   createPostgresEventStore,
@@ -42,24 +43,21 @@ const context: EventStoreContext = {
 };
 
 describeDb("issue-7169-ac8-atomic-restock: PostgreSQL stock/decision/receipt", () => {
-  let pools: Readonly<Record<"inventory", PgTransactionalPool>>;
+  let snapshot: TestDatabaseSnapshot | undefined;
   let pool: PgTransactionalPool;
   let services: ReturnType<typeof inventoryModule.createServices>;
   let eventStore: ReturnType<typeof createPostgresEventStore>;
   let pending: { decisionId: string; version: number };
 
-  beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["inventory"], "c2_recovery");
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
-    pools = createMultiContextTestPools(urls);
-    pool = pools.inventory;
-  });
-  afterAll(async () => closeMultiContextTestPools(pools));
-  beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await bootstrapContextDatabase(inventoryModule, pool);
+  function use(database: PgTransactionalPool) {
+    pool = database;
     services = inventoryModule.createServices(pool, {});
     eventStore = createPostgresEventStore({ pool });
+  }
+
+  async function preparePendingDecision(database: PgTransactionalPool) {
+    await bootstrapContextDatabase(inventoryModule, database);
+    use(database);
     await pool.query(`INSERT INTO inventory_storage_locations
       (storage_location_id, account_id, name, ship_from_code) VALUES
       ('loc_c2_synthetic', 'acc_c2_synthetic', 'Synthetic C2 location', 'C2')`);
@@ -98,7 +96,13 @@ describeDb("issue-7169-ac8-atomic-restock: PostgreSQL stock/decision/receipt", (
       },
       context,
     );
+  }
+
+  beforeAll(async () => {
+    snapshot = await createTestDatabaseSnapshot(databaseBaseUrl!, "inventory", "c2_recovery", preparePendingDecision);
   });
+  beforeEach(async () => use(await snapshot!.restore()));
+  afterAll(async () => snapshot?.close());
 
   function choice(outcome: "restocked" | "written-off" = "restocked") {
     return { accountId: "acc_c2_synthetic", decisionId: pending.decisionId, expectedVersion: pending.version, outcome };
@@ -990,7 +994,8 @@ describeDb("issue-7169-ac8-atomic-restock: PostgreSQL stock/decision/receipt", (
 });
 
 describeDb("issue-7169-c2-release-safety: real seed and retained import callers", () => {
-  let pools: Readonly<Record<"catalog" | "inventory", PgTransactionalPool>>;
+  let catalogPools: Readonly<Record<"catalog", PgTransactionalPool>>;
+  let prepared: TestDatabaseSnapshot | undefined;
   let pool: PgTransactionalPool;
   let services: ReturnType<typeof inventoryModule.createServices>;
   const seedAccount = demoIdentitySeedIds.accountId;
@@ -1005,21 +1010,27 @@ describeDb("issue-7169-c2-release-safety: real seed and retained import callers"
   const itemStream = `inventory.item-${itemId}`;
   const locationId = inventorySeedIds.storageLocations.vaultAnnex;
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["catalog", "inventory"], "c2_seed_callers");
+    const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["catalog"], "c2_seed_callers");
     await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
-    pools = createMultiContextTestPools(urls);
-    pool = pools.inventory;
-    await resetMultiContextTestSchemas({ catalog: pools.catalog });
-    await bootstrapContextDatabase(catalogModule, pools.catalog);
-    await catalogModule.seed!(pools.catalog);
+    catalogPools = createMultiContextTestPools(urls);
+    await bootstrapContextDatabase(catalogModule, catalogPools.catalog);
+    await catalogModule.seed!(catalogPools.catalog);
+    prepared = await createTestDatabaseSnapshot(databaseBaseUrl!, "inventory", "c2_seed_callers", async (database) => {
+      await bootstrapContextDatabase(inventoryModule, database);
+      await projectSeededCatalog(database);
+    });
   });
-  afterAll(async () => closeMultiContextTestPools(pools));
+  afterAll(async () => {
+    await prepared?.close();
+    await closeMultiContextTestPools(catalogPools);
+  });
   beforeEach(async () => {
-    await resetMultiContextTestSchemas({ inventory: pool });
-    await bootstrapContextDatabase(inventoryModule, pool);
+    pool = await prepared!.restore();
     services = inventoryModule.createServices(pool, {});
-    const handlers = buildInventoryCatalogItemProjectionHandlers(pool);
-    const store = createPostgresEventStore({ pool: pools.catalog });
+  });
+  async function projectSeededCatalog(database: PgTransactionalPool) {
+    const handlers = buildInventoryCatalogItemProjectionHandlers(database);
+    const store = createPostgresEventStore({ pool: catalogPools.catalog });
     let afterGlobalPosition = ZERO_GLOBAL_POSITION;
     for (;;) {
       const events = await store.readAll({ afterGlobalPosition });
@@ -1027,7 +1038,7 @@ describeDb("issue-7169-c2-release-safety: real seed and retained import callers"
       if (events.length === 0) break;
       afterGlobalPosition = events[events.length - 1].globalPosition;
     }
-  });
+  }
   async function snapshot() {
     return {
       events: (await pool.query("SELECT * FROM event_store_events ORDER BY global_position")).rows,

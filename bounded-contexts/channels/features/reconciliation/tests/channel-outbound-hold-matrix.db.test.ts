@@ -1,11 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { parseGlobalPosition, type EventStoreContext } from "@chase-sets/event-core/storage";
@@ -28,16 +25,16 @@ const combinations = Array.from({ length: 8 }, (_, mask) => ({
 }));
 
 describeDb("channel-outbound-hold-matrix at real outbound admission", () => {
+  let snapshots: MultiContextTestSnapshots<"channels"> | undefined;
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["channels"], "channel_outbound_hold_matrix");
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
-    pools = createMultiContextTestPools(urls);
+    snapshots = await createMultiContextTestSnapshots(databaseBaseUrl!, "channel_outbound_hold_matrix", {
+      channels: (pool) => bootstrapContextDatabase(channelsModule, pool),
+    });
   });
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await bootstrapContextDatabase(channelsModule, pools.channels);
+    pools = await snapshots!.restore();
   });
-  afterAll(async () => closeMultiContextTestPools(pools));
+  afterAll(async () => snapshots?.close());
 
   it.each(combinations)(
     "keeps inline work pending for seller=$seller health=$health operator=$operator",

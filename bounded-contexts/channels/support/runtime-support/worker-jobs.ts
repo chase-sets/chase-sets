@@ -220,16 +220,18 @@ export function createChannelsReconciliationRunners(
       }
       return done;
     }),
-    // Listings are linked, and stopped ones continue, from the newest Live inventory, so that is stored first. A
-    // failure in one step still lets the others run, then fails the pass so the runner reports it.
+    // Listings are linked, and stopped ones continue, from the newest Live inventory, so that is stored first. Then
+    // listings a finished manual sync still holds paused go back on sale. A failure in one step still lets the others
+    // run, then fails the pass so the runner reports it.
     createScheduledJobRunner("channels-live-export-snapshots", 60_000, input.controlPlane, async () => {
-      const { liveExportSnapshots, outboundSync } = input.services;
+      const { liveExportSnapshots, manualSync, outboundSync } = input.services;
       const failures: unknown[] = [];
       let done = 0;
       for (const step of [
         () => liveExportSnapshots.consumeDueConnections(),
         () => liveExportSnapshots.linkDueListings(),
         () => outboundSync.resumeUnconfirmedListings(),
+        () => manualSync.resumeEndedRuns(accountScopedWorkerContext),
       ])
         try {
           done += await step();

@@ -2,11 +2,9 @@ import { createHash } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
+  createMultiContextTestSnapshots,
   resetMultiContextTestSchemas,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as authModule } from "@chase-sets/auth";
@@ -176,19 +174,16 @@ async function secondConnection(connectionId: string, accountId = seller.account
 }
 
 describeDb("connector-pairing-lifecycle", () => {
+  let snapshots: MultiContextTestSnapshots<"auth" | "channels" | "inventory"> | undefined;
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(
-      databaseUrl(),
-      ["auth", "channels", "inventory"],
-      "connector_authority_7993",
-    );
-    await ensureMultiContextTestDatabases(databaseUrl(), urls);
-    pools = createMultiContextTestPools(urls);
+    snapshots = await createMultiContextTestSnapshots(databaseUrl(), "connector_authority_7993", {
+      auth: (pool) => bootstrapContextDatabase(authModule, pool),
+      channels: (pool) => bootstrapContextDatabase(channelsModule, pool),
+      inventory: async () => {},
+    });
   });
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await bootstrapContextDatabase(authModule, pools.auth);
-    await bootstrapContextDatabase(channelsModule, pools.channels);
+    pools = await snapshots!.restore();
     clock = new Date("2026-09-14T12:00:00.000Z");
     auth = authModule.createServices(pools.auth, {});
     oauth = createConnectorOAuthService(
@@ -222,9 +217,7 @@ describeDb("connector-pairing-lifecycle", () => {
       testContext,
     );
   });
-  afterAll(async () => {
-    if (pools) await closeMultiContextTestPools(pools);
-  });
+  afterAll(async () => snapshots?.close());
 
   it("connector-live-code-binding: missing, expired and consumed codes refuse without writes and audit once", async () => {
     expect((await pools.channels.query("SELECT * FROM channel_connections")).rows).toEqual([]);

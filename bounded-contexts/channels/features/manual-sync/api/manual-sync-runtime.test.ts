@@ -22,6 +22,7 @@ describe("manual-sync runtime binding", () => {
     }));
     const readAuthority = vi.fn(async () => liveAuthority());
     const recover = vi.fn();
+    const engage = vi.fn();
     const runtime = createManualSyncRuntime({
       db: statefulPanelDb(current.runId) as never,
       connections: connections(activeConnection()),
@@ -44,13 +45,7 @@ describe("manual-sync runtime binding", () => {
         kind: "available",
         port: {
           recover,
-          engage: vi.fn(async () => ({
-            kind: "engaged" as const,
-            requestedListingCount: 1,
-            affectedListingCount: 1,
-            clampedListingCount: 1,
-            recoveryListingCount: 0,
-          })),
+          engage,
         },
       },
     });
@@ -62,10 +57,11 @@ describe("manual-sync runtime binding", () => {
     ];
     for (const panel of panels)
       expect(panel).toMatchObject({ inboundCoverage: { state: "live", reason: null }, actions: ["download"] });
-    expect(readAuthority).toHaveBeenCalledTimes(3);
+    expect(readAuthority).toHaveBeenCalledTimes(4);
     for (const call of readAuthority.mock.calls) expect(call).toEqual([input]);
+    expect(engage).not.toHaveBeenCalled();
     expect(recover).not.toHaveBeenCalled();
-    readAuthority.mockResolvedValue({ ...liveAuthority(), inbound: "revoked", grant: null });
+    readAuthority.mockResolvedValue(darkAuthority());
     await expect(runtime.readPanel(input)).resolves.toMatchObject({
       inboundCoverage: { state: "dark", reason: "inbound-authority-revoked" },
       actions: ["download"],
@@ -301,7 +297,7 @@ describe("manual-sync runtime binding", () => {
       recoveryListingCount: 0,
     }));
     const runtime = createManualSyncRuntime({
-      connectorFeed: { readAuthority: vi.fn(async () => liveAuthority()) },
+      connectorFeed: { readAuthority: vi.fn(async () => darkAuthority()) },
       db: db() as never,
       connections: connections(activeConnection()),
       tcgplayerCsv,
@@ -362,6 +358,7 @@ describe("manual-sync runtime binding", () => {
             releasedListingCount: 1,
             retainedListingCount: 0,
             recoveryListingCount: 0,
+            heldListingCount: 0,
           })),
         },
       },
@@ -470,7 +467,7 @@ describe("manual-sync runtime binding", () => {
     }));
     const resolvePolicy = vi.fn(async () => ({ value: { maxRowsPerBatch: 500 } }));
     const runtime = createManualSyncRuntime({
-      connectorFeed: { readAuthority: vi.fn(async () => liveAuthority()) },
+      connectorFeed: { readAuthority: vi.fn(async () => darkAuthority()) },
       db: db() as never,
       connections: connections(activeConnection()),
       tcgplayerCsv,
@@ -515,43 +512,6 @@ describe("manual-sync runtime binding", () => {
     expect(tcgplayerCsv.ingestTcgplayerExportSnapshot).not.toHaveBeenCalled();
   });
 
-  it("settles a pre-submission producer release before revision-fenced clamp recovery", async () => {
-    const claimed = { ...run(), state: "claimed" as const, revision: 2 };
-    const tcgplayerCsv = producer(claimed);
-    const releaseRun = vi.fn(async (): Promise<ChannelSyncRun> => ({ ...claimed, state: "composed", revision: 3 }));
-    tcgplayerCsv.releaseRun = releaseRun;
-    const recover = vi.fn(async () => ({
-      kind: "released" as const,
-      examinedListingCount: 2,
-      releasedListingCount: 2,
-      retainedListingCount: 0,
-      recoveryListingCount: 0,
-    }));
-    const runtime = createManualSyncRuntime({
-      connectorFeed: { readAuthority: vi.fn(async () => liveAuthority()) },
-      db: db() as never,
-      connections: connections(activeConnection()),
-      tcgplayerCsv,
-      policies: { resolvePolicy: vi.fn() },
-      marketplaceClamp: { kind: "available", port: { engage: vi.fn(), recover } },
-    });
-    const released = await runtime.release(
-      { accountId: "account-owner", connectionId: claimed.connectionId, runId: claimed.runId, expectedRevision: 2 },
-      context,
-    );
-    expect(releaseRun).toHaveBeenCalledBefore(recover);
-    expect(recover).toHaveBeenCalledWith(
-      {
-        accountId: "account-owner",
-        connectionId: claimed.connectionId,
-        runId: claimed.runId,
-        listingIds: ["listing-1"],
-      },
-      context,
-    );
-    expect(released).toMatchObject({ state: "composed", revision: 3 });
-  });
-
   it("keeps recovery explicit until retry establishes complete ownership, then restores composed download", async () => {
     const composed = run();
     const tcgplayerCsv = producer(composed);
@@ -573,7 +533,7 @@ describe("manual-sync runtime binding", () => {
         recoveryListingCount: 0,
       });
     const runtime = createManualSyncRuntime({
-      connectorFeed: { readAuthority: vi.fn(async () => liveAuthority()) },
+      connectorFeed: { readAuthority: vi.fn(async () => darkAuthority()) },
       db: database as never,
       connections: connections(activeConnection()),
       tcgplayerCsv,
@@ -729,6 +689,171 @@ describe("manual-sync runtime binding", () => {
   });
 });
 
+describe("listings a manual sync pauses", () => {
+  const input = { accountId: "account-owner", connectionId: "connection-tcg", runId: "run-genuine" };
+  const recovery = (heldListingCount = 0) => ({
+    kind: heldListingCount ? ("recovery" as const) : ("released" as const),
+    examinedListingCount: 1,
+    releasedListingCount: heldListingCount ? 0 : 1,
+    retainedListingCount: 0,
+    recoveryListingCount: heldListingCount,
+    heldListingCount,
+  });
+  const engaged = {
+    kind: "engaged" as const,
+    requestedListingCount: 1,
+    affectedListingCount: 1,
+    clampedListingCount: 1,
+    recoveryListingCount: 0,
+  };
+
+  function setup(
+    options: Readonly<{
+      runs: readonly ChannelSyncRun[];
+      held?: Record<string, string>;
+      authority?: typeof liveAuthority;
+      connection?: ReturnType<typeof activeConnection> | null;
+    }>,
+  ) {
+    const held = { ...options.held };
+    const database = pausedListingsDb(held);
+    const tcgplayerCsv = producer(options.runs[0]);
+    const runs = [...options.runs];
+    tcgplayerCsv.readRun = vi.fn(async () => (runs.length > 1 ? runs.shift()! : runs[0]!));
+    const engage = vi.fn(async () => engaged);
+    const recover = vi.fn(async (_input: Readonly<{ runId: string }>, _context: EventStoreContext) => recovery());
+    const runtime = createManualSyncRuntime({
+      connectorFeed: { readAuthority: vi.fn(async () => (options.authority ?? liveAuthority)()) },
+      db: database as never,
+      connections: connections(options.connection === undefined ? activeConnection() : options.connection),
+      tcgplayerCsv,
+      policies: { resolvePolicy: vi.fn() },
+      marketplaceClamp: { kind: "available", port: { engage, recover } },
+      now: () => "2026-09-10T12:00:00.000Z",
+    });
+    return { runtime, held, database, tcgplayerCsv, engage, recover };
+  }
+  const composed = run();
+  const claimed: ChannelSyncRun = { ...run(), state: "claimed", revision: 2 };
+  const ended: ChannelSyncRun = { ...run(), state: "abandoned", revision: 3 };
+
+  it("downloads without pausing anything while the extension reports sales", async () => {
+    const h = setup({ runs: [composed] });
+    await expect(h.runtime.claimAndDownload({ ...input, expectedRevision: 1 }, context)).resolves.toMatchObject({
+      run: { state: "claimed" },
+    });
+    expect(h.engage).not.toHaveBeenCalled();
+    expect(h.held).toEqual({});
+  });
+
+  it("stops asking for a retry once the extension reports sales again", async () => {
+    const h = setup({ runs: [composed], held: { "run-genuine": "recovery" } });
+    await h.runtime.retryClamp({ ...input, expectedRevision: 1 }, context);
+    expect(h.engage).not.toHaveBeenCalled();
+    expect(h.held).toEqual({ "run-genuine": "engaged" });
+  });
+
+  it("records that listings are being paused before it pauses them", async () => {
+    const h = setup({ runs: [composed], authority: darkAuthority });
+    h.engage.mockImplementation(async () => {
+      expect(h.held).toEqual({ "run-genuine": "engaged" });
+      throw new Error("no answer");
+    });
+    await expect(h.runtime.claimAndDownload({ ...input, expectedRevision: 1 }, context)).rejects.toThrow("no answer");
+    expect(h.engage).toHaveBeenCalledOnce();
+    expect(h.tcgplayerCsv.claimRun).not.toHaveBeenCalled();
+    expect(h.held).toEqual({ "run-genuine": "engaged" });
+  });
+
+  it.each([
+    ["release", "releaseRun"],
+    ["recordValidationCancellation", "recordValidationCancellation"],
+  ] as const)("puts them back after %s, which stands even when some stay paused", async (action, command) => {
+    const outcomes = [
+      { recover: async () => recovery(), state: "released" },
+      { recover: async () => recovery(1), state: "engaged" },
+      { recover: async () => Promise.reject(new Error("no answer")), state: "engaged" },
+    ];
+    for (const outcome of outcomes) {
+      const h = setup({ runs: [claimed, ended], held: { "run-genuine": "engaged" } });
+      const settle = vi.fn(async () => ended);
+      h.tcgplayerCsv[command] = settle;
+      h.recover.mockImplementation(outcome.recover);
+      await expect(h.runtime[action]({ ...input, expectedRevision: 2 }, context)).resolves.toBe(ended);
+      expect(settle).toHaveBeenCalledBefore(h.recover);
+      expect(h.recover).toHaveBeenCalledExactlyOnceWith({ ...input, listingIds: ["listing-1"] }, context);
+      expect(h.held).toEqual({ "run-genuine": outcome.state });
+    }
+  });
+
+  it("asks Marketplace for nothing when the run paused nothing", async () => {
+    const h = setup({ runs: [claimed, ended] });
+    h.tcgplayerCsv.releaseRun = vi.fn(async () => ended);
+    await h.runtime.release({ ...input, expectedRevision: 2 }, context);
+    expect(h.recover).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { name: "ended meanwhile", reread: ended, puts: 1 },
+    { name: "another tab claimed", reread: claimed, puts: 0 },
+  ])("after a claim that fails on a run $name, puts back $puts", async ({ reread, puts }) => {
+    const h = setup({ runs: [composed, reread], authority: darkAuthority });
+    h.tcgplayerCsv.claimRun = vi.fn(async () => Promise.reject(new Error("stale")));
+    await expect(h.runtime.claimAndDownload({ ...input, expectedRevision: 1 }, context)).rejects.toThrow("stale");
+    expect(h.recover).toHaveBeenCalledTimes(puts);
+    expect(h.held).toEqual({ "run-genuine": puts ? "released" : "engaged" });
+  });
+
+  it("puts them back when the seller asks, even on a disconnected channel, and does nothing the second time", async () => {
+    const h = setup({
+      runs: [ended],
+      held: { "run-genuine": "engaged" },
+      authority: darkAuthority,
+      connection: { ...activeConnection(), status: "disconnected" as never },
+    });
+    const { runId: _, ...connection } = input;
+    await expect(h.runtime.readPanel(connection)).resolves.toMatchObject({
+      listingsPaused: true,
+      actions: ["resume-listings"],
+    });
+    await expect(h.runtime.resumeListings(connection, context)).resolves.toMatchObject({
+      listingsPaused: false,
+      actions: [],
+    });
+    await h.runtime.resumeListings(connection, context);
+    expect(h.recover).toHaveBeenCalledOnce();
+  });
+
+  it("refuses to put listings back for a connection the seller does not have", async () => {
+    const h = setup({ runs: [ended], held: { "run-genuine": "engaged" }, connection: null });
+    await expect(h.runtime.resumeListings(input, context)).rejects.toMatchObject({ code: "connection-not-found" });
+    expect(h.recover).not.toHaveBeenCalled();
+  });
+
+  it("lets one run that fails hold up no other, then reports it", async () => {
+    const h = setup({ runs: [ended], held: { "run-1": "engaged", "run-2": "engaged" } });
+    h.recover.mockImplementation(async ({ runId }) => {
+      if (runId === "run-1") throw new Error("no answer");
+      return recovery();
+    });
+    const scope = vi.fn(() => context);
+    await expect(h.runtime.resumeEndedRuns(scope)).rejects.toThrow("no answer");
+    expect(h.held).toEqual({ "run-1": "engaged", "run-2": "released" });
+    expect(scope.mock.calls).toEqual([["account-owner"], ["account-owner"]]);
+    expect(h.database.query).toHaveBeenCalledWith(
+      "UPDATE channels_manual_sync_clamp_status SET updated_at=now() WHERE run_id=$1",
+      ["run-1"],
+    );
+    h.recover.mockResolvedValue(recovery());
+    await expect(h.runtime.resumeEndedRuns(scope)).resolves.toBe(1);
+    await expect(h.runtime.resumeEndedRuns(scope)).resolves.toBe(0);
+  });
+});
+
+function darkAuthority() {
+  return { ...liveAuthority(), inbound: "revoked" as const, grant: null };
+}
+
 function activeConnection() {
   return {
     connectionId: "connection-tcg",
@@ -783,6 +908,30 @@ function db() {
     query: vi.fn(async (sql: string) => {
       if (sql.includes("SELECT csv_header"))
         return { rows: [{ csv_header: ["TCGplayer Id", "Add to Quantity", "TCG Marketplace Price"] }] };
+      return { rows: [], rowCount: 1 };
+    }),
+  };
+}
+
+/** Runs that hold listings paused, by run id. */
+function pausedListingsDb(held: Record<string, string>) {
+  return {
+    query: vi.fn(async (sql: string, parameters: readonly unknown[] = []) => {
+      const runId = String(parameters[0]);
+      if (sql.includes("SELECT csv_header"))
+        return { rows: [{ csv_header: ["TCGplayer Id", "Add to Quantity", "TCG Marketplace Price"] }] };
+      if (sql.includes("INSERT INTO channels_manual_sync_clamp_status")) held[runId] = String(parameters[4]);
+      if (sql.includes("SET state=$4")) held[runId] = String(parameters[3]);
+      if (sql.includes("AND state='recovery'") && held[runId] === "recovery") held[runId] = "engaged";
+      if (sql.includes("SELECT 1 FROM channels_manual_sync_clamp_status WHERE run_id=$1"))
+        return { rows: held[runId] ? [{}] : [] };
+      if (sql.includes("channels_manual_sync_clamp_status AS held"))
+        return {
+          rows: Object.keys(held)
+            .filter((run) => held[run] !== "released")
+            .map((run) => ({ run_id: run, connection_id: "connection-tcg", account_id: "account-owner" })),
+        };
+      if (sql.includes("SELECT run_id FROM channel_sync_runs")) return { rows: [{ run_id: "run-genuine" }] };
       return { rows: [], rowCount: 1 };
     }),
   };

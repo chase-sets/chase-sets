@@ -6,11 +6,8 @@ import { createConnectorOAuthService } from "@chase-sets/auth/server";
 import { CHANNEL_CONNECTOR_SCOPE_FAMILY, type ResolvedActor } from "@chase-sets/auth-context";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
-  createMultiContextTestDatabaseUrls,
-  ensureMultiContextTestDatabases,
-  createMultiContextTestPools,
-  closeMultiContextTestPools,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as inventoryModule } from "@chase-sets/inventory";
@@ -88,22 +85,19 @@ const order: TcgplayerOrderObservation = {
 };
 
 describeDb("TCGplayer connector sale interpretation", () => {
+  let snapshots: MultiContextTestSnapshots<"channels" | "inventory" | "auth"> | undefined;
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(
-      baseUrl!,
-      ["channels", "inventory", "auth"],
-      "tcgplayer_orders_7030",
-    );
-    await ensureMultiContextTestDatabases(baseUrl!, urls);
-    pools = createMultiContextTestPools(urls);
+    snapshots = await createMultiContextTestSnapshots(baseUrl!, "tcgplayer_orders_7030", {
+      channels: (pool) => bootstrapContextDatabase(channelsModule, pool),
+      inventory: (pool) => bootstrapContextDatabase(inventoryModule, pool),
+      auth: async () => {},
+    });
   });
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await bootstrapContextDatabase(channelsModule, pools.channels);
-    await bootstrapContextDatabase(inventoryModule, pools.inventory);
+    pools = await snapshots!.restore();
     await seed();
   });
-  afterAll(async () => closeMultiContextTestPools(pools));
+  afterAll(async () => snapshots?.close());
   it("ends a pass with visible gaps for unreadable pages, malformed details and exhausted retries", async () => {
     const scope = { accountId: "account-1", connectionId: "connection-1", pairingId: "pair-1" };
     const db = pools.channels;
