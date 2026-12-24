@@ -140,6 +140,15 @@ For an imported graded draft, `POST /api/marketplace/account/listings/{id}/certi
 
 Advanced inventory workflows may still call `GET /api/inventory/items` and `GET /api/marketplace/account/listing-inventory` before binding a Listing to a specific existing Inventory Item.
 
+Counting stock in:
+
+1. `GET /api/inventory/stock-intake/cards?catalogItemIds={id},{id}`
+2. `POST /api/inventory/stock-intake`
+
+The read takes up to 100 Catalog Items and returns every ungraded way to count each one in, such as its conditions, with the `selectedOptions` to send back and the copies already held. `choices` is empty when a card needs more than one choice; create that item with `POST /api/inventory/items`.
+
+The write takes one `storageLocationId`, 1 to 100 `lines` of `catalogItemId`, `selectedOptions` and `quantity`, and optionally one `acquisitionCostAmount` per copy with its `acquisitionCostCurrencyCode`. It requires `inventory.manage` and an `Inventory-Mutation-Attempt` header, like other Inventory writes. Copies are added to stock already held at that location. The request succeeds or fails as a whole: a refused line returns `400 stock_intake_line_refused` with `line.index` and `line.catalogItemId`, and nothing is added. Graded cards are created one at a time so each keeps its certification number. The MCP tools are `inventory.list-intake-cards` and `inventory.add-stock`.
+
 High-dollar Listing publication can fail with `validation_failed` when Marketplace requires Listing Photo evidence or account trust before activation. Draft creation remains allowed; only buyer-visible publication is blocked until the Listing and account-risk policy clears.
 
 Listing command recovery:

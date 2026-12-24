@@ -6,6 +6,7 @@ import { parseReceiptCost } from "../../features/inventory-items/domain/receipt-
 export const inventoryMutationFamilies = [
   "item-create",
   "item-adjust",
+  "stock-intake",
   "listing-stock-ensure",
   "hold-create",
   "hold-release",
@@ -255,6 +256,32 @@ export function normalizeInventoryMutationIntent(
         expectedVersion: integer(input.expectedVersion, 1),
         outcome: input.outcome,
         damageNote: optionalText(input.damageNote),
+      };
+    }
+    case "stock-intake": {
+      const input = object(value, [
+        "accountId",
+        "storageLocationId",
+        "lines",
+        "acquisitionCostAmount",
+        "acquisitionCostCurrencyCode",
+      ]);
+      assert(Array.isArray(input.lines), "Inventory stock intake lines must be an array.");
+      return {
+        accountId: text(input.accountId),
+        storageLocationId: text(input.storageLocationId),
+        lines: input.lines.map((entry: unknown) => {
+          const line = object(entry, ["catalogItemId", "selectedOptions", "quantity"]);
+          return {
+            catalogItemId: text(line.catalogItemId),
+            selectedOptions: options(line.selectedOptions),
+            quantity: integer(line.quantity, 1),
+          };
+        }),
+        acquisitionCostAmount:
+          input.acquisitionCostAmount == null ? null : normalizeMoneyAmount(text(input.acquisitionCostAmount)),
+        acquisitionCostCurrencyCode:
+          input.acquisitionCostCurrencyCode == null ? null : text(input.acquisitionCostCurrencyCode),
       };
     }
     case "item-create": {

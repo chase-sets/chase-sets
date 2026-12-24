@@ -377,6 +377,14 @@ export const contextManifest = {
         ownerSlice: "inventory-items",
       },
       {
+        name: "inventory.list-intake-cards",
+        ownerSlice: "inventory-items",
+      },
+      {
+        name: "inventory.add-stock",
+        ownerSlice: "inventory-items",
+      },
+      {
         name: "inventory.get-mutation-attempt",
         ownerSlice: "inventory-items",
       },

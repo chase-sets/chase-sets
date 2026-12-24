@@ -81,6 +81,7 @@ pub fn InventoryPage<'a>(
                 <p class={Muted}>{t.list_manage_private_seller_stock_availability_and()}</p>
             </div>
             <div class={Row}>
+                <a class={Button} href={url::AddStock::default()}>{p.stock_intake_title()}</a>
                 <a class={(Button, Secondary)} href={url::Locations::default()}>{t.list_manage_locations()}</a>
                 <a class={(Button, Secondary)} href={url::SkuReview::default()}>{p.sku_review_title()}</a>
             </div>
