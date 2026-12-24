@@ -26373,7 +26373,7 @@ async fn an_import_row_leads_with_its_matched_item_beside_the_sellers_own_text()
     assert!(!shown.contains("account sku") && !shown.contains("sku:char-rh"), "the seller's SKU as they wrote it: {shown}");
     // Each fix says which row, and which item once it is known.
     assert_eq!(html.matches(r#"aria-label="Fix row 6, Charizard""#).count(), 1, "{html}");
-    assert!(!html.contains(r#"aria-label="Fix row 5"#), "{html}");
+    assert_eq!(html.matches(r#"aria-label="Fix row 5""#).count(), 1, "{html}");
 
     // The drawer names the row's item the same way.
     let (_, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_names?resolveRowId=row_6"), Some("seller"))).await;

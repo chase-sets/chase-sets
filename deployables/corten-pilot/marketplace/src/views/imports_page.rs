@@ -686,7 +686,8 @@ fn Row<'a>(t: ImportsMsg, p: Pilot, m: InventoryMsg, row: &'a ImportRow, batch: 
     let resolve = row.needs_seller;
     let priced = row.listing_price_amount.as_deref().is_some_and(|amount| !amount.is_empty());
     let listing = row.committed_inventory_item_id.as_deref().filter(|_| row.committed_listing_id.is_none());
-    let fix = item_name(row).map(|name| [t.page_resolve_import_row(row.row_number).to_string(), name.to_owned()].join(", "));
+    let fix = t.page_resolve_import_row(row.row_number).to_string();
+    let fix = item_name(row).map_or_else(|| fix.clone(), |name| format!("{fix}, {name}"));
     html! {
         <tr class={Line} data-review={resolve.then_some("")}>
             <td data-label={t.page_row()}>{row.row_number}</td>
