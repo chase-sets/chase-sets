@@ -693,6 +693,13 @@ async function panels(width, theme) {
       .locator("main table")
       .evaluateAll((tables) => tables.filter((t) => t.offsetWidth > t.parentElement.clientWidth + 1).length);
     assert.equal(cut, 0, `${name} tables fit their box at ${width}`);
+    if (width >= 768) {
+      const apart = await page.locator("[data-search-row-slot]").evaluate((search) => {
+        const middle = (box) => box.top + box.height / 2;
+        return middle(search.getBoundingClientRect()) - middle(search.nextElementSibling.getBoundingClientRect());
+      });
+      assert.ok(Math.abs(apart) < 8, `the search and account share a row on ${name} at ${width}: ${apart}`);
+    }
     await audit(page, page.locator("main"), theme);
     await capture(page, name, theme);
     if (width >= 1024) {
