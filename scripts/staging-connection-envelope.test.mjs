@@ -59,11 +59,22 @@ const checkoutStagingValues = () => {
   };
 };
 
+// These fixtures pin that tier's boundary arithmetic, which was recorded before the API's
+// direct work-signal pool and KEDA's sessions were counted. Leaving them out here keeps each
+// boundary one step from its limit; the live totals above count them.
+const withoutWorkSignals = {
+  apiWorkSignalPoolMax: 0,
+  productionApiWorkSignalPoolMax: 0,
+  kedaScalerSessions: 0,
+  productionKedaScalerSessions: 0,
+};
+
 // Retain the original trigger and exception boundary tests independently of the live tier.
 const fourGiB = () => ({
   ...loadStagingConnectionEnvelopeInputs(process.cwd(), { stagingValues: checkoutStagingValues() }),
   limit: 94,
   trigger: 75,
+  ...withoutWorkSignals,
   // That tier's fleet scaled to four workers.
   workerPods: 4,
   workerMaxConcurrentStarts: 4,
@@ -135,6 +146,13 @@ describe("staging aggregate direct backend envelope", () => {
       // One direct wake push dispatcher LISTEN per worker pod, two generations while rolling.
       dispatchers: { steady: 2, rolling: 4 },
       waiters: 8,
+      // The API's pool cap 6 on 2 replicas, and KEDA's two sessions for staging's one trigger.
+      workSignals: {
+        api: { steady: 12, rolling: 24 },
+        kedaScaler: { steady: 2, rolling: 4 },
+        steady: 14,
+        rolling: 28,
+      },
       bootstrap: 22,
       seed: 26,
       categoryHost: 8,
@@ -149,21 +167,29 @@ describe("staging aggregate direct backend envelope", () => {
       allowance: null,
       locks: { poolMax: 2, apiReplicas: 2, steady: 4, rolling: 8 },
       // One admitted holder: the widest host pass's sessions, or one starting worker's.
-      nonLockPhases: { steady: 65, rolling: 82, representative: 91, advisory: 87, bootstrap: 87 },
-      phases: { steady: 69, rolling: 90, representative: 95, advisory: 91, bootstrap: 91 },
-      headroom: { steady: 325, rolling: 304, representative: 299, advisory: 303, bootstrap: 303 },
-      rollingTriggerHeadroom: 225,
+      nonLockPhases: { steady: 79, rolling: 110, representative: 105, advisory: 101, bootstrap: 101 },
+      phases: { steady: 83, rolling: 118, representative: 109, advisory: 105, bootstrap: 105 },
+      headroom: { steady: 311, rolling: 276, representative: 285, advisory: 289, bootstrap: 289 },
+      rollingTriggerHeadroom: 197,
       productionLocks: { poolMax: 2, apiReplicas: 1, steady: 2, rolling: 4 },
       // Production relays only public-presence, and its one worker holds one dispatcher.
       productionRelays: 1,
       productionRelayListenerContexts: ["public-presence"],
       productionDispatchers: { steady: 1, rolling: 2 },
+      // Production's one API replica fills the same cap; it renders no ScaledObject.
+      productionWorkSignals: {
+        api: { steady: 6, rolling: 12 },
+        kedaScaler: { steady: 0, rolling: 0 },
+        steady: 6,
+        rolling: 12,
+      },
       // Production's single admitted holder replaces its two starting workers' sessions.
-      nonLockProductionPhases: { steady: 47, rolling: 53, bootstrap: 69 },
-      productionPhases: { steady: 49, rolling: 57, bootstrap: 71 },
-      productionHeadroom: { steady: 45, rolling: 37, bootstrap: 23 },
-      productionRollingTriggerHeadroom: 18,
-      productionListenerExpansion: { additionalRollingDemand: 6, rolling: 63, fitsTrigger: true, fitsLimit: true },
+      nonLockProductionPhases: { steady: 53, rolling: 65, bootstrap: 75 },
+      productionPhases: { steady: 55, rolling: 69, bootstrap: 77 },
+      productionHeadroom: { steady: 39, rolling: 25, bootstrap: 17 },
+      productionRollingTriggerHeadroom: 6,
+      // Exactly at the 75 trigger: no room is left after it.
+      productionListenerExpansion: { additionalRollingDemand: 6, rolling: 75, fitsTrigger: true, fitsLimit: true },
     });
     // Base 573d1a15 had a per-URL bootstrap maximum of four; even with
     // phase exclusion, 40 pooled + 8 waiters + (21 * 4 + 1 lock) = 133.
@@ -298,7 +324,7 @@ describe("staging aggregate direct backend envelope", () => {
     // KEDA's maximum is the pod bound, so a third worker adds one more listener.
     expect(enforceStagingConnectionEnvelope({ ...input, workerPods: 3 })).toMatchObject({
       dispatchers: { steady: 3, rolling: 6 },
-      phases: { steady: 70, rolling: 92 },
+      phases: { steady: 84, rolling: 120 },
     });
     for (const [key, value] of [
       ["workerPods", 0],
@@ -312,6 +338,65 @@ describe("staging aggregate direct backend envelope", () => {
     }
   });
 
+  it("counts the API's direct work-signal pool in both environments and every phase", () => {
+    const input = inputs();
+    expect(input.apiWorkSignalPoolMax).toBe(6);
+    expect(input.productionApiWorkSignalPoolMax).toBe(6);
+    const counted = enforceStagingConnectionEnvelope(input);
+    const without = enforceStagingConnectionEnvelope({
+      ...input,
+      apiWorkSignalPoolMax: 0,
+      productionApiWorkSignalPoolMax: 0,
+    });
+    const delta = (left, right) =>
+      Object.fromEntries(Object.entries(left).map(([phase, total]) => [phase, total - right[phase]]));
+    // Cap 6 on each API replica (2 in staging, 1 in production), two generations while rolling.
+    expect(delta(counted.phases, without.phases)).toEqual({
+      steady: 12,
+      rolling: 24,
+      representative: 12,
+      advisory: 12,
+      bootstrap: 12,
+    });
+    expect(delta(counted.productionPhases, without.productionPhases)).toEqual({ steady: 6, rolling: 12, bootstrap: 6 });
+    // One more connection per process takes production's rollout to 71, and four more past its trigger.
+    expect(
+      enforceStagingConnectionEnvelope({ ...input, productionApiWorkSignalPoolMax: 7 }).productionPhases.rolling,
+    ).toBe(71);
+    expect(() => enforceStagingConnectionEnvelope({ ...input, productionApiWorkSignalPoolMax: 10 })).toThrow(
+      "Production direct backend envelope exceeds",
+    );
+    for (const key of ["apiWorkSignalPoolMax", "productionApiWorkSignalPoolMax"]) {
+      for (const value of [NaN, undefined, -1, 1.5]) {
+        expect(() => enforceStagingConnectionEnvelope({ ...input, [key]: value }), key).toThrow("cannot be budgeted");
+      }
+    }
+  });
+
+  it("counts KEDA's scaler sessions in every staging phase, and none where no ScaledObject renders", () => {
+    const input = inputs();
+    expect(input.kedaScalerSessions).toBe(2);
+    expect(input.productionKedaScalerSessions).toBe(0);
+    const counted = enforceStagingConnectionEnvelope(input);
+    const without = enforceStagingConnectionEnvelope({ ...input, kedaScalerSessions: 0 });
+    expect(
+      Object.fromEntries(
+        Object.entries(counted.phases).map(([phase, total]) => [phase, total - without.phases[phase]]),
+      ),
+    ).toEqual({ steady: 2, rolling: 4, representative: 2, advisory: 2, bootstrap: 2 });
+    // Production would count a scaler as soon as it rendered one.
+    expect(enforceStagingConnectionEnvelope({ ...input, productionKedaScalerSessions: 2 }).productionPhases).toEqual({
+      steady: 57,
+      rolling: 73,
+      bootstrap: 79,
+    });
+    for (const key of ["kedaScalerSessions", "productionKedaScalerSessions"]) {
+      for (const value of [NaN, undefined, -1]) {
+        expect(() => enforceStagingConnectionEnvelope({ ...input, [key]: value }), key).toThrow("cannot be budgeted");
+      }
+    }
+  });
+
   it("names the decision when every staging wake source overflows the rolling trigger", () => {
     const decision =
       "Decision needed: reduce direct demand (narrow PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS or lower the worker maxReplicaCount)";
@@ -320,6 +405,7 @@ describe("staging aggregate direct backend envelope", () => {
       ...loadStagingConnectionEnvelopeInputs(process.cwd(), { stagingValues: sevenSourceStagingValues() }),
       limit: 94,
       trigger: 75,
+      ...withoutWorkSignals,
       nativeProjectionGroups: "",
     };
     expect(input.relays).toBe(7);
@@ -374,7 +460,7 @@ describe("staging aggregate direct backend envelope", () => {
     // A starting worker's admitted Settlement bootstrap pool can be the larger holder.
     expect(enforceStagingConnectionEnvelope({ ...input, workerSettlementBootstrapPoolMax: 9 })).toMatchObject({
       categoryHost: 9,
-      phases: { rolling: 91 },
+      phases: { rolling: 119 },
     });
     // 75 non-lock + 8 locks = 83 exceeds the historical allowance's 82 rolling total.
     expect(() => enforceStagingConnectionEnvelope({ ...fourGiB(), workerSettlementBootstrapPoolMax: 9 })).toThrow(
@@ -382,8 +468,8 @@ describe("staging aggregate direct backend envelope", () => {
     );
     // Starting workers wait for the same admission, so more of them add no direct sessions.
     expect(enforceStagingConnectionEnvelope({ ...input, workerMaxConcurrentStarts: 6 })).toMatchObject({
-      nonLockPhases: { rolling: 82 },
-      phases: { rolling: 90 },
+      nonLockPhases: { rolling: 110 },
+      phases: { rolling: 118 },
     });
   });
 
@@ -482,8 +568,8 @@ describe("staging aggregate direct backend envelope", () => {
     ).toMatchObject({
       drains: { advisory: 0, bootstrap: 0 },
       productionDrains: { bootstrap: 0 },
-      phases: { advisory: 74, bootstrap: 74 },
-      productionPhases: { bootstrap: 61 },
+      phases: { advisory: 88, bootstrap: 88 },
+      productionPhases: { bootstrap: 67 },
     });
     expect(enforceStagingConnectionEnvelope({ ...input, scenarioQuiesceTimeoutSeconds: 194 })).toMatchObject({
       drains: { advisory: 17, bootstrap: 17 },

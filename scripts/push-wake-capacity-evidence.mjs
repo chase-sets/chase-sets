@@ -10,6 +10,9 @@ import { join, resolve } from "node:path";
 import { readOption } from "./lib/cli-options.mjs";
 import { writeJsonRecord } from "./lib/output-file.mjs";
 import {
+  buildPlatformHelmProductionValues,
+  buildPlatformHelmStagingValues,
+  buildPlatformHelmValues,
   doksStagingApiOverrides,
   doksStagingWorkerAutoscaling,
   doksStagingWorkerEnvOverrides,
@@ -26,6 +29,15 @@ const PLATFORM_RUNTIME_VALUES_PATH = "infrastructure/helm/platform/runtime-value
 // and holds no entry literals to parse.
 const SOURCE_CONTEXT_WAKE_REGISTRY_SHARD_DIR = "infrastructure/platform-runtime/source-context-wake-registry";
 const PLATFORM_API_DATABASE_POOLS_PATH = "deployables/platform-api/src/database-pools.ts";
+const PLATFORM_CONTEXT_POOLS_PATH = "infrastructure/platform-runtime/context-pools.ts";
+const PLATFORM_WORKER_DATABASE_POOLS_PATH = "deployables/platform-worker/src/database-pools.ts";
+/**
+ * The direct sessions KEDA holds per PostgreSQL trigger. The pinned KEDA 2.17.2 opens one
+ * Go `sql.DB` per trigger and sets no open-connection cap. Its scale loop and the metrics
+ * request the HPA makes can query at the same moment, and `sql.DB` keeps two idle
+ * connections by default, so a second one stays open. Re-check this when KEDA is upgraded.
+ */
+export const KEDA_POSTGRES_TRIGGER_SESSIONS = 2;
 /**
  * The only exception to the 80% rolling-deploy trigger: staging may exceed it
  * by the Auth Pending Registration lock pool's direct backends alone. Non-lock
@@ -70,6 +82,59 @@ export function readPendingRegistrationLockPoolMax(source) {
   return Number.isInteger(cap) && cap > 0 && appliedAfterOverrides ? cap : NaN;
 }
 
+/**
+ * The direct work-signal backends one API process can open. The API serves its
+ * projection-operation LISTEN and every work-signal query from one pool on the direct
+ * PLATFORM_WORK_SIGNAL_DATABASE_URL, built with the same options as its query pools, so
+ * the cap is DATABASE_POOL_MAX. Without that URL the pool is the pooled control one, which
+ * holds no direct backend. Any other construction is unverified (NaN).
+ */
+export function readApiWorkSignalPoolMax({ contextPoolsSource, directUrlBound, databasePoolMax }) {
+  if (!directUrlBound) return 0;
+  const sharesQueryPoolOptions =
+    contextPoolsSource.includes("const pool = createPgPool(databaseUrl, poolOptions);") &&
+    contextPoolsSource.includes("workSignal: resolvePool(config.workSignalDatabaseUrl ?? controlDatabaseUrl),");
+  return sharesQueryPoolOptions && Number.isInteger(databasePoolMax) && databasePoolMax > 0 ? databasePoolMax : NaN;
+}
+
+/** The cap of the worker's one direct work-signal pool, read from its factory, or NaN when unverified. */
+export function readWorkerWorkSignalPoolMax(workerDatabasePoolsSource) {
+  const cap = Number(
+    workerDatabasePoolsSource.match(/^export const WORKER_WORK_SIGNAL_LISTENER_POOL_MAX = (\d+);$/m)?.[1],
+  );
+  const applied =
+    /export function createWorkSignalListenerPool\([^)]*\) \{\s*return createPgPool\([^{]*\{\s*max: WORKER_WORK_SIGNAL_LISTENER_POOL_MAX,/.test(
+      workerDatabasePoolsSource,
+    );
+  return Number.isInteger(cap) && cap > 0 && applied ? cap : NaN;
+}
+
+/**
+ * The direct sessions KEDA opens for an environment's rendered ScaledObjects. Helm merges
+ * the environment's autoscaling map over the base per key, and replaces its trigger list.
+ * An environment that enables no autoscaling has no ScaledObject and no scaler session.
+ */
+export function kedaScalerSessions(baseValues, environmentValues) {
+  const componentNames = new Set([
+    ...Object.keys(baseValues.components),
+    ...Object.keys(environmentValues?.components ?? {}),
+  ]);
+  let sessions = 0;
+  for (const name of componentNames) {
+    const autoscaling = {
+      ...baseValues.components[name]?.autoscaling,
+      ...environmentValues?.components?.[name]?.autoscaling,
+    };
+    if (autoscaling.enabled !== true) continue;
+    if (!Array.isArray(autoscaling.triggers) || autoscaling.triggers.length === 0) {
+      throw new Error(`${name} enables autoscaling without a trigger list.`);
+    }
+    sessions +=
+      KEDA_POSTGRES_TRIGGER_SESSIONS * autoscaling.triggers.filter((trigger) => trigger.type === "postgresql").length;
+  }
+  return sessions;
+}
+
 export function parsePushWakeCapacityArgs(argv, env = process.env) {
   return {
     outPath: readOption(argv, "--out") ?? env.PUSH_WAKE_CAPACITY_OUT ?? DEFAULT_OUT_PATH,
@@ -84,6 +149,9 @@ export function loadPushWakeCapacityInputs(repoRoot = process.cwd()) {
   const variablesSource = readFileSync(resolve(repoRoot, PLATFORM_VARIABLES_PATH), "utf8");
   const runtimeValues = JSON.parse(readFileSync(resolve(repoRoot, PLATFORM_RUNTIME_VALUES_PATH), "utf8"));
   const apiDatabasePoolsSource = readFileSync(resolve(repoRoot, PLATFORM_API_DATABASE_POOLS_PATH), "utf8");
+  const contextPoolsSource = readFileSync(resolve(repoRoot, PLATFORM_CONTEXT_POOLS_PATH), "utf8");
+  const workerDatabasePoolsSource = readFileSync(resolve(repoRoot, PLATFORM_WORKER_DATABASE_POOLS_PATH), "utf8");
+  const baseHelmValues = buildPlatformHelmValues({ repoRoot });
   const registryShardSources = readSourceContextWakeRegistryShards(
     resolve(repoRoot, SOURCE_CONTEXT_WAKE_REGISTRY_SHARD_DIR),
   );
@@ -112,6 +180,8 @@ export function loadPushWakeCapacityInputs(repoRoot = process.cwd()) {
       platformVariables: PLATFORM_VARIABLES_PATH,
       platformRuntimeValues: PLATFORM_RUNTIME_VALUES_PATH,
       platformApiDatabasePools: PLATFORM_API_DATABASE_POOLS_PATH,
+      platformContextPools: PLATFORM_CONTEXT_POOLS_PATH,
+      platformWorkerDatabasePools: PLATFORM_WORKER_DATABASE_POOLS_PATH,
       sourceContextWakeRegistry: SOURCE_CONTEXT_WAKE_REGISTRY_SHARD_DIR,
     },
     platformContextNames,
@@ -130,6 +200,14 @@ export function loadPushWakeCapacityInputs(repoRoot = process.cwd()) {
       apiDatabasePoolMax: runtimeEnvValue(api, "DATABASE_POOL_MAX"),
       apiComponentCount: 1,
       authPendingRegistrationLockPoolMax: readPendingRegistrationLockPoolMax(apiDatabasePoolsSource),
+      apiWorkSignalPoolMax: readApiWorkSignalPoolMax({
+        contextPoolsSource,
+        directUrlBound: api.env.some((entry) => entry.name === "PLATFORM_WORK_SIGNAL_DATABASE_URL"),
+        databasePoolMax: runtimeEnvValue(api, "DATABASE_POOL_MAX"),
+      }),
+      workerWorkSignalPoolMax: readWorkerWorkSignalPoolMax(workerDatabasePoolsSource),
+      stagingKedaScalerSessions: kedaScalerSessions(baseHelmValues, buildPlatformHelmStagingValues()),
+      productionKedaScalerSessions: kedaScalerSessions(baseHelmValues, buildPlatformHelmProductionValues({ repoRoot })),
       bootstrapDatabasePoolMax: runtimeEnvValue(bootstrap, "DATABASE_POOL_MAX"),
       workerComponentCount: 1,
       stagingWorkerDatabasePoolMax: Number(doksStagingWorkerEnvOverrides.DATABASE_POOL_MAX),
@@ -143,6 +221,7 @@ export function loadPushWakeCapacityInputs(repoRoot = process.cwd()) {
         doksStagingWorkerEnvOverrides.WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT,
       ),
       stagingWorkerInstances: doksStagingWorkerAutoscaling.minReplicaCount,
+      stagingWorkerMaxInstances: doksStagingWorkerAutoscaling.maxReplicaCount,
       productionWorkerInstances: worker.replicas,
       stagingApiInstances: doksStagingApiOverrides.replicas,
       productionApiInstances: api.replicas,
@@ -190,6 +269,48 @@ export function buildPushWakeCapacityEvidence(input) {
   const stagingAllowance =
     input.defaults.stagingDatabaseSize === "db-s-2vcpu-4gb" ? AUTH_PENDING_REGISTRATION_LOCK_ALLOWANCE : null;
   const productionLocks = lockDemand(input.defaults.productionApiInstances);
+  const { apiWorkSignalPoolMax, workerWorkSignalPoolMax } = input.defaults;
+  if (
+    ![
+      apiWorkSignalPoolMax,
+      workerWorkSignalPoolMax,
+      input.defaults.stagingKedaScalerSessions,
+      input.defaults.productionKedaScalerSessions,
+    ].every((count) => Number.isInteger(count) && count >= 0)
+  ) {
+    throw new Error(
+      `Direct work-signal demand is unverified; ${PLATFORM_CONTEXT_POOLS_PATH} and ${PLATFORM_WORKER_DATABASE_POOLS_PATH} must build the pools this budget counts, and KEDA sessions must be a whole count.`,
+    );
+  }
+  // Work-signal pools connect past PgBouncer, so each process adds its own backends and a
+  // rolling deploy runs two generations of both deployables. KEDA replaces a changed
+  // ScaledObject's scaler before the old one has closed, so its sessions double too.
+  const workSignalDemand = ({ apiInstances, workerInstances, kedaScaler }) => {
+    const api = apiWorkSignalPoolMax * input.defaults.apiComponentCount * apiInstances;
+    const worker = workerWorkSignalPoolMax * input.defaults.workerComponentCount * workerInstances;
+    const steadyState = api + worker + kedaScaler;
+    return {
+      apiPoolMax: apiWorkSignalPoolMax,
+      apiInstances,
+      api,
+      workerPoolMax: workerWorkSignalPoolMax,
+      workerInstances,
+      worker,
+      kedaScaler,
+      steadyState,
+      deployOverlap: 2 * steadyState,
+    };
+  };
+  const stagingWorkSignals = workSignalDemand({
+    apiInstances: input.defaults.stagingApiInstances,
+    workerInstances: input.defaults.stagingWorkerMaxInstances,
+    kedaScaler: input.defaults.stagingKedaScalerSessions,
+  });
+  const productionWorkSignals = workSignalDemand({
+    apiInstances: input.defaults.productionApiInstances,
+    workerInstances: input.defaults.productionWorkerInstances,
+    kedaScaler: input.defaults.productionKedaScalerSessions,
+  });
 
   const staging = buildEnvironmentBudget({
     environment: "staging",
@@ -201,8 +322,7 @@ export function buildPushWakeCapacityEvidence(input) {
     apiWaiterListenerDemand:
       input.apiWaiterContexts.length * input.defaults.apiComponentCount * input.defaults.stagingApiInstances,
     bootstrapDemand: 0, // Pre-upgrade bootstrap is a separate quiesced phase, not rolling demand.
-    directAppBackendDemand: 0,
-    productionLikeDirectBindings: false,
+    directWorkSignals: stagingWorkSignals,
     authPendingRegistrationLocks: stagingLocks,
     allowance: stagingAllowance,
   });
@@ -227,8 +347,7 @@ export function buildPushWakeCapacityEvidence(input) {
     apiWaiterListenerDemand:
       input.apiWaiterContexts.length * input.defaults.apiComponentCount * input.defaults.productionApiInstances,
     bootstrapDemand: 0,
-    directAppBackendDemand: 0,
-    productionLikeDirectBindings: false,
+    directWorkSignals: productionWorkSignals,
     authPendingRegistrationLocks: productionLocks,
     allowance: null,
   });
@@ -243,8 +362,7 @@ export function buildPushWakeCapacityEvidence(input) {
       apiWaiterListenerDemand:
         input.apiWaiterContexts.length * input.defaults.apiComponentCount * input.defaults.stagingApiInstances,
       bootstrapDemand: 0,
-      directAppBackendDemand: 0,
-      productionLikeDirectBindings: false,
+      directWorkSignals: stagingWorkSignals,
       authPendingRegistrationLocks: stagingLocks,
       allowance: stagingAllowance,
     }),
@@ -275,12 +393,14 @@ export function buildPushWakeCapacityEvidence(input) {
   const activeDirectListenerExpansion = evaluateExpansion({
     currentOverlapDemand: production.deployOverlap.total,
     limit: production.limit,
+    upgradeTriggerPercent: production.upgradeTriggerPercent,
     additionalListenerContexts: missingActiveDirectListenerContexts,
     clusterConnectionLimits: input.clusterConnectionLimits,
   });
   const wave2DirectListenerExpansion = evaluateExpansion({
     currentOverlapDemand: production.deployOverlap.total,
     limit: production.limit,
+    upgradeTriggerPercent: production.upgradeTriggerPercent,
     additionalListenerContexts: missingWave2DirectListenerContexts,
     clusterConnectionLimits: input.clusterConnectionLimits,
   });
@@ -289,7 +409,7 @@ export function buildPushWakeCapacityEvidence(input) {
     wave2DirectListenerExpansion.requiredDatabaseSize ?? activeDirectListenerExpansion.requiredDatabaseSize;
 
   if (
-    !wave2DirectListenerExpansion.fitsCurrentTier &&
+    !wave2DirectListenerExpansion.fitsUpgradeTrigger &&
     !recommendedDatabaseSize &&
     wave2DirectListenerExpansion.additionalListenerContextCount > 0
   ) {
@@ -331,7 +451,7 @@ export function buildPushWakeCapacityEvidence(input) {
       note: "Registry relay fan-out can run catch-up passes without direct LISTEN URLs; production push enablement needs budgeted direct listener URLs before relying on notification wake latency.",
     },
     expansionDecision: {
-      posture: wave2DirectListenerExpansion.fitsCurrentTier
+      posture: wave2DirectListenerExpansion.fitsUpgradeTrigger
         ? "wave-2-direct-listeners-fit-current-tier"
         : "hold-wave-2-direct-listeners-until-tier-or-overlap-decision",
       productionAdditionalDirectListenerContextsAtCurrentTier:
@@ -343,6 +463,7 @@ export function buildPushWakeCapacityEvidence(input) {
         "Scale production database_size to the recommended budgeted tier before direct wave-2 listener URLs are added.",
         "Keep production direct LISTEN sources at wave 1 and let additional active registry sources rely on catch-up until a tier decision lands.",
         "Relax the rolling-deploy overlap model only with deployed evidence that old/new proof-mode component families and listener generations cannot overlap at the same backend demand.",
+        "Move the API's work-signal queries to the pooled control connection and keep a small capped direct pool for its listeners, as the worker does.",
         "Reduce API/worker pool maxima or production instance counts only if the route and worker capacity evidence proves that does not create a freshness or availability regression.",
       ],
     },
@@ -372,6 +493,8 @@ export function renderPushWakeCapacityMarkdown(evidence) {
       : `headroom ${upgradeTriggerHeadroom}, no allowance`;
     return `- Tier-upgrade trigger: ${upgradeTrigger}/${limit} (${upgradeTriggerPercent}%; ${detail})`;
   };
+  const workSignals = ({ directWorkSignals: demand }) =>
+    `- Direct work-signal backends: ${demand.steadyState} steady, ${demand.deployOverlap} rolling (API ${demand.apiPoolMax} × ${demand.apiInstances}, worker ${demand.workerPoolMax} × ${demand.workerInstances}, KEDA scaler ${demand.kedaScaler}; two generations while rolling)`;
   return [
     "# Push-Wake Capacity Evidence",
     "",
@@ -385,6 +508,7 @@ export function renderPushWakeCapacityMarkdown(evidence) {
     posture("Steady state", production.steadyState),
     posture("Rolling-deploy overlap", production.deployOverlap),
     trigger(production),
+    workSignals(production),
     `- Additional direct listener contexts that fit current tier during overlap: ${production.deployOverlap.additionalDirectListenerContextsAtCurrentTier}`,
     `- Additional direct listener contexts before upgrade trigger: ${production.deployOverlap.additionalDirectListenerContextsBeforeUpgradeTrigger}`,
     "",
@@ -395,12 +519,14 @@ export function renderPushWakeCapacityMarkdown(evidence) {
     posture("Steady state", doksStaging.steadyState),
     posture("Rolling-deploy overlap", doksStaging.deployOverlap),
     trigger(doksStaging),
+    workSignals(doksStaging),
     "",
     "## Listener Expansion Decision",
     "",
     `- Current direct listener contexts: ${evidence.terraformDefaults.directListenerContexts.join(", ")}`,
     `- Active registry relay contexts without direct listener URLs: ${active.additionalListenerContexts.join(", ") || "none"}`,
     `- Wave-2 contexts without direct listener URLs: ${wave2.additionalListenerContexts.join(", ") || "none"}`,
+    `- Wave-2 rolling-deploy overlap: ${wave2.expandedOverlapDemand}/${production.limit} (${wave2.fitsUpgradeTrigger ? "within" : "above"} the ${wave2.upgradeTrigger} tier-upgrade trigger)`,
     `- Posture: **${evidence.expansionDecision.posture}**`,
     `- Recommended database size for wave-2 direct listeners: \`${evidence.expansionDecision.recommendedDatabaseSize ?? "current-tier"}\``,
     "",
@@ -414,18 +540,17 @@ export function renderPushWakeCapacityMarkdown(evidence) {
 function buildEnvironmentBudget(input) {
   const limit = input.clusterConnectionLimits[input.databaseSize] ?? 0;
   const upgradeTrigger = Math.floor((limit * input.upgradeTriggerPercent) / 100);
-  const steadyTotal = input.productionLikeDirectBindings
-    ? input.directAppBackendDemand + input.directListenerCount + input.bootstrapDemand
-    : input.pgbouncerServerBackendAllocation + input.directListenerCount + input.bootstrapDemand;
-  const deployOverlapTotal = input.productionLikeDirectBindings
-    ? 2 * input.directAppBackendDemand +
-      2 * input.directListenerCount +
-      2 * input.apiWaiterListenerDemand +
-      input.bootstrapDemand
-    : input.pgbouncerServerBackendAllocation +
-      2 * input.directListenerCount +
-      2 * input.apiWaiterListenerDemand +
-      input.bootstrapDemand;
+  const steadyTotal =
+    input.pgbouncerServerBackendAllocation +
+    input.directListenerCount +
+    input.directWorkSignals.steadyState +
+    input.bootstrapDemand;
+  const deployOverlapTotal =
+    input.pgbouncerServerBackendAllocation +
+    2 * input.directListenerCount +
+    2 * input.apiWaiterListenerDemand +
+    input.directWorkSignals.deployOverlap +
+    input.bootstrapDemand;
   const steadyTotalWithWaiters = steadyTotal + input.apiWaiterListenerDemand;
   const locks = input.authPendingRegistrationLocks;
   const allowance = input.allowance;
@@ -445,6 +570,7 @@ function buildEnvironmentBudget(input) {
     pgbouncerServerBackendAllocation: input.pgbouncerServerBackendAllocation,
     directListenerCount: input.directListenerCount,
     apiWaiterListenerDemand: input.apiWaiterListenerDemand,
+    directWorkSignals: input.directWorkSignals,
     bootstrapDemand: input.bootstrapDemand,
     authPendingRegistrationLocks: locks,
     steadyState: budgetPosture(steadyTotalWithWaiters, locks.steadyState, limit),
@@ -473,12 +599,15 @@ function budgetPosture(base, locks, limit) {
 function evaluateExpansion(input) {
   const additionalOverlapDemand = 2 * input.additionalListenerContexts.length;
   const expandedOverlapDemand = input.currentOverlapDemand + additionalOverlapDemand;
+  // A rolling deploy must stay at or under the tier's trigger, not only its hard limit.
+  const triggerFor = (limit) => Math.floor((limit * input.upgradeTriggerPercent) / 100);
+  const upgradeTrigger = triggerFor(input.limit);
   const requiredDatabaseSize =
-    expandedOverlapDemand <= input.limit
+    expandedOverlapDemand <= upgradeTrigger
       ? null
       : (Object.entries(input.clusterConnectionLimits)
           .sort(([, left], [, right]) => left - right)
-          .find(([, limit]) => expandedOverlapDemand <= limit)?.[0] ?? null);
+          .find(([, limit]) => expandedOverlapDemand <= triggerFor(limit))?.[0] ?? null);
 
   return {
     additionalListenerContexts: input.additionalListenerContexts,
@@ -486,6 +615,8 @@ function evaluateExpansion(input) {
     additionalOverlapDemand,
     expandedOverlapDemand,
     fitsCurrentTier: expandedOverlapDemand <= input.limit,
+    upgradeTrigger,
+    fitsUpgradeTrigger: expandedOverlapDemand <= upgradeTrigger,
     requiredDatabaseSize,
   };
 }
