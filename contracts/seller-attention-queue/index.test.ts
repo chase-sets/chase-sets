@@ -81,6 +81,7 @@ describe("buildSellerAttentionItem", () => {
 describe("resolveSellerAttentionDeepLink", () => {
   it.each([
     ["fulfillment-ship-by", "shipment", "/account/sales/shipments/entity%2Fwith%20space"],
+    ["fulfillment-channel-orders", "shipment", "/account/sales/shipments"],
     ["settlement-blocked-payout", "payout", "/account/desk/payouts/entity%2Fwith%20space"],
     ["dispute-response", "sale", "/account/sales/entity%2Fwith%20space"],
     [
@@ -105,11 +106,12 @@ describe("resolveSellerAttentionDeepLink", () => {
     expect(link.href).toBe("/account/desk?drawer=resolution-drawer&entity=batch-9");
   });
 
-  it("keeps the three temporary destinations bound to tracked owner route declarations", () => {
+  it("keeps the four temporary destinations bound to tracked owner route declarations", () => {
     const ownerManifests = {
       "listing-action": "../../bounded-contexts/marketplace/context.json",
       "dispute-response": "../../bounded-contexts/ordering/context.json",
       "fulfillment-ship-by": "../../bounded-contexts/fulfillment/context.json",
+      "fulfillment-channel-orders": "../../bounded-contexts/fulfillment/context.json",
     } as const satisfies Record<string, string>;
 
     const routePaths = (manifestPath: string): string[] => {

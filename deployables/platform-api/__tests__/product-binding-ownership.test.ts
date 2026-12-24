@@ -15,7 +15,7 @@ import { apiContextRegistry } from "../src/context-registry";
 // Pool/profile selection, callback transport and middleware placement are host injection, not product policy.
 const hostBindings = {
   "Seller Attention source reads and late repricing halt": {
-    fulfillment: ["createShipByAttentionSourceFromReadModel"],
+    fulfillment: ["createShipByAttentionSourceFromReadModel", "createChannelOrderAttentionSource"],
     inventory: ["createImportResolutionAttentionSourceFromReadModel"],
     settlement: ["createBlockedPayoutAttentionSourceFromReadModel"],
     channels: ["createChannelActionAttentionSourceFromReadModel"],

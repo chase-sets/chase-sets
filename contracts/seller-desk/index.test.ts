@@ -243,7 +243,8 @@ describe("Attention-queue ordering policy", () => {
       SELLER_ATTENTION_SOURCE_PRIORITY["offer-response"],
     );
     expect(SELLER_ATTENTION_SOURCE_PRIORITY).toEqual({
-      "fulfillment-ship-by": 8,
+      "fulfillment-ship-by": 9,
+      "fulfillment-channel-orders": 8,
       "settlement-blocked-payout": 7,
       "dispute-response": 6,
       "inventory-resolution": 5,
@@ -264,6 +265,15 @@ describe("Attention-queue ordering policy", () => {
       ownerContext: "pricing",
       entity: "repricing-policy",
       target: "repricing-policies",
+      peakSeverity: "warning",
+      availability: "live",
+    });
+  });
+
+  it("ranks a seller's sales-channel orders just behind a dated shipment", () => {
+    expect(SELLER_ATTENTION_SOURCES.find((source) => source.id === "fulfillment-channel-orders")).toMatchObject({
+      ownerContext: "fulfillment",
+      entity: "sale-order",
       peakSeverity: "warning",
       availability: "live",
     });

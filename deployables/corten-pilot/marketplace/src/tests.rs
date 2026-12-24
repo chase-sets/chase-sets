@@ -13475,7 +13475,8 @@ fn seller_listing(id: &str) -> Value {
     listing
 }
 
-/// The Seller Desk's queue as the API sorts it: a channel connection's open attention, an offer
+/// The Seller Desk's queue as the API sorts it: a channel connection's open attention, the
+/// TCGplayer and eBay orders to ship, an offer
 /// awaiting a response, repricing held at the floor and a draft listing; Shipments unavailable.
 fn attention_queue() -> Value {
     let item = |id: &str, source: &str, severity: &str, code: &str, params: Value, href: &str| {
@@ -13490,6 +13491,12 @@ fn attention_queue() -> Value {
             item("channel-action:conn_1", "channel-action", "critical", "channel-action-open",
                 json!({ "reasonCount": 1, "topReason": "drift", "affectedListingCount": 1, "hasMore": 0, "manualReason": "recovery", "connectionId": "conn_1" }),
                 "/account/channels/conn_1"),
+            item("fulfillment-channel-orders:channel-packages-to-ship", "fulfillment-channel-orders", "warning", "channel-packages-to-ship",
+                json!({ "count": 3 }), "/account/sales/shipments"),
+            item("fulfillment-channel-orders:channel-orders-ready", "fulfillment-channel-orders", "warning", "channel-orders-ready",
+                json!({ "count": 1204 }), "/account/sales/shipments"),
+            item("fulfillment-channel-orders:channel-orders-blocked", "fulfillment-channel-orders", "warning", "channel-orders-blocked",
+                json!({ "count": 2 }), "/account/sales/shipments"),
             item("offer-response:off_1", "offer-response", "warning", "offer-awaiting-response",
                 json!({ "reference": "Pikachu" }), "/account/desk/offers"),
             item("pricing-repricing:pol_1", "pricing-repricing", "warning", "repricing-floor-binding",
@@ -13497,7 +13504,7 @@ fn attention_queue() -> Value {
             item("listing-action:lst_draft", "listing-action", "info", "listing-needs-action",
                 json!({ "reference": "Charizard", "action": "draft" }), "/account/listings/lst_draft"),
         ],
-        "rollup": { "total": 4, "bySeverity": { "critical": 1, "warning": 2, "info": 1 }, "bySource": {} },
+        "rollup": { "total": 7, "bySeverity": { "critical": 1, "warning": 5, "info": 1 }, "bySource": {} },
         "sources": [
             { "id": "fulfillment-ship-by", "status": "unavailable", "itemCount": 0, "reason": "source returned a non-conforming item" },
             { "id": "channel-action", "status": "available", "itemCount": 1 },
@@ -16557,7 +16564,12 @@ async fn the_desk_shows_the_queue_in_its_own_words_and_the_counts_it_could_read(
     let page = text(&html);
     for shown in [
         "Seller Desk",
-        "4 to handle",
+        "7 to handle",
+        "Labeled packages to mark shipped: 3",
+        "TCGplayer and eBay orders ready to ship: 1,204",
+        "TCGplayer and eBay orders to fix before they can ship: 2",
+        "Open shipping",
+        "Chase Sets orders to ship",
         "Health reasons needing attention: 1. First: Inventory check. Listings that differ from Chase Sets: 1. Inbound clamp recovery needs review for connection conn_1.",
         "Open manual sync",
         "Offer on Pikachu is awaiting your response",
@@ -16575,6 +16587,7 @@ async fn the_desk_shows_the_queue_in_its_own_words_and_the_counts_it_could_read(
     );
     assert!(html.contains(r#"href="http://localhost:7753/account/channels/conn_1""#), "{html}");
     assert!(html.contains(r#"href="http://localhost:7753/account/desk/offers""#), "{html}");
+    assert!(html.contains(r#"href="/account/sales/shipments">Open shipping"#), "{html}");
     let critical = html.find("Health reasons").unwrap();
     assert!(
         critical < html.find("Pikachu").unwrap() && html.find("Pikachu").unwrap() < html.find("Charizard needs").unwrap(),
@@ -16592,7 +16605,7 @@ async fn the_desk_shows_the_queue_in_its_own_words_and_the_counts_it_could_read(
     let (status, _, body) = pilot.send(get_json(DESK)).await;
     assert_eq!(status, StatusCode::OK);
     let data: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(data["data"]["queue"]["rollup"]["total"], 4, "{body}");
+    assert_eq!(data["data"]["queue"]["rollup"]["total"], 7, "{body}");
     assert_eq!(data["data"]["kpis"]["activeListings"], 2, "{body}");
 }
 
@@ -16602,9 +16615,17 @@ async fn a_desk_whose_reads_fail_says_so_and_never_blanks() {
     let (status, _, html) = pilot.send(get(DESK, Some("lookout"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    for source in
-        ["Shipments", "Blocked payouts", "Import resolution", "Channel action", "Offers", "Repricing", "Listings", "Disputes"]
-    {
+    for source in [
+        "Shipments",
+        "TCGplayer and eBay orders",
+        "Blocked payouts",
+        "Import resolution",
+        "Channel action",
+        "Offers",
+        "Repricing",
+        "Listings",
+        "Disputes",
+    ] {
         assert!(page.contains(&format!("{source}: temporarily unavailable")), "{source}: {page}");
     }
     assert!(page.contains("0 to handle") && page.contains("Nothing needs you"), "{page}");
@@ -29937,7 +29958,8 @@ fn channel_work(session: &str, action: &str) -> Option<Response> {
     let batch = |attempt: &str, bought: u64, to_ship: u64, orders: Value| json!({"attempt":attempt,"packageCount":2,"boughtCount":bought,"checkingCount":0,"toShipCount":to_ship,"orders":orders});
     let answer = |orders: u64, blocked: u64, unfinished: Value| {
         Json(json!({
-            "blockedCount":blocked,"orderCount":orders,"quantity":orders,"blocked":[],"items":[],"nextCursor":null,
+            "blockedCount":blocked,"orderCount":orders + blocked,"quantity":orders + blocked,
+            "readyCount":orders,"readyQuantity":orders,"blocked":[],"items":[],"nextCursor":null,
             "unfinished":unfinished
         }))
         .into_response()
@@ -30098,7 +30120,7 @@ fn postage_api(action: &str, body: &str) -> Response {
             let later = sent["cursor"].is_string();
             let order = |digit: char, reference: &str| json!({"recordId":id(digit),"externalOrderReference":reference,"quantity":1});
             Json(json!({
-                "blockedCount":0,"orderCount":3,"quantity":3,"blocked":[],
+                "blockedCount":0,"orderCount":3,"quantity":3,"readyCount":3,"readyQuantity":3,"blocked":[],
                 "items":if later { json!([order('c', "SHOP-62")]) } else { json!([order('a', "SHOP-51"), order('b', "SHOP-52")]) },
                 "nextCursor":if later { Value::Null } else { json!("0".repeat(128)) },
                 "unfinished":if later { json!([]) } else { json!([{

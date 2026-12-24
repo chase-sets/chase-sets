@@ -101,6 +101,7 @@ import {
   createOrderingPolicyConsoleSource,
 } from "@chase-sets/ordering/server";
 import {
+  createChannelOrderAttentionSource,
   createShipByAttentionSourceFromReadModel,
   createSellerShippingSetupServices,
   createSellerCheckoutReadinessReader,
@@ -337,7 +338,12 @@ export function createPlatformApiHost(
         })
       : undefined;
   const sellerAttentionSources = [
-    ...(fulfillmentPool ? [createShipByAttentionSourceFromReadModel(fulfillmentPool)] : []),
+    ...(fulfillmentPool
+      ? [
+          createShipByAttentionSourceFromReadModel(fulfillmentPool),
+          createChannelOrderAttentionSource(() => runtime?.services.fulfillment),
+        ]
+      : []),
     ...(inventoryPool ? [createImportResolutionAttentionSourceFromReadModel(inventoryPool)] : []),
     ...(settlementPool ? [createBlockedPayoutAttentionSourceFromReadModel(settlementPool)] : []),
     ...(channelsPool ? [createChannelActionAttentionSourceFromReadModel(channelsPool)] : []),

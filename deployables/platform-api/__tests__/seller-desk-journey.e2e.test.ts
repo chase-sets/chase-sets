@@ -219,6 +219,7 @@ type QueueItem = typeof shipByItem | typeof blockedPayoutItem | typeof offerItem
 function emptyBySource() {
   return {
     "fulfillment-ship-by": 0,
+    "fulfillment-channel-orders": 0,
     "settlement-blocked-payout": 0,
     "dispute-response": 0,
     "inventory-resolution": 0,
@@ -240,6 +241,7 @@ function queueWith(items: readonly QueueItem[]) {
     rollup: { total: items.length, bySeverity, bySource },
     sources: [
       { id: "fulfillment-ship-by", status: "available", itemCount: bySource["fulfillment-ship-by"] },
+      { id: "fulfillment-channel-orders", status: "available", itemCount: bySource["fulfillment-channel-orders"] },
       { id: "settlement-blocked-payout", status: "available", itemCount: bySource["settlement-blocked-payout"] },
       { id: "dispute-response", status: "available", itemCount: bySource["dispute-response"] },
       { id: "inventory-resolution", status: "available", itemCount: bySource["inventory-resolution"] },
