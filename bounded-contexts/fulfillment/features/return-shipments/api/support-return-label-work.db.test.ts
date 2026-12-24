@@ -19,6 +19,7 @@ import {
   recordReturnShipmentLabelOperationPending,
 } from "../read-model/label-operations";
 import { FulfillmentDomainError } from "../domain/common";
+import { listReturnShipmentDeadlineCandidates } from "../read-model/queries";
 import { createSupportReturnLabelWorker } from "./support-return-label-work";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -183,6 +184,42 @@ describeDb("return labels queued by support cases", () => {
       error_message: "refused",
     });
     expect(await reserve("void-label")).toMatchObject({ operation_reserved: true, status: "pending" });
+  });
+
+  it("sweeps lapsed returns nobody has tried first, then the ones tried longest ago", async () => {
+    const lapsed = (id: string, day: number) =>
+      pool.query(
+        `INSERT INTO fulfillment_return_shipment_operator_pages (
+           return_shipment_id, remedy_id, support_request_id, order_id, outbound_shipment_id, return_directive, status,
+           facility_config_version, selection_policy_version, label_status, cost_payer, ship_by_deadline_at,
+           return_by_deadline_at, policy_version, idempotency_key, requested_at, updated_at
+         ) VALUES ($1, 'rmd', 'sup', 'ord', 'shp', 'return', 'ready-to-ship', 'v1', 'v1', 'ready', 'platform', $2, $2,
+                   'v1', $1, $2, $2)`,
+        [id, `2026-06-0${day}T00:00:00.000Z`],
+      );
+    const refuse = async (id: string, completedAt: string) => {
+      await recordReturnShipmentLabelOperationPending(pool, {
+        operationKey: id,
+        operationKind: "void-label",
+        returnShipmentId: id,
+        remedyId: "rmd",
+        providerName: "sandbox-usps",
+        providerMode: "test",
+        idempotencyKey: id,
+      });
+      await recordReturnShipmentLabelOperationFailed(pool, { operationKey: id, errorMessage: "refused", completedAt });
+    };
+    const next = (limit?: number) =>
+      listReturnShipmentDeadlineCandidates(pool, { now: "2026-06-10T00:00:00.000Z", limit });
+    await lapsed("rsh_1", 1);
+    await lapsed("rsh_2", 2);
+    await lapsed("rsh_3", 3);
+    await refuse("rsh_1", "2026-06-10T00:05:00.000Z");
+    expect(await next(1)).toEqual(["rsh_2"]);
+    await refuse("rsh_2", "2026-06-10T00:00:00.000Z");
+    expect(await next()).toEqual(["rsh_3", "rsh_2", "rsh_1"]);
+    await refuse("rsh_2", "2026-06-10T00:10:00.000Z");
+    expect(await next()).toEqual(["rsh_3", "rsh_1", "rsh_2"]);
   });
 
   it("gives work to one worker at a time, and ignores a worker whose claim was taken over", async () => {
