@@ -26373,6 +26373,7 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
         | "conn_held_session"
         | "conn_held_basis"
         | "conn_held_overflow"
+        | "conn_held_incomplete"
         | "conn_held_multiple"
         | "conn_review"
         | "conn_checking"
@@ -27029,6 +27030,8 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
                 json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "changed", "heldListings": 2, "summary": "2 listings on hold. The connected seller or listing details changed.", "nextAction": "We'll check again automatically.", "reconnectId": null, "reviewListings": false }] })
             } else if id == "conn_held_overflow" {
                 json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "overflow", "heldListings": 100001, "summary": "All automatic TCGplayer inventory changes are paused. Your TCGplayer inventory is over the automatic sync limit of 100,000 listings or a 16 MiB inventory export.", "nextAction": "No action is needed.", "reconnectId": null, "reviewListings": false }] })
+            } else if id == "conn_held_incomplete" {
+                json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "incomplete", "heldListings": 4, "summary": "All automatic TCGplayer inventory changes are paused. Chase Sets couldn't verify all TCGplayer listings.", "nextAction": "No partial inventory will be used. We'll retry automatically.", "reconnectId": null, "reviewListings": false }] })
             } else if id == "conn_held_multiple" {
                 json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "pending", "heldListings": 3, "summary": "3 listings on hold. TCGplayer has pending quantity changes.", "nextAction": "Review pending changes on TCGplayer.", "reconnectId": null, "reviewListings": false }, { "reason": "invalid", "heldListings": 1, "summary": "1 listing on hold. A listing has an invalid price or quantity.", "nextAction": "Check your listing price and quantity.", "reconnectId": null, "reviewListings": true }] })
             } else if id == "conn_held_review_listings" {
@@ -29498,12 +29501,18 @@ async fn seller_sync_states_are_plain_and_have_one_recovery_action_each() {
             "Reconnect extension",
             "/account/channels/conn_reconnect",
         ),
-        ("conn_held_basis", "Sync paused because your Staged inventory changed", "", ""),
+        ("conn_held_basis", "Some listings are waiting because your TCGplayer account or listing details changed", "", ""),
         ("conn_held_overflow", "Your inventory is too large to sync automatically", "", ""),
-        ("conn_held_multiple", "Automatic TCGplayer sync is paused", "", ""),
-        ("conn_held_review_listings", "Automatic TCGplayer sync is paused", "Review listings", "/account/listings"),
-        ("conn_review", "Sync paused until TCGplayer confirms a change", "Open TCGplayer", "https://seller-portal.example/"),
-        ("conn_checking", "Sync paused until TCGplayer confirms a change", "", ""),
+        ("conn_held_incomplete", "Automatic TCGplayer sync is paused", "", ""),
+        ("conn_held_multiple", "Some listings are waiting to sync", "", ""),
+        ("conn_held_review_listings", "Some listings are waiting to sync", "Review listings", "/account/listings"),
+        (
+            "conn_review",
+            "Some listings are waiting for TCGplayer to confirm a change",
+            "Open TCGplayer",
+            "https://seller-portal.example/",
+        ),
+        ("conn_checking", "Some listings are waiting for TCGplayer to confirm a change", "", ""),
         ("conn_moving_live", "Your changes are moving to TCGplayer Live", "", ""),
     ] {
         let (status, _, html) = pilot.send(get(&format!("/account/channels/{id}"), Some("channeler"))).await;
@@ -29623,18 +29632,22 @@ async fn checkout_start_asks_for_an_account_for_an_offer_and_offers_no_checkout_
     assert!(html.contains(r#"name="source" value="offer-intent""#), "it continues: {html}");
 
     // A visitor, and a guest checkout already running, need an account first; neither can send one.
+    // Checkout knows a guest by role as well as by permission.
     let guest = pilot.send(as_guest(Method::GET, offer, "")).await;
-    for (status, _, html) in [pilot.send(get(offer, None)).await, guest] {
+    let by_role = pilot.send(get(offer, Some("guest_role"))).await;
+    for (status, _, html) in [pilot.send(get(offer, None)).await, guest, by_role] {
         assert_eq!(status, StatusCode::OK, "{html}");
         assert!(html.contains("Sign in to make your offer</h1>"), "{html}");
         assert!(html.contains(r#"href="/register?returnTo="#) && !html.contains("entryAttemptKey"), "{html}");
         assert!(!text(&html).contains("Continue as a guest"), "{html}");
     }
     let key = "entryAttemptKey=chkentry_01JBXQ5V7Z3N4M8K2R6T9OFFER";
-    let (status, _, html) = pilot.send(as_guest(Method::POST, offer, key)).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED, "{html}");
-    assert!(text(&html).contains("Sign in required"), "{html}");
-    assert!(entry_calls(&pilot).0.is_empty(), "nothing was sent for a guest's offer");
+    for request in [as_guest(Method::POST, offer, key), post(offer, "guest_role", key, false)] {
+        let (status, _, html) = pilot.send(request).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{html}");
+        assert!(text(&html).contains("Sign in required"), "{html}");
+        assert!(entry_calls(&pilot).0.is_empty(), "nothing was sent for a guest's offer");
+    }
 
     // A buyer whose cart is empty is told so, with no form to check it out.
     for session in [None, Some("empty")] {

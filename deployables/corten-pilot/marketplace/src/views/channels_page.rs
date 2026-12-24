@@ -2835,7 +2835,9 @@ fn StagedStatus<'a>(t: ChannelsMsg, id: &'a str, status: &'a crate::api::SellerS
             Some("overflow") => t.manual_sync_held_too_many_listings_title(),
             Some("changed") => t.manual_sync_held_basis_changed_title(),
             Some("checking" | "unconfirmed") => t.manual_sync_held_unconfirmed_title(),
-            _ => t.manual_sync_held_title(),
+            // Channels pauses the whole connection for these; any other hold keeps only some listings.
+            Some("unavailable" | "incomplete") | None => t.manual_sync_held_title(),
+            Some(_) => t.manual_sync_held_listings_title(),
         },
     };
     let (action, destination) = match status.action.as_str() {
