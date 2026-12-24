@@ -692,7 +692,8 @@ describe("delegated projection wakes", () => {
       f.state.rebuilding = 1;
       f.state.blocked = 1;
       const [sub] = f.group.subscriptionRunners;
-      const seen = { position: 9n, head: 20n };
+      // Nothing is known of the sources until the first read, as on a worker that just started.
+      const seen = { position: 0n, head: 0n };
       const base = f.group.getStatus();
       const refresh = sub!.refreshStatus;
       Object.assign(sub!, {
@@ -781,6 +782,15 @@ describe("delegated projection wakes", () => {
       await expect(recover(signal())).rejects.toBeInstanceOf(ProjectionRebuildBlockedError);
       expect([f.cleared.length, f.ready()]).toEqual([2, [20n]]);
     });
+    it("fails the next step when the host no longer applies the other streams' facts", async () => {
+      const f = blockedRebuild();
+      const recover = createNativeProjectionDispatchRecovery(f.dispatch, { workSignalStore: f.workSignalStore });
+      await expect(recover(signal())).rejects.toBeInstanceOf(ProjectionRebuildBlockedError);
+      f.state.head = 25n;
+      f.port.recover.mockResolvedValue({ kind: "failed" });
+      await expect(recover(signal())).rejects.toThrow("step failed; handback required");
+      expect(f.ready()).toEqual([20n]);
+    });
     it.each<[string, (f: ReturnType<typeof blockedRebuild>) => void]>([
       ["no stream is blocked", (f) => (f.state.blocked = 0)],
       ["the replay stopped short of its sources", (f) => f.port.recover.mockResolvedValue({ kind: "failed" })],
@@ -790,7 +800,6 @@ describe("delegated projection wakes", () => {
       ["readers do not see the rows it writes", (f) => Object.assign(f.group, { resetStrategy: "generation-cutover" })],
     ])("still fails the step when %s", async (_, change) => {
       const f = blockedRebuild();
-      await f.group.subscriptionRunners[0]!.refreshStatus();
       change(f);
       const publishBlocked = vi.fn(async () => {});
       const recover = createNativeProjectionDispatchRecovery(f.dispatch, {
