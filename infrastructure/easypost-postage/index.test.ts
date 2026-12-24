@@ -599,7 +599,7 @@ describe("EasyPost postage adapter", () => {
           return Response.json({
             id: "shp_provider_1",
             mode: "test",
-            rates: [{ id: "rate_1", carrier: "USPS", service: "USPS_GROUND_ADVANTAGE", rate: "4.99", currency: "USD" }],
+            rates: [{ id: "rate_1", carrier: "USPS", service: "GroundAdvantage", rate: "4.99", currency: "USD" }],
           });
         }) as typeof globalThis.fetch,
       });
@@ -625,7 +625,7 @@ describe("EasyPost postage adapter", () => {
           shipments: [],
           id: "shp_provider_1",
           mode: "test",
-          rates: [{ id: "rate_1", carrier: "USPS", service: "USPS_GROUND_ADVANTAGE", rate: "4.99", currency: "USD" }],
+          rates: [{ id: "rate_1", carrier: "USPS", service: "GroundAdvantage", rate: "4.99", currency: "USD" }],
           postage_label: { id: "pl_1", label_pdf_url: "https://l.test/1.pdf" },
           tracking_code: "9400",
         });
