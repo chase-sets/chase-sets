@@ -1,6 +1,5 @@
 import {
   createInventoryChannelSkuRematchRunners,
-  createInventoryImportProductResolutionMaintenanceEnqueueRunners,
   createInventoryJobRunners,
 } from "./support/runtime-support/worker-jobs";
 export { default as contextManifest } from "./context.json" with { type: "json" };
@@ -335,7 +334,6 @@ export const module = {
   ...contextModule,
   workerJobFactories: {
     createInventoryChannelSkuRematchRunners,
-    createInventoryImportProductResolutionMaintenanceEnqueueRunners,
     createInventoryJobRunners,
   },
 };

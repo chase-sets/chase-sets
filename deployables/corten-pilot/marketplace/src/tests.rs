@@ -10362,10 +10362,10 @@ fn fulfillment(method: &Method, uri: &Uri) -> Option<Response> {
     };
     if seller {
         detail["action_plan"] = json!({ "status": "delivered", "primary": null, "disclosed": [], "terminal": true });
-        detail["label_status"] = json!("failed");
+        detail["label_status"] = json!("purchase-error");
         detail["label_error_code"] = json!("rate_unavailable");
         detail["label_error_message"] = json!("No rate for this package.");
-        detail["label_refund_status"] = json!("requested");
+        detail["label_refund_status"] = json!("submitted");
         detail["label_refund_reference"] = json!("rfd_9");
         detail["shipping_plan_snapshot"] = json!({ "postagePolicySnapshot": {
             "policyVersion": "default-postage-policy-v2", "parcelRequired": true,
@@ -10528,14 +10528,9 @@ async fn the_buyers_shipments_are_cards_with_tracking_or_their_reference() {
     let (status, _, html) = pilot.send(get("/account/shipments", Some("shipper"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Shipments Track the post-payment shipping workflow"), "{shown}");
-    assert!(shown.contains("Tracking 1ZDONE delivered Quantity: 2 across 2 lines Open shipment"), "{shown}");
-    assert!(
-        shown.contains(
-            "Shipment SHP-TEE49CFY awaiting-package Quantity: 2 across 2 lines Tracking: Not attached yet Open shipment"
-        ),
-        "{shown}"
-    );
+    assert!(shown.contains("Shipments Follow each package from packing to delivery."), "{shown}");
+    assert!(shown.contains("Shipment shp_done Delivered From Chase Sets 2 items Tracking 1ZDONE Open shipment"), "{shown}");
+    assert!(shown.contains("Shipment SHP-TEE49CFY Not packed yet From Chase Sets 2 items Open shipment"), "{shown}");
     assert!(html.contains(r#"href="/account/shipments/shp_done">Open shipment</a>"#), "{html}");
     let paths: Vec<_> = shipment_calls(&pilot).into_iter().map(|c| c.path).collect();
     assert_eq!(paths, [format!("{BUYER_SHIPMENTS}?limit=100&offset=0")], "the first 100, as marketplace reads them");
@@ -10549,64 +10544,57 @@ async fn the_buyers_shipments_are_cards_with_tracking_or_their_reference() {
 }
 
 #[tokio::test]
-async fn a_buyers_shipment_shows_its_progress_facts_cover_lines_and_exceptions() {
+async fn a_buyers_shipment_says_where_it_is_and_only_what_helps_them_receive_it() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/account/shipments/shp_done", Some("shipper"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Buyer Shipment shp_done Order ORD-D116ACF7 with Chase Sets Back"), "{shown}");
-    assert!(shown.contains("delivered Package state: packed Tracking: 1ZDONE Carrier: UPS"), "{shown}");
-    assert!(shown.contains("Delivered at Mar 22, 2026, 12:00 PM UTC Shipping option: standard"), "{shown}");
-    assert!(shown.contains("Label reference lbl_1 Postage provider: Not selected yet Package count: 1"), "{shown}");
-    assert!(shown.contains("Tracking: 1ZDONE Label status: purchased Postage: $5.99"), "{shown}");
-    assert!(shown.contains("Twilight Masquerade Elite Trainer Box Sealed Elite Trainer Box Standard Quantity: 1"), "{shown}");
+    assert!(shown.contains("Back to shipments Shipment shp_done Order ORD-D116ACF7 from Chase Sets"), "{shown}");
+    assert!(shown.contains("Delivered It arrived Mar 22, 2026, 12:00 PM UTC."), "{shown}");
+    assert!(shown.contains("Tracking number 1ZDONE Carrier UPS Shipping speed Standard Packages 1"), "{shown}");
+    assert!(shown.contains("Twilight Masquerade Elite Trainer Box Sealed Elite Trainer Box Quantity: 1"), "{shown}");
     assert!(shown.contains("Charizard Raw Near Mint Quantity: 1"), "{shown}");
-    assert!(shown.contains("Exceptions No shipment exceptions recorded."), "{shown}");
-    assert!(html.contains(r#"href="/account/shipments">Back</a>"#), "{html}");
-    for seller_only in ["Print packing slip", "Postage diagnostics", "Actions"] {
+    assert!(html.contains(r#"href="/account/shipments">Back to shipments</a>"#), "{html}");
+    // The label and what the seller paid for it are the seller's.
+    for seller_only in ["Print packing slip", "Label", "Postage", "$5.99", "lbl_1", "Other actions", "Problems", "Ship to"] {
         assert!(!shown.contains(seller_only), "a buyer sees no {seller_only}: {shown}");
     }
-    assert!(html.contains(r#"data-state="complete""#), "{html}");
+    assert!(shown.contains("Packing (done) Shipping (done) Delivery (done)"), "{shown}");
+    assert!(!html.contains("tools.usps.com"), "only a USPS number has a page to follow: {html}");
 }
 
 #[tokio::test]
-async fn a_sale_shipment_shows_the_postage_diagnostics_and_a_delivered_one_offers_no_actions() {
+async fn a_sale_shipment_folds_its_label_history_and_a_delivered_one_offers_no_actions() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/account/sales/shipments/shp_done", Some("shipper"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Seller Shipment shp_done Order ORD-D116ACF7 with Collector Zero Print packing slip Back"), "{shown}");
+    assert!(shown.contains("Back to shipments Shipment shp_done Order ORD-D116ACF7 for Collector Zero"), "{shown}");
     assert!(
         html.contains(r#"href="/account/sales/shipments/packing-slips?shipmentIds=shp_done&amp;format=letter" target="_blank""#),
         "{html}"
     );
-    assert!(html.contains(r#"href="/account/sales/shipments">Back</a>"#), "the command center: {html}");
-    assert!(!shown.contains("Delivered at"), "the seller's facts have no delivery time, as marketplace's: {shown}");
-    // The order's postage policy, then the diagnostics.
-    assert!(shown.contains("Postage policy Committed requirements from the order package plan snapshot. Policy version default-postage-policy-v2 Parcel required Required Parcel reasons too-heavy-for-letter"), "{shown}");
-    assert!(shown.contains("Label status: No rate for this package."), "{shown}");
-    assert!(shown.contains("Refund: requested (rfd_9)"), "{shown}");
-    assert!(
-        shown.contains(
-            "Postage diagnostics Postage diagnostics Buyer shipping option standard Policy version default-postage-policy-v2"
-        ),
-        "{shown}"
-    );
-    assert!(shown.contains("Label status: failed (rate_unavailable) Provider outcome Not selected yet"), "{shown}");
-    assert!(
-        shown.contains("purchase / failed op_1 USPS service USPS_GROUND_ADVANTAGE Delivery confirmation Not recorded yet"),
-        "{shown}"
-    );
-    assert!(
-        shown.contains("Parcel required Required Signature required Not required Insurance required Not recorded yet"),
-        "{shown}"
-    );
-    assert!(shown.contains("Address override: recipient: Buyer asked for suite Label status: Rate unavailable."), "{shown}");
-    assert!(
-        shown.contains("Provider events tracker.updated / in_transit Postage provider: easypost / test Tracking: 1ZDONE"),
-        "{shown}"
-    );
-    assert!(shown.contains("carrier-delay Raised at 2026-03-21T09:00:00.000Z Missed scan."), "{shown}");
+    assert!(html.contains(r#"href="/account/sales/shipments">Back to shipments</a>"#), "the command center: {html}");
+    // What the seller reads: the label and its refund in words, what the order needs, the problem.
+    assert!(shown.contains("We couldn’t buy this label No rate for this package."), "{shown}");
+    assert!(shown.contains("Label refund We asked the carrier to refund this label. Reference rfd_9"), "{shown}");
+    assert!(shown.contains("This order needs A package, not a letter"), "{shown}");
+    assert!(shown.contains("Label Not bought Postage $5.99 Packages 1"), "{shown}");
+    assert!(shown.contains("Problems Carrier delay Missed scan. Reported Mar 21, 2026, 9:00 AM UTC"), "{shown}");
+    // The codes support asks for are kept, folded.
+    let history = shown.split_once("Label history").expect("the label history").1;
+    for kept in [
+        "Label reference lbl_1 Label status purchase-error (rate_unavailable)",
+        "Policy version default-postage-policy-v2 Parcel required Required Parcel reasons too-heavy-for-letter",
+        "purchase / failed op_1 USPS service USPS_GROUND_ADVANTAGE Delivery confirmation Not recorded yet",
+        "Parcel required Required Signature required Not required Insurance required Not recorded yet",
+        "Address override: recipient: Buyer asked for suite Rate unavailable.",
+        "Provider events tracker.updated / in_transit Postage provider easypost / test Tracking 1ZDONE",
+    ] {
+        assert!(history.contains(kept), "{kept}: {history}");
+    }
+    let folded = html.split_once("Label history").unwrap().0;
+    assert!(!folded[folded.rfind("<details").expect("a fold")..].contains(" open"), "folded until it is wanted: {html}");
     // A delivered shipment's plan is empty: the page offers no action and sends none to marketplace.
     assert!(!html.contains(r#"name="intent""#), "{html}");
     assert!(!shown.contains("Open on marketplace"), "{shown}");
@@ -10719,7 +10707,8 @@ fn packing(method: &Method, path: &str, headers: &HeaderMap, body: &str) -> Opti
 /// notes, a shipment ready to dispatch with its tracking, one awaiting its label (`shp_lbl`, a
 /// letter, and `shp_parcel`, a parcel) and one awaiting its package, in the API's bucket order; for `tracker`, nothing needs
 /// them. A read that waits for position 44 is still catching up. Its actions: `shp_rtd`
-/// dispatches; `shp_ex`'s cancel is refused with the API's words; `shp_lbl`'s label is bought;
+/// dispatches; `shp_ex`'s cancel is refused with the API's words; `shp_lbl`'s label is bought and
+/// `shp_parcel`'s is refused;
 /// any action sent as `APPLIED_BEFORE` was applied before. Each one's own read (`shp_rtd`,
 /// `shp_ex`, `shp_lbl`, `shp_parcel`) is the shipment with its origin and destination.
 fn command_center(session: &str, method: &Method, path: &str, headers: &HeaderMap, body: &str) -> Option<Response> {
@@ -10770,7 +10759,7 @@ fn command_center(session: &str, method: &Method, path: &str, headers: &HeaderMa
         return Some(Json(sale_shipment(rest)).into_response());
     }
     let (id, command) = rest.split_once('/')?;
-    if !matches!(id, "shp_ex" | "shp_rtd" | "shp_new" | "shp_lbl") {
+    if !matches!(id, "shp_ex" | "shp_rtd" | "shp_new" | "shp_lbl" | "shp_parcel") {
         return None;
     }
     let attempt = headers.get("idempotency-key").and_then(|v| v.to_str().ok()).unwrap_or_default();
@@ -10792,6 +10781,9 @@ fn command_center(session: &str, method: &Method, path: &str, headers: &HeaderMa
         }
         ("POST", "shp_ex", "return") => written(StatusCode::OK, id),
         ("POST", "shp_lbl", "label/purchase") => written(StatusCode::OK, id),
+        ("POST", "shp_parcel", "label/purchase") => {
+            refusal(StatusCode::BAD_REQUEST, "validation_failed", "The carrier does not know this address.")
+        }
         _ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
     })
 }
@@ -11089,30 +11081,31 @@ async fn the_command_center_draws_the_apis_buckets_in_order_each_shipments_next_
     let (status, _, html) = pilot.send(get("/account/sales/shipments", Some("shipper"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Seller Fulfillment command center"), "{shown}");
+    assert!(shown.contains("Seller Shipping Pack, label and ship your orders."), "{shown}");
     let (ex, rtd, label, pack) = (
-        shown.find("Exceptions (1)").unwrap(),
-        shown.find("Ready to dispatch (1)").unwrap(),
+        shown.find("Problems (1)").unwrap(),
+        shown.find("Ready to send (1)").unwrap(),
         shown.find("Needs a label (2)").unwrap(),
         shown.find("Needs packing (1)").unwrap(),
     );
     assert!(ex < rtd && rtd < label && label < pack, "the API's order: {shown}");
     assert!(!shown.contains("awaiting-carrier"), "an empty bucket is not drawn: {shown}");
-    assert!(shown.contains("Shipment SHP-SHP_EX Exception Collector Zero · 3 items across 2 lines"), "{shown}");
+    assert!(shown.contains("Shipment SHP-SHP_EX Problem Collector Zero · 3 items"), "{shown}");
     assert!(shown.contains("Carrier delay Stuck at the hub."), "the exception and its notes: {shown}");
     assert!(shown.contains("Tracking 9400TRACK"), "a title is its tracking once it has one: {shown}");
     // The next action: dispatch is a form, packing opens the packing page.
-    assert!(html.contains(r#"name="intent" value="dispatch">Mark dispatched</button>"#), "{html}");
+    assert!(html.contains(r#"name="intent" value="dispatch">Mark shipped</button>"#), "{html}");
     assert!(html.contains(r#"href="/account/sales/shipments/shp_new/packing">Pack shipment</a>"#), "{html}");
     assert!(html.contains(r#"<input type="hidden" name="shipment" value="shp_rtd">"#), "{html}");
     assert!(html.contains(ATTEMPT_INPUT), "every form carries an attempt: {html}");
     // The rest under More actions; one the pilot does not know is not drawn.
     assert!(html.contains("<details"), "{html}");
     // Each form's hidden note (the browser cannot keep the attempt) is in the text; not shown.
-    let visible = shown.replace("Shipment recovery storage is unavailable. No change was sent. ", "");
-    assert!(visible.contains("More actions Cancel shipment Record return Open shipment"), "{visible}");
+    let visible =
+        shown.replace("Your browser couldn’t save this step, so nothing was sent. Try again, or use another browser. ", "");
+    assert!(visible.contains("More actions Cancel shipment Mark returned Open shipment"), "{visible}");
     assert!(!html.contains("brand-new-action"), "{html}");
-    assert!(html.contains(r#"<select"#) && html.contains(r#"name="exception_type""#), "raise exception's type: {html}");
+    assert!(html.contains(r#"<select"#) && html.contains(r#"name="exception_type""#), "a problem's type: {html}");
     assert!(html.contains(r#"<option value="carrier-delay" selected>"#), "{html}");
     assert!(html.contains(r#"href="/account/sales/shipments/shp_rtd">Open shipment</a>"#), "{html}");
     assert!(center_writes(&pilot).is_empty(), "drawing the page sends nothing");
@@ -11137,7 +11130,7 @@ async fn the_shipping_home_says_what_the_sales_channel_orders_need_first() {
     // Ready orders and a batch to finish come before the marketplace's own shipments.
     let (html, shown) = home("shipper").await;
     let work = shown.find("TCGplayer and eBay orders").expect("the channel orders");
-    assert!(work < shown.find("Exceptions (1)").unwrap(), "{shown}");
+    assert!(work < shown.find("Problems (1)").unwrap(), "{shown}");
     assert!(shown.contains("Orders SHOP-41, SHOP-42 and 3 more 3 of 5 labels bought 1 label being checked"), "{shown}");
     assert!(shown.contains("3 orders ready to ship 3 items to pick Pick orders Buy labels"), "{shown}");
     let batch = "123e4567-e89b-42d3-a456-426614174000";
@@ -11200,11 +11193,8 @@ async fn a_refused_action_says_why_and_one_applied_before_reads_as_applied() {
     let (status, _, html) = pilot.send(post("/account/sales/shipments", "shipper", &form, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     let shown = text(&html);
-    assert!(
-        shown.contains("That action could not be completed A shipment with an open exception cannot be cancelled."),
-        "{shown}"
-    );
-    assert!(shown.contains("Exceptions (1)"), "the command center is drawn again: {shown}");
+    assert!(shown.contains("That didn’t go through A shipment with an open exception cannot be cancelled."), "{shown}");
+    assert!(shown.contains("Problems (1)"), "the command center is drawn again: {shown}");
     assert!(shipment_calls(&pilot).iter().any(|c| c.path.ends_with("/shp_ex/mutation-recovery")), "a refusal asks");
 
     let form = format!("attempt={APPLIED_BEFORE}&shipment=shp_rtd&intent=dispatch");
@@ -11256,25 +11246,30 @@ async fn a_sale_shipments_page_draws_the_actions_the_apis_plan_allows_the_next_o
     let (status, _, html) = pilot.send(get("/account/sales/shipments/shp_rtd", Some("shipper"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    let visible = shown.replace("Shipment recovery storage is unavailable. No change was sent. ", "");
-    // The plan's next action first, then the rest in the plan's order.
-    assert!(
-        visible.contains("Actions Tracking identifier Mark dispatched Void label Exception type Notes Raise exception"),
-        "{visible}"
-    );
-    assert!(html.contains(r#"class="shipment-page__primary" name="intent" value="dispatch">"#), "the next action: {html}");
-    assert!(html.contains(r#"class="shipment-page__secondary" name="intent" value="void-label">"#), "{html}");
-    assert!(html.contains(r#"readonly value="9400TRACK""#), "the tracking is shown, not sent: {html}");
+    let visible =
+        shown.replace("Your browser couldn’t save this step, so nothing was sent. Try again, or use another browser. ", "");
+    // The plan's next action beside the status, then the rest, each folded, in the plan's order.
+    assert!(visible.contains("Ready to send Mark it shipped once the carrier has it."), "{visible}");
+    let (now, others) = html.split_once("Other actions").expect("the other actions");
+    assert!(now.contains(r#"name="intent" value="dispatch">Mark shipped</button>"#), "the next action: {html}");
+    let (void, problem) = (others.find(r#"value="void-label""#).unwrap(), others.find(r#"value="raise-exception""#).unwrap());
+    assert!(void < problem && !others.contains(r#"value="dispatch""#), "the plan's order: {html}");
+    assert!(!others.contains(r#"" open>"#), "nothing is open until it is wanted: {others}");
+    assert!(visible.contains("You can’t use this label once it’s voided."), "{visible}");
+    assert!(visible.contains("Tracking number 9400TRACK"), "{visible}");
     assert!(html.contains(r#"action="/account/sales/shipments/shp_rtd""#), "the page's own actions: {html}");
     assert!(html.contains(ATTEMPT_INPUT), "every form carries an attempt: {html}");
     assert!(!shown.contains("on marketplace for now"), "{shown}");
-    assert!(html.contains(r#"value="carrier-delay""#), "raise exception's type defaults to a carrier delay: {html}");
+    assert!(html.contains(r#"value="carrier-delay""#), "a problem's type defaults to a carrier delay: {html}");
     assert!(center_writes(&pilot).is_empty(), "drawing the page sends nothing");
 
     // In an exception: the API's plan, with the exception's type and notes kept.
     let (_, _, html) = pilot.send(get("/account/sales/shipments/shp_ex", Some("shipper"))).await;
-    let visible = text(&html).replace("Shipment recovery storage is unavailable. No change was sent. ", "");
-    assert!(visible.contains("Actions Cancel shipment Return notes Mark returned"), "{visible}");
+    let visible =
+        text(&html).replace("Your browser couldn’t save this step, so nothing was sent. Try again, or use another browser. ", "");
+    assert!(visible.contains("Problem There’s a problem with this shipment. The details are below."), "{visible}");
+    assert!(visible.contains("Other actions Cancel shipment"), "{visible}");
+    assert!(visible.contains("Use this when the package has come back to you. Notes (optional) Mark returned"), "{visible}");
     assert!(!html.contains("brand-new-action"), "an action the pilot does not know is not drawn: {html}");
 
     // The plan is the shipment's own read's; the page does not read the command center for it.
@@ -11291,7 +11286,10 @@ async fn a_label_is_bought_from_its_page_with_the_service_addresses_and_package_
     let pilot = Pilot::new().await;
     let (_, _, html) = pilot.send(get("/account/sales/shipments/shp_lbl", Some("shipper"))).await;
     let shown = text(&html);
-    assert!(shown.contains("Letter Mailpiece This shipment is planned as a Letter Mailpiece."), "{shown}");
+    assert!(
+        shown.contains("This ships as a letter Chase Sets buys USPS letter postage for the package planned with this order."),
+        "{shown}"
+    );
     assert!(html.contains(r#"<input type="hidden" name="service_level" value="First">"#), "{html}");
     assert!(!html.contains(r#"name="sender_name""#), "a letter's label has no address fields: {html}");
 
@@ -11342,9 +11340,15 @@ async fn a_parcels_label_form_is_filled_from_the_shipments_addresses() {
     assert!(!html.contains(r#"name="sender_name""#), "a labelled shipment has no label form: {html}");
     let (status, _, html) = pilot.send(get("/account/sales/shipments/shp_parcel", Some("shipper"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    let visible = text(&html).replace("Shipment recovery storage is unavailable. No change was sent. ", "");
-    assert!(visible.contains("Actions USPS service"), "{visible}");
-    assert!(visible.contains("Purchase USPS label"), "{visible}");
+    let visible =
+        text(&html).replace("Your browser couldn’t save this step, so nothing was sent. Try again, or use another browser. ", "");
+    assert!(visible.contains("Buy a label USPS service"), "{visible}");
+    assert!(visible.contains("Buy USPS label"), "{visible}");
+    assert!(visible.contains("Ship from Chase Sets, Chase Sets LLC, 1 Seller Way, Austin, TX 78701, US"), "{visible}");
+    // Both addresses are complete, so each is one line until the seller opens it.
+    let form = html.split_once(r#"data-surface-role="buy-label""#).unwrap().1.split_once("</form>").unwrap().0;
+    assert_eq!(form.matches("<details").count(), 2, "{form}");
+    assert!(!form.contains(r#"" open>"#), "{form}");
     for (name, value) in [
         ("sender_name", "Chase Sets"),
         ("sender_company", "Chase Sets LLC"),
@@ -11366,8 +11370,26 @@ async fn a_refused_action_on_its_page_says_why_and_keeps_what_was_typed() {
     let (status, _, html) = pilot.send(post("/account/sales/shipments/shp_ex", "shipper", &form, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Shipment action failed. A shipment with an open exception cannot be cancelled."), "{shown}");
+    assert!(shown.contains("That didn’t go through. A shipment with an open exception cannot be cancelled."), "{shown}");
     assert!(html.contains(">Kept</textarea>"), "the return's reason is kept: {html}");
+    let refused = html.split_once(r#"data-action="cancel-shipment""#).unwrap().1.split_once('>').unwrap().0;
+    assert!(refused.contains("open"), "the refused action is open: {html}");
+
+    // A refused label keeps every field, with the addresses open to correct.
+    let form = format!(
+        "attempt={ATTEMPT}&intent=buy-label&service_level=PRIORITY&recipient_street1=9+New+Road&override_reason=Moved\
+         &package_weight_ounces=12"
+    );
+    let (status, _, html) = pilot.send(post("/account/sales/shipments/shp_parcel", "shipper", &form, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    for kept in [
+        r#"<option value="PRIORITY" selected>"#,
+        r#"name="recipient_street1" value="9 New Road""#,
+        r#"name="package_weight_ounces" value="12""#,
+        ">Moved</textarea>",
+    ] {
+        assert!(html.contains(kept), "{kept}: {html}");
+    }
 
     let form = format!("attempt={ATTEMPT}&intent=return&reason=Buyer+refused");
     pilot.send(post("/account/sales/shipments/shp_ex", "shipper", &form, false)).await;
@@ -11382,6 +11404,13 @@ async fn a_refused_action_on_its_page_says_why_and_keeps_what_was_typed() {
     let form = format!("attempt={ATTEMPT}&intent=dispatch");
     let (status, _, _) = pilot.send(post("/account/sales/shipments/shp_rtd", "tracker", &form, false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "a write needs fulfillment.manage");
+    // Who may only look is offered no action, and still reads where the shipment is.
+    for id in ["shp_rtd", "shp_parcel"] {
+        let (status, _, html) = pilot.send(get(&format!("/account/sales/shipments/{id}"), Some("tracker"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(!html.contains(r#"name="intent""#) && !text(&html).contains("Other actions"), "{id}: {html}");
+        assert!(html.contains(r#"data-surface-role="shipment-status""#), "{id}: {html}");
+    }
 }
 
 #[tokio::test]
@@ -11409,7 +11438,7 @@ async fn the_command_center_waits_for_a_write_it_cannot_read_yet() {
     let (status, _, html) = pilot.send(get(&to, Some("shipper"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(r#"<meta http-equiv="refresh" content="2">"#), "the page reads itself again: {html}");
-    assert!(text(&html).contains("Fulfillment command center"), "{}", text(&html));
+    assert!(text(&html).contains("Pack, label and ship your orders."), "{}", text(&html));
 }
 
 /// The packing writes the pilot sent: their path, attempt and body.
@@ -11472,7 +11501,7 @@ async fn the_packing_page_shows_the_lock_progress_lines_and_finish_only_once_eve
     assert!(shown.contains("Order changes locked while packing Started 10/24/2026, 3:00 PM UTC."), "{shown}");
     assert!(shown.contains("2 of 3 items packed 67%"), "{shown}");
     assert!(shown.contains("Charizard Raw Near Mint ×2 1 of 2 packed"), "{shown}");
-    assert!(shown.contains("Check every line before recording the package as packed."), "{shown}");
+    assert!(shown.contains("Check every item before you finish packing."), "{shown}");
     assert!(html.contains(r#"<progress class="#) && html.contains(r#"value="67""#), "{html}");
     assert!(html.contains(r#"action="/account/sales/shipments/shp_pack/packing/lines/spl_2""#), "{html}");
     assert!(html.contains(r#"action="/account/sales/shipments/shp_pack/pack""#), "{html}");
@@ -11495,7 +11524,7 @@ async fn the_packing_page_shows_the_lock_progress_lines_and_finish_only_once_eve
     let (_, _, html) = pilot.send(get("/account/sales/shipments/shp_full/packing", Some("shipper"))).await;
     let shown = text(&html);
     assert!(shown.contains("3 of 3 items packed 100%"), "{shown}");
-    assert!(shown.contains("All lines checked. Record the package when it is sealed."), "{shown}");
+    assert!(shown.contains("Every item is checked. Finish once the package is sealed."), "{shown}");
     let finish = html.find("Finish packing").unwrap();
     assert!(html[..finish].rfind("<button").is_some_and(|at| !html[at..finish].contains("disabled")), "Finish is on: {html}");
 
@@ -11645,7 +11674,7 @@ async fn a_packing_page_not_caught_up_with_its_write_reads_itself_again() {
     let page = format!("/account/sales/shipments/shp_pack/packing?after_write={}", receipt_at("44"));
     let (status, _, html) = pilot.send(get(&page, Some("shipper"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Shipment update in progress"), "{}", text(&html));
+    assert!(text(&html).contains("Updating this shipment"), "{}", text(&html));
     assert!(html.contains("data-corten-read-again=\"2\""), "{html}");
     let page = format!("/account/sales/shipments/shp_pack?after_write={}", receipt_at("44"));
     let (status, _, html) = pilot.send(get(&page, Some("shipper"))).await;
@@ -29679,7 +29708,7 @@ async fn a_purchase_intent_is_the_pilots_page_and_submit_offer_shows_the_offer()
     assert!(!page.contains("Subtotal") && !page.contains("Pending"), "an offer has no order to price: {page}");
     assert!(page.contains("Sellers can accept your offer before an order and payment are created."), "{page}");
     assert!(page.contains("Your address is saved with your offer."), "{page}");
-    // Ordering creates an accepted offer's order with standard shipping, whatever was chosen here.
+    // Ordering creates an accepted offer's order with standard shipping.
     assert!(
         page.contains("Your address is saved with the offer. If a seller accepts, it ships with standard shipping."),
         "{page}"
@@ -29687,8 +29716,9 @@ async fn a_purchase_intent_is_the_pilots_page_and_submit_offer_shows_the_offer()
     for absent in ["Checkout service fee", "Payable total", "Pay now", "Totals need refresh", "Available balance"] {
         assert!(!page.contains(absent), "{absent}: {page}");
     }
-    // Every step but payment is a form, and there is no payment step; the email is optional.
-    assert!(html.contains(r#"data-step="delivery""#) && html.contains(r#"data-step="shipping""#), "{html}");
+    // It has no speed to choose and no payment step: contact and delivery are its forms, and the email is optional.
+    assert!(html.contains(r#"data-step="delivery""#) && !html.contains(r#"data-step="shipping""#), "{html}");
+    assert!(!html.contains(r#"name="shippingOption""#) && !page.contains("Priority") && !page.contains("Expedited"), "{page}");
     assert!(!html.contains(r#"data-step="payment""#) && !html.contains("?edit="), "{html}");
     let email = &html[html.find(r#"type="email""#).unwrap()..];
     assert!(!email[..email.find('>').unwrap()].contains("required"), "{email}");
@@ -29698,6 +29728,11 @@ async fn a_purchase_intent_is_the_pilots_page_and_submit_offer_shows_the_offer()
     let calls = pilot.stand.calls.lock().unwrap().clone();
     for read in ["/api/settlement/wallet", "ship-from-addresses", "checkout-payment-affordances", "preview-status"] {
         assert!(!calls.iter().any(|c| c.path.contains(read)), "{read} was read");
+    }
+    // An order's page still offers every speed.
+    let (_, _, order) = pilot.send(get(&format!("{CHECKOUT_SCREEN}?edit=shipping"), Some("payer"))).await;
+    for speed in ["standard", "expedited", "priority"] {
+        assert!(order.contains(&format!(r#"<option value="{speed}""#)), "{speed}: {order}");
     }
 
     // Submit offer confirms at once, even with the review changed (there are no totals to
@@ -29712,8 +29747,9 @@ async fn a_purchase_intent_is_the_pilots_page_and_submit_offer_shows_the_offer()
         "shippingState=IL",
         "shippingPostalCode=60201",
         "shippingCountry=US",
-        "shippingOption=standard",
-        "reviewedShippingOption=priority",
+        // An old page's choice is not sent on.
+        "shippingOption=priority",
+        "reviewedShippingOption=standard",
         "paymentMethodCategory=card",
         "previewPaymentMethodCategory=card",
     ]
@@ -29723,9 +29759,10 @@ async fn a_purchase_intent_is_the_pilots_page_and_submit_offer_shows_the_offer()
     let to = headers[header::LOCATION].to_str().unwrap();
     assert!(to.starts_with("/account/offers/submitted/ofr_1?after_write="), "{to}");
     let writes: Vec<String> = checkout_writes(&pilot).into_iter().map(|(write, _)| write).collect();
-    assert_eq!(writes, ["shipping-option", "confirm"], "{writes:?}");
+    assert_eq!(writes, ["confirm"], "{writes:?}");
     let (_, confirm) = checkout_writes(&pilot).pop().unwrap();
     assert_eq!(confirm["shippingAddress"]["line1"], "42 Binder Lane", "{confirm}");
+    assert!(confirm.get("shippingOption").is_none(), "{confirm}");
 
     // A session whose offer was submitted is the offer's page.
     let (status, headers, _) = pilot.send(get("/checkout/buy/session/chk_offered", Some("payer"))).await;
