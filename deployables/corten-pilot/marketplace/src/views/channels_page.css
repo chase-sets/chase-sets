@@ -188,11 +188,6 @@
   background: var(--color-surface);
   color: var(--color-text);
 }
-.ghost {
-  border-color: transparent;
-  background: transparent;
-  color: var(--color-text);
-}
 /* Ending something is offered beside the page's own step, so it stays quieter than it. */
 .danger {
   border-color: var(--color-border);
