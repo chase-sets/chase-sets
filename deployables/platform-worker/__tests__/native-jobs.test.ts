@@ -53,6 +53,7 @@ const LIABILITY = "settlement.liability-reconciliation";
 const DISPATCHER = "settlement.notification-dispatcher";
 const SWEEP = "fulfillment.return-shipment-deadline-sweep";
 const PURCHASES = "fulfillment.return-label-purchase-reconciliation";
+const SUPPORT = "fulfillment.support-return-labels";
 const VOIDS = "fulfillment.postage-label-void-reconciliation";
 const OPERATIONS = "fulfillment.postage-operation-reconciliation";
 const EASYPOST: NativeEasyPostAccount = {
@@ -301,7 +302,7 @@ describe("native scheduled jobs", () => {
       return Object.fromEntries(Object.entries(env).filter(([key]) => key.includes("EASYPOST")));
     };
     const { apiKey, apiBaseUrl } = EASYPOST;
-    for (const name of [SWEEP, PURCHASES, VOIDS, OPERATIONS] as const) {
+    for (const name of [SWEEP, PURCHASES, SUPPORT, VOIDS, OPERATIONS] as const) {
       expect(environment(name, EASYPOST)).toEqual({
         NATIVE_EASYPOST_API_KEY: apiKey,
         NATIVE_EASYPOST_MODE: "test",
@@ -464,7 +465,13 @@ describe("native scheduled jobs", () => {
 
   it("runs exactly the jobs that wait on another service beside the host's other passes", () => {
     const waiting = (Object.keys(NATIVE_JOBS) as NativeJobName[]).filter(nativeJobWaits);
-    expect(waiting.filter((name) => !nativeJobSends(name))).toEqual([SWEEP, PURCHASES, VOIDS, OPERATIONS]);
+    expect(waiting.filter((name) => !nativeJobSends(name))).toEqual([
+      SWEEP,
+      PURCHASES,
+      SUPPORT,
+      VOIDS,
+      OPERATIONS,
+    ]);
     expect(waiting.filter(nativeJobSends)).toHaveLength(10);
   });
 
@@ -509,6 +516,17 @@ describe("native scheduled jobs", () => {
     const pending = flat(/const PENDING: &str = "([^"]+)";/u.exec(runner)?.[1]);
     expect(pending).toMatch(/ LIMIT \$1$/u);
     expect(NATIVE_JOBS[PUBLICATION].pendingSql).toBe(pending?.replace(/\$1$/u, "1"));
+    // The support labels' question is the condition their claim takes work by.
+    const support = readFileSync(
+      new URL(
+        "../../../bounded-contexts/fulfillment/features/return-shipments/api/return-label-runner/src/postgres/support.rs",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const claimed = /CLAIM: &str = r#"WITH due AS \(\s*SELECT [^;]*?(FROM [^;]*?)\s+ORDER BY /u.exec(support)?.[1];
+    const tight = (text: string | undefined) => flat(text)?.replace(/\( /gu, "(").replace(/ \)/gu, ")");
+    expect(NATIVE_JOBS[SUPPORT].pendingSql).toBe(`SELECT 1 ${tight(claimed)} LIMIT 1`);
     // Any other job due this often would hold the admission each time too.
     for (const [name, job] of Object.entries(NATIVE_JOBS))
       if ("intervalMs" in job && job.intervalMs < 60_000) expect(job, name).toHaveProperty("pendingSql");

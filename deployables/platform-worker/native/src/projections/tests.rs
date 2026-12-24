@@ -2969,6 +2969,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "fulfillment.return-label-purchase-reconciliation.run"
             ),
             (
+                return_labels::SupportLabels::SCHEDULE.name,
+                "fulfillment.support-return-labels.run"
+            ),
+            (
                 postage::LabelVoids::SCHEDULE.name,
                 "fulfillment.postage-label-void-reconciliation.run"
             ),
