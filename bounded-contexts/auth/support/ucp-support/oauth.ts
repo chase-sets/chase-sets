@@ -896,7 +896,6 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
         resource_uri: item.resourceUri,
         audit_event_name: item.auditEventName,
         target_type: item.targetType,
-        reason: item.reason,
         reason_code: item.reasonCode,
         limit_kind: item.limitKind,
       })),

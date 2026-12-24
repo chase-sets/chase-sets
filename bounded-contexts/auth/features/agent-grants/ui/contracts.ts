@@ -63,8 +63,6 @@ export type AgentGrantActivityRecord = Readonly<{
   resource_uri: string | null;
   audit_event_name: string | null;
   target_type: string | null;
-  /** The audit log's diagnostic text. Show `reason_code` instead. */
-  reason: string | null;
   reason_code: AgentActivityReason | null;
   limit_kind: string | null;
 }>;

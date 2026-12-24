@@ -1938,7 +1938,6 @@ describe("UCP OAuth routes", () => {
           resource_uri: null,
           audit_event_name: "payout.requested",
           target_type: "payout",
-          reason: "Missing required OAuth scope: payouts:request.",
           reason_code: "permission-not-granted",
           limit_kind: null,
         },

@@ -205,4 +205,4 @@ An **Agent Activity Reason** is the closed value (`reason_code`) that says why a
 
 Notes:
 
-- The diagnostic text (`reason`) is an open set for operators. Pages word `reason_code` and never print or parse `reason`.
+- The diagnostic text is an open set for operators. It stays in the audit log: the activity read sends only `reason_code`, and pages word that.

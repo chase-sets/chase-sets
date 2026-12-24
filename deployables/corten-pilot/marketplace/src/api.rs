@@ -6155,7 +6155,7 @@ pub struct GrantDetail {
 }
 
 /// One call an agent made with its grant (`AgentGrantActivityRecord`). `reason_code` is one of Auth's
-/// closed set; the diagnostic text sent beside it is not read, so no page can print it.
+/// closed set.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct GrantActivity {

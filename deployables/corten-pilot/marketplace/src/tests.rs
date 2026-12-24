@@ -13031,14 +13031,14 @@ fn ucp_oauth(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Opt
             assert_eq!(query, "limit=50&offset=0", "marketplace's page of activity");
             let mut activity = json!([
                 { "id": "act_1", "occurred_at": "2026-10-21T10:00:00.000Z", "outcome": "allowed", "method": "tools/call", "tool_name": "search_catalog",
-                  "resource_uri": null, "audit_event_name": null, "target_type": null, "reason": null, "reason_code": null, "limit_kind": null },
+                  "resource_uri": null, "audit_event_name": null, "target_type": null, "reason_code": null, "limit_kind": null },
                 { "id": "act_2", "occurred_at": "2026-10-21T11:00:00.000Z", "outcome": "denied", "method": "tools/call", "tool_name": null,
-                  "resource_uri": "ucp://orders/ord_1", "audit_event_name": null, "target_type": null, "reason": "MCP tool call limiter is unavailable.", "reason_code": "unavailable", "limit_kind": "read" },
+                  "resource_uri": "ucp://orders/ord_1", "audit_event_name": null, "target_type": null, "reason_code": "unavailable", "limit_kind": "read" },
             ]);
             for (code, outcome, tool, _) in ACTIVITY_REASONS {
                 activity.as_array_mut().unwrap().push(json!({
                     "id": tool, "occurred_at": "2026-10-21T09:00:00.000Z", "outcome": outcome, "method": "tools/call", "tool_name": tool,
-                    "resource_uri": null, "audit_event_name": null, "target_type": null, "reason": "internal diagnostic text",
+                    "resource_uri": null, "audit_event_name": null, "target_type": null,
                     "reason_code": code, "limit_kind": null,
                 }));
             }
@@ -13198,8 +13198,7 @@ async fn a_grant_shows_its_scopes_spend_mandate_webhook_and_activity() {
         let outcome = format!("{}{}", outcome[..1].to_uppercase(), &outcome[1..]);
         assert!(shown.contains(&format!("Tool {tool} Outcome {outcome} Reason {words}")), "{tool}: {shown}");
     }
-    assert!(!html.contains("limiter") && !html.contains("internal diagnostic text"), "never the stored text: {html}");
-    assert!(!html.contains("a-later-code"), "nor a code the page does not know: {html}");
+    assert!(!html.contains("a-later-code"), "never a code the page does not know: {html}");
     assert!(html.contains(r#"action="/account/agents/lpa_one/revoke""#) && html.contains(r#"command="show-modal""#), "{html}");
     assert!(shown.contains("Synthetic Assistant immediately loses access"), "{shown}");
 

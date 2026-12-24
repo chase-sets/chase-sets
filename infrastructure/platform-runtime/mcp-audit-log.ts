@@ -47,7 +47,7 @@ export type AgentGrantActivityRecord = Readonly<{
   resourceUri: string | null;
   auditEventName: string | null;
   targetType: string | null;
-  /** Diagnostic text as the audit log stored it: an open set, not for people to read. */
+  /** Diagnostic text as the audit log stored it: an open set that can hold a handler's error. Never send it to a client. */
   reason: string | null;
   /** The closed reason to show; null when the call has none. */
   reasonCode: AgentActivityReason | null;
