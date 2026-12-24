@@ -1167,7 +1167,7 @@ describe("checkout cart page", () => {
     // The needs-review banner is warning-toned, not the default info-blue (#1932).
     expect(markup).toContain("bg-warning-soft");
     expect(markup).not.toContain("bg-info-soft");
-    expect(markup).toContain("Checking availability");
+    expect(markup).toContain("Not available right now");
     expect(markup).toContain("Find alternatives");
     expect(markup).toContain('href="/search?q=Charizard"');
     expect(markup).toContain("Continue to checkout");
@@ -1200,7 +1200,7 @@ describe("checkout cart page", () => {
     const markup = renderToString(<TestCheckoutCartPage cartLines={[lockedMissingOption]} />);
 
     expect(markup).toContain("Some items need attention");
-    expect(markup).toContain("Checking availability");
+    expect(markup).toContain("Not available right now");
     expect(markup).toContain("Continue to checkout");
     expect(markup).toContain('href="/checkout/buy/readiness"');
     expect(markup).not.toContain('action="/checkout/buy/readiness"');

@@ -35,7 +35,7 @@ const labels = {
   ready: "Ready",
   "unassigned-fulfillment": "Not enough available",
   unavailable: "Unavailable",
-  "waiting-for-supply": "Checking availability",
+  "waiting-for-supply": "Not available right now",
   changed: "Needs review",
   "shipping-measure-missing": "Can't ship yet",
   "currency-mismatch": "Needs review",

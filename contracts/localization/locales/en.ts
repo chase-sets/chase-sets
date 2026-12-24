@@ -4309,7 +4309,7 @@ export const englishTranslations = {
   "checkout.features.cart.ui.cartPage.taxes.and.shipping.calculated": "Taxes and shipping are calculated at checkout.",
   "checkout.features.cart.ui.cartPage.unavailable": "Unavailable",
   "checkout.features.cart.ui.cartPage.use.lower.fulfillment": "Use lower price",
-  "checkout.features.cart.ui.cartPage.waiting.for.supply": "Checking availability",
+  "checkout.features.cart.ui.cartPage.waiting.for.supply": "Not available right now",
   "checkout.features.cart.ui.cartPage.your.cart": "Your cart",
   "checkout.features.cart.ui.cartPage.your.cart.is.empty": "Your buy cart is empty",
   "checkout.features.sellList.api.route.anonymous.request.rate.limited": "Too many anonymous Sell List requests. Wait a few minutes and try again.",

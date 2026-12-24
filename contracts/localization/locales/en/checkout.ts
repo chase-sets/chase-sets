@@ -118,7 +118,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.cart.ui.cartPage.simple.cart.description": "Everything you plan to buy, in one place.",
   "checkout.features.cart.ui.cartPage.taxes.and.shipping.calculated": "Taxes and shipping are calculated at checkout.",
   "checkout.features.cart.ui.cartPage.unavailable": "Unavailable",
-  "checkout.features.cart.ui.cartPage.waiting.for.supply": "Checking availability",
+  "checkout.features.cart.ui.cartPage.waiting.for.supply": "Not available right now",
   "checkout.features.cart.ui.cartPage.your.cart": "Your cart",
   "checkout.features.cart.ui.cartPage.your.cart.is.empty": "Your buy cart is empty",
   "checkout.features.sessions.api.route.authentication.context.missing": "Authentication context missing.",

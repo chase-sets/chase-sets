@@ -80,7 +80,7 @@
   "page.simple.cart.description": "Everything you plan to buy, in one place.",
   "page.taxes.and.shipping.calculated": "Taxes and shipping are calculated at checkout.",
   "page.unavailable": "Unavailable",
-  "page.waiting.for.supply": "Checking availability",
+  "page.waiting.for.supply": "Not available right now",
   "page.your.cart": "Your cart",
   "page.your.cart.is.empty": "Your buy cart is empty",
   "route.cart.marketplace": "Buy Cart | Marketplace",
