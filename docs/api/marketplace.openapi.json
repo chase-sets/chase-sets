@@ -17,7 +17,7 @@
       "sessionCookie": []
     },
     {
-      "apiKeyBearer": []
+      "sessionBearer": []
     }
   ],
   "tags": [
@@ -350,9 +350,10 @@
         "in": "cookie",
         "name": "chase_sets_session"
       },
-      "apiKeyBearer": {
+      "sessionBearer": {
         "type": "http",
-        "scheme": "bearer"
+        "scheme": "bearer",
+        "description": "A session token, or a linked agent's access token. If a request sends a session token both ways, the cookie is used."
       }
     },
     "parameters": {

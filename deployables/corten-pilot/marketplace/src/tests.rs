@@ -9957,8 +9957,8 @@ fn order(id: &str, status: &str, unavailable: Option<&str>) -> Value {
 
 /// The account's orders, as the stand-in answers them. Purchases: `ord_open` is pending payment,
 /// `ord_paying` is pending a payment that was started, `ord_held` waits for its items to be
-/// reserved, `ord_packed` is being packed (cancelling it
-/// is refused), `ord_lost`'s cancellation fails and `ord_gone` is not found. A read after
+/// reserved, `ord_packed` is being packed (cancelling it is refused), `ord_unshipped`'s shipment was
+/// cancelled, `ord_new` has none yet, `ord_lost`'s cancellation fails and `ord_gone` is not found. A read after
 /// a cancellation at 42 has caught up (the purchase is cancelled); one at 43 has not. The sale
 /// `ord_sold` has a held case and a refund.
 fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response> {
@@ -10032,6 +10032,8 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
         "ord_paying" => order(rest, "pending-payment", Some("payment-unresolved")),
         "ord_held" => order(rest, "pending-reservation", None),
         "ord_packed" => order(rest, "ready-for-fulfillment", Some("fulfillment-started")),
+        "ord_unshipped" => order(rest, "ready-for-fulfillment", Some("shipment-cancelled")),
+        "ord_new" => order(rest, "ready-for-fulfillment", Some("fulfillment-pending")),
         "ord_sold" => {
             let mut sold = order(rest, "ready-for-fulfillment", Some("fulfillment-started"));
             sold["money_timeline"] = json!({
@@ -10380,6 +10382,20 @@ async fn a_cancellation_the_api_refuses_is_the_order_with_what_it_said() {
         html.contains(r#"href="/account/support?orderId=ord_packed&amp;flow=buyer-cancel-request">Ask to cancel</a>"#),
         "{html}"
     );
+    // Its shipment was cancelled: still support, and not said to be packing.
+    for (page, who, flow) in [("purchases", "shopper", "buyer-cancel-request"), ("sales", "merchant", "seller-cannot-fulfill")] {
+        let (_, _, html) = pilot.send(get(&format!("/account/{page}/ord_unshipped"), Some(who))).await;
+        let shown = text(&html);
+        assert!(shown.contains("was cancelled. Contact support to cancel the") && !shown.contains("started packing"), "{shown}");
+        assert!(
+            html.contains(&format!(r#"href="/account/support?orderId=ord_unshipped&amp;flow={flow}">Ask to cancel</a>"#)),
+            "{html}"
+        );
+    }
+    // No shipment yet: it says so instead of only leaving Cancel out.
+    let (_, _, html) = pilot.send(get("/account/purchases/ord_new", Some("shopper"))).await;
+    assert!(text(&html).contains("its shipment is still being set up. Try again in a few minutes."), "{html}");
+    assert!(!html.contains("/cancel\"") && !html.contains("buyer-cancel-request"), "{html}");
     // An answer that is not a refusal is the error page; an unknown order is not found.
     let (status, _, _) = pilot.send(post("/account/purchases/ord_lost/cancel", "shopper", "", false)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);

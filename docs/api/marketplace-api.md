@@ -8,12 +8,14 @@ The canonical machine-readable contract is [`marketplace.openapi.json`](./market
 
 ## Authentication
 
-Clients authenticate with either the browser session cookie or a bearer API key:
+Clients authenticate with a session token, sent as the browser session cookie or as a bearer token:
 
 ```http
-Authorization: Bearer key_...
 Cookie: chase_sets_session=...
+Authorization: Bearer ...
 ```
+
+An access token that an account granted to a linked agent (`ucp_at_...`) is accepted as a bearer token too, within the scopes it was granted. No endpoint accepts an Identity API key (`key_...`) for signing in yet.
 
 Account-scoped endpoints resolve tenant, user, account, and permissions from the authenticated actor. Do not send `accountId` as an authority field in request bodies; bodies may include account IDs only when the owning business action explicitly models another participant.
 
