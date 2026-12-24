@@ -459,6 +459,26 @@ export function createEasyPostPostageLabelProvider(
     return parseEasyPostResponse<T>(response, providerMode);
   }
 
+  /** Runs a step that buys nothing, so whatever stops it leaves nothing bought. */
+  async function beforeBuying<T>(step: () => Promise<T>): Promise<T> {
+    try {
+      return await step();
+    } catch (error) {
+      const known = error instanceof PostageLabelProviderError ? error : null;
+      // A plain Error is this adapter's own check of the request; anything else is a failed connection.
+      const explained = known ?? (error instanceof Error && error.name === "Error" ? error : null);
+      throw new PostageLabelProviderError({
+        kind: known?.kind ?? "provider",
+        capability: known?.capability,
+        message: explained?.message ?? "EasyPost did not answer. Nothing was bought.",
+        providerName: "easypost",
+        providerMode,
+        nothingBought: true,
+        cause: error,
+      });
+    }
+  }
+
   /** A refund is asked for under a one-minute claim, so its calls end well inside it. */
   const refundTimeout = () => AbortSignal.timeout(15_000);
 
@@ -473,9 +493,11 @@ export function createEasyPostPostageLabelProvider(
   async function createRatedShipment(
     request: Omit<Parameters<PostageLabelProvider["purchaseUspsLabel"]>[0], "idempotencyKey"> &
       Readonly<{ idempotencyKey: string | null }>,
+    signal?: AbortSignal,
   ) {
     const shipment = await easyPostRequest<EasyPostShipment>("/shipments", {
       method: "POST",
+      signal,
       body: JSON.stringify({
         shipment: {
           ...(request.idempotencyKey ? { reference: request.idempotencyKey } : {}),
@@ -543,7 +565,9 @@ export function createEasyPostPostageLabelProvider(
       };
     },
     async purchaseUspsLabel(request) {
-      const { shipment, selectedRate } = await createRatedShipment(request);
+      const { shipment, selectedRate } = await beforeBuying(() =>
+        createRatedShipment(request, AbortSignal.timeout(15_000)),
+      );
 
       const purchased = await easyPostRequest<EasyPostShipment>(`/shipments/${shipment.id}/buy`, {
         method: "POST",
@@ -565,10 +589,12 @@ export function createEasyPostPostageLabelProvider(
         },
       });
       if (response.status === 404) {
+        // A wrong address answers 404 as well. Only an account that can be read says there is none.
+        await easyPostRequest("/shipments?page_size=1", { method: "GET" });
         return null;
       }
       const shipment = await parseEasyPostResponse<EasyPostShipment>(response, providerMode);
-      if (!shipment.postage_label || !shipment.tracking_code) {
+      if (!shipment.postage_label) {
         return null;
       }
       validateProviderInsurance(request.insuranceAmount, shipment.insurance, providerMode);
