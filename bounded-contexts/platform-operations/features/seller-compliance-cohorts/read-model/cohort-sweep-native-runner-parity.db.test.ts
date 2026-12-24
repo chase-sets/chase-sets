@@ -497,7 +497,9 @@ it.skipIf(!config)(
 );
 
 function sorted(value: unknown) {
-  return typeof value === "object" && value !== null ? Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)) : value;
+  return typeof value === "object" && value !== null
+    ? Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))
+    : value;
 }
 
 it.skipIf(!config)(
@@ -707,7 +709,11 @@ it.skipIf(!config)(
         // One seller through its first months, by hand.
         await policyEvent("pol", "2025-12-01T00:00:00.000Z", basePolicy, { effectiveFrom: "2025-06-01T00:00:00.000Z" });
         await record("acc_a", { paymentId: "pay_1", occurredAt: "2026-03-10T00:00:00.000Z" });
-        await record("acc_a", { paymentId: "pay_2", occurredAt: "2026-03-12T00:00:00.000Z", sellerItemNetCents: "200" });
+        await record("acc_a", {
+          paymentId: "pay_2",
+          occurredAt: "2026-03-12T00:00:00.000Z",
+          sellerItemNetCents: "200",
+        });
         await record("acc_b", { paymentId: "pay_3", occurredAt: "2026-03-11T00:00:00.000Z" });
         await both("c-entered", "2026-03-13T00:00:00.000Z");
         await both("c-nothing-due", "2026-03-13T01:00:00.000Z");
@@ -722,10 +728,16 @@ it.skipIf(!config)(
         await both("c-earlier", "2026-03-12T12:00:00.000Z");
         await both("c-lowered", "2026-04-11T00:00:00.000Z");
         await both("c-left", "2026-04-20T00:00:00.000Z");
-        await record("acc_a", { paymentId: "pay_4", occurredAt: "2026-05-02T10:00:00.000Z", sellerItemNetCents: "400" });
+        await record("acc_a", {
+          paymentId: "pay_4",
+          occurredAt: "2026-05-02T10:00:00.000Z",
+          sellerItemNetCents: "400",
+        });
         await both("c-returned", "2026-05-03T00:00:00.000Z");
         // A policy that ends covers nobody after it, and its members stay as they were.
-        await policyEvent("pol", "2026-05-04T00:00:00.000Z", basePolicy, { effectiveUntil: "2026-05-06T00:00:00.000Z" });
+        await policyEvent("pol", "2026-05-04T00:00:00.000Z", basePolicy, {
+          effectiveUntil: "2026-05-06T00:00:00.000Z",
+        });
         await both("c-ends", "2026-05-07T00:00:00.000Z");
         // The interval without one is outside, and ends the membership when the next begins.
         await policyEvent("pol", "2026-05-08T00:00:00.000Z", { ...basePolicy, qualifyingTransactionCount: 5 });
@@ -745,7 +757,11 @@ it.skipIf(!config)(
         await onBoth("DELETE FROM platform_operations_seller_compliance_cohorts WHERE seller_account_id='acc_a'");
         // Two sales whose total the column cannot hold.
         for (const paymentId of ["pay_5", "pay_6"])
-          await record("acc_c", { paymentId, occurredAt: "2026-05-11T00:00:00.000Z", sellerItemNetCents: "9000000000000000000" });
+          await record("acc_c", {
+            paymentId,
+            occurredAt: "2026-05-11T00:00:00.000Z",
+            sellerItemNetCents: "9000000000000000000",
+          });
         await both("d-overflow", "2026-05-13T00:00:00.000Z");
         // A write that fails leaves neither the cohort nor its transitions.
         await record("acc_d", { paymentId: "pay_7", occurredAt: "2026-05-13T00:00:00.000Z" });
@@ -789,7 +805,10 @@ it.skipIf(!config)(
         ] as const)
           await policyEvent(document, "2026-01-01T00:00:00.000Z", { ...basePolicy, qualifyingTransactionCount: count });
         for (let i = 0; i < 200; i++)
-          await record("acc_" + String(i).padStart(3, "0"), { paymentId: "pay_" + i, occurredAt: "2026-02-10T00:00:00.000Z" });
+          await record("acc_" + String(i).padStart(3, "0"), {
+            paymentId: "pay_" + i,
+            occurredAt: "2026-02-10T00:00:00.000Z",
+          });
         await both("e-hundred", "2026-02-11T00:00:00.000Z");
         await comeDue();
         note("e-incumbent", [await ts(native, control), await ts()].join(" | "));
@@ -811,14 +830,28 @@ it.skipIf(!config)(
           now += g.between(1, 14) * DAY + g.pick([0, 1, 3_600_000]);
           for (let i = g.between(1, 7); i > 0; i--) {
             // A few are recorded late, and a few occur after the pass.
-            const sale = g.sale(String(recorded.length).padStart(4, "0"), from - (g.chance(0.1) ? 60 * DAY : 0), now + DAY / 2);
+            const sale = g.sale(
+              String(recorded.length).padStart(4, "0"),
+              from - (g.chance(0.1) ? 60 * DAY : 0),
+              now + DAY / 2,
+            );
             recorded.push([g.pick(sellers), sale]);
             await record(...recorded.at(-1)!);
           }
           if (g.chance(0.5)) {
             const [seller, sale] = g.pick(recorded);
-            const { refundedOrderTotalCents, orderRefundCapCents, cancelledAt, classificationInputs } = g.sale("x", from, now);
-            await record(seller, { ...sale, refundedOrderTotalCents, orderRefundCapCents, cancelledAt, classificationInputs });
+            const { refundedOrderTotalCents, orderRefundCapCents, cancelledAt, classificationInputs } = g.sale(
+              "x",
+              from,
+              now,
+            );
+            await record(seller, {
+              ...sale,
+              refundedOrderTotalCents,
+              orderRefundCapCents,
+              cancelledAt,
+              classificationInputs,
+            });
           }
           if (step === 2 || g.chance(0.2)) {
             const at = g.between(from + 1, now);
@@ -840,8 +873,103 @@ it.skipIf(!config)(
   900_000,
 );
 
-const COVERAGE = {};
+// What the generated sellers reached, so that a change to the generator cannot quietly leave a branch out.
+const COVERAGE = { bands: 372, cases: 4500, disclosed: 685, exits: 228, failed: 62, members: 1145, unclassifiable: 2463 };
 
 // What the native job read as due, ran and changed; what the incumbent counted; the transitions and failures
 // the native one recorded, and how many of its cohorts are members.
-const RECEIPTS: string[] = [];
+const RECEIPTS: string[] = [
+  "a-contended=contended",
+  "a-no-policy=ran 2 2 0 | processed 1, failed 0 | 0 of 0",
+  "a-again=not due",
+  "a-inert=ran 2 2 0 | processed 1, failed 0 | 0 of 0",
+  "a-activated=ran 2 2 1 | processed 1, failed 0 | entered 1, 1 of 1",
+  "a-same=ran 1 1 0 | processed 0, failed 0 | 1 of 1",
+  "b-emptied=item refused | failed: Cohort seller snapshot range is invalid. | 1 of 1",
+  "b-returned=ran 1 1 0 | failed: Cohort seller snapshot range is invalid. | 1 of 1",
+  "c-entered=ran 3 3 2 | processed 2 | disclosure-band-changed 1, entered 2, 2 of 2",
+  "c-nothing-due=ran 1 1 0 | processed 0 | 2 of 2",
+  "c-unchanged=ran 3 3 2 | processed 2 | 2 of 2",
+  "c-from-ledger=ran 2 2 1 | processed 1 | 2 of 2",
+  "c-earlier=ran 3 3 0 | processed 2 | 2 of 2",
+  "c-lowered=ran 3 3 2 | processed 2 | disclosure-band-changed 1, 2 of 2",
+  "c-left=ran 3 3 2 | processed 2 | exited 2, 0 of 2",
+  "c-returned=ran 2 2 1 | processed 1 | disclosure-band-changed 1, entered 1, 1 of 2",
+  "c-ends=ran 3 3 0 | processed 2 | 1 of 2",
+  "c-raised=ran 3 3 1 | processed 2 | exited 1, 0 of 2",
+  "c-widened=ran 3 3 2 | processed 2 | disclosure-band-changed 1, entered 2, 2 of 2",
+  "d-missing-prior=ran 3 3 2 | processed 2 | missing-prior-policy 1, 2 of 2",
+  "d-missing-again=ran 2 2 0 | processed 1 | 2 of 2",
+  "d-overflow=ran 2 2 1 | processed 1 | evaluation 1, 1 of 1",
+  "d-refused-write=ran 3 3 2 | processed 2 | entered 1, evaluation 1, 2 of 2",
+  "d-written=ran 3 3 1 | processed 2 | entered 1, 3 of 3",
+  "d-no-ledger=ran 3 3 2 | processed 2 | evaluation 2, 3 of 3",
+  "d-undecodable=ran 6 6 5 | processed 5 | policy-decode 5, 3 of 3",
+  "d-undecodable-prior=ran 6 6 5 | processed 5 | policy-decode 5, 3 of 3",
+  "d-malformed=item refused | failed | 3 of 3",
+  "e-hundred=ran 100 100 100 | processed 100 | entered 100, 100 of 100",
+  "e-incumbent=processed 100 | processed 100",
+  "e-native-waits=not due",
+  "e-closed=ran 1 1 0 | processed 0 | entered 100, 200 of 200",
+  "e-incumbent-waits=processed 0",
+  "f-0=ran 4 4 0 | processed 3 | 0 of 0",
+  "f-1=ran 4 4 0 | processed 3 | 0 of 0",
+  "f-2=ran 7 7 6 | processed 6 | disclosure-band-changed 1, entered 6, 6 of 6",
+  "f-3=ran 3 3 1 | processed 2 | 6 of 6",
+  "f-4=ran 2 2 0 | processed 1 | 6 of 6",
+  "f-5=ran 3 3 2 | processed 2 | 6 of 6",
+  "f-6=ran 6 6 2 | processed 5 | 6 of 7",
+  "f-7=ran 5 5 2 | processed 4 | 6 of 7",
+  "f-8=ran 3 3 2 | processed 2 | entered 1, 7 of 7",
+  "f-9=ran 8 8 7 | processed 7 | exited 6, 1 of 7",
+  "f-10=ran 4 4 0 | processed 3 | 1 of 7",
+  "f-11=ran 4 4 3 | processed 3 | 1 of 7",
+  "f-12=ran 6 6 4 | processed 5 | 1 of 8",
+  "f-13=ran 9 9 7 | processed 8 | exited 1, 0 of 8",
+  "f-14=ran 5 5 1 | processed 4 | 0 of 8",
+  "f-15=ran 7 7 3 | processed 6 | 0 of 8",
+  "f-16=ran 5 5 3 | processed 4 | 0 of 8",
+  "f-17=ran 4 4 1 | processed 3 | 0 of 8",
+  "f-18=ran 4 4 1 | processed 3 | 0 of 8",
+  "f-19=ran 3 3 2 | processed 2 | 0 of 8",
+  "f-20=ran 6 6 4 | processed 5 | disclosure-band-changed 1, entered 1, 1 of 8",
+  "f-21=ran 9 9 8 | processed 8 | disclosure-band-changed 1, entered 4, 5 of 8",
+  "f-22=ran 7 7 5 | processed 6 | 5 of 8",
+  "f-23=ran 6 6 5 | processed 5 | 5 of 8",
+  "f-24=ran 5 5 4 | processed 4 | entered 1, 6 of 8",
+  "f-25=ran 7 7 5 | processed 6 | exited 2, 4 of 8",
+  "f-26=ran 4 4 3 | processed 3 | 4 of 8",
+  "f-27=ran 5 5 3 | processed 4 | exited 1, 3 of 8",
+  "f-28=ran 6 6 5 | processed 5 | entered 1, 4 of 8",
+  "f-29=ran 6 6 5 | processed 5 | 4 of 8",
+  "f-30=ran 4 4 2 | processed 3 | 4 of 8",
+  "f-31=ran 5 5 3 | processed 4 | exited 2, 2 of 8",
+  "f-32=ran 9 9 7 | processed 8 | disclosure-band-changed 2, entered 2, exited 2, 2 of 8",
+  "f-33=ran 3 3 1 | processed 2 | 2 of 8",
+  "f-34=ran 4 4 2 | processed 3 | disclosure-band-changed 1, entered 1, 3 of 8",
+  "f-35=ran 4 4 2 | processed 3 | 3 of 8",
+  "f-36=ran 5 5 4 | processed 4 | exited 2, 1 of 8",
+  "f-37=ran 3 3 2 | processed 2 | disclosure-band-changed 1, entered 1, 2 of 8",
+  "f-38=ran 4 4 2 | processed 3 | 2 of 8",
+  "f-39=ran 5 5 3 | processed 4 | exited 1, 1 of 8",
+  "f-40=ran 3 3 0 | processed 2 | 1 of 8",
+  "f-41=ran 9 9 8 | processed 8 | disclosure-band-changed 2, entered 5, 6 of 8",
+  "f-42=ran 6 6 5 | processed 5 | 6 of 8",
+  "f-43=ran 4 4 3 | processed 3 | 6 of 8",
+  "f-44=ran 6 6 4 | processed 5 | entered 1, 7 of 8",
+  "f-45=ran 5 5 4 | processed 4 | exited 1, 6 of 8",
+  "f-46=ran 6 6 5 | processed 5 | disclosure-band-changed 1, 6 of 8",
+  "f-47=ran 9 9 8 | processed 8 | disclosure-band-changed 6, entered 2, 8 of 8",
+  "f-48=ran 5 5 3 | processed 4 | 8 of 8",
+  "f-49=ran 6 6 4 | processed 5 | 8 of 8",
+  "f-50=ran 9 9 8 | processed 8 | 8 of 8",
+  "f-51=ran 6 6 5 | processed 5 | 8 of 8",
+  "f-52=ran 8 8 7 | processed 7 | 8 of 8",
+  "f-53=ran 6 6 5 | processed 5 | 8 of 8",
+  "f-54=ran 4 4 3 | processed 3 | 8 of 8",
+  "f-55=ran 8 8 7 | processed 7 | 8 of 8",
+  "f-56=ran 9 9 8 | processed 8 | disclosure-band-changed 4, 8 of 8",
+  "f-57=ran 5 5 4 | processed 4 | 8 of 8",
+  "f-58=ran 9 9 8 | processed 8 | exited 1, 7 of 8",
+  "f-59=ran 9 9 7 | processed 8 | exited 7, 0 of 8",
+];
