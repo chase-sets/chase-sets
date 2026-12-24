@@ -7,8 +7,11 @@ import {
   type EvidenceWindowById,
 } from "@chase-sets/platform-runtime/control-plane";
 import {
-  createMultiContextTestSnapshots,
-  type MultiContextTestSnapshots,
+  closeMultiContextTestPools,
+  createMultiContextTestDatabaseUrls,
+  createMultiContextTestPools,
+  ensureMultiContextTestDatabases,
+  resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import {
   createPostgresEventStore,
@@ -42,27 +45,28 @@ if (!databaseBaseUrl && process.env.CI) {
   throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
 }
 const describeDb = databaseBaseUrl ? describe : describe.skip;
+const contextNames = ["ordering"] as const;
 
 describeDb("ordering purchase limits db", () => {
-  let snapshots: MultiContextTestSnapshots<"ordering"> | undefined;
-  let pools: Readonly<Record<"ordering", PgTransactionalPool>>;
+  let pools: Readonly<Record<(typeof contextNames)[number], PgTransactionalPool>>;
   let orderingDatabaseUrl: string;
 
   beforeAll(async () => {
-    snapshots = await createMultiContextTestSnapshots(databaseBaseUrl!, "ordering_purchase_limits", {
-      ordering: async (pool) => {
-        await pool.query(orderingModule.schemaSql);
-        await pool.query(eventCorePostgresSchemaSql);
-      },
-    });
-    orderingDatabaseUrl = snapshots.databaseUrls.ordering;
+    const databaseUrls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, contextNames, "ordering_purchase_limits");
+    orderingDatabaseUrl = databaseUrls.ordering;
+    await ensureMultiContextTestDatabases(databaseBaseUrl!, databaseUrls);
+    pools = createMultiContextTestPools(databaseUrls);
   });
 
   beforeEach(async () => {
-    pools = await snapshots!.restore();
+    await resetMultiContextTestSchemas(pools);
+    await pools.ordering.query(orderingModule.schemaSql);
+    await pools.ordering.query(eventCorePostgresSchemaSql);
   });
 
-  afterAll(async () => snapshots?.close());
+  afterAll(async () => {
+    await closeMultiContextTestPools(pools);
+  });
 
   afterEach(() => {
     vi.useRealTimers();
