@@ -9262,12 +9262,12 @@ async fn a_category_whose_name_games_share_says_its_game_wherever_it_is_named() 
         html.split(start.as_str()).skip(1).map(|rest| text(&format!("<a{}", rest.split_once("</a>").unwrap().0))).collect()
     };
     let (_, _, home) = pilot.send(get("/", None)).await;
-    // The chip, the featured card's button and the filter, which hides the game its heading says.
+    // The filter, which hides the game its heading says, the chip and the featured card's button.
     assert_eq!(
         links(&home, "singles-magic"),
-        ["Magic: The Gathering Singles", "Magic: The Gathering Singles (602)", "Browse Magic: The Gathering Singles"]
+        ["Magic: The Gathering Singles (602)", "Magic: The Gathering Singles", "Browse Magic: The Gathering Singles"]
     );
-    assert_eq!(links(&home, "booster-packs"), ["Booster Packs", "Booster Packs (1)", "Browse Booster Packs"]);
+    assert_eq!(links(&home, "booster-packs"), ["Booster Packs (1)", "Booster Packs", "Browse Booster Packs"]);
     assert_eq!(links(&home, "booster-boxes-one-piece"), ["One Piece Card Game Booster Boxes (4)"]);
     // A featured card has room to say where every category belongs.
     assert!(text(&home).contains("Pokemon TCG Booster Packs 1 item"), "{home}");
