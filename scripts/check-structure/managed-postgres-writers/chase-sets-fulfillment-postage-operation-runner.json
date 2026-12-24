@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/fulfillment/features/shipments/api/postage-operation-runner",
+  "holds": "The Fulfillment postage operation runner holds the statements that read, claim, move and release a channel label's void and close the label's purchase, appends a refunded label's credit to the seller's wallet stream in Settlement, and binds the job to the shared runner.",
+  "manifest": "49f6ea36e1e6c10c4387c2dfcf08096815bd608007193e1f64677ccd927f9751",
+  "consumers": {
+    "examples/fulfillment_postage_operation_runner_parity.rs": "7d2790b1abe87f11833ed54ba07aeaaa59369bb98d3ff41c952fb63821e65e30",
+    "src/lib.rs": "661dd53ac0a9f1386f6891e360549122c348fdae009e58ffa33761a6efce9c6c",
+    "src/postgres.rs": "264bc5b2ac0433866d9ec460ecdbde40c406fbb8fd4848e008d960f453e3b7f7",
+    "src/tests.rs": "c6a4c9eb1ec89d921ee010d246d9e5fc81f80ae1c4e1782625ae22d440d9d65b"
+  }
+}

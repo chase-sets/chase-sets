@@ -137,7 +137,15 @@ pub async fn run_label_voids(
         }
         Ok(done.into())
     };
-    run_steps_fenced(&LabelVoids::SCHEDULE, interval_ms, target, control, owner, follow).await
+    run_steps_fenced(
+        &LabelVoids::SCHEDULE,
+        interval_ms,
+        target,
+        control,
+        owner,
+        follow,
+    )
+    .await
 }
 
 /// A void that is not settled.
@@ -204,14 +212,10 @@ async fn settle(steps: &mut Steps<'_>, easypost: &EasyPost, void: Void) -> Resul
     Ok(matches!(came?, Came::Closed))
 }
 
-async fn follow(
-    steps: &mut Steps<'_>,
-    easypost: &EasyPost,
-    claim: &Claim,
-) -> Result<Came, Fault> {
+async fn follow(steps: &mut Steps<'_>, easypost: &EasyPost, claim: &Claim) -> Result<Came, Fault> {
     let void = &claim.void;
-    let request = Request::read(&void.request)
-        .ok_or_else(|| Fault::Failed("request-unreadable".into()))?;
+    let request =
+        Request::read(&void.request).ok_or_else(|| Fault::Failed("request-unreadable".into()))?;
     let refund = easypost.refund(&request.shipment).await;
     let refund = refund.map_err(|error| Fault::Failed(error.code()))?;
     let at = now()?;

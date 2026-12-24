@@ -116,9 +116,8 @@ fn a_charge_is_given_back_once_and_only_when_there_was_one() {
 
 #[test]
 fn the_entries_and_words_are_the_incumbent_s() {
-    let funding = include_str!(
-        "../../../../../../settlement/features/wallets/api/channel-label-funding.ts"
-    );
+    let funding =
+        include_str!("../../../../../../settlement/features/wallets/api/channel-label-funding.ts");
     for text in [
         "`led_channel_label_${purchase.operationId}`",
         "`led_channel_label_refund_${purchase.operationId}`",
@@ -153,7 +152,9 @@ mod sql {
         let close = CLOSE_PURCHASE.replace("::text::timestamptz", "::timestamptz");
         assert!(authority.contains(&close), "{close}");
         let claim = from(CLAIM, "WHERE").replace("$5::text::timestamptz", "$6");
-        let claim = claim.replace("claim_token\n", "").replace("RETURNING claim_token", "RETURNING");
+        let claim = claim
+            .replace("claim_token\n", "")
+            .replace("RETURNING claim_token", "RETURNING");
         for status in ["reserved", "provider-succeeded"] {
             let claim = claim.replace("status = $4", &format!("status = '{status}'"));
             assert!(authority.contains(&claim), "{claim}");
@@ -173,7 +174,8 @@ mod sql {
         assert!(postage.contains("const voidSweepLimit = 100;"));
         let wallets = include_str!("../../../../../../settlement/features/wallets/api/runtime.ts");
         assert!(wallets.contains(&format!("WALLET_MAX_COMMIT_ATTEMPTS = {WALLET_TRIES};")));
-        let easypost = include_str!("../../../../../../../infrastructure/easypost-postage/index.ts");
+        let easypost =
+            include_str!("../../../../../../../infrastructure/easypost-postage/index.ts");
         assert!(easypost.contains(&format!("providerName: \"{PROVIDER}\",")));
     }
 
