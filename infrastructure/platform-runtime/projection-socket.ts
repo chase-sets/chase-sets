@@ -720,10 +720,17 @@ export type JobPort = Readonly<{
   run: (fingerprint: string, signal: AbortSignal) => Promise<JobReply>;
 }>;
 
-const JOB_RAN =
-  /^ran (0|[1-9]\d{0,8}) (0|[1-9]\d{0,8}) (0|[1-9]\d{0,8})((?: [a-z][a-z0-9.-]{0,95}=(?:-|[0-9A-Z]{5})){0,8})((?: [a-z][A-Za-z]{0,25}Amount:-?\d{1,12}\.\d{2}){0,4})\n$/u;
+// Why an item failed: the server's SQLSTATE, or the job's own words for it, which can
+// end in a provider's status and error type (`ses-refused-429-TooManyRequestsException`).
+const JOB_FAILURE = "[0-9A-Z]{5}|unrenderable|[a-z]{2,20}(?:-[a-z]{2,20}){1,3}(?:-\\d{3}(?:-[0-9A-Za-z]{1,64})?)?";
+const JOB_RAN = new RegExp(
+  "^ran (0|[1-9]\\d{0,8}) (0|[1-9]\\d{0,8}) (0|[1-9]\\d{0,8})" +
+    `((?: [0-9A-Za-z._-]{1,96}=(?:-|${JOB_FAILURE})){0,8})` +
+    "((?: [a-z][A-Za-z]{0,25}Amount:-?\\d{1,12}\\.\\d{2}){0,4})\n$",
+  "u",
+);
 // A pass that names eight failed items and four amounts.
-const JOB_REPLY_LIMIT = 1280;
+const JOB_REPLY_LIMIT = 2048;
 
 function parseJobReply(frame: string): JobReply {
   if (frame === "not-due\n") return { kind: "not-due" };

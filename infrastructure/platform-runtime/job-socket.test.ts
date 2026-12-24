@@ -131,6 +131,18 @@ describe("scheduled job sockets", () => {
       failed: [{ item: "a.b", code: null }],
       amounts: { providerAvailableAmount: "248.99", driftAmount: "-1.01" },
     });
+    // A job's own words for a failure, and an item named as a message type may be.
+    await expect(
+      run("ran 3 0 0 Order_paid.v2=ses-refused-429-TooManyRequestsException message=unrenderable a.b=no-recipient\n"),
+    ).resolves.toMatchObject({
+      failed: [
+        { item: "Order_paid.v2", code: "ses-refused-429-TooManyRequestsException" },
+        { item: "message", code: "unrenderable" },
+        { item: "a.b", code: "no-recipient" },
+      ],
+    });
+    const longest = ` ${"a".repeat(96)}=ses-refused-429-${"b".repeat(64)}`.repeat(8);
+    await expect(run(`ran 9 0 0${longest}\n`)).resolves.toMatchObject({ kind: "ran", due: 9 });
     const eight = Array.from({ length: 8 }, (_, i) => ` ${"a".repeat(95)}${i}=57014`).join("");
     await expect(run(`ran 9 0 0${eight}\n`)).resolves.toMatchObject({ kind: "ran", due: 9, ran: 0 });
     const four = ["a", "b", "c", "d"].map((name) => ` ${name.repeat(26)}Amount:-999999999999.99`).join("");
@@ -147,7 +159,9 @@ describe("scheduled job sockets", () => {
       "ran 1 0 0 auth.expired-sessions\n",
       "ran 1 0 0 auth.expired-sessions=5701\n",
       "ran 1 0 0 auth.expired-sessions=secret\n",
-      "ran 1 0 0 Auth=57014\n",
+      "ran 1 0 0 auth.expired-sessions=no-recipient-usr_1\n",
+      "ran 1 0 0 auth.expired-sessions=ses-refused-42\n",
+      "ran 1 0 0 auth/expired=57014\n",
       "ran 1 0 0 auth.expired-sessions=57014 \n",
       `ran 9 0 0${eight} b=-\n`,
       // An amount that is not one, is not called one, or stands before a failure.

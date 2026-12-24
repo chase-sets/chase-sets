@@ -1900,6 +1900,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-notification-dispatch-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chase-sets-ses-email",
+ "chrono",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "chase-sets-notification-source-facts-runner"
 version = "0.1.0"
 dependencies = [
@@ -2350,6 +2361,7 @@ dependencies = [
  "chase-sets-marketplace-review-sweeps-runner",
  "chase-sets-marketplace-seller-availability-sweeps-runner",
  "chase-sets-marketplace-seller-metrics-runner",
+ "chase-sets-notification-dispatch-runner",
  "chase-sets-notification-source-facts-runner",
  "chase-sets-ordering-account-runner",
  "chase-sets-ordering-inventory-supply-runner",
@@ -2399,6 +2411,7 @@ dependencies = [
  "chase-sets-reported-content-runner",
  "chase-sets-risk-alert-runner",
  "chase-sets-seller-compliance-sales-runner",
+ "chase-sets-ses-email",
  "chase-sets-settlement-account-risk-runner",
  "chase-sets-settlement-coverage-command-runner",
  "chase-sets-settlement-fulfillment-source-runner",
@@ -2731,6 +2744,18 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "url",
+]
+
+[[package]]
+name = "chase-sets-ses-email"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "hmac",
+ "reqwest",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
 ]
 
 [[package]]

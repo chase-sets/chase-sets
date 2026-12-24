@@ -329,26 +329,28 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "276ef23562e1d10570b8099eb73fdc5b20acd0c376b49ba0917d06c8699efc2a",
+  manifest: "0d2233e8601d7aa3d70b941bedb78f07f4e736f800a2a23a2af1c7d37428909e",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
-    "src/lib.rs": "1895ed057420045d5ee6b507390ce24d48771723480108f9d4971910d90e4f61",
-    "src/bin/discovery-projections.rs": "d57b957b4073377b3a78f4cb427bd98c214a85a3f8baffbd609fe4be223db836",
-    "src/projections/config.rs": "3e9a1096a2cd8f37372aff494812e0abcd59a09a5a538e06d4060218e83a6056",
+    "src/lib.rs": "423b7d85c0e27b4540abc436b270f3ad0ad49efe5442b7e6294cf301e62c93be",
+    "src/bin/discovery-projections.rs": "022f8c4a2ce3cca6610c96c2dc0f623767f86b481aae7ccadad1b1bdb5ce7eb4",
+    "src/projections/config.rs": "26f8999bd755e1620ee1803929ff078c201db9f11e9bdeb5698727fb603b9cdf",
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "21070230587930c36e1f0b51b7c2f486394b7899f14be6a5bb3a6f5baa7f6e22",
     // The registry of scheduled jobs served through the shared runner's job pass.
-    "src/projections/jobs.rs": "72eb30160e120f05802121cbd0e04e59fe0f1abcd1a9e7acb0e98334a1e5883d",
+    "src/projections/jobs.rs": "d80da3e918bc4c54d2ca4ebe728dfad961da64fd583c7657d682c8e6ccbd8994",
     // Every retention sweep, run by the one job that crosses contexts.
     "src/projections/retention.rs": "1e03a29a51181547c9b96173e7934b95c4493ff3313d3165170d97048509b10d",
     // Runs the retention job against the parity test's databases.
     "examples/retention_sweeps_runner_parity.rs": "1faa5144736ab1c82e08c8cab636f9f1e1d719c355402791440f671f931e5f6d",
     // Every context's ended durable jobs, deleted by the one job that crosses contexts.
     "src/projections/durable_jobs.rs": "c7531bcb71dc25c1beb18c17baf947d252f2f116dcd7d0f6b3be0831f15df94a",
+    // Each context's notification dispatcher, sent through the dispatch crate's pinned statements.
+    "src/projections/dispatchers.rs": "cde01ea9dc2d0e6f530c44e720043d954c5be0a8e588502416c5111354a731fc",
     // Runs the durable job retention against the parity test's databases.
     "examples/durable_job_retention_runner_parity.rs":
       "e5a0f53747b279053ea7abe4b25b540d91cca744bbb3342c9ba867d452e46fc8",
-    "src/projections/tests.rs": "47e34886f347c241e6911572da0bb543c4fa1366003f6600c41f49a960b78e18",
+    "src/projections/tests.rs": "353b899c3a9f96c78fda6aeeb30088ea79c45abed996363cc029856821db7bbe",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "6fab1d8225f485f758d0daef5189b008a65c90fe3f34715c2df18d28cd92b9f9",
   },

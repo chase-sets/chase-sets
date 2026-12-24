@@ -28,6 +28,11 @@ pub mod retention;
 #[path = "projections/durable_jobs.rs"]
 pub mod durable_jobs;
 
+/// The jobs that send each context's notifications.
+#[cfg(feature = "discovery-projections")]
+#[path = "projections/dispatchers.rs"]
+pub mod dispatchers;
+
 use chase_sets_bounded_context_runtime::{
     ApplicationLease, IdleCheckpointClock, SubscriptionHandlerFailureEvidence,
 };

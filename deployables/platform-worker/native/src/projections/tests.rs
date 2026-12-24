@@ -1,5 +1,5 @@
 use super::*;
-use chase_sets_platform_worker::{durable_jobs, retention};
+use chase_sets_platform_worker::{dispatchers, durable_jobs, retention};
 use chase_sets_projection_runner::postgres::sweeps::Failed;
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -2805,6 +2805,12 @@ fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
         if s == jobs::STRIPE_KEY {
             return Some("fixture-key".into());
         }
+        if s == jobs::EMAIL_PROVIDER {
+            return Some("amazon-ses".into());
+        }
+        if let Some(i) = jobs::SES.iter().position(|name| *name == s) {
+            return Some(ACCOUNT[i].into());
+        }
         let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
         let (group, key) = rest.rsplit_once('_')?;
         let mut contexts = jobs::JOBS
@@ -2824,6 +2830,16 @@ fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
         })
     })
 }
+
+/// The settings `jobs::SES` names, in its order.
+const ACCOUNT: [&str; 6] = [
+    "us-east-1",
+    "AKIAFIXTURE",
+    "fixture-secret",
+    "updates@example.test",
+    "fixture-events",
+    "arn:aws:ses:us-east-1:000000000000:identity/example.test",
+];
 
 /// A private endpoint beside the category's.
 fn job_socket(index: usize) -> String {
@@ -2952,6 +2968,46 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 durable_jobs::DurableJobs::SCHEDULE.name,
                 "durable-jobs.retention.run"
             ),
+            (
+                dispatchers::Auth::SCHEDULE.name,
+                "auth.notification-dispatcher.run"
+            ),
+            (
+                dispatchers::Discovery::SCHEDULE.name,
+                "discovery.notification-dispatcher.run"
+            ),
+            (
+                dispatchers::Fulfillment::SCHEDULE.name,
+                "fulfillment.notification-dispatcher.run"
+            ),
+            (
+                dispatchers::Marketplace::SCHEDULE.name,
+                "marketplace.notification-dispatcher.run"
+            ),
+            (
+                dispatchers::Notifications::SCHEDULE.name,
+                "notifications.notification-dispatcher.run"
+            ),
+            (
+                dispatchers::Ordering::SCHEDULE.name,
+                "ordering.notification-dispatcher.run"
+            ),
+            (
+                dispatchers::Payments::SCHEDULE.name,
+                "payments.notification-dispatcher.run"
+            ),
+            (
+                dispatchers::PlatformOperations::SCHEDULE.name,
+                "platform-operations.notification-dispatcher.run"
+            ),
+            (
+                dispatchers::PublicPresence::SCHEDULE.name,
+                "public-presence.notification-dispatcher.run"
+            ),
+            (
+                dispatchers::Settlement::SCHEDULE.name,
+                "settlement.notification-dispatcher.run"
+            ),
         ]
     );
     // The host's limit covers every job's own.
@@ -3079,6 +3135,43 @@ fn only_a_job_that_asks_stripe_comes_with_its_account() {
     assert!(job_config(&edits).unwrap().stripe.is_none());
     edits.push((jobs::STRIPE_BASE, Some("https://stripe.example.test")));
     assert!(job_config(&edits).is_none());
+}
+
+#[test]
+fn only_a_job_that_sends_notifications_comes_with_how_it_sends_email() {
+    let off: Vec<String> = jobs::JOBS
+        .iter()
+        .filter(|job| jobs::sends(job.name()))
+        .flat_map(|job| ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(job.name(), s)))
+        .collect();
+    assert_eq!(off.len(), 30);
+    assert!(job_config(&[]).unwrap().ses.is_some());
+
+    // A worker without a provider sends none, and says so.
+    let without = |provider| {
+        let mut edits = jobs::SES.map(|name| (name, None)).to_vec();
+        edits.push((jobs::EMAIL_PROVIDER, provider));
+        edits
+    };
+    assert!(job_config(&without(Some("noop"))).unwrap().ses.is_none());
+    assert!(job_config(&[(jobs::EMAIL_PROVIDER, Some("noop"))]).is_none());
+    for bad in [None, Some(""), Some("local-capture"), Some("amazon-ses")] {
+        assert!(job_config(&without(bad)).is_none(), "{bad:?}");
+    }
+    assert!(job_config(&[(jobs::EMAIL_PROVIDER, None)]).is_none());
+    for name in jobs::SES {
+        for bad in [None, Some("")] {
+            assert!(job_config(&[(name, bad)]).is_none(), "{name} {bad:?}");
+        }
+    }
+
+    // None of it comes without such a job.
+    let off: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
+    let alone = job_config(&[off.clone(), without(None)].concat()).unwrap();
+    assert!(alone.ses.is_none());
+    assert_eq!(alone.jobs.len(), jobs::JOBS.len() - 10);
+    assert!(job_config(&[off.clone(), without(Some("noop"))].concat()).is_none());
+    assert!(job_config(&off).is_none());
 }
 
 /// The retention job binds every context it deletes from. It is refused without
