@@ -8596,7 +8596,7 @@ export const englishTranslations = {
   "marketplace.features.listings.ui.listingCreatePage.limit.per.customer": "Limit per buyer in total",
   "marketplace.features.listings.ui.listingCreatePage.limit.per.day": "Limit per day",
   "marketplace.features.listings.ui.listingCreatePage.limit.per.order": "Limit per order",
-  "marketplace.features.listings.ui.listingCreatePage.list.without.managing.inventory": "You don't need to add stock first",
+  "marketplace.features.listings.ui.listingCreatePage.list.without.managing.inventory": "You don't need to add stock first.",
   "marketplace.features.listings.ui.listingCreatePage.listing.fee.preview": "Listing fee preview",
   "marketplace.features.listings.ui.listingCreatePage.listing.photos": "Photos",
   "marketplace.features.listings.ui.listingCreatePage.listing.photos.description": "Show the exact item buyers will get. Some items need certain photos before they can go on sale.",

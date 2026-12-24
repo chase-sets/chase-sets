@@ -12,7 +12,7 @@
 use corten::{i18n::Currency, prelude::*};
 use platform::ui::button::{Button, ButtonSize, ButtonVariant};
 
-use super::{on_marketplace, photo_checks::PhotoChecks, product_options::options_text, take_home_line::TakeHomeLine};
+use super::{fold::Fold, on_marketplace, photo_checks::PhotoChecks, product_options::options_text, take_home_line::TakeHomeLine};
 use crate::{
     api::{SupplyItem, TermsPreview},
     app::url,
@@ -339,8 +339,7 @@ fn ProductPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> 
                     </div>
                 </fieldset>
             }
-            <details class={Advanced} open={!d.inventory_item_id.is_empty()}>
-                <summary class={Strong}>{t.page_advanced_inventory_and_limits()}</summary>
+            <Fold title={t.page_advanced_inventory_and_limits()} note={None} open={stocked}>
                 <div class={Column}>
                     <p class={Links}>
                         <a href={url::Inventory::default()}>{t.page_inventory()}</a>
@@ -413,7 +412,7 @@ fn ProductPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> 
                     </div>
                     <p class={Hint}>{t.page_purchase_limits_copy()}</p>
                 </div>
-            </details>
+            </Fold>
         </div>
     }
 }
