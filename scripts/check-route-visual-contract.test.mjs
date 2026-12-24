@@ -12,7 +12,7 @@ describe("route visual contract", () => {
   it("accepts the maintained routes and states", () => {
     const script = path.resolve("scripts/check-route-visual-contract.mjs");
     expect(execFileSync(process.execPath, [script], { encoding: "utf8" })).toMatch(
-      /15 routes, \d+ drawn states, \d+ required captures/,
+      /16 routes, \d+ drawn states, \d+ required captures/,
     );
   });
 
