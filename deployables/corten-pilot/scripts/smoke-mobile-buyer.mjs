@@ -2133,7 +2133,7 @@ try {
       assert(await filters.evaluate((el) => el.open));
       const content = filters.locator(".search-page__facet").first();
       assert(await filters.evaluate((el) => el.scrollHeight > el.clientHeight));
-      await swipe(page, content.locator("summary"), 0, -140);
+      await swipe(page, content.locator("summary").first(), 0, -140);
       await page.waitForFunction(() => document.querySelector("#search-filters").scrollTop > 0);
       assert(await filters.evaluate((el) => el.open));
       await swipe(page, grip, 0, 150);
