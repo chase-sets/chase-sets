@@ -329,7 +329,7 @@ async function seller(width, theme, js, forcedColors = "none") {
   await expect(adding.getByRole("group", { name: "Ships from" }).getByLabel("Address line 1")).toBeVisible();
   if (js) await capture(page, "location-add", theme);
   await adding.locator("summary").click();
-  const editing = page.locator("li details").first();
+  const editing = page.locator("main li details").first();
   await editing.locator("summary").click();
   await expect(editing.getByRole("button", { name: "Save changes" })).toBeVisible();
   if (js) await capture(page, "location-edit", theme);
