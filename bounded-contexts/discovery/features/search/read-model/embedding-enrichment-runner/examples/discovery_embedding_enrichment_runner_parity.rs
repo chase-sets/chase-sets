@@ -74,29 +74,31 @@ async fn probe(data: Value) -> Option<String> {
         return None;
     }
     let interval = i32::try_from(data.get("interval")?.as_i64()?).ok()?;
-    Some(match run_enrichment(interval, target, control, OWNER).await {
-        Ok(done) => match done.pass {
-            JobPass::Contended => "contended".into(),
-            JobPass::NotDue => "not due".into(),
-            JobPass::Ran { due, ran, acted } => {
-                let mut receipt = format!("ran {due} {ran} {acted}");
-                for failed in done.failed {
-                    let code = failed.code.as_deref().unwrap_or("-");
-                    receipt.push_str(&format!(" {}:{code}", failed.item));
+    Some(
+        match run_enrichment(interval, target, control, OWNER).await {
+            Ok(done) => match done.pass {
+                JobPass::Contended => "contended".into(),
+                JobPass::NotDue => "not due".into(),
+                JobPass::Ran { due, ran, acted } => {
+                    let mut receipt = format!("ran {due} {ran} {acted}");
+                    for failed in done.failed {
+                        let code = failed.code.as_deref().unwrap_or("-");
+                        receipt.push_str(&format!(" {}:{code}", failed.item));
+                    }
+                    for (name, amount) in done.amounts {
+                        receipt.push_str(&format!(" {name}={amount}"));
+                    }
+                    receipt
                 }
-                for (name, amount) in done.amounts {
-                    receipt.push_str(&format!(" {name}={amount}"));
-                }
-                receipt
-            }
+            },
+            Err(Error::Identity) => "identity refused".into(),
+            Err(Error::Lease) => "lease lost".into(),
+            Err(Error::Handler) => "item refused".into(),
+            Err(Error::Database) => "database refused".into(),
+            Err(Error::Drain) => "drain unconfirmed".into(),
+            Err(_) => "pass refused".into(),
         },
-        Err(Error::Identity) => "identity refused".into(),
-        Err(Error::Lease) => "lease lost".into(),
-        Err(Error::Handler) => "item refused".into(),
-        Err(Error::Database) => "database refused".into(),
-        Err(Error::Drain) => "drain unconfirmed".into(),
-        Err(_) => "pass refused".into(),
-    })
+    )
 }
 
 #[tokio::main(flavor = "current_thread")]

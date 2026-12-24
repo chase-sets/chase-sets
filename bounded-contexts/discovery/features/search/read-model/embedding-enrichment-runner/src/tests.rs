@@ -17,20 +17,27 @@ fn the_incumbent_still_reads_and_writes_this_way() {
     let incumbent = include_str!("../../embedding-enrichment.ts");
     // This job reads neither what a row was embedded with nor from another place than
     // the first item.
-    let (_, from) = incumbent.split_once("`SELECT item.catalog_item_id").unwrap();
+    let (_, from) = incumbent
+        .split_once("`SELECT item.catalog_item_id")
+        .unwrap();
     let (select, _) = from.split_once('`').unwrap();
     let mut select = format!("SELECT item.catalog_item_id{select}");
     for (theirs, ours) in [
         ("            item.embedding_model,\n", ""),
         (",\n            item.embedding_updated_at\n", "\n"),
-        ("       AND ($2::text IS NULL OR item.catalog_item_id > $2)\n", ""),
+        (
+            "       AND ($2::text IS NULL OR item.catalog_item_id > $2)\n",
+            "",
+        ),
         ("LIMIT $3", "LIMIT $2"),
     ] {
         assert_eq!(select.matches(theirs).count(), 1, "{theirs}");
         select = select.replace(theirs, ours);
     }
     assert_eq!(select, DIRTY);
-    assert!(incumbent.contains("loadEmbeddingCandidates(input.db, input.provider.model, limit, null)"));
+    assert!(
+        incumbent.contains("loadEmbeddingCandidates(input.db, input.provider.model, limit, null)")
+    );
     assert!(incumbent.contains(MARK));
     assert!(incumbent.contains("[row.catalog_item_id, document.hash, row.embedded_text_hash]"));
     let store = STORE.replace("$2::text::halfvec", "$2::halfvec");

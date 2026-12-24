@@ -1,8 +1,6 @@
 use crate::literal;
 use chase_sets_discovery_search_projection::embedding::{self, Document, Source};
-use chase_sets_discovery_voyage::{
-    self as voyage, Embeddings, LONGEST_REQUEST, Settings, Voyage,
-};
+use chase_sets_discovery_voyage::{self as voyage, Embeddings, LONGEST_REQUEST, Settings, Voyage};
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
 use chase_sets_projection_runner::postgres::{
     Handler,
@@ -198,7 +196,10 @@ async fn read(steps: &mut Steps<'_>, settings: &Settings) -> Result<Vec<Dirty>, 
             let dirty = handler.prepare(DIRTY).await?;
             let rows = handler.query(&dirty, &[&settings.model, &limit]).await?;
             let read = rows.iter().map(|row| {
-                let text = |at: usize| row.try_get(at).map_err(|_| Error::State);
+                let text = |at: usize| match row.try_get::<_, Option<String>>(at) {
+                    Ok(text) => Ok(text),
+                    Err(_) => Err(Error::State),
+                };
                 let or_empty = |at| text(at).map(Option::unwrap_or_default);
                 let json = |at: usize| match row.try_get::<_, Option<Value>>(at) {
                     Ok(value) => Ok(value.unwrap_or_default()),
