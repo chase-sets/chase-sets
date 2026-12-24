@@ -92,7 +92,7 @@ export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
         productTruthRefs: [
           "docs/campaigns/offer-economics-claims-substantiation.md:30-46",
           "bounded-contexts/identity/api.ts:875-887",
-          `${listingRuntime}:2656-2870`,
+          `${listingRuntime}:2656-2878`,
           `${feeLock}:106-180`,
         ],
         openQuestions: [
@@ -127,7 +127,7 @@ export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
           {
             assertion:
               "Added units use a fresh current quote; reductions retire newest units and re-added units need current terms.",
-            evidenceRef: `${listingDomain}:949-969; ${feeLock}:143-180; ${listingRuntime}:2812-2870; ${currentQuoteEvidence}`,
+            evidenceRef: `${listingDomain}:949-969; ${feeLock}:143-180; ${listingRuntime}:2812-2878; ${currentQuoteEvidence}`,
           },
           {
             assertion: "Withdrawal is terminal; relisting creates a new identity with current quoted terms.",
