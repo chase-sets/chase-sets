@@ -35,7 +35,11 @@ projection has not applied yet waits, and nothing is quarantined.
 ## Differences from the incumbent
 
 - The incumbent asks Identity for a seller Commercial Terms does not have yet.
-  This port waits for Commercial Terms to have the account.
+  This port waits for Commercial Terms to have the account. The wait stops that
+  subscription for every seller, not only this one, and lasts as long as the
+  account is missing: while `commercial-terms-account-projection` is behind or
+  rebuilding, after a crash or failover empties its unlogged table, or until an
+  operator clears the account's blocked stream there.
 - Any failed read of Commercial Terms is retried. Terms that are read and refused
   quarantine the fact's stream, as they do on the incumbent.
 - The incumbent runs its two subscriptions at once. This port runs Inventory,
@@ -76,8 +80,12 @@ Before cutover:
 - Bind Commercial Terms' database to the worker. The host refuses the group
   without it.
 - Confirm that the incumbent's group has no blocked stream.
-- A census binds no further context, so it fails on any listing that stock would
-  raise at that moment.
+- Confirm that `commercial-terms-account-projection` is caught up, is not
+  rebuilding and has no blocked stream. Check it again whenever this group stops
+  moving.
+- A census must name `inventory-supply` before this group, since every stock fact
+  waits for that projection's progress. It binds no further context, so it fails
+  on any listing that stock would raise at that moment.
 
 An item with no registry makes the group search `event_store_events` for the
 listings created for it, by type and payload and without an index on the payload,
