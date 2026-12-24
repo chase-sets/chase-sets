@@ -457,11 +457,18 @@ report it as a revocation or as an eBay account deletion. A closed account canno
 connect eBay again.
 
 A blocked `channel-ebay-account-closure` stream means the data may still be there.
-Fix the cause and retry the stream through the normal blocked-stream procedure.
-Do not delete the rows by hand.
+Its error names the cause. `unavailable store` means the running release has no
+route to a store that must confirm the change; `unknown or old consumer store
+incarnation` means that store was replaced. Fix the cause and retry the stream
+through the normal blocked-stream procedure. Do not delete the rows by hand.
 
-A closure that waits for another change to the connection is retried by itself and
-blocks no stream. If it keeps failing, its projection-group runner stays in the
-`error` state with the reason in `last_error`, in Projection Operations under
-runners and in the worker log as `worker.runner.failed`. Later account closures
-wait behind it.
+A closure that waits for another change to the connection, or for a database that
+is down, is retried by itself and blocks no stream. If it keeps failing, its
+projection-group runner stays in the `error` state with the cause in `last_error`,
+in Projection Operations under runners and in the worker log as
+`worker.runner.failed`. Later account closures wait behind it.
+
+Any eBay disconnect also forgets the seller's unfinished eBay orders. The log line
+`[channels] a disconnect forgets unfinished eBay orders` gives the connection ID,
+the number of open orders and the number of sales Inventory had not recorded. The
+seller finishes those orders on eBay and corrects stock here.

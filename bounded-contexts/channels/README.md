@@ -496,9 +496,18 @@ current binding or a lease they still hold, so late work changes nothing.
 
 The closure runs after the transaction that delivers the event ends, because it
 commits in steps; the redelivery finds the account clear. If another change holds
-the connection, or a process that must confirm the change cannot be reached, the
-closure is delivered again until it succeeds. A repeated event does nothing.
-Listings already on eBay are not ended.
+the connection, or the database of a store that must confirm the change is down,
+the closure is delivered again until it succeeds. If this release has no route to
+that store, or its identity or history does not match, only this account's stream
+blocks until someone repairs it. A repeated event does nothing. Listings already
+on eBay are not ended.
+
+Any eBay disconnect, by the seller or by closure, also forgets orders that are not
+finished, and the seller has to finish them on eBay. They leave the pick list. One
+already accepted for shipping here can no longer get the buyer's address or send
+its tracking number to eBay. A sale Inventory has not recorded yet, or that waited
+for the seller's answer, no longer reduces stock. The disconnect logs how many open
+orders and unrecorded sales it forgot, with the connection ID and no order details.
 
 These records stay:
 
@@ -507,11 +516,15 @@ These records stay:
 | `channels_ebay_closed_accounts` (account ID only) | Refuses any later authorization for the account |
 | The emptied `channels_ebay_seller_bindings` row | Disconnect records refer to it |
 | `channels_ebay_disconnect_records` | Shows access ended here, that eBay's side is `unconfirmed`, and that the seller must remove access on eBay |
-| `channels_ebay_credential_refresh_outcomes` and health observations | Health history by connection ID; no token |
+| `channel_connections` and `channels_connection_facts` | Show the connection as `disconnected`: IDs, environment and times. Projected from connection events, and the disconnect empties the credential reference and setup |
+| `channel_connection_health`, `channel_health_observations` and `channels_ebay_credential_refresh_outcomes` | Health history by connection ID: states, reason codes and times; no token |
+| `channel_connection_attention` | Which health problems the seller was shown and how each ended: IDs, reason codes and times |
 | `channels_ebay_setup_lifecycle` and `channels_ebay_setup_cycles` | Projected from connection events; IDs, times and results |
 | `channels_ebay_listing_census_reservations` | Counts toward the shared daily eBay limit; swept after two days |
 | `channels_ebay_shipments` | Order and tracking identifiers, so a rebuild neither sends tracking again nor reports a false failure |
 | Finished `channel_outbound_operations` rows, with their payload | The listing title, description, price and quantity we sent or meant to send; no buyer data. Their sequence stops a replayed listing change from being queued again, and the event history holds the same content |
+| `channel_outbound_lanes` | One row per listing beside those operations: IDs, and why and when its queue stopped |
+| `channel_fulfillment_orders` | eBay order number, status and times; no buyer data. Stops an order from being handed to shipping twice. The disconnect empties the eBay status of open orders |
 | `channels_connection_publication_settings` | The seller's title and description wording, exclusions, limits and price increase. Projected from event history, so a rebuild would bring a deleted row back |
 | `channels_channel_mappings` | Category and condition matches with the listing ID behind each; projected from the same events |
 | `channels_connection_shipped_message_settings` | The seller's message wording for TCGplayer orders, so an eBay connection normally has no row; projected from the same events |

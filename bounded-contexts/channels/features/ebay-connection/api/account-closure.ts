@@ -1,4 +1,4 @@
-import { ConfigurationEpochError } from "@chase-sets/event-core/configuration-epoch";
+import { isConfigurationEpochWait } from "@chase-sets/event-core/configuration-epoch";
 import { createTransientProjectionError } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
@@ -10,13 +10,10 @@ import { forgetEbaySeller } from "../read-model/binding";
 import { ebayAccountCleared, lockEbayAccount, markEbayAccountClosed } from "../read-model/closed-account";
 
 // Another change to the connection can hold its locks past the epoch step limit, or finish the shared closure first.
-// Any other epoch error is a fault.
-const isWaiting = (error: unknown) =>
-  (error instanceof ChannelConnectionError && error.code === "connection-change-pending") ||
-  (error instanceof ConfigurationEpochError &&
-    /^Configuration epoch: (participation (connection|query) timed out; closure remains pending|not CLOSING)$/.test(
-      error.message,
-    ));
+// A fault that needs repair blocks this account's stream instead, so other accounts' closures go on.
+const isWaiting = (error: unknown): error is Error =>
+  (error instanceof ChannelConnectionError && error.code === "connection-change-pending" && !error.permanent) ||
+  isConfigurationEpochWait(error);
 
 type Binding = { binding_id: string; current_connection_id: string | null };
 
@@ -77,9 +74,11 @@ export function createEbayAccountClosure(deps: {
       await clearConnections(accountId);
     } catch (error) {
       if (isWaiting(error))
-        throw createTransientProjectionError("eBay account closure is waiting for a connection change.", {
-          cause: error,
-        });
+        // The runner records only this message, so it has to name the cause.
+        throw createTransientProjectionError(
+          `eBay account closure is waiting for a connection change: ${error.message}`,
+          { cause: error },
+        );
       throw error;
     }
   }

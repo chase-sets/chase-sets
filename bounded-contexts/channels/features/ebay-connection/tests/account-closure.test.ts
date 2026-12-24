@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { ConfigurationEpochError } from "@chase-sets/event-core/configuration-epoch";
 import { isTransientProjectionError } from "@chase-sets/event-core/projector";
@@ -7,6 +8,7 @@ import { module as channels } from "../../../index";
 import { createChannelsServicesForTest } from "../../../tests/channels-services-test-support";
 import { testContext } from "../../connections/tests/test-support";
 import { ChannelConnectionError } from "../../connections/domain/contracts";
+import { createConnectionEpochs } from "../../connections/api/owner-epochs";
 import { createEbayAccountClosure } from "../api/account-closure";
 
 describe("eBay account closure reaction", () => {
@@ -121,6 +123,7 @@ describe("eBay account closure delivery", () => {
       true,
     ],
     ["another change finishing the shared closure", new ConfigurationEpochError("not CLOSING"), true],
+    ["a store that must be repaired", new ChannelConnectionError("connection-change-pending", "no route", true), false],
     ["another connection error", new ChannelConnectionError("credential-not-current"), false],
     ["another epoch error", new ConfigurationEpochError("Channels source incarnation unavailable"), false],
     ["an unexpected error", new Error("unexpected"), false],
@@ -130,5 +133,58 @@ describe("eBay account closure delivery", () => {
     const error = await f.close("acc_seller").catch((caught: unknown) => caught);
     expect(isTransientProjectionError(error)).toBe(again);
     expect(again ? (error as Error).cause : error).toBe(failure);
+    expect((error as Error).message).toContain(failure.message);
+  });
+});
+
+describe("eBay account closure with a store that must confirm it", () => {
+  const consumer = { storeId: "marketplace", incarnation: "marketplace-1" };
+  /** Closes against the real connection epochs, with this one consumer still to confirm. */
+  async function close(route?: Error) {
+    let digest = "0".repeat(64);
+    const history = [
+      { kind: "CREATED", sourceIncarnation: "channels-1", keyCreationEpoch: 0 },
+      { kind: "REGISTERED", consumer },
+      { kind: "CLOSING", epoch: 0, topologyRevision: 1 },
+    ].map((record, index) => {
+      digest = createHash("sha256").update(digest).update(JSON.stringify(record)).digest("hex");
+      return { sequence: String(index + 1), record, digest };
+    });
+    const tables: Record<string, readonly Record<string, unknown>[]> = {
+      channels_ebay_closed_accounts: [{ cleared: false }],
+      channels_ebay_seller_bindings: [{ binding_id: "binding", current_connection_id: "chn_seller" }],
+      event_configuration_store_identity: [{ store_id: "channels", incarnation: "channels-1" }],
+      event_configuration_journal_heads: [{ sequence: String(history.length), digest }],
+      event_configuration_guard_history: history,
+      event_store_streams: [{ stream_id: "channels.connection-chn_seller" }],
+    };
+    const query = vi.fn(async (sql: string) => ({
+      rows: Object.entries(tables).find(([table]) => sql.includes(`FROM ${table}`))?.[1] ?? [],
+    }));
+    const db = { query, connect: async () => ({ query, release: () => undefined }) } as unknown as PgTransactionalPool;
+    const disconnectChannelConnectionInTransaction = vi.fn();
+    const error = await createEbayAccountClosure({
+      db,
+      connectionEpochs: createConnectionEpochs(
+        db,
+        route ? [{ identity: consumer, pool: { query, connect: () => Promise.reject(route) } as never }] : [],
+      ),
+      connectorFeed: { disconnectChannelConnectionInTransaction },
+      context: () => testContext,
+    })("acc_seller").catch((caught: unknown) => caught);
+    expect(disconnectChannelConnectionInTransaction).not.toHaveBeenCalled();
+    return error as Error;
+  }
+
+  it("blocks the account's stream when this release has no route to the store", async () => {
+    const error = await close();
+    expect(isTransientProjectionError(error)).toBe(false);
+    expect(error.message).toContain("unavailable store marketplace");
+  });
+
+  it("asks for another delivery while the store is down, naming the cause", async () => {
+    const error = await close(new Error("connection terminated unexpectedly"));
+    expect(isTransientProjectionError(error)).toBe(true);
+    expect(error.message).toContain("connection terminated unexpectedly");
   });
 });

@@ -649,7 +649,12 @@ describe("eBay sales", () => {
     expect(await shop.service.readDueOrders()).toBe(1);
     expect(await shop.attention()).toHaveLength(1);
     expect(await shop.held()).toEqual([["kept", "check-sale"]]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     await shop.feed.disconnectChannelConnection(shop.target, context());
+    expect(warn.mock.calls).toEqual([
+      [expect.any(String), { connectionId: shop.target.connectionId, openOrders: 1, unrecordedSales: 1 }],
+    ]);
+    warn.mockRestore();
     for (const table of [
       "channels_ebay_order_reads",
       "channels_ebay_order_lines",

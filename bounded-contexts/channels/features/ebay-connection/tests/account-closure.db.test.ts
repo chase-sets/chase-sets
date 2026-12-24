@@ -20,12 +20,12 @@ describe("Chase Sets closure of eBay connections", () => {
   const f = refreshFixture("closure");
   function runtime() {
     const r = f.runtime();
-    const closure = (db = f.db()) =>
+    const closure = (db = f.db(), connectionEpochs = createConnectionEpochs(db)) =>
       createEbayAccountClosure({
         db,
         connectorFeed: r.feed,
         context,
-        connectionEpochs: createConnectionEpochs(db),
+        connectionEpochs,
       });
     return { ...r, closure, close: closure() };
   }
@@ -192,6 +192,41 @@ describe("Chase Sets closure of eBay connections", () => {
     expect(await seller(owner)).toEqual([emptied]);
     expect(await f.envelopes()).toEqual([]);
   }, 30_000);
+
+  it("blocks only the account whose connection needs a store this release cannot reach", async () => {
+    const r = runtime();
+    const { connectionId } = await f.connect(r);
+    r.provider.identity.mockResolvedValue("second-synthetic-seller");
+    await f.connect(r, other);
+    // The Channels store stands in for another context's store; its consumer history is separate.
+    await createConnectionEpochs(f.db()).source();
+    const [identity] = (
+      await f
+        .db()
+        .query<{
+          storeId: string;
+          incarnation: string;
+        }>('SELECT store_id AS "storeId",incarnation FROM event_configuration_store_identity')
+    ).rows;
+    const routed = createConnectionEpochs(f.db(), [{ identity: identity!, pool: f.db() }]);
+    await (await routed.source()).registerConsumer(`connection/${connectionId}`, identity!);
+
+    for (let delivery = 0; delivery < 2; delivery++) {
+      const error = await r.close(owner).catch((caught: unknown) => caught);
+      expect(isTransientProjectionError(error)).toBe(false);
+      expect((error as Error).message).toContain(`unavailable store ${identity!.storeId}`);
+    }
+    expect(await rows("SELECT 1 FROM event_configuration_guard_history WHERE record->>'kind'='BLOCKED'")).toHaveLength(
+      1,
+    );
+    await r.close(other);
+    expect(await seller(other)).toEqual([emptied]);
+    expect(await f.envelopes()).toMatchObject([{ connection_id: connectionId }]);
+
+    await r.closure(f.db(), routed)(owner);
+    expect(await seller(owner)).toEqual([emptied]);
+    expect(await f.envelopes()).toEqual([]);
+  });
 
   it("drops a credential refresh that was in flight", async () => {
     const r = runtime();
