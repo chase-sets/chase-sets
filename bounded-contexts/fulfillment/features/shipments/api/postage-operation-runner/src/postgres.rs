@@ -14,6 +14,10 @@ use chase_sets_settlement_fulfillment_source_runner::{postgres::stopped, wallet}
 use serde_json::{Value, json};
 use std::{num::NonZeroU32, time::Duration};
 
+pub(crate) mod shipments;
+
+pub use shipments::{PostageOperations, run_postage_operations};
+
 const FULFILLMENT: &str = "fulfillment";
 const SETTLEMENT: &str = "settlement";
 /// The context this job opens beyond its own, for the wallets.

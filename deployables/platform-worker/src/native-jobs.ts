@@ -166,6 +166,13 @@ export const NATIVE_JOBS = Object.freeze({
     intervalMs: 300_000,
     asksEasyPost: true,
   }),
+  // Fulfillment: finishes the label purchases and voids of shipments that their request left unfinished.
+  // It buys labels.
+  "fulfillment.postage-operation-reconciliation": Object.freeze({
+    targetContextName: "fulfillment",
+    intervalMs: 300_000,
+    asksEasyPost: true,
+  }),
   // Channels: pauses a connection whose connector has stopped polling and lets it go on once it polls again.
   "channels.connector-liveness-sweep": Object.freeze({
     targetContextName: "channels",

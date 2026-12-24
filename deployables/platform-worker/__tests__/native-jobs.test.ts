@@ -54,6 +54,7 @@ const DISPATCHER = "settlement.notification-dispatcher";
 const SWEEP = "fulfillment.return-shipment-deadline-sweep";
 const PURCHASES = "fulfillment.return-label-purchase-reconciliation";
 const VOIDS = "fulfillment.postage-label-void-reconciliation";
+const OPERATIONS = "fulfillment.postage-operation-reconciliation";
 const EASYPOST: NativeEasyPostAccount = {
   apiKey: "EZTK_fixture",
   apiBaseUrl: "https://easypost.example.test/v2",
@@ -300,7 +301,7 @@ describe("native scheduled jobs", () => {
       return Object.fromEntries(Object.entries(env).filter(([key]) => key.includes("EASYPOST")));
     };
     const { apiKey, apiBaseUrl } = EASYPOST;
-    for (const name of [SWEEP, PURCHASES, VOIDS] as const) {
+    for (const name of [SWEEP, PURCHASES, VOIDS, OPERATIONS] as const) {
       expect(environment(name, EASYPOST)).toEqual({
         NATIVE_EASYPOST_API_KEY: apiKey,
         NATIVE_EASYPOST_MODE: "test",
@@ -463,7 +464,7 @@ describe("native scheduled jobs", () => {
 
   it("runs exactly the jobs that wait on another service beside the host's other passes", () => {
     const waiting = (Object.keys(NATIVE_JOBS) as NativeJobName[]).filter(nativeJobWaits);
-    expect(waiting.filter((name) => !nativeJobSends(name))).toEqual([SWEEP, PURCHASES, VOIDS]);
+    expect(waiting.filter((name) => !nativeJobSends(name))).toEqual([SWEEP, PURCHASES, VOIDS, OPERATIONS]);
     expect(waiting.filter(nativeJobSends)).toHaveLength(10);
   });
 

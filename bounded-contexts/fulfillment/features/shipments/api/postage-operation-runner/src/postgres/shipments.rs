@@ -1,0 +1,607 @@
+//! `fulfillment.postage-operation-reconciliation`: a shipment's own label purchases and
+//! voids that their request left unfinished.
+use super::{CLAIM, FULFILLMENT, STARTING};
+use crate::{
+    PROVIDER,
+    shipment::{Halt, Kind, Shipment},
+};
+use chase_sets_easypost::{EasyPost, Order};
+use chase_sets_fulfillment_order_source_runner::{postgres::one_tenant, shipment::stream};
+use chase_sets_projection_runner::{
+    js,
+    postgres::{
+        Audit, Endpoint, Error, Handler,
+        append::{Context, Decided, now},
+        job::Schedule,
+        steps::{Fault, Steps, Tally, run_steps_fenced},
+        sweeps::Done,
+    },
+};
+use serde_json::{Value, json};
+use std::{num::NonZeroU32, time::Duration};
+
+/// The incumbent's page. What a pass does not reach is first at the next one.
+const BATCH: i64 = 100;
+/// Under whom the incumbent records what an operation did.
+pub(crate) const ACTOR: &str = "usr_fulfillment_system";
+
+/// Finishes shipments' postage operations. Public so the host's registry reads its
+/// schedule.
+pub struct PostageOperations;
+
+impl PostageOperations {
+    pub const SCHEDULE: Schedule = Schedule {
+        name: "fulfillment.postage-operation-reconciliation",
+        target: FULFILLMENT,
+        statement_seconds: NonZeroU32::new(5).unwrap(),
+        idle_transaction_seconds: NonZeroU32::new(8).unwrap(),
+        pass_timeout: Duration::from_secs(60),
+    };
+}
+
+/// `listStalePostageOperationLocators`
+pub(crate) const STALE: &str =
+    "SELECT operation.operation_id, operation.tenant_id, operation.subject_id
+     FROM fulfillment_postage_label_operations AS operation
+     WHERE operation.status IN ('reserved', 'invoking', 'provider-succeeded')
+       AND operation.subject_kind = 'shipment'
+       AND EXISTS (
+    SELECT 1 FROM fulfillment_shipment_tenant_resolutions AS authority
+    WHERE authority.shipment_id = operation.subject_id
+      AND authority.status = 'resolved'
+      AND authority.tenant_id = operation.tenant_id
+      AND authority.seller_account_id = operation.seller_account_id
+  )
+       AND operation.updated_at <= now() - interval '5 minutes'
+     ORDER BY operation.updated_at ASC, operation.operation_id ASC
+     LIMIT $1";
+/// `findPostageOperationByLocator`
+pub(crate) const FIND: &str = "SELECT operation_kind, seller_account_id, status, lifecycle_generation, provider_name,
+       provider_mode, provider_idempotency_key, provider_label_id, request_json, provider_result_json
+     FROM fulfillment_postage_label_operations AS operation
+     WHERE operation.operation_id = $1
+       AND operation.tenant_id = $2
+       AND operation.subject_kind = 'shipment'
+       AND operation.subject_id = $3
+       AND EXISTS (
+    SELECT 1 FROM fulfillment_shipment_tenant_resolutions AS authority
+    WHERE authority.shipment_id = operation.subject_id
+      AND authority.status = 'resolved'
+      AND authority.tenant_id = operation.tenant_id
+      AND authority.seller_account_id = operation.seller_account_id
+  )";
+/// `expireInvokingPostageOperation`
+pub(crate) const EXPIRE: &str = "UPDATE fulfillment_postage_label_operations
+     SET status = 'ambiguous', closed_reason = 'invocation-outcome-unknown',
+         claim_token = NULL, claim_expires_at = NULL, updated_at = now()
+     WHERE operation_id = $1 AND tenant_id = $2 AND status = 'invoking' AND claim_expires_at <= now()";
+/// `transitionPostageOperation`
+pub(crate) const MOVE: &str = "UPDATE fulfillment_postage_label_operations
+     SET status = $6,
+         provider_invoked = COALESCE($7, provider_invoked),
+         provider_shipment_id = COALESCE($8, provider_shipment_id),
+         provider_label_id = COALESCE($9, provider_label_id),
+         tracking_identifier = COALESCE($10, tracking_identifier),
+         provider_result_json = COALESCE($11::text::jsonb, provider_result_json),
+         closed_reason = COALESCE($12, closed_reason),
+         completed_at = COALESCE($13::text::timestamptz, completed_at),
+         updated_at = $5::text::timestamptz
+     WHERE operation_id = $1 AND tenant_id = $2 AND claim_token = $3
+       AND lifecycle_generation = $4 AND claim_expires_at > $5::text::timestamptz AND status = $14";
+/// `quarantineShipmentTenantBinding`
+pub(crate) const QUARANTINE: &str = "UPDATE fulfillment_shipment_tenant_resolutions
+     SET status = 'quarantined', tenant_id = NULL, seller_account_id = NULL,
+         reason_code = $3, resolved_at = now()
+     WHERE shipment_id = $1 AND tenant_id = $2 AND status = 'resolved'";
+
+const RESERVED: &str = "reserved";
+const INVOKING: &str = "invoking";
+const AMBIGUOUS: &str = "ambiguous";
+const SUCCEEDED: &str = "provider-succeeded";
+const APPLIED: &str = "effect-applied";
+const FAILED: &str = "failed-safe";
+/// Why an operation whose answer nobody has is left for an operator.
+pub(crate) const UNKNOWN: &str = "invocation-outcome-unknown";
+/// Why a shipment's tenant binding is set aside.
+pub(crate) const MISMATCH: &str = "postage-operation-authority-mismatch";
+/// Why a reservation is closed before it reaches the carrier.
+pub(crate) const ACCOUNT_CHANGED: &str = "postage-account-changed";
+pub(crate) const NOT_TAKEN: &str = "shipment-refuses-postage-operation";
+
+/// One leased pass of `fulfillment.postage-operation-reconciliation`. It buys labels.
+/// The host names the EasyPost account (`chase_sets_easypost::keep`) before the first.
+///
+/// Of the pass it returns, `due` counts the operations it read, `ran` those it was done
+/// with for now and `acted` those it applied or closed. `failed` names each other one,
+/// among them every one it left for an operator.
+pub async fn run_postage_operations(
+    interval_ms: i32,
+    target: Endpoint<'_>,
+    control: Endpoint<'_>,
+    owner: &str,
+) -> Result<Done, Error> {
+    let easypost = chase_sets_easypost::kept().ok_or(Error::Session)?;
+    let follow = async |steps: &mut Steps<'_>| {
+        let stale = steps
+            .on(FULFILLMENT, async |handler: &mut Handler<'_>| {
+                let stale = handler.prepare(STALE).await?;
+                let rows = handler.query(&stale, &[&BATCH]).await?;
+                rows.iter()
+                    .map(|row| {
+                        let text = |at: usize| row.try_get(at).map_err(|_| Error::State);
+                        Ok(Locator {
+                            operation: text(0)?,
+                            tenant: text(1)?,
+                            shipment: text(2)?,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, Error>>()
+            })
+            .await?;
+        let mut done = Tally::of(stale.len());
+        for locator in stale {
+            if steps.elapsed() >= STARTING {
+                break;
+            }
+            let settled = settle(steps, easypost, &locator).await;
+            done.count(&locator.operation, settled)?;
+        }
+        Ok(done.into())
+    };
+    let schedule = &PostageOperations::SCHEDULE;
+    run_steps_fenced(schedule, interval_ms, target, control, owner, follow).await
+}
+
+struct Locator {
+    operation: String,
+    tenant: String,
+    shipment: String,
+}
+
+/// An operation as it was read, and once claimed as this pass holds it.
+struct Operation {
+    kind: String,
+    seller: String,
+    status: String,
+    generation: i32,
+    account: (String, String),
+    key: Option<String>,
+    label: Option<String>,
+    request: Value,
+    answer: Option<Value>,
+}
+
+/// An operation nobody else may move until its claim lapses.
+struct Claim<'a> {
+    of: &'a Locator,
+    kind: Kind,
+    operation: Operation,
+    token: String,
+}
+
+/// What is left to do for an operation after one transaction.
+enum Next<'a> {
+    /// Nothing: another request has it, or it has moved on.
+    Nothing,
+    /// It is applied or closed.
+    Done,
+    /// It waits for an operator or its next turn, for a reason that is safe to log.
+    Left(&'static str),
+    /// The carrier is to be asked, once.
+    Ask(Claim<'a>),
+    /// Its stored answer is to be recorded on the shipment.
+    Record(Claim<'a>),
+}
+
+/// Takes one operation as far as it goes (`reconcilePostageOperationLocator`). True when
+/// that applied or closed it.
+async fn settle(steps: &mut Steps<'_>, easypost: &EasyPost, of: &Locator) -> Result<bool, Fault> {
+    let at = now()?;
+    let taken = steps.on(FULFILLMENT, async |handler: &mut Handler<'_>| {
+        take(handler, easypost, of, &at).await
+    });
+    let mut next = taken.await?;
+    if let Next::Ask(claim) = next {
+        next = Next::Record(ask(steps, easypost, claim).await?);
+    }
+    if let Next::Record(claim) = next {
+        let at = now()?;
+        let recorded = steps.settle(FULFILLMENT, async |handler: &mut Handler<'_>| {
+            record(handler, &claim, &at).await
+        });
+        next = recorded.await?;
+    }
+    match next {
+        Next::Done => Ok(true),
+        Next::Left(code) => Err(Fault::Failed(code.into())),
+        Next::Nothing | Next::Ask(_) | Next::Record(_) => Ok(false),
+    }
+}
+
+/// Reads an operation and its shipment, and claims what can go on.
+async fn take<'a>(
+    handler: &mut Handler<'_>,
+    easypost: &EasyPost,
+    of: &'a Locator,
+    at: &str,
+) -> Result<Next<'a>, Error> {
+    let Some(mut operation) = find(handler, of).await? else {
+        return Ok(Next::Nothing);
+    };
+    let Loaded { shipment, .. } = match load(handler, of, &operation).await? {
+        Ok(loaded) => loaded,
+        Err(halt) => return stop(handler, of, halt, "shipment-unreadable").await,
+    };
+    if operation.status == INVOKING {
+        let expire = handler.prepare(EXPIRE).await?;
+        let expired = handler
+            .execute(&expire, &[&of.operation, &of.tenant])
+            .await?;
+        return Ok(match expired {
+            0 => Next::Nothing,
+            _ => Next::Left(UNKNOWN),
+        });
+    }
+    let reserved = operation.status == RESERVED;
+    if !reserved && operation.status != SUCCEEDED {
+        return Ok(Next::Nothing);
+    }
+    let Some(kind) = Kind::named(&operation.kind) else {
+        return Ok(Next::Left("operation-unknown"));
+    };
+    let mut refusal = None;
+    if reserved {
+        let account = (easypost.mode().as_str(), PROVIDER);
+        if (operation.account.1.as_str(), operation.account.0.as_str()) != account {
+            refusal = Some(ACCOUNT_CHANGED);
+        } else {
+            let label = operation.label.as_deref();
+            match shipment.takes(kind, &operation.request, label) {
+                Ok(()) => {}
+                Err(Halt::Refused) => refusal = Some(NOT_TAKEN),
+                Err(Halt::Poisoned) => return stop(handler, of, Halt::Poisoned, MISMATCH).await,
+            }
+        }
+    }
+    let claim = handler.prepare(CLAIM).await?;
+    let (generation, status) = (&operation.generation, &operation.status);
+    let rows = handler
+        .query(
+            &claim,
+            &[&of.operation, &of.tenant, generation, status, &at],
+        )
+        .await?;
+    let Some(row) = rows.first() else {
+        return Ok(Next::Nothing);
+    };
+    let token = row.try_get(0).map_err(|_| Error::State)?;
+    operation.generation += 1;
+    let claim = Claim {
+        of,
+        kind,
+        operation,
+        token,
+    };
+    if !reserved {
+        return Ok(Next::Record(claim));
+    }
+    let to = match refusal {
+        Some(why) => Move {
+            why: Some(why),
+            completed: Some(at),
+            ..Move::to(FAILED)
+        },
+        None => Move {
+            invoked: Some(true),
+            ..Move::to(INVOKING)
+        },
+    };
+    Ok(
+        match (go(handler, &claim, RESERVED, to, at).await?, refusal) {
+            (false, _) => Next::Nothing,
+            (true, Some(_)) => Next::Done,
+            (true, None) => Next::Ask(claim),
+        },
+    )
+}
+
+/// Asks the carrier, once, and stores what it answered before anything else is done with
+/// it. After any error a label may have been bought or voided all the same, so the
+/// operation is left for an operator and never asked again.
+async fn ask<'a>(
+    steps: &mut Steps<'_>,
+    easypost: &EasyPost,
+    mut claim: Claim<'a>,
+) -> Result<Claim<'a>, Fault> {
+    let answer = match claim.kind {
+        Kind::Purchase => purchase(easypost, &claim.operation).await,
+        Kind::Void => void(easypost, &claim.operation).await,
+    };
+    let at = now()?;
+    let answer = match answer {
+        Ok(answer) => answer,
+        Err(code) => {
+            let to = Move {
+                invoked: Some(true),
+                why: Some(UNKNOWN),
+                ..Move::to(AMBIGUOUS)
+            };
+            steps
+                .settle(FULFILLMENT, async |handler: &mut Handler<'_>| {
+                    go(handler, &claim, INVOKING, to, &at).await
+                })
+                .await?;
+            return Err(Fault::Failed(code));
+        }
+    };
+    let Answer { ids, mut result } = answer;
+    let when = match claim.kind {
+        Kind::Purchase => "purchasedAt",
+        Kind::Void => "voidedAt",
+    };
+    result[when] = at.as_str().into();
+    let text = js::stringify(&result);
+    let to = Move {
+        invoked: Some(true),
+        ids: Some(&ids),
+        result: Some(&text),
+        ..Move::to(SUCCEEDED)
+    };
+    let stored = steps
+        .settle(FULFILLMENT, async |handler: &mut Handler<'_>| {
+            go(handler, &claim, INVOKING, to, &at).await
+        })
+        .await?;
+    if !stored {
+        return Err(Fault::Failed("answer-unrecorded".into()));
+    }
+    claim.operation.label = Some(ids[1].clone());
+    claim.operation.answer = Some(result);
+    Ok(claim)
+}
+
+/// What the carrier answered, as the incumbent stores it.
+struct Answer {
+    /// Its shipment, label and tracking number.
+    ids: [String; 3],
+    result: Value,
+}
+
+async fn purchase(easypost: &EasyPost, operation: &Operation) -> Result<Answer, String> {
+    let key = operation.key.as_deref().unwrap_or_default();
+    let order = Order::read(key, &operation.request).ok_or("request-unreadable")?;
+    let label = easypost.purchase(&order).await.map_err(|e| e.code())?;
+    let result = json!({
+        "providerName": PROVIDER,
+        "providerMode": label.mode.as_str(),
+        "providerShipmentId": label.shipment_id,
+        "providerLabelId": label.label_id,
+        "providerRateId": label.rate_id,
+        "carrierName": label.carrier,
+        "serviceLevel": label.service,
+        "labelReference": label.label_id,
+        "labelDocumentUrl": label.document_url,
+        "trackingIdentifier": label.tracking,
+        "publicTrackingUrl": label.tracking_url,
+        "postageAmountCents": label.amount_cents,
+        "postageCurrency": label.currency,
+    });
+    let ids = [label.shipment_id, label.label_id, label.tracking];
+    Ok(Answer { ids, result })
+}
+
+async fn void(easypost: &EasyPost, operation: &Operation) -> Result<Answer, String> {
+    let asked = |field: &str| {
+        let text = operation.request.get(field).and_then(Value::as_str);
+        text.map(str::to_owned).ok_or("request-unreadable")
+    };
+    let ids = [
+        asked("providerShipmentId")?,
+        asked("providerLabelId")?,
+        asked("trackingIdentifier")?,
+    ];
+    let voided = easypost.void(&ids[0]).await.map_err(|e| e.code())?;
+    let result = json!({
+        "providerName": PROVIDER,
+        "providerMode": voided.mode.as_str(),
+        "refundReference": voided.reference,
+        "refundStatus": voided.status,
+    });
+    Ok(Answer { ids, result })
+}
+
+/// Records a stored answer on the shipment and applies the operation with it
+/// (`finalizeAuthoritativePostageOperation`), or does neither.
+async fn record<'a>(
+    handler: &mut Handler<'_>,
+    claim: &Claim<'a>,
+    at: &str,
+) -> Result<Next<'a>, Error> {
+    let Claim { of, operation, .. } = claim;
+    let loaded = match load(handler, of, operation).await? {
+        Ok(loaded) => loaded,
+        Err(halt) => return stop(handler, of, halt, "shipment-unreadable").await,
+    };
+    let answer = operation.answer.as_ref().filter(|of| of.is_object());
+    let Some(answer) = answer else {
+        return stop(handler, of, Halt::Poisoned, MISMATCH).await;
+    };
+    let (shipment, request) = (&loaded.shipment, &operation.request);
+    let decided = match claim.kind {
+        Kind::Purchase => shipment
+            .attach(request, answer)
+            .map(|(events, bought)| (events, Some(bought))),
+        Kind::Void => {
+            let voided = answer.get("voidedAt").and_then(Value::as_str);
+            shipment
+                .void(request, operation.label.as_deref(), answer)
+                .map(|events| (events, voided.map(str::to_owned)))
+        }
+    };
+    let (events, completed) = match decided {
+        Ok(decided) => decided,
+        Err(halt) => return stop(handler, of, halt, "shipment-refused").await,
+    };
+    let to = Move {
+        completed: completed.as_deref(),
+        ..Move::to(APPLIED)
+    };
+    // First, so nothing is recorded under a claim that lapsed.
+    if !go(handler, claim, SUCCEEDED, to, at).await? {
+        return Ok(Next::Nothing);
+    }
+    let events: Vec<Decided> = events
+        .into_iter()
+        .map(|(kind, payload)| Decided { kind, payload })
+        .collect();
+    let context = context(of, operation);
+    handler
+        .append(&context, &stream(&of.shipment), loaded.version, &events)
+        .await?;
+    Ok(Next::Done)
+}
+
+fn context(of: &Locator, operation: &Operation) -> Context {
+    Context {
+        audit: Audit {
+            performed_by_user_id: ACTOR.into(),
+            for_account_id: operation.seller.clone(),
+            tenant_id: of.tenant.clone(),
+        },
+        trace_id: None,
+        span_id: None,
+        parent_span_id: None,
+        trace_state: None,
+    }
+}
+
+async fn find(handler: &Handler<'_>, of: &Locator) -> Result<Option<Operation>, Error> {
+    let find = handler.prepare(FIND).await?;
+    let rows = handler
+        .query(&find, &[&of.operation, &of.tenant, &of.shipment])
+        .await?;
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
+    let text = |at: usize| row.try_get(at).map_err(|_| Error::State);
+    let maybe = |at: usize| row.try_get(at).map_err(|_| Error::State);
+    Ok(Some(Operation {
+        kind: text(0)?,
+        seller: text(1)?,
+        status: text(2)?,
+        generation: row.try_get(3).map_err(|_| Error::State)?,
+        account: (text(4)?, text(5)?),
+        key: maybe(6)?,
+        label: maybe(7)?,
+        request: row.try_get(8).map_err(|_| Error::State)?,
+        answer: row.try_get(9).map_err(|_| Error::State)?,
+    }))
+}
+
+struct Loaded {
+    shipment: Shipment,
+    version: i64,
+}
+
+/// The operation's shipment, whose whole history has the operation's tenant and whose
+/// seller is the operation's.
+async fn load(
+    handler: &Handler<'_>,
+    of: &Locator,
+    operation: &Operation,
+) -> Result<Result<Loaded, Halt>, Error> {
+    let stream = stream(&of.shipment);
+    let history = handler.target_stream(&stream).await?;
+    let shipment = match Shipment::fold(&history) {
+        Ok(shipment) => shipment,
+        Err(halt) => return Ok(Err(halt)),
+    };
+    let Some(last) = history.last() else {
+        return Ok(Err(Halt::Poisoned));
+    };
+    match one_tenant(handler, &context(of, operation), &stream, &history).await {
+        Err(Error::Handler) => return Ok(Err(Halt::Poisoned)),
+        other => other?,
+    }
+    if !shipment.sold_by(&operation.seller) {
+        return Ok(Err(Halt::Poisoned));
+    }
+    let version = last.version;
+    Ok(Ok(Loaded { shipment, version }))
+}
+
+/// Ends an operation's turn. Records that contradict each other also set the shipment's
+/// tenant binding aside, which keeps every later pass away from it.
+async fn stop<'a>(
+    handler: &Handler<'_>,
+    of: &Locator,
+    halt: Halt,
+    refused: &'static str,
+) -> Result<Next<'a>, Error> {
+    if halt == Halt::Refused {
+        return Ok(Next::Left(refused));
+    }
+    let quarantine = handler.prepare(QUARANTINE).await?;
+    handler
+        .execute(&quarantine, &[&of.shipment, &of.tenant, &MISMATCH])
+        .await?;
+    Ok(Next::Left(MISMATCH))
+}
+
+/// Where a claimed operation goes, and what is stored with it. None keeps what is there.
+#[derive(Clone, Copy)]
+struct Move<'a> {
+    to: &'static str,
+    invoked: Option<bool>,
+    ids: Option<&'a [String; 3]>,
+    result: Option<&'a str>,
+    why: Option<&'a str>,
+    completed: Option<&'a str>,
+}
+
+impl Move<'_> {
+    fn to(to: &'static str) -> Self {
+        Self {
+            to,
+            invoked: None,
+            ids: None,
+            result: None,
+            why: None,
+            completed: None,
+        }
+    }
+}
+
+/// False when the claim lapsed.
+async fn go(
+    handler: &Handler<'_>,
+    claim: &Claim<'_>,
+    from: &str,
+    to: Move<'_>,
+    at: &str,
+) -> Result<bool, Error> {
+    let statement = handler.prepare(MOVE).await?;
+    let id = |index: usize| to.ids.map(|ids| ids[index].as_str());
+    let moved = handler
+        .execute(
+            &statement,
+            &[
+                &claim.of.operation,
+                &claim.of.tenant,
+                &claim.token,
+                &claim.operation.generation,
+                &at,
+                &to.to,
+                &to.invoked,
+                &id(0),
+                &id(1),
+                &id(2),
+                &to.result,
+                &to.why,
+                &to.completed,
+                &from,
+            ],
+        )
+        .await?;
+    Ok(moved == 1)
+}

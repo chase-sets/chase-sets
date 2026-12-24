@@ -129,9 +129,316 @@ fn the_entries_and_words_are_the_incumbent_s() {
     }
 }
 
+mod shipment {
+    use super::{AT, fact};
+    use crate::shipment::{ATTACHED, Halt, Kind, REFUND, Shipment, VOIDED};
+    use chase_sets_projection_runner::Fact;
+    use serde_json::{Value, json};
+
+    fn place(name: &str) -> Value {
+        json!({
+            "name": name, "company": null, "line1": "1 Main St", "line2": null, "city": "Austin",
+            "state": "TX", "postalCode": "78701", "country": "US", "phone": null, "email": null,
+            "verification": null,
+        })
+    }
+
+    /// The same place as a request to the carrier has it.
+    fn sent(name: &str) -> Value {
+        json!({
+            "name": name, "company": null, "street1": " 1 Main St ", "street2": "", "city": "Austin",
+            "state": "TX", "postalCode": "78701", "country": "us", "phone": null, "email": null,
+        })
+    }
+
+    fn created() -> Fact {
+        let line = json!({
+            "orderLineId": "oln_1", "catalogItemId": "cat_1", "productId": "cat_1::x",
+            "itemTitle": "A card", "quantity": 1,
+        });
+        let payload = json!({
+            "shipmentId": "shp_1", "orderId": "ord_1", "buyerAccountId": "acc_2",
+            "sellerAccountId": "acc_1", "lines": [line],
+            "shippingOriginSnapshot": place("Seller"),
+            "shippingDestinationSnapshot": place("Buyer"),
+        });
+        fact("fulfillment.shipment.created", payload)
+    }
+
+    fn packed() -> Vec<Fact> {
+        let step = |kind: &str| fact(&format!("fulfillment.shipment.{kind}"), json!({}));
+        vec![created(), step("packing-started"), step("package-prepared")]
+    }
+
+    fn with(mut history: Vec<Fact>, kind: &str, payload: Value) -> Vec<Fact> {
+        history.push(fact(kind, payload));
+        history
+    }
+
+    fn labelled(label: &str) -> Vec<Fact> {
+        let label = json!({
+            "postageProviderLabelId": label, "trackingIdentifier": format!("track {label}"),
+        });
+        with(packed(), ATTACHED, label)
+    }
+
+    fn fold(history: &[Fact]) -> Shipment {
+        Shipment::fold(history).unwrap()
+    }
+
+    fn bought() -> Value {
+        json!({
+            "providerName": "easypost", "providerMode": "test", "providerShipmentId": "shp_e",
+            "providerLabelId": "pl_1", "providerRateId": "rate_1", "carrierName": "USPS",
+            "serviceLevel": "GroundAdvantage", "labelReference": "pl_1",
+            "labelDocumentUrl": "https://labels.test/1.pdf", "trackingIdentifier": "9400",
+            "publicTrackingUrl": null, "postageAmountCents": 463, "postageCurrency": "USD",
+            "purchasedAt": AT,
+        })
+    }
+
+    fn attached(audit: Value) -> Value {
+        json!({
+            "shipmentId": "shp_1", "shippingMethod": "standard", "carrierName": "USPS",
+            "labelReference": "pl_1", "labelDocumentUrl": "https://labels.test/1.pdf",
+            "trackingIdentifier": "9400", "postageProviderName": "easypost",
+            "postageProviderMode": "test", "postageProviderShipmentId": "shp_e",
+            "postageProviderLabelId": "pl_1", "postageRateId": "rate_1",
+            "postageServiceLevel": "GroundAdvantage", "postageAmountCents": 463,
+            "postageCurrency": "USD", "addressOverrideAudit": audit, "attachedAt": AT,
+        })
+    }
+
+    #[test]
+    fn a_label_is_bought_only_for_a_packed_shipment_that_awaits_one() {
+        let buys = |history: &[Fact]| fold(history).takes(Kind::Purchase, &json!({}), None);
+        assert_eq!(buys(&packed()), Ok(()));
+        // One whose order is cancelled is still its seller's to send or cancel.
+        let conflict = json!({ "orderId": "ord_1", "origin": "order-cancelled" });
+        let conflict = with(
+            packed(),
+            "fulfillment.shipment.cancellation-conflict-recorded",
+            conflict,
+        );
+        assert_eq!(buys(&conflict), Ok(()));
+        // A failed purchase may be tried again, and a voided label replaced.
+        let failed = with(
+            packed(),
+            "fulfillment.shipment.label-purchase-failed",
+            json!({}),
+        );
+        assert_eq!(buys(&failed), Ok(()));
+        let voided = json!({ "refundStatus": "submitted", "refundReference": null });
+        assert_eq!(buys(&with(labelled("pl_1"), VOIDED, voided)), Ok(()));
+        for refused in [
+            vec![],
+            vec![created()],
+            with(
+                vec![created()],
+                "fulfillment.shipment.packing-started",
+                json!({}),
+            ),
+            labelled("pl_1"),
+            with(packed(), "fulfillment.shipment.cancelled", json!({})),
+            with(
+                labelled("pl_1"),
+                "fulfillment.shipment.dispatched",
+                json!({}),
+            ),
+            with(packed(), "fulfillment.shipment.exception-raised", json!({})),
+        ] {
+            assert_eq!(
+                buys(&refused),
+                Err(Halt::Refused),
+                "{:?}",
+                refused.last().map(|fact| &fact.kind)
+            );
+        }
+        assert!(Shipment::fold(&[fact("fulfillment.shipment.unknown", json!({}))]).is_err());
+        assert!(fold(&packed()).sold_by("acc_1"));
+        assert!(!fold(&packed()).sold_by("acc_2"));
+        assert!(!fold(&[]).sold_by("null"));
+    }
+
+    #[test]
+    fn a_bought_label_is_attached_as_it_was_bought_and_once() {
+        let request = json!({ "addressOverride": null });
+        let attach = |history: &[Fact], bought: &Value| fold(history).attach(&request, bought);
+        let events = vec![(ATTACHED, attached(Value::Null))];
+        assert_eq!(attach(&packed(), &bought()), Ok((events, AT.to_owned())));
+        // The label it already has, by its own ID or its tracking number.
+        for (field, value) in [
+            ("providerLabelId", json!("pl_2")),
+            ("trackingIdentifier", json!("another")),
+        ] {
+            let own = json!({ "postageProviderLabelId": "pl_1", "trackingIdentifier": "9400" });
+            let mut same = bought();
+            same[field] = value;
+            let has = with(packed(), ATTACHED, own);
+            assert_eq!(attach(&has, &same), Ok((vec![], AT.to_owned())), "{field}");
+        }
+        assert_eq!(attach(&labelled("pl_0"), &bought()), Err(Halt::Refused));
+        for field in [
+            "providerLabelId",
+            "providerShipmentId",
+            "trackingIdentifier",
+            "purchasedAt",
+        ] {
+            let mut lacks = bought();
+            lacks[field] = Value::Null;
+            assert_eq!(attach(&packed(), &lacks), Err(Halt::Poisoned), "{field}");
+        }
+        // What the shipment's own command refuses.
+        for (field, value) in [
+            ("postageAmountCents", Value::Null),
+            ("postageAmountCents", json!(-1)),
+            ("postageAmountCents", json!(4.5)),
+            ("carrierName", json!(" ")),
+            ("postageCurrency", Value::Null),
+            ("purchasedAt", json!("soon")),
+        ] {
+            let mut wrong = bought();
+            wrong[field] = value;
+            assert_eq!(attach(&packed(), &wrong), Err(Halt::Refused), "{field}");
+        }
+    }
+
+    #[test]
+    fn a_label_bought_with_another_address_says_what_it_replaced() {
+        let given = |side: &str| {
+            json!({
+                "sender": sent("Shop"), "recipient": sent("Friend"),
+                "addressOverride": {
+                    "changedSide": side, "reason": " moved ", "actor": "usr_1", "timestamp": AT,
+                },
+            })
+        };
+        let shipment = fold(&packed());
+        for (side, sender, recipient) in [
+            ("sender", "Shop", "Buyer"),
+            ("recipient", "Seller", "Friend"),
+            ("both", "Shop", "Friend"),
+        ] {
+            let audit = json!({
+                "originalSenderSnapshot": place("Seller"),
+                "submittedSenderAddress": place(sender),
+                "originalRecipientSnapshot": place("Buyer"),
+                "submittedRecipientAddress": place(recipient),
+                "changedSide": side, "reason": "moved", "actor": "usr_1", "timestamp": AT,
+            });
+            let events = vec![(ATTACHED, attached(audit))];
+            let attached = shipment.attach(&given(side), &bought());
+            assert_eq!(attached, Ok((events, AT.to_owned())), "{side}");
+        }
+        let mut lacks = given("both");
+        lacks["recipient"] = Value::Null;
+        assert_eq!(shipment.attach(&lacks, &bought()), Err(Halt::Refused));
+    }
+
+    fn voided(status: &str) -> Value {
+        json!({ "refundStatus": status, "refundReference": "rf_1", "voidedAt": AT })
+    }
+
+    fn given_up(status: &str) -> Value {
+        json!({
+            "shipmentId": "shp_1", "refundStatus": status, "refundReference": "rf_1",
+            "voidedAt": AT,
+        })
+    }
+
+    fn resolved(label: &str, status: &str) -> Value {
+        json!({
+            "shipmentId": "shp_1", "postageProviderLabelId": label, "refundStatus": status,
+            "refundReference": "rf_1", "resolvedAt": AT,
+        })
+    }
+
+    #[test]
+    fn a_void_is_recorded_as_the_carrier_answered() {
+        let request = json!({ "providerLabelId": "pl_1" });
+        let void =
+            |history: &[Fact], status: &str| fold(history).void(&request, None, &voided(status));
+        let label = labelled("pl_1");
+        assert_eq!(
+            void(&label, "submitted"),
+            Ok(vec![(VOIDED, given_up("submitted"))])
+        );
+        for status in ["refunded", "rejected"] {
+            let events = vec![
+                (VOIDED, given_up(status)),
+                (REFUND, resolved("pl_1", status)),
+            ];
+            assert_eq!(void(&label, status), Ok(events), "{status}");
+        }
+        // Asked for before: only how it ended is news.
+        let asked = with(labelled("pl_1"), VOIDED, given_up("submitted"));
+        assert_eq!(void(&asked, "submitted"), Ok(vec![]));
+        let ended = vec![(REFUND, resolved("pl_1", "refunded"))];
+        assert_eq!(void(&asked, "refunded"), Ok(ended));
+        let decided = with(asked, REFUND, resolved("pl_1", "refunded"));
+        for status in ["submitted", "refunded", "rejected"] {
+            assert_eq!(void(&decided, status), Ok(vec![]), "{status}");
+        }
+        // An answer the incumbent does not know is no answer.
+        assert_eq!(void(&label, "not_applicable"), Err(Halt::Poisoned));
+        // One it knows by another word, its shipment's command does not take.
+        assert_eq!(void(&label, "refund_successful"), Err(Halt::Refused));
+        let sent = with(label, "fulfillment.shipment.dispatched", json!({}));
+        assert_eq!(void(&sent, "submitted"), Err(Halt::Refused));
+    }
+
+    #[test]
+    fn an_earlier_label_s_void_leaves_the_present_label_alone() {
+        let first = with(labelled("pl_1"), VOIDED, given_up("submitted"));
+        let label = json!({ "postageProviderLabelId": "pl_2", "trackingIdentifier": "2" });
+        let both = with(first, ATTACHED, label);
+        let shipment = fold(&both);
+        // The operation's own label comes before its request's.
+        let request = json!({ "providerLabelId": "pl_2" });
+        let void = |status: &str| shipment.void(&request, Some("pl_1"), &voided(status));
+        assert_eq!(void("submitted"), Ok(vec![]));
+        let ended = vec![(REFUND, resolved("pl_1", "refunded"))];
+        assert_eq!(void("refunded"), Ok(ended));
+        // The same end again is no news, and another contradicts it.
+        let after = fold(&with(both, REFUND, resolved("pl_1", "refunded")));
+        let void = |status: &str| after.void(&request, Some("pl_1"), &voided(status));
+        assert_eq!(void("refunded"), Ok(vec![]));
+        assert_eq!(void("rejected"), Err(Halt::Refused));
+    }
+
+    #[test]
+    fn a_void_is_asked_for_only_while_the_label_can_be_given_up() {
+        let request = json!({ "providerLabelId": "pl_1" });
+        let voids = |history: &[Fact], request: &Value, label: Option<&str>| {
+            fold(history).takes(Kind::Void, request, label)
+        };
+        let label = labelled("pl_1");
+        assert_eq!(voids(&label, &request, None), Ok(()));
+        assert_eq!(voids(&label, &json!({}), Some("pl_1")), Ok(()));
+        assert_eq!(voids(&label, &request, Some("pl_2")), Err(Halt::Refused));
+        assert_eq!(voids(&packed(), &request, None), Err(Halt::Refused));
+        let sent = with(
+            labelled("pl_1"),
+            "fulfillment.shipment.dispatched",
+            json!({}),
+        );
+        assert_eq!(voids(&sent, &request, None), Err(Halt::Refused));
+        // A request that names no label contradicts what the incumbent writes.
+        assert_eq!(voids(&label, &json!({}), None), Err(Halt::Poisoned));
+        assert_eq!(voids(&label, &json!({}), Some(" ")), Err(Halt::Poisoned));
+        assert_eq!(voids(&label, &Value::Null, None), Err(Halt::Refused));
+        assert_eq!(Kind::named("purchase-usps-label"), Some(Kind::Purchase));
+        assert_eq!(Kind::named("void-label"), Some(Kind::Void));
+        assert_eq!(Kind::named("purchase-return-label"), None);
+    }
+}
+
 #[cfg(feature = "native-postgres")]
 mod sql {
-    use crate::{PROVIDER, postgres::*};
+    use crate::{
+        PROVIDER,
+        postgres::{shipments::*, *},
+    };
 
     fn authority() -> String {
         include_str!("../../../read-model/postage-operation-authority.ts").replace("\r\n", "\n")
@@ -165,6 +472,73 @@ mod sql {
             .replace("$5::text::timestamptz", "$5")
             .replace("$10", "$14");
         assert!(authority.contains(&moved), "{moved}");
+    }
+
+    #[test]
+    fn the_shipment_statements_are_the_incumbent_s() {
+        let authority = authority();
+        // The authority both reads ask for, which the incumbent builds from two kinds.
+        let bound = from(FIND, "SELECT 1 FROM");
+        assert!(STALE.contains(bound), "{bound}");
+        let shared = bound.replace("operation.", "${operationAlias}.");
+        assert!(authority.contains(&shared), "{shared}");
+        for (sql, conditions) in [
+            (
+                STALE,
+                &[
+                    "WHERE operation.status IN ('reserved', 'invoking', 'provider-succeeded')",
+                    "AND operation.subject_kind = 'shipment'",
+                    "ORDER BY operation.updated_at ASC, operation.operation_id ASC",
+                ][..],
+            ),
+            (
+                FIND,
+                &[
+                    "WHERE operation.operation_id = $1",
+                    "AND operation.tenant_id = $2",
+                ],
+            ),
+        ] {
+            for condition in conditions {
+                assert!(sql.contains(condition), "{condition}");
+                assert!(authority.contains(condition), "{condition}");
+            }
+        }
+        assert!(authority.contains("AND operation.updated_at <= $1::timestamptz"));
+        for own in [EXPIRE, QUARANTINE] {
+            assert!(authority.contains(own), "{own}");
+        }
+        let moved = MOVE
+            .replace("$5::text::timestamptz", "$5")
+            .replace("$13::text::timestamptz", "$13")
+            .replace("$11::text::jsonb", "$11::jsonb");
+        assert!(authority.contains(&moved), "{moved}");
+    }
+
+    #[test]
+    fn the_shipment_job_s_words_and_schedule_are_the_incumbent_s() {
+        let runtime = include_str!("../../runtime.ts").replace("\r\n", "\n");
+        for text in [
+            format!("performedByUserId: \"{ACTOR}\" as never,"),
+            format!("closedReason: \"{UNKNOWN}\","),
+            format!("reasonCode: \"{MISMATCH}\","),
+            format!("return \"{ACCOUNT_CHANGED}\";"),
+            format!("return \"{NOT_TAKEN}\";"),
+        ] {
+            assert!(runtime.contains(&text), "{text}");
+        }
+        let worker = include_str!("../../../../../support/runtime-support/worker-jobs.ts")
+            .replace("\r\n", "\n");
+        let schedule = PostageOperations::SCHEDULE;
+        assert!(schedule.valid());
+        let declared = format!("\"{}\",\n        5 * 60 * 1000,", schedule.name);
+        assert!(worker.contains(&declared), "{declared}");
+        assert!(worker.contains("const staleBefore = new Date(Date.now() - 5 * 60 * 1000)"));
+        assert!(STALE.contains("now() - interval '5 minutes'"));
+        // A label bought last in a pass is stored before the pass and its claim end.
+        let longest = STARTING + chase_sets_easypost::PURCHASE_LIMIT;
+        assert!(longest < schedule.pass_timeout);
+        assert!(CLAIM.contains("interval '60 seconds'"));
     }
 
     #[test]

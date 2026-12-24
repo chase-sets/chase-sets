@@ -447,7 +447,7 @@ describe("staging aggregate direct backend envelope", () => {
   it("counts the pass of a job that waits on another service beside the host's own", () => {
     const input = inputs();
     // No environment hands the host one, and no other job runs beside the host's passes.
-    expect(input.nativeJobs + input.productionNativeJobs).not.toMatch(/notification-dispatcher|return-|label-void/u);
+    expect(input.nativeJobs + input.productionNativeJobs).not.toMatch(/notification-dispatcher|return-|postage-/u);
     expect(nativeDispatchPassSessions("", true)).toBe(0);
     expect(nativeDispatchPassSessions("retention-sweeps", true)).toBe(0);
     // Its own context, control, the feed and the feedback cases; Notifications' own is the feed.
@@ -456,6 +456,7 @@ describe("staging aggregate direct backend envelope", () => {
     // Its own context and control.
     expect(nativeDispatchPassSessions("fulfillment.return-shipment-deadline-sweep", true)).toBe(2);
     expect(nativeDispatchPassSessions("fulfillment.return-label-purchase-reconciliation", true)).toBe(2);
+    expect(nativeDispatchPassSessions("fulfillment.postage-operation-reconciliation", true)).toBe(2);
     // And the wallets.
     expect(nativeDispatchPassSessions("fulfillment.postage-label-void-reconciliation", true)).toBe(3);
     expect(() => nativeDispatchPassSessions("sms.notification-dispatcher", true)).toThrow("registered native jobs");

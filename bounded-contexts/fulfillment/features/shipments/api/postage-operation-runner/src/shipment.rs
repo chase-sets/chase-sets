@@ -1,0 +1,390 @@
+//! What a shipment's own postage operations decide: whether its label may still be
+//! bought or voided, and the facts a bought or voided label records
+//! (`decideFulfillmentShipment`).
+use chase_sets_fulfillment_order_source_runner::{
+    creation::address,
+    shipment::{Shipment as Lifecycle, iso_text},
+};
+use chase_sets_projection_runner::{Fact, js};
+use serde_json::{Value, json};
+
+pub const ATTACHED: &str = "fulfillment.shipment.label-attached";
+pub const VOIDED: &str = "fulfillment.shipment.label-voided";
+pub const REFUND: &str = "fulfillment.shipment.label-refund-status-recorded";
+
+/// Why an operation changes nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Halt {
+    /// Its records contradict each other (`ShipmentHistoryPoisonedError`).
+    Poisoned,
+    /// The shipment does not take it.
+    Refused,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Purchase,
+    Void,
+}
+
+impl Kind {
+    /// None for a kind no shipment's operation has.
+    pub fn named(text: &str) -> Option<Self> {
+        match text {
+            "purchase-usps-label" => Some(Self::Purchase),
+            "void-label" => Some(Self::Void),
+            _ => None,
+        }
+    }
+}
+
+/// How a label stands (`PostageLabelStatus`), of what is read here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Standing {
+    None,
+    Purchased,
+    PurchaseFailed,
+    Requested,
+    Voided,
+    Rejected,
+}
+
+impl Standing {
+    /// `labelStatusFromRefundStatus`
+    fn of(refund: Option<&str>) -> Self {
+        match refund {
+            Some("refunded") => Self::Voided,
+            Some("rejected") => Self::Rejected,
+            _ => Self::Requested,
+        }
+    }
+}
+
+pub type Event = (&'static str, Value);
+
+/// The members of `FulfillmentShipmentState` a postage operation reads.
+#[derive(Debug, Clone)]
+pub struct Shipment {
+    status: Option<&'static str>,
+    id: Option<Value>,
+    seller: Option<String>,
+    origin: Option<Value>,
+    destination: Option<Value>,
+    packed: bool,
+    /// The label it has, or had last.
+    label: Option<String>,
+    /// Every label it ever had.
+    labels: Vec<String>,
+    tracking: Option<String>,
+    standing: Standing,
+    refund: Option<String>,
+    /// Each label's recorded refund, the latest last.
+    refunds: Vec<(String, String)>,
+}
+
+impl Shipment {
+    /// The shipment after its complete history. Refused for one that does not fold.
+    pub fn fold(history: &[Fact]) -> Result<Self, Halt> {
+        let lifecycle = Lifecycle::fold(history).map_err(|_| Halt::Refused)?;
+        let mut shipment = Self {
+            status: lifecycle.status(),
+            id: lifecycle.id().filter(|id| !id.is_null()).cloned(),
+            seller: None,
+            origin: None,
+            destination: None,
+            packed: false,
+            label: None,
+            labels: Vec::new(),
+            tracking: None,
+            standing: Standing::None,
+            refund: None,
+            refunds: Vec::new(),
+        };
+        for event in history {
+            shipment.evolve(&event.kind, &event.payload);
+        }
+        Ok(shipment)
+    }
+
+    fn evolve(&mut self, kind: &str, data: &Value) {
+        let text = |field: &str| data.get(field).and_then(Value::as_str);
+        let refund = text("refundStatus");
+        match kind {
+            "fulfillment.shipment.created" => {
+                self.seller = text("sellerAccountId").map(str::to_owned);
+                self.origin = data.get("shippingOriginSnapshot").cloned();
+                self.destination = data.get("shippingDestinationSnapshot").cloned();
+            }
+            "fulfillment.shipment.packing-started" => self.packed = false,
+            "fulfillment.shipment.package-prepared" => self.packed = true,
+            ATTACHED => {
+                self.label = text("postageProviderLabelId").map(str::to_owned);
+                self.tracking = text("trackingIdentifier").map(str::to_owned);
+                self.standing = Standing::Purchased;
+                self.refund = None;
+                if let Some(label) = &self.label
+                    && !label.is_empty()
+                    && !self.labels.contains(label)
+                {
+                    self.labels.push(label.clone());
+                }
+            }
+            "fulfillment.shipment.label-purchase-failed" => {
+                self.standing = Standing::PurchaseFailed;
+            }
+            VOIDED => {
+                self.standing = Standing::of(refund);
+                self.refund = refund.map(str::to_owned);
+            }
+            REFUND => {
+                let named = text("postageProviderLabelId").map(str::to_owned);
+                let label = named.or_else(|| self.label.clone());
+                if label.is_none() || label == self.label {
+                    self.standing = Standing::of(refund);
+                    self.refund = refund.map(str::to_owned);
+                }
+                if let (Some(label), Some(refund)) = (label, refund) {
+                    self.refunds.push((label, refund.to_owned()));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn sold_by(&self, seller: &str) -> bool {
+        self.seller.as_deref() == Some(seller)
+    }
+
+    /// Whether the shipment still takes what a reservation nobody took to the carrier
+    /// was made for (`staleReservationRefusal`, but for the postage account).
+    pub fn takes(&self, kind: Kind, request: &Value, label: Option<&str>) -> Result<(), Halt> {
+        match kind {
+            Kind::Purchase => self.awaits_label(),
+            Kind::Void => {
+                let label = voided_label(request, label)?;
+                self.void_events(label, "submitted", None, None).map(drop)
+            }
+        }
+    }
+
+    /// `assertShipmentAcceptsLabelPurchase`. A cancelled order's shipment still takes a
+    /// label: only its seller cancels it once it is packed.
+    fn awaits_label(&self) -> Result<(), Halt> {
+        (self.id.is_some() && self.packed && self.status == Some("awaiting-label"))
+            .then_some(())
+            .ok_or(Halt::Refused)
+    }
+
+    /// What a bought label records, from the answer stored with its operation, and when
+    /// it was bought. Nothing for a label the shipment already has.
+    pub fn attach(&self, request: &Value, bought: &Value) -> Result<(Vec<Event>, String), Halt> {
+        let named = |field: &str| bought.get(field).and_then(Value::as_str);
+        let (Some(label), Some(_), Some(tracking), Some(at)) = (
+            named("providerLabelId"),
+            named("providerShipmentId"),
+            named("trackingIdentifier"),
+            named("purchasedAt"),
+        ) else {
+            return Err(Halt::Poisoned);
+        };
+        if self.label.as_deref() == Some(label) || self.tracking.as_deref() == Some(tracking) {
+            return Ok((Vec::new(), at.to_owned()));
+        }
+        self.awaits_label()?;
+        let required = |field: &str| required(bought.get(field));
+        let optional = |field: &str| optional(bought.get(field));
+        let amount = bought.get("postageAmountCents");
+        let amount = amount.filter(|amount| {
+            let cents = amount.as_f64();
+            cents.is_some_and(|cents| cents >= 0.0 && cents.fract() == 0.0)
+        });
+        let event = json!({
+            "shipmentId": self.id,
+            "shippingMethod": "standard",
+            "carrierName": required("carrierName")?,
+            "labelReference": required("labelReference")?,
+            "labelDocumentUrl": optional("labelDocumentUrl")?,
+            "trackingIdentifier": required("trackingIdentifier")?,
+            "postageProviderName": optional("providerName")?,
+            "postageProviderMode": optional("providerMode")?,
+            "postageProviderShipmentId": optional("providerShipmentId")?,
+            "postageProviderLabelId": optional("providerLabelId")?,
+            "postageRateId": optional("providerRateId")?,
+            "postageServiceLevel": optional("serviceLevel")?,
+            "postageAmountCents": amount.ok_or(Halt::Refused)?,
+            "postageCurrency": required("postageCurrency")?,
+            "addressOverrideAudit": self.override_audit(request)?,
+            "attachedAt": iso(bought.get("purchasedAt"))?,
+        });
+        Ok((vec![(ATTACHED, event)], at.to_owned()))
+    }
+
+    /// The addresses a label was bought with in place of the shipment's own, or null.
+    /// The request keeps the addresses sent, and the shipment the ones they replaced.
+    fn override_audit(&self, request: &Value) -> Result<Value, Halt> {
+        let Some(given) = request.get("addressOverride").filter(|of| of.is_object()) else {
+            return Ok(Value::Null);
+        };
+        let side = given.get("changedSide").and_then(Value::as_str);
+        let own = |snapshot: &Option<Value>| address(snapshot.as_ref()).map_err(|_| Halt::Refused);
+        let sent = |party: &str| sent_address(request.get(party));
+        let origin = own(&self.origin)?;
+        let destination = own(&self.destination)?;
+        let (sender, recipient) = match side {
+            Some("sender") => (sent("sender")?, destination.clone()),
+            Some("recipient") => (origin.clone(), sent("recipient")?),
+            _ => (sent("sender")?, sent("recipient")?),
+        };
+        Ok(json!({
+            "originalSenderSnapshot": origin,
+            "submittedSenderAddress": sender,
+            "originalRecipientSnapshot": destination,
+            "submittedRecipientAddress": recipient,
+            "changedSide": side,
+            "reason": required(given.get("reason"))?,
+            "actor": required(given.get("actor"))?,
+            "timestamp": iso(given.get("timestamp"))?,
+        }))
+    }
+
+    /// What a voided label records, from the answer stored with its operation. Nothing
+    /// for a label whose refund is already decided.
+    pub fn void(
+        &self,
+        request: &Value,
+        label: Option<&str>,
+        answer: &Value,
+    ) -> Result<Vec<Event>, Halt> {
+        let status = answer.get("refundStatus").and_then(Value::as_str);
+        let status = status.filter(|status| *status == "submitted" || decided(status));
+        let status = status.ok_or(Halt::Poisoned)?;
+        if matches!(self.standing, Standing::Voided | Standing::Rejected) {
+            return Ok(Vec::new());
+        }
+        let label = voided_label(request, label)?;
+        let reference = answer.get("refundReference");
+        self.void_events(label, status, reference, Some(answer.get("voidedAt")))
+    }
+
+    /// `VoidShipmentLabel`. Without a time it only says whether the shipment takes it.
+    fn void_events(
+        &self,
+        label: &str,
+        status: &str,
+        reference: Option<&Value>,
+        at: Option<Option<&Value>>,
+    ) -> Result<Vec<Event>, Halt> {
+        let label = js::trim(label);
+        if self.id.is_none() || !self.labels.iter().any(|own| own == label) {
+            return Err(Halt::Refused);
+        }
+        let status = js::trim(status);
+        let last = matches!(status, "refunded" | "rejected");
+        if !last && status != "submitted" {
+            return Err(Halt::Refused);
+        }
+        let reference = optional(reference)?;
+        let at = match at {
+            Some(at) => iso(at)?,
+            None => "",
+        };
+        let mut terminal = Vec::new();
+        if last {
+            match self.recorded(label) {
+                Some(recorded) if recorded == status => return Ok(terminal),
+                Some(_) => return Err(Halt::Refused),
+                None => {}
+            }
+            let event = json!({
+                "shipmentId": self.id,
+                "postageProviderLabelId": label,
+                "refundStatus": status,
+                "refundReference": reference,
+                "resolvedAt": at,
+            });
+            terminal.push((REFUND, event));
+        }
+        // Another label's, or one its void already asked for.
+        if self.label.as_deref() != Some(label) || self.standing == Standing::Requested {
+            return Ok(terminal);
+        }
+        if self.status != Some("label-attached") || self.standing != Standing::Purchased {
+            return Err(Halt::Refused);
+        }
+        let event = json!({
+            "shipmentId": self.id,
+            "refundStatus": status,
+            "refundReference": reference,
+            "voidedAt": at,
+        });
+        terminal.insert(0, (VOIDED, event));
+        Ok(terminal)
+    }
+
+    /// `recordedLabelRefundStatus`
+    fn recorded(&self, label: &str) -> Option<&str> {
+        let own = self.refunds.iter().rev().find(|(of, _)| of == label);
+        if let Some((_, status)) = own.filter(|(_, status)| !status.is_empty()) {
+            return Some(status);
+        }
+        let current = self
+            .refund
+            .as_deref()
+            .filter(|_| self.label.as_deref() == Some(label));
+        current.filter(|status| matches!(*status, "refunded" | "rejected"))
+    }
+}
+
+/// The label an operation voids (`postageProviderLabelIdForOperation`).
+fn voided_label<'a>(request: &'a Value, own: Option<&'a str>) -> Result<&'a str, Halt> {
+    if !request.is_object() {
+        return Err(Halt::Refused);
+    }
+    let label = own.or_else(|| request.get("providerLabelId").and_then(Value::as_str));
+    label
+        .filter(|label| !js::trim(label).is_empty())
+        .ok_or(Halt::Poisoned)
+}
+
+/// Whether the carrier's word for a refund says how it ended (`normalizeProviderRefundStatus`).
+fn decided(status: &str) -> bool {
+    matches!(
+        js::trim(status).to_lowercase().replace('_', "-").as_str(),
+        "refunded" | "refund-successful" | "successful" | "rejected" | "refund-rejected" | "failed"
+    )
+}
+
+/// `addressSnapshotFromPostage`
+fn sent_address(of: Option<&Value>) -> Result<Value, Halt> {
+    let of = of.ok_or(Halt::Refused)?;
+    let snapshot = json!({
+        "name": of.get("name"),
+        "company": of.get("company"),
+        "line1": of.get("street1"),
+        "line2": of.get("street2"),
+        "city": of.get("city"),
+        "state": of.get("state"),
+        "postalCode": of.get("postalCode"),
+        "country": of.get("country"),
+        "phone": of.get("phone"),
+        "email": of.get("email"),
+    });
+    address(Some(&snapshot)).map_err(|_| Halt::Refused)
+}
+
+/// `normalizeOptionalText`, which throws on what is no text.
+fn optional(of: Option<&Value>) -> Result<Option<&str>, Halt> {
+    match of {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(js::trim(text)).filter(|text| !text.is_empty())),
+        Some(_) => Err(Halt::Refused),
+    }
+}
+
+fn required(of: Option<&Value>) -> Result<&str, Halt> {
+    optional(of)?.ok_or(Halt::Refused)
+}
+
+fn iso(of: Option<&Value>) -> Result<&str, Halt> {
+    iso_text(of).map_err(|_| Halt::Refused)
+}

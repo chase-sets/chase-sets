@@ -1,9 +1,12 @@
 //! What native jobs ask EasyPost, as `createEasyPostPostageLabelProvider` asks
 //! it. An error never carries the key, the address or anything EasyPost wrote.
 use reqwest::{Client, Method, Url, redirect::Policy};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{sync::OnceLock, time::Duration};
 
+pub use order::Order;
+
+mod order;
 #[cfg(test)]
 mod tests;
 
@@ -13,6 +16,13 @@ const LIVE: &str = "https://api.easypost.com/v2";
 /// as the incumbent allows a refund.
 pub const LIMIT: Duration = Duration::from_secs(15);
 
+/// The longest buying a rated label may take. The carrier is asked for it, so it is
+/// slower than any other request, and one cut off leaves it unknown whether it bought.
+pub const BUY_LIMIT: Duration = Duration::from_secs(30);
+
+/// The longest a `purchase` may take: the shipment and its rates, then the label.
+pub const PURCHASE_LIMIT: Duration = LIMIT.saturating_add(BUY_LIMIT);
+
 /// The most requests one `refund` makes: how it stands, the refund, how it stands.
 pub const REFUND_REQUESTS: u32 = 3;
 
@@ -21,12 +31,14 @@ const LARGEST_REPLY: usize = 1 << 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
-    /// No whole reply came within `LIMIT`.
+    /// No whole reply came in time.
     Unreachable,
     /// EasyPost answered with this status.
     Refused(u16),
     /// The reply does not say what was asked.
     Unreadable,
+    /// USPS does not offer the service for this package. Nothing was bought.
+    NoRate,
 }
 
 impl Error {
@@ -36,6 +48,7 @@ impl Error {
             Self::Unreachable => "carrier-unreachable".into(),
             Self::Refused(status) => format!("carrier-refused-{status}"),
             Self::Unreadable => "carrier-unreadable".into(),
+            Self::NoRate => "carrier-no-rate".into(),
         }
     }
 }
@@ -69,9 +82,13 @@ pub struct Label {
     pub mode: Mode,
     pub shipment_id: String,
     pub label_id: String,
+    pub rate_id: Option<String>,
     pub carrier: String,
+    pub service: String,
     pub document_url: String,
     pub tracking: String,
+    /// EasyPost's public tracking page.
+    pub tracking_url: Option<String>,
     pub amount_cents: Option<i64>,
     pub currency: String,
 }
@@ -82,6 +99,15 @@ pub struct Refund {
     pub status: RefundStatus,
     /// None when EasyPost refused outright, with no refund on the shipment.
     pub reference: Option<String>,
+}
+
+/// What EasyPost said when it was asked to void a label (`voidLabel`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Voided {
+    pub mode: Mode,
+    pub reference: Option<String>,
+    /// EasyPost's own word for how the refund stands.
+    pub status: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,9 +167,52 @@ impl EasyPost {
         let (status, body) = self.ask(Method::GET, key, "").await?;
         match status {
             404 => Ok(None),
-            200..=299 => label(&body.ok_or(Error::Unreadable)?, self.mode),
+            200..=299 => label(&body.ok_or(Error::Unreadable)?, &Value::Null, self.mode),
             refused => Err(Error::Refused(refused)),
         }
+    }
+
+    /// Buys a label (`purchaseUspsLabel`). It asks once and never again: after any
+    /// error but `NoRate` a label may have been bought.
+    pub async fn purchase(&self, order: &Order) -> Result<Label, Error> {
+        let body = json!({ "shipment": order.shipment });
+        let rated = self.post("/shipments", Some(&body), LIMIT).await?;
+        let rate = order.rate(&rated).ok_or(Error::NoRate)?;
+        let id = segment(shipment_id(&rated)?).ok_or(Error::Unreadable)?;
+        let rate_id = text(rate, "id")?.ok_or(Error::Unreadable)?;
+        let mut body = json!({ "rate": { "id": rate_id } });
+        if let Some(insurance) = &order.insurance {
+            body["insurance"] = insurance.as_str().into();
+        }
+        let path = format!("/shipments/{id}/buy");
+        let bought = self.post(&path, Some(&body), BUY_LIMIT).await?;
+        if !order.insured(&bought) {
+            return Err(Error::Unreadable);
+        }
+        label(&bought, rate, self.mode)?.ok_or(Error::Unreadable)
+    }
+
+    /// Asks for a label's money back without reading how it stands first (`voidLabel`).
+    pub async fn void(&self, shipment: &str) -> Result<Voided, Error> {
+        let id = segment(shipment).ok_or(Error::Unreadable)?;
+        let path = format!("/shipments/{id}/refund");
+        let asked = self.post(&path, None, LIMIT).await?;
+        Ok(Voided {
+            mode: mode(&asked, self.mode)?,
+            reference: text(&asked, "id")?.map(str::to_owned),
+            status: text(&asked, "refund_status")?
+                .unwrap_or("submitted")
+                .to_owned(),
+        })
+    }
+
+    /// The JSON an accepted request is answered with.
+    async fn post(&self, path: &str, body: Option<&Value>, limit: Duration) -> Result<Value, Error> {
+        let (status, reply) = self.send(Method::POST, path, body, limit).await?;
+        if !(200..=299).contains(&status) {
+            return Err(Error::Refused(status));
+        }
+        reply.filter(Value::is_object).ok_or(Error::Unreadable)
     }
 
     /// Ask for a label's money back, or say how an earlier request for it stands
@@ -178,7 +247,6 @@ impl EasyPost {
         refund(&body.ok_or(Error::Unreadable)?)
     }
 
-    /// The status of the reply, and its body when that is JSON.
     async fn ask(
         &self,
         method: Method,
@@ -186,14 +254,28 @@ impl EasyPost {
         action: &str,
     ) -> Result<(u16, Option<Value>), Error> {
         let id = segment(id).ok_or(Error::Unreadable)?;
-        let mut reply = self
+        let path = format!("/shipments/{id}{action}");
+        self.send(method, &path, None, LIMIT).await
+    }
+
+    /// The status of the reply, and its body when that is JSON.
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        limit: Duration,
+    ) -> Result<(u16, Option<Value>), Error> {
+        let mut request = self
             .client
-            .request(method, format!("{}/shipments/{id}{action}", self.base))
+            .request(method, format!("{}{path}", self.base))
             .basic_auth(&self.key, Some(""))
             .header("Content-Type", "application/json")
-            .send()
-            .await
-            .map_err(|_| Error::Unreachable)?;
+            .timeout(limit);
+        if let Some(body) = body {
+            request = request.body(body.to_string());
+        }
+        let mut reply = request.send().await.map_err(|_| Error::Unreachable)?;
         let status = reply.status().as_u16();
         if !reply.status().is_success() {
             // Nothing in a refusal is used, and it may quote an address.
@@ -253,10 +335,32 @@ fn shipment_id(shipment: &Value) -> Result<&str, Error> {
         .ok_or(Error::Unreadable)
 }
 
-fn label(shipment: &Value, asked: Mode) -> Result<Option<Label>, Error> {
+fn mode(shipment: &Value, asked: Mode) -> Result<Mode, Error> {
+    match text(shipment, "mode")? {
+        Some(mode) => Mode::named(mode).ok_or(Error::Unreadable),
+        None => Ok(asked),
+    }
+}
+
+/// `easyPostTrackingPublicUrl`: EasyPost's own page or nothing.
+fn tracking_url(shipment: &Value) -> Option<String> {
+    let url = Url::parse(shipment.get("tracker")?.get("public_url")?.as_str()?).ok()?;
+    let own = url.scheme() == "https"
+        && url.host_str() == Some("track.easypost.com")
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().unwrap_or_default().is_empty();
+    own.then(|| url.into())
+}
+
+/// `mapPurchasedShipment`. `chosen` is the rate that was asked for, for a reply that
+/// does not repeat it.
+fn label(shipment: &Value, chosen: &Value, asked: Mode) -> Result<Option<Label>, Error> {
     let none = Value::Null;
     let field = |name| shipment.get(name).unwrap_or(&none);
     let (label, rate) = (field("postage_label"), field("selected_rate"));
+    let of_rate = |name| text(rate, name).and_then(|own| Ok(own.or(text(chosen, name)?)));
+    let amount = [rate, chosen].map(|rate| rate.get("rate").filter(|rate| !rate.is_null()));
     let tracking = text(shipment, "tracking_code")?.filter(|code| !code.is_empty());
     let (false, Some(tracking)) = (label.is_null(), tracking) else {
         return Ok(None);
@@ -266,22 +370,21 @@ fn label(shipment: &Value, asked: Mode) -> Result<Option<Label>, Error> {
         Some(url) => Some(url),
         None => text(label, "label_url")?,
     };
-    let mode = match text(shipment, "mode")? {
-        Some(mode) => Mode::named(mode).ok_or(Error::Unreadable)?,
-        None => asked,
-    };
     Ok(Some(Label {
-        mode,
+        mode: mode(shipment, asked)?,
         shipment_id: id.to_owned(),
         label_id: text(label, "id")?.unwrap_or(id).to_owned(),
-        carrier: text(rate, "carrier")?.unwrap_or("USPS").to_owned(),
+        rate_id: of_rate("id")?.map(str::to_owned),
+        carrier: of_rate("carrier")?.unwrap_or("USPS").to_owned(),
+        service: of_rate("service")?.unwrap_or("USPS").to_owned(),
         document_url: document_url
             .filter(|url| !url.is_empty())
             .ok_or(Error::Unreadable)?
             .to_owned(),
         tracking: tracking.to_owned(),
-        amount_cents: cents(rate.get("rate").unwrap_or(&none)),
-        currency: text(rate, "currency")?.unwrap_or("USD").to_owned(),
+        tracking_url: tracking_url(shipment),
+        amount_cents: amount[0].or(amount[1]).and_then(cents),
+        currency: of_rate("currency")?.unwrap_or("USD").to_owned(),
     }))
 }
 

@@ -102,6 +102,7 @@ jobs! {
     "fulfillment.return-shipment-deadline-sweep" => return_labels::run_deadline_sweep, DeadlineSweep;
     "fulfillment.return-label-purchase-reconciliation" => return_labels::run_purchase_reconciliation, PurchaseReconciliation;
     "fulfillment.postage-label-void-reconciliation" => postage::run_label_voids, LabelVoids, FURTHER;
+    "fulfillment.postage-operation-reconciliation" => postage::run_postage_operations, PostageOperations;
     "channels.connector-liveness-sweep" => connection_health::run_connector_liveness, ConnectorLiveness;
     "channels.ebay-account-deletion-receipt-expiry" => ebay_receipts::run_receipt_expiry, ReceiptExpiry;
     "retention-sweeps" => retention::run_retention_sweeps, RetentionSweeps, FURTHER;
@@ -137,6 +138,7 @@ pub const POSTAL: &[&str] = &[
     "fulfillment.return-shipment-deadline-sweep",
     "fulfillment.return-label-purchase-reconciliation",
     "fulfillment.postage-label-void-reconciliation",
+    "fulfillment.postage-operation-reconciliation",
 ];
 pub const EASYPOST_KEY: &str = "NATIVE_EASYPOST_API_KEY";
 pub const EASYPOST_MODE: &str = "NATIVE_EASYPOST_MODE";

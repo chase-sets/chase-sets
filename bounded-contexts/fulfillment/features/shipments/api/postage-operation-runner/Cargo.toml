@@ -8,11 +8,14 @@ publish = false
 native-postgres = [
   "chase-sets-projection-runner/native-postgres",
   "chase-sets-settlement-fulfillment-source-runner/native-postgres",
+  "chase-sets-fulfillment-order-source-runner/native-postgres",
   "dep:chase-sets-easypost",
 ]
 
 [dependencies]
 chase-sets-easypost = { path = "../../../../../../infrastructure/easypost-postage/native", optional = true }
+# How a shipment's history is read, and an address as its facts keep it.
+chase-sets-fulfillment-order-source-runner = { path = "../../integrations/source/order-source-runner" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 # A seller's wallet, which a refunded label's postage goes back to.
 chase-sets-settlement-fulfillment-source-runner = { path = "../../../../../settlement/features/wallets/integrations/fulfillment-source/fulfillment-source-runner" }

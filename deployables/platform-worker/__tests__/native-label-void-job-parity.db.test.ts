@@ -371,6 +371,7 @@ async function withProbe(
         proc.stdin.on("error", () => proc.kill());
         proc.stdin.end(
           JSON.stringify({
+            job: "voids",
             target,
             control,
             ...(wallets ? { settlement } : {}),

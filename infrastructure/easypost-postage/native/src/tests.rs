@@ -11,7 +11,7 @@ async fn answer(listener: TcpListener, replies: Vec<String>) -> Vec<String> {
     for reply in replies {
         let (mut stream, _) = listener.accept().await.unwrap();
         let mut request = Vec::new();
-        while !request.ends_with(b"\r\n\r\n") {
+        while !whole(&request) {
             assert_ne!(stream.read_buf(&mut request).await.unwrap(), 0);
         }
         // The client hangs up on a reply it refuses to read to its end.
@@ -20,6 +20,17 @@ async fn answer(listener: TcpListener, replies: Vec<String>) -> Vec<String> {
         requests.push(String::from_utf8(request).unwrap());
     }
     requests
+}
+
+/// Whether a request has come with all of the body it announces.
+fn whole(request: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(request).to_ascii_lowercase();
+    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+        return false;
+    };
+    let length = head.split("content-length: ").nth(1);
+    let length = length.map_or(0, |rest| rest.lines().next().unwrap().parse().unwrap());
+    body.len() >= length
 }
 
 async fn stand_in() -> (EasyPost, TcpListener) {
@@ -156,7 +167,7 @@ async fn a_purchase_is_looked_up_by_its_key() {
 
 #[test]
 fn a_shipment_without_a_whole_label_is_no_label_or_an_error() {
-    let read = |shipment: Value| label(&shipment, Mode::Test);
+    let read = |shipment: Value| label(&shipment, &Value::Null, Mode::Test);
     let least =
         json!({ "id": "shp_1", "tracking_code": "9400", "postage_label": { "label_url": "u" } });
     assert_eq!(
@@ -165,9 +176,12 @@ fn a_shipment_without_a_whole_label_is_no_label_or_an_error() {
             mode: Mode::Test,
             shipment_id: "shp_1".to_owned(),
             label_id: "shp_1".to_owned(),
+            rate_id: None,
             carrier: "USPS".to_owned(),
+            service: "USPS".to_owned(),
             document_url: "u".to_owned(),
             tracking: "9400".to_owned(),
+            tracking_url: None,
             amount_cents: None,
             currency: "USD".to_owned(),
         }))
@@ -196,6 +210,241 @@ fn a_shipment_without_a_whole_label_is_no_label_or_an_error() {
     ] {
         assert_eq!(with(field, value), Err(Error::Unreadable), "{field}");
     }
+}
+
+fn order() -> Value {
+    let party = |name: &str| {
+        json!({
+            "name": format!(" {name} "),
+            "company": "  ",
+            "street1": "1 Main St",
+            "city": "Reno",
+            "state": "NV",
+            "postalCode": "89501",
+            "country": "",
+            "phone": null,
+            "email": "a@b.test ",
+        })
+    };
+    json!({
+        "recipient": party("Buyer"),
+        "sender": party("Seller"),
+        "package": { "lengthInches": 6, "widthInches": 4.25, "heightInches": 1, "weightOunces": 3 },
+        "serviceLevel": " GroundAdvantage ",
+    })
+}
+
+fn rated() -> Value {
+    json!({
+        "id": "shp_1",
+        "mode": "test",
+        "rates": [
+            { "id": "rate_ups", "carrier": "UPS", "service": "GroundAdvantage", "rate": "1.00", "currency": "USD" },
+            { "id": "rate_first", "carrier": "USPS", "service": "First", "rate": "2.00", "currency": "USD" },
+            { "id": "rate_1", "carrier": "usps", "service": "groundadvantage", "rate": "5.29", "currency": "USD" },
+        ],
+    })
+}
+
+/// A bought shipment whose reply does not repeat the rate.
+fn bought() -> Value {
+    json!({
+        "id": "shp_1",
+        "tracking_code": "9400",
+        "postage_label": { "id": "pl_1", "label_pdf_url": "https://a.test/1.pdf" },
+        "tracker": { "public_url": "https://track.easypost.com/abc" },
+    })
+}
+
+/// What a purchase came to, and each request's first line and body.
+async fn buys(
+    request: &Value,
+    replies: Vec<String>,
+) -> (Result<Label, Error>, Vec<(String, Value)>) {
+    let (easypost, listener) = stand_in().await;
+    let order = Order::read("shipment:shp:purchase:1", request).unwrap();
+    let (label, requests) = tokio::join!(easypost.purchase(&order), answer(listener, replies));
+    let read = |request: String| {
+        let (head, body) = request.split_once("\r\n\r\n").unwrap();
+        let line = head.lines().next().unwrap().to_owned();
+        (line, serde_json::from_str(body).unwrap())
+    };
+    (label, requests.into_iter().map(read).collect())
+}
+
+fn ok(body: &Value) -> String {
+    reply("200 OK", &body.to_string())
+}
+
+const RATE: &str = "POST /v2/shipments HTTP/1.1";
+const BUY: &str = "POST /v2/shipments/shp_1/buy HTTP/1.1";
+
+#[tokio::test]
+async fn a_label_is_bought_at_the_rate_of_the_service_asked_for() {
+    let (label, requests) = buys(&order(), vec![ok(&rated()), ok(&bought())]).await;
+    assert_eq!(
+        label,
+        Ok(Label {
+            mode: Mode::Test,
+            shipment_id: "shp_1".to_owned(),
+            label_id: "pl_1".to_owned(),
+            rate_id: Some("rate_1".to_owned()),
+            carrier: "usps".to_owned(),
+            service: "groundadvantage".to_owned(),
+            document_url: "https://a.test/1.pdf".to_owned(),
+            tracking: "9400".to_owned(),
+            tracking_url: Some("https://track.easypost.com/abc".to_owned()),
+            amount_cents: Some(529),
+            currency: "USD".to_owned(),
+        })
+    );
+    let party = |name: &str| {
+        json!({
+            "name": name, "company": null, "street1": "1 Main St", "street2": null, "city": "Reno",
+            "state": "NV", "zip": "89501", "country": "US", "phone": null, "email": "a@b.test",
+        })
+    };
+    let shipment = json!({
+        "reference": "shipment:shp:purchase:1",
+        "to_address": party("Buyer"),
+        "from_address": party("Seller"),
+        "parcel": { "length": 6, "width": 4.25, "height": 1, "weight": 3 },
+        "options": { "label_format": "PDF" },
+    });
+    let asked = [
+        (RATE.to_owned(), json!({ "shipment": shipment })),
+        (BUY.to_owned(), json!({ "rate": { "id": "rate_1" } })),
+    ];
+    assert_eq!(requests, asked);
+}
+
+#[tokio::test]
+async fn a_purchase_passes_on_its_options_and_checks_its_insurance() {
+    let mut request = order();
+    request["labelSize"] = "4x6".into();
+    request["deliveryConfirmation"] = "signature".into();
+    request["insuranceAmount"] = "100".into();
+    request["package"]["mailpieceClass"] = "letter".into();
+    let mut insured = bought();
+    insured["insurance"] = "100.00000".into();
+    let (label, requests) = buys(&request, vec![ok(&rated()), ok(&insured)]).await;
+    assert!(label.is_ok());
+    let shipment = &requests[0].1["shipment"];
+    assert_eq!(
+        shipment["options"],
+        json!({ "label_format": "PDF", "label_size": "4x6", "delivery_confirmation": "SIGNATURE" })
+    );
+    assert_eq!(shipment["parcel"]["predefined_package"], "Letter");
+    assert_eq!(
+        requests[1].1,
+        json!({ "rate": { "id": "rate_1" }, "insurance": "100" })
+    );
+    let (label, _) = buys(&request, vec![ok(&rated()), ok(&bought())]).await;
+    assert_eq!(label, Err(Error::Unreadable));
+}
+
+#[tokio::test]
+async fn a_purchase_asks_once_and_says_when_nothing_was_bought() {
+    let mut other = order();
+    other["serviceLevel"] = "Priority".into();
+    let (label, requests) = buys(&other, vec![ok(&rated())]).await;
+    assert_eq!((label, requests.len()), (Err(Error::NoRate), 1));
+
+    let refused = |status| reply(status, r#"{"error":{"message":"1 Main St"}}"#);
+    let (label, requests) = buys(&order(), vec![refused("422 Unprocessable Entity")]).await;
+    assert_eq!((label, requests.len()), (Err(Error::Refused(422)), 1));
+
+    let cut = "HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n{".to_owned();
+    let mut unlabelled = bought();
+    unlabelled["postage_label"] = Value::Null;
+    for (last, error) in [
+        (refused("500 Internal Server Error"), Error::Refused(500)),
+        (ok(&unlabelled), Error::Unreadable),
+        (reply("200 OK", "<html>"), Error::Unreadable),
+        (cut, Error::Unreachable),
+    ] {
+        let (label, requests) = buys(&order(), vec![ok(&rated()), last]).await;
+        assert_eq!((label, requests.len()), (Err(error), 2));
+    }
+}
+
+#[test]
+fn an_order_the_incumbent_refuses_is_not_read() {
+    assert!(Order::read("a", &order()).is_some());
+    assert!(Order::read("", &order()).is_none());
+    for (at, value) in [
+        ("/recipient/name", json!("  ")),
+        ("/recipient/street1", json!(null)),
+        ("/sender/postalCode", json!(89501)),
+        ("/sender/country", json!("  ")),
+        ("/sender/phone", json!(7)),
+        ("/package/weightOunces", json!(0)),
+        ("/package/lengthInches", json!("6")),
+        ("/package", json!(null)),
+        ("/serviceLevel", json!("")),
+    ] {
+        let mut request = order();
+        *request.pointer_mut(at).unwrap() = value;
+        assert!(Order::read("a", &request).is_none(), "{at}");
+    }
+}
+
+#[test]
+fn insurance_is_the_same_amount() {
+    for (asked, covered, same) in [
+        ("100", "100.00", true),
+        ("100.5", "100.50000", true),
+        ("100.50", "100.50", true),
+        ("100", "100", false),
+        ("100", "100.0", false),
+        ("100", "100.001", false),
+        ("100", "99.00", false),
+        ("1e2", "100.00", false),
+        ("100.", "100.00", false),
+        ("", "0.00", false),
+    ] {
+        assert_eq!(order::covers(asked, covered), same, "{asked} {covered}");
+    }
+}
+
+#[test]
+fn only_easyposts_own_tracking_page_is_kept() {
+    let url = |url: &str| tracking_url(&json!({ "tracker": { "public_url": url } }));
+    let own = "https://track.easypost.com/abc";
+    assert_eq!(url(own).as_deref(), Some(own));
+    for other in [
+        "",
+        "http://track.easypost.com/abc",
+        "https://track.easypost.com.test/abc",
+        "https://track.easypost.com:444/abc",
+        "https://user@track.easypost.com/abc",
+    ] {
+        assert_eq!(url(other), None, "{other}");
+    }
+    assert_eq!(tracking_url(&json!({ "tracker": null })), None);
+}
+
+#[tokio::test]
+async fn a_void_is_asked_for_without_reading_first() {
+    let void = async |reply: String| {
+        let (easypost, listener) = stand_in().await;
+        let (voided, requests) =
+            tokio::join!(easypost.void("shp_1"), answer(listener, vec![reply]));
+        (voided, requests[0].lines().next().unwrap().to_owned())
+    };
+    let answer = json!({ "id": "shp_1", "mode": "production", "refund_status": "not_applicable" });
+    let voided = |mode, reference: Option<&str>, status: &str| Voided {
+        mode,
+        reference: reference.map(str::to_owned),
+        status: status.to_owned(),
+    };
+    let told = voided(Mode::Production, Some("shp_1"), "not_applicable");
+    assert_eq!(void(ok(&answer)).await, (Ok(told), ASK.to_owned()));
+    let silent = voided(Mode::Test, None, "submitted");
+    assert_eq!(void(ok(&json!({}))).await.0, Ok(silent));
+    let refused = reply("422 Unprocessable Entity", "{}");
+    assert_eq!(void(refused).await.0, Err(Error::Refused(422)));
+    assert_eq!(void(reply("200 OK", "[]")).await.0, Err(Error::Unreadable));
 }
 
 #[test]
@@ -274,6 +523,16 @@ fn the_incumbent_still_asks_this_way() {
         "if (response.status === 422) return { status: \"rejected\", refundReference: null };",
         "return Number.isFinite(parsed) ? Math.round(parsed * 100) : null;",
         "label?.label_pdf_url ?? label?.label_url",
+        "easyPostRequest<EasyPostShipment>(\"/shipments\", {",
+        "`/shipments/${shipment.id}/buy`",
+        "`/shipments/${request.providerShipmentId}/refund`",
+        "country: normalizeText(address.country || \"US\", \"Country\"),",
+        "...(request.labelSize ? { label_size: request.labelSize } : {}),",
+        "...(request.deliveryConfirmation === \"signature\" ? { delivery_confirmation: \"SIGNATURE\" } : {}),",
+        "...(request.insuranceAmount ? { insurance: request.insuranceAmount } : {}),",
+        "providerRateId: shipment.selected_rate?.id ?? fallbackRate?.id ?? null,",
+        "refundStatus: refunded.refund_status ?? \"submitted\",",
+        "const match = /^(\\d+)\\.(\\d+)$/.exec(providerAmount);",
     ] {
         assert!(incumbent.contains(kept), "{kept}");
     }
