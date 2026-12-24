@@ -536,11 +536,19 @@ mod sql {
         assert!(worker.contains(&declared), "{declared}");
         assert!(worker.contains("const staleBefore = new Date(Date.now() - 5 * 60 * 1000)"));
         assert!(STALE.contains("now() - interval '5 minutes'"));
-        // A label bought last in a pass is stored before the pass and its claim end, with
-        // four statements that each take their longest.
-        let database = 4 * Duration::from_secs(schedule.statement_seconds.get().into());
-        let bought = chase_sets_easypost::PURCHASE_LIMIT + database;
-        assert!(shipments::STARTING + bought <= schedule.pass_timeout);
+        // A label bought last in a pass is stored before the pass, the host's limit and
+        // its claim end, when everything on the way takes its longest. The host counts
+        // from before the pass opens its two sessions, for up to five seconds each.
+        let statement = Duration::from_secs(schedule.statement_seconds.get().into());
+        // FIND, the shipment's stream, its tenant, CLAIM, MOVE and the commit come before
+        // the carrier, and MOVE and its commit after.
+        let stored = shipments::STARTING
+            + statement * 6
+            + chase_sets_easypost::PURCHASE_LIMIT
+            + statement * 2;
+        assert_eq!(stored, Duration::from_secs(64));
+        assert!(stored < schedule.pass_timeout);
+        assert!(stored + 2 * Duration::from_secs(5) < Duration::from_secs(75));
         let claimed = Duration::from_secs(shipments::CLAIM_SECONDS.unsigned_abs().into());
         assert!(schedule.pass_timeout < claimed);
     }
@@ -568,5 +576,6 @@ mod sql {
         let longest = crate::postgres::STARTING
             + chase_sets_easypost::LIMIT * chase_sets_easypost::REFUND_REQUESTS;
         assert!(longest < schedule.pass_timeout);
+        assert_eq!(crate::postgres::STARTING, Duration::from_secs(10));
     }
 }

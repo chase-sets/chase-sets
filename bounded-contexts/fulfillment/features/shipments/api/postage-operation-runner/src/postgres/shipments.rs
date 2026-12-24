@@ -22,9 +22,10 @@ use std::{num::NonZeroU32, time::Duration};
 
 /// The incumbent's page. What a pass does not reach is first at the next one.
 const BATCH: i64 = 100;
-/// No operation starts later in a pass than this. One bought last, with every request
-/// taking its longest, still has twenty seconds of the pass left for the database.
-pub(crate) const STARTING: Duration = Duration::from_secs(5);
+/// No operation starts later in a pass than this. With it, and with statements that end
+/// after two seconds, what the carrier answered last is stored before the host ends the
+/// pass, however long each request and each statement took.
+pub(crate) const STARTING: Duration = Duration::from_secs(3);
 /// How long an operation is claimed for. The incumbent's minute is only a little more
 /// than a purchase may take, and a label bought under a lapsed claim is not recorded.
 pub(crate) const CLAIM_SECONDS: i32 = 120;
@@ -39,7 +40,7 @@ impl PostageOperations {
     pub const SCHEDULE: Schedule = Schedule {
         name: "fulfillment.postage-operation-reconciliation",
         target: FULFILLMENT,
-        statement_seconds: NonZeroU32::new(5).unwrap(),
+        statement_seconds: NonZeroU32::new(2).unwrap(),
         idle_transaction_seconds: NonZeroU32::new(8).unwrap(),
         pass_timeout: Duration::from_secs(70),
     };

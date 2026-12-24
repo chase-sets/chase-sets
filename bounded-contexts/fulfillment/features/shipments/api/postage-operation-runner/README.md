@@ -76,12 +76,15 @@ It differs from the incumbent:
   incumbent sets no limit. **A label sold by a slower answer is paid for but not recorded:**
   its operation is `ambiguous`, and an operator attaches the label or asks for its money
   back.
-- A pass takes at most 100 operations, and starts none after its first five seconds. What
+- A pass takes at most 100 operations, and starts none after its first three seconds. What
   it did not reach is first at the next interval. The incumbent goes on to the last one.
   An operation that cannot be read stays among the oldest, so 100 of those would keep a
   pass from the others. Each pass names them.
 - It claims an operation for two minutes. The incumbent's minute can end before a slow
   purchase is recorded.
+- A statement of this job ends after two seconds, so that a slow database cannot use up
+  the time to store what the carrier answered. The operation is tried again if the
+  carrier had not been asked.
 - An operation that becomes `ambiguous` because its claim lapsed is named as left. The
   incumbent counts it as checked.
 - Both settle the other operations when one cannot be settled. The incumbent fails a pass
