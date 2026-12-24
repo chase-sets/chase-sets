@@ -333,15 +333,6 @@
 .policies a {
   color: var(--color-primary);
 }
-.steps {
-  display: grid;
-  gap: var(--space-3);
-  margin: 0;
-  padding-inline-start: 1.25rem;
-}
-.steps p {
-  margin: 0;
-}
 .total {
   display: flex;
   flex-wrap: wrap;

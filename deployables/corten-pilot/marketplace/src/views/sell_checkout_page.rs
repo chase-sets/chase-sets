@@ -508,7 +508,9 @@ fn AccountSections<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen) -> impl
                 <summary class={SavedRow}>
                     <span class={Tight}>
                         <span class={Hint}>{w.contact_title}</span>
-                        <span class={Strong}>{if v.email.is_empty() { t.signed_contact_missing() } else { v.email.as_str() }}</span>
+                        <span class={Strong}>
+                            {if v.email.is_empty() { t.signed_contact_missing() } else { v.email.as_str() }}
+                        </span>
                         <span class={Hint}>{&supporting}</span>
                     </span>
                     <SavedStatus t={t} ready={v.contact_ready()} edit={t.signed_edit_contact()} />
