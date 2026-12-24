@@ -8390,7 +8390,7 @@ async fn search_sends_its_terms_and_draws_results_filters_and_load_more() {
     }
     assert!(!read.contains_key("priceMax"), "a price with a leading zero is no price: {read:?}");
     assert_eq!(html.matches(r#"<li id="result-"#).count(), 24);
-    assert_eq!(html.matches(r#"class="search-page__no-image" role="img" aria-label="Default product image""#).count(), 24);
+    assert_eq!(html.matches(r#"class="search-page__no-image" role="img" aria-label="No image yet""#).count(), 24);
     assert!(html.contains("Showing 24 of 30 results in All Categories"), "{html}");
     // A result links to its item with the dimension filter, Buy first when it has listings.
     assert!(html.contains(r#"href="/items/card-1?dimension.dim_grade=chc_10""#), "{html}");
@@ -8684,25 +8684,18 @@ async fn a_category_page_searches_in_it_and_the_landing_offers_categories() {
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Find trading cards worth "), "{html}");
     assert!(html.contains(r#"id="marketplace-orientation-rail-title""#), "discovery uses the shared orientation rail: {html}");
-    assert!(html.contains("Browse categories"), "discovery orientation has a clear title: {html}");
-    assert!(html.contains(r#"data-cta="discovery_orientation_browse""#), "discovery orientation keeps the browse path: {html}");
-    assert!(
-        html.contains(r#"href="/search" data-cta="discovery_orientation_browse""#),
-        "the typed public browse route is present: {html}"
-    );
-    assert!(
-        !html.contains(r#"href="/search" data-no-prefetch data-cta="discovery_orientation_browse""#),
-        "the typed public browse route keeps Corten prefetch enabled: {html}"
-    );
-    assert!(
-        html.contains(r#"data-cta="discovery_orientation_categories""#),
-        "discovery orientation keeps the category path: {html}"
-    );
-    assert!(html.contains(r#"data-cta="discovery_orientation_save""#), "discovery orientation keeps the save path: {html}");
-    assert!(
-        html.contains("href=\"#discovery-categories\" data-cta=\"discovery_orientation_categories\""),
-        "category orientation lands on a real anchor: {html}"
-    );
+    assert!(html.contains("What brings you here?"), "discovery orientation has a clear title: {html}");
+    // Buy and Sell open what is listed and what buyers want, as typed routes Corten prefetches.
+    for (activity, cta) in [("listings", "discovery_orientation_buy"), ("offers", "discovery_orientation_sell")] {
+        let link = format!(r#"href="/search?marketActivity={activity}" data-cta="{cta}""#);
+        assert!(html.contains(&link), "{link}: {html}");
+    }
+    // Watch is what alerts a shopper; no page promises to save a search.
+    assert!(html.contains(r#"data-cta="discovery_orientation_watch""#) && html.contains("Choose Watch on an item"), "{html}");
+    for path in ["/search", "/search?q=pika", "/search?q=absent-print"] {
+        let (_, _, html) = pilot.send(get(path, None)).await;
+        assert!(!html.contains("Save search") && !html.contains("Save this search"), "{path}: {html}");
+    }
     let chip = html
         .split_once(r#"<a class="search-page__chip" href="/categories/singles-x1">"#)
         .and_then(|(_, rest)| rest.split_once("</a>"))
@@ -8738,7 +8731,7 @@ async fn the_home_page_shows_the_featured_categories_and_the_newest_items_until_
         "home shelf links keep Corten prefetch enabled: {html}"
     );
     assert_eq!(html.matches(">View item</a>").count(), 3, "{html}");
-    assert_eq!(html.matches("Default product image").count(), 6, "missing catalog art has an intentional label: {html}");
+    assert_eq!(html.matches("No image yet").count(), 6, "missing catalog art has an intentional label: {html}");
     assert!(html.contains(r#"href="/items/card-1">View item</a>"#), "{html}");
     assert!(!html.contains(r#"href="/items/card-1" data-no-prefetch"#), "home item cards keep Corten prefetch enabled: {html}");
     // The shelf is in place of the results, and the address it stands for is the search's.
@@ -9079,9 +9072,11 @@ async fn a_failed_search_says_so_with_a_502_and_keeps_the_filters() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/search?q=broken", None)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
-    // Marketplace's words for a failed search (chase-sets/chase-sets#10610).
-    assert!(html.contains("Search results could not load. Try again in a moment."), "{html}");
+    // It says what failed, names the results region, and offers the same search again.
+    assert!(html.contains(r#"<h2 id="search-results-heading""#) && text(&html).contains("Search results didn't load"), "{html}");
+    assert!(html.contains(r#"href="/search?q=broken">Try again</a>"#), "{html}");
     assert!(html.contains(r#"<form id="search-form""#), "{html}");
+    assert!(!html.contains("Singles (0)"), "a failed read counted nothing: {html}");
     assert!(!html.contains("No items found"), "a failed read is not an empty one: {html}");
 }
 

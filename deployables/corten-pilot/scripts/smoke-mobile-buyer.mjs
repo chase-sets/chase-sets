@@ -619,7 +619,13 @@ async function buyerStateEvidence(page, js, theme) {
   await visitStatus(page, "/search?q=broken", 502);
   await expect(page.locator("main h1")).toHaveCount(1);
   await expect(page.locator("#search-words")).toBeInViewport({ ratio: 1 });
-  await expect(page.getByText("Search results could not load. Try again in a moment.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Search results didn't load", exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Try again", exact: true })).toHaveAttribute(
+    "href",
+    "/search?q=broken",
+  );
+  // A failed read counted nothing: a category says its name, not that it is empty.
+  await expect(page.locator("#search-filters")).not.toContainText("(0)");
   await expect(page.locator("#results")).toHaveCount(0);
   if (js) await capture(page, "browse-error", theme);
 

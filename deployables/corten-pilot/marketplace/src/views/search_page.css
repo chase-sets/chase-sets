@@ -144,6 +144,7 @@
 .mast {
   display: flex;
   align-items: center;
+  border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-full);
   background: var(--color-surface-2);
   min-width: 0;
@@ -431,7 +432,7 @@
   background: var(--color-surface-2);
 }
 .promo p,
-.banner p {
+.banner :is(h2, p) {
   margin: 0;
 }
 .banner[data-tone="info"] {
@@ -443,6 +444,7 @@
   background: var(--color-danger-soft);
 }
 .banner-title {
+  font-size: 1rem;
   font-weight: 600;
 }
 
@@ -772,6 +774,7 @@
   aspect-ratio: 6/7;
   min-width: 0;
   overflow: hidden;
+  text-decoration: none;
   border-radius: var(--radius-xl);
   background: radial-gradient(ellipse at 45% 20%, var(--color-primary-soft), var(--color-surface-2) 95%);
   box-shadow: inset 0 0 0 1px var(--color-border);
@@ -870,10 +873,11 @@
   font-size: 0.8125rem;
   font-weight: 500;
 }
+/* Buy, Sell and Watch share the tile's width; Save is out of the flow. */
 .intents {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-1);
   margin: var(--space-1) 0 0;
 }
 .intents .primary,
@@ -883,8 +887,11 @@
   border-radius: var(--radius-lg);
   text-align: center;
   overflow-wrap: anywhere;
-  padding: var(--space-1) var(--space-2);
+  padding: var(--space-1) 0.125rem;
   font-size: 0.8125rem;
+}
+.market-part .intents > .ghost {
+  border: 1px solid var(--color-border);
 }
 .card-body .muted {
   font-size: 0.8125rem;

@@ -97,8 +97,8 @@ const SHOWN_CHOICES: usize = 6;
 const SEARCHED_CHOICES: usize = 8;
 /// A price filter's value (`readPriceFilter`), which the browser checks before sending it.
 const PRICE_PATTERN: &str = r"(0|[1-9][0-9]*)(\.[0-9]{1,2})?";
-/// Marketplace's saved-search settings (`productAlertSettingsHref`).
-const SAVED_SEARCH: &str = "/account/notifications?view=settings&section=product-alerts";
+/// The account's Product alerts (`productAlertSettingsHref`), which Watch on an item sets.
+const ALERTS: &str = "/account/notifications?view=settings&section=product-alerts";
 
 /// A failed read's results: none. A page with no read shows the filters, an error banner and a
 /// 502, as marketplace's does since chase-sets/chase-sets#10610.
@@ -362,8 +362,9 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
                     }
                     if failed {
                         <div class={Banner} data-tone="danger" role="alert">
-                            <p class={BannerTitle}>{t.page_error()}</p>
+                            <h2 id="search-results-heading" class={BannerTitle}>{t.page_results_error_title()}</h2>
                             <p>{t.page_results_error_description()}</p>
+                            <a class={Secondary} href={&screen.place().href(terms)}>{t.page_results_error_retry()}</a>
                         </div>
                     }
                     if !marked.is_empty() {
@@ -389,46 +390,44 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
     }
 }
 
-/// The same first-visit orientation rail as the public home, expressed for a visitor already in
-/// discovery. It keeps the marketplace useful when the catalog is sparse without inventing stock
-/// or personalization claims.
+/// The public home's orientation rail, for a visitor already in discovery: what is listed, what
+/// buyers want, and Watch. It promises only what the next page does.
 #[component(css = SearchPage)]
 fn DiscoveryOrientation(t: SearchMsg) -> impl Render {
-    let browse = url::Search { terms: Terms::default() };
+    let with = |activity| url::Search { terms: Terms { activity, ..Terms::default() } };
     let choices = vec![
         OrientationPath {
             glyph: platform::glyphs::SEARCH,
-            label: t.page_marketplace(),
-            detail: t.page_search_live_supply_compare_active_markets(),
-            action: t.page_all(),
-            destination: OrientationDestination::Href(Box::new(browse)),
-            cta: Some("discovery_orientation_browse"),
+            label: t.page_start_buy_title(),
+            detail: t.page_start_buy_description(),
+            action: t.page_start_buy_action(),
+            destination: OrientationDestination::Href(Box::new(with(Activity::Listings))),
+            cta: Some("discovery_orientation_buy"),
         },
         OrientationPath {
-            glyph: platform::glyphs::GRID,
-            label: t.home_featured_categories(),
-            detail: t.home_featured_categories_description(),
-            action: t.page_browse_categories(),
-            destination: OrientationDestination::Raw("#discovery-categories"),
-            cta: Some("discovery_orientation_categories"),
+            glyph: platform::glyphs::TAG,
+            label: t.page_start_sell_title(),
+            detail: t.page_start_sell_description(),
+            action: t.page_start_sell_action(),
+            destination: OrientationDestination::Href(Box::new(with(Activity::Offers))),
+            cta: Some("discovery_orientation_sell"),
         },
         OrientationPath {
             glyph: platform::glyphs::HEART,
-            label: t.page_save_this_search(),
-            detail: t.page_saved_search_recovery_description(),
-            action: t.page_save_search(),
-            // Account-specific settings stay a normal link so discovery never speculates about a
-            // visitor's private notification center.
-            destination: OrientationDestination::Raw(SAVED_SEARCH),
-            cta: Some("discovery_orientation_save"),
+            label: t.page_start_watch_title(),
+            detail: t.page_watch_description(),
+            action: t.page_watch_alerts(),
+            // Account settings stay a plain link, so discovery never fetches a visitor's ahead.
+            destination: OrientationDestination::Raw(ALERTS),
+            cta: Some("discovery_orientation_watch"),
         },
     ];
     html! {
         <OrientationRail
             title_id="marketplace-orientation-rail-title"
-            eyebrow={t.page_marketplace()}
-            title={t.page_browse_categories()}
-            description={t.page_search_live_supply_compare_active_markets()}
+            eyebrow={t.page_start_eyebrow()}
+            title={t.page_start_title()}
+            description={t.page_start_description()}
             choices={choices}
         />
     }
@@ -582,7 +581,7 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
         });
     html! {
         <div class={Hero}>
-            <ul id="discovery-categories" class={Chips} aria-label={t.page_browse_categories()}>
+            <ul class={Chips} aria-label={t.page_browse_categories()}>
                 <li>
                     <a
                         class={Chip}
@@ -634,9 +633,9 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
 #[component(css = SearchPage)]
 fn Filters<'a>(t: SearchMsg, screen: &'a SearchScreen, facets: &'a [Facet], summary: Option<&'a str>) -> impl Render {
     let terms = &screen.terms;
-    let counts = |slug: &str| {
-        screen.results.as_ref().and_then(|r| r.category_counts.iter().find(|c| c.slug == slug)).map_or(0, |c| c.count)
-    };
+    // A failed read counted nothing, which is not none.
+    let counts =
+        |slug: &str| screen.results.as_ref().map(|r| r.category_counts.iter().find(|c| c.slug == slug).map_or(0, |c| c.count));
     let action = screen.place().href(&Terms::default());
     let price_summary = [
         (!terms.price_min.is_empty()).then(|| format!("{}: {}", t.page_minimum_price(), money(t, &terms.price_min, "USD"))),
@@ -848,13 +847,18 @@ fn CategoryChoice<'a>(
     category: &'a SearchCategory,
     terms: &'a Terms,
     current: bool,
-    count: u64,
+    count: Option<u64>,
     waits: bool,
 ) -> impl Render {
     html! {
         <li data-waits={waits}>
             <a href={&category_destination(&category.slug, terms)} aria-current={current.then_some("page")}>
-                {t.page_category_count_label(crate::text::search_msg::PageCategoryCountLabel { category: &category.name, count })}
+                match count {
+                    Some(count) => {
+                        {t.page_category_count_label(crate::text::search_msg::PageCategoryCountLabel { category: &category.name, count })}
+                    }
+                    None => { {&category.name} }
+                }
             </a>
         </li>
     }
@@ -936,7 +940,7 @@ fn NoResults<'a>(t: SearchMsg, screen: &'a SearchScreen) -> impl Render {
     let fallback = ElementId::of(&SearchSubmitId);
     html! {
         <div class={Empty}>
-            <h2 class={EmptyTitle}>{t.page_no_items_found()}</h2>
+            <h2 id="search-results-heading" class={EmptyTitle}>{t.page_no_items_found()}</h2>
             <p class={Muted}>
                 if searched {
                     {t.page_try_adjusting_your_search_or_filters()}
@@ -955,10 +959,6 @@ fn NoResults<'a>(t: SearchMsg, screen: &'a SearchScreen) -> impl Render {
                     }
                 </ul>
             }
-            <div class={Promo}>
-                <p class={BannerTitle}>{t.page_saved_search_recovery_title()}</p>
-                <p>{t.page_saved_search_recovery_description()}</p>
-            </div>
             <p class={Actions}>
                 if !words.is_empty() {
                     <a
@@ -980,7 +980,6 @@ fn NoResults<'a>(t: SearchMsg, screen: &'a SearchScreen) -> impl Render {
                         {t.page_clear_all_filters()}
                     </a>
                 }
-                <a class={Secondary} href={&on_marketplace(SAVED_SEARCH)}>{t.page_save_search()}</a>
             </p>
         </div>
     }
@@ -1084,7 +1083,7 @@ fn ItemCard<'a>(t: SearchMsg, item: &'a SearchItem, index: usize, action: &'a st
     }
 }
 
-/// The results: close spellings or closest matches, the cards, Save this search and Load more.
+/// The results: close spellings or closest matches, the cards, what Watch does and Load more.
 #[component(css = SearchPage)]
 fn Found<'a>(t: SearchMsg, i: ItemMsg, screen: &'a SearchScreen, results: &'a SearchResults) -> impl Render {
     let terms = &screen.terms;
@@ -1113,9 +1112,9 @@ fn Found<'a>(t: SearchMsg, i: ItemMsg, screen: &'a SearchScreen, results: &'a Se
         }
         if terms.focused(&screen.category) {
             <div class={Promo}>
-                <p class={BannerTitle}>{t.page_save_this_search()}</p>
-                <p>{t.page_get_alerts_when_supply_matches()}</p>
-                <a class={Secondary} href={&on_marketplace(SAVED_SEARCH)}>{t.page_save_search()}</a>
+                <p class={BannerTitle}>{t.page_watch_prompt()}</p>
+                <p>{t.page_watch_description()}</p>
+                <a class={Secondary} href={&on_marketplace(ALERTS)}>{t.page_watch_alerts()}</a>
             </div>
         }
         <LoadMore t={t} place={screen.place()} terms={terms} shown={shown} cursor={cursor} failed={false} kept={None} />
