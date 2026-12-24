@@ -282,14 +282,21 @@ describe("agent activity reasons", () => {
     ).toEqual(failed);
   });
 
-  it("reads a handler's own admission refusal as other", async () => {
-    const refusing = Object.assign(() => ({ ok: true }), {
-      admit: async () => {
-        throw new Error("Dry runs are not supported.");
-      },
-    });
-    expect(await auditedReason({ name: read.name }, { toolHandlers: { [read.name]: refusing } })).toEqual(
-      denied("other"),
-    );
+  it("reads a handler's own admission refusal", async () => {
+    const refusals = [
+      // Payments' refusal for `payments.start-payment-method-setup`.
+      ["dryRun is not supported for payment method setup MCP writes yet.", "invalid-request"],
+      ["A refusal this set does not know.", "other"],
+    ] as const;
+    for (const [message, code] of refusals) {
+      const refusing = Object.assign(() => ({ ok: true }), {
+        admit: async () => {
+          throw new Error(message);
+        },
+      });
+      expect(await auditedReason({ name: read.name }, { toolHandlers: { [read.name]: refusing } }), message).toEqual(
+        denied(code),
+      );
+    }
   });
 });
