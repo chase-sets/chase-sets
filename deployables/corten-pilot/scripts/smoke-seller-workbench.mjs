@@ -720,10 +720,12 @@ async function steadyRows() {
   });
   await page.context().addCookies([{ name: "chase_sets_session", value: "seller", url: origin }]);
   await visit(page, imports);
-  const skipped = page.getByRole("main").getByRole("link", { name: "Open", exact: true });
+  // Each batch's link reads "Open" and is named after its batch.
+  const skipped = page.getByRole("main").getByRole("link", { name: /^Open / });
   const drawn = () =>
     skipped.evaluateAll((all) => all.filter((el) => el.checkVisibility({ contentVisibilityAuto: true })).length);
   const before = await drawn();
+  assert.ok(before < (await skipped.count()), "some rows start out of view and undrawn");
   await page.evaluate(() => {
     window.faded = [];
     addEventListener("transitionrun", (event) => {
@@ -734,7 +736,7 @@ async function steadyRows() {
   await expect(async () => {
     await page.mouse.wheel(0, 300);
     assert.ok((await drawn()) > before, "scrolling draws a skipped row");
-  }).toPass({ intervals: [50] });
+  }).toPass({ intervals: [50], timeout: 10_000 });
   for (let turn = 0; turn < 10; turn++) {
     await page.mouse.wheel(0, 300);
     await page.waitForTimeout(50);
