@@ -789,7 +789,7 @@
   width: 34%;
   padding-block: var(--space-3);
   font-weight: 400;
-  vertical-align: bottom;
+  vertical-align: top;
 }
 .carts tbody th {
   color: var(--color-text-secondary);
@@ -1228,7 +1228,7 @@
 @media (width < 48rem) {
   .home {
     gap: var(--space-3);
-    padding-bottom: var(--space-4);
+    padding-bottom: var(--space-2);
   }
   .section {
     gap: var(--space-3);
@@ -1263,6 +1263,17 @@
   }
   .sample {
     padding: var(--space-3);
+  }
+  .highlights {
+    gap: var(--space-3);
+  }
+  /* The draft's name and its terms share a row, and what it is sits under them. */
+  .draft {
+    justify-content: space-between;
+  }
+  .draft .note {
+    order: 1;
+    flex-basis: 100%;
   }
   /* The table says it on a phone: the same three cards in both carts. */
   .sample-head .note {
@@ -1394,6 +1405,20 @@
   align-content: start;
   gap: var(--space-3);
   min-width: 0;
+}
+@media (min-width: 64rem) {
+  /* Beside the form the closing question is the page's last word, so it is set like one. */
+  .section[data-section="final_cta"] .pitch {
+    align-content: center;
+    gap: var(--space-4);
+  }
+  .section[data-section="final_cta"] .pitch .section-title {
+    font-size: clamp(2.5rem, 4vw, 3.5rem);
+  }
+  .section[data-section="final_cta"] .pitch .muted {
+    max-width: 34ch;
+    font-size: 1.125rem;
+  }
 }
 
 /* The fee table: it scrolls in its box rather than the page on a narrow phone. */
