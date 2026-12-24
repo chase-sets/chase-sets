@@ -18260,7 +18260,7 @@ async fn a_policys_page_reads_the_policy_then_its_halt_changes_and_activity() {
         "Changed \u{b7} 2",
         "Held at your floor \u{b7} 1",
         "$10.00 \u{2192} $9.80",
-        "On hold \u{b7} 3 listings",
+        "Prices held \u{b7} 3 listings",
         "Show more activity",
     ] {
         assert!(words.contains(expected), "{expected}: {words}");

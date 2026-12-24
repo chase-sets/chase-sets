@@ -773,7 +773,7 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.column.evaluated": "Checked",
   "pricing.features.repricingPolicies.ui.activity.price.change": "{current} → {target}",
   "pricing.features.repricingPolicies.ui.activity.anchor.none": "No starting price",
-  "pricing.features.repricingPolicies.ui.activity.frozen": "On hold · {count} listings",
+  "pricing.features.repricingPolicies.ui.activity.frozen": "Prices held · {count} listings",
   "pricing.features.repricingPolicies.ui.activity.frozen.until": "Resumes {frozenUntil}",
   "pricing.features.repricingPolicies.ui.activity.more": "Show more activity",
   "pricing.features.repricingPolicies.ui.activity.empty.title": "No activity yet",
@@ -798,7 +798,7 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.skip.domainNoOp": "No change needed",
   "pricing.features.repricingPolicies.ui.activity.skip.policyPreconditionFailed":
     "The policy changed or was stopped during the check",
-  "pricing.features.repricingPolicies.ui.activity.skip.spiralBreakerFrozen": "On hold: prices kept moving the same way",
+  "pricing.features.repricingPolicies.ui.activity.skip.spiralBreakerFrozen": "Price held after repeated moves the same way",
   "pricing.features.repricingPolicies.ui.activity.skip.resumeHysteresis":
     "Waiting for prices to stay available before it goes back on sale",
   "pricing.features.repricingPolicies.ui.activity.skip.repauseCooldown":
@@ -807,7 +807,7 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.filterName.changed": "Changed",
   "pricing.features.repricingPolicies.ui.activity.filterName.pausedForMissingInput": "Paused with no starting price",
   "pricing.features.repricingPolicies.ui.activity.filterName.floorBinding": "Held at your floor",
-  "pricing.features.repricingPolicies.ui.activity.filterName.spiralBreaker": "On hold after repeated moves",
+  "pricing.features.repricingPolicies.ui.activity.filterName.spiralBreaker": "Held after repeated moves",
   "pricing.features.repricingPolicies.ui.activity.stratum.lowestManualListing": "Lowest listing priced by hand",
   "pricing.features.repricingPolicies.ui.activity.stratum.manualListingPercentile":
     "A percentile of listings priced by hand",

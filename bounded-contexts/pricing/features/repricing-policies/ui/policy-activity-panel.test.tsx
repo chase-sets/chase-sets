@@ -85,7 +85,7 @@ describe("PricingRepricingActivityPanel", () => {
     expect(within(filters).getByRole("button", { name: "Held at your floor · 2,341" })).toBeTruthy();
     expect(within(filters).getByRole("button", { name: "Daily change limit reached · 12" })).toBeTruthy();
     expect(within(filters).getByRole("button", { name: "Paused with no starting price · 7" })).toBeTruthy();
-    expect(within(filters).getByRole("button", { name: "On hold after repeated moves · 0" })).toBeTruthy();
+    expect(within(filters).getByRole("button", { name: "Held after repeated moves · 0" })).toBeTruthy();
     // "All activity" plus one toggle per filter, in the API's order.
     expect(within(filters).getAllByRole("button")).toHaveLength(repricingActivityFilterOrder.length + 1);
 
@@ -185,7 +185,7 @@ describe("PricingRepricingActivityPanel", () => {
 
     // DataTable renders each row as a table row and as a stacked mobile card.
     for (const frozen of screen.getAllByTestId("repricing-activity-frozen")) {
-      expect(frozen.textContent).toBe("On hold · 1,204 listings");
+      expect(frozen.textContent).toBe("Prices held · 1,204 listings");
     }
     expect(screen.getByTestId("repricing-activity").textContent).toContain("Resumes ");
   });
