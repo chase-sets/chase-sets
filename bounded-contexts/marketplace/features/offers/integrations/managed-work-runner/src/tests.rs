@@ -217,7 +217,7 @@ fn work_is_claimed_for_a_minute_and_goes_on_after_the_last_offer_taken() {
 fn work_that_does_not_read_ends_the_pass_and_an_impossible_time_is_due() {
     let requested = json!({
         "catalogItemId": "cat_1", "productId": "p", "afterOfferId": "", "status": "pending",
-        "availableAt": "not a time",
+        "availableAt": "2026-13-01T00:00:00.000Z",
     });
     // `Date.parse` of it is NaN, which no comparison finds later than now.
     assert!(Work::read(requested.clone()).unwrap().due(0));
@@ -233,6 +233,9 @@ fn work_that_does_not_read_ends_the_pass_and_an_impossible_time_is_due() {
             "{key}"
         );
     }
+    // One only V8 could tell is refused rather than guessed.
+    let odd = with(requested, json!({ "availableAt": "not a time" }));
+    assert!(Work::read(odd).is_err());
     assert!(Work::read(json!([])).is_err());
 }
 
