@@ -1,11 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import {
   createPostgresEventStore,
@@ -27,7 +24,6 @@ import { activateFixture, connectFixture, createConnectionHarness, testContext }
 const baseUrl = process.env.TEST_DATABASE_URL;
 if (!baseUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is required for Channels closure DB tests in CI.");
 const describeDb = baseUrl ? describe : describe.skip;
-const names = ["channels", "marketplace"] as const;
 const consumer = { storeId: "synthetic-connection-terminal", incarnation: "synthetic-connection-terminal-v1" };
 const target = { accountId: "acc_owner", connectionId: "connection_1" };
 const input = { ...target, consumer };
@@ -44,25 +40,22 @@ const writers = [
 type Writer = (typeof writers)[number];
 
 describeDb("Connection acknowledged epoch closure", () => {
-  let pools: Record<(typeof names)[number], PgTransactionalPool>;
+  let snapshots: MultiContextTestSnapshots<"channels" | "marketplace"> | undefined;
   let pool: PgTransactionalPool;
   let terminalPool: PgTransactionalPool;
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(baseUrl!, names, "channels_connection_closure");
-    await ensureMultiContextTestDatabases(baseUrl!, urls);
-    pools = createMultiContextTestPools(urls);
-    pool = pools.channels;
-    terminalPool = pools.marketplace;
+    snapshots = await createMultiContextTestSnapshots(baseUrl!, "channels_connection_closure", {
+      channels: (prepared) => bootstrapContextDatabase(channelsModule, prepared),
+      marketplace: async (prepared) => {
+        await prepared.query(eventCorePostgresSchemaSql);
+        await initializeConfigurationConsumer(prepared, consumer);
+      },
+    });
   });
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await bootstrapContextDatabase(channelsModule, pool);
-    await terminalPool.query(eventCorePostgresSchemaSql);
-    await initializeConfigurationConsumer(terminalPool, consumer);
+    ({ channels: pool, marketplace: terminalPool } = await snapshots!.restore());
   });
-  afterAll(async () => {
-    if (pools) await closeMultiContextTestPools(pools);
-  });
+  afterAll(async () => snapshots?.close());
 
   async function fixture(writer: Writer) {
     const raw = createPostgresEventStore({ pool });

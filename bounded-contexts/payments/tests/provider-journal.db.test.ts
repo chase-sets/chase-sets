@@ -2,11 +2,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { Hono } from "hono";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
@@ -70,28 +67,28 @@ function customerRequest(owner = accountId): ReserveProviderWrite {
 }
 
 describe("deployed provider journal J1-J6 (synthetic DB proof)", () => {
+  let snapshots: MultiContextTestSnapshots<"payments"> | undefined;
   let pools: Readonly<Record<"payments", PgTransactionalPool>>;
   let journal: EvidenceWindowProviderWrite;
   let correlation: ProviderWriteCorrelation;
   beforeAll(async () => {
     if (!adminDatabaseUrl) throw new Error("TEST_DATABASE_URL is required for provider journal DB proof.");
-    const urls = createMultiContextTestDatabaseUrls(adminDatabaseUrl, ["payments"], "provider_journal");
-    await ensureMultiContextTestDatabases(adminDatabaseUrl, urls);
-    pools = createMultiContextTestPools(urls);
+    snapshots = await createMultiContextTestSnapshots(adminDatabaseUrl, "provider_journal", {
+      payments: async (pool) => {
+        await pool.query(platformControlPlaneSchemaSql);
+        await bootstrapContextDatabase(paymentsModule, pool);
+      },
+    });
   });
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await pools.payments.query(platformControlPlaneSchemaSql);
-    await bootstrapContextDatabase(paymentsModule, pools.payments);
+    pools = await snapshots!.restore();
     const registration = createPostgresEvidenceWindowRegistration(pools.payments);
     await registration.open({ windowId, retentionSeconds: 3600 });
     correlation = createEvidenceWindowCorrelation(registration);
     journal = createPostgresEvidenceWindowProviderWrite(pools.payments);
   });
   afterEach(() => vi.unstubAllGlobals());
-  afterAll(async () => {
-    if (pools) await closeMultiContextTestPools(pools);
-  });
+  afterAll(async () => snapshots?.close());
 
   function gateway(store = journal) {
     return createStripePaymentProcessorGateway({
