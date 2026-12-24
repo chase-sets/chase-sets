@@ -710,6 +710,8 @@ async function panels(width, theme) {
     ["purchase-arrived", "shopper", "/account/purchases/ord_arrived"],
     ["sale-waiting", "merchant", "/account/sales/ord_open"],
     ["sale-sold", "merchant", "/account/sales/ord_sold"],
+    ["sale-waiting-money", "merchant", "/account/sales/ord_open", "What you’ll be paid"],
+    ["sale-sold-money", "merchant", "/account/sales/ord_sold", "What you’re paid"],
     ["channels", "channeler", "/account/channels"],
     ["channel-sync", "channeler", "/account/channels/publication/conn_active"],
     ["channel-sync-new", "channeler", "/account/channels/publication/conn_new"],

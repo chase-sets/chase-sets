@@ -22687,7 +22687,7 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
     let failed = blocked("pyo_failed");
     let words = text(&failed);
     assert!(words.contains("$9.73 Failed") && words.contains("Reason: Bank account temporarily unavailable"), "{words}");
-    assert!(words.contains("The money is back in your available balance."), "{words}");
+    assert!(words.contains("The money is back in your balance."), "{words}");
     assert!(words.contains("You can’t request another payout for a week"), "{words}");
     assert!(failed.contains(r#"href="/account/desk/settings?mode=manage""#) && !failed.contains("<form"), "{failed}");
     let moving = blocked("pyo_moving");
@@ -22895,7 +22895,7 @@ async fn a_wallet_adjustment_the_address_names_opens_its_breakdown() {
     }
     let (_, _, html) = pilot.send(get(&format!("{MONEY}?drawer=wallet-adjustment&entity=WADJ-1"), Some("banker"))).await;
     let shown = text(&html);
-    assert!(shown.contains("Amount +$30.00") && shown.contains("Available balance after $30.00"), "{shown}");
+    assert!(shown.contains("Amount +$30.00") && shown.contains("Balance after $30.00"), "{shown}");
     let (status, _, html) = pilot.send(get(&format!("{MONEY}?drawer=wallet-adjustment&entity=WADJ-9"), Some("banker"))).await;
     assert_eq!(status, StatusCode::OK, "one the account has not is the page without it");
     assert!(!html.contains("Balance correction WADJ-9"), "{html}");
@@ -22983,7 +22983,7 @@ async fn a_payouts_page_shows_its_status_amounts_moments_and_timeline() {
     let words = text(&html);
     assert!(words.contains("This payout failed") && words.contains("Reason: Bank account temporarily unavailable"), "{words}");
     // This page does not read the wallet, so it says where the money goes, not that it is there.
-    assert!(words.contains("its money goes back to your available balance") && !words.contains("The money is back"), "{words}");
+    assert!(words.contains("its money goes back to your balance") && !words.contains("The money is back"), "{words}");
     assert!(words.contains("Would have been sent $9.73") && !words.contains("You get"), "{words}");
     assert!(html.contains(r#"href="/account/desk/settings?mode=manage""#), "Check payout account: {html}");
     assert!(html.contains(r#"href="/account/support""#), "Contact support is the pilot's: {html}");
@@ -25650,7 +25650,7 @@ async fn confirming_sends_the_kept_review_to_checkout_which_hands_it_off_and_the
     assert!(page.contains("The offers below are accepted and your new listings are published."), "{page}");
     // An accepted offer is an order its buyer has yet to pay for: the page says what to wait for,
     // and promises no payout.
-    assert!(page.contains("Each buyer now has to pay. Your sales show when an order is paid and ready to pack."), "{page}");
+    assert!(page.contains("Each buyer now has to pay. Your sales show which orders are paid and ready to pack."), "{page}");
     assert!(
         page.contains(
             "Wait for each buyer to pay before you ship. An order that isn’t paid in time is cancelled. When a buyer pays, what you get for that order goes to your balance as pending."

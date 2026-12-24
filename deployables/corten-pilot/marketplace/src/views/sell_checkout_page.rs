@@ -889,7 +889,13 @@ pub fn SellConfirmationPage<'a>(
         <div class={Layout}>
             <div class={Main}>
                 <section class={(Card, Section)} aria-labelledby="sell-confirmation-lines">
-                    <h2 id="sell-confirmation-lines" class={PartTitle}>{s.page_latest_confirmation_line_outcomes()}</h2>
+                    <h2 id="sell-confirmation-lines" class={PartTitle}>
+                        if sold || listed {
+                            {s.page_latest_confirmation_line_outcomes()}
+                        } else {
+                            {p.sale_review_kept_items()}
+                        }
+                    </h2>
                     <ul class={Lines}>
                         for line in &summary.line_outcomes {
                             <li class={Line}>

@@ -1128,8 +1128,9 @@
     "accept_text": "When you confirm, we accept your selected offers and publish any new listings. Each buyer then has to pay before you ship. An order that isn’t paid in time is cancelled.",
     "payout_ready": "Money from a sale goes to your balance first. Payouts you request go to your saved account.",
     "sells_now": "{sold} of {total} sell in this sale",
-    "confirmed_offers": "The offers below are accepted. Each buyer now has to pay. Your sales show when an order is paid and ready to pack.",
-    "confirmed_both": "The offers below are accepted and your new listings are published. Each buyer now has to pay. Your sales show when an order is paid and ready to pack.",
+    "confirmed_offers": "The offers below are accepted. Each buyer now has to pay. Your sales show which orders are paid and ready to pack.",
+    "confirmed_both": "The offers below are accepted and your new listings are published. Each buyer now has to pay. Your sales show which orders are paid and ready to pack.",
+    "kept_items": "Your items",
     "next": "Wait for each buyer to pay before you ship. An order that isn’t paid in time is cancelled. When a buyer pays, what you get for that order goes to your balance as pending."
   },
   "submitted_offers": {
@@ -2190,7 +2191,7 @@
     "confirm": {
       "title": "Check your payout",
       "account": "It goes to your saved payout account.",
-      "after": "You’ll have {amount} left in your available balance.",
+      "after": "You’ll have {amount} left in your balance.",
       "blocked": "You can’t request this payout",
       "confirm": "Confirm payout",
       "edit": "Change it",
@@ -2216,8 +2217,8 @@
     },
     "look": {
       "failed": "This payout didn’t reach your payout account.",
-      "returned": "The money is back in your available balance.",
-      "returns": "When a payout fails, its money goes back to your available balance.",
+      "returned": "The money is back in your balance.",
+      "returns": "When a payout fails, its money goes back to your balance.",
       "wait": "You can’t request another payout for a week after one fails.",
       "unconfirmed": "It was sent, but we don’t have confirmation yet.",
       "delayed": "It hasn’t been sent yet. You can’t request another payout until it is.",
@@ -2272,7 +2273,7 @@
       "amount": "Amount",
       "reason": "Reason",
       "requested": "Requested",
-      "after": "Available balance after",
+      "after": "Balance after",
       "close": "Close"
     },
     "payout": {
@@ -2313,7 +2314,7 @@
     "check_failed": "We couldn’t check your payout setup",
     "ready": {
       "title": "Payouts are ready",
-      "note": "You can request a payout from your available balance.",
+      "note": "You can request a payout from your balance.",
       "action": "Request a payout"
     },
     "start": {
