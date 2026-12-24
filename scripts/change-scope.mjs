@@ -228,6 +228,8 @@ const cortenPilotCheckPatterns = [
   /^\.github\/actions\/corten-pilot-check\//,
   boundedContextManifest,
   /^bounded-contexts\/discovery\/features\/item-detail\/domain\/rail-analytics-vocabulary\.json$/,
+  // The marketplace's option labels are tested against Catalog's list.
+  /^bounded-contexts\/catalog\/features\/dimensions\/api\/seed\.ts$/,
 ];
 // The source-context wake registry is a static aggregate over per-context
 // shard modules plus a shared entry builder. Every member of that file

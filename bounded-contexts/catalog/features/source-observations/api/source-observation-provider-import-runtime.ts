@@ -99,11 +99,13 @@ export async function linkReviewedCatalogItemReferences(input: {
   items: CatalogItemServices;
   refresh: ReviewedCatalogItemReferenceRefresh;
   context: EventStoreContext;
+  signal?: AbortSignal | undefined;
 }): Promise<Readonly<{ linked: number; alreadyLinked: number; refused: number }>> {
   let linked = 0;
   let alreadyLinked = 0;
   let refused = 0;
   for (const reference of input.refresh.references) {
+    input.signal?.throwIfAborted();
     try {
       const result = await input.items.commandHandler({
         streamId: `catalog.item-${input.refresh.catalogItemId}`,
@@ -551,6 +553,7 @@ export function createSourceObservationProviderImportRuntime({
                   items,
                   refresh,
                   context: input.context,
+                  signal,
                 });
                 reviewedCatalogItemReferencesRefreshed += result.linked;
                 reviewedCatalogItemReferencesAlreadyLinked += result.alreadyLinked;

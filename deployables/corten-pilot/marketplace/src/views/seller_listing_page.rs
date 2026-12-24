@@ -20,7 +20,7 @@ use platform::{
     ui::stack::{Gap, Stack as KitStack},
 };
 
-use super::{listing_page::options, on_marketplace};
+use super::{on_marketplace, product_options::options};
 use crate::{
     api::{EvidenceReadiness, FeeHistoryEntry, GalleryImage, ListingPhoto, SellerListing, TermsPreview},
     app::url,
@@ -292,9 +292,16 @@ pub fn SellerListingPage<'a>(
                         <div>
                             <dt>{term(t.page_quantity_cap())}</dt>
                             <dd>
-                                {l.quantity_cap}
-                                if let Some(left) = l.left_in_stock() {
-                                    " \u{b7} " <span class={Hint}>{p.seller_listings_left_in_stock(left)}</span>
+                                if l.offers_all_stock() {
+                                    {p.seller_listings_all_in_stock()}
+                                    if let Some(available) = l.visible_quantity.filter(|_| l.status == "active") {
+                                        " \u{b7} " <span class={Hint}>{p.seller_listings_available(available)}</span>
+                                    }
+                                } else {
+                                    {l.quantity_cap}
+                                    if let Some(left) = l.left_in_stock() {
+                                        " \u{b7} " <span class={Hint}>{p.seller_listings_left_in_stock(left)}</span>
+                                    }
                                 }
                             </dd>
                         </div>
@@ -323,7 +330,13 @@ pub fn SellerListingPage<'a>(
                         </div>
                         <div>
                             <dt>{term(t.page_quantity_cap())}</dt>
-                            <dd>{l.quantity_cap}</dd>
+                            <dd>
+                                if l.offers_all_stock() {
+                                    {p.seller_listings_all_in_stock()}
+                                } else {
+                                    {l.quantity_cap}
+                                }
+                            </dd>
                         </div>
                         <div class={Total}>
                             <dt>{term(t.page_seller_net())}</dt>
@@ -793,7 +806,7 @@ fn UpdateForms<'a>(t: SellerListingMsg, p: Pilot, id: &'a str, screen: &'a Listi
     let l = &screen.listing;
     let e = &screen.edits;
     let price = e.price_amount.as_deref().unwrap_or(&l.price_amount);
-    let cap = e.quantity_cap.clone().unwrap_or_else(|| l.quantity_cap.to_string());
+    let cap = e.quantity_cap.clone().unwrap_or_else(|| if l.follows_stock { String::new() } else { l.quantity_cap.to_string() });
     let limit = |n: Option<u64>| n.map(|n| n.to_string()).unwrap_or_default();
     let [per_order, per_day, per_customer] = e
         .limits
@@ -880,12 +893,12 @@ fn UpdateForms<'a>(t: SellerListingMsg, p: Pilot, id: &'a str, screen: &'a Listi
                             min="1"
                             step="1"
                             inputmode="numeric"
-                            required
+                            placeholder={p.seller_listings_all_in_stock()}
                             {..qe.aria(f.quantity_cap)}
                         >
                     </label>
                     {qe.message(f.quantity_cap)}
-                    <p class={Hint}>{t.page_quantity_cap_exposure_copy()}</p>
+                    <p class={Hint}>{t.page_quantity_cap_exposure_copy()} " " {p.seller_listing_all_in_stock_hint()}</p>
                     <button class={(Button, Secondary)} type="submit" disabled={screen.blocked()}>
                         {t.page_save_quantity_cap()}
                     </button>

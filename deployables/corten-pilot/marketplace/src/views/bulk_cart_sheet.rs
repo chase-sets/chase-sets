@@ -8,7 +8,7 @@ use platform::ui::{
     motion::{Effect, Motion},
 };
 
-use super::{on_marketplace, srcset_on_marketplace};
+use super::{on_marketplace, product_options::options_text, srcset_on_marketplace};
 use crate::{
     api::{BulkCartLine, BulkCartSkipped},
     app::url,
@@ -196,7 +196,9 @@ fn PreviewLines<'a>(lines: &'a [BulkCartLine]) -> impl Render {
                         <div>
                             <strong>{&line.title}</strong>
                             if let Some(text) = &line.subtitle { <p class={Muted}>{text}</p> }
-                            if let Some(summary) = &line.product_summary { <p class={Variant}>{summary}</p> }
+                            if let Some(summary) = &options_text(line.product_summary.as_deref()) {
+                                <p class={Variant}>{summary}</p>
+                            }
                         </div>
                         <span class={Quantity}>{p.match_review_quantity(line.quantity)}</span>
                     </li>

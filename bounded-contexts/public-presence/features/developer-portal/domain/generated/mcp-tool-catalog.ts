@@ -3565,7 +3565,6 @@ export const mcpToolCatalog = [
         "inventoryItemId",
         "priceAmount",
         "priceCurrencyCode",
-        "quantityCap",
         "idempotencyKey",
         "requestHash",
         "confirmationText",
@@ -3589,7 +3588,7 @@ export const mcpToolCatalog = [
         },
         quantityCap: {
           type: "integer",
-          description: "Maximum listed quantity.",
+          description: "Most units to offer. Leave it out to offer everything in stock, including stock added later.",
         },
         purchaseLimits: {
           type: "object",
