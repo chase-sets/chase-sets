@@ -7,11 +7,13 @@ use corten::prelude::*;
 use corten::script::ElementId;
 use platform::ui::motion::{Effect, Motion, SheetGrip};
 use platform::{
+    buttons::{ghost, outline, primary},
     numeric_value::MoneyDisplay,
     search::{SearchBox, SearchGlyph},
     surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        button::{Button, ButtonSize, ButtonVariant},
         icon::Icon,
         input::Input,
         missing_picture::MissingPicture,
@@ -40,6 +42,12 @@ use crate::{
 };
 
 corten::script::script!(pub mod handlers = "search.js");
+
+/// A shelf's way on, as text a button's height.
+const LINK: Button = Button { variant: ButtonVariant::Link, size: ButtonSize::Md };
+
+/// One mark in a square, without a fill of its own.
+const MARK: Button = Button { variant: ButtonVariant::Ghost, size: ButtonSize::Icon };
 
 /// The form every choice is in.
 #[derive(Id)]
@@ -322,11 +330,11 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
                             for (name, value) in &bulk_pairs {
                                 <input type="hidden" name={name} value={value}>
                             }
-                            <button type="submit" class={Secondary}>{t.page_add_matching_to_cart()}</button>
+                            <button type="submit" class={outline()}>{t.page_add_matching_to_cart()}</button>
                         </form>
                     }
                     <a
-                        class={Secondary}
+                        class={outline()}
                         href={&url::Search { terms: Terms::default() }.href()}
                         data-keep-place
                         on:click={handlers::refine(event, target, fallback.clone())}
@@ -366,13 +374,13 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
                         <div class={Banner} data-tone="danger" role="alert">
                             <h2 id="search-results-heading" class={BannerTitle}>{t.page_results_error_title()}</h2>
                             <p>{t.page_results_error_description()}</p>
-                            <a class={Secondary} href={&screen.place().href(terms)}>{t.page_results_error_retry()}</a>
+                            <a class={outline()} href={&screen.place().href(terms)}>{t.page_results_error_retry()}</a>
                         </div>
                     }
                     if !marked.is_empty() {
                         <div class={Banner} data-tone="info">
                             <p class={BannerTitle}>{t.page_interpretation_applied(&marked.join(", "))}</p>
-                            <button type="button" class={Secondary} on:click={handlers::dismiss(target)}>
+                            <button type="button" class={outline()} on:click={handlers::dismiss(target)}>
                                 {t.page_interpretation_dismiss()}
                             </button>
                         </div>
@@ -442,7 +450,7 @@ fn FiltersButton(t: SearchMsg, count: usize) -> impl Render {
         <button
             id={SearchFilterTriggerId}
             type="button"
-            class={Secondary}
+            class={(ghost(), Opener)}
             commandfor={SearchFiltersId}
             command="show-modal"
         >
@@ -497,7 +505,7 @@ fn WordsBox<'a>(t: SearchMsg, terms: &'a Terms, home: bool, placeholder: &'a str
                 type="submit"
                 form={SearchFormId}
                 formaction={home.then(|| Place::Search.href(&Terms::default()))}
-                class={Primary}
+                class={(MARK, Submit)}
                 data-keep-place
             >
                 <span class={SubmitIcon} aria-hidden="true"><Icon glyph={platform::glyphs::CHEVRON_RIGHT} /></span>
@@ -673,7 +681,7 @@ fn Filters<'a>(t: SearchMsg, screen: &'a SearchScreen, facets: &'a [Facet], summ
                     if let Some(summary) = summary {
                         <p class={Muted}>{summary}</p>
                     }
-                    <button type="button" class={Close} commandfor={SearchFiltersId} command="close">
+                    <button type="button" class={(ghost(), Close)} commandfor={SearchFiltersId} command="close">
                         {t.page_close_filters()}
                     </button>
                 </div>
@@ -807,14 +815,14 @@ fn Filters<'a>(t: SearchMsg, screen: &'a SearchScreen, facets: &'a [Facet], summ
                 <div class={FiltersFoot}>
                     <a
                         id={SearchRailClearId}
-                        class={Secondary}
+                        class={outline()}
                         href={&url::Search { terms: Terms::default() }.href()}
                         data-keep-place
                         on:click={handlers::clearRail(event, target, ElementId::of(&SearchSubmitId))}
                     >
                         {t.page_clear_all()}
                     </a>
-                    <button id={SearchRailApplyId} type="submit" class={Primary}>{t.page_show_results()}</button>
+                    <button id={SearchRailApplyId} type="submit" class={primary()}>{t.page_show_results()}</button>
                 </div>
             </form>
         </dialog>
@@ -968,7 +976,7 @@ fn NoResults<'a>(t: SearchMsg, screen: &'a SearchScreen) -> impl Render {
             <p class={Actions}>
                 if !words.is_empty() {
                     <a
-                        class={Secondary}
+                        class={outline()}
                         href={&clear_words}
                         data-keep-place
                         on:click={handlers::refine(event, target, fallback.clone())}
@@ -978,7 +986,7 @@ fn NoResults<'a>(t: SearchMsg, screen: &'a SearchScreen) -> impl Render {
                 }
                 if terms.narrowed() || !screen.category.is_empty() {
                     <a
-                        class={Secondary}
+                        class={outline()}
                         href={&clear_filters}
                         data-keep-place
                         on:click={handlers::refine(event, target, fallback.clone())}
@@ -1005,7 +1013,7 @@ fn Shelf<'a>(t: SearchMsg, shelf: &'a HomeShelf) -> impl Render {
                         <h2 id="home-arrivals-heading" class={ResultsTitle}>{t.home_new_arrivals()}</h2>
                         <p class={Muted}>{t.home_new_arrivals_description()}</p>
                     </div>
-                    <a class={Secondary} href={&newest}>{t.home_browse_all_new_arrivals()}</a>
+                    <a class={LINK} href={&newest}>{t.home_browse_all_new_arrivals()}</a>
                 </div>
                 <ItemCards t={t} items={&shelf.arrivals} action={t.home_view_item()} from={Some(t.home_from())} />
             </section>
@@ -1027,7 +1035,7 @@ fn Shelf<'a>(t: SearchMsg, shelf: &'a HomeShelf) -> impl Render {
                                 <p class={Description}>{description}</p>
                             }
                             <p class={Muted}>{t.home_item_count(category.item_count)}</p>
-                            <a class={Secondary} href={&category_destination(&category.slug, &Terms::default())}>
+                            <a class={outline()} href={&category_destination(&category.slug, &Terms::default())}>
                                 {t.home_browse_category(&category.name)}
                             </a>
                         </li>
@@ -1083,7 +1091,7 @@ fn ItemCard<'a>(t: SearchMsg, item: &'a SearchItem, index: usize, action: &'a st
                         <span class={Strong}>{price}</span>
                     </p>
                 }
-                <p class={Intents}><a class={Primary} href={&href}>{action}</a></p>
+                <p class={Intents}><a class={LINK} href={&href}>{action}</a></p>
             </div>
         </li>
     }
@@ -1120,7 +1128,7 @@ fn Found<'a>(t: SearchMsg, i: ItemMsg, screen: &'a SearchScreen, results: &'a Se
             <div class={Promo}>
                 <p class={BannerTitle}>{t.page_watch_prompt()}</p>
                 <p>{t.page_watch_description()}</p>
-                <a class={Secondary} href={&on_marketplace(ALERTS)}>{t.page_watch_alerts()}</a>
+                <a class={outline()} href={&on_marketplace(ALERTS)}>{t.page_watch_alerts()}</a>
             </div>
         }
         <LoadMore t={t} place={screen.place()} terms={terms} shown={shown} cursor={cursor} failed={false} kept={None} />
@@ -1191,7 +1199,7 @@ pub fn LoadMore<'a>(
                     <p>{t.page_load_more_error_description()}</p>
                 </div>
             }
-            <button class={Secondary}>
+            <button class={outline()}>
                 if failed { {t.page_retry_loading_results()} } else { {t.page_load_more_results()} }
             </button>
         </form>
@@ -1311,13 +1319,13 @@ pub fn ResultMarket<'a>(t: SearchMsg, i: ItemMsg, item: &'a SearchItem, terms: &
             }
             <div class={Intents}>
                 if listings > 0 {
-                    <a class={Primary} href={&buy} aria-label={t.page_buy()}>{t.page_buy_intent()}</a>
-                    <a class={Ghost} href={&sell} aria-label={t.page_sell()}>{t.page_sell_intent()}</a>
+                    <a class={primary()} href={&buy} aria-label={t.page_buy()}>{t.page_buy_intent()}</a>
+                    <a class={outline()} href={&sell} aria-label={t.page_sell()}>{t.page_sell_intent()}</a>
                 } else {
-                    <a class={Primary} href={&sell} aria-label={t.page_sell()}>{t.page_sell_intent()}</a>
-                    <a class={Ghost} href={&buy} aria-label={t.page_buy()}>{t.page_buy_intent()}</a>
+                    <a class={primary()} href={&sell} aria-label={t.page_sell()}>{t.page_sell_intent()}</a>
+                    <a class={outline()} href={&buy} aria-label={t.page_buy()}>{t.page_buy_intent()}</a>
                 }
-                <a class={Ghost} href={&watch} aria-label={t.page_watch()}>{t.page_watch_intent()}</a>
+                <a class={outline()} href={&watch} aria-label={t.page_watch()}>{t.page_watch_intent()}</a>
                 <SaveItem i={i} identity={&identity} action={&save} address={&address} from={from} />
             </div>
         </div>
@@ -1334,7 +1342,7 @@ fn SaveItem<'a>(i: ItemMsg, identity: &'a str, action: &'a str, address: &'a [(S
             }
             <input type="hidden" name={saving::field::PREPARE} value="1">
             <input type="hidden" name={saving::field::FROM} value={from}>
-            <button type="submit" class={Ghost} aria-label={&i.saved_accessible(identity).to_string()}>
+            <button type="submit" class={MARK} aria-label={&i.saved_accessible(identity).to_string()}>
                 <Icon glyph={platform::glyphs::HEART} />
                 <span class={VisuallyHidden {}}>{i.saved_button()}</span>
             </button>
