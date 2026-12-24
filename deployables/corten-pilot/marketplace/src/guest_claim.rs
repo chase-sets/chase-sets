@@ -265,6 +265,12 @@ async fn claim_with_link(
     };
     let (t, p): (PaymentMsg, Pilot) = (req.t(), req.t());
     let (status, title, says, next) = match error.status() {
+        Some(StatusCode::UNAUTHORIZED | StatusCode::BAD_REQUEST) if viewer.is_some() => (
+            StatusCode::UNAUTHORIZED,
+            p.guest_claim_link_expired_title(),
+            p.guest_claim_link_expired_account(),
+            views::NoticeNext::Purchases,
+        ),
         Some(StatusCode::UNAUTHORIZED | StatusCode::BAD_REQUEST) => (
             StatusCode::UNAUTHORIZED,
             p.guest_claim_link_expired_title(),

@@ -22,6 +22,10 @@ pub struct RestockFormId<'a>(pub &'a str);
 #[derive(Id, Clone, Copy)]
 pub struct WriteOffFormId<'a>(pub &'a str);
 
+/// A decision's item, which its links are about.
+#[derive(Id, Clone, Copy)]
+pub struct DecisionItemId<'a>(pub &'a str);
+
 /// A decision form's values and what is wrong with them.
 #[derive(Clone, Debug)]
 pub struct DecisionDraft {
@@ -111,15 +115,15 @@ pub fn DecisionCard<'a>(
                 </span>
             </div>
             <div class={Item}>
-                <p class={Title}>{title}</p>
+                <p id={DecisionItemId(id)} class={Title}>{title}</p>
                 if let Some(subtitle) = &decision.item_subtitle {
                     <p class={Muted}>{subtitle}</p>
                 }
                 <p class={(Muted, Small)}>{when(t, &decision.pending_at)}</p>
             </div>
             <div class={Links}>
-                <a class={outline()} href={order}>{t.queue_view_order()}</a>
-                <a class={outline()} href={ledger}>{t.queue_view_ledger()}</a>
+                <a class={outline()} href={order} aria-describedby={DecisionItemId(id)}>{t.queue_view_order()}</a>
+                <a class={outline()} href={ledger} aria-describedby={DecisionItemId(id)}>{t.queue_view_ledger()}</a>
             </div>
             if let Some(reason) = &decision.return_reason {
                 <p class={Reason}>{reason}</p>

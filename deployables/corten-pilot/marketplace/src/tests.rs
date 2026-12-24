@@ -4828,8 +4828,8 @@ async fn the_restock_list_shows_each_decision_and_data_clients_get_the_screen() 
         "Twilight Masquerade Elite Trainer Box",
         "Mar 22, 2026, 12:00 PM UTC",
         "Carrier return to sender",
-        r#"href="http://localhost:7753/account/sales/ord_1">View order</a>"#,
-        r#"href="http://localhost:7753/account/inventory/items/inv_1">View stock history</a>"#,
+        r#"href="http://localhost:7753/account/sales/ord_1" aria-describedby="decision-item-rstk_1">View order</a>"#,
+        r#"href="http://localhost:7753/account/inventory/items/inv_1" aria-describedby="decision-item-rstk_1">View stock history</a>"#,
         r#"name="expected_version" value="2""#,
         "Damage note",
     ] {
@@ -31183,6 +31183,12 @@ async fn a_paid_guest_order_is_saved_to_an_account_with_a_passkey_or_a_claim_lin
     let (status, _, html) = pilot.send(get("/checkout/claim/pay_paid?claimContinuation=cc_old", None)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{html}");
     assert!(text(&html).contains("This link to save your order doesn’t work any more."), "{html}");
+    // Someone signed in is sent to their purchases, not to sign in again.
+    let (status, _, html) = pilot.send(get("/checkout/claim/pay_paid?claimContinuation=cc_old", Some("payer"))).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{html}");
+    let page = text(&html);
+    assert!(page.contains("it’s in your purchases") && page.contains("Back to purchases"), "{html}");
+    assert!(!page.contains("sign in to see it"), "{html}");
     // One Auth rate limits says to wait, not that the link is spent.
     let (status, _, html) = pilot.send(get("/checkout/claim/pay_paid?claimContinuation=cc_busy", None)).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{html}");

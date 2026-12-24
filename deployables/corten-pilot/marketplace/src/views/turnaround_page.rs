@@ -98,7 +98,6 @@ fn wait(t: TurnaroundMsg, median: Option<f64>) -> String {
 }
 
 /// Pricing's forecast of how long what is listed now takes to sell: a separate estimate.
-#[allow(clippy::too_many_arguments)]
 fn quantity_proxy(
     t: TurnaroundMsg,
     pricing: Option<&PricingHealth>,
