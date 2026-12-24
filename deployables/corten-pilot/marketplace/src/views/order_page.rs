@@ -536,7 +536,8 @@ fn OrderView<'a>(t: OrdersMsg, p: Pilot, facts: Known<'a>, notice: Option<&'a st
                 }
             </p>
         </header>
-        if let Some(message) = notice {
+        // A cancel refused because the order is already cancelled has nothing left to say.
+        if let Some(message) = notice.filter(|_| facts.state != State::Cancelled) {
             <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
                 <strong>{p.order_not_cancelled(facts.kind(t))}</strong>
                 <p>{message}</p>
@@ -722,7 +723,10 @@ fn Now<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
             }
             <div class={Row}>
                 if let Some(pay) = &pay {
-                    <a class={primary()} href={pay}>{t.detail_pay_now()}</a>
+                    // A payment already started is the one this goes on with: Payments answers with it.
+                    <a class={primary()} href={pay}>
+                        {if facts.state == State::Confirming { p.order_continue_payment() } else { t.detail_pay_now() }}
+                    </a>
                 }
                 if let Some(shipments) = &shipments {
                     <a class={if follow { primary() } else { outline() }} href={shipments}>{p.order_shipments()}</a>
@@ -918,7 +922,12 @@ fn Payout<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
                 </p>
             }
             if let Some(money) = facts.refunded() {
-                <p>{p.order_buyer_refunded(self::money(t, &money.refunded_amount, &money.currency_code))}</p>
+                <p>
+                    {p.order_buyer_refunded(self::money(t, &money.refunded_amount, &money.currency_code))}
+                    if facts.state != State::Cancelled {
+                        " " {p.order_payout_before_refund()}
+                    }
+                </p>
             }
             <p class={Muted}>{p.order_buyer_total(usd(t, &o.total_amount))}</p>
         </section>
