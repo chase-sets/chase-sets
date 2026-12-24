@@ -489,7 +489,11 @@
       "reactionName": "marketplace-listing-stock-reaction",
       "subscriptionVersion": 1,
       "filterToEventTypes": true,
-      "eventTypes": ["marketplace.listing.published"],
+      "eventTypes": [
+        "marketplace.listing.published",
+        "marketplace.listing.quantity-cap-updated",
+        "marketplace.listing.withdrawn"
+      ],
       "order": 96,
       "reactionHandlerSetNames": ["marketplace-listing-stock-reaction"]
     },

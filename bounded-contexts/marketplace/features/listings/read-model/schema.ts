@@ -66,7 +66,8 @@ ALTER TABLE marketplace_listing_pages
 
 ALTER TABLE marketplace_listing_pages
   ADD COLUMN IF NOT EXISTS pause_reason text NULL,
-  ADD COLUMN IF NOT EXISTS inventory_capacity_recovery_block text NULL;
+  ADD COLUMN IF NOT EXISTS inventory_capacity_recovery_block text NULL,
+  ADD COLUMN IF NOT EXISTS follows_stock boolean NOT NULL DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS marketplace_anonymous_listing_draft_intents (
   intent_id text PRIMARY KEY,

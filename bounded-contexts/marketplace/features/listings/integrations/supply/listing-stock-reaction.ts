@@ -15,13 +15,15 @@ export const marketplaceSupplyCheckpointKey = createCheckpointKey({
 
 export type ListingStockReactionDeps = Pick<
   MarketplaceListingServices,
-  "raiseListingFollowingStock" | "raiseListingsFollowingStock"
+  "raiseListingFollowingStock" | "raiseListingsFollowingStock" | "raiseListingsBesideListing"
 >;
 
 /**
- * Keeps the Listings that offer everything in stock offering all of it: when stock is added or freed, and when
- * one goes on sale. Each raise is decided from the stock and the Listings as they are then, so a replay adds
- * nothing. It is apart from the supply projection because a raise locks current fee terms.
+ * Keeps the Listings that offer everything in stock offering all of it: when stock is added or freed, when one
+ * goes on sale, and when another Listing for the item is withdrawn or offers fewer. A pause gives nothing back,
+ * because that Listing can return. Each raise is decided from the stock and the Listings as they are then, so a
+ * replay adds nothing and the reaction to its own raises settles. It is apart from the supply projection because
+ * a raise locks current fee terms.
  */
 export function buildListingStockReactionHandlers(
   db: PgQueryable,
@@ -43,13 +45,17 @@ export function buildListingStockReactionHandlers(
       const itemId = await readItemId(event.data, resolveProjectionDb(context, db));
       if (itemId) await deps.raiseListingsFollowingStock(itemId);
     };
-  const onHoldEnded = onStockAdded(async (data, projectionDb) => {
+  const onHoldEnded = onStockAdded(async (data, projectionDb: PgQueryable) => {
     const result = await projectionDb.query<{ item_id: string }>(
       "SELECT item_id FROM marketplace_supply_holds WHERE hold_id = $1",
       [(data as { holdId: string }).holdId],
     );
     return result.rows[0]?.item_id ?? null;
   });
+
+  const onListingChanged: ProjectorHandlerMap[string] = async (event) => {
+    await deps.raiseListingsBesideListing(extractIdFromStreamId(event.streamId, "marketplace.listing-"));
+  };
 
   return {
     "inventory.item.adjusted": onStockAdded(async (data) => {
@@ -61,5 +67,7 @@ export function buildListingStockReactionHandlers(
     "marketplace.listing.published": async (event) => {
       await deps.raiseListingFollowingStock(extractIdFromStreamId(event.streamId, "marketplace.listing-"));
     },
+    "marketplace.listing.quantity-cap-updated": onListingChanged,
+    "marketplace.listing.withdrawn": onListingChanged,
   };
 }

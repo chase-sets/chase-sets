@@ -782,6 +782,8 @@ type MarketplaceListingCoreServices = Readonly<{
   raiseListingFollowingStock: (listingId: string) => Promise<void>;
   /** The same for each of an item's Listings. */
   raiseListingsFollowingStock: (inventoryItemId: string) => Promise<void>;
+  /** The same for the item a Listing sells, after that Listing gave units back. */
+  raiseListingsBesideListing: (listingId: string) => Promise<void>;
   projectors: readonly ProjectionHandlerSet[];
 }>;
 
@@ -1321,6 +1323,11 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     // Only a Listing the registry knows can follow stock: creation registers it.
     const { state } = await inventoryListingCapacityRepository.load(inventoryListingCapacityStreamId(inventoryItemId));
     for (const listingId of [...state.listingIds].sort()) await raiseListingFollowingStock(listingId);
+  }
+
+  async function raiseListingsBesideListing(listingId: string) {
+    const { state: listing } = await repository.load(`marketplace.listing-${listingId}`);
+    if (listing.inventoryItemId) await raiseListingsFollowingStock(listing.inventoryItemId);
   }
 
   async function reconcileInventoryCapacity(inventoryItemId: string) {
@@ -3506,6 +3513,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     reconcileInventoryCapacity,
     raiseListingFollowingStock,
     raiseListingsFollowingStock,
+    raiseListingsBesideListing,
     projectors: [
       createProjectionHandlerSet({
         projectionName: "marketplace-listing-projection",

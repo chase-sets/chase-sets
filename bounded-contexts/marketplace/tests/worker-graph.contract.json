@@ -450,7 +450,9 @@
       "subscriptionVersion": 1,
       "checkpointKey": "marketplace-listing-stock-reaction:marketplace:v1",
       "handlers": {
-        "marketplace.listing.published": "<function>"
+        "marketplace.listing.published": "<function>",
+        "marketplace.listing.quantity-cap-updated": "<function>",
+        "marketplace.listing.withdrawn": "<function>"
       },
       "inlineApply": false,
       "errorPolicy": "strict-per-stream",
@@ -458,7 +460,11 @@
       "projectionCascadeChunkSize": "<undefined>",
       "projectionTransactionTimeoutMs": "<undefined>",
       "projectionStatementTimeoutMs": "<undefined>",
-      "eventTypes": ["marketplace.listing.published"],
+      "eventTypes": [
+        "marketplace.listing.published",
+        "marketplace.listing.quantity-cap-updated",
+        "marketplace.listing.withdrawn"
+      ],
       "streamPrefixes": "<undefined>",
       "order": 96
     },
@@ -1353,9 +1359,15 @@
       "reactionName": "marketplace-listing-stock-reaction",
       "subscriptionVersion": 1,
       "handlers": {
-        "marketplace.listing.published": "<function>"
+        "marketplace.listing.published": "<function>",
+        "marketplace.listing.quantity-cap-updated": "<function>",
+        "marketplace.listing.withdrawn": "<function>"
       },
-      "eventTypes": ["marketplace.listing.published"],
+      "eventTypes": [
+        "marketplace.listing.published",
+        "marketplace.listing.quantity-cap-updated",
+        "marketplace.listing.withdrawn"
+      ],
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",
       "order": 96

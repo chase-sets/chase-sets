@@ -13,6 +13,7 @@ const manifest = JSON.parse(
 function setup(heldItemId: string | null = "inv_1") {
   const raiseListingFollowingStock = vi.fn(async () => undefined);
   const raiseListingsFollowingStock = vi.fn(async () => undefined);
+  const raiseListingsBesideListing = vi.fn(async () => undefined);
   const query = vi.fn(async () => ({
     rows: heldItemId ? [{ item_id: heldItemId }] : [],
     rowCount: heldItemId ? 1 : 0,
@@ -22,9 +23,10 @@ function setup(heldItemId: string | null = "inv_1") {
     {
       raiseListingFollowingStock,
       raiseListingsFollowingStock,
+      raiseListingsBesideListing,
     } as never,
   );
-  return { handlers, query, raiseListingFollowingStock, raiseListingsFollowingStock };
+  return { handlers, query, raiseListingFollowingStock, raiseListingsFollowingStock, raiseListingsBesideListing };
 }
 
 function event(type: string, data: Record<string, unknown>, streamId = "inventory.item-inv_1") {
@@ -83,6 +85,15 @@ describe("listing stock reaction", () => {
     expect(raiseListingFollowingStock.mock.calls).toEqual([["lst_1"]]);
     expect(raiseListingsFollowingStock).not.toHaveBeenCalled();
   });
+
+  it.each(["marketplace.listing.quantity-cap-updated", "marketplace.listing.withdrawn"])(
+    "raises the Listings beside one that may have given units back: %s",
+    async (type) => {
+      const { handlers, raiseListingsBesideListing } = setup();
+      await handlers[type]!(event(type, {}, "marketplace.listing-lst_1"));
+      expect(raiseListingsBesideListing.mock.calls).toEqual([["lst_1"]]);
+    },
+  );
 
   it("subscribes to exactly the facts it handles, behind the supply projection it reads", () => {
     const declared = manifest.eventReactions?.filter(({ reactionName: name }) => name === reactionName) ?? [];

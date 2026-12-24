@@ -214,7 +214,7 @@ Examples:
 
 ## Offering Everything in Stock
 
-A Listing **offers everything in stock** (`followsStock`) when its seller sets no quantity. Its quantity cap rises on its own as stock is added or freed, so the seller never edits the Listing to sell new copies. A Listing with a quantity keeps that limit.
+A Listing **offers everything in stock** (`followsStock`) when its seller sets no quantity. Its quantity cap rises on its own as stock is added or freed, or another Listing for the item gives units back, so the seller never edits the Listing to sell new copies. A Listing with a quantity keeps that limit.
 
 ## Inventory-Capacity Pause
 

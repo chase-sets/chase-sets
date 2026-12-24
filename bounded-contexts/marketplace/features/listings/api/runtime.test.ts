@@ -3064,6 +3064,40 @@ describe("inventory capacity recovery", () => {
     expect(caps).toEqual([5, 1]);
   });
 
+  it("takes the units another listing gives back when it is lowered or withdrawn, not when it is paused", async () => {
+    const f = fixture(6);
+    const fixed = { accountId: "acc_seller", listingId: "lst_fixed" };
+    await f.create("lst_fixed", 4);
+    await f.create("lst_follows", null);
+    const caps = async () =>
+      Promise.all(["lst_fixed", "lst_follows"].map(async (id) => (await f.services.loadListingState(id)).quantityCap));
+    // The reaction runs for each change, its own raises included, until one adds nothing.
+    let handled = f.allEvents.length;
+    const settle = async () => {
+      for (; handled < f.allEvents.length; handled += 1) {
+        const { eventType, streamId } = f.allEvents[handled]!;
+        if (["marketplace.listing.quantity-cap-updated", "marketplace.listing.withdrawn"].includes(eventType))
+          await f.services.raiseListingsBesideListing(streamId.replace("marketplace.listing-", ""));
+      }
+    };
+    expect(await caps()).toEqual([4, 2]);
+
+    await f.services.updateListingQuantityCap(
+      listingTestCommand("listing.update-quantity", { ...fixed, quantityCap: 1 }),
+      context,
+    );
+    await settle();
+    expect(await caps()).toEqual([1, 5]);
+
+    await f.services.pauseListing(listingTestCommand("listing.pause", fixed), context);
+    await settle();
+    expect(await caps()).toEqual([1, 5]);
+
+    await f.services.withdrawListing(listingTestCommand("listing.withdraw", fixed), context);
+    await settle();
+    expect((await caps())[1]).toBe(6);
+  });
+
   it("puts a draft that follows stock on sale with what is left of it", async () => {
     const f = fixture(4);
     const seller = { accountId: "acc_seller", listingId: "lst_draft" };
