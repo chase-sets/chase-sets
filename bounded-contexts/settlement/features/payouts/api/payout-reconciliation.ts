@@ -100,10 +100,20 @@ export function createPayoutReconciliation(
   deps: Pick<PayoutRuntimeDeps, "db" | "wallets" | "payoutReadiness" | "moneyMovementGateway">,
   primitives: Pick<
     PayoutPrimitives,
-    "commandHandler" | "recordOperation" | "recordPayoutProviderReferences" | "failPayoutAndReverseWallet"
+    | "commandHandler"
+    | "recordOperation"
+    | "recordPayoutProviderReferences"
+    | "loadCommittedPayoutFunds"
+    | "failPayoutAndReverseWallet"
   >,
 ): PayoutReconciliation {
-  const { commandHandler, recordOperation, recordPayoutProviderReferences, failPayoutAndReverseWallet } = primitives;
+  const {
+    commandHandler,
+    recordOperation,
+    recordPayoutProviderReferences,
+    loadCommittedPayoutFunds,
+    failPayoutAndReverseWallet,
+  } = primitives;
 
   async function reconcileProviderPayout(
     params: Readonly<{ providerPayoutReference: string }>,
@@ -220,10 +230,59 @@ export function createPayoutReconciliation(
     };
   }
 
+  /** Settles a payout that must not be sent: it failed, or its amount was never taken from the wallet. */
+  async function closePayoutWithoutSending(
+    payout: SettlementPayoutRow,
+    funds: Awaited<ReturnType<typeof loadCommittedPayoutFunds>>,
+    context: EventStoreContext,
+  ): Promise<{ received: boolean; ignored: boolean }> {
+    const operations = await listSettlementProviderOperationsForPayout(deps.db, payout.payout_id);
+    const providerTransferReference =
+      payout.provider_transfer_reference ??
+      providerOperationByKind(operations, "platform-transfer-create")?.provider_object_reference ??
+      null;
+    if (providerTransferReference) {
+      await recordOperation({
+        kind: "money-movement-webhook-ignored",
+        accountId: payout.account_id,
+        payoutId: payout.payout_id,
+        providerTransferReference,
+        reason: "A transfer is on record for a payout that failed or was never debited; operator review is required.",
+      });
+      return { received: true, ignored: true };
+    }
+    if (funds.status === "failed" && !funds.heldByWallet) {
+      return { received: true, ignored: true };
+    }
+
+    const { netAmount, feeAmount } = payoutAmounts(payout);
+    await failPayoutAndReverseWallet(
+      {
+        payoutId: payout.payout_id,
+        accountId: payout.account_id,
+        failureReason: "Payout was not sent.",
+        providerStatus: "failed",
+        netAmount,
+        feeAmount,
+        currencyCode: payout.currency_code,
+      },
+      context,
+    );
+    return { received: true, ignored: false };
+  }
+
   async function reconcilePayoutProviderState(
     payout: SettlementPayoutRow,
     context: EventStoreContext,
   ): Promise<{ received: boolean; ignored: boolean }> {
+    const funds = await loadCommittedPayoutFunds(payout.payout_id, payout.account_id);
+    if (funds.status === "completed") {
+      return { received: true, ignored: true };
+    }
+    if (funds.status === "failed" || !funds.heldByWallet) {
+      return closePayoutWithoutSending(payout, funds, context);
+    }
+
     const readiness = await deps.payoutReadiness.getPayoutReadiness(payout.account_id);
     if (!readiness.provider_reference) {
       throw new SettlementDomainError("Payout setup must include a provider account for reconciliation.");
