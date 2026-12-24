@@ -34,6 +34,16 @@ export function createManualSyncRoutes(services: ManualSyncServices) {
     );
   });
 
+  app.post("/:connectionId/manual-sync/resume-listings", async (c) => {
+    if (!(await hasEmptyBody(c.req.raw))) return invalid(c);
+    return execute(c, () =>
+      services.resumeListings(
+        { accountId: c.get("actor").accountId, connectionId: c.req.param("connectionId") },
+        c.get("context"),
+      ),
+    );
+  });
+
   app.post("/:connectionId/manual-sync/runs/:runId/download", async (c) => {
     if (!(await hasEmptyBody(c.req.raw))) return invalid(c);
     return execute(c, async () => {

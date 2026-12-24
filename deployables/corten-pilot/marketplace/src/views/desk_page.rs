@@ -167,6 +167,7 @@ pub fn summary(t: DeskMsg, item: &AttentionItem) -> String {
         "import-rows-unresolved"
             | "repricing-floor-binding"
             | "repricing-paused-for-missing-input"
+            | "repricing-notify-requested"
             | "repricing-budget-exhausted"
             | "repricing-frozen"
             | "channel-packages-to-ship"

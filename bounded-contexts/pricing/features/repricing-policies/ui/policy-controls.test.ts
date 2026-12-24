@@ -153,7 +153,7 @@ describe("policy union coverage and preset round trips", () => {
           },
         },
         0,
-      ).items.find(({ key }) => key === "Anchor")?.value,
+      ).items.find(({ key }) => key === t(`${prefix}policyBody.rule.anchor`))?.value,
     ).toBe("Pricing goal: Price at the 65th market percentile");
   });
   it.each(Object.keys(repricingPresets) as RepricingPreset[])(
@@ -255,6 +255,6 @@ describe("policy union coverage and preset round trips", () => {
       ),
     ).toBe(true);
     expect(body.rules[0]!.conditions).toEqual([{ type: "listing-age-at-least", days: 180 }]);
-    expect(t(repricingPresets["beat-lowest"].promise)).toContain("market estimate instead");
+    expect(t(repricingPresets["beat-lowest"].promise)).toContain("use the market estimate");
   });
 });

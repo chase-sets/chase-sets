@@ -1457,6 +1457,104 @@ describe("money movement adapters", () => {
     ]);
   });
 
+  describe("reversePlatformTransfer", () => {
+    const reversal = {
+      payoutId: "pyo_123" as never,
+      accountId: "acc_seller" as never,
+      providerTransferReference: "tr_123",
+      amount: "12.21",
+      idempotencyKey: "reversal-key",
+    };
+
+    function adapterAnswering(...answers: readonly Response[]) {
+      const calls: Array<{ method: string; url: string; body: string; idempotencyKey: string | null }> = [];
+      const remaining = [...answers];
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push({
+          method: init?.method ?? "GET",
+          url: String(input),
+          body: decodeURIComponent(String(init?.body ?? "")),
+          idempotencyKey: new Headers(init?.headers).get("Idempotency-Key"),
+        });
+        return remaining.shift()!;
+      });
+      const adapter = createStripeConnectMoneyMovementGateway({
+        secretKey: "sk_test_SYNTHETIC",
+        webhookSecret: "whsec_SYNTHETIC",
+        apiBaseUrl: "https://stripe.test",
+      });
+      return { adapter, calls };
+    }
+
+    it("reads the transfer, then returns the whole amount to the platform", async () => {
+      const { adapter, calls } = adapterAnswering(
+        Response.json({ id: "tr_123", amount: 1221, amount_reversed: 0, reversals: { data: [] } }),
+        Response.json({ id: "trr_123" }),
+      );
+
+      await expect(adapter.reversePlatformTransfer(reversal)).resolves.toEqual({
+        providerReversalReference: "trr_123",
+      });
+      expect(calls).toEqual([
+        { method: "GET", url: "https://stripe.test/v1/transfers/tr_123", body: "", idempotencyKey: null },
+        {
+          method: "POST",
+          url: "https://stripe.test/v1/transfers/tr_123/reversals",
+          body: "amount=1221&metadata[payout_id]=pyo_123&metadata[account_id]=acc_seller",
+          idempotencyKey: "reversal-key",
+        },
+      ]);
+    });
+
+    it("accepts a transfer that was already returned in full without another request", async () => {
+      const { adapter, calls } = adapterAnswering(
+        Response.json({
+          id: "tr_123",
+          amount: 1221,
+          amount_reversed: 1221,
+          reversals: { data: [{ id: "trr_earlier" }] },
+        }),
+      );
+
+      await expect(adapter.reversePlatformTransfer(reversal)).resolves.toEqual({
+        providerReversalReference: "trr_earlier",
+      });
+      expect(calls).toHaveLength(1);
+    });
+
+    it("reports a refusal instead of treating a partly returned transfer as returned", async () => {
+      const { adapter, calls } = adapterAnswering(
+        Response.json({ id: "tr_123", amount: 1221, amount_reversed: 500, reversals: { data: [{ id: "trr_part" }] } }),
+        Response.json({ error: { message: "Reversal amount is greater than unreversed amount." } }, { status: 400 }),
+      );
+
+      await expect(adapter.reversePlatformTransfer(reversal)).rejects.toThrow(
+        "Reversal amount is greater than unreversed amount.",
+      );
+      expect(calls).toHaveLength(2);
+    });
+
+    it("refuses a transfer for a different amount, even when part of it was returned", async () => {
+      const { adapter, calls } = adapterAnswering(
+        Response.json({ id: "tr_123", amount: 2000, amount_reversed: 1221, reversals: { data: [{ id: "trr_part" }] } }),
+      );
+
+      await expect(adapter.reversePlatformTransfer(reversal)).rejects.toThrow(
+        "Stripe's transfer is for a different amount than the payout.",
+      );
+      expect(calls).toHaveLength(1);
+    });
+
+    it("refuses an answer for another transfer", async () => {
+      const { adapter, calls } = adapterAnswering(Response.json({ amount_reversed: 1221 }));
+
+      await expect(adapter.reversePlatformTransfer(reversal)).rejects.toThrow(
+        "Stripe did not return the requested transfer.",
+      );
+      expect(calls).toHaveLength(1);
+    });
+  });
+
   it("Stripe adapter creates embedded payout account management sessions", async () => {
     const calls: Array<{ input: string; init?: RequestInit }> = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

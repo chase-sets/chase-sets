@@ -30,6 +30,7 @@ describe("marketplace-channel-inbound-clamp imported-port execution", () => {
         releasedListingCount: 1,
         retainedListingCount: 0,
         recoveryListingCount: 0,
+        heldListingCount: 0,
       }));
       let services: { channelInboundClamp: { engage: typeof engage; recover: typeof recover } } | undefined;
       const capability = createMarketplaceChannelInboundClampCapability(true, () => services);

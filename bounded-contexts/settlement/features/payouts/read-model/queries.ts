@@ -227,6 +227,46 @@ export async function getPayoutByProviderOperationReference(
   return result.rows[0] ?? null;
 }
 
+/**
+ * A failed payout still needs work while the wallet holds its money, or while a transfer it has on record was not
+ * returned to the platform.
+ */
+const unsettledFailedPayout = `(
+  status = 'failed'
+  AND (
+    0 < (
+      SELECT COALESCE(SUM(CASE entry.direction WHEN 'debit' THEN entry.amount ELSE -entry.amount END), 0)
+      FROM settlement_ledger_entry_pages entry
+      WHERE entry.payout_id = settlement_payout_pages.payout_id
+    )
+    OR (
+      (
+        provider_transfer_reference IS NOT NULL
+        OR EXISTS (
+          SELECT 1
+          FROM settlement_provider_operations transfer
+          WHERE transfer.payout_id = settlement_payout_pages.payout_id
+            AND transfer.operation_kind = 'platform-transfer-create'
+            AND transfer.provider_object_reference IS NOT NULL
+        )
+      )
+      AND NOT EXISTS (
+        SELECT 1
+        FROM settlement_provider_operations reversal
+        WHERE reversal.payout_id = settlement_payout_pages.payout_id
+          AND reversal.operation_kind = 'platform-transfer-reversal'
+          AND reversal.status = 'succeeded'
+      )
+    )
+  )
+)`;
+
+/** Payouts that can still move come first, so failed ones waiting for review never keep them from being checked. */
+const reconciliationOrder = `ORDER BY
+  (settlement_payout_pages.status = 'failed') ASC,
+  settlement_payout_pages.updated_at ASC,
+  payout_id ASC`;
+
 export async function listPayoutsNeedingReconciliation(
   db: PgQueryable,
   params: Readonly<{
@@ -259,7 +299,7 @@ export async function listPayoutsNeedingReconciliation(
          FROM settlement_payout_pages
          WHERE (
            status = 'in-transit'
-           OR status = 'failed'
+           OR ${unsettledFailedPayout}
            OR (
              status = 'requested'
              AND updated_at < NOW() - INTERVAL '15 minutes'
@@ -267,7 +307,7 @@ export async function listPayoutsNeedingReconciliation(
          )
          AND ($4::text IS NULL OR account_id = $4)
          ${filterSql}
-         ORDER BY updated_at ASC, payout_id ASC
+         ${reconciliationOrder}
          LIMIT $1
        ),
        claimed AS (
@@ -299,7 +339,7 @@ export async function listPayoutsNeedingReconciliation(
        )
        ${payoutSelect}
        WHERE payout_id IN (SELECT entity_id FROM claimed)
-       ORDER BY settlement_payout_pages.updated_at ASC, payout_id ASC`,
+       ${reconciliationOrder}`,
       [limit, params.claimOwnerId, params.claimTtlMs ?? 120_000, params.accountId ?? null],
     );
 
@@ -310,7 +350,7 @@ export async function listPayoutsNeedingReconciliation(
     `${payoutSelect}
      WHERE (
        status = 'in-transit'
-       OR status = 'failed'
+       OR ${unsettledFailedPayout}
        OR (
          status = 'requested'
          AND updated_at < NOW() - INTERVAL '15 minutes'
@@ -318,7 +358,7 @@ export async function listPayoutsNeedingReconciliation(
      )
      AND ($2::text IS NULL OR account_id = $2)
      ${filterSql}
-     ORDER BY settlement_payout_pages.updated_at ASC, payout_id ASC
+     ${reconciliationOrder}
      LIMIT $1`,
     [limit, params.accountId ?? null],
   );

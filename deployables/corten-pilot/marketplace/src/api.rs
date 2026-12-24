@@ -11627,8 +11627,10 @@ pub struct ManualSyncPanel {
     pub inbound_coverage: InboundCoverage,
     pub run: Option<SyncRun>,
     /// `compose`, `download`, `retry-clamp`, `record-upload-attempt`,
-    /// `record-validation-cancellation`, `release`, `ingest-live`, `ingest-staged`, `verify`.
+    /// `record-validation-cancellation`, `release`, `ingest-live`, `ingest-staged`, `verify`, `resume-listings`.
     pub actions: Vec<String>,
+    /// A sync that is over still holds listings paused here.
+    pub listings_paused: bool,
     pub requested_listing_count: u64,
     pub composed_listing_count: u64,
     /// `ready`, `unknown` or `recovery`.
@@ -11746,6 +11748,8 @@ pub trait ManualSyncCalls {
     async fn manual_sync(&self, id: &str) -> Result<ManualSyncPanel, ApiError>;
     /// Compose a Staged batch from the claimed publication work.
     async fn compose_manual_sync(&self, id: &str) -> Result<(), ApiError>;
+    /// Put back on sale what earlier syncs left paused: the panel after it, which says if any still are.
+    async fn resume_paused_listings(&self, id: &str) -> Result<ManualSyncPanel, ApiError>;
     /// A run's bodiless write: `retry-clamp`, `release` or `validation-cancelled`.
     async fn manual_sync_step(&self, id: &str, run: RunAt<'_>, step: &str) -> Result<(), ApiError>;
     async fn record_upload_attempt(&self, id: &str, run: RunAt<'_>, file_name: &str) -> Result<(), ApiError>;
@@ -11784,6 +11788,11 @@ impl ManualSyncCalls for Caller<'_> {
     async fn compose_manual_sync(&self, id: &str) -> Result<(), ApiError> {
         let path = format!("{}/compose", manual_sync_path(id));
         self.write::<serde_json::Value>(self.request(Method::POST, &path, CHANNELS)).await.map(|_| ())
+    }
+
+    async fn resume_paused_listings(&self, id: &str) -> Result<ManualSyncPanel, ApiError> {
+        let path = format!("{}/resume-listings", manual_sync_path(id));
+        Ok(self.write(self.request(Method::POST, &path, CHANNELS)).await?.0)
     }
 
     async fn manual_sync_step(&self, id: &str, run: RunAt<'_>, step: &str) -> Result<(), ApiError> {
