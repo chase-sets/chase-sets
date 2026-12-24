@@ -727,7 +727,7 @@ describe("delegated projection wakes", () => {
         f.applied(f.state.head);
         return { kind: "failed" };
       });
-      const ready = () => f.store.readiness.map((entry) => entry.readyPosition);
+      const ready = () => f.store.readiness.map((entry) => BigInt(entry.readyPosition));
       return { ...f, cleared, workSignalStore, ready };
     }
     it("records readiness for what it replayed, publishes the status and says so", async () => {
