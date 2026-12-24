@@ -416,7 +416,8 @@ pub(crate) async fn page(
     let caller = config.platform.caller(&headers, config.proto, None);
     let (cart, count) = match (&source, who) {
         (Some(_), _) => (None, 1),
-        (None, Who::Account) => match caller.cart_readiness(&Decisions::default(), None).await {
+        // With the guest cart this browser carries, which Continue moves into the account's.
+        (None, Who::Account) => match caller.cart_readiness(&Decisions::default(), anonymous_cart(&headers)).await {
             Ok(snapshot) => {
                 let fact = snapshot.customer_safe_facts.first().cloned();
                 (Some(CartState { ready: snapshot.status == "ready", fact }), snapshot.line_count)

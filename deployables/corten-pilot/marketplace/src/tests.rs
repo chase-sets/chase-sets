@@ -1327,7 +1327,10 @@ fn checkout(stand: &Stand, session: &str, method: &Method, path: &str, body: &st
                 ("delivered", "declined") => "cr_declined",
                 _ => "cr_fresh",
             };
-            Json(json!({ "readiness": snapshot(id, "ready", &[], decision, true) })).into_response()
+            let mut readiness = snapshot(id, "ready", &[], decision, true);
+            // `empty`'s cart has no line of its own.
+            readiness["lineCount"] = json!(if session == "empty" { 0 } else { 2 });
+            Json(json!({ "readiness": readiness })).into_response()
         }
         "/api/marketplace/account/checkout-sessions" if body.contains(r#""entryAttemptKey":"conflict-"#) => refusal(
             StatusCode::CONFLICT,
@@ -29632,11 +29635,14 @@ async fn checkout_start_asks_for_an_account_for_an_offer_and_offers_no_checkout_
     assert!(text(&html).contains("Sign in required"), "{html}");
     assert!(entry_calls(&pilot).0.is_empty(), "nothing was sent for a guest's offer");
 
-    // A visitor whose cart is empty is told so, with no form to check it out.
-    let (status, _, html) = pilot.send(get("/checkout/buy/readiness", None)).await;
-    assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Your Buy Cart is empty"), "{html}");
-    assert!(!html.contains("entryAttemptKey") && !text(&html).contains("Continue as a guest"), "{html}");
+    // A buyer whose cart is empty is told so, with no form to check it out.
+    for session in [None, Some("empty")] {
+        let (status, _, html) = pilot.send(get("/checkout/buy/readiness", session)).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(text(&html).contains("Your Buy Cart is empty"), "{html}");
+        assert!(!html.contains("entryAttemptKey") && !text(&html).contains("Continue as a guest"), "{html}");
+    }
+    let (_, _, html) = pilot.send(get("/checkout/buy/readiness", None)).await;
     assert!(text(&html).contains("Items you saved to your account show up after you sign in."), "{html}");
 }
 
@@ -29664,6 +29670,14 @@ async fn checkout_start_for_the_cart_reads_its_readiness_and_a_refusal_shows_its
     let (status, _, html) = pilot.send(get("/checkout/buy/readiness", Some("buyer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(r#"name="source" value="cart""#), "{html}");
+    assert!(text(&html).contains("2 items"), "{html}");
+    // Items added before signing in are still in the browser's guest cart, so it is read as well.
+    let mut carried = get("/checkout/buy/readiness", Some("buyer"));
+    let cookies = format!("{}; chase_sets_anonymous_cart=anon_full", carried.headers()[header::COOKIE].to_str().unwrap());
+    carried.headers_mut().insert(header::COOKIE, cookies.parse().unwrap());
+    pilot.send(carried).await;
+    let read = pilot.stand.calls.lock().unwrap().iter().rfind(|c| c.path.ends_with("/cart/readiness")).cloned().unwrap();
+    assert_eq!(read.headers["x-checkout-anonymous-cart-id"], "anon_full");
     // A cart that changed since its readiness: the API's refusal is the page's recovery.
     let (status, _, html) = pilot.send(post("/checkout/buy/readiness", "blocked", "source=cart", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
