@@ -865,8 +865,12 @@ describe("public event payload shard partition", () => {
     >();
     // A consumer that only knows whole orders must find no lines on the event that completes the parts.
     expectTypeOf<
-      Extract<keyof ChannelOrderFulfillmentAcceptedInPartsPayload, "lines" | "status" | "shipTo">
+      Extract<keyof ChannelOrderFulfillmentAcceptedInPartsPayload, "lines" | "shipTo">
     >().toEqualTypeOf<never>();
+    // It would take a missing status for a cancellation.
+    expectTypeOf<ChannelOrderFulfillmentAcceptedInPartsPayload["status"]>().toEqualTypeOf<
+      ChannelOrderFulfillmentAcceptedPayload["status"]
+    >();
     expectTypeOf<
       ChaseSetsEventPayloads["channels.order-fulfillment-observation.status-changed"]
     >().toEqualTypeOf<ChannelOrderFulfillmentStatusChangedPayload>();

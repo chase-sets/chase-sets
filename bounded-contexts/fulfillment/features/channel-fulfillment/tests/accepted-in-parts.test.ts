@@ -88,6 +88,19 @@ describe("accepted channel orders in parts", () => {
     expect(types.at(-1)).toBe("fulfillment.channel-fulfillment-record.cancelled");
   });
 
+  it("does not cancel a good order when a consumer that knows only whole orders meets the completing event", async () => {
+    const { store, handlers, deliver } = setup();
+    const { parts, completed } = acceptedInParts(largeObservation(500));
+    // The status handler is the rule that consumer applied to an acceptance too, with no parts read back.
+    const wholeOrdersOnly = () => handlers[statusType]!({ ...completed, type: statusType });
+    await expect(wholeOrdersOnly()).rejects.toSatisfy(isTransientProjectionError);
+    expect(await store.readAll()).toEqual([]);
+    await deliver([...parts, completed]);
+    const created = await store.readAll();
+    await wholeOrdersOnly();
+    expect(await store.readAll()).toEqual(created);
+  });
+
   const { parts, completed } = acceptedInParts(largeObservation(500));
   const other = acceptedInParts({ ...largeObservation(500), externalOrderReference: "other-order" });
   const edited = (event: TransportEvent, data: Readonly<Record<string, unknown>>): TransportEvent => ({
@@ -107,6 +120,8 @@ describe("accepted channel orders in parts", () => {
     ["a part without bytes", [edited(parts[0]!, { bytes: null }), ...parts.slice(1), completed]],
     ["another digest", [...parts, edited(completed, { orderSha256: "0".repeat(64) })]],
     ["fewer parts than it was cut into", [...parts, edited(completed, { partCount: parts.length - 1 })]],
+    ["another status than its order", [...parts, edited(completed, { status: "cancelled" })]],
+    ["no status", [...parts, edited(completed, { status: undefined })]],
     ["an impossible part count", [...parts, edited(completed, { partCount: 0 })]],
     ["an event that is not a part", [...parts.slice(0, -1), { ...parts.at(-1)!, type: statusType }, completed]],
     [

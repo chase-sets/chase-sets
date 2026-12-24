@@ -150,11 +150,7 @@ and candidate expiry do not erase this PII-free fact.
 
 **Order Fulfillment Observation** is the event name for a Channel Order
 Fulfillment Observation. Channels publishes the accepted snapshot once and
-publishes later status changes without repeating the shipping address. An order
-too large for one event is published in one append as numbered
-`accepted-part` events holding the snapshot's bytes, then the `accepted` event
-that completes them with their count and digest. Only that event accepts the
-order; a part says nothing by itself.
+publishes later status changes without repeating the shipping address.
 
 ## Channel Order Fulfillment Observation Reference
 

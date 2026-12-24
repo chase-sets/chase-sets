@@ -107,7 +107,7 @@ export function acceptedInParts(order: ChannelOrderFulfillmentAcceptedPayload, p
   );
   const completed = buildTransportEvent(
     "channels.order-fulfillment-observation.accepted",
-    { ...identity, partCount, orderSha256: createHash("sha256").update(bytes).digest("hex") },
+    { ...identity, status: order.status, partCount, orderSha256: createHash("sha256").update(bytes).digest("hex") },
     at(partCount + 1),
   );
   return { parts, completed };

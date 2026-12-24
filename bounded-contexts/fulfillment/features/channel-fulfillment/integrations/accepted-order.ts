@@ -49,7 +49,7 @@ export async function readAcceptedOrder(
   if (!complete || createHash("sha256").update(bytes).digest("hex") !== orderSha256)
     throw new Error(`The parts of the accepted order on '${event.streamId}' are not complete.`);
   const order = JSON.parse(bytes.toString("utf8")) as ChannelOrderFulfillmentAcceptedPayload;
-  if (!isDeepStrictEqual(identity(order), identity(data)))
-    throw new Error(`The parts of the accepted order on '${event.streamId}' name another order.`);
+  if (order.status !== data.status || !isDeepStrictEqual(identity(order), identity(data)))
+    throw new Error(`The parts of the accepted order on '${event.streamId}' are of another order.`);
   return order;
 }

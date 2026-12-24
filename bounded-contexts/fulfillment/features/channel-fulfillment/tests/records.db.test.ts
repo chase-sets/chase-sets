@@ -1,5 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
+import {
+  bootstrapContextDatabase,
+  createProjectionAwarePool,
+  createSubscriptionRunner,
+} from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -7,7 +11,12 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  createPostgresEventStore,
+  eventCorePostgresSchemaSql,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { module as fulfillment } from "../../../index";
@@ -19,25 +28,28 @@ import {
 import { postageBatchId } from "../domain/postage";
 import { channelFulfillmentRecordId } from "../domain/record";
 import { recordDispatchedEvent } from "../integrations/package-events";
-import { accepted, largeObservation, ports, unlinkedLine } from "./fixtures";
+import { accepted, acceptedInParts, largeObservation, ports, unlinkedLine } from "./fixtures";
 import { readChannelRecordSnapshot } from "../integrations/snapshot";
 import { countUnshippedChannelPackages, unfinishedPostageBatches } from "../read-model/pick-orders";
 
 describe("Channel Fulfillment Record committed authority", () => {
+  let pools: Record<"channels" | "fulfillment", PgTransactionalPool>;
   let pool: PgTransactionalPool;
   beforeAll(async () => {
     const url = process.env.TEST_DATABASE_URL;
     if (!url) throw new Error("TEST_DATABASE_URL required for channel record replay.");
-    const urls = createMultiContextTestDatabaseUrls(url, ["fulfillment"], "channel_records");
+    const urls = createMultiContextTestDatabaseUrls(url, ["channels", "fulfillment"], "channel_records");
     await ensureMultiContextTestDatabases(url, urls);
-    pool = createMultiContextTestPools(urls).fulfillment;
+    pools = createMultiContextTestPools(urls);
+    pool = pools.fulfillment;
   });
   beforeEach(async () => {
-    await resetMultiContextTestSchemas({ fulfillment: pool });
+    await resetMultiContextTestSchemas(pools);
+    await pools.channels.query(eventCorePostgresSchemaSql);
     await bootstrapContextDatabase(fulfillment, pool);
   });
   afterAll(async () => {
-    if (pool) await closeMultiContextTestPools({ fulfillment: pool });
+    if (pools) await closeMultiContextTestPools(pools);
   });
 
   it("picks an order whose card is not linked to stock and explains one whose size is unknown", async () => {
@@ -225,6 +237,47 @@ describe("Channel Fulfillment Record committed authority", () => {
         )
       ).rows,
     ).toEqual([{ channel_fulfillment_record_id: channelFulfillmentRecordId(data), status: "resolved" }]);
+  });
+
+  it("reads an order in parts back from its source stream and holds only the order whose parts are damaged", async () => {
+    const source = createPostgresEventStore({ pool: pools.channels });
+    const whole = largeObservation(500);
+    const damaged = { ...whole, externalOrderReference: "damaged-order" };
+    const context = {
+      tenantId: "tnt_channels_worker",
+      audit: { performedByUserId: "usr_worker", forAccountId: whole.accountId },
+    } as EventStoreContext;
+    const damagedParts = acceptedInParts(damaged);
+    const wholeParts = acceptedInParts(whole);
+    for (const stream of [
+      [...damagedParts.parts.slice(1), damagedParts.completed],
+      [...wholeParts.parts, wholeParts.completed],
+    ])
+      await source.appendToStream({
+        streamId: stream[0]!.streamId,
+        expectedVersion: "no_stream",
+        context,
+        events: stream.map(({ type, data }) => ({ eventType: type, payload: data })),
+      });
+    const services = fulfillment.createServices(createProjectionAwarePool(pool), ports());
+    const subscription = fulfillment.buildSubscriptions!(services).find(
+      (candidate) => candidate.projectionName === "fulfillment-channel-observation-subscription",
+    )!;
+    const runner = createSubscriptionRunner("fulfillment", pool, pools.channels, subscription);
+    const drain = async () => {
+      while ((await runner.runOnce()).processed > 0) {
+        /* Until nothing is left. */
+      }
+      expect(await runner.refreshStatus()).toMatchObject({ blockedStreamCount: 1 });
+      return createPostgresEventStore({ pool }).readAll();
+    };
+    const events = await drain();
+    expect(new Set(events.map((event) => event.streamId))).toEqual(
+      new Set([`fulfillment.channel-fulfillment-record-${channelFulfillmentRecordId(whole)}`]),
+    );
+    expect(readChannelRecordSnapshot(events)).toMatchObject({ lines: whole.lines, shipTo: whole.shipTo });
+    await runner.reset();
+    expect(await drain()).toEqual(events);
   });
 
   it("commits one record on competing accepts, survives replay and refuses postage on identity drift", async () => {
