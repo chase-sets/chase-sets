@@ -647,10 +647,10 @@ it.skipIf(!config)(
 
 const RECEIPTS: readonly string[] = [
   "contended=contended",
-  "first=ran 11 11 11 | processed 0",
+  "first=ran 11 11 11 | processed 557",
   "again=not due | processed 0",
-  "rest=ran 11 11 1 | processed 0",
-  "held=ran 11 10 8 inventory.import-commit-jobs.held | processed 0 held",
-  "unfinished=ran 11 10 7 inventory.import-commit-jobs.scan-unfinished | processed 0 unfinished",
-  "failing=ran 11 9 7 pricing.recommendation-jobs settlement.payout-reconciliation-jobs | threw",
+  "rest=ran 11 11 1 | processed 9",
+  "held=ran 11 10 7 inventory.import-commit-jobs.held | processed 7 held",
+  "unfinished=ran 11 10 7 inventory.import-commit-jobs.scan-unfinished | processed 9 unfinished",
+  "failing=ran 11 9 6 pricing.recommendation-jobs settlement.payout-reconciliation-jobs | threw",
 ];
