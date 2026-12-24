@@ -545,10 +545,12 @@ mod sql {
         assert_eq!(answered, Duration::from_secs(56));
         // A transaction begins, and MOVE is prepared, run and committed, after.
         assert_eq!(shipments::STORING, statement * 4);
-        assert!(answered + shipments::STORING < schedule.pass_timeout);
+        let stored = answered + shipments::STORING;
+        assert!(stored < schedule.pass_timeout);
         assert!(shipments::STARTING < shipments::ASKING);
-        // The host counts from before the pass opens its two sessions and takes its lease.
-        assert!(schedule.pass_timeout < Duration::from_secs(75));
+        // The host's own limit counts from before the pass opens its two sessions, for
+        // each of which connecting alone may take five seconds.
+        assert!(stored + Duration::from_secs(5) * 2 < Duration::from_secs(75));
         let claimed = Duration::from_secs(shipments::CLAIM_SECONDS.unsigned_abs().into());
         assert!(schedule.pass_timeout < claimed);
     }

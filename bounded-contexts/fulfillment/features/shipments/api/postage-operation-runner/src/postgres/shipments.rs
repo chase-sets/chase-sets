@@ -54,7 +54,7 @@ impl PostageOperations {
         target: FULFILLMENT,
         statement_seconds: NonZeroU32::new(2).unwrap(),
         idle_transaction_seconds: NonZeroU32::new(8).unwrap(),
-        pass_timeout: Duration::from_secs(70),
+        pass_timeout: Duration::from_secs(65),
     };
 }
 
