@@ -415,6 +415,9 @@ export const browserE2ePlatformWorkerEnv = Object.freeze({
   // The support shard invokes this sweep explicitly and asserts its result.
   // Running the scheduled copy at worker startup consumes the fixtures first.
   SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS: "0",
+  // Each tick starts at most two of the worker's 85 or so projection runners, and no test runs until all of
+  // them have caught up. At the deployed 1 s interval that wait is mostly idle time.
+  WORKER_POLL_INTERVAL_MS: "250",
 });
 
 const browserE2ePlatformWorkerLogFileName = "platform-worker.jsonl";
