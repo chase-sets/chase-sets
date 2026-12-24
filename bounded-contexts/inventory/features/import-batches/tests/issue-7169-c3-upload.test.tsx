@@ -35,7 +35,7 @@ describe("issue-7169-c3-upload-recovery: real upload form", () => {
       const id = createInventoryMutationRecovery(authority, "import-create", sessionStorage).begin("draft");
       if (kind === "reauth-required") vi.mocked(inventoryApi.getMutationAttempt).mockRejectedValueOnce({ status: 401 });
       const rendered = view(kind === "different-user" ? { ...authority, actorUserId: "usr_c3_other" } : authority);
-      const expectedMessage = kind === "ambiguous" ? "uncertain" : "original account";
+      const expectedMessage = kind === "ambiguous" ? "couldn't confirm" : "account you used";
       await waitFor(() => expect(statusContaining(expectedMessage).textContent).toContain(expectedMessage));
       const submit = screen.getByRole("button", { name: "Check rows" });
       expect(submit.matches(":disabled")).toBe(true);

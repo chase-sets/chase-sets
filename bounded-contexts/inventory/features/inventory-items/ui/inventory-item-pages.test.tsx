@@ -195,9 +195,9 @@ function renderStockLedger(detail: InventoryItemDetail, currentPath: string) {
     { initialEntries: ["/"] },
   );
   render(<RouterProvider router={router} />);
-  const stockLedger = screen.getByRole("heading", { name: "Stock Ledger" }).closest("section");
+  const stockLedger = screen.getByRole("heading", { name: "Stock history" }).closest("section");
   if (!stockLedger) {
-    throw new Error("Stock Ledger section not rendered");
+    throw new Error("Stock history section not rendered");
   }
   return stockLedger;
 }
@@ -322,7 +322,7 @@ describe("inventory item pages", () => {
     );
 
     expect(detailHtml.match(/name="intent" value="record-offline-sale"/g)).toHaveLength(1);
-    expect(detailHtml).toContain("Record offline sale");
+    expect(detailHtml).toContain("Record a sale");
     // DataTable renders one responsive representation for each breakpoint; each has the single row trigger.
     expect(listHtml.match(/Record sale/g)).toHaveLength(2);
     expect(listHtml).not.toContain("/account/inventory/items/inv_1/offline-sales");
@@ -511,7 +511,7 @@ describe("inventory item pages", () => {
     expect(html).toContain("Ordering commitment");
     expect(html).toContain("Shelf audit");
     expect(html).toContain("Inventory item created");
-    expect(html).not.toContain("No holds have been created");
+    expect(html).not.toContain("Nothing has been put on hold");
     expect(html).not.toContain("No stock movements");
     expect({
       headings: (html.match(/<h[1-6]\b/g) ?? []).length,
@@ -532,10 +532,10 @@ describe("inventory item pages", () => {
 
     const [timelineStep, ...otherSteps] = within(stockLedger).getAllByRole("listitem");
     expect(otherSteps).toHaveLength(0);
-    expect(within(timelineStep!).getByText("Sold offline")).toBeTruthy();
-    const selectedFilter = within(stockLedger).getByRole("link", { name: "Sold offline" });
+    expect(within(timelineStep!).getByText("Sold outside Chase Sets")).toBeTruthy();
+    const selectedFilter = within(stockLedger).getByRole("link", { name: "Sold outside Chase Sets" });
     expect(selectedFilter.getAttribute("href")).toBe("/account/inventory/items/inv_1?ledgerKind=offline-sale");
-    expect(within(stockLedger).getByRole("link", { name: "All movements" }).getAttribute("href")).toBe(
+    expect(within(stockLedger).getByRole("link", { name: "All" }).getAttribute("href")).toBe(
       "/account/inventory/items/inv_1",
     );
     expect(document.body.textContent).not.toContain("offline-sale");
@@ -545,7 +545,7 @@ describe("inventory item pages", () => {
     const expectedLabels = {
       created: "Created",
       adjusted: "Adjusted",
-      "offline-sale": "Sold offline",
+      "offline-sale": "Sold outside Chase Sets",
       "hold-placed": "Hold placed",
       "hold-converted": "Hold converted",
       "hold-consumed": "Stock consumed",
@@ -939,11 +939,11 @@ describe("inventory create-item graded submission", () => {
     await user.click(createButton());
     await screen.findByText("Storage location not found.");
     await screen.findByText(
-      "The Inventory result is uncertain. Check the original result or contact support before making another change.",
+      "We couldn't confirm your last change. Check it, or contact support, before you make another.",
       { selector: '[role="status"]' },
     );
-    expect(screen.queryByText("Submitting Inventory change.")).toBeNull();
-    expect(screen.getByRole("button", { name: "Discard recovery metadata" })).toBeTruthy();
+    expect(screen.queryByText("Saving your change.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop checking" })).toBeTruthy();
     expect(router.state.navigation.state).toBe("idle");
     expect(router.state.location.pathname).toBe("/");
     expect(fetchReceipt).toHaveBeenCalledExactlyOnceWith(

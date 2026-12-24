@@ -334,7 +334,7 @@ pub fn source_order(source: Option<&serde_json::Value>) -> Option<&str> {
     source?.get("orderId")?.as_str()
 }
 
-/// What Adjust Quantity sends (`InventoryAdjustItemRequest`), the fields its form has.
+/// What Change quantity sends (`InventoryAdjustItemRequest`), the fields its form has.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdjustCommand {
@@ -352,7 +352,7 @@ pub struct Adjusted {
     pub message: Option<String>,
 }
 
-/// What Create Hold sends: a manual hold.
+/// What Put on hold sends: a manual hold.
 #[derive(Clone, Debug, Serialize)]
 pub struct HoldCommand {
     pub quantity: u64,

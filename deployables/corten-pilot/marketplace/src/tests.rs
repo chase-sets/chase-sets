@@ -4571,14 +4571,14 @@ async fn the_restock_list_shows_each_decision_and_data_clients_get_the_screen() 
     let (status, _, html) = pilot.send(get(RESTOCK_SCREEN, Some("seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     for text in [
-        "<title>Restock Decisions | Marketplace</title>",
+        "<title>Returned stock | Marketplace</title>",
         "Shipment returned",
         "1 returned",
         "Twilight Masquerade Elite Trainer Box",
         "Mar 22, 2026, 12:00 PM UTC",
         "Carrier return to sender",
         r#"href="http://localhost:7753/account/sales/ord_1">View order ord_1</a>"#,
-        r#"href="http://localhost:7753/account/inventory/items/inv_1">View ledger</a>"#,
+        r#"href="http://localhost:7753/account/inventory/items/inv_1">View stock history</a>"#,
         r#"name="expected_version" value="2""#,
         "Damage note",
     ] {
@@ -16298,25 +16298,28 @@ fn inventory_items(stand: &Stand, method: &Method, uri: &Uri, headers: &HeaderMa
 }
 
 /// `inv_1` as its page reads it: an active manual hold, an order's hold and a released one, and
-/// three movements, newest first.
+/// four movements, newest first, with the reasons Inventory itself writes.
 fn inventory_detail() -> Value {
     let mut item = inventory_item("inv_1", Some("Charizard"), 1, Some(("4.25", Some("USD"))));
     item["ship_from_code"] = json!("MAIN");
     item["holds"] = json!([
         { "hold_id": "hld_manual", "quantity": 1, "reason": "Show stock", "notes": "Back table", "purpose": "manual",
           "source_ref": null, "expires_at": null, "status": "active", "created_at": "2026-10-20T15:00:00.000Z" },
-        { "hold_id": "hld_order", "quantity": 1, "reason": "Order", "notes": null, "purpose": "order",
+        { "hold_id": "hld_order", "quantity": 1, "reason": "Ordering commitment", "notes": null, "purpose": "order",
           "source_ref": { "orderId": "ord_1" }, "expires_at": "2099-01-01T00:00:00.000Z", "status": "active", "created_at": "2026-10-21T15:00:00.000Z" },
         { "hold_id": "hld_old", "quantity": 2, "reason": "Old show", "notes": null, "purpose": "manual",
           "source_ref": null, "expires_at": null, "status": "released", "created_at": "2026-10-01T15:00:00.000Z" },
     ]);
     item["ledger"] = json!([
+        { "ledger_entry_id": "led_4", "occurred_at": "2026-10-23T15:00:00.000Z", "kind": "hold-released", "quantity_delta": null,
+          "hold_quantity": 1, "purpose": "order", "reason": "order-cancelled", "reason_code": null, "note": null,
+          "source_ref": { "orderId": "ord_1" }, "actor": "system" },
         { "ledger_entry_id": "led_3", "occurred_at": "2026-10-22T15:00:00.000Z", "kind": "offline-sale", "quantity_delta": -1,
-          "hold_quantity": null, "purpose": null, "reason": "", "reason_code": null, "note": "Card show table", "source_ref": null, "actor": "seller" },
+          "hold_quantity": null, "purpose": null, "reason": "Offline sale", "reason_code": null, "note": "Card show table", "source_ref": null, "actor": "seller" },
         { "ledger_entry_id": "led_2", "occurred_at": "2026-10-21T15:00:00.000Z", "kind": "adjusted", "quantity_delta": 1,
           "hold_quantity": null, "purpose": null, "reason": "Found in box", "reason_code": "found", "note": null, "source_ref": null, "actor": "seller" },
         { "ledger_entry_id": "led_1", "occurred_at": "2026-10-01T15:00:00.000Z", "kind": "created", "quantity_delta": 3,
-          "hold_quantity": null, "purpose": null, "reason": "", "reason_code": null, "note": null, "source_ref": null, "actor": "system" },
+          "hold_quantity": null, "purpose": null, "reason": "Inventory item created", "reason_code": null, "note": null, "source_ref": null, "actor": "system" },
     ]);
     item
 }
@@ -16547,17 +16550,17 @@ async fn record_sale_is_a_dialog_on_the_list_and_honoring_is_the_owners() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/account/inventory?sale=inv_1", Some("seller"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("<dialog") && text(&html).contains("Record a sale for Charizard without leaving Inventory."), "{html}");
+    assert!(html.contains("<dialog") && text(&html).contains("Record a sale of Charizard made outside Chase Sets."), "{html}");
     assert!(html.contains(r#"action="/account/inventory/items/inv_1/offline-sales?sale=inv_1""#), "{html}");
     assert!(
         html.contains("ui.dialog.failed(")
             && html.contains(r#"hidden>That did not go through, and may not have been saved. Check and try again.</p>"#),
         "a sale that gets no answer is said in the dialog, hidden until then: {html}"
     );
-    assert!(!text(&html).contains("Order commitments"), "a seller cannot honor a sale");
+    assert!(!text(&html).contains("If an order already needs this stock"), "a seller cannot honor a sale");
     assert!(html.contains(r#"name="collisionMode" value="protect-orders""#));
     let (_, _, html) = pilot.send(get("/account/inventory?sale=inv_1", Some("keeper"))).await;
-    assert!(text(&html).contains("Order commitments") && html.contains(r#"value="honor-offline""#), "{html}");
+    assert!(text(&html).contains("If an order already needs this stock") && html.contains(r#"value="honor-offline""#), "{html}");
 }
 
 #[tokio::test]
@@ -16591,7 +16594,7 @@ async fn a_recorded_sale_goes_back_to_the_list_which_says_what_it_did() {
     let (_, headers, _) = pilot.send(post("/account/inventory/items/inv_1/offline-sales", "seller", &sale(5), false)).await;
     let to = headers[header::LOCATION].to_str().unwrap().to_owned();
     let (_, _, html) = pilot.send(get(&to, Some("seller"))).await;
-    assert!(text(&html).contains("2 sold. 3 could not be recorded."), "{html}");
+    assert!(text(&html).contains("2 recorded as sold. 3 couldn&#39;t be taken out of stock."), "{html}");
     assert!(html.contains(r#"href="/account/sales/ord_1""#), "{html}");
     // Without the receipt, the page cannot say.
     let (_, _, html) =
@@ -16612,14 +16615,17 @@ async fn a_refused_sale_is_its_dialog_again() {
         "Enter a whole number of 1 or more.",
         "Enter a price like 12.50.",
         "Enter a value.",
-        "Only an account owner or manager can honor an offline sale.",
+        "Only an account owner or manager can keep a sale that cancels orders.",
     ] {
         assert!(page.contains(why), "{why}: {page}");
     }
     assert!(html.contains("<dialog") && html.contains(r#"value="3.999""#), "the dialog, as typed: {html}");
     let (_, _, html) =
         pilot.send(post(url, "keeper", &body.replace("quantity=0", "quantity=1").replace("3.999", ""), true)).await;
-    assert!(!html.contains("<html") && text(&html).contains("Confirm what honoring this sale means"), "{html}");
+    assert!(
+        !html.contains("<html") && text(&html).contains("Confirm that you understand what happens to the affected orders."),
+        "{html}"
+    );
     assert!(pilot.writes().is_empty(), "nothing was sent");
     let body = format!("idempotencyKey={key}&quantity=1&channel=other&note=Refused&collisionMode=protect-orders");
     let (status, _, html) = pilot.send(post(url, "seller", &body, true)).await;
@@ -16661,19 +16667,22 @@ async fn the_item_page_shows_its_holds_and_ledger_and_data_clients_get_the_scree
     for shown in [
         "Charizard",
         "Main shelf (MAIN)",
-        "Show stock (1)",
+        "Show stock 1 item",
         "Back table",
-        "Active hold",
-        "Released hold",
+        "On hold Your hold",
+        "For an order 1 item On hold",
+        "Old show 2 items Released Your hold",
         "View order ord_1",
-        "Sold offline",
-        "Found in box",
-        "Card show table",
-        "Created",
+        "Sold outside Chase Sets \u{2212}1 Card show table",
+        "Quantity changed +1 Found Found in box",
+        "Added to stock +3 Oct 1, 2026",
+        "Hold released 1 item For an order The order was cancelled",
     ] {
         assert!(page.contains(shown), "{shown}: {page}");
     }
-    assert!(!page.contains("offline-sale"), "no raw kind: {page}");
+    for raw in ["offline-sale", "Offline sale", "order-cancelled", "Ordering commitment", "Inventory item created", "cat_"] {
+        assert!(!page.contains(raw), "no code or fixed API text: {raw}: {page}");
+    }
     assert!(html.contains(r#"surface__elevated" data-elevation-role="entity">"#), "{html}");
     assert_eq!(html.matches(r#"surface__tinted" data-elevation-role="furniture">"#).count(), 6, "three forms and three holds");
     assert!(html.contains(r#"action="/account/inventory/items/inv_1/holds/hld_manual/release""#), "{html}");
@@ -16722,7 +16731,7 @@ async fn the_ledger_filter_renders_the_address_and_keeps_the_other_movements_hid
         assert!(local_filters.contains(id), "the filter keeps its stable focus id: {html}");
     }
     let (_, _, html) = pilot.send(get("/account/inventory/items/inv_1?ledgerKind=hold-expired", Some("seller"))).await;
-    let empty = html.split_once("No stock movements match this filter.").expect("ledger empty message").0;
+    let empty = html.split_once("No stock changes match this filter.").expect("ledger empty message").0;
     let tag = empty.rsplit_once("<p ").expect("empty panel").1;
     assert!(tag.contains("surface__tinted") && !tag.contains(" hidden"), "{html}");
     let (_, _, html) = pilot
@@ -16742,7 +16751,7 @@ async fn the_item_page_needs_inventory_view_and_its_writes_inventory_manage() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(STOCK_ITEM, Some("reader"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(text(&html).contains("Show stock (1)"), "{html}");
+    assert!(text(&html).contains("Show stock 1 item"), "{html}");
     assert!(
         !html.contains(r#"name="quantityDelta""#) && !html.contains("/release") && !html.contains("inventoryItemId="),
         "{html}"
@@ -16797,8 +16806,8 @@ async fn a_refused_adjustment_is_its_form_again_with_why() {
     let (status, _, html) = pilot.send(post(url, "seller", &body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let page = text(&html);
-    assert!(page.contains("Enter a whole number other than 0, like -1 or 5.") && page.contains("Enter a value."), "{page}");
-    assert!(html.contains("<html") && page.contains("Show stock (1)"), "the whole page without the script");
+    assert!(page.contains("Enter a whole number other than 0, like 5 or -1.") && page.contains("Enter a value."), "{page}");
+    assert!(html.contains("<html") && page.contains("Show stock 1 item"), "the whole page without the script");
     assert!(pilot.writes().is_empty());
     let attempt = new_attempt();
     let body = format!("inventoryMutationAttemptId={attempt}&quantityDelta=-9&reasonCode=lost&reason=Refused");
@@ -16886,7 +16895,7 @@ async fn a_sale_from_the_item_page_says_what_it_did_there() {
     let (_, headers, _) = pilot.send(post("/account/inventory/items/inv_1/sale", "seller", &sale(5), false)).await;
     let to = headers[header::LOCATION].to_str().unwrap().to_owned();
     let (_, _, html) = pilot.send(get(&to, Some("seller"))).await;
-    assert!(text(&html).contains("2 sold. 3 could not be recorded."), "{html}");
+    assert!(text(&html).contains("2 recorded as sold. 3 couldn&#39;t be taken out of stock."), "{html}");
     assert!(html.contains(r#"href="/account/sales/ord_1""#), "{html}");
     let body = format!("idempotencyKey={}&quantity=1&channel=other&note=Refused&collisionMode=protect-orders", new_attempt());
     let (status, _, html) = pilot.send(post("/account/inventory/items/inv_1/sale", "seller", &body, true)).await;

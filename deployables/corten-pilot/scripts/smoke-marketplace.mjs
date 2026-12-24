@@ -16,7 +16,7 @@ const text = {
   ready: "",
   confirmed: "Your inventory change is saved.",
   uncertain:
-    "The Inventory result is uncertain. Check the original result or contact support before making another change.",
+    "We couldn't confirm your last change. Check it, or contact support, before you make another.",
   pending: "Storage locations are still updating",
 };
 let failures = 0;
@@ -169,7 +169,7 @@ async function context(javaScriptEnabled) {
   const createButton = page.locator("#create-form").getByRole("button", { name: "Create location" });
   check(await createButton.isDisabled(), "writes are off while it is uncertain");
   page.once("dialog", (d) => d.accept());
-  await page.getByRole("button", { name: "Discard recovery metadata" }).click();
+  await page.getByRole("button", { name: "Stop checking" }).click();
   await page.waitForURL((u) => !u.searchParams.has("attempt"));
   await settled(page);
   check(

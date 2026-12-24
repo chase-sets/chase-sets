@@ -2,7 +2,7 @@
 // JavaScript and without it, against the real platform API: the items as the API lists them, the
 // catalog picker (find, choose, the product options), Create inventory item (one unit at the first
 // open location, which redirects to the pilot's item page and confirms the attempt there). On the
-// item page: Adjust Quantity +1, Create Hold and Release it, the ledger filter, and Record sale of
+// item page: Change quantity +1, Put on hold and Release it, the ledger filter, and Record sale of
 // one unit; then Record sale of the last unit from the list, so the item it created is left with
 // nothing available. Without JavaScript: the picker as GET forms, the sale dialog drawn open, a
 // sale and an adjustment the pilot refuses (nothing is sent). Then both pages at 390 px.
@@ -132,7 +132,7 @@ async function openTool(page, field) {
 }
 
 let stockItem;
-const stepsOn = (ledger) => ledger.locator("ol > li:visible > p:first-child").allTextContents();
+const stepsOn = (ledger) => ledger.locator("ol > li:visible > p:first-child > span:first-child").allTextContents();
 
 // A shorter result cannot restore a position below the new bottom of the document.
 async function keptLedgerScroll(page, before) {
@@ -222,14 +222,14 @@ async function keptLedgerScroll(page, before) {
     "the item page is the pilot's",
   );
 
-  // Adjust Quantity: one more unit found.
+  // Change quantity: one more unit found.
   const adjust = await openTool(page, 'input[name="quantityDelta"]');
   await adjust.locator('input[name="quantityDelta"]').fill("1");
   await adjust.locator('select[name="reasonCode"]').selectOption("found");
   await adjust.locator('input[name="reason"]').fill("Corten pilot smoke");
   await Promise.all([page.waitForURL(/family=item-adjust/), adjust.locator('button[type="submit"]').click()]);
   await landed(page, "item-adjust", created, (i) => i.total_quantity === 2);
-  // Create Hold, then Release it.
+  // Put on hold, then Release it.
   const holdForm = await openTool(page, 'form[action$="/holds"]');
   await holdForm.locator('input[name="quantity"]').fill("1");
   await holdForm.locator('input[name="reason"]').fill("Corten pilot smoke hold");
@@ -289,20 +289,20 @@ async function keptLedgerScroll(page, before) {
   await Promise.all([page.waitForURL(/ledgerKind=adjusted/), page.keyboard.press("Enter")]);
   await quiet(page);
   check(
-    (await ledger.locator('nav a[aria-current="page"]').textContent())?.trim() === "Adjusted",
+    (await ledger.locator('nav a[aria-current="page"]').textContent())?.trim() === "Quantity changed",
     "the filter is selected",
   );
   check(await filter.evaluate((link) => link === document.activeElement), "the filter keeps keyboard focus");
   check(await keptLedgerScroll(page, localScroll), "the local filter keeps the ledger scroll position");
   const steps = await stepsOn(ledger);
   check(
-    steps.length > 0 && steps.every((s) => s.trim() === "Adjusted"),
+    steps.length > 0 && steps.every((s) => s.trim() === "Quantity changed"),
     `only adjustments are listed (${steps.length})`,
   );
-  const all = ledger.getByRole("link", { name: "All movements" });
+  const all = ledger.getByRole("link", { name: "All", exact: true });
   await Promise.all([page.waitForURL(stockItem), all.click()]);
   await quiet(page);
-  check((await stepsOn(ledger)).length > steps.length, "All movements restores the rest of the ledger");
+  check((await stepsOn(ledger)).length > steps.length, "All restores the rest of the ledger");
   check(
     (await draft.inputValue()) === "Unsubmitted adjustment draft" &&
       (await page.evaluate(() => history.length)) === before,
@@ -421,7 +421,7 @@ async function keptLedgerScroll(page, before) {
   const firstStockItem = `${base}/account/inventory/items/${encodeURIComponent(firstId)}`;
   await page.goto(firstStockItem);
   const adjust = await openTool(page, 'input[name="quantityDelta"]');
-  check((await adjust.count()) === 1, "the item page draws Adjust Quantity without a script");
+  check((await adjust.count()) === 1, "the item page draws Change quantity without a script");
   const attempt = await adjust.locator('input[name="inventoryMutationAttemptId"]').getAttribute("value");
   const adjusted = await page.request.post(firstStockItem, {
     form: {
@@ -435,19 +435,19 @@ async function keptLedgerScroll(page, before) {
   const adjustedBody = await adjusted.text();
   check(adjusted.status() === 422, `an adjustment the pilot refuses is the page again (${adjusted.status()})`);
   check(
-    adjustedBody.includes("Enter a whole number other than 0, like -1 or 5.") &&
+    adjustedBody.includes("Enter a whole number other than 0, like 5 or -1.") &&
       adjustedBody.includes("Enter a value."),
     "with what is wrong",
   );
   await page.goto(`${stockItem}?requested=2&applied=1&refused=1`);
   const ledger = page.locator('section[aria-labelledby="item-ledger-title"]');
-  const filter = ledger.getByRole("link", { name: "Adjusted" });
+  const filter = ledger.getByRole("link", { name: "Quantity changed" });
   await Promise.all([page.waitForURL(/ledgerKind=adjusted/), filter.click()]);
   const steps = await stepsOn(ledger);
   check(
     new URL(page.url()).search === "?ledgerKind=adjusted" &&
       steps.length > 0 &&
-      steps.every((step) => step.trim() === "Adjusted"),
+      steps.every((step) => step.trim() === "Quantity changed"),
     "the ledger link clears the previous result and renders just the selected movements without JavaScript",
   );
   check(problems.length === 0, `no console errors (${problems.join(" | ")})`);

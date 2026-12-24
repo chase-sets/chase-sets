@@ -173,7 +173,7 @@ describe("issue-7169-c1-boundary-recovery: AC9/10/11/13 real form", () => {
   it("does not read or submit another acting User's saved attempt", async () => {
     createInventoryMutationRecovery(authority, "item-create", sessionStorage).begin("draft");
     view({ ...authority, actorUserId: "usr_other" });
-    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("original account"));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("account you used"));
     expect(inventoryApi.getMutationAttempt).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Create item" }).matches(":disabled")).toBe(true);
   });

@@ -118,7 +118,7 @@ export function registerImportRecoveryBrowserTests(
         await page.reload();
         for (const width of [390, 1280]) {
           await page.setViewportSize({ width, height: 850 });
-          const message = recovery === "ambiguous" ? "result is uncertain" : "original account";
+          const message = recovery === "ambiguous" ? "couldn't confirm your last change" : "account you used";
           const status = page.getByRole("status").filter({ hasText: message });
           await expect(status).toBeVisible();
           await expect(status).toBeFocused();
