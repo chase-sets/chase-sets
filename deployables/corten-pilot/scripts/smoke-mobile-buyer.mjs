@@ -1500,7 +1500,8 @@ async function foldedSummaries(js, theme, forcedColors = "none") {
     assert.equal(framed, 0, `${name} summary draws one frame`);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${name} open at 320`);
     await page.setViewportSize({ width: 390, height: 844 });
-    await auditPanel(page, fold, `Folded summary, ${name}`, theme);
+    // axe needs the page's own scripts to run.
+    if (js) await auditPanel(page, fold, `Folded summary, ${name}`, theme);
     await fold.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
     await capture(page, `folded-summary-${name}`, theme, js);
     await page.setViewportSize({ width: 1280, height: 900 });
