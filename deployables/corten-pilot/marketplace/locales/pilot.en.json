@@ -1400,10 +1400,7 @@
       "delayed": "Delayed"
     },
     "on": {
-      "requested": "Requested {date}",
-      "sent": "Sent {date}",
-      "paid": "Paid {date}",
-      "failed": "Failed {date}"
+      "sent": "Sent {date}"
     },
     "look": {
       "failed": "This payout didn’t reach your payout account.",

@@ -120,14 +120,14 @@ fn payout_account() -> url::PayoutSetup {
     url::PayoutSetup { place: crate::payout_setup::Place::of(crate::payout_setup::Mode::Management, None) }
 }
 
-/// A payout's badge and its one dated line: the last thing that happened to it.
+/// A payout's badge and when that happened; one on its way says the date is when it was sent.
 fn payout_state(t: MoneyMsg, p: Pilot, payout: &Payout) -> (&'static str, BadgeTone, String) {
     let at = |moment: &Option<String>| date(t, moment.as_deref().unwrap_or(&payout.updated_at));
     match payout.status.as_str() {
-        "completed" => (p.money_status_paid(), BadgeTone::Success, p.money_on_paid(&at(&payout.completed_at)).to_string()),
-        "failed" => (p.money_status_failed(), BadgeTone::Destructive, p.money_on_failed(&at(&payout.failed_at)).to_string()),
+        "completed" => (p.money_status_paid(), BadgeTone::Success, at(&payout.completed_at)),
+        "failed" => (p.money_status_failed(), BadgeTone::Destructive, at(&payout.failed_at)),
         "in-transit" => (p.money_status_sent(), BadgeTone::Primary, p.money_on_sent(&at(&payout.sent_at)).to_string()),
-        _ => (p.money_status_requested(), BadgeTone::Neutral, p.money_on_requested(&date(t, &payout.requested_at)).to_string()),
+        _ => (p.money_status_requested(), BadgeTone::Neutral, date(t, &payout.requested_at)),
     }
 }
 

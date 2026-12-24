@@ -21646,7 +21646,7 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
     assert!(text(&moving).contains("Not confirmed yet") && moving.contains(r#"value="run-reconciliation""#), "{moving}");
     assert!(!html.contains(r#"data-blocked-payout="pyo_paid""#) && !html.contains(r#"value="retry""#), "{html}");
     // Every payout, by what reaches the seller and the last thing that happened to it.
-    for says in ["$9.73 Failed Failed Oct 23, 2026", "$9.73 On the way Sent Oct 26, 2026", "$9.73 Paid Paid Oct 24, 2026"] {
+    for says in ["$9.73 Failed Oct 23, 2026", "$9.73 On the way Sent Oct 26, 2026", "$9.73 Paid Oct 24, 2026"] {
         assert!(shown.contains(says), "{says}: {shown}");
     }
     // What moved the balance, which way, and where it came from; never an entry's own description.
@@ -21686,7 +21686,7 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
     // A form nobody may send is not drawn: the page says why there is none.
     assert!(!html.contains(r#"value="preview-payout""#), "{html}");
     assert!(
-        shown.contains("You can’t request a payout right now Your role on this account doesn't include requesting payouts."),
+        shown.contains("You can’t request a payout right now Your role on this account doesn&#39;t include requesting payouts."),
         "Settlement's reason: {shown}"
     );
 
@@ -21859,11 +21859,12 @@ async fn a_payout_is_previewed_then_confirmed_with_its_attempt() {
     let (status, _, html) = pilot.send(post(MONEY, "banker", "intent=preview-payout&amount=1.00", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("Enter an amount above the minimum payout."), "Settlement's words: {html}");
-    assert!(html.contains(r#"name="amount" value="1.00""#), "the amount stays: {html}");
+    let kept = |html: &str, value: &str| html.contains(&format!(r#"type="text" value="{value}""#));
+    assert!(kept(&html, "1.00"), "the amount stays: {html}");
 
     let (status, _, html) = pilot.send(post(MONEY, "banker", "intent=edit-payout&amount=5.00&note=Rent", false)).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains(r#"name="amount" value="5.00""#) && html.contains(r#"value="Rent""#), "{html}");
+    assert!(kept(&html, "5.00") && kept(&html, "Rent"), "{html}");
 
     let body = format!("intent=confirm-payout&amount=5.00&note=Rent&attempt={ATTEMPT}");
     post_write_outcomes();
