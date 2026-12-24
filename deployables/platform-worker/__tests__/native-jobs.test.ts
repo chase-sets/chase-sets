@@ -16,22 +16,30 @@ import {
   categoryHostEnvironment,
   categoryHostTargets,
   createNativeJobDispatch,
+  DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE,
   DISCOVERY_CATEGORY_PROJECTION_BINDING,
+  NOTIFICATION_DISPATCH_ADMISSION_LEASE,
   startDiscoveryCategoryHost,
   startDiscoveryCategoryNative,
 } from "../src/discovery-category-host";
 import {
   loadNativeJobs,
   NATIVE_JOBS,
+  nativeEmail,
   nativeJobFurtherContexts,
   nativeJobSchedules,
+  nativeJobSends,
   nativeJobVariable,
+  validNativeEmail,
   validNativeStripeAccount,
+  type NativeEmail,
   type NativeJobName,
   type NativeJobSchedule,
   type NativeStripeAccount,
 } from "../src/native-jobs";
 import { hostContexts, NATIVE_HOST_CONTEXTS } from "../src/native-shared-groups";
+import { workerContextRegistry } from "../src/context-registry";
+import { collectNotificationOutboxContextNames } from "@chase-sets/notifications/server";
 
 const RESTORES = "marketplace.seller-availability-restore-sweep";
 const STARTS = "marketplace.seller-away-window-start-sweep";
@@ -39,6 +47,16 @@ const PUBLICATION = "marketplace.review-opportunity-publication";
 const BACKFILL = "marketplace.review-opportunity-backfill";
 const DIGEST = "customer-feedback.attention-digest";
 const LIABILITY = "settlement.liability-reconciliation";
+const DISPATCHER = "settlement.notification-dispatcher";
+const SES: Extract<NativeEmail, { provider: "amazon-ses" }> = {
+  provider: "amazon-ses",
+  region: "us-east-1",
+  accessKeyId: "key_fixture",
+  secretAccessKey: "secret_fixture",
+  fromEmail: "Chase Sets <hello@example.test>",
+  configurationSetName: "set",
+  sourceArn: "arn:aws:ses:us-east-1:1:identity/example.test",
+};
 const url = (name: string) =>
   `postgresql://cs_production_${name}:s3cret-value@private-db.example.ondigitalocean.com:25060/chase_sets_production_${name}?sslmode=verify-full&sslrootcert=/var/run/ca.crt`;
 const urls = { catalog: url("catalog"), discovery: url("discovery"), control: url("control") };
@@ -48,9 +66,21 @@ const build = "src-" + "a".repeat(40);
 const jobs = [{ name: RESTORES, intervalMs: 60_000 }] as const;
 const databasesOf = (listed: readonly NativeJobSchedule[]) =>
   Object.fromEntries(
-    Object.entries(categoryHostTargets({ ...urls, marketplace, settlement }, false, [], {}, listed)).map(
-      ([name, target]) => [name, target!.database],
-    ),
+    Object.entries(
+      categoryHostTargets(
+        {
+          ...urls,
+          marketplace,
+          settlement,
+          notifications: url("notifications"),
+          "customer-feedback": url("customer_feedback"),
+        },
+        false,
+        [],
+        {},
+        listed,
+      ),
+    ).map(([name, target]) => [name, target!.database]),
   ) as Parameters<typeof jobHostFingerprint>[0]["databases"];
 const databases = databasesOf(jobs);
 const fingerprint = (overrides: Partial<Parameters<typeof jobHostFingerprint>[0]> = {}) =>
@@ -97,7 +127,7 @@ async function listen(path: string, answer: (line: string) => string | undefined
 describe("native scheduled jobs", () => {
   it("registers the jobs the host's registry serves, on the contexts each works on", () => {
     const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
-    const listed = [...registry.matchAll(/^ {4}"([a-z.-]+)" => \w+::\w+, \w+(?:, FURTHER)?;$/gmu)].map(
+    const listed = [...registry.matchAll(/^ {4}"([a-z.-]+)" => \w+::\w+, \w+(?:, (?:FURTHER|FEEDBACK))?;$/gmu)].map(
       (match) => match[1],
     );
     expect(Object.keys(NATIVE_JOBS).sort()).toEqual(listed.sort());
@@ -236,6 +266,86 @@ describe("native scheduled jobs", () => {
     );
   });
 
+  it("tells the host how to send email with a job that sends notifications, and never without one", () => {
+    const further = { notifications: url("notifications"), "customer-feedback": url("customer_feedback") };
+    const environment = (name: NativeJobName, email?: NativeEmail) => {
+      const listed = [{ name, intervalMs: 1_000 }];
+      const env = categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        categoryHostTargets({ ...urls, marketplace, settlement, ...further }, false, [], {}, listed),
+        {},
+        undefined,
+        undefined,
+        undefined,
+        {},
+        undefined,
+        () => true,
+        listed.map((job) => ({ ...job, socket: "/tmp/x/job-0.sock" })),
+        undefined,
+        email,
+      );
+      return Object.fromEntries(Object.entries(env).filter(([key]) => /EMAIL|SES_/u.test(key)));
+    };
+    expect(environment(DISPATCHER, { provider: "noop" })).toEqual({ NATIVE_EMAIL_PROVIDER: "noop" });
+    const given = environment(DISPATCHER, SES);
+    expect(given).toEqual({
+      NATIVE_EMAIL_PROVIDER: "amazon-ses",
+      NATIVE_SES_REGION: SES.region,
+      NATIVE_SES_ACCESS_KEY_ID: SES.accessKeyId,
+      NATIVE_SES_SECRET_ACCESS_KEY: SES.secretAccessKey,
+      NATIVE_SES_FROM_EMAIL: SES.fromEmail,
+      NATIVE_SES_CONFIGURATION_SET: SES.configurationSetName,
+      NATIVE_SES_SOURCE_ARN: SES.sourceArn,
+    });
+    expect(environment(RESTORES, SES)).toEqual({});
+    expect(() => environment(DISPATCHER)).toThrow("refused");
+    expect(() => environment(DISPATCHER, { ...SES, region: "" })).toThrow("refused");
+    // The names the host reads them by.
+    const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
+    expect(registry).toContain('pub const EMAIL_PROVIDER: &str = "NATIVE_EMAIL_PROVIDER";');
+    const names = /pub const SES: \[&str; 6\] = \[([^\]]*)\];/u.exec(registry)?.[1];
+    expect([...names!.matchAll(/"([^"]+)"/gu)].map((match) => match[1])).toEqual(
+      Object.keys(given).filter((name) => name.startsWith("NATIVE_SES_")),
+    );
+  });
+
+  it("knows a mail account the host would refuse before it is given one", () => {
+    expect(validNativeEmail({ provider: "noop" })).toBe(true);
+    for (const changes of [{}, { fromEmail: " hello@example.test " }])
+      expect(validNativeEmail({ ...SES, ...changes }), JSON.stringify(changes)).toBe(true);
+    for (const changes of [
+      { region: "US-east-1" },
+      { region: "us.east" },
+      { accessKeyId: "" },
+      { secretAccessKey: "a b" },
+      { configurationSetName: "s\u00e9t" },
+      { sourceArn: "arn\n" },
+      { fromEmail: "hello" },
+      { fromEmail: "hello@example.test\r\nBcc: x" },
+    ])
+      expect(validNativeEmail({ ...SES, ...changes }), JSON.stringify(changes)).toBe(false);
+  });
+
+  it("hands over email only when the host can do what this worker does", () => {
+    const { provider, ...ses } = SES;
+    const localCapture = { filePath: "capture.jsonl" };
+    expect(nativeEmail({ provider, ses, localCapture }, { kind: "noop" })).toEqual(SES);
+    expect(nativeEmail({ provider: "noop", ses, localCapture }, { kind: "noop" })).toEqual({ provider: "noop" });
+    // It sends no texts, captures nothing to a file and needs every setting.
+    expect(nativeEmail({ provider, ses, localCapture }, { kind: "twilio" })).toBeUndefined();
+    expect(nativeEmail({ provider: "local-capture", ses, localCapture }, { kind: "noop" })).toBeUndefined();
+    expect(
+      nativeEmail({ provider, ses: { ...ses, sourceArn: undefined }, localCapture }, { kind: "noop" }),
+    ).toBeUndefined();
+  });
+
+  it("registers a dispatcher for exactly the contexts whose outbox the worker dispatches", () => {
+    const outboxes = collectNotificationOutboxContextNames(workerContextRegistry);
+    const sending = (Object.keys(NATIVE_JOBS) as NativeJobName[]).filter(nativeJobSends);
+    expect(sending.sort()).toEqual([...outboxes].map((name) => `${name}.notification-dispatcher`).sort());
+    for (const name of sending) expect(name).toBe(`${NATIVE_JOBS[name].targetContextName}.notification-dispatcher`);
+  });
+
   it("knows a Stripe account the host would refuse before it is given one", () => {
     const key = "sk_test_fixture";
     for (const apiBaseUrl of [
@@ -279,6 +389,8 @@ describe("native scheduled jobs", () => {
       `intervalMs: config.${workSignals.intervalKey},`,
     );
     for (const [name, job] of Object.entries(owned)) {
+      // The worker polls a dispatcher; no context schedules it.
+      if (nativeJobSends(name as NativeJobName)) continue;
       const context = JSON.parse(
         readFileSync(new URL(`${job.targetContextName}/context.json`, contexts), "utf8"),
       ) as Readonly<{ scheduledJobs: readonly Readonly<{ id: string; schedule: unknown }>[] }>;
@@ -416,6 +528,19 @@ describe("a native job's runner", () => {
         ["a.c", null],
       ].map(([item, errorCode]) => ({ type: RESTORES, runtime: "native", item, errorCode })),
     );
+  });
+
+  it("names a job's own reason for a failed item", async () => {
+    if (process.platform === "win32") return;
+    const { dispatch, error } = await setup(
+      () => "ran 2 0 0 ordering.order.confirmed=ses-refused-429-TooManyRequestsException message=unrenderable\n",
+      { name: DISPATCHER },
+    );
+    await dispatch.runner.runOnce();
+    expect(error.mock.calls.map(([, fields]) => [fields.item, fields.errorCode])).toEqual([
+      ["ordering.order.confirmed", "ses-refused-429-TooManyRequestsException"],
+      ["message", "unrenderable"],
+    ]);
   });
 
   it("reports an idle pass only of a job that runs a minute apart or more", async () => {
@@ -567,12 +692,14 @@ describe("a job on the native host at boot", () => {
       commitWakes?: boolean;
       jobs?: readonly NativeJobSchedule[];
       stripe?: NativeStripeAccount;
+      email?: NativeEmail;
     }>,
   ) => {
     const listed = options.jobs ?? jobs;
     const { root, buildFile } = await scratch();
     const children: FakeChild[] = [];
     const errors: unknown[][] = [];
+    const acquired: string[] = [];
     const logger = { info: () => {}, warn: () => {}, error: (...args: unknown[]) => void errors.push(args) };
     const startup = await admitDiscoveryCategoryStartup({
       mode: "native",
@@ -581,11 +708,10 @@ describe("a job on the native host at boot", () => {
       logger,
       startWaiting: async () => false,
       leases: {
-        acquireLease: async (lease: { leaseName: string; ownerId: string }) => ({
-          ...lease,
-          fencingToken: "1",
-          expiresAt: "",
-        }),
+        acquireLease: async (lease: { leaseName: string; ownerId: string }) => {
+          acquired.push(lease.leaseName);
+          return { ...lease, fencingToken: "1", expiresAt: "" };
+        },
         renewLease: async () => true,
         releaseLease: async () => {},
       } as never,
@@ -593,11 +719,18 @@ describe("a job on the native host at boot", () => {
     const starting = startDiscoveryCategoryNative({
       startup,
       projectionGroups: [category as never],
-      urls: { ...urls, marketplace: options.marketplaceUrl ?? marketplace, settlement },
+      urls: {
+        ...urls,
+        marketplace: options.marketplaceUrl ?? marketplace,
+        settlement,
+        notifications: url("notifications"),
+        "customer-feedback": url("customer_feedback"),
+      },
       control: { query: async () => ({ rows: [] }) } as never,
       logger,
       jobs: listed,
       ...(options.stripe ? { stripe: options.stripe } : {}),
+      ...(options.email ? { email: options.email } : {}),
       ...(options.commitWakes === false ? {} : { commitWakes: () => true }),
       launch: {
         spawnProcess: ((_binary: string, _args: string[], spawned: { env: Record<string, string> }) => {
@@ -622,6 +755,7 @@ describe("a job on the native host at boot", () => {
         fingerprint({
           job: name,
           targetContextName: NATIVE_JOBS[name].targetContextName,
+          furtherContextNames: nativeJobFurtherContexts(name),
           intervalMs,
           databases: databasesOf(listed.filter((job) => env[nativeJobVariable(job.name, "SOCKET")])),
         });
@@ -631,7 +765,7 @@ describe("a job on the native host at boot", () => {
     const started = await starting;
     if (started.state !== "native") throw new Error("expected native");
     cleanups.push(() => started.host.stop());
-    return { started, env, errors };
+    return { started, env, errors, acquired };
   };
   const refusal = (stage: string, reason: string, job: NativeJobName = RESTORES) => [
     [
@@ -686,6 +820,26 @@ describe("a job on the native host at boot", () => {
     }
   });
 
+  it("takes over a job that sends notifications only beside a mail account the host accepts", async () => {
+    if (process.platform === "win32") return;
+    const both = [...jobs, { name: DISPATCHER, intervalMs: 1_000 }] as const;
+    const served = await start({ jobs: both, email: SES });
+    expect(served.errors).toEqual([]);
+    expect(Object.keys(served.started.jobRunners)).toEqual([RESTORES, DISPATCHER]);
+    // A pass of the dispatcher waits for no pass of another job, and the other way round.
+    await served.started.jobRunners[DISPATCHER]!.runOnce().catch(() => undefined);
+    await served.started.jobRunners[RESTORES]!.runOnce().catch(() => undefined);
+    const passes = served.acquired.slice(-2);
+    expect(passes).toEqual([NOTIFICATION_DISPATCH_ADMISSION_LEASE, DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE]);
+    for (const refused of [undefined, { ...SES, fromEmail: "nobody" }]) {
+      const { started, env, errors } = await start({ jobs: both, ...(refused ? { email: refused } : {}) });
+      expect(Object.keys(started.jobRunners)).toEqual([RESTORES]);
+      expect(Object.keys(env).filter((name) => /EMAIL|SES_|SETTLEMENT/u.test(name))).toEqual([]);
+      expect(errors).toEqual(refusal("host", "email", DISPATCHER));
+      expect(JSON.stringify(errors)).not.toContain("fixture");
+    }
+  });
+
   it("never configures the host for a job without its binding or wake decision", async () => {
     if (process.platform === "win32") return;
     for (const [options, reason] of [
@@ -724,6 +878,14 @@ describe("platform-worker native job wiring", () => {
     expect(flat).toContain(
       '...(config.moneyMovement.kind==="stripe"?{stripe:{secretKey:config.moneyMovement.secretKey,',
     );
+  });
+
+  it("runs a hosted notification dispatcher in its incumbent's place", () => {
+    expect(flat).toContain(
+      "constdispatchRunners=jobComposition.dispatch.map((incumbent)=>hostedJobRunners.find((native)=>native.name===incumbent.name)??incumbent,);",
+    );
+    expect(flat).toContain("constnativeJobEmail=nativeEmail(config.notificationEmail,config.mobileMessaging);");
+    expect(flat).toContain("...(nativeJobEmail?{email:nativeJobEmail}:{}),");
   });
 
   it("runs a job in one lane only, apart from the TypeScript jobs and the pool budget", () => {

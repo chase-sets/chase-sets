@@ -10,6 +10,7 @@ import {
   deriveWorkerWakeListeners,
   enforceStagingConnectionEnvelope,
   loadStagingConnectionEnvelopeInputs,
+  nativeDispatchPassSessions,
   nativeHostPassSessions,
   pendingRegistrationLockAllowanceLedgerRow,
 } from "./staging-connection-envelope.mjs";
@@ -441,6 +442,27 @@ describe("staging aggregate direct backend envelope", () => {
         workerSettlementBootstrapPoolMax: 6,
       }).categoryHost,
     ).toBe(6);
+  });
+
+  it("counts a notification dispatcher's pass beside the host's own", () => {
+    const input = inputs();
+    // No environment hands the host one, and no other job runs beside the host's passes.
+    expect(input.nativeJobs + input.productionNativeJobs).not.toContain("notification-dispatcher");
+    expect(nativeDispatchPassSessions("", true)).toBe(0);
+    expect(nativeDispatchPassSessions("retention-sweeps", true)).toBe(0);
+    // Its own context, control, the feed and the feedback cases; Notifications' own is the feed.
+    expect(nativeDispatchPassSessions("auth.notification-dispatcher,retention-sweeps", true)).toBe(4);
+    expect(nativeDispatchPassSessions("notifications.notification-dispatcher", true)).toBe(3);
+    expect(() => nativeDispatchPassSessions("sms.notification-dispatcher", true)).toThrow("registered native jobs");
+    const base = enforceStagingConnectionEnvelope({ ...input, nativeJobs: "", productionNativeJobs: "" });
+    const jobs = "auth.notification-dispatcher,settlement.notification-dispatcher";
+    const sending = enforceStagingConnectionEnvelope({ ...input, nativeJobs: jobs, productionNativeJobs: jobs });
+    expect(sending.categoryHost).toBe(base.categoryHost + 4);
+    expect(sending.productionCategoryHost).toBe(base.productionCategoryHost + 4);
+    expect(sending.phases).toEqual(Object.fromEntries(Object.entries(base.phases).map(([k, v]) => [k, v + 4])));
+    expect(sending.productionPhases).toEqual(
+      Object.fromEntries(Object.entries(base.productionPhases).map(([k, v]) => [k, v + 4])),
+    );
   });
 
   it("counts a draining worker beside any Job whose quiesce stops waiting before the worker's grace ends", () => {
