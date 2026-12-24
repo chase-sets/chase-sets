@@ -160,8 +160,10 @@
   border-color: var(--color-danger);
   color: var(--color-danger-contrast);
 }
-.danger:hover:not(:disabled) {
-  background: var(--color-danger-hover);
+@media (hover: hover) {
+  .danger:hover:not(:disabled) {
+    background: var(--color-danger-hover);
+  }
 }
 .toasts {
   position: fixed;

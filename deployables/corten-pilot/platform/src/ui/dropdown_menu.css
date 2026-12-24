@@ -5,7 +5,9 @@
   font: inherit; font-size: var(--control-font-size); font-weight: 500; color: var(--foreground); background: var(--background);
   border: 1px solid var(--input); border-radius: calc(var(--radius) - 2px); cursor: pointer;
 }
-.menu [aria-haspopup="menu"]:hover, .menu [aria-haspopup="menu"][aria-expanded="true"] { background: var(--accent); color: var(--accent-foreground); }
+.menu [aria-haspopup="menu"][aria-expanded="true"] { background: var(--accent); color: var(--accent-foreground); }
+/* Not in the kit: asks for (hover: hover), so a tap leaves no hover style behind, until https://github.com/corten-run/corten/issues/3670 closes. */
+@media (hover: hover) { .menu [aria-haspopup="menu"]:hover { background: var(--accent); color: var(--accent-foreground); } }
 .menu [aria-haspopup="menu"]:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .menu [aria-haspopup="menu"]::after { content: ""; width: .35rem; height: .35rem; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-25%) rotate(45deg); opacity: .6; }
 /* An icon trigger: a square at the control's height, ghost until hovered or open, no chevron. */
@@ -26,6 +28,7 @@
   font: inherit; font-size: .875rem; color: inherit; text-align: left; text-decoration: none;
   background: none; border: 0; border-radius: calc(var(--radius) - 4px); cursor: default;
 }
-.menu [role^="menuitem"]:is(:hover, :focus-visible) { background: var(--accent); color: var(--accent-foreground); outline: 2px solid transparent; outline-offset: -2px; }
+.menu [role^="menuitem"]:focus-visible { background: var(--accent); color: var(--accent-foreground); outline: 2px solid transparent; outline-offset: -2px; }
+@media (hover: hover) { .menu [role^="menuitem"]:hover { background: var(--accent); color: var(--accent-foreground); outline: 2px solid transparent; outline-offset: -2px; } }
 .menu [role^="menuitem"][aria-disabled="true"] { opacity: .5; }
 .menu [role="menu"] [role="separator"] { height: 1px; margin: .25rem -.25rem; background: var(--border); border: 0; }

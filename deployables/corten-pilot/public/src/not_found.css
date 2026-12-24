@@ -47,6 +47,8 @@
   font-weight: 600;
   text-decoration: none;
 }
-.button:hover {
-  background: var(--color-primary-hover);
+@media (hover: hover) {
+  .button:hover {
+    background: var(--color-primary-hover);
+  }
 }

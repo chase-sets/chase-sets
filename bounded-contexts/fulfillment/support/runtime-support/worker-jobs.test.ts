@@ -10,13 +10,11 @@ import {
 type Input = Parameters<typeof createFulfillmentPostageLabelVoidReconciliationRunners>[0];
 
 describe("postage label void reconciliation", () => {
-  it("follows channel order label voids along with marketplace ones", async () => {
+  it("follows channel order label voids", async () => {
     const settleVoids = vi.fn(async () => ({ checked: 2, failed: 1 }));
-    const reconcileStalePostageLabelVoids = vi.fn(async () => ({ checked: 3 }));
     const [runner] = createFulfillmentPostageLabelVoidReconciliationRunners({
       services: {
         fulfillment: {
-          shipments: { reconcileStalePostageLabelVoids },
           channelFulfillment: { postage: { settleVoids } },
         },
       },
@@ -26,9 +24,8 @@ describe("postage label void reconciliation", () => {
       },
       logger: { info: vi.fn() },
     } as unknown as Input);
-    expect(await runner!.runOnce()).toMatchObject({ processed: 5 });
+    expect(await runner!.runOnce()).toMatchObject({ processed: 2 });
     expect(settleVoids).toHaveBeenCalledOnce();
-    expect(reconcileStalePostageLabelVoids).toHaveBeenCalledOnce();
   });
 });
 

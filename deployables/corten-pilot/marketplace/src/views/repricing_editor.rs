@@ -17,6 +17,7 @@
 //! the same attempt, so sending it again is the same request (marketplace keys its request by what
 //! it saves, `requestKeys`).
 use corten::{SubmitKey, prelude::*};
+use platform::buttons::{outline, primary};
 use serde_json::Value;
 
 use super::repricing_page::{DryRunSlot, PresetFields, PresetNames, ReviseFormId, ScopePreview, goal, handlers, keyed, num};
@@ -99,7 +100,7 @@ pub fn ReviseSection<'a>(t: RepricingMsg, p: Pilot, id: &'a str, editor: &'a Rev
         >
             <div class={EditorHead}>
                 <h2 id="repricing-editor-title" class={PartTitle}>{t.editor_revise()}</h2>
-                <a class={(Button, Secondary)} href={&close}>{p.repricing_close()}</a>
+                <a class={outline()} href={&close}>{p.repricing_close()}</a>
             </div>
             if let ReviseEditor::Ready(screen) = editor {
                 <ReviseBody t={t} p={p} id={Some(id)} screen={screen} />
@@ -193,7 +194,7 @@ pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, scr
                     />
                     <p class={Muted}>{t.editor_cap()} ": " {shown(&body["maxChangesPerDay"])}</p>
                     <p class={Row}>
-                        <button type="submit" class={(Button, Secondary)} name={f.intent} value="open-up">
+                        <button type="submit" class={outline()} name={f.intent} value="open-up">
                             {t.editor_open_up()}
                         </button>
                     </p>
@@ -220,12 +221,12 @@ pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, scr
                     </fieldset>
                 }
                 <div class={Actions}>
-                    <button type="submit" class={(Button, Secondary)} name={f.intent} value="apply">
+                    <button type="submit" class={outline()} name={f.intent} value="apply">
                         {p.repricing_apply()}
                     </button>
                     <button
                         type="submit"
-                        class={(Button, Secondary)}
+                        class={outline()}
                         name={f.intent}
                         value="preview"
                         data-repricing-preview="true"
@@ -233,7 +234,7 @@ pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, scr
                         {t.editor_preview_start()}
                     </button>
                     if id.is_some() {
-                        <button type="submit" class={Button} name={f.intent} value="revise-policy" data-repricing-save="true">
+                        <button type="submit" class={primary()} name={f.intent} value="revise-policy" data-repricing-save="true">
                             {t.editor_save()}
                         </button>
                     }
@@ -315,7 +316,7 @@ fn GoalFields<'a>(t: RepricingMsg, body: &'a Value) -> impl Render {
         <FloorFields t={t} rule={0} floor={&directive["floor"]} />
         <NumberField label={t.editor_cap()} name={f.cap} value={&body["maxChangesPerDay"]} />
         <p class={Row}>
-            <button type="submit" class={(Button, Secondary)} name={f.intent} value="open-advanced">
+            <button type="submit" class={outline()} name={f.intent} value="open-advanced">
                 {t.editor_open_advanced()}
             </button>
         </p>
@@ -347,7 +348,7 @@ fn BodyFields<'a>(t: RepricingMsg, screen: &'a ReviseScreen) -> impl Render {
     html! {
         if screen.intent.is_some() {
             <p class={Row}>
-                <button type="submit" class={(Button, Secondary)} name={f.intent} value="simple" data-repricing-simple="true">
+                <button type="submit" class={outline()} name={f.intent} value="simple" data-repricing-simple="true">
                     {t.editor_intent_simple()}
                 </button>
             </p>
@@ -363,7 +364,7 @@ fn BodyFields<'a>(t: RepricingMsg, screen: &'a ReviseScreen) -> impl Render {
             <p class={Muted}>{t.editor_first_match()}</p>
         } else {
             <p class={Row}>
-                <button type="submit" class={(Button, Secondary)} name={f.intent} value="open-advanced">
+                <button type="submit" class={outline()} name={f.intent} value="open-advanced">
                     {t.editor_open_advanced()}
                 </button>
             </p>
@@ -380,7 +381,7 @@ fn BodyFields<'a>(t: RepricingMsg, screen: &'a ReviseScreen) -> impl Render {
         }
         if advanced {
             <p class={Row}>
-                <button type="submit" class={(Button, Secondary)} name={f.op} value={Op::AddRule.value()}>
+                <button type="submit" class={outline()} name={f.op} value={Op::AddRule.value()}>
                     {t.editor_add_rule()}
                 </button>
             </p>
@@ -412,19 +413,19 @@ fn RuleFields<'a>(
                     <ConditionFields t={t} categories={categories} condition={condition} rule={rule_key} index={place(j)} />
                 }
                 <div class={Actions}>
-                    <button type="submit" class={(Button, Secondary)} name={f.op} value={Op::AddCondition(index).value()}>
+                    <button type="submit" class={outline()} name={f.op} value={Op::AddCondition(index).value()}>
                         {t.editor_add_condition()}
                     </button>
                     <button
                         type="submit"
-                        class={(Button, Secondary)}
+                        class={outline()}
                         name={f.op}
                         value={Op::MoveRuleUp(index).value()}
                         disabled={index == 0}
                     >
                         {t.editor_move_up()}
                     </button>
-                    <button type="submit" class={(Button, Caution)} name={f.op} value={Op::RemoveRule(index).value()}>
+                    <button type="submit" class={outline()} name={f.op} value={Op::RemoveRule(index).value()}>
                         {t.editor_remove_rule()}
                     </button>
                 </div>
@@ -528,7 +529,7 @@ fn ConditionFields<'a>(
             <p class={Row}>
                 <button
                     type="submit"
-                    class={(Button, Secondary)}
+                    class={outline()}
                     name={PolicyForm::FIELDS.op}
                     value={Op::RemoveCondition(rule as usize, index as usize).value()}
                 >
@@ -577,7 +578,7 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
         <p class={Row}>
             <button
                 type="submit"
-                class={(Button, Secondary)}
+                class={outline()}
                 name={PolicyForm::FIELDS.op}
                 value={Op::AddAnchor(index).value()}
             >
@@ -866,7 +867,7 @@ fn AnchorFields<'a>(t: RepricingMsg, anchor: &'a Value, rule: u32, index: u32, a
             <div class={Actions}>
                 <button
                     type="submit"
-                    class={(Button, Secondary)}
+                    class={outline()}
                     name={op}
                     value={Op::MoveAnchorUp(rule as usize, index as usize).value()}
                     disabled={index == 0}
@@ -875,7 +876,7 @@ fn AnchorFields<'a>(t: RepricingMsg, anchor: &'a Value, rule: u32, index: u32, a
                 </button>
                 <button
                     type="submit"
-                    class={(Button, Secondary)}
+                    class={outline()}
                     name={op}
                     value={Op::RemoveAnchor(rule as usize, index as usize).value()}
                 >

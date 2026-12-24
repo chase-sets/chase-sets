@@ -1,11 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as pricingModule } from "../../../index";
 import { buildCandidateBody } from "../api/goal-comparison";
@@ -28,20 +25,20 @@ if (!databaseBaseUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is re
 const describeDb = databaseBaseUrl ? describe : describe.skip;
 
 describeDb("S12 over stored synthetic A1 runs through the real composition", () => {
+  let snapshots: MultiContextTestSnapshots<"pricing"> | undefined;
   let pools: Readonly<Record<"pricing", PgTransactionalPool>>;
   let services: ReturnType<typeof comparisonTestServices>;
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["pricing"], "pricing_recommendation_9771");
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
-    pools = createMultiContextTestPools(urls);
+    snapshots = await createMultiContextTestSnapshots(databaseBaseUrl!, "pricing_recommendation_9771", {
+      pricing: (pool) => pool.query(pricingModule.schemaSql),
+    });
   });
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await pools.pricing.query(pricingModule.schemaSql);
+    pools = await snapshots!.restore();
     await seedDryRunListings(pools.pricing, 2, 2);
     services = comparisonTestServices(pools.pricing);
   });
-  afterAll(async () => closeMultiContextTestPools(pools));
+  afterAll(async () => snapshots?.close());
 
   const read = () => services.health.getHealth(accountId, policyId, now);
   async function choices() {

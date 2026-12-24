@@ -255,7 +255,7 @@
   "connections.empty.description": "Connections you set up will appear here.",
   "connections.open": "View connection",
   "connections.next": "Load more connections",
-  "connections.filter.default": "Not disconnected",
+  "connections.filter.default": "Current",
   "connections.filter.pending_setup": "Pending setup",
   "connections.filter.active": "Active",
   "connections.filter.paused": "Paused",

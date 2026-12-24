@@ -3754,7 +3754,7 @@ export const englishTranslations = {
   "channels.connections.error.title": "Connections could not be loaded",
   "channels.connections.eyebrow": "Sales Channels",
   "channels.connections.filter.active": "Active",
-  "channels.connections.filter.default": "Not disconnected",
+  "channels.connections.filter.default": "Current",
   "channels.connections.filter.disconnected": "Disconnected",
   "channels.connections.filter.paused": "Paused",
   "channels.connections.filter.pendingSetup": "Pending setup",
