@@ -434,7 +434,7 @@ it.skipIf(!config)(
         },
         accepted: { type: "RecordReturnShipmentCarrierAccepted", occurredAt: at },
         cancelled: { type: "CancelReturnShipment", reason: null, cancelledAt: at },
-        noted: { type: "RaiseReturnShipmentException", exceptionType: "damaged", notes: null, raisedAt: at },
+        noted: { type: "RaiseReturnShipmentException", exceptionType: "damaged-in-transit", notes: null, raisedAt: at },
         voided: {
           type: "VoidReturnShipmentLabel",
           refundStatus: "submitted",
