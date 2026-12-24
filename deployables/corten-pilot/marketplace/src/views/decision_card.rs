@@ -1,5 +1,8 @@
 use corten::{prelude::*, view::Id};
-use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
+use platform::{
+    buttons::{outline, primary},
+    ui::badge::{Badge, BadgeEmphasis, BadgeTone},
+};
 
 use super::{WriteForm, marketplace};
 use crate::{
@@ -48,7 +51,6 @@ impl Decided {
     }
 }
 
-/// How the decision came back (`sourceLabel`): another source is shown as the API names it.
 /// A time the API sent, in the request's locale (`formatDateTime`: `Mar 22, 2026, 12:00 PM UTC`),
 /// or the text itself when it is not a time.
 fn when(t: Restock, at: &str) -> String {
@@ -58,6 +60,7 @@ fn when(t: Restock, at: &str) -> String {
     }
 }
 
+/// How the decision came back (`sourceLabel`): another source is shown as the API names it.
 fn source(t: Restock, decision: &Decision) -> &str {
     match decision.source.as_str() {
         "order-cancelled-after-dispatch" => t.queue_source_cancelled_after_dispatch(),
@@ -115,8 +118,8 @@ pub fn DecisionCard<'a>(
                 <p class={(Muted, Small)}>{when(t, &decision.pending_at)}</p>
             </div>
             <div class={Links}>
-                <a class={Link} href={order}>{t.queue_view_order(&decision.order_id)}</a>
-                <a class={Link} href={ledger}>{t.queue_view_ledger()}</a>
+                <a class={outline()} href={order}>{t.queue_view_order()}</a>
+                <a class={outline()} href={ledger}>{t.queue_view_ledger()}</a>
             </div>
             if let Some(reason) = &decision.return_reason {
                 <p class={Reason}>{reason}</p>
@@ -155,7 +158,7 @@ pub fn RestockForm<'a>(
             enabled={enabled}
         >
             <input type="hidden" name={f.expected_version} value={&draft.input.expected_version}>
-            <div class={Buttons}><button type="submit">{t.queue_restock()}</button></div>
+            <div class={Buttons}><button type="submit" class={primary()}>{t.queue_restock()}</button></div>
         </WriteForm>
     }
 }
@@ -189,7 +192,7 @@ pub fn WriteOffForm<'a>(
                 <span class={Label}>{t.queue_damage_note()}</span>
                 <textarea name={f.damage_note} rows="2">{&draft.input.damage_note}</textarea>
             </label>
-            <div class={Buttons}><button type="submit" class={Secondary}>{t.queue_write_off()}</button></div>
+            <div class={Buttons}><button type="submit" class={outline()}>{t.queue_write_off()}</button></div>
         </WriteForm>
     }
 }

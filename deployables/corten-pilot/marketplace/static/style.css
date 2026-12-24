@@ -67,6 +67,16 @@ main {
   padding: var(--space-6);
   padding-bottom: calc(var(--space-6) + var(--shell-bottom-nav-height) + env(safe-area-inset-bottom, 0px));
 }
+/* What the keyboard, a link or an error brings into view stops clear of the shell's top and bottom bars,
+   on every page. It has no weight, so a page with a bar of its own says how much more it needs. A
+   dialog scrolls by itself, under no bar. */
+:where(main) :where(a, button, input, select, textarea, summary, [tabindex]) {
+  scroll-margin-block: calc(var(--shell-header-height) + var(--space-3))
+    calc(var(--shell-bottom-nav-height) + env(safe-area-inset-bottom, 0px) + var(--space-3));
+}
+:where(dialog) :where(a, button, input, select, textarea, summary, [tabindex]) {
+  scroll-margin-block: 0;
+}
 /* The error page's detail under corten dev: an API's long message wraps, not past a phone's edge. */
 main > pre {
   white-space: pre-wrap;

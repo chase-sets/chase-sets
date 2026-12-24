@@ -1,5 +1,4 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { FulfillmentDomainError } from "../domain/common";
 import {
   claimSupportReturnLabelWork,
   finishSupportReturnLabelWork,
@@ -7,6 +6,7 @@ import {
   type SupportReturnLabelOperation,
   type SupportReturnLabelWork,
 } from "../read-model/support-return-label-work";
+import { problemOf } from "./problem";
 import type { createSupportReturnLabelWorkflow } from "./support-return-label-workflow";
 
 export type SupportReturnLabelWorkProblem = Readonly<{
@@ -22,15 +22,6 @@ export type SupportReturnLabelWorkPass = Readonly<{
   checked: number;
   problems: readonly SupportReturnLabelWorkProblem[];
 }>;
-
-/** Fulfillment's own refusals say what is missing. Any other message could carry an address or a provider's text. */
-function problemOf(error: unknown): string {
-  if (error instanceof FulfillmentDomainError) {
-    // `assertNever` puts the whole value in its message, and a value here can hold an address.
-    return error.message.startsWith("Unhandled variant") ? "unhandled variant" : error.message;
-  }
-  return error instanceof Error ? error.name : "unknown";
-}
 
 export function createSupportReturnLabelWorker(
   deps: Readonly<{ db: PgQueryable; workflow: ReturnType<typeof createSupportReturnLabelWorkflow> }>,
@@ -70,6 +61,8 @@ export function createSupportReturnLabelWorker(
         if (result.outcome === "in-progress") continue;
         await finishSupportReturnLabelWork(deps.db, work);
         if (result.outcome === "failed") problems.push({ ...about, problem: "refused", detail: result.failureReason });
+        // The label still stands, and the deadline sweep keeps reporting the return if it is never shipped.
+        if (result.outcome === "refused") problems.push({ ...about, problem: "refused", detail: result.reason });
       } catch (error) {
         await postponeSupportReturnLabelWork(deps.db, work);
         problems.push({ ...about, problem: "error", detail: problemOf(error) });

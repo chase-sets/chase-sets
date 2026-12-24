@@ -112,11 +112,13 @@ pub fn NotificationPage<'a>(p: Pilot, viewer: &'a Viewer, screen: &'a Screen, no
     }
 }
 
-/// Why a write was not made, in the part its form is in.
+/// Why a write was not made, in the part its form is in, read first when the page comes back.
 #[component(css = NotificationPage)]
 fn Refused<'a>(message: &'a str) -> impl Render {
     html! {
-        <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}><strong>{message}</strong></Alert>
+        <div tabindex="-1" autofocus>
+            <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}><strong>{message}</strong></Alert>
+        </div>
     }
 }
 
@@ -275,12 +277,12 @@ pub fn PreferenceSwitch<'a>(p: Pilot, preference: &'a Preference) -> impl Patch 
 
 /// The items the account watches: each alert, or that there are none yet; after a write whose read has
 /// not caught up, that the change is saved. When the address names this part (`focus`), its heading
-/// takes focus as the page loads, which scrolls to it with no script.
+/// takes focus as the page loads, which scrolls to it with no script; a refused write's words take it instead.
 #[component(css = NotificationPage)]
 pub fn AlertsSection<'a>(p: Pilot, alerts: &'a Alerts, notice: Option<&'a str>, focus: bool) -> impl Patch {
     html! {
         <section id={ProductAlertsId} class={Part} aria-labelledby="product-alerts-heading">
-            <h2 id="product-alerts-heading" class={PartTitle} tabindex="-1" autofocus={focus}>{p.notifications_watching()}</h2>
+            <h2 id="product-alerts-heading" class={PartTitle} tabindex="-1" autofocus={focus && notice.is_none()}>{p.notifications_watching()}</h2>
             if let Some(message) = notice {
                 <Refused message={message} />
             }

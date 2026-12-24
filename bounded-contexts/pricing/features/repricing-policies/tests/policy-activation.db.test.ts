@@ -10,11 +10,8 @@ import {
   type PostgresEventStore,
 } from "@chase-sets/event-core-postgres";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { module as pricingModule } from "../../../index";
@@ -35,17 +32,17 @@ const describeDb = databaseBaseUrl ? describe : describe.skip;
 const accountId = "acc_7910";
 
 describeDb("policy first activation", () => {
+  let snapshots: MultiContextTestSnapshots<"pricing"> | undefined;
   let pools: Readonly<Record<"pricing", PgTransactionalPool>>;
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["pricing"], "synthetic_policy_activation_7911");
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
-    pools = createMultiContextTestPools(urls);
+    snapshots = await createMultiContextTestSnapshots(databaseBaseUrl!, "synthetic_policy_activation_7911", {
+      pricing: (pool) => pool.query(pricingModule.schemaSql),
+    });
   });
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await pools.pricing.query(pricingModule.schemaSql);
+    pools = await snapshots!.restore();
   });
-  afterAll(async () => closeMultiContextTestPools(pools));
+  afterAll(async () => snapshots?.close());
 
   function services(eventStore = createPostgresEventStore({ pool: pools.pricing }), pool = pools.pricing) {
     const configuration = createRepricingConfigurationWriter({ pool, eventStore });

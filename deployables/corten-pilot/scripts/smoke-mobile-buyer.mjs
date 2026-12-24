@@ -1836,6 +1836,25 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
   const audit = (part, name) => (js ? auditPanel(page, part, name, theme) : undefined);
   const show = (part) => part.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  // Tabbing down the page never leaves the control that has focus under the shell's top or bottom bar.
+  const tabsClear = async (from, name) => {
+    await from.focus();
+    let seen = 0;
+    for (; seen < 40; seen += 1) {
+      const covered = await page.evaluate(() => {
+        const el = document.activeElement;
+        if (!el?.closest("main")) return null;
+        const box = el.getBoundingClientRect();
+        const top = document.querySelector("[data-shell-header-box='painted']").getBoundingClientRect().bottom;
+        const bottom = document.querySelector(".market-nav__phone").getBoundingClientRect().top;
+        return box.bottom > bottom || (box.top < top && scrollY > 0) ? el.outerHTML.slice(0, 120) : "";
+      });
+      if (covered === null) break;
+      assert.equal(covered, "", name + ": a focused control is under a bar");
+      await page.keyboard.press("Tab");
+    }
+    assert(seen > 5, name + " was tabbed through, " + seen + " controls");
+  };
   const look = async (pages) => {
     for (const [name, path, heading] of pages) {
       await page.setViewportSize({ width: 390, height: 844 });
@@ -1854,7 +1873,7 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
   // Nobody signed in: the ways in, each with one next step.
   await look([
     ["sign-in", "/sign-in?returnTo=%2Faccount%2Fcart", "Sign in"],
-    ["sign-in-password", "/sign-in?signInIdentifier=%2B15550100&signInMethod=password", "Sign in"],
+    ["sign-in-password", "/sign-in?signInIdentifier=buyer%40example.test&signInMethod=password", "Sign in"],
     ["register", "/register?returnTo=%2Faccount%2Fcart", "Create your account"],
     ["register-password", "/register?registrationMethod=password", "Create your account"],
     ["account-public", "/accounts/chase-sets", "Chase Sets"],
@@ -1891,6 +1910,7 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
   await expect(main.getByRole("radio", { checked: true })).toHaveCount(0);
   await main.getByLabel("2 out of 5 stars").check();
   await main.getByText("Was there a problem with this order?", { exact: true }).tap();
+  await tabsClear(main.getByLabel("2 out of 5 stars"), "writing a review");
   await main.getByLabel("Arrived damaged").check();
   await show(stars.first());
   await capture(page, "review-write-low", theme, js);
@@ -1900,6 +1920,29 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
   await expect(first.getByRole("link", { name: "Open an order issue" })).toBeVisible();
   await audit(main, "Resolve this order first");
   await capture(page, "review-write-resolve", theme, js);
+
+  // A refused form comes back with why first, and what was typed still in it.
+  const refused = async (words, name) => {
+    const why = main.locator("[tabindex='-1']:focus");
+    await expect(why).toContainText(words);
+    await expect(why).toBeInViewport({ ratio: 1 });
+    await audit(main, name);
+    await capture(page, name, theme, js);
+  };
+  await visit(page, "/account/reviews/rev_good");
+  await main.getByLabel("Your response").fill("See http://odd.example");
+  await main.getByRole("button", { name: "Post response" }).tap();
+  await refused("Links must start with https://", "review-reply-refused");
+  await expect(main.getByLabel("Your response")).toHaveValue("See http://odd.example");
+  await page.context().clearCookies({ name: "chase_sets_session" });
+  await visit(page, "/register?registrationMethod=password");
+  await main.getByLabel("Display name").fill("Someone");
+  await main.getByLabel("Email").fill("taken@example.test");
+  await main.getByLabel("Password").fill("hunter22-long");
+  await main.getByRole("button", { name: "Create account" }).tap();
+  await refused("If you already have an account, sign in instead.", "register-refused");
+  await expect(main.getByLabel("Email")).toHaveValue("taken@example.test");
+  await expect(main.getByLabel("Password")).toHaveValue("");
 
   await as("watcher");
   await look([

@@ -88,6 +88,7 @@ The catalog declarations are `authenticity.seller-included`, `inventory.location
 4. Buying and selling are available to active accounts by default.
 5. Buyer and Seller remain contextual transaction roles, not account capability classes.
 6. Every non-closed Account retains at least one active owner Membership.
+7. A User never changes, removes or restores a Membership whose Role is above their own, nor grants such a Role.
 
 Closing an Account does not revoke or demote its Memberships. They remain as auditable Identity facts; after closure,
 authorized operators may explicitly revoke or change them without the owner-retention invariant blocking teardown.

@@ -175,7 +175,7 @@ import { workerContextRegistry } from "./context-registry";
 import { createGoogleShoppingMerchantClient } from "@chase-sets/google-merchant";
 import { createPlatformWorkerJobComposition } from "./worker-job-composition";
 import { collectDurableWorkflowStatuses } from "./scheduled-runners";
-import { nativeJobSchedules } from "./native-jobs";
+import { nativeEmail, nativeJobSchedules } from "./native-jobs";
 
 import { runStartupRetry } from "./startup-retry";
 
@@ -455,6 +455,7 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
 
 // The listed jobs this worker schedules at all, checked before anything waits on the host.
 const nativeJobs = nativeJobSchedules(config.nativeJobs, config);
+const nativeJobEmail = nativeEmail(config.notificationEmail, config.mobileMessaging);
 
 // This worker's direct startup sessions (its Settlement bootstrap pool, then a
 // native category host's first verification) wait for the fleet-wide host
@@ -540,6 +541,9 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   ...(config.moneyMovement.kind === "stripe"
     ? { stripe: { secretKey: config.moneyMovement.secretKey, apiBaseUrl: config.moneyMovement.apiBaseUrl } }
     : {}),
+  // How this worker sends email; the host is told only with a job that sends
+  // notifications. Without it such a job stays here.
+  ...(nativeJobEmail ? { email: nativeJobEmail } : {}),
   // While this worker refuses the zero-tax quote, so must whoever turns accepted
   // offers into orders: a group whose runner knows only that quote stays here.
   zeroTaxOrders: taxQuoteHostPort.taxQuoteResolver === undefined,
@@ -629,12 +633,18 @@ const jobComposition = createPlatformWorkerJobComposition(
 );
 const inventoryImportJobRunners = jobComposition["inventory-jobs"];
 const bulkJobRunners = jobComposition.jobs;
-const dispatchRunners = jobComposition.dispatch;
-// Each job the host took over leaves the scheduled lane. Its runner takes the place
+const hostedJobRunners = discoveryCategory.state === "native" ? Object.values(discoveryCategory.jobRunners) : [];
+// A notification dispatcher the host took over runs in its incumbent's place in the
+// dispatch lane: a pass can wait a minute on the mail provider, which must not hold
+// back the other native jobs.
+const dispatchRunners = jobComposition.dispatch.map(
+  (incumbent) => hostedJobRunners.find((native) => native.name === incumbent.name) ?? incumbent,
+);
+// Each other job the host took over leaves the scheduled lane. Its runner takes the place
 // of one this worker composed, never adds a job this worker would not run.
-const nativeJobRunners = (
-  discoveryCategory.state === "native" ? Object.values(discoveryCategory.jobRunners) : []
-).filter((runner) => jobComposition.scheduled.some((incumbent) => incumbent.name === runner.name));
+const nativeJobRunners = hostedJobRunners.filter((runner) =>
+  jobComposition.scheduled.some((incumbent) => incumbent.name === runner.name),
+);
 const scheduledJobRunners = jobComposition.scheduled.filter(
   (runner) => !nativeJobRunners.some((native) => native.name === runner.name),
 );
@@ -1170,7 +1180,7 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
     nativeJobs: Object.fromEntries(
       config.nativeJobs.map((name) => [
         name,
-        nativeJobRunners.some((runner) => runner.name === name)
+        hostedJobRunners.some((runner) => runner.name === name)
           ? { mode: "native" }
           : { mode: "off", ...(nativeJobs.some((job) => job.name === name) ? { fallback: true } : {}) },
       ]),

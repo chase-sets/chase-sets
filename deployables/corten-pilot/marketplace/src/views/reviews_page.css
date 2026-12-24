@@ -4,6 +4,10 @@
   gap: var(--space-5);
   min-width: 0;
 }
+/* The grid's gap is the space under the header. */
+.page > :first-child {
+  margin-block-end: 0;
+}
 .choice {
   justify-self: start;
 }
