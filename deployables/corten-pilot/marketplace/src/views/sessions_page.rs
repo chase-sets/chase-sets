@@ -9,6 +9,7 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
+use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
 
 use super::account_home_page::humanized;
 use crate::{
@@ -32,6 +33,14 @@ fn machine(
         (Some(word), _) => word.to_owned(),
         (None, Some(human)) => with_value(family, &human),
         (None, None) => plain(family),
+    }
+}
+
+fn status_tone(status: &str) -> BadgeTone {
+    match status {
+        "active" => BadgeTone::Success,
+        "revoked" => BadgeTone::Destructive,
+        _ => BadgeTone::Neutral,
     }
 }
 
@@ -104,7 +113,11 @@ pub fn SessionsPage<'a>(t: SessionsMsg, p: Pilot, screen: &'a ListScreen) -> imp
             }
         </form>
         if let Some(chip) = screen.status.as_deref() {
-            <p class={Chip}>{t.list_status_filter_chip(&status(t, chip))}</p>
+            <p>
+                <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                    {t.list_status_filter_chip(&status(t, chip))}
+                </span>
+            </p>
         }
         if screen.sessions.is_empty() {
             <p class={Muted}>{t.list_no_sessions_yet()}</p>
@@ -128,7 +141,11 @@ pub fn SessionsPage<'a>(t: SessionsMsg, p: Pilot, screen: &'a ListScreen) -> imp
                                 </div>
                                 <div>
                                     <dt>{t.list_status()}</dt>
-                                    <dd><span class={Badge} data-status={&session.status}>{status(t, &session.status)}</span></dd>
+                                    <dd>
+                                        <span class={Badge { tone: status_tone(&session.status), emphasis: BadgeEmphasis::Soft }}>
+                                            {status(t, &session.status)}
+                                        </span>
+                                    </dd>
                                 </div>
                             </dl>
                         </a>
@@ -206,7 +223,7 @@ pub fn SessionPage<'a>(t: SessionsMsg, p: Pilot, screen: &'a SessionScreen) -> i
         </nav>
         <header class={Header}>
             <h1 class={Title}>{t.detail_title(user)}</h1>
-            <span class={Badge} data-status={&s.status}>{status(t, &s.status)}</span>
+            <span class={Badge { tone: status_tone(&s.status), emphasis: BadgeEmphasis::Soft }}>{status(t, &s.status)}</span>
         </header>
         <div class={Status} role="status" aria-live="polite">
             if let Some((tone, text)) = banner {

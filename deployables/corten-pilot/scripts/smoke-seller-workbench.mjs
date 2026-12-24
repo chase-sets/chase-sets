@@ -4,7 +4,8 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { checkSectionPanel } from "./check-section-panel.mjs";
-import { axeRules, paintedContrast } from "./forced-colors.mjs";
+import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
+import { unreadableWhenHovered } from "./hovered-buttons.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
 const origin = process.argv[2];
@@ -67,7 +68,11 @@ async function recordLoadingEvidence(page, path) {
 async function audit(page, region, theme) {
   if (!(await page.evaluate(() => Boolean(window.axe)))) await page.evaluate(axe.source);
   const forced = await page.evaluate(() => matchMedia("(forced-colors: active)").matches);
-  if (forced) assert.deepEqual(await paintedContrast(region), [], "forced colors keep text readable");
+  if (forced) {
+    assert.deepEqual(await paintedContrast(region), [], "forced colors keep text readable");
+    const unmarked = await unmarkedChoices(page.locator("body"));
+    assert.deepEqual(unmarked, [], page.url() + " marks each current choice in forced colors");
+  }
   const findings = await region.evaluate(async (element, rules) => {
     const result = await window.axe.run(element, {
       runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] },
@@ -254,7 +259,7 @@ async function sellerStateEvidence(page, account, theme, js) {
   await visit(page, imports);
   await expect(page.getByRole("main").locator("h1")).toHaveCount(1);
   await expect(
-    page.getByText("Recent imports are temporarily unavailable. Reload this page in a moment.", { exact: true }),
+    page.getByText("Recent imports are temporarily unavailable. Check again in a moment.", { exact: true }),
   ).toBeVisible();
   if (js) await capture(page, "imports-error", theme);
 
@@ -319,7 +324,7 @@ async function seller(width, theme, js, forcedColors = "none") {
   await checkSectionPanel(page, "Current Locations");
   if (js) await capture(page, "locations", theme);
   await visit(page, "/account/inventory/restock-decisions");
-  await checkSectionPanel(page, "Pending decisions");
+  await checkSectionPanel(page, "Waiting for you");
   if (js) await capture(page, "restock", theme);
   await visit(page, imports);
   if (width < 600) await checkDock(page, ["Inventory", "Browse"], "Inventory");
@@ -333,16 +338,16 @@ async function seller(width, theme, js, forcedColors = "none") {
     .locator('a[href="' + batch + '"]')
     .filter({ hasText: "Open" })
     .click();
-  await expect(page.getByRole("heading", { name: "Batch summary" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Import summary" })).toBeVisible();
   await expect(art).toHaveCount(0);
   await expect(page.locator("#import-file")).toBeHidden();
-  await expect(page.getByRole("link", { name: "Resolve", exact: true })).toHaveCount(1);
-  const commit = page.getByRole("button", { name: "Commit accepted rows" });
+  await expect(page.getByRole("link", { name: "Fix", exact: true })).toHaveCount(1);
+  const commit = page.getByRole("button", { name: "Import ready rows" });
   await expect(commit).toBeVisible();
   await expect(page.getByRole("link", { name: "Upload CSV" })).toHaveAttribute("href", imports);
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
   if (js) await capture(page, "batch", theme);
-  const resolve = page.getByRole("link", { name: "Resolve rows" });
+  const resolve = page.getByRole("link", { name: "Fix rows" });
   if (width < 600) {
     const box = await resolve.boundingBox();
     const dock = await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox();
@@ -351,8 +356,8 @@ async function seller(width, theme, js, forcedColors = "none") {
   } else await resolve.click();
   const drawer = page.getByRole("dialog");
   await expect(drawer).toBeVisible();
-  await expect(drawer).toContainText("fp_row_2");
-  await expect(drawer.getByRole("button", { name: "Apply row fix" })).toBeDisabled();
+  await expect(drawer).toContainText("Row from your file");
+  await expect(drawer.getByRole("button", { name: "Save fix" })).toBeDisabled();
   if (js) await expect(page.locator("dialog:modal")).toBeVisible();
   assert.ok(await drawer.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "row picker overflow");
   if (js) await capture(page, "resolve", theme);
@@ -361,7 +366,7 @@ async function seller(width, theme, js, forcedColors = "none") {
   await drawer.locator('button[name="choose"][value="cat_etb"]').click();
   const location = drawer.locator('select[name="storageLocationId"]');
   await location.selectOption("loc_main");
-  const apply = drawer.getByRole("button", { name: "Apply row fix" });
+  const apply = drawer.getByRole("button", { name: "Save fix" });
   await expect(apply).toBeEnabled();
   await apply.scrollIntoViewIfNeeded();
   await apply.click({ trial: true });
@@ -375,7 +380,7 @@ async function seller(width, theme, js, forcedColors = "none") {
     assert.deepEqual(commands, [batch + "/rows/row_2/resolve"]);
     await visit(page, batch);
   }
-  await expect(page.getByText(/ready to commit\./)).toBeVisible();
+  await expect(page.getByText(/ready to import\./)).toBeVisible();
   await expect(commit).toBeEnabled();
   if (!js) {
     await commit.click();
@@ -384,7 +389,13 @@ async function seller(width, theme, js, forcedColors = "none") {
   }
   await visit(page, imports + "/imb_held");
   await expect(page.locator('form[action$="/commit"]')).toHaveCount(0);
-  await expect(page.getByText("Ready to commit", { exact: true })).toHaveCount(0);
+  await expect(page.getByText(/ready to import\./)).toHaveCount(0);
+  await visit(page, imports + "/imb_done");
+  await expect(page.getByRole("link", { name: "See draft listings" })).toHaveAttribute(
+    "href",
+    "/account/listings?status=draft",
+  );
+  if (js) await capture(page, "imported", theme);
   await visit(page, imports + "/imb_big");
   await expect(page.locator("tbody tr")).toHaveCount(100);
   await page.getByRole("link", { name: "Next 100 rows" }).click();
@@ -399,7 +410,7 @@ async function seller(width, theme, js, forcedColors = "none") {
   await adjust.locator("input[name=quantityDelta]").fill("-9");
   await adjust.locator("select[name=reasonCode]").selectOption("lost");
   await adjust.locator("input[name=reason]").fill("Refused");
-  await adjust.getByRole("button", { name: "Apply adjustment" }).click();
+  await adjust.getByRole("button", { name: "Save change" }).click();
   await expect(adjust).toContainText("Adjustment would make on-hand stock negative.");
   await expect(adjust.locator("input[name=quantityDelta]")).toBeVisible();
   await expect(adjust.locator("input[name=quantityDelta]")).toHaveValue("-9");
@@ -591,7 +602,7 @@ async function largeCatalog(page, width, theme, js) {
   const selection = page.locator("main input[name=listingIds]");
   await expect(selection).toHaveCount(250);
   await expect(page.getByText("Page 799 of 800", { exact: true })).toBeVisible();
-  await expect(page.getByText("160000", { exact: true })).toBeVisible();
+  await expect(page.getByText("160,000", { exact: true })).toBeVisible();
   const figures = health.locator("dd:visible");
   const clipped = await figures.evaluateAll((nodes) =>
     nodes
@@ -648,9 +659,17 @@ async function panels(width, theme) {
     ["pricing-health", "pricer", "/account/desk/pricing-health"],
     ["pricing-health-checking", "pricer", "/account/desk/pricing-health?policyId=rpp_busy"],
     ["import-check", "seller", imports + "/imb_check"],
+    ["inventory-empty", "stock_empty", "/account/inventory"],
+    ["sales", "merchant", "/account/sales"],
+    ["sales-empty", "first_sale_channels", "/account/sales"],
+    ["purchases", "shopper", "/account/purchases"],
     ["desk", "banker", "/account/desk"],
     ["desk-empty", "empty_shop", "/account/desk"],
     ["desk-error", "lookout", "/account/desk"],
+    ["pricing-verdict", "pricer", "/account/desk/pricing-health"],
+    ["inventory", "seller", "/account/inventory"],
+    ["inventory-item", "seller", item],
+    ["sell-list", "trader", "/account/sell-list"],
   ]) {
     await context.addCookies([
       { name: "chase_sets_session", value: session, url: origin },
@@ -674,8 +693,19 @@ async function panels(width, theme) {
       .locator("main table")
       .evaluateAll((tables) => tables.filter((t) => t.offsetWidth > t.parentElement.clientWidth + 1).length);
     assert.equal(cut, 0, `${name} tables fit their box at ${width}`);
+    if (width >= 768) {
+      const apart = await page.locator("[data-search-row-slot]").evaluate((search) => {
+        const middle = (box) => box.top + box.height / 2;
+        return middle(search.getBoundingClientRect()) - middle(search.nextElementSibling.getBoundingClientRect());
+      });
+      assert.ok(Math.abs(apart) < 8, `the search and account share a row on ${name} at ${width}: ${apart}`);
+    }
     await audit(page, page.locator("main"), theme);
     await capture(page, name, theme);
+    if (width >= 1024) {
+      const faint = await unreadableWhenHovered(page, page.locator("main"));
+      assert.deepEqual(faint, [], `${name} buttons read while a pointer is over them`);
+    }
   }
   await context.close();
 }
@@ -690,10 +720,12 @@ async function steadyRows() {
   });
   await page.context().addCookies([{ name: "chase_sets_session", value: "seller", url: origin }]);
   await visit(page, imports);
-  const skipped = page.getByRole("main").getByRole("link", { name: "Open", exact: true });
+  // Each batch's link reads "Open" and is named after its batch.
+  const skipped = page.getByRole("main").getByRole("link", { name: /^Open / });
   const drawn = () =>
     skipped.evaluateAll((all) => all.filter((el) => el.checkVisibility({ contentVisibilityAuto: true })).length);
   const before = await drawn();
+  assert.ok(before < (await skipped.count()), "some rows start out of view and undrawn");
   await page.evaluate(() => {
     window.faded = [];
     addEventListener("transitionrun", (event) => {
@@ -704,7 +736,7 @@ async function steadyRows() {
   await expect(async () => {
     await page.mouse.wheel(0, 300);
     assert.ok((await drawn()) > before, "scrolling draws a skipped row");
-  }).toPass({ intervals: [50] });
+  }).toPass({ intervals: [50], timeout: 10_000 });
   for (let turn = 0; turn < 10; turn++) {
     await page.mouse.wheel(0, 300);
     await page.waitForTimeout(50);

@@ -113,62 +113,64 @@ pub fn MarketNav<'a>(p: Pilot, req: &'a Req, viewer: Option<&'a Viewer>) -> impl
                         </li>
                     }
                 </ul>
-                <HeaderSearch t={t} />
-                <div class={Ends}>
-                    if viewer.is_some_and(Viewer::guest) {
-                        <form class={Exit} method="post" action={url::home::GuestCheckoutExit}>
-                            <button type="submit" class={Item}>{p.shell_exit_guest_checkout()}</button>
-                        </form>
-                    }
-                    if member.is_some() || !menu.is_empty() {
-                        <details class={Account}>
-                            <summary class={Item} aria-label={p.shell_account_menu()}>
-                                <Glyph name={Some("user")} />
-                                <span>{p.shell_account()}</span>
-                            </summary>
-                            <ul class={(Menu, End)}>
-                                for item in &menu {
-                                    if let Some(href) = own(req, item).map(|to| to.to_string()).or_else(|| elsewhere(item)) {
+                <div class={Tools}>
+                    <HeaderSearch t={t} />
+                    <div class={Ends}>
+                        if viewer.is_some_and(Viewer::guest) {
+                            <form class={Exit} method="post" action={url::home::GuestCheckoutExit}>
+                                <button type="submit" class={Item}>{p.shell_exit_guest_checkout()}</button>
+                            </form>
+                        }
+                        if member.is_some() || !menu.is_empty() {
+                            <details class={Account}>
+                                <summary class={Item} aria-label={p.shell_account_menu()}>
+                                    <Glyph name={Some("user")} />
+                                    <span>{p.shell_account()}</span>
+                                </summary>
+                                <ul class={(Menu, End)}>
+                                    for item in &menu {
+                                        if let Some(href) = own(req, item).map(|to| to.to_string()).or_else(|| elsewhere(item)) {
+                                            <li>
+                                                <a class={Item} href={&href}>
+                                                    <Glyph name={item.icon.as_deref()} />
+                                                    {&item.label}
+                                                </a>
+                                            </li>
+                                        }
+                                    }
+                                    if member.is_some() {
                                         <li>
-                                            <a class={Item} href={&href}>
-                                                <Glyph name={item.icon.as_deref()} />
-                                                {&item.label}
-                                            </a>
+                                            <button
+                                                type="button"
+                                                class={(Item, Plain)}
+                                                command="show-modal"
+                                                commandfor={AppearanceSheetId}
+                                            >
+                                                {appearance.title()}
+                                            </button>
                                         </li>
                                     }
-                                }
-                                if member.is_some() {
                                     <li>
-                                        <button
-                                            type="button"
-                                            class={(Item, Plain)}
-                                            command="show-modal"
-                                            commandfor={AppearanceSheetId}
-                                        >
-                                            {appearance.title()}
-                                        </button>
+                                        <form method="post" action={url::sign_out::SignOut}>
+                                            <button type="submit" class={(Item, Plain)}>{p.shell_sign_out()}</button>
+                                        </form>
+                                    </li>
+                                </ul>
+                            </details>
+                        }
+                        if !ends.is_empty() {
+                            <ul class={(Items, Wide)}>
+                                for (item, _) in &ends {
+                                    <li data-hide-empty={hides(viewer, item)}>
+                                        <Entry class={Item} link={top.get(item.key.as_str())} item={item}>
+                                            {&item.label}
+                                            <Count item={item} />
+                                        </Entry>
                                     </li>
                                 }
-                                <li>
-                                    <form method="post" action={url::sign_out::SignOut}>
-                                        <button type="submit" class={(Item, Plain)}>{p.shell_sign_out()}</button>
-                                    </form>
-                                </li>
                             </ul>
-                        </details>
-                    }
-                    if !ends.is_empty() {
-                        <ul class={(Items, Wide)}>
-                            for (item, _) in &ends {
-                                <li data-hide-empty={hides(viewer, item)}>
-                                    <Entry class={Item} link={top.get(item.key.as_str())} item={item}>
-                                        {&item.label}
-                                        <Count item={item} />
-                                    </Entry>
-                                </li>
-                            }
-                        </ul>
-                    }
+                        }
+                    </div>
                 </div>
             </div>
         </nav>

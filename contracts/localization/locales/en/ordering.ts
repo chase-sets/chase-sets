@@ -66,7 +66,6 @@ export const orderingEnglishTranslations = {
     "The seller has started packing. Contact support for help with this {projectionLabel}.",
   "ordering.features.orders.ui.orderDetailPage.cancellation.window.open":
     "You can cancel this {projectionLabel} until the seller starts packing.",
-  "ordering.features.orders.ui.orderDetailPage.counterparty": "Counterparty",
   "ordering.features.orders.ui.orderDetailPage.inventory.holds": "Inventory Holds",
   "ordering.features.orders.ui.orderDetailPage.inventory.item": "Inventory item ",
   "ordering.features.orders.ui.orderDetailPage.item.subtotal": "Item subtotal",
@@ -157,7 +156,12 @@ export const orderingEnglishTranslations = {
   "ordering.features.orders.ui.moneyTimeline.refunded": "Refunded",
   "ordering.features.orders.ui.moneyTimeline.retained": "Retained",
   "ordering.features.orders.ui.moneyTimeline.title": "Money timeline",
+  "ordering.features.orders.ui.orderListPage.all.purchases": "All purchases",
+  "ordering.features.orders.ui.orderListPage.all.sales": "All sales",
+  "ordering.features.orders.ui.orderListPage.empty.page": "There are no more orders on this page.",
+  "ordering.features.orders.ui.orderListPage.first.page": "Back to first page",
   "ordering.features.orders.ui.orderListPage.items": "Items",
+  "ordering.features.orders.ui.orderListPage.your.listings": "Go to your listings",
   "ordering.features.orders.ui.orderListPage.browse.marketplace": "Browse marketplace",
   "ordering.features.orders.ui.orderListPage.kind.purchase": "Purchase",
   "ordering.features.orders.ui.orderListPage.kind.sale": "Sale",
@@ -171,16 +175,16 @@ export const orderingEnglishTranslations = {
   "ordering.features.orders.ui.orderListPage.pending": "Pending",
   "ordering.features.orders.ui.orderListPage.quantity": "Quantity",
   "ordering.features.orders.ui.orderListPage.review.pending.commercial.commitments.created.by":
-    "Review pending commercial commitments created by checkout or accepted offers.",
+    "Your orders from checkout and accepted offers, and where each one stands.",
   "ordering.features.orders.ui.orderListPage.seller.net": "Seller net",
-  "ordering.features.orders.ui.orderListPage.seller.payout": "Seller payout",
+  "ordering.features.orders.ui.orderListPage.seller.payout": "Your payout",
   "ordering.features.orders.ui.orderListPage.total": "Total",
-  "ordering.features.orders.ui.orderReviewOpportunityCallout.leave.account.review": "Leave account review",
-  "ordering.features.orders.ui.orderReviewOpportunityCallout.awaiting.reveal": "Awaiting publication",
+  "ordering.features.orders.ui.orderReviewOpportunityCallout.leave.account.review": "Leave a review",
+  "ordering.features.orders.ui.orderReviewOpportunityCallout.awaiting.reveal": "Not public yet",
   "ordering.features.orders.ui.orderReviewOpportunityCallout.revealed": "Published",
   "ordering.features.orders.ui.orderReviewOpportunityCallout.open.your.review": "Open your review",
   "ordering.features.orders.ui.orderReviewOpportunityCallout.your.account.review.is.already.active":
-    "Your account review is already active.",
+    "You reviewed this order.",
   "ordering.features.orders.ui.orderOutcome.title": "Order outcome",
   "ordering.features.orders.ui.orderOutcome.order.status": "Order status",
   "ordering.features.orders.ui.orderOutcome.issue.status": "Issue resolution",
@@ -190,18 +194,16 @@ export const orderingEnglishTranslations = {
   "ordering.features.orders.ui.orderOutcome.review.held.description":
     "Issue is being resolved before feedback continues.",
   "ordering.features.orders.ui.orderOutcome.review.expired": "Review window closed",
-  "ordering.features.orders.ui.orderOutcome.review.expired.description":
-    "The feedback window for this order has closed.",
+  "ordering.features.orders.ui.orderOutcome.review.expired.description": "The time to review this order has passed.",
   "ordering.features.orders.ui.orderOutcome.review.ineligible": "Review unavailable for this order",
   "ordering.features.orders.ui.orderOutcome.review.awaiting": "Review not available yet",
   "ordering.features.orders.ui.orderOutcome.review.awaiting.description":
-    "Review availability updates after the transaction reaches an eligible outcome.",
-  "ordering.features.orders.ui.orderOutcome.review.ineligible.description":
-    "This order does not currently have an eligible review opportunity.",
+    "You can review this order once it has been completed.",
+  "ordering.features.orders.ui.orderOutcome.review.ineligible.description": "There is nothing you need to do.",
   "ordering.features.orders.ui.orderOutcome.review.unavailable": "Review status is temporarily unavailable",
   "ordering.features.orders.ui.orderOutcome.review.unavailable.description": "Refresh this page to try again.",
   "ordering.routes.accountPurchase.inspect.a.purchase.cancel.it.while":
-    "Inspect a purchase, cancel it while still open, and review the counterparty after delivery.",
+    "What you bought, what you paid and where this order stands.",
   "ordering.routes.accountPurchase.purchase": "purchase",
   "ordering.routes.accountPurchase.purchase.marketplace": "Purchase | Marketplace",
   "ordering.routes.accountPurchase.purchase.not.found": "Purchase not found.",
@@ -213,12 +215,12 @@ export const orderingEnglishTranslations = {
   "ordering.routes.accountPurchases.purchases": "Purchases",
   "ordering.routes.accountPurchases.purchases.marketplace": "Purchases | Marketplace",
   "ordering.routes.accountPurchases.track.purchases.and.drill.into.each":
-    "Track purchases and drill into each purchase's shipping state.",
+    "Everything you've bought, and where each order stands.",
   "ordering.routes.accountPurchases.your.checkout.activity.and.accepted.offers":
-    "Your checkout activity and accepted offers will appear here.",
+    "Orders show up here when you check out or a seller accepts your offer.",
   "ordering.routes.accountSale.forbidden": "Forbidden.",
   "ordering.routes.accountSale.inspect.a.sale.cancel.it.while":
-    "Inspect a sale, cancel it while open, and review the counterpart feedback workflow.",
+    "What sold, what you're paid and where this order stands.",
   "ordering.routes.accountSale.request.failed": "Request failed.",
   "ordering.routes.accountSale.review": "Review",
   "ordering.routes.accountSale.order.outcome": "Order outcome",
@@ -226,20 +228,21 @@ export const orderingEnglishTranslations = {
   "ordering.routes.accountSale.sale.marketplace": "Sale | Marketplace",
   "ordering.routes.accountSale.sale.not.found": "Sale not found.",
   "ordering.routes.accountSales.accepted.offers.and.checkout.activity.create":
-    "Accepted offers and checkout activity create sales.",
+    "Orders show up here when a buyer checks out or you accept an offer.",
   "ordering.routes.accountSales.forbidden": "Forbidden.",
   "ordering.routes.accountSales.no.sales.yet": "No sales yet",
   "ordering.routes.accountSales.review.sales.created.by.checkout.and":
-    "Review sales created by checkout and accepted offers.",
+    "Every order buyers placed with you, and where each one stands.",
   "ordering.routes.accountSales.sales": "Sales",
   "ordering.routes.accountSales.sales.marketplace": "Sales | Marketplace",
   "ordering.routes.accountSales.seller": "Seller",
   "ordering.features.orders.ui.orderDetailPage.cancel.projection": "Cancel {projectionLabel}",
-  "ordering.features.orders.ui.orderDetailPage.counterparty.description": "Counterparty: {counterparty}",
+  "ordering.features.orders.ui.orderDetailPage.counterparty.buyer": "Buyer: {counterparty}",
+  "ordering.features.orders.ui.orderDetailPage.counterparty.seller": "Seller: {counterparty}",
   "ordering.features.orders.ui.orderDetailPage.order.title": "{projectionLabel} {orderReference}",
   "ordering.features.orders.ui.orderDetailPage.projection.issue": "{projectionLabel} issue",
   "ordering.features.orders.ui.orderDetailPage.summary.title": "{projectionLabel} Summary",
   "ordering.features.orders.ui.orderReviewOpportunityCallout.ready.for.counterparty.review":
-    "This verified {transactionLabel} is ready for your {counterpartyRole} counterparty review.",
+    "How was the {counterpartyRole}? Review this {transactionLabel} to help others.",
   "ordering.shell.sales.label": "Sales",
 } as const;

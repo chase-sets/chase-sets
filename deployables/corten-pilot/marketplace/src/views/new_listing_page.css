@@ -262,12 +262,6 @@
   flex-wrap: wrap;
   gap: var(--space-1);
 }
-.tag {
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-full);
-  background: var(--color-surface-2);
-  font-size: 0.75rem;
-}
 .actions {
   display: flex;
   flex-direction: column;

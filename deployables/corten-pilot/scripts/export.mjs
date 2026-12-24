@@ -2003,6 +2003,7 @@ const outputs = [
         ["marketplace.features.offers.ui.offerMatchDetailPage.", "detail"],
         ["marketplace.features.offers.ui.priceGap.", "gap"],
         ["marketplace.features.offers.ui.matchSource.", "source"],
+        ["marketplace.features.offers.ui.submittedOfferLifecycle.status.", "status"],
         ["marketplace.routes.accountOfferMatch.", "route"],
         ["marketplace.routes.accountOfferMatches.", "routes"],
         ["marketplace.marketFollowing.seller.", "managed"],

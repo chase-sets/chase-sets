@@ -17,7 +17,10 @@ use corten::{
 };
 use platform::{
     theme::gap_3,
-    ui::stack::{Gap, Stack as KitStack},
+    ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        stack::{Gap, Stack as KitStack},
+    },
 };
 
 use super::{on_marketplace, product_options::options};
@@ -129,12 +132,12 @@ fn status(p: Pilot, status: &str) -> &str {
     }
 }
 
-fn tone(status: &str) -> &'static str {
+fn tone(status: &str) -> BadgeTone {
     match status {
-        "active" => "accent",
-        "paused" => "warning",
-        "withdrawn" => "danger",
-        _ => "neutral",
+        "active" => BadgeTone::Primary,
+        "paused" => BadgeTone::Warning,
+        "withdrawn" => BadgeTone::Destructive,
+        _ => BadgeTone::Neutral,
     }
 }
 
@@ -218,15 +221,21 @@ pub fn SellerListingPage<'a>(
             <div class={Cards}>
                 <div class={Card}>
                     <p class={Badges}>
-                        <span class={Badge} data-tone={tone(&l.status)}>{status(p, &l.status)}</span>
+                        <span class={Badge { tone: tone(&l.status), emphasis: BadgeEmphasis::Soft }}>{status(p, &l.status)}</span>
                         if let Some(code) = &l.item_language_code {
-                            <span class={Badge}>{language(t, code)}</span>
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                {language(t, code)}
+                            </span>
                         }
                         if l.status == "active" {
-                            <span class={Badge} data-tone="success">{t.page_verified_seller()}</span>
+                            <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
+                                {t.page_verified_seller()}
+                            </span>
                         }
                         if l.product_measure_snapshot.is_none() {
-                            <span class={Badge} data-tone="warning">{t.page_shipping_measure_missing()}</span>
+                            <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                                {t.page_shipping_measure_missing()}
+                            </span>
                         }
                     </p>
                     if l.product_measure_snapshot.is_none() {
@@ -242,7 +251,7 @@ pub fn SellerListingPage<'a>(
                     if l.product_summary.is_some() {
                         <p class={Tags}>
                             for option in options(l.product_summary.as_deref()) {
-                                <span class={Tag}>{option}</span>
+                                <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</span>
                             }
                         </p>
                     }
@@ -725,9 +734,11 @@ fn Checklist<'a>(t: SellerListingMsg, readiness: &'a EvidenceReadiness) -> impl 
                     </p>
                     if let Some(required) = slot(&s.slot_id) {
                         <p class={Tags}>
-                            <span class={Tag}>{&required.slot_id}</span>
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                {&required.slot_id}
+                            </span>
                             if let (Some(w), Some(h)) = (required.minimum_width_pixels, required.minimum_height_pixels) {
-                                <span class={Tag}>
+                                <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
                                     {t.evidence_minimum_dimensions(crate::text::seller_listing_msg::EvidenceMinimumDimensions { width: w, height: h })}
                                 </span>
                             }

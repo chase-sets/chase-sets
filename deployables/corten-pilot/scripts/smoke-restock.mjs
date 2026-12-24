@@ -15,9 +15,10 @@ const [base = "http://localhost:7792", stateFile = "../../artifacts/corten-pilot
   process.argv.slice(2);
 const list = `${base}/account/inventory/restock-decisions`;
 const text = {
-  ready: "Inventory changes are ready.",
+  // Nothing to say about a change: the line is there, empty.
+  ready: "",
   uncertain:
-    "The Inventory result is uncertain. Check the original result or contact support before making another change.",
+    "We couldn't confirm your last change. Check it, or contact support, before you make another.",
 };
 let failures = 0;
 
@@ -59,7 +60,7 @@ async function listed(page) {
   const { ctx, page, problems } = await context(true);
   await page.goto(list);
   await page.waitForFunction(() => /** @type {any} */ (window).__hydratedAt > 0);
-  check((await page.locator("h1").textContent()) === "Restock Decisions", "the page renders in the shell");
+  check((await page.locator("h1").textContent()) === "Returned stock", "the page renders in the shell");
   check((await status(page)) === text.ready, "nothing to confirm on a fresh page");
   const decisions = await listed(page);
   const cards = page.locator("li[data-decision]");
@@ -143,7 +144,7 @@ async function listed(page) {
   const restock = page.locator("li[data-decision]").first().getByRole("button", { name: "Restock" });
   check(await restock.isDisabled(), "writes are off while it is uncertain");
   page.once("dialog", (d) => d.accept());
-  await page.getByRole("button", { name: "Discard recovery metadata" }).click();
+  await page.getByRole("button", { name: "Stop checking" }).click();
   await page.waitForURL((u) => !u.searchParams.has("attempt"));
   await settled(page);
   const after = await status(page);
@@ -162,7 +163,7 @@ async function listed(page) {
 {
   const { ctx, page } = await context(false);
   await page.goto(list);
-  check((await page.locator("h1").textContent()) === "Restock Decisions", "the page renders without JavaScript");
+  check((await page.locator("h1").textContent()) === "Returned stock", "the page renders without JavaScript");
   const restock = page.locator("li[data-decision]").first().locator('form[action$="/restock"]');
   await restock.locator('input[name="expected_version"]').evaluate((input) => {
     input.value = "999";

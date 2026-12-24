@@ -11,6 +11,7 @@ use platform::{
     surface::Surface,
     theme,
     ui::{
+        badge::Badge,
         button::{Button, ButtonSize, ButtonVariant},
         empty_state::EmptyState,
         recovery_state::RecoveryState,
@@ -183,7 +184,8 @@ pub use team_page::TeamPage;
 pub use turnaround_page::TurnaroundPage;
 
 /// Every component with a stylesheet or a script that pages in both areas render, tokens first.
-/// The kit's `Stack` is most screens' columns, so it is here rather than in each area's list.
+/// The kit's `Stack` is most screens' columns and its `Badge` is every screen's status and tag, so
+/// both are here rather than in each area's list.
 /// Any address can fail, so the error page's `RecoveryState` and its `Button` are here too.
 pub const COMPONENTS: &[Component] = &[
     theme::TOKENS,
@@ -198,7 +200,9 @@ pub const COMPONENTS: &[Component] = &[
     platform::brand_mark::BrandMark,
     platform::ui::stack::Stack,
     platform::ui::icon::Icon,
+    platform::ui::missing_picture::MissingPicture,
     Button,
+    Badge,
     RecoveryState,
     platform::ui::orientation::OrientationRail,
     platform::ui::input::Input,
@@ -226,9 +230,7 @@ pub const INVENTORY: &[Component] = &[
     InventoryPage,
     InventoryItemPage,
     ImportsPage,
-    EmptyState,
     SkuReviewPage,
-    platform::ui::badge::Badge,
     crate::ledger::LedgerPage,
     listing_new_page::handlers::COMPONENT,
     corten_ui::dialog::COMPONENT,
@@ -257,8 +259,7 @@ pub const CHECKOUT: &[Component] =
 pub const CHECKOUT_START: &[Component] = &[CheckoutStartPage];
 
 /// The item page's components (`/items`): its stylesheet, the Sales tab's chart, the kit's
-/// Stats for its figures, its Segmented for the rail's side and the chart's range and its Badge
-/// for a seller's Can fulfill, corten-ui's handler that makes Add to List's dialog modal when the
+/// Stats for its figures, its Segmented for the rail's side and the chart's range, corten-ui's handler that makes Add to List's dialog modal when the
 /// server draws it open, the analytics, and checkout start's page, which a guest's Buy now draws
 /// when it cannot start (`checkout_start::buy_as_guest`).
 pub const ITEM: &[Component] = &[
@@ -269,7 +270,6 @@ pub const ITEM: &[Component] = &[
     platform::chart::TimeSeries,
     platform::ui::stats::Stats,
     platform::ui::segmented::Segmented,
-    platform::ui::badge::Badge,
     corten_ui::dialog::COMPONENT,
     item_detail::analytics::COMPONENT,
     CheckoutStartPage,
@@ -357,8 +357,7 @@ pub const SELL_LIST: &[Component] = &[SellListPage, EmptyState];
 pub const SELL_CHECKOUT: &[Component] = &[SellCheckoutPage];
 
 /// The Seller Desk home (`/account/desk`).
-pub const DESK: &[Component] =
-    &[DeskPage, platform::ui::alert::Alert, platform::ui::badge::Badge, platform::ui::stats::Stats, EmptyState];
+pub const DESK: &[Component] = &[DeskPage, platform::ui::alert::Alert, platform::ui::stats::Stats, EmptyState];
 
 /// Channel sale proceeds turnaround by currency (`/account/desk/turnaround`).
 pub const TURNAROUND: &[Component] = &[TurnaroundPage];
@@ -414,7 +413,6 @@ pub const PRICING_HEALTH: &[Component] = &[
     PricingHealthPage,
     platform::ui::accordion::Accordion,
     platform::ui::alert::Alert,
-    platform::ui::badge::Badge,
     platform::ui::dialog::Dialog,
     platform::ui::select::Select,
     platform::ui::stats::Stats,
@@ -424,8 +422,9 @@ pub const CHANNELS: &[Component] = &[ChannelsPage, ListingDifferencesPage, Empty
 /// Bulk reprice (`/account/bulk-reprice`) and the kit's Stats for its job's counts.
 pub const BULK_REPRICE: &[Component] = &[BulkRepricePage, platform::ui::stats::Stats];
 
-/// The seller's offer matches (`/account/offers/matches`), the list and a match's page.
-pub const OFFER_MATCHES: &[Component] = &[OfferMatchesPage];
+/// The seller's offer matches (`/account/offers/matches`), the list and a match's page, and the kit's
+/// notices, figures and empty list.
+pub const OFFER_MATCHES: &[Component] = &[OfferMatchesPage, platform::ui::alert::Alert, platform::ui::stats::Stats, EmptyState];
 /// The buyer's submitted offers (`/account/offers/submitted`), with market following and the kit's
 /// Checkbox for its choices.
 pub const SUBMITTED_OFFERS: &[Component] =
@@ -496,9 +495,16 @@ pub struct Forms {
     pub draft: Option<(Which, Draft)>,
 }
 
-/// The picture an item shows when it has neither a picture nor a fallback of its own (catalog-seed's
-/// `defaultProductImageUrl`, which marketplace serves): game-neutral, not any game's card back.
+/// The address Catalog gives an item that has neither a picture nor a fallback of its own
+/// (catalog-seed's `defaultProductImageUrl`). Still served, for what already names it; the pages
+/// draw `MissingPicture` in its place.
 pub const DEFAULT_PRODUCT_IMAGE: &str = "/fake-cdn/assets/product-image-placeholder.svg";
+
+/// A product's picture on marketplace's origin, or none when the address is blank or stands for a
+/// picture that does not exist.
+pub fn product_picture(url: Option<&str>) -> Option<String> {
+    url.filter(|url| !url.trim().is_empty() && !url.ends_with(DEFAULT_PRODUCT_IMAGE)).map(on_marketplace)
+}
 
 /// A link to a marketplace page outside the pilot.
 pub fn marketplace(path: &str) -> Option<Uri> {

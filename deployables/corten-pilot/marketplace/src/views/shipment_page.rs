@@ -22,7 +22,10 @@ use corten::{
 };
 use platform::{
     theme::gap_1,
-    ui::stack::{Gap, StackStart},
+    ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        stack::{Gap, StackStart},
+    },
 };
 
 use super::{
@@ -44,12 +47,12 @@ use crate::{
 };
 
 /// A status's badge tone (`statusTone`). The badge shows the status's code, as marketplace's does.
-fn tone(status: &str) -> &'static str {
+fn tone(status: &str) -> BadgeTone {
     match status {
-        "delivered" => "success",
-        "returned" | "exception" => "warning",
-        "dispatched" | "label-attached" => "accent",
-        _ => "neutral",
+        "delivered" => BadgeTone::Success,
+        "returned" | "exception" => BadgeTone::Warning,
+        "dispatched" | "label-attached" => BadgeTone::Primary,
+        _ => BadgeTone::Neutral,
     }
 }
 
@@ -107,7 +110,7 @@ fn ShipmentCardView<'a>(t: ShipmentsMsg, p: Pilot, shipment: &'a ShipmentCard) -
         <article class={(Card, Raised)}>
             <div class={(StackStart { gap: Gap::App }, gap_1())}>
                 <h3 class={CardTitle}>{&title}</h3>
-                <span class={Badge} data-tone={tone(status)}>{status}</span>
+                <span class={Badge { tone: tone(status), emphasis: BadgeEmphasis::Soft }}>{status}</span>
             </div>
             <p class={Muted}>{&quantity}</p>
             if shipment.tracking_identifier.is_none() {
@@ -334,7 +337,7 @@ pub fn ShipmentPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, screen: &
                             }
                             <ul class={Chips}>
                                 for option in &options(Some(line.product_summary.as_deref().unwrap_or(t.detail_standard()))) {
-                                    <li class={Chip}>{option}</li>
+                                    <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</li>
                                 }
                             </ul>
                             <p>{t.detail_quantity()}{line.quantity}</p>
@@ -868,9 +871,9 @@ mod tests {
 
     #[test]
     fn a_status_reads_as_marketplace_tones_it() {
-        assert_eq!(tone("delivered"), "success");
-        assert_eq!(tone("exception"), "warning");
-        assert_eq!(tone("label-attached"), "accent");
-        assert_eq!(tone("awaiting-package"), "neutral");
+        assert_eq!(tone("delivered"), BadgeTone::Success);
+        assert_eq!(tone("exception"), BadgeTone::Warning);
+        assert_eq!(tone("label-attached"), BadgeTone::Primary);
+        assert_eq!(tone("awaiting-package"), BadgeTone::Neutral);
     }
 }

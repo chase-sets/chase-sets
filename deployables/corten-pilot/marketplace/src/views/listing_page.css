@@ -68,35 +68,10 @@
 .strong {
   font-weight: 600;
 }
-.badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.125rem var(--space-2);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-full);
-  color: var(--color-text-secondary);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-.badge[data-tone="success"] {
-  border-color: transparent;
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
 .chips {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-}
-.chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.125rem var(--space-2);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  font-size: 0.75rem;
-  font-weight: 600;
 }
 .banner {
   display: grid;
@@ -144,9 +119,6 @@
 }
 .column > * {
   justify-self: stretch;
-}
-.column > .badge {
-  justify-self: start;
 }
 .card-title {
   margin: 0;

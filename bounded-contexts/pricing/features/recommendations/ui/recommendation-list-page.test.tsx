@@ -72,10 +72,10 @@ describe("PricingRecommendationListPage", () => {
     };
     const result = await listAccountRecommendations(db, { accountId: recommendation.seller_account_id });
     const rendered = parse(renderToString(<PricingRecommendationListPage recommendations={result.items} />));
-    for (const status of statuses) expect(rendered.textContent).toContain(status);
+    for (const label of ["New", "Applied", "Dismissed", "Failed"]) expect(rendered.textContent).toContain(label);
     expect(rendered.textContent).toContain("$388.99");
     expect(rendered.textContent).toContain("Current: $399.99");
-    expect(rendered.textContent).toContain("Lowest active: $0.00");
+    expect(rendered.textContent).toContain("Lowest listing: $0.00");
     expect(rendered.textContent).toContain("Highest: Not set");
     expect(rendered.textContent).toContain("Current: Not set");
     expect(rendered.textContent).not.toContain("Marketplace error");
@@ -84,7 +84,7 @@ describe("PricingRecommendationListPage", () => {
         <PricingRecommendationListPage recommendations={result.items.filter((row) => row.status === "dismissed")} />,
       ),
     );
-    expect(dismissed.textContent).toContain("dismissed");
+    expect(dismissed.textContent).toContain("Dismissed");
     expect(dismissed.textContent).toContain("$388.99");
     expect(dismissed.textContent).toContain("Current: $399.99");
   });
@@ -129,17 +129,37 @@ describe("PricingRecommendationListPage", () => {
     expect(html).toContain("$20.00");
     expect(html).toContain("$22.00");
     expect(html).toContain("Current: $23.00");
-    expect(html).toContain("Lowest active: $18.00");
+    expect(html).toContain("Lowest listing: $18.00");
     expect(html).toContain("Offers: 2; Highest: $19.00");
-    expect(html).toContain("Delivered: 4; Returned: 1");
-    expect(html).toContain("Update active");
-    expect(html).toContain("Competition anchor");
+    expect(html).toContain("Your orders: 4 delivered, 1 returned");
+    expect(html).toContain("Change the listing&#x27;s price");
+    expect(html).toContain("Based on other listings");
     const rendered = document.createElement("div");
     rendered.innerHTML = html;
     const batchFurniture = rendered.querySelector('[data-testid="recommendation-batch-furniture"]');
     expect(batchFurniture?.closest(".ds-glass")).toBeNull();
     expect(batchFurniture?.closest(".shadow-tokenSm")).toBeNull();
     expect(html).not.toContain("Publish listing");
+  });
+
+  it("names what each suggested price is based on, and an item that left the catalog", () => {
+    const estimate = renderToString(
+      <PricingRecommendationListPage
+        recommendations={[{ ...recommendation, market_signal_type: "market-estimate" }]}
+      />,
+    );
+    expect(estimate).toContain("Based on the market price estimate");
+    expect(estimate).not.toContain("Based on other listings");
+    expect(estimate).not.toContain("Not in the catalog right now");
+
+    const archived = renderToString(
+      <PricingRecommendationListPage
+        recommendations={[{ ...recommendation, market_signal_type: "offer", catalog_item_status: "archived" }]}
+      />,
+    );
+    expect(archived).toContain("Based on buyer offers");
+    expect(archived).toContain("Not in the catalog right now");
+    expect(archived).not.toContain("archived");
   });
 
   it("renders applied and failed states distinctly", () => {
@@ -157,8 +177,8 @@ describe("PricingRecommendationListPage", () => {
       />,
     );
 
-    expect(html).toContain("applied");
-    expect(html).toContain("failed");
+    expect(html).toContain("Applied");
+    expect(html).toContain("Failed");
     expect(html).toContain("Fee quote changed.");
   });
 
@@ -232,7 +252,7 @@ describe("PricingRecommendationListPage mono market-data role carriers", () => {
       expect(carrier.parentElement?.textContent).toBe(carrier.textContent);
     }
     expect(rendered.textContent).toContain("Current: $23.00");
-    expect(rendered.textContent).toContain("Lowest active: $18.00");
+    expect(rendered.textContent).toContain("Lowest listing: $18.00");
     expect(rendered.textContent).toContain("Offers: 2; Highest: $19.00");
   });
 

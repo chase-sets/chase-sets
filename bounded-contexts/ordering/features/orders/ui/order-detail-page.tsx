@@ -251,9 +251,12 @@ export function OrderingOrderDetailPage({
           projectionLabel,
           orderReference: order.display_reference,
         })}
-        description={t("ordering.features.orders.ui.orderDetailPage.counterparty.description", {
-          counterparty: counterpartLabel,
-        })}
+        description={t(
+          role === "buyer"
+            ? "ordering.features.orders.ui.orderDetailPage.counterparty.seller"
+            : "ordering.features.orders.ui.orderDetailPage.counterparty.buyer",
+          { counterparty: counterpartLabel },
+        )}
         actions={
           <LinkButton href={backHref} tone="secondary">
             {t("ordering.features.orders.ui.orderDetailPage.back")}
@@ -346,7 +349,9 @@ export function OrderingOrderDetailPage({
                 </Stack>
                 <Stack gap={1}>
                   <Text size="sm" tone="secondary">
-                    {t("ordering.features.orders.ui.orderDetailPage.counterparty")}
+                    {role === "buyer"
+                      ? t("ordering.features.orders.ui.orderDetailPage.seller")
+                      : t("ordering.features.orders.ui.orderDetailPage.buyer")}
                   </Text>
                   <Text weight="semibold">{counterpartLabel}</Text>
                 </Stack>
