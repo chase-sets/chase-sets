@@ -240,7 +240,8 @@ fn said(t: ShipmentsMsg, p: Pilot, s: &ShipmentDetail, side: Side, next: Option<
         (Side::Seller, "awaiting-package") => p.shipment_said_awaiting_package(),
         (Side::Seller, "packing") => p.shipment_said_packing(),
         (Side::Seller, "awaiting-label") => p.shipment_said_awaiting_label(),
-        (Side::Seller, "label-attached") => p.shipment_said_label_attached(),
+        // Its label may be waiting to be voided, which leaves nothing to send yet.
+        (Side::Seller, "label-attached") if next == Some(ShipmentAction::Dispatch) => p.shipment_said_label_attached(),
         (_, "dispatched") => p.shipment_said_dispatched(),
         (_, "delivered") => match s.delivered_at.as_deref() {
             Some(at) => return Some(p.shipment_said_delivered_at(moment(t, at)).to_string()),
@@ -1134,6 +1135,7 @@ mod tests {
         assert!(says(Some(ShipmentAction::VoidLabel)).starts_with("The order was cancelled. Void the label"));
         assert!(says(Some(ShipmentAction::CancelShipment)).starts_with("The order was cancelled. Don't send"));
         assert_eq!(says(Some(ShipmentAction::Dispatch)), "Mark it shipped once the carrier has it.");
+        assert_eq!(said(t, p, &packed, Side::Seller, None), None, "a label being voided is not one to send");
         assert_eq!(said(t, p, &packed, Side::Buyer, None).unwrap(), "It's packed and labeled. The seller sends it next.");
     }
 
