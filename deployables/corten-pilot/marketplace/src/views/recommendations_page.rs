@@ -54,7 +54,6 @@ fn action(t: RepricingMsg, row: &Recommendation) -> String {
 fn anchor(t: RepricingMsg, row: &Recommendation) -> &'static str {
     match row.market_signal_type.as_str() {
         "offer" => t.recs_offer_anchor(),
-        "market-estimate" => t.recs_market_anchor(),
         _ => t.recs_competition_anchor(),
     }
 }
