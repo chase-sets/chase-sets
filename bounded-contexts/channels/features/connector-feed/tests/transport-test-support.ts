@@ -2,11 +2,8 @@ import { createHash } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, vi } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import {
   createPgPool,
@@ -62,6 +59,7 @@ export function transportDatabase(
     readChannelHealthHold?: (connectionId: string) => Promise<boolean>;
   }> = {},
 ) {
+  let snapshots: MultiContextTestSnapshots<"channels" | "auth"> | undefined;
   let pools: Readonly<Record<"channels" | "auth", PgTransactionalPool>>;
   let channelsUrl: string;
   const singleConnectionPools: PgTransactionalPool[] = [];
@@ -230,15 +228,14 @@ export function transportDatabase(
   }
   beforeAll(async () => {
     if (!baseUrl) throw new Error("missing-test-database");
-    const urls = createMultiContextTestDatabaseUrls(baseUrl, ["channels", "auth"], suffix);
-    await ensureMultiContextTestDatabases(baseUrl, urls);
-    pools = createMultiContextTestPools(urls);
-    channelsUrl = urls.channels;
+    snapshots = await createMultiContextTestSnapshots(baseUrl, suffix, {
+      channels: (pool) => bootstrapContextDatabase(channelsModule, pool),
+      auth: (pool) => bootstrapContextDatabase(authModule, pool),
+    });
+    channelsUrl = snapshots.databaseUrls.channels;
   });
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await bootstrapContextDatabase(authModule, pools.auth);
-    await bootstrapContextDatabase(channelsModule, pools.channels);
+    pools = await snapshots!.restore();
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-10-07T12:00:00.000Z"));
     auth = authModule.createServices(pools.auth, {});
@@ -263,9 +260,7 @@ export function transportDatabase(
     vi.useRealTimers();
     for (const pool of singleConnectionPools.splice(0)) await (pool as unknown as { end(): Promise<void> }).end();
   });
-  afterAll(async () => {
-    if (pools) await closeMultiContextTestPools(pools);
-  });
+  afterAll(async () => snapshots?.close());
   return {
     get db() {
       return pools.channels;
