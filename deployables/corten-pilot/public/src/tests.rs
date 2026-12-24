@@ -692,7 +692,8 @@ async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     assert!(!page.contains("data-catalog-prints"));
     assert!(!page.contains("sunwing.svg") && !page.contains("citadel.svg"));
     assert!(!page.contains(r#"href="https://marketplace.chasesets.com/search?q="#));
-    assert!(page.contains(r#"data-theme="dark""#));
+    // The root's: the final call to action is dark in either theme.
+    assert!(page.starts_with(r#"<!DOCTYPE html><html lang="en" data-theme="dark""#), "{page}");
     // The seller's hero is shown and the buyer's is hidden; the foil word is one span.
     assert!(page.contains(r#"Finish a <span class="brand-foil-text__foil">set</span>. Stock a shop."#), "{page}");
     assert!(page.contains(r#"data-variant-copy="seller_first_v2" hidden"#), "{page}");

@@ -91,6 +91,7 @@ mod shipment_page;
 mod shipping_setup_page;
 mod sign_in_page;
 mod sku_review_page;
+mod stripe_paper;
 mod submitted_offers_page;
 mod support_list_page;
 mod support_page;
@@ -248,7 +249,8 @@ pub const OFFLINE: &[Component] = &[OfflinePage];
 
 /// The buy checkout page (`/checkout/buy/session/{id}`) and the script that says a changed field
 /// needs its totals updated.
-pub const CHECKOUT: &[Component] = &[CheckoutPage, payment_page::stripe::COMPONENT, platform::ui::steps::Steps];
+pub const CHECKOUT: &[Component] =
+    &[CheckoutPage, stripe_paper::StripePaper, payment_page::stripe::COMPONENT, platform::ui::steps::Steps];
 
 /// Checkout start's components (`/checkout/buy/readiness`).
 pub const CHECKOUT_START: &[Component] = &[CheckoutStartPage];
@@ -373,10 +375,10 @@ pub const SHIPPING_SETUP: &[Component] =
 pub const PAYOUT_SETUP: &[Component] = &[PayoutSetupPage, payout_setup_page::ConnectSurface, payment_page::stripe::COMPONENT];
 /// A buyer's payment, with Stripe's step and the Stripe.js loader it imports, and starting a payment
 /// for the buyer's orders (`/account/payments/new`, no script).
-pub const PAYMENT: &[Component] = &[PaymentPage, payment_page::PaymentEntry, payment_page::stripe::COMPONENT, PaymentStartPage];
+pub const PAYMENT: &[Component] =
+    &[PaymentPage, payment_page::PaymentEntry, stripe_paper::StripePaper, payment_page::stripe::COMPONENT, PaymentStartPage];
 /// A guest's payment: the same.
-pub const GUEST_PAYMENT: &[Component] =
-    &[PaymentPage, payment_page::PaymentEntry, payment_page::stripe::COMPONENT, PaymentStartPage];
+pub const GUEST_PAYMENT: &[Component] = PAYMENT;
 /// Save this order (`/checkout/claim/{id}`): the payment page's stylesheet, which the claim's view
 /// draws with, and the passkey step's script, which its passkey uses.
 pub const GUEST_CLAIM: &[Component] = &[PaymentPage, platform::auth::passkey::COMPONENT];
@@ -384,12 +386,13 @@ pub const GUEST_CLAIM: &[Component] = &[PaymentPage, platform::auth::passkey::CO
 /// The account's saved payment methods (`/account/payment-methods`), with Add's secure step and the
 /// Stripe.js loader it imports.
 pub const PAYMENT_METHODS: &[Component] =
-    &[PaymentMethodsPage, payment_methods_page::PaymentSetup, payment_page::stripe::COMPONENT];
+    &[PaymentMethodsPage, payment_methods_page::PaymentSetup, stripe_paper::StripePaper, payment_page::stripe::COMPONENT];
 
 /// The account's support (`/account/support`) and a Support Request's participant page
 /// (`/account/support/{id}`), with corten-ui's `CheckboxGroup` on the affected items and
 /// `RequiredWhen` on a partial refund's amount; the handlers check both without a script.
 pub const SUPPORT: &[Component] = &[
+    platform::ui::accordion::Accordion,
     SupportListPage,
     SupportPage,
     corten_ui::CheckboxGroup,

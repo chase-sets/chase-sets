@@ -848,8 +848,9 @@ pub trait SellList {
         revision: &str,
         confirmation: &str,
     ) -> Result<SellListReview, ApiError>;
-    /// The guest sell list `guest`'s readiness, and the write's receipt.
-    async fn guest_sell_list_readiness(&self, guest: &str) -> Result<(SellListSnapshot, Option<Receipt>), ApiError>;
+    /// The guest sell list `guest`'s readiness and estimate, and the write's receipt. A guest has
+    /// no kept review, so there is no plan and no decisions.
+    async fn guest_sell_list_readiness(&self, guest: &str) -> Result<(SellListReview, Option<Receipt>), ApiError>;
     /// The account's readiness with the seller's `decisions` (the kept review's) and the ship-from
     /// and label `choices` Checkout works seller readiness out from, for the confirmation and the
     /// snapshot it started from (`entry`). Checkout reads payout, risk and fulfillment from their
@@ -999,14 +1000,8 @@ impl SellList for Caller<'_> {
         Ok(self.write(sell_list_request(self, Method::POST, None, "/readiness").json(&sent)).await?.0)
     }
 
-    async fn guest_sell_list_readiness(&self, guest: &str) -> Result<(SellListSnapshot, Option<Receipt>), ApiError> {
-        #[derive(Deserialize)]
-        struct Body {
-            readiness: SellListSnapshot,
-        }
-        let req = sell_list_request(self, Method::POST, Some(guest), "/readiness").json(&serde_json::json!({}));
-        let (body, receipt): (Body, _) = self.write(req).await?;
-        Ok((body.readiness, receipt))
+    async fn guest_sell_list_readiness(&self, guest: &str) -> Result<(SellListReview, Option<Receipt>), ApiError> {
+        self.write(sell_list_request(self, Method::POST, Some(guest), "/readiness").json(&serde_json::json!({}))).await
     }
 
     async fn seller_readiness(
@@ -1410,6 +1405,36 @@ pub struct SellListReview {
     pub readiness: SellListSnapshot,
     pub review_plan: Option<serde::de::IgnoredAny>,
     pub decisions: Option<ReadinessDecisions>,
+    /// What the sale pays. Missing from an answer older than the field.
+    pub sale_estimate: Option<SaleEstimate>,
+}
+
+/// What a sale pays, as Checkout works it out (`SellListSaleEstimate`): the accepted offers after
+/// sales fees. New listings are not in it, because they pay when they sell.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SaleEstimate {
+    /// `None` while an accepted offer is not quoted.
+    pub payout_amount: Option<String>,
+    pub lines: Vec<SaleEstimateLine>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SaleEstimateLine {
+    pub line_id: String,
+    /// Units sold to offers now.
+    pub sale_quantity: u64,
+    pub payout_amount: Option<String>,
+    pub listing: Option<SaleEstimateListing>,
+}
+
+/// Units listed instead of sold, and the price of one.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SaleEstimateListing {
+    pub quantity: u64,
+    pub price_amount: String,
 }
 
 /// What readiness decided for each line before seller checkout (`SellListReadinessDecisionInput`),
@@ -6294,6 +6319,8 @@ pub struct SellerListing {
     pub terms_resolved_at: Option<String>,
     pub fee_quote_fingerprint: Option<String>,
     pub quantity_cap: u64,
+    /// What buyers can take now: less than the cap once some of the stock is sold.
+    pub visible_quantity: Option<u64>,
     pub max_units_per_order: Option<u64>,
     pub max_units_per_day: Option<u64>,
     pub max_units_per_customer_account: Option<u64>,
@@ -6305,6 +6332,11 @@ pub struct SellerListing {
 }
 
 impl SellerListing {
+    /// See [`left_in_stock`].
+    pub fn left_in_stock(&self) -> Option<u64> {
+        left_in_stock(&self.status, self.quantity_cap, self.visible_quantity)
+    }
+
     /// A graded card with no certification number yet: it cannot be published until the seller
     /// adds one (`requiresCertification`).
     pub fn requires_certification(&self) -> bool {
@@ -6763,9 +6795,23 @@ pub struct ListingRow {
     pub shipping_allowance_percentage_bps: Option<u32>,
     pub terms_resolved_at: Option<String>,
     pub quantity_cap: u64,
+    /// What buyers can take now: less than the cap once some of the stock is sold.
+    pub visible_quantity: Option<u64>,
     pub status: String,
     #[serde(default)]
     pub evidence: Vec<ListingPhoto>,
+}
+
+impl ListingRow {
+    /// See [`left_in_stock`].
+    pub fn left_in_stock(&self) -> Option<u64> {
+        left_in_stock(&self.status, self.quantity_cap, self.visible_quantity)
+    }
+}
+
+/// What is left of a listing's quantity, when that is less than the seller listed.
+fn left_in_stock(status: &str, cap: u64, visible: Option<u64>) -> Option<u64> {
+    visible.filter(|left| *left < cap && status != "withdrawn")
 }
 
 /// A row of the fee lock report (`MarketplaceListingFeeLockReportEntry`), the fields it shows.

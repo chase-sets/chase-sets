@@ -253,7 +253,7 @@ fn UploadForm<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen) -> impl Re
             data-surface-role="imports-upload"
         >
             <h2 id="import-upload-title" class={PartTitle}>{t.page_upload_csv()}</h2>
-            <form class={Card} method="post" action={url::Imports::default()} enctype="multipart/form-data">
+            <form class={Upload} method="post" action={url::Imports::default()} enctype="multipart/form-data">
                 {SubmitKey::field(f.attempt)}
                 <div class={Pair}>
                     <label class={Field}>
@@ -335,7 +335,7 @@ fn Review<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen, detail: &'a cr
     let next = (screen.offset + shown < batch.total_count).then(|| batch_href(&batch.batch_id, screen.offset + 100));
     html! {
         <section
-            class={(Section, Surface { elevation: Elevation::Tinted })}
+            class={(Section, Surface { elevation: Elevation::Flush })}
             aria-labelledby="import-review-title"
             data-surface-role="imports-review"
         >
@@ -530,7 +530,7 @@ fn LiveCheck<'a>(
     };
     html! {
         <section
-            class={(Overview, Surface { elevation: Elevation::Spotlight })}
+            class={(Overview, Surface { elevation: Elevation::Process })}
             aria-labelledby="import-check-title"
             data-surface-role="imports-check"
         >
@@ -658,7 +658,7 @@ fn CheckRow<'a>(t: ImportsMsg, p: Pilot, row: &'a ImportRow, live: bool) -> impl
 fn Recent<'a>(t: ImportsMsg, p: Pilot, batches: &'a [ImportBatch]) -> impl Render {
     html! {
         <section
-            class={(Section, Surface { elevation: Elevation::Tinted })}
+            class={(Section, Surface { elevation: Elevation::Flush })}
             aria-labelledby="import-recent-title"
             data-surface-role="imports-recent"
         >

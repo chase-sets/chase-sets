@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { checkSemanticPaintFiles, compareCortenPaintCounts, countPaintLiterals } from "./check-corten-paint-drift.mjs";
+import {
+  checkSemanticPaintFiles,
+  checkSpotlightTheme,
+  compareCortenPaintCounts,
+  countPaintLiterals,
+} from "./check-corten-paint-drift.mjs";
 
 describe("Corten paint drift guard", () => {
   it("counts hex and functional color literals without counting ordinary numbers", () => {
@@ -41,5 +46,25 @@ describe("Corten paint drift guard", () => {
       "deployables/corten-pilot/marketplace/src/views/search_page.css: must use semantic design tokens; raw paint literals are not allowed.",
     ]);
     expect(checkSemanticPaintFiles({})).toEqual([]);
+  });
+
+  it("holds a spotlight surface to the dark theme on the same element", () => {
+    const surface = "class={(Window, Surface { elevation: Elevation::Spotlight })}";
+    expect(
+      checkSpotlightTheme({
+        "inline.rs": `html! {\n<section ${surface} data-theme="dark"></section>\n}`,
+        "lines.rs": `<section\n  data-theme="dark"\n  ${surface}\n  data-surface-role="hero"\n>`,
+        "other.rs": "<section class={Surface { elevation: Elevation::Process }}></section>",
+      }),
+    ).toEqual([]);
+    expect(
+      checkSpotlightTheme({
+        "missing.rs": `html! {\n<section ${surface}>\n<div data-theme="dark"></div></section>\n}`,
+        "light.rs": `<section ${surface} data-theme="light"></section>`,
+      }),
+    ).toEqual([
+      'missing.rs:2: a Spotlight surface needs data-theme="dark" on the same element.',
+      'light.rs:1: a Spotlight surface needs data-theme="dark" on the same element.',
+    ]);
   });
 });

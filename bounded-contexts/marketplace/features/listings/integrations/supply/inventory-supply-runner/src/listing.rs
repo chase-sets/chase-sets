@@ -56,6 +56,12 @@ pub fn listings(mut ids: Vec<String>) -> Result<Vec<String>, Stop> {
     Ok(ids)
 }
 
+/// `activeListingsFit`: every cap on sale is in stock, or one listing sells
+/// what is left.
+pub fn fit(caps: &[i64], supply: i64) -> bool {
+    caps.iter().sum::<i64>() <= supply || (caps.len() == 1 && supply > 0)
+}
+
 /// Whether the seller's listings are away: `evolveSellerListingAvailability`,
 /// for the listings side alone.
 pub fn away(history: &[Fact]) -> Result<bool, Stop> {

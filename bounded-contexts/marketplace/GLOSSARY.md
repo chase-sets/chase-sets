@@ -214,7 +214,7 @@ Examples:
 
 ## Inventory-Capacity Pause
 
-An **Inventory-Capacity Pause** is a system pause of a previously active Listing when active quantity caps exceed Inventory's available capacity. Its `inventory-capacity` provenance is distinct from seller, policy and channel pauses. Reconciliation restores only still-capacity-paused native Listings that fit after active commitments and pass current publication checks, preserving identity, price, quantity cap and Fee Locks. Blocked recovery stays actionable in Listing attention and detail until recovery or a superseding seller action. Historical missing reasons are never inferred to be capacity pauses.
+An **Inventory-Capacity Pause** is a system pause of a previously active Listing when Inventory has nothing left for it to sell: no stock at all, or none beside the other active Listings on the same item. A lone Listing with some of its quantity left stays active. Its `inventory-capacity` provenance is distinct from seller, policy and channel pauses. Reconciliation restores only still-capacity-paused native Listings that fit beside the active ones and pass current publication checks, preserving identity, price, quantity cap and Fee Locks. Blocked recovery stays actionable in Listing attention and detail until recovery or a superseding seller action. Historical missing reasons are never inferred to be capacity pauses.
 
 ## Fee Lock
 

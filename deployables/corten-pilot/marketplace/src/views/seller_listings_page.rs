@@ -243,7 +243,7 @@ pub fn SellerListingsPage<'a>(
             }
             <Health t={t} counts={&screen.page.status_counts} filters={filters} />
             <section
-                class={(Section, Surface { elevation: Elevation::Tinted })}
+                class={(Section, Surface { elevation: Elevation::Flush })}
                 data-surface-role="seller-listings"
                 aria-labelledby="current-title"
             >
@@ -255,7 +255,7 @@ pub fn SellerListingsPage<'a>(
                 <Reliability t={t} metrics={metrics} />
             }
             <section
-                class={(Section, Surface { elevation: Elevation::Tinted })}
+                class={(Section, Surface { elevation: Elevation::Flush })}
                 data-surface-role="seller-fee-report"
                 aria-labelledby="fee-report-title"
             >
@@ -863,7 +863,12 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
             </div>
             <div>
                 <dt>{t.list_cap()}</dt>
-                <dd>{row.quantity_cap}</dd>
+                <dd>
+                    {row.quantity_cap}
+                    if let Some(left) = row.left_in_stock() {
+                        <span class={Hint}>{p.seller_listings_left_in_stock(left)}</span>
+                    }
+                </dd>
             </div>
             <div>
                 <dt>{t.list_inventory()}</dt>

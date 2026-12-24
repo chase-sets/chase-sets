@@ -13,7 +13,7 @@ import type {
   StoredEvent,
 } from "@chase-sets/event-core/storage";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
-import { createMarketplaceListingRuntime } from "./runtime";
+import { createMarketplaceListingRuntime, MarketplaceSalesFeeQuoteStaleError } from "./runtime";
 import { parseShipFromAddressSnapshot } from "./listing-snapshot-parsers";
 import {
   evaluateListingEvidencePolicy,
@@ -2683,6 +2683,7 @@ describe("inventory capacity recovery", () => {
     let available = quantity;
     let publication: "ready" | "unavailable" | "missing-evidence" = "ready";
     let beforeAppend: (() => Promise<void>) | undefined;
+    let beforeTerms: (() => Promise<void>) | undefined;
     const eventStore: EventStore = {
       ...memory.eventStore,
       appendToStreams: async (inputs) => {
@@ -2735,21 +2736,29 @@ describe("inventory capacity recovery", () => {
         },
       },
       commercialTermsResolver: {
-        resolveListingTerms: async ({ amount, accountId }: { amount: string; accountId: string }) => ({
-          accountId,
-          accountType: "business",
-          basisAmount: amount,
-          marketplaceSalesFeeUnitAmount: "0.50",
-          sellerNetUnitAmount: "9.50",
-          scheduleId: "cts_test",
-          agreementId: null,
-          resolvedAt: "2026-10-28T00:00:00.000Z",
-        }),
+        resolveListingTerms: async ({ amount, accountId }: { amount: string; accountId: string }) => {
+          const callback = beforeTerms;
+          beforeTerms = undefined;
+          await callback?.();
+          return {
+            accountId,
+            accountType: "business",
+            basisAmount: amount,
+            marketplaceSalesFeeUnitAmount: "0.50",
+            sellerNetUnitAmount: "9.50",
+            scheduleId: "cts_test",
+            agreementId: null,
+            resolvedAt: "2026-10-28T00:00:00.000Z",
+          };
+        },
       } as never,
     });
     return {
       ...memory,
       services,
+      raceTerms: (callback: () => Promise<void>) => {
+        beforeTerms = callback;
+      },
       setAvailable: (value: number) => {
         available = value;
       },
@@ -2892,6 +2901,149 @@ describe("inventory capacity recovery", () => {
     const settled = f.allEvents.length;
     await f.reconcile();
     expect(f.allEvents).toHaveLength(settled);
+  });
+
+  it("keeps a listing on sale while some of its quantity is left, and pauses it when none is", async () => {
+    const f = fixture(4);
+    await f.create("lst_playset", 4);
+    const settled = f.allEvents.length;
+    for (const left of [3, 1, 4]) {
+      f.setAvailable(left);
+      await f.reconcile();
+    }
+    expect(f.allEvents).toHaveLength(settled);
+    expect(await f.services.loadListingState("lst_playset")).toMatchObject({ status: "active", quantityCap: 4 });
+    f.setAvailable(0);
+    await f.reconcile();
+    expect(await f.services.loadListingState("lst_playset")).toMatchObject({
+      status: "paused",
+      pauseReason: "inventory-capacity",
+    });
+    f.setAvailable(2);
+    await f.reconcile();
+    expect(await f.services.loadListingState("lst_playset")).toMatchObject({ status: "active", quantityCap: 4 });
+  });
+
+  it("never lets listings that share an item show more than it has", async () => {
+    const f = fixture(4);
+    await f.create("lst_a", 2);
+    await f.create("lst_b", 2);
+    const standing = async () =>
+      Promise.all(["lst_a", "lst_b"].map(async (id) => (await f.services.loadListingState(id)).status));
+    f.setAvailable(3);
+    await f.reconcile();
+    expect(await standing()).toEqual(["active", "paused"]);
+    f.setAvailable(1);
+    await f.reconcile();
+    expect(await standing()).toEqual(["active", "paused"]);
+    f.setAvailable(0);
+    await f.reconcile();
+    expect(await standing()).toEqual(["paused", "paused"]);
+    f.setAvailable(1);
+    await Promise.all([f.reconcile(), f.reconcile()]);
+    expect(await standing()).toEqual(["active", "paused"]);
+    f.setAvailable(4);
+    await f.reconcile();
+    expect(await standing()).toEqual(["active", "active"]);
+  });
+
+  it("lets a seller put a partly sold listing back on sale, but not list or raise past the stock on hand", async () => {
+    const f = fixture(4);
+    await f.create("lst_sold", 4);
+    const seller = { accountId: "acc_seller", listingId: "lst_sold" };
+    const over = "Active listing quantity caps cannot exceed current sellable inventory.";
+    f.setAvailable(3);
+    await f.services.pauseListing(listingTestCommand("listing.pause", seller), context);
+    const cap = async (quantityCap: number) => {
+      const terms = await f.services.previewListingTerms({ accountId: "acc_seller", priceAmount: "10.00" });
+      const feeQuoteFingerprint = terms.fee_quote_fingerprint;
+      return f.services.updateListingQuantityCap(
+        listingTestCommand("listing.update-quantity", { ...seller, quantityCap, feeQuoteFingerprint }),
+        context,
+      );
+    };
+    await expect(cap(5)).rejects.toThrow(over);
+    await f.services.publishListing(listingTestCommand("listing.publish", seller), context);
+    expect(await f.services.loadListingState("lst_sold")).toMatchObject({ status: "active", quantityCap: 4 });
+    await expect(cap(5)).rejects.toThrow(over);
+    f.setAvailable(1);
+    await cap(2);
+    expect(await f.services.loadListingState("lst_sold")).toMatchObject({ status: "active", quantityCap: 2 });
+    f.setAvailable(0);
+    await expect(cap(1)).rejects.toThrow(over);
+
+    const fresh = fixture(1);
+    await expect(fresh.create("lst_too_many", 2)).rejects.toThrow(over);
+  });
+
+  it("checks stock for a draft raise that a publish overtakes", async () => {
+    const f = fixture(2);
+    const seller = { accountId: "acc_seller", listingId: "lst_overtaken" };
+    const over = "Active listing quantity caps cannot exceed current sellable inventory.";
+    await f.services.createListing(
+      listingTestCommand("listing.create", {
+        accountId: "acc_seller" as never,
+        inventoryItemId: "inv_shared",
+        priceAmount: "10.00",
+        priceCurrencyCode: "USD",
+        quantityCap: 2,
+        listingIdOverride: "lst_overtaken" as never,
+      }),
+      context,
+    );
+    const terms = await f.services.previewListingTerms({ accountId: "acc_seller", priceAmount: "10.00" });
+    f.raceTerms(async () => {
+      await f.services.publishListing(listingTestCommand("listing.publish", seller), context);
+    });
+    await expect(
+      f.services.updateListingQuantityCap(
+        listingTestCommand("listing.update-quantity", {
+          ...seller,
+          quantityCap: 5,
+          feeQuoteFingerprint: terms.fee_quote_fingerprint,
+        }),
+        context,
+      ),
+    ).rejects.toThrow(over);
+    expect(await f.services.loadListingState("lst_overtaken")).toMatchObject({ status: "active", quantityCap: 2 });
+  });
+
+  it("decides an active raise again when a pause or a new price overtakes it", async () => {
+    const f = fixture(2);
+    const seller = { accountId: "acc_seller", listingId: "lst_moved" };
+    await f.create("lst_moved", 1);
+    const terms = await f.services.previewListingTerms({ accountId: "acc_seller", priceAmount: "10.00" });
+    const raise = (quantityCap: number) =>
+      f.services.updateListingQuantityCap(
+        listingTestCommand("listing.update-quantity", {
+          ...seller,
+          quantityCap,
+          feeQuoteFingerprint: terms.fee_quote_fingerprint,
+        }),
+        context,
+      );
+
+    f.raceTerms(async () => {
+      await f.services.pauseListing(listingTestCommand("listing.pause", seller), context);
+    });
+    await expect(raise(5)).rejects.toThrow("Active listing quantity caps cannot exceed current sellable inventory.");
+    expect(await f.services.loadListingState("lst_moved")).toMatchObject({ status: "paused", quantityCap: 1 });
+
+    await f.services.publishListing(listingTestCommand("listing.publish", seller), context);
+    const next = await f.services.previewListingTerms({ accountId: "acc_seller", priceAmount: "20.00" });
+    f.raceTerms(async () => {
+      await f.services.updateListingPrice(
+        listingTestCommand("listing.update-price", {
+          ...seller,
+          priceAmount: "20.00",
+          priceCurrencyCode: "USD",
+          feeQuoteFingerprint: next.fee_quote_fingerprint,
+        }),
+        context,
+      );
+    });
+    await expect(raise(2)).rejects.toThrow(MarketplaceSalesFeeQuoteStaleError);
+    expect(await f.services.loadListingState("lst_moved")).toMatchObject({ priceAmount: "20.00", quantityCap: 1 });
   });
 
   it.each(["pause", "withdraw"] as const)(

@@ -1151,7 +1151,7 @@ async fn review(t: SellListMsg, caller: &platform::api::Caller<'_>, raw: &Raw, a
             return Done::To(sign_in_back_to(&back).map(|u| u.to_string()).unwrap_or_else(|| back.clone()));
         };
         return match caller.guest_sell_list_readiness(id).await {
-            Ok((snapshot, _)) if snapshot.status == "ready" && snapshot.unresolved_line_ids.is_empty() => {
+            Ok((review, _)) if review.readiness.status == "ready" && review.readiness.unresolved_line_ids.is_empty() => {
                 Done::To(crate::register::href(&back))
             }
             Ok(_) => Done::Refused(t.route_sell_list_readiness_must_be_resolved().to_owned()),

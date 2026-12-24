@@ -20,6 +20,7 @@ use corten::{
     prelude::*,
 };
 
+use super::stripe_paper::StripePaper;
 use crate::{
     api::{AccountPayment, PaymentOrder},
     app::url,
@@ -183,7 +184,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, screen: &'a PaymentScreen) -> impl Patc
                         data-surface-role="payment-status"
                     >
                         <h2 id="payment-status-title" class={PartTitle}>{t.payment_status()}</h2>
-                        <div class={Card}>
+                        <div class={Body}>
                             <p><span class={Badge} data-tone={tone}>{label}</span></p>
                             <p>{says}</p>
                         </div>
@@ -198,7 +199,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, screen: &'a PaymentScreen) -> impl Patc
                         </p>
                     }
                     <section
-                        class={(Section, Surface { elevation: Elevation::Tinted })}
+                        class={(Section, Surface { elevation: Elevation::Flush })}
                         aria-labelledby="payment-timeline-title"
                         data-surface-role="payment-timeline"
                     >
@@ -225,7 +226,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, screen: &'a PaymentScreen) -> impl Patc
                     }
                     if !screen.pending() && payment.processor_amount == "0.00" {
                         <section
-                            class={(Section, Surface { elevation: Elevation::Tinted })}
+                            class={(Section, Surface { elevation: Elevation::Flush })}
                             aria-labelledby="payment-wallet-title"
                             data-surface-role="payment-wallet"
                         >
@@ -237,7 +238,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, screen: &'a PaymentScreen) -> impl Patc
                         </section>
                     }
                     <section
-                        class={(Section, Surface { elevation: Elevation::Tinted })}
+                        class={(Section, Surface { elevation: Elevation::Flush })}
                         aria-labelledby="payment-purchases-title"
                         data-surface-role="payment-purchases"
                     >
@@ -341,7 +342,7 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
     let w = Watch::FIELDS;
     html! {
         <section
-            class={(Section, Surface { elevation: Elevation::Spotlight })}
+            class={(Section, Entry, Surface { elevation: Elevation::Elevated })}
             aria-labelledby="payment-entry-title"
             data-payment-entry
             data-surface-role="payment-entry"
@@ -349,11 +350,10 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
             <h2 id="payment-entry-title" class={PartTitle}>{t.secure_payment_2()}</h2>
             match stripe {
                 Some((secret, key)) => {
-                    <div class={Card}>
-                        <p><span class={Badge} data-tone="accent">{t.secure_payment()}</span></p>
+                    <div class={Body}>
                         <p>{t.payment_is_ready_enter_your_payment()}</p>
                         if let Some(defaults) = &screen.defaults {
-                            <div class={Provider} aria-busy="true">
+                            <div class={(Provider, StripePaper {})} data-theme="light" aria-busy="true">
                                 <div ref={skeleton} class={Skeleton} aria-hidden="true"></div>
                                 <div
                                     ref={fields}
@@ -408,8 +408,7 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
                 }
                 None => {
                     if let Some(redirect) = &payment.processor_redirect_url {
-                        <div class={Card}>
-                            <p><span class={Badge} data-tone="accent">{t.secure_payment_3()}</span></p>
+                        <div class={Body}>
                             <p>{t.payment_is_ready_continue_to_the()}</p>
                             <p><a class={(Button, Wide)} href={redirect.as_str()}>{t.continue_to_secure_checkout()}</a></p>
                         </div>
@@ -419,9 +418,7 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
                             <p>{t.the_payment_is_being_updated_by()}</p>
                         </div>
                     } else {
-                        <div class={Card}>
-                            <p class={Muted}>{t.secure_payment_confirmation_is_not_configured()}</p>
-                        </div>
+                        <p class={Muted}>{t.secure_payment_confirmation_is_not_configured()}</p>
                     }
                 }
             }
