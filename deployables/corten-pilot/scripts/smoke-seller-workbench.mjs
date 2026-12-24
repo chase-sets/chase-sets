@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { checkSectionPanel } from "./check-section-panel.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
+import { unreadableWhenHovered } from "./hovered-buttons.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
 const origin = process.argv[2];
@@ -655,6 +656,10 @@ async function panels(width, theme) {
     ["desk", "banker", "/account/desk"],
     ["desk-empty", "empty_shop", "/account/desk"],
     ["desk-error", "lookout", "/account/desk"],
+    ["pricing-verdict", "pricer", "/account/desk/pricing-health"],
+    ["inventory", "seller", "/account/inventory"],
+    ["inventory-item", "seller", item],
+    ["sell-list", "trader", "/account/sell-list"],
   ]) {
     await context.addCookies([
       { name: "chase_sets_session", value: session, url: origin },
@@ -680,6 +685,10 @@ async function panels(width, theme) {
     assert.equal(cut, 0, `${name} tables fit their box at ${width}`);
     await audit(page, page.locator("main"), theme);
     await capture(page, name, theme);
+    if (width >= 1024) {
+      const faint = await unreadableWhenHovered(page, page.locator("main"));
+      assert.deepEqual(faint, [], `${name} buttons read while a pointer is over them`);
+    }
   }
   await context.close();
 }
