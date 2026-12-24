@@ -839,8 +839,8 @@ it.skipIf(!config)(
         console.info("l: handover and handback");
 
         // Twenty connections a pass, one page after another while the process
-        // lives. A new process begins with the first, and one that fails is not
-        // met again before the round comes back to it.
+        // lives. A new process begins with the first. The pass after one that
+        // fails goes on after it, and meets it again when the round comes back.
         const many = Array.from({ length: 34 }, (_, i) => "m" + String(i).padStart(2, "0"));
         for (const id of many) await connected(id);
         for (const id of ["m00", "m20", "m33"]) {
@@ -857,7 +857,8 @@ it.skipIf(!config)(
           await exported(id, { "301": card("Umbreon") });
           await admit(id, full(id, id + "-2", ["301"]), ago(1));
         }
-        await round("m-failed", 3);
+        await admit("b", full("b", "b-2", ["301"]), ago(1));
+        await round("m-failed", 4);
         await onBoth("UPDATE channel_fulfillment_consumer SET cursor=NULL WHERE connection_id='b'");
         await round("m-mended", 1);
         console.info("m: the round");

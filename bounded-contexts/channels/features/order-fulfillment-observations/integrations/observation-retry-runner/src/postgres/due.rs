@@ -95,22 +95,32 @@ pub async fn run_order_observations(
 /// incumbent's does. A restart begins the round again.
 pub struct OrderObservations(Mutex<Place>);
 
+/// Where the next pass goes on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Place {
-    /// The connection the next pass goes on after.
+    /// The connection it goes on after.
     after: String,
-    /// Whether a pass ran out of time between that connection's two halves.
+    /// Whether that connection's second half is still to do.
     halfway: bool,
 }
 
 /// What a connection has done to it, each half in a transaction of its own, so
 /// what was interpreted stands when an order cannot be accepted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Half {
+enum Half {
     /// `interpretConnection`.
     Interpret,
     /// `acceptUnmatched`.
     Accept,
+}
+
+/// One half of one connection.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Step {
+    connection: String,
+    half: Half,
+    /// The place once it is done.
+    done: Place,
 }
 
 impl OrderObservations {
@@ -125,30 +135,44 @@ impl OrderObservations {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The pass over the connections listed after `place`, whose own place moves
-    /// on before any of them runs: one that fails is not met again until the
-    /// round comes back to it.
-    fn round(&self, place: Place, listed: Vec<String>) -> Vec<(String, Half)> {
-        let next = match listed.last() {
-            Some(last) if listed.len() == CONNECTIONS => last.clone(),
-            _ => String::new(),
+    /// The pass over the connections listed after `place`.
+    fn round(&self, place: Place, listed: Vec<String>) -> Vec<Step> {
+        let full = listed.len() == CONNECTIONS;
+        let step = |connection: String, half| Step {
+            done: Place {
+                after: connection.clone(),
+                halfway: half == Half::Interpret,
+            },
+            connection,
+            half,
         };
-        *self.place() = Place {
-            after: next,
-            halfway: false,
-        };
-        let left = place.halfway.then_some((place.after, Half::Accept));
-        let halves = |id: String| [(id.clone(), Half::Interpret), (id, Half::Accept)];
-        left.into_iter()
+        let left = place.halfway.then(|| step(place.after, Half::Accept));
+        let halves = |id: String| [step(id.clone(), Half::Interpret), step(id, Half::Accept)];
+        let mut steps: Vec<_> = left
+            .into_iter()
             .chain(listed.into_iter().flat_map(halves))
-            .collect()
+            .collect();
+        // A page that is not full ends the round.
+        if !full {
+            let first = Place {
+                after: String::new(),
+                halfway: false,
+            };
+            match steps.last_mut() {
+                Some(last) => last.done = first,
+                None => *self.place() = first,
+            }
+        }
+        steps
     }
 
-    /// The pass's time ended after `last`.
-    fn stopped_after(&self, (connection, half): &(String, Half)) {
+    /// Before a step runs, so that a connection that fails, or outlasts the
+    /// pass, is not met again until the round comes back to it, and the next
+    /// pass goes on after it.
+    fn begins(&self, step: &Step) {
         *self.place() = Place {
-            after: connection.clone(),
-            halfway: *half == Half::Interpret,
+            after: step.connection.clone(),
+            halfway: false,
         };
     }
 }
@@ -161,7 +185,7 @@ impl Job for OrderObservations {
         idle_transaction_seconds: NonZeroU32::new(8).unwrap(),
         pass_timeout: Duration::from_secs(40),
     };
-    type Item = (String, Half);
+    type Item = Step;
 
     async fn due(&self, handler: &mut Handler<'_>) -> Result<Vec<Self::Item>, Error> {
         let place = self.place().clone();
@@ -173,17 +197,14 @@ impl Job for OrderObservations {
         Ok(self.round(place, listed))
     }
 
-    async fn run(&self, handler: &mut Handler<'_>, item: &Self::Item) -> Result<bool, Error> {
-        let (connection, half) = item;
-        match half {
-            Half::Interpret => Ok(interpret_connection(handler, connection).await? > 0),
-            Half::Accept => accept_unmatched(handler, connection).await,
-        }
-    }
-
-    async fn cut_short(&self, _: &mut Handler<'_>, last: &Self::Item) -> Result<(), Error> {
-        self.stopped_after(last);
-        Ok(())
+    async fn run(&self, handler: &mut Handler<'_>, step: &Self::Item) -> Result<bool, Error> {
+        self.begins(step);
+        let changed = match step.half {
+            Half::Interpret => interpret_connection(handler, &step.connection).await? > 0,
+            Half::Accept => accept_unmatched(handler, &step.connection).await?,
+        };
+        *self.place() = step.done.clone();
+        Ok(changed)
     }
 }
 
@@ -403,38 +424,67 @@ mod tests {
         Place { after, halfway }
     }
 
+    fn step(connection: &str, half: Half, done: Place) -> Step {
+        let connection = connection.into();
+        Step {
+            connection,
+            half,
+            done,
+        }
+    }
+
     #[test]
-    fn a_pass_does_both_halves_of_each_connection_and_moves_its_place_on_first() {
+    fn a_pass_does_both_halves_of_each_connection_and_knows_its_place_after_each() {
         let job = OrderObservations::new();
         assert_eq!(*job.place(), place("", false));
-        let items = job.round(place("", false), ids(2));
         assert_eq!(
-            items,
+            job.round(place("", false), ids(2)),
             [
-                ("con_00".into(), Half::Interpret),
-                ("con_00".into(), Half::Accept),
-                ("con_01".into(), Half::Interpret),
-                ("con_01".into(), Half::Accept),
+                step("con_00", Half::Interpret, place("con_00", true)),
+                step("con_00", Half::Accept, place("con_00", false)),
+                step("con_01", Half::Interpret, place("con_01", true)),
+                // A page that is not full ends the round.
+                step("con_01", Half::Accept, place("", false)),
             ]
         );
-        // A page that is not full ends the round.
-        assert_eq!(*job.place(), place("", false));
-        assert_eq!(job.round(place("", false), ids(20)).len(), 40);
+        let full = job.round(place("", false), ids(20));
+        assert_eq!(full.len(), 40);
+        assert_eq!(full[39].done, place("con_19", false));
+        // Listing moves nothing, unless there is nothing left to do.
+        *job.place() = place("con_19", false);
+        job.round(place("con_19", false), ids(1));
         assert_eq!(*job.place(), place("con_19", false));
         assert!(job.round(place("con_19", false), Vec::new()).is_empty());
         assert_eq!(*job.place(), place("", false));
     }
 
     #[test]
-    fn a_pass_out_of_time_goes_on_where_it_stopped() {
+    fn a_pass_goes_on_with_the_half_an_earlier_one_left() {
         let job = OrderObservations::new();
-        let items = job.round(place("", false), ids(20));
-        job.stopped_after(&items[2]);
-        assert_eq!(*job.place(), place("con_01", true));
-        let items = job.round(place("con_01", true), vec!["con_02".into()]);
-        assert_eq!(items[0], ("con_01".into(), Half::Accept));
-        assert_eq!(items[1], ("con_02".into(), Half::Interpret));
-        job.stopped_after(&items[2]);
+        assert_eq!(
+            job.round(place("con_01", true), vec!["con_02".into()]),
+            [
+                step("con_01", Half::Accept, place("con_01", false)),
+                step("con_02", Half::Interpret, place("con_02", true)),
+                step("con_02", Half::Accept, place("", false)),
+            ]
+        );
+        assert_eq!(
+            job.round(place("con_01", true), Vec::new()),
+            [step("con_01", Half::Accept, place("", false))]
+        );
+    }
+
+    #[test]
+    fn a_connection_that_fails_keeps_no_other_from_its_turn() {
+        let job = OrderObservations::new();
+        let steps = job.round(place("", false), ids(3));
+        for failed in [&steps[2], &steps[3]] {
+            job.begins(failed);
+            assert_eq!(*job.place(), place("con_01", false));
+        }
+        // Not even the last of a page, which would end the round when done.
+        job.begins(&steps[5]);
         assert_eq!(*job.place(), place("con_02", false));
     }
 

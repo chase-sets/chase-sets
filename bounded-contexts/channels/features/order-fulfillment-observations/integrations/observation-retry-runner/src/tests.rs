@@ -635,6 +635,7 @@ fn the_statements_are_the_incumbents() {
         "const unmatchedWaitMs = 30 * 60_000;",
         "const unnamedWaitMs = 86_400_000;",
         &format!("due.rows.length === {CONNECTIONS} ?"),
+        "afterConnection = row.connection_id;",
     ] {
         assert!(runtime.contains(constant), "{constant}");
     }
@@ -767,7 +768,7 @@ fn the_decisions_are_the_incumbents() {
                 "    async interpretDueConnections() {",
                 "async function interpret(\n",
             ),
-            "bebb673718c53995e22da6fc6fe7c030ab6ddf0dc3df3bdc299768cfc61f2c94",
+            "d270a5a1e49fdf972bc6ae9dab718571ec6fd2e8a11c9c4cbaa14313bf1e4c11",
         ),
         (
             "unmatched.ts",

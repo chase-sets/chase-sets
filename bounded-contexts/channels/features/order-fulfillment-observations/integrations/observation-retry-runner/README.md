@@ -88,15 +88,16 @@ The job differs in these ways:
 - A statement ends after five seconds, the wait for a connection's lock included.
   The pass then fails and the job is tried again at its next interval.
 - A pass starts no new half after 20 seconds and is stopped at 40. The next one
-  goes on where it left off, which may be a connection's second half. The
-  incumbent has no such limit.
+  goes on where it left off, which may be a connection's second half, or after
+  the connection it was stopped at. The incumbent has no such limit.
 - The hundred orders of a connection commit together, as the incumbent's do, so
   they must fit in what is left of the pass.
 - A stored value of a type its column's writer never writes fails the pass at that
-  connection. What was committed before it stands, and the round goes on past it.
+  connection. What was committed before it stands.
 
-As with the incumbent, each process keeps its own place in the round, so a
-restarted worker begins with the first connection again.
+As with the incumbent, a connection that fails ends the pass. The next pass goes
+on after it, and meets it again when the round comes back. Each process keeps its
+own place in the round, so a restarted worker begins with the first connection.
 
 ## Replay
 
@@ -139,7 +140,8 @@ the job against the worker's own scheduled runner, on Channels' whole deployed
 schema. It also compares the schedule rows and the row count of every table, and
 covers the waits, names and locations above, reads that follow an accepted order,
 refused lines, the limit of a hundred orders, failed passes, commit wakes, a
-handover in both directions and a round of more than two pages. The fixture does
+handover in both directions and a round of more than two pages with a connection
+that keeps failing. The fixture does
 not reach the time limits; the crate's unit tests cover where a cut-short pass
 goes on.
 
