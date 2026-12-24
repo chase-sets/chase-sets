@@ -2,10 +2,11 @@ import type { ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { recordRefundEffectFailure } from "../refund-effect-retry";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { createId, type PaymentId } from "@chase-sets/primitives/typed-ids";
+import type { PaymentId } from "@chase-sets/primitives/typed-ids";
 import { moneyToCents, centsToMoneyAmount } from "@chase-sets/primitives/money";
 import type { RefundId } from "../../../../support/runtime-support/common";
 import type { RefundServices } from "../../api/runtime";
+import { refundIdForCancelledOrder } from "../../domain/causation";
 import {
   getCapturedPaymentByOrderId,
   getOrderPaymentInput,
@@ -184,7 +185,7 @@ async function issueCancellationRefund(
   const claimed = await claimCancellationRefundEffect(db, {
     orderId: params.orderId,
     paymentId: params.payment.payment_id,
-    refundId: createId("rfd") as RefundId,
+    refundId: refundIdForCancelledOrder(params.orderId) as RefundId,
     amount: refundableAmount,
     status: "processing",
     now: params.now,
