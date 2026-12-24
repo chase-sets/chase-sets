@@ -1,8 +1,8 @@
-import { IDBIndex, IDBObjectStore } from "fake-indexeddb";
+import { IDBIndex, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { coordinatorFixture } from "./coordinator-test-support";
 import { liveExportFixture } from "./live-export-test-support";
-import { openConnectorDatabase } from "../integrations/connector-indexeddb";
+import { createOperationJournal, openConnectorDatabase, receiptLimit } from "../integrations/connector-indexeddb";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -125,7 +125,9 @@ describe("connector journal at volume", () => {
     const { connectionId } = f.input;
     const db = await openConnectorDatabase(f.indexedDB);
     const day = 86_400_000;
-    // Load the durable receipt shape, not 24 hours of simulated provider traffic.
+    // Load the durable receipt shape, not 24 hours of simulated provider traffic. The fake database spends
+    // minutes sorting 160,000 keys, so each batch of 100 listings is stored as 10 and the limit drops by the rest.
+    const journal = createOperationJournal(f.indexedDB, IDBKeyRange, receiptLimit - 1440 * 90);
     const seed = (fill: boolean) =>
       new Promise<void>((resolve, reject) => {
         const tx = db.transaction("replay-receipts", "readwrite");
@@ -143,7 +145,7 @@ describe("connector journal at volume", () => {
           add("last-burst", 56, 1439);
         } else {
           for (let minute = 0; minute < 1440; minute++) {
-            add(`listing-${minute}`, 100, minute);
+            add(`listing-${minute}`, 10, minute);
             add(`pull-${minute}`, 1, minute);
             if (minute % 360 === 0) add(`export-${minute}`, 1, minute);
           }
@@ -153,15 +155,15 @@ describe("connector journal at volume", () => {
       });
     try {
       await seed(false);
-      expect(await f.journal.capacity(connectionId)).toBe(4096);
+      expect(await journal.capacity(connectionId)).toBe(4096);
       await seed(true);
-      await f.journal.expireReceipts(connectionId, f.now() + day - 1);
-      expect(await f.journal.capacity(connectionId)).toBe(0);
-      expect(await f.journal.capacity("another-seller")).toBe(4096);
-      await f.journal.expireReceipts(connectionId, f.now() + day);
-      expect(await f.journal.capacity(connectionId)).toBe(102);
-      await f.journal.expireReceipts(connectionId, f.now() + day);
-      expect(await f.journal.capacity(connectionId)).toBe(102);
+      await journal.expireReceipts(connectionId, f.now() + day - 1);
+      expect(await journal.capacity(connectionId)).toBe(0);
+      expect(await journal.capacity("another-seller")).toBe(4096);
+      await journal.expireReceipts(connectionId, f.now() + day);
+      expect(await journal.capacity(connectionId)).toBe(12);
+      await journal.expireReceipts(connectionId, f.now() + day);
+      expect(await journal.capacity(connectionId)).toBe(12);
     } finally {
       db.close();
     }
