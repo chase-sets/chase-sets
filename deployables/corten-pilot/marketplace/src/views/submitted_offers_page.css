@@ -32,6 +32,9 @@
 .status {
   margin-block-end: var(--space-4);
 }
+.hidden {
+  margin-block: var(--space-4);
+}
 .status:focus {
   outline: none;
 }
