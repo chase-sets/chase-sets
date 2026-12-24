@@ -1,6 +1,6 @@
 //! An inventory item's page (marketplace's `InventoryItemDetailPage`): the header with the item's
 //! options, Create listing and Back to inventory, what the last write and the last sale did, how
-//! many are in stock, on hold and available, Record a sale, Change quantity, Put on hold, the holds
+//! many are in stock, held and available, Record a sale, Change quantity, Hold stock, the holds
 //! (a manual hold's Release) and the stock history with its filter as links that switch in place on
 //! a plain item read. The API's codes and fixed reasons are said in words, or left out where the
 //! row's own title already says them.
@@ -43,7 +43,7 @@ use crate::{
 /// Change quantity's form: a refused adjustment's patch replaces it.
 #[derive(Id, Clone, Copy)]
 pub struct AdjustFormId;
-/// Put on hold's form.
+/// Hold stock's form.
 #[derive(Id, Clone, Copy)]
 pub struct HoldFormId;
 /// A manual hold's Release form.
@@ -420,7 +420,7 @@ pub fn AdjustForm<'a>(
     }
 }
 
-/// Put on hold: a manual hold of some of the item's stock.
+/// Hold stock: a manual hold of some of the item's stock.
 #[component(css = InventoryItemPage)]
 pub fn HoldForm<'a>(
     t: InventoryMsg,
