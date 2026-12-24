@@ -321,7 +321,7 @@ async function seller(width, theme, js, forcedColors = "none") {
     await sellerStateEvidence(page, account, theme, js);
   }
   await visit(page, "/account/inventory/locations");
-  await checkSectionPanel(page, "Your locations");
+  await expect(page.getByRole("region", { name: "Your locations" }).getByRole("listitem").first()).toBeVisible();
   if (js) await capture(page, "locations", theme);
   const adding = page.locator("details", { has: page.locator("#create-form") });
   await expect(adding.getByLabel("Name", { exact: true })).toBeHidden();

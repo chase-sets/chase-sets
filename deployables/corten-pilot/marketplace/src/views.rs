@@ -801,21 +801,19 @@ pub fn page<'a>(
             <CreateForm t={t} p={p} viewer={viewer} draft={&create} enabled={enabled} />
         </Fold>
         if !cards.is_empty() {
-            <Section title={t.page_current_locations()}>
-                <CardList>
-                    for (location, update, archive) in &cards {
-                        <LocationCard
-                            t={t}
-                            p={p}
-                            viewer={viewer}
-                            location={location}
-                            update={update}
-                            archive={archive}
-                            enabled={enabled}
-                        />
-                    }
-                </CardList>
-            </Section>
+            <CardList title={t.page_current_locations()}>
+                for (location, update, archive) in &cards {
+                    <LocationCard
+                        t={t}
+                        p={p}
+                        viewer={viewer}
+                        location={location}
+                        update={update}
+                        archive={archive}
+                        enabled={enabled}
+                    />
+                }
+            </CardList>
         }
     }
 }

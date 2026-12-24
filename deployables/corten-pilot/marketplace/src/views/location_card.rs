@@ -236,10 +236,15 @@ pub fn ArchiveForm<'a>(t: Msg, p: Pilot, viewer: &'a Viewer, id: &'a str, draft:
     }
 }
 
-/// The locations, one card each.
+/// The locations under their title, one card each.
 #[component(css = LocationCard)]
-pub fn CardList<C: Render>(children: C) -> impl Render {
-    html! { <ul class={List}>{children}</ul> }
+pub fn CardList<'a, C: Render>(title: &'a str, children: C) -> impl Render {
+    html! {
+        <section class={Locations} aria-labelledby="your-locations">
+            <h2 id="your-locations" class={ListTitle}>{title}</h2>
+            <ul class={List}>{children}</ul>
+        </section>
+    }
 }
 
 /// A form behind its title: open when it has something to say, or when there is nothing else to do.
