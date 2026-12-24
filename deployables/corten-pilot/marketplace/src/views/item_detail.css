@@ -498,6 +498,10 @@
   font-size: 0.75rem;
   font-weight: 600;
 }
+.chip .muted {
+  font-size: inherit;
+  font-weight: 500;
+}
 .good {
   border-color: transparent;
   background: var(--color-success-soft);
