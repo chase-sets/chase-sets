@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "@chase-sets/typescript-compiler-api";
 import { GIT_LISTING_MAX_BUFFER } from "./lib/git-listing.mjs";
+import { buildsOwnServiceBundle, productionLauncherFiles } from "./lib/service-bundle.mjs";
 
 const repoRoot = fileURLToPath(new URL("../", import.meta.url));
 const guardFile = "scripts/lib/heavy-slot.mjs";
@@ -197,12 +198,6 @@ function configFromVitestArguments(root, packageDirectory, argumentsList, tracke
   return candidates.length === 1 ? candidates[0] : null;
 }
 
-// The bundler writes deployables/<service>/dist for the service it is given, so only that package may rely on it.
-function buildsOwnServiceBundle(buildCommand, packageDirectory) {
-  const service = /^deployables\/([^/]+)$/.exec(packageDirectory)?.[1];
-  return service !== undefined && buildCommand === `node ../../scripts/bundle-node-service.mjs ${service}`;
-}
-
 function deriveFromScript(root, scriptName, command, packageDirectory, tracked, entrypoints, unresolved, bundled) {
   for (const segment of command.split(/&&|\|\||;/)) {
     const tokens = tokenize(segment);
@@ -214,9 +209,8 @@ function deriveFromScript(root, scriptName, command, packageDirectory, tracked, 
       if (!resolved) {
         // Production launchers execute the generated runtime bundle of the service or of the command they name;
         // the package's own build with the service bundler, not the generated dist file, owns heavy admission.
-        const production = /^([a-z-]+):production$/.exec(scriptName)?.[1];
-        const generated = `dist/${production === "start" ? "main" : production}.js`;
-        if (bundled && production && script?.replace(/^\.\//, "") === generated) continue;
+        const launcher = bundled ? productionLauncherFiles(scriptName) : null;
+        if (launcher && script?.replace(/^\.\//, "") === launcher.generated) continue;
         unresolved.add(`${packageDirectory || "."}: ${segment.trim()}`);
       } else if (!reviewedCheapNodeEntrypoints.has(resolved)) entrypoints.add(resolved);
     }
