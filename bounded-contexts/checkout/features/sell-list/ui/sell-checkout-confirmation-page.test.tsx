@@ -61,13 +61,13 @@ describe("sell checkout confirmation page", () => {
   it("renders a reloadable seller confirmation with support-safe handoff copy", () => {
     const markup = renderToString(<SellCheckoutConfirmationPage confirmation={confirmation} />);
 
-    expect(markup).toContain("Sale review saved");
+    expect(markup).toContain("Sale confirmed");
     expect(markup).toContain("CS-SL-CHK_SELL_1");
     expect(markup).not.toContain("slc_chk_sell_1");
     expect(markup).toContain("Support reference");
-    expect(markup).toContain("Your reviewed sale actions are saved");
-    expect(markup).toContain("Sale actions");
-    expect(markup).toContain("Use this reference if any next step needs help.");
+    expect(markup).toContain("The offers below are accepted.");
+    expect(markup).toContain("What you confirmed");
+    expect(markup).toContain("Give support your reference and we can find this sale.");
     expect(markup).not.toContain("Marketplace handoff");
     expect(markup).not.toContain("Support can track");
     expect(markup).not.toContain("downstream work");
@@ -83,6 +83,21 @@ describe("sell checkout confirmation page", () => {
     expect(markup).not.toContain("Payout ready");
     expect(markup).not.toContain("Settlement complete");
     expect(markup).not.toContain("Account history updated");
+  });
+
+  it("does not call a listings-only confirmation a sale", () => {
+    const markup = renderToString(
+      <SellCheckoutConfirmationPage
+        confirmation={{
+          ...confirmation,
+          handoff_summary: { ...confirmation.handoff_summary, acceptedOfferCount: 0, publishedListingCount: 1 },
+        }}
+      />,
+    );
+
+    expect(markup).toContain("No offers were accepted.");
+    expect(markup).not.toContain("Sale confirmed");
+    expect(markup).not.toContain("The offers below are accepted.");
   });
 });
 

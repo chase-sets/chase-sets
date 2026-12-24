@@ -1847,7 +1847,6 @@ const outputs = [
         ["marketplace.listingRecovery.ambiguous", "error.history_incomplete"],
         ["marketplace.listingRecovery.attemptInvalid", "error.attempt_invalid"],
         ["marketplace.listingRecovery.attemptConflict", "error.attempt_conflict"],
-        ["marketplace.features.sellerDesk.degraded.title", "degraded"],
       ])),
       ...(await catalog("localization.ts", "localizationEnglishTranslations", [
         ["localization.languageCode.", "language"],
@@ -1869,6 +1868,7 @@ const outputs = [
     json({
       ...(await catalog("marketplace.ts", "marketplaceEnglishTranslations", [
         ["marketplace.features.sellerDesk.", ""],
+        ["marketplace.features.listings.capacityRecovery.", "capacity"],
       ])),
       ...(await catalog("channels.ts", "channelsEnglishTranslations", [
         ["channels.attention.ordersCount", "orders_count"],

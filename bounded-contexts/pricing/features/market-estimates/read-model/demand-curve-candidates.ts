@@ -10,7 +10,10 @@ export type DemandCurveCandidate = Readonly<{
   priority: number;
 }>;
 
-/** A provider tuple is usable only when weekly evidence binds it to exactly one Product Key. */
+/**
+ * A provider tuple is usable only when weekly evidence binds it to exactly one Product Key. A full page also holds the
+ * rest of its last Product's tuples, because the cursor names only Products.
+ */
 export async function listDemandCurveCandidates(
   db: PgQueryable,
   input: Readonly<{
@@ -55,12 +58,17 @@ export async function listDemandCurveCandidates(
                THEN 0 ELSE 1 END AS priority
         FROM identities AS identity
       )
-      SELECT candidate.catalog_item_id,candidate.product_id,candidate.provider_condition,candidate.provider_variant,
-             candidate.provider_language,candidate.priority
-      FROM candidates AS candidate
-      WHERE ($3::integer IS NULL OR (candidate.priority,candidate.catalog_item_id,candidate.product_id)
-        > ($3::integer,$4::text,$5::text))
-      ORDER BY candidate.priority,candidate.catalog_item_id,candidate.product_id LIMIT $6`,
+      SELECT page.catalog_item_id,page.product_id,page.provider_condition,page.provider_variant,
+             page.provider_language,page.priority
+      FROM (
+        SELECT candidate.* FROM candidates AS candidate
+        WHERE ($3::integer IS NULL OR (candidate.priority,candidate.catalog_item_id,candidate.product_id)
+          > ($3::integer,$4::text,$5::text))
+        ORDER BY candidate.priority,candidate.catalog_item_id,candidate.product_id
+        FETCH FIRST ($6::bigint) ROWS WITH TIES
+      ) AS page
+      ORDER BY page.priority,page.catalog_item_id,page.product_id,
+               page.provider_condition,page.provider_variant,page.provider_language`,
     [
       input.since,
       input.asOf,

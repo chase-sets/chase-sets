@@ -465,10 +465,9 @@ export const channelsEnglishTranslations = {
   "channels.manualSync.file.description": "CSV only; at most 16 MiB for the founder probe and 100,000 logical rows.",
   "channels.manualSync.file.drop": "Drop the TCGplayer export here",
   "channels.manualSync.file.choose": "or choose a CSV from your device",
-  "channels.manualSync.attention.ready": "A manual sync is ready to download for connection {connectionId}",
-  "channels.manualSync.attention.unknown":
-    "A manual sync has an unknown application outcome for connection {connectionId}",
-  "channels.manualSync.attention.recovery": "Inbound clamp recovery needs review for connection {connectionId}",
+  "channels.manualSync.attention.ready": "A manual sync is ready to download",
+  "channels.manualSync.attention.unknown": "We don't know whether your last manual sync was applied",
+  "channels.manualSync.attention.recovery": "Some listings may still be paused after a manual sync",
   "channels.manualSync.attention.action": "Open manual sync",
   "channels.manualSync.attention.source": "Channel sync",
   "channels.connector.title": "Connector pairing",

@@ -24,18 +24,6 @@ pub(crate) const POLICY_KEY: &str = "pricing.forecast-ledger";
 pub(crate) const GRADED: &str = "pricing.forecast.graded";
 pub(crate) const LOCK_KEY: &str = "pricing:forecast-grading";
 
-/// The first of `listActivePolicyDocuments`' candidates whose window covers the
-/// pass's time, each bound cut to the whole milliseconds a JavaScript date
-/// holds. An infinite bound is no date, so no window with one covers anything.
-const POLICY: &str = "SELECT value FROM platform_policy_documents
-     WHERE policy_key = $1
-       AND status = 'active'
-       AND isfinite(effective_from)
-       AND date_trunc('milliseconds', effective_from) <= $2::text::timestamptz
-       AND (effective_until IS NULL
-         OR isfinite(effective_until) AND $2::text::timestamptz < date_trunc('milliseconds', effective_until))
-     ORDER BY effective_from DESC, updated_at DESC, document_id DESC
-     LIMIT 1";
 pub(crate) const SCOPES: &str = "SELECT DISTINCT goal_id, goal_version, role FROM pricing_forecast_ledger_entries
      WHERE priced_at >= $1::text::timestamptz AND priced_at < $2::text::timestamptz ORDER BY goal_id, goal_version, role";
 pub(crate) const LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
@@ -203,11 +191,8 @@ impl Job for ForecastGrading {
 
     async fn due(&self, handler: &mut Handler<'_>) -> Result<Vec<Scope>, Error> {
         let now = now()?;
-        let policy = match rows(handler, POLICY, &[&POLICY_KEY, &now]).await?.first() {
-            Some(row) => get(row, 0)?,
-            None => json!({}),
-        };
-        let rules = Rules::decode(&policy).ok_or(Error::Handler)?;
+        let dials = handler.active_policy(POLICY_KEY, &now).await?;
+        let rules = Rules::decode(&dials.unwrap_or_else(|| json!({}))).ok_or(Error::Handler)?;
         let pass = Arc::new(Pass::new(now, rules).ok_or(Error::State)?);
         let scopes = rows(handler, SCOPES, &[&pass.since, &pass.closes]).await?;
         scopes

@@ -138,6 +138,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "ryu-js",
  "serde_json",
+ "sha2",
  "tokio",
  "tokio-postgres",
  "url",

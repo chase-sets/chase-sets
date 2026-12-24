@@ -26,18 +26,6 @@ pub(crate) const POLICY_KEY: &str = "pricing.repricing-management";
 pub(crate) const REQUESTED: &str = "pricing.repricing-activity.digest-requested";
 pub(crate) const STREAM: &str = "pricing.repricing-activity-digest-";
 
-/// The first of `listActivePolicyDocuments`' candidates whose window covers the
-/// pass's time, each bound cut to the whole milliseconds a JavaScript date
-/// holds. An infinite bound is no date, so no window with one covers anything.
-const POLICY: &str = "SELECT value FROM platform_policy_documents
-     WHERE policy_key = $1
-       AND status = 'active'
-       AND isfinite(effective_from)
-       AND date_trunc('milliseconds', effective_from) <= $2::text::timestamptz
-       AND (effective_until IS NULL
-         OR isfinite(effective_until) AND $2::text::timestamptz < date_trunc('milliseconds', effective_until))
-     ORDER BY effective_from DESC, updated_at DESC, document_id DESC
-     LIMIT 1";
 pub(crate) const NEWEST: &str =
     "SELECT window_day::text, assigned_floor::text FROM pricing_repricing_digest_windows
      ORDER BY window_day DESC LIMIT 1";
@@ -325,11 +313,8 @@ impl Job for ActivityDigest {
         let Parsed::Ms(at) = parse(&now) else {
             return Err(Error::State);
         };
-        let dials = match rows(handler, POLICY, &[&POLICY_KEY, &now]).await?.first() {
-            Some(row) => get(row, 0)?,
-            None => json!({}),
-        };
-        let dials = Dials::decode(&dials).ok_or(Error::Handler)?;
+        let dials = handler.active_policy(POLICY_KEY, &now).await?;
+        let dials = Dials::decode(&dials.unwrap_or_else(|| json!({}))).ok_or(Error::Handler)?;
         let newest = newest(handler).await?.map(|(day, _)| day);
         let pending = rows(handler, PENDING, &[]).await?;
         let pending = pending

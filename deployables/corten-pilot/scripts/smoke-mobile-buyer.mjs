@@ -286,6 +286,15 @@ async function storefront(page, js, theme) {
     const first = await tiles.first().boundingBox();
     const second = await tiles.nth(1).boundingBox();
     assert(first && second && first.y === second.y && second.x > first.x, "shelf at " + width);
+    const lines = await tiles
+      .first()
+      .locator("p a")
+      .evaluate((link) => {
+        const text = document.createRange();
+        text.selectNodeContents(link);
+        return new Set([...text.getClientRects()].map((box) => Math.round(box.top))).size;
+      });
+    assert.equal(lines, 1, "a shelf tile's link stays on one line at " + width);
     if (js && (width === 390 || width === 1280)) await capture(page, width === 390 ? "catalog" : "catalog-wide", theme);
   }
   await trigger.click();
@@ -648,7 +657,13 @@ async function buyerStateEvidence(page, js, theme) {
   await visitStatus(page, "/search?q=broken", 502);
   await expect(page.locator("main h1")).toHaveCount(1);
   await expect(page.locator("#search-words")).toBeInViewport({ ratio: 1 });
-  await expect(page.getByText("Search results could not load. Try again in a moment.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Search results didn't load", exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Try again", exact: true })).toHaveAttribute(
+    "href",
+    "/search?q=broken",
+  );
+  // A failed read counted nothing: a category says its name, not that it is empty.
+  await expect(page.locator("#search-filters")).not.toContainText("(0)");
   await expect(page.locator("#results")).toHaveCount(0);
   if (js) await capture(page, "browse-error", theme);
 
