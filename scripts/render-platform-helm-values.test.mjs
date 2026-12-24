@@ -22,6 +22,7 @@ import {
   doksWorkerPickerHostEnv,
   doksProductionNativeProjectionGroups,
   doksProductionWorkerNativeGroupsEnv,
+  doksStagingNativeJobs,
   doksStagingNativeProjectionGroups,
   doksStagingWorkerNativeGroupsEnv,
   doksWorkerCategoryHostEnv,
@@ -860,6 +861,7 @@ describe("render platform Helm values", () => {
         secret: true,
         secretKey: name,
       })),
+      { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
     ]);
     expect(baselineWorker.env.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
     // Staging and production hand the Saved List picker to the host, binding Collections directly.
@@ -893,9 +895,21 @@ describe("render platform Helm values", () => {
     const previewWorkerEnv = buildPlatformHelmPreviewValues().components["platform-worker"].env;
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_DISCOVERY_PICKER_HOST")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
-    // No worker hands the host scheduled jobs.
-    for (const env of [previewWorkerEnv, stagingWorker.env, productionWorker.env])
+    // Only staging hands the host scheduled jobs, and none of them asks a provider or sends anything.
+    for (const env of [previewWorkerEnv, productionWorker.env])
       expect(env.some((entry) => entry.name === "WORKER_NATIVE_JOBS")).toBe(false);
+    expect(doksStagingNativeJobs).toEqual([
+      "marketplace.seller-availability-restore-sweep",
+      "marketplace.seller-away-window-start-sweep",
+      "marketplace.review-window-sweep",
+      "marketplace.review-opportunity-reminder-sweep",
+      "marketplace.review-opportunity-publication",
+      "marketplace.review-opportunity-backfill",
+      "settlement.spend-hold-sweep",
+      "settlement.seller-funds-release",
+      "settlement.account-linkage-closer",
+      "pricing.market-rollups-closer",
+    ]);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);

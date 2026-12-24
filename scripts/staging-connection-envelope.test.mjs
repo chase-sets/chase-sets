@@ -76,9 +76,11 @@ const incumbent = () => ({
   ...fourGiB(),
   nativeCategoryHost: false,
   productionNativeCategoryHost: false,
-  // Without the host no worker hands it a shared group.
+  // Without the host no worker hands it a shared group or a scheduled job.
   nativeProjectionGroups: "",
   productionNativeProjectionGroups: "",
+  nativeJobs: "",
+  productionNativeJobs: "",
   workerTerminationGraceSeconds: 30,
   productionWorkerTerminationGraceSeconds: 30,
 });
