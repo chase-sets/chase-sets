@@ -13903,7 +13903,7 @@ async fn a_sellers_listing_shows_its_overview_fees_readiness_and_forms_and_only_
         "Active limits: order 1",
         "Seller-supplied evidence",
         // One of the two is sold, so the page says what buyers can still take.
-        "Quantity cap: 2 \u{b7} 1 left in stock",
+        "Quantity cap 2 \u{b7} 1 left in stock",
     ] {
         assert!(page.contains(words), "{words}: {page}");
     }

@@ -2840,8 +2840,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
           const version =
             listing.status === "active"
               ? await commitCapacityBoundListingCommand(params.listingId, params.accountId, command, context, attempt)
-              : (
-                  // Bound to the version read above: a publish in between must not skip the stock check.
+              : // Bound to the version read above: a publish in between must not skip the stock check.
+                (
                   await appendAttemptCommand(
                     listingOwner,
                     { streamId, command, context, expectedVersion: decidedVersion },
