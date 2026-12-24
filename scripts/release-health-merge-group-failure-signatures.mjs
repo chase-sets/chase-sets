@@ -17,6 +17,7 @@ export const DELIVERY_FAILURE_SIGNATURE_VERSION = "delivery-failure-signature/v1
 export const MERGE_GROUP_FAILURE_SIGNATURES_VERSION = DELIVERY_FAILURE_SIGNATURE_VERSION;
 export const DEFAULT_WINDOW_DAYS = 7;
 export const DEFAULT_MAX_RUNS = 100;
+export const DEFAULT_RECENT_DEPLOYS = 100;
 export const DEFAULT_MAX_JOBS = 30;
 export const DEFAULT_MAX_LOG_BYTES = 128 * 1024;
 export const ACTIVE_CIRCUIT_STATES = Object.freeze(["observed", "holding", "repairing"]);
@@ -29,6 +30,7 @@ export const DELIVERY_LANES = Object.freeze([
 ]);
 
 const CIRCUIT_TITLE_PREFIX = "[Delivery circuit]";
+const DEPLOY_WORKFLOW_FILE = "platform-production.yml";
 const MARKER_PATTERN = /<!--\s*delivery-failure-signature\/v1\s+([\s\S]*?)\s*-->/g;
 const SUMMARY_PATTERN = /<!-- delivery-circuit-summary:start -->[\s\S]*?<!-- delivery-circuit-summary:end -->/;
 const BROWSER_AUTHORITY_PREFIX = "provider-browser-install-authority-observation ";
@@ -59,6 +61,7 @@ export function parseMergeGroupFailureSignaturesArgs(argv, env = process.env) {
     ),
     mutate: parseBoolean(readOption(argv, "--mutate") ?? "true"),
     maxRuns: positiveInteger(readOption(argv, "--max-runs"), DEFAULT_MAX_RUNS),
+    recentDeploys: DEFAULT_RECENT_DEPLOYS,
     maxJobs: positiveInteger(readOption(argv, "--max-jobs"), DEFAULT_MAX_JOBS),
     maxLogBytes: positiveInteger(readOption(argv, "--max-log-bytes"), DEFAULT_MAX_LOG_BYTES),
     outPath: readOption(argv, "--out") ?? readEnv("MERGE_GROUP_FAILURE_SIGNATURES_OUT", env),
@@ -321,6 +324,8 @@ export function mergeCircuitRecord(existing, signature, observations, checkedAt)
     consecutiveSuccesses: addedCount > 0 ? 0 : (previous.consecutiveSuccesses ?? 0),
     successfulRunKeys: startsFreshWindow ? [] : (previous.successfulRunKeys ?? []),
     recoveredAt: state === "recovered" ? previous.recoveredAt : null,
+    // A later pass can read failures from before the last recovery again. Keep them out of this window.
+    ...(startsFreshWindow ? { lastRecoveredAt: previous.recoveredAt ?? null } : {}),
     recoveryReason: state === "recovered" ? previous.recoveryReason : null,
     observations: allObservations.slice(-100),
   };
@@ -357,13 +362,17 @@ export function advanceCircuitRecovery(record, success, checkedAt) {
   const repairRelease = mergeGroupRepairRelease || laneRepairRelease;
   const affectedLane = record.state !== "repairing" && success.lanes.includes(record.lane);
   if (!retryPass && !repairBatteryPass && !repairRelease && !affectedLane) return null;
+  // A pass can read an older success after a newer failure. It says nothing about that failure.
+  if (!retryPass && Date.parse(success.observedAt) <= Date.parse(record.lastObservedAt)) return null;
 
+  // Use the success's own time, so a failure between it and this pass still counts as new.
+  const recoveredAt = success.observedAt ?? checkedAt;
   const next = { ...record };
   next.successfulRunKeys = [...(record.successfulRunKeys ?? []), successfulRunKey].slice(-100);
   if (retryPass) {
     next.state = "recovered";
     next.recoveryReason = "retry-pass evidence classified this occurrence as a flake";
-    next.recoveredAt = checkedAt;
+    next.recoveredAt = recoveredAt;
     return { record: next, flake: true };
   }
   if (repairBatteryPass) {
@@ -376,7 +385,7 @@ export function advanceCircuitRecovery(record, success, checkedAt) {
   if (repairRelease) {
     next.state = "recovered";
     next.recoveryReason = "repairing circuit passed the actual release and verification";
-    next.recoveredAt = checkedAt;
+    next.recoveredAt = recoveredAt;
     return { record: next, flake: false };
   }
   next.consecutiveSuccesses = (next.consecutiveSuccesses ?? 0) + 1;
@@ -384,7 +393,7 @@ export function advanceCircuitRecovery(record, success, checkedAt) {
   if (next.consecutiveSuccesses >= 3) {
     next.state = "recovered";
     next.recoveryReason = "affected lane recorded 3 consecutive successes";
-    next.recoveredAt = checkedAt;
+    next.recoveredAt = recoveredAt;
   }
   return { record: next, flake: false };
 }
@@ -487,22 +496,29 @@ export async function collectMergeGroupFailureSignatures(options) {
 
   await ensureRepairLabel(options);
   const issues = await fetchCircuitIssues(options);
-  const runs = options.sourceRunId
+  const selectedRuns = options.sourceRunId
     ? [await githubJson(options, `/actions/runs/${options.sourceRunId}`)]
     : await fetchEligibleRuns(options);
+  const deployRuns = options.recentDeploys ? await fetchUnsettledDeployRuns(options, issues) : [];
+  const runs = new Map(
+    [...selectedRuns.slice(0, options.maxRuns ?? DEFAULT_MAX_RUNS), ...deployRuns].map((run) => [run.id, run]),
+  );
   const analyses = [];
-  for (const run of runs.slice(0, options.maxRuns ?? DEFAULT_MAX_RUNS)) {
+  for (const run of [...runs.values()].sort(byLastUpdate)) {
     const analysis = await analyzeRun(options, run);
     if (analysis) analyses.push(analysis);
   }
 
   const issueBySignature = new Map();
+  const latestIssues = new Map(issues.map((issue) => [issue.number, issue]));
   const claimedIssueNumbers = new Set();
   for (const issue of issues) {
-    const issueSignature = parseCircuitMarker(issue.body)?.signature;
-    if (issueSignature) {
-      claimedIssueNumbers.add(issue.number);
-      if (!issueBySignature.has(issueSignature)) issueBySignature.set(issueSignature, issue);
+    const marker = parseCircuitMarker(issue.body);
+    if (!marker?.signature) continue;
+    claimedIssueNumbers.add(issue.number);
+    const known = parseCircuitMarker(issueBySignature.get(marker.signature)?.body);
+    if (!known || Date.parse(marker.lastObservedAt) > Date.parse(known.lastObservedAt)) {
+      issueBySignature.set(marker.signature, issue);
     }
   }
   const updated = [];
@@ -518,14 +534,19 @@ export async function collectMergeGroupFailureSignatures(options) {
             String(candidate.title ?? "").includes(`[${observation.signature.signature.slice(0, 12)}]`),
         );
       }
-      if (!issue && analysis.workflow === "Platform Deploy") {
-        issue = issues.find(
-          (candidate) =>
-            !claimedIssueNumbers.has(candidate.number) &&
-            String(candidate.title).startsWith("Incident: Platform Deploy ") &&
-            String(candidate.body ?? "").includes(`/actions/runs/${observation.occurrence.runId}`),
-        );
-      }
+      // The deploy files a new incident when the last one for this failure is closed. The circuit
+      // moves to it, because an open incident without a marker leaves the P0 signal unknown.
+      const incident =
+        analysis.workflow === "Platform Deploy"
+          ? issues.find(
+              (candidate) =>
+                !claimedIssueNumbers.has(candidate.number) &&
+                String(candidate.title).startsWith("Incident: Platform Deploy ") &&
+                String(candidate.body ?? "").includes(`/actions/runs/${observation.occurrence.runId}`),
+            )
+          : undefined;
+      const replaced = incident ? issue : undefined;
+      issue = incident ?? issue;
       if (!issue && observation.signature.rootCauseSignature) {
         issue = issues.find(
           (candidate) =>
@@ -533,21 +554,22 @@ export async function collectMergeGroupFailureSignatures(options) {
             String(candidate.title).includes(`[${observation.signature.rootCauseSignature}]`),
         );
       }
-      const previous = parseCircuitMarker(issue?.body);
-      if (
-        previous?.state === "recovered" &&
-        Date.parse(observation.occurrence.observedAt) <= Date.parse(previous.recoveredAt ?? 0)
-      ) {
-        continue;
-      }
+      const previous = parseCircuitMarker((replaced ?? issue)?.body);
+      const failedAt = Date.parse(observation.occurrence.observedAt);
+      const key = observationKey(observation.occurrence);
+      if (failedAt <= Date.parse(previous?.recoveredAt ?? previous?.lastRecoveredAt)) continue;
+      if (previous?.observations?.some((entry) => observationKey(entry) === key)) continue;
       let record = mergeCircuitRecord(previous, observation.signature, [observation.occurrence], options.checkedAt);
       if (issue) record.canonicalIssueNumber = issue.number;
-      issue = await upsertCircuitIssue(options, issue, record);
+      // A successful production deploy closes its incidents. Only a later failure opens one again.
+      const reopen = !(failedAt <= Date.parse(issue?.closed_at));
+      issue = await upsertCircuitIssue(options, issue, record, { reopen });
       record = { ...record, canonicalIssueNumber: issue.number };
       if (parseCircuitMarker(issue.body)?.canonicalIssueNumber !== issue.number && options.mutate !== false) {
         issue = await updateCircuitIssue(options, issue, record);
       }
       issueBySignature.set(record.signature, issue);
+      latestIssues.set(issue.number, issue);
       claimedIssueNumbers.add(issue.number);
       updated.push(record);
     }
@@ -573,11 +595,26 @@ export async function collectMergeGroupFailureSignatures(options) {
         if (transition.flake) {
           flakeEvidence.push({ signature: record.signature, issueNumber: issue.number, runId: success.runId });
         }
-        const updatedIssue = await updateCircuitIssue(options, issue, next, next.state === "recovered");
+        const updatedIssue = await updateCircuitIssue(options, issue, next, { close: next.state === "recovered" });
         issueBySignature.set(next.signature, updatedIssue);
+        latestIssues.set(updatedIssue.number, updatedIssue);
         updated.push(next);
       }
     }
+  }
+
+  // One issue holds each circuit. Left active, an older copy would count as an open hold forever.
+  for (const issue of latestIssues.values()) {
+    const copy = parseCircuitMarker(issue.body);
+    const canonical = issueBySignature.get(copy?.signature);
+    if (!canonical || canonical.number === issue.number || !ACTIVE_CIRCUIT_STATES.includes(copy.state)) continue;
+    const moved = {
+      ...copy,
+      state: "recovered",
+      recoveredAt: options.checkedAt,
+      recoveryReason: `circuit continues in #${canonical.number}`,
+    };
+    await updateCircuitIssue(options, issue, moved, { close: true });
   }
 
   for (const [signatureId, issue] of issueBySignature.entries()) {
@@ -587,7 +624,7 @@ export async function collectMergeGroupFailureSignatures(options) {
     const recoveredButOpen = current.state === "recovered" && issue.state !== "closed";
     if (!missingCanonicalLink && !recoveredButOpen) continue;
     const repaired = { ...current, canonicalIssueNumber: issue.number };
-    const repairedIssue = await updateCircuitIssue(options, issue, repaired, current.state === "recovered");
+    const repairedIssue = await updateCircuitIssue(options, issue, repaired, { close: current.state === "recovered" });
     issueBySignature.set(signatureId, repairedIssue);
   }
 
@@ -676,6 +713,7 @@ async function analyzeRun(options, run) {
             runId: run.id,
             runAttempt: run.run_attempt ?? 1,
             workflow,
+            observedAt,
             candidateSha,
             lanes: [...successfulLanes],
             ...(recovery ? { stagingRecoveryOnly: true } : {}),
@@ -757,7 +795,7 @@ async function evaluateDeliveryCircuitGuard(options) {
           : {}),
         canonicalIssueNumber: selectedIssue.number,
       };
-      await updateCircuitIssue(options, selectedIssue, repairing);
+      await updateCircuitIssue(options, selectedIssue, repairing, { reopen: true });
     }
   }
   const record = {
@@ -835,12 +873,65 @@ async function fetchEligibleRuns(options) {
   url.searchParams.set("created", `${window.start}..${window.end}`);
   url.searchParams.set("per_page", "100");
   const runs = await fetchPaginated(options, url, (body) => body?.workflow_runs ?? [], options.maxRuns);
-  return runs
-    .filter((run) => isEligibleRun(run.name, run.event))
-    .sort(
-      (left, right) =>
-        Date.parse(left.updated_at ?? left.created_at ?? 0) - Date.parse(right.updated_at ?? right.created_at ?? 0),
-    );
+  return runs.filter((run) => isEligibleRun(run.name, run.event)).sort(byLastUpdate);
+}
+
+/**
+ * Failed deploys that can still matter to a circuit. Three later successful deploys would recover
+ * any circuit an older failure opened. Deploys run one at a time, so start order is their order.
+ * A run can succeed without deploying anything; a caller that has the jobs should pass `deployed`.
+ */
+export function unsettledDeployFailures(runs, deployed = () => true) {
+  const startedAt = (run) => Date.parse(run.run_started_at ?? run.created_at);
+  const successes = runs
+    .filter((run) => run.conclusion === "success" && platformDeployRunScope(run, []) === "full" && deployed(run))
+    .map(startedAt);
+  return runs.filter(
+    (run) =>
+      run.conclusion &&
+      !["success", "cancelled", "skipped", "neutral"].includes(run.conclusion) &&
+      successes.filter((success) => success > startedAt(run)).length < 3,
+  );
+}
+
+/**
+ * Automatic deploys are dispatched with GITHUB_TOKEN, so GitHub sends no workflow_run event for
+ * them. Every pass therefore reads the newest finished deploys itself: failures that no circuit
+ * has recorded, and successes that an active circuit has not counted yet.
+ */
+async function fetchUnsettledDeployRuns(options, issues) {
+  const url = new URL(
+    `${options.apiBaseUrl}/repos/${options.repository}/actions/workflows/${DEPLOY_WORKFLOW_FILE}/runs`,
+  );
+  url.searchParams.set("status", "completed");
+  url.searchParams.set("per_page", String(options.recentDeploys));
+  const runs = (await githubJson(options, url))?.workflow_runs ?? [];
+  const records = issues.map((issue) => parseCircuitMarker(issue.body)).filter(Boolean);
+  const runKey = (run) => `${run.id}:${run.run_attempt ?? 1}`;
+  const recorded = new Set(
+    records.flatMap((record) => (record.observations ?? []).map((entry) => `${entry.runId}:${entry.runAttempt}`)),
+  );
+  const waiting = records.filter(
+    (record) =>
+      ACTIVE_CIRCUIT_STATES.includes(record.state) &&
+      (["release-dispatch", "staging", "production"].includes(record.lane) || record.state === "repairing"),
+  );
+  const failures = unsettledDeployFailures(runs).filter((run) => !recorded.has(runKey(run)));
+  const successes = runs.filter(
+    (run) =>
+      run.conclusion === "success" &&
+      (failures.some((failure) => Date.parse(run.updated_at) > Date.parse(failure.updated_at)) ||
+        waiting.some(
+          (record) =>
+            !(Date.parse(run.updated_at) <= Date.parse(record.lastObservedAt)) &&
+            !(record.successfulRunKeys ?? []).includes(runKey(run)),
+        )),
+  );
+  return [...failures, ...successes];
+}
+
+function byLastUpdate(left, right) {
+  return Date.parse(left.updated_at ?? left.created_at ?? 0) - Date.parse(right.updated_at ?? right.created_at ?? 0);
 }
 
 function isEligibleRun(workflow, event) {
@@ -851,7 +942,7 @@ function isEligibleRun(workflow, event) {
   );
 }
 
-function laneForJob(workflow, jobName) {
+export function laneForJob(workflow, jobName) {
   if (workflow === "Platform PR") return "merge-group";
   if (workflow === "Platform Ephemeral Verification") return "ephemeral-verification";
   if (/^(?:Deploy Staging|Record Staging Release Health)$/i.test(jobName ?? "")) return "staging";
@@ -912,8 +1003,8 @@ async function ensureRepairLabel(options) {
   });
 }
 
-async function upsertCircuitIssue(options, issue, record) {
-  if (issue) return updateCircuitIssue(options, issue, record);
+async function upsertCircuitIssue(options, issue, record, { reopen }) {
+  if (issue) return updateCircuitIssue(options, issue, record, { reopen });
   if (options.mutate === false) {
     return {
       number: record.canonicalIssueNumber ?? 0,
@@ -942,14 +1033,18 @@ async function upsertCircuitIssue(options, issue, record) {
   return created;
 }
 
-async function updateCircuitIssue(options, issue, record, close = false) {
+async function updateCircuitIssue(options, issue, record, { close = false, reopen = false } = {}) {
   const body = mergeCircuitSummary(issue.body, record);
-  if (options.mutate === false) return { ...issue, body, state: close ? "closed" : issue.state };
+  if (options.mutate === false) return { ...issue, body, state: close ? "closed" : reopen ? "open" : issue.state };
   return githubJson(options, `/issues/${issue.number}`, {
     method: "PATCH",
     body: {
       body,
-      ...(close ? { state: "closed", state_reason: "completed" } : issue.state === "closed" ? { state: "open" } : {}),
+      ...(close
+        ? { state: "closed", state_reason: "completed" }
+        : reopen && issue.state === "closed"
+          ? { state: "open" }
+          : {}),
     },
   });
 }

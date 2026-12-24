@@ -16,6 +16,7 @@ import {
   parseMergeGroupFailureSignaturesArgs,
   renderCircuitMarker,
   thresholdForObservations,
+  unsettledDeployFailures,
 } from "./release-health-merge-group-failure-signatures.mjs";
 
 const FIXTURE_ROOT = new URL("./fixtures/release-health-merge-group-failure-signatures/", import.meta.url);
@@ -663,7 +664,18 @@ describe("delivery circuit state", () => {
       occurrenceCount: 1,
       distinctCandidateCount: 1,
       observations: [recurrence],
+      lastRecoveredAt: "2026-07-10T12:00:00.000Z",
     });
+  });
+
+  it("ignores a success that is not newer than the circuit's last failure", () => {
+    const held = circuit({ lastObservedAt: "2026-07-17T12:00:00.000Z" });
+    const success = { runId: 9, runAttempt: 1, workflow: "Platform PR", lanes: ["merge-group"] };
+    const advance = (observedAt) =>
+      advanceCircuitRecovery(held, { ...success, observedAt }, "2026-07-17T13:00:00.000Z");
+    expect(advance("2026-07-17T11:59:00.000Z")).toBeNull();
+    expect(advance("2026-07-17T12:00:00.000Z")).toBeNull();
+    expect(advance("2026-07-17T12:01:00.000Z")).toMatchObject({ record: { consecutiveSuccesses: 1 } });
   });
 });
 
@@ -1508,6 +1520,178 @@ describe("GitHub event evaluation", () => {
   });
 });
 
+// GitHub sends no workflow_run event for a deploy that was dispatched with GITHUB_TOKEN.
+describe("automatic deploys without a workflow_run event", () => {
+  const repository = "synthetic/release";
+  const minute = (value) => new Date(Date.parse("2026-07-17T12:00:00.000Z") + value * 60_000).toISOString();
+  const incident = (number, runId, overrides = {}) => ({
+    number,
+    state: "open",
+    closed_at: null,
+    title: "Incident: Platform Deploy blocking-staging-verification [c0b44f8a31a2]",
+    body: `- Workflow run: https://github.com/${repository}/actions/runs/${runId}/attempts/1`,
+    ...overrides,
+  });
+
+  function deploy(id, at, conclusion, step = "Apply staging") {
+    const stage = conclusion === "success" ? "success" : "failure";
+    const job = (offset, name, result, steps = []) => ({
+      id: id * 10 + offset,
+      name,
+      conclusion: result,
+      run_id: id,
+      run_attempt: 1,
+      steps,
+    });
+    return {
+      run: {
+        id,
+        name: "Platform Deploy",
+        path: ".github/workflows/platform-production.yml",
+        display_title: "Platform Deploy",
+        event: "workflow_dispatch",
+        head_branch: "main",
+        head_sha: String(id % 10).repeat(40),
+        run_attempt: 1,
+        conclusion,
+        run_started_at: minute(at - 20),
+        updated_at: minute(at),
+      },
+      jobs: [
+        job(1, "Deploy Staging", stage, stage === "failure" ? [{ name: step, conclusion: "failure" }] : []),
+        job(2, "Deploy Production", stage === "success" ? "success" : "skipped"),
+      ],
+    };
+  }
+
+  function fakeGitHub({ issues = [], deploys = [] }) {
+    const state = { issues: issues.map((issue) => ({ ...issue })), deploys, writes: [], now: 0 };
+    const mergeGroup = { id: 1, name: "Platform PR", event: "merge_group", conclusion: "success", run_attempt: 1 };
+    const fetchImpl = async (url, request) => {
+      const { pathname } = new URL(url);
+      const body = request.body ? JSON.parse(request.body) : null;
+      if (request.method !== "GET") state.writes.push({ method: request.method, pathname, body });
+      if (pathname.endsWith("/labels/ci-circuit-repair")) return Response.json({});
+      if (pathname.endsWith("/issues") && request.method === "GET") return Response.json(state.issues);
+      if (pathname.endsWith("/issues")) {
+        const created = { ...body, number: 9000 + state.issues.length, state: "open", closed_at: null };
+        created.type = { name: "Bug", is_enabled: true };
+        state.issues.push(created);
+        return Response.json(created);
+      }
+      const issueNumber = Number(pathname.match(/\/issues\/(\d+)$/)?.[1]);
+      if (issueNumber) {
+        const issue = state.issues.find((entry) => entry.number === issueNumber);
+        Object.assign(issue, body);
+        if (body.state) issue.closed_at = body.state === "closed" ? minute(state.now) : null;
+        return Response.json(issue);
+      }
+      if (pathname.endsWith("/workflows/platform-production.yml/runs")) {
+        return Response.json({ workflow_runs: state.deploys.map((entry) => entry.run) });
+      }
+      if (pathname.endsWith("/logs")) return new Response("");
+      if (pathname.endsWith("/actions/runs/1")) return Response.json({ ...mergeGroup, updated_at: minute(state.now) });
+      if (pathname.endsWith("/actions/runs/1/jobs")) return Response.json({ jobs: [] });
+      const runId = Number(pathname.match(/\/actions\/runs\/(\d+)\/jobs$/)?.[1]);
+      const found = state.deploys.find((entry) => entry.run.id === runId);
+      if (found) return Response.json({ jobs: found.jobs });
+      throw new Error(`Unexpected request: ${request.method} ${url}`);
+    };
+    const pass = async (at) => {
+      state.now = at;
+      state.writes = [];
+      const { record } = await collectMergeGroupFailureSignatures({
+        repository,
+        checkedAt: minute(at),
+        sourceRunId: "1",
+        recentDeploys: 100,
+        mutate: true,
+        fetchImpl,
+        apiBaseUrl: "https://api.github.test",
+      });
+      return record;
+    };
+    const issue = (number) => state.issues.find((entry) => entry.number === number);
+    return { state, pass, issue, marker: (number) => parseCircuitMarker(issue(number).body) };
+  }
+
+  it("marks an open deploy incident on the next pass and leaves it alone after that", async () => {
+    const github = fakeGitHub({ issues: [incident(50, 100)], deploys: [deploy(100, 0, "failure")] });
+    await github.pass(5);
+    expect(github.marker(50)).toMatchObject({
+      lane: "staging",
+      state: "observed",
+      canonicalIssueNumber: 50,
+      occurrenceCount: 1,
+    });
+    await github.pass(10);
+    expect(github.state.writes).toEqual([]);
+  });
+
+  it("moves the circuit to the new incident when the same failure returns", async () => {
+    const github = fakeGitHub({ issues: [incident(50, 100)], deploys: [deploy(100, 0, "failure")] });
+    await github.pass(5);
+    // The incident was closed by hand, so its circuit is still active when the failure returns.
+    Object.assign(github.issue(50), { state: "closed", closed_at: minute(10) });
+    github.state.issues.unshift(incident(51, 101));
+    github.state.deploys.unshift(deploy(101, 25, "failure"));
+    const record = await github.pass(30);
+
+    expect(github.marker(51)).toMatchObject({ state: "holding", occurrenceCount: 2, canonicalIssueNumber: 51 });
+    expect(github.issue(51).state).toBe("open");
+    expect(github.marker(50)).toMatchObject({ state: "recovered", recoveryReason: "circuit continues in #51" });
+    expect(github.issue(50).state).toBe("closed");
+    expect(record.counts).toMatchObject({ activeSignatures: 1, holding: 1 });
+  });
+
+  it("records a failure from before its incident closed without opening the incident again", async () => {
+    const github = fakeGitHub({
+      issues: [incident(50, 100, { state: "closed", closed_at: minute(30) })],
+      deploys: [deploy(101, 30, "success"), deploy(100, 0, "failure")],
+    });
+    await github.pass(35);
+    expect(github.issue(50).state).toBe("closed");
+    expect(github.marker(50)).toMatchObject({ state: "observed", consecutiveSuccesses: 1 });
+  });
+
+  it("recovers a hold only on successes after its last failure, and keeps it recovered", async () => {
+    const github = fakeGitHub({
+      issues: [incident(50, 100)],
+      deploys: [
+        deploy(104, 25, "failure"),
+        deploy(103, -10, "success"),
+        deploy(102, -20, "success"),
+        deploy(101, -30, "success"),
+        deploy(100, 0, "failure"),
+      ],
+    });
+    await github.pass(26);
+    expect(github.marker(50)).toMatchObject({ state: "holding", consecutiveSuccesses: 0 });
+
+    for (const [index, at] of [50, 75, 100].entries()) {
+      github.state.deploys.unshift(deploy(105 + index, at, "success"));
+      await github.pass(at + 1);
+    }
+    expect(github.marker(50)).toMatchObject({ state: "recovered", recoveredAt: minute(100) });
+    expect(github.issue(50).state).toBe("closed");
+    await github.pass(110);
+    expect(github.state.writes).toEqual([]);
+  });
+
+  it("keeps a failure unsettled until three later full deploys succeed", () => {
+    const failed = deploy(100, 0, "failure").run;
+    const successes = [30, 60, 90].map((at, index) => deploy(101 + index, at, "success").run);
+    const recovery = { ...successes[2], display_title: "Platform Deploy (staging recovery only)" };
+    const cancelled = deploy(105, 95, "cancelled").run;
+    expect(unsettledDeployFailures([failed, cancelled, ...successes.slice(0, 2), recovery])).toEqual([failed]);
+    expect(unsettledDeployFailures([failed, ...successes])).toEqual([]);
+    expect(unsettledDeployFailures([failed, ...successes], (run) => run.id !== 102)).toEqual([failed]);
+  });
+
+  it("reads recent deploys on every command-line pass", () => {
+    expect(parseMergeGroupFailureSignaturesArgs(["--command", "evaluate-run"], {}).recentDeploys).toBe(100);
+  });
+});
 describe("workflow contracts", () => {
   it("keeps ordinary PR completions out of the serialized delivery writer queue", async () => {
     const workflow = parse(

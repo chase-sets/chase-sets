@@ -10,7 +10,11 @@ import { fileURLToPath } from "node:url";
 import { normalizeString, readEnv, readOption } from "./lib/cli-options.mjs";
 import { classifyPrScope } from "./lib/pr-scope-policy-v1.mjs";
 import { classifyDeploymentRootCause } from "./platform-deploy-incident.mjs";
-import { platformDeployRunScope, stagingRecoveryEvidence } from "./release-dispatch-contract.mjs";
+import {
+  currentPlatformDeployJobs,
+  platformDeployRunScope,
+  stagingRecoveryEvidence,
+} from "./release-dispatch-contract.mjs";
 import {
   collectStagingLineageMapping,
   isStagingLineageInstant,
@@ -21,8 +25,10 @@ import {
 import {
   ACTIVE_CIRCUIT_STATES,
   DELIVERY_LANES,
+  laneForJob,
   parseCircuitMarker,
   thresholdForObservations,
+  unsettledDeployFailures,
 } from "./release-health-merge-group-failure-signatures.mjs";
 import {
   evaluateMergeQualificationPolicy,
@@ -373,6 +379,10 @@ async function collectSourceData({ options, policy, client, queryStart }) {
     repository: options.repository,
     client,
   });
+  const circuits = (circuitIssues ?? []).map((issue) => normalizeCircuitIssue(issue)).filter(Boolean);
+  const deployHistoryComplete =
+    !sourceFailures.some((failure) => failure.source === "platform-deploy-runs") &&
+    !(client.status().truncated ?? []).includes(`workflow:${workflows.platformDeploy}`);
 
   return {
     pulls,
@@ -392,8 +402,11 @@ async function collectSourceData({ options, policy, client, queryStart }) {
       artifactCollectionStatus: ephemeralArtifactStatusByRun.get(String(run.id)) ?? "omitted",
     })),
     collection: { ephemeralArtifacts: true, firstAttemptCollectionComplete },
-    circuits: (circuitIssues ?? []).map((issue) => normalizeCircuitIssue(issue)).filter(Boolean),
-    mutationCircuitReasons: assessMutationCircuitEvidence(circuitIssues, openCircuitIssues),
+    circuits,
+    mutationCircuitReasons: [
+      ...assessMutationCircuitEvidence(circuitIssues, openCircuitIssues),
+      ...unrecordedDeployFailures({ deployRuns, jobsByRun, circuits, historyComplete: deployHistoryComplete }),
+    ],
     artifactFailures,
     sourceFailures,
     qualification,
@@ -1942,9 +1955,7 @@ function summarizeFailureSignatures(circuits, currentCircuits) {
     activeCount: circuits.filter((circuit) => ["observed", "holding", "repairing"].includes(circuit.state)).length,
     // An unresolved hold is current state, even if its last observation predates this window.
     currentCircuitCount: currentCircuits.length,
-    openMutationCircuitCount: currentCircuits.filter(
-      (circuit) => ["holding", "repairing"].includes(circuit.state) && ["staging", "production"].includes(circuit.lane),
-    ).length,
+    openMutationCircuitCount: currentCircuits.filter(isOpenMutationCircuit).length,
     rootCauseDistribution,
     detectionSeconds: percentileSummary(detectionSeconds),
     meanTimeToRecoverySeconds:
@@ -1970,6 +1981,10 @@ function summarizeFailureSignatures(circuits, currentCircuits) {
       .sort((left, right) => right.occurrenceCount - left.occurrenceCount)
       .slice(0, 10),
   };
+}
+
+function isOpenMutationCircuit(circuit) {
+  return ["holding", "repairing"].includes(circuit.state) && ["staging", "production"].includes(circuit.lane);
 }
 
 function detectionLatencySeconds(circuit) {
@@ -3168,6 +3183,36 @@ function assessMutationCircuitEvidence(issues, openCandidates) {
     }
   }
   return reasons;
+}
+
+// No recorded circuit means zero only when every recent staging or production failure was recorded.
+// A hold that is already known stays a breach: a failure still to be recorded cannot lower the count.
+function unrecordedDeployFailures({ deployRuns, jobsByRun, circuits, historyComplete }) {
+  if (circuits.some(isOpenMutationCircuit)) return [];
+  if (!historyComplete) return ["deploy-history-incomplete"];
+  const key = (runId, runAttempt, jobId) => [runId, runAttempt, jobId].join(":");
+  const currentJobs = (run) => currentPlatformDeployJobs(run, jobsByRun.get(String(run.id)) ?? []);
+  const deployed = (run) =>
+    ["Deploy Staging", "Deploy Production"].every((name) =>
+      currentJobs(run).some((job) => job.name === name && job.conclusion === "success"),
+    );
+  const recorded = new Set(
+    circuits.flatMap((circuit) =>
+      (circuit.observations ?? []).map((entry) => key(entry.runId, entry.runAttempt, entry.jobId)),
+    ),
+  );
+  return unsettledDeployFailures(deployRuns, deployed)
+    .filter((run) => {
+      const jobs = currentJobs(run);
+      if (jobs.length === 0) return true;
+      return jobs.some(
+        (job) =>
+          job.conclusion === "failure" &&
+          ["staging", "production"].includes(laneForJob("Platform Deploy", job.name)) &&
+          !recorded.has(key(run.id, run.run_attempt, job.id)),
+      );
+    })
+    .map((run) => `unrecorded-deploy-failure:${run.id}`);
 }
 
 async function fetchReleaseHealthArtifacts(client, runId) {
