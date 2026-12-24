@@ -1458,7 +1458,7 @@ describe("shared CI gate plan", () => {
 
   it("runs Corten Admin Browser Tests only on its scope output, with no secret, on the pilot check's Rust cache", () => {
     const job = workflowJob(headWorkflow, "corten-admin-browser").text;
-    expect(job).toContain("    name: Corten Admin Browser Tests (${{ matrix.shard }}/3)\n");
+    expect(job).toContain("    name: Corten Admin Browser Tests\n");
     expect(workflowCondition(headWorkflow, "corten-admin-browser")).toBe(
       "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.corten_admin_browser_required == 'true'",
     );
@@ -1471,7 +1471,7 @@ describe("shared CI gate plan", () => {
     expect(job).toContain("CHASE_SETS_BROWSER_E2E_SYSTEM: corten-admin");
     expect(job).not.toContain("PLAYWRIGHT_SKIP_WEB_SERVER");
     expect(job).toContain("--project=admin-web-chromium --project=admin-web-tablet");
-    expect(job).toContain("--shard=${{ matrix.shard }}/3");
+    expect(job).not.toContain("--shard=");
     expect(requiredNeeds(headWorkflow)).toContain("corten-admin-browser");
     expect(requiredCalls(headWorkflow)).toContainEqual({
       helper: "require_job",
