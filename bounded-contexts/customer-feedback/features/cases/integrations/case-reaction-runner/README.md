@@ -45,6 +45,10 @@ case that records none, on both sides.
 The plan is `response`, `report`, `fold` and `record` in `src/lib.rs`; the read
 and the append are the shared runner's `postgres::append`.
 
+`Delivery::allowed`, and `postgres::deliverable` with the case read, are the check
+that Notifications' dispatcher makes before it sends a case's follow-up
+(`createFeedbackNotificationDeliveryGuard`). Neither reaction uses it.
+
 ## Differences from the incumbent
 
 - A stream that moves between the read and the append is transient: the page
