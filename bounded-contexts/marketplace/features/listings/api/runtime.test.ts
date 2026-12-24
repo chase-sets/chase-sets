@@ -2683,6 +2683,7 @@ describe("inventory capacity recovery", () => {
     let available = quantity;
     let publication: "ready" | "unavailable" | "missing-evidence" = "ready";
     let beforeAppend: (() => Promise<void>) | undefined;
+    let beforeTerms: (() => Promise<void>) | undefined;
     const eventStore: EventStore = {
       ...memory.eventStore,
       appendToStreams: async (inputs) => {
@@ -2735,21 +2736,29 @@ describe("inventory capacity recovery", () => {
         },
       },
       commercialTermsResolver: {
-        resolveListingTerms: async ({ amount, accountId }: { amount: string; accountId: string }) => ({
-          accountId,
-          accountType: "business",
-          basisAmount: amount,
-          marketplaceSalesFeeUnitAmount: "0.50",
-          sellerNetUnitAmount: "9.50",
-          scheduleId: "cts_test",
-          agreementId: null,
-          resolvedAt: "2026-10-28T00:00:00.000Z",
-        }),
+        resolveListingTerms: async ({ amount, accountId }: { amount: string; accountId: string }) => {
+          const callback = beforeTerms;
+          beforeTerms = undefined;
+          await callback?.();
+          return {
+            accountId,
+            accountType: "business",
+            basisAmount: amount,
+            marketplaceSalesFeeUnitAmount: "0.50",
+            sellerNetUnitAmount: "9.50",
+            scheduleId: "cts_test",
+            agreementId: null,
+            resolvedAt: "2026-10-28T00:00:00.000Z",
+          };
+        },
       } as never,
     });
     return {
       ...memory,
       services,
+      raceTerms: (callback: () => Promise<void>) => {
+        beforeTerms = callback;
+      },
       setAvailable: (value: number) => {
         available = value;
       },
@@ -2965,6 +2974,37 @@ describe("inventory capacity recovery", () => {
 
     const fresh = fixture(1);
     await expect(fresh.create("lst_too_many", 2)).rejects.toThrow(over);
+  });
+
+  it("refuses a draft raise that a publish overtakes, so it cannot skip the stock check", async () => {
+    const f = fixture(2);
+    const seller = { accountId: "acc_seller", listingId: "lst_overtaken" };
+    await f.services.createListing(
+      listingTestCommand("listing.create", {
+        accountId: "acc_seller" as never,
+        inventoryItemId: "inv_shared",
+        priceAmount: "10.00",
+        priceCurrencyCode: "USD",
+        quantityCap: 2,
+        listingIdOverride: "lst_overtaken" as never,
+      }),
+      context,
+    );
+    const terms = await f.services.previewListingTerms({ accountId: "acc_seller", priceAmount: "10.00" });
+    f.raceTerms(async () => {
+      await f.services.publishListing(listingTestCommand("listing.publish", seller), context);
+    });
+    await expect(
+      f.services.updateListingQuantityCap(
+        listingTestCommand("listing.update-quantity", {
+          ...seller,
+          quantityCap: 5,
+          feeQuoteFingerprint: terms.fee_quote_fingerprint,
+        }),
+        context,
+      ),
+    ).rejects.toMatchObject({ code: "concurrency_conflict" });
+    expect(await f.services.loadListingState("lst_overtaken")).toMatchObject({ status: "active", quantityCap: 2 });
   });
 
   it.each(["pause", "withdraw"] as const)(

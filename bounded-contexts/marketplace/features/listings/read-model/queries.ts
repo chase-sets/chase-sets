@@ -48,7 +48,7 @@ export type MarketplaceListingListRow = Readonly<{
   fee_quote_fingerprint: string | null;
   fee_locks: readonly MarketplaceListingFeeLock[];
   quantity_cap: number;
-  /** How many buyers can take now: the cap, or what is left in stock when that is less. */
+  /** The cap or the unheld stock, whichever is lower, whatever the status. 0 when stock is unknown. */
   visible_quantity: number;
   max_units_per_order: number | null;
   max_units_per_day: number | null;

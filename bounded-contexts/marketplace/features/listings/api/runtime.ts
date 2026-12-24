@@ -2807,7 +2807,11 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         attempt,
         (receipt) => ({ listingId: params.listingId, version: receipt.version }),
         async () => {
-          const listing = await loadOwnedListingState(params.listingId, params.accountId);
+          const streamId = `marketplace.listing-${params.listingId}`;
+          const { state: listing, version: decidedVersion } = await repository.load(streamId);
+          if (listing.listingId === null || listing.accountId !== params.accountId) {
+            throw new MarketplaceListingDomainError("listing-not-found", "Listing not found.");
+          }
           assertNativeListingCommand(listing);
           assert(listing.priceAmount, "Listing price is missing.");
           const addedUnitCount = Math.max(0, params.quantityCap - listing.quantityCap);
@@ -2837,9 +2841,10 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
             listing.status === "active"
               ? await commitCapacityBoundListingCommand(params.listingId, params.accountId, command, context, attempt)
               : (
+                  // Bound to the version read above: a publish in between must not skip the stock check.
                   await appendAttemptCommand(
                     listingOwner,
-                    { streamId: `marketplace.listing-${params.listingId}`, command, context },
+                    { streamId, command, context, expectedVersion: decidedVersion },
                     attempt,
                   )
                 ).version;
