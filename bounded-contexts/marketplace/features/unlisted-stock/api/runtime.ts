@@ -128,7 +128,8 @@ export function createUnlistedStockRuntime(
     openingPrices?: OpeningPrices | undefined;
   }>,
 ) {
-  const { db, listings, openingPrices } = deps;
+  const db: PgQueryable = deps.db;
+  const { listings, openingPrices } = deps;
 
   async function read(accountId: string): Promise<UnlistedStockSummary> {
     const [unlisted, reviews, views] = await Promise.all([

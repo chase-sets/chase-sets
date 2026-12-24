@@ -437,6 +437,7 @@
     "bounded-contexts/marketplace/features/seller-metrics/integrations/source/source-projection.ts",
     "bounded-contexts/marketplace/features/seller-metrics/read-model/projection.ts",
     "bounded-contexts/marketplace/features/seller-metrics/read-model/queries.ts",
+    "bounded-contexts/marketplace/features/unlisted-stock/api/runtime.ts",
     "bounded-contexts/marketplace/index.ts",
     "bounded-contexts/marketplace/support/runtime-support/seed.ts",
     "bounded-contexts/notifications/features/notification-center/api/services.ts",
@@ -657,7 +658,7 @@
   ],
   "unprovableForm": ["infrastructure/platform-runtime/realtime-stream-limiter.ts"],
   "unresolvedMemberRoots": {
-    "count": 295,
+    "count": 296,
     "fileCounts": {
       "bounded-contexts/auth/features/sessions/api/route.ts": 1,
       "bounded-contexts/auth/support/ucp-support/connector-oauth.ts": 1,
@@ -731,6 +732,7 @@
       "bounded-contexts/marketplace/features/offer-policy/api/route.ts": 2,
       "bounded-contexts/marketplace/features/offers/api/route.ts": 9,
       "bounded-contexts/marketplace/features/reviews/api/route.ts": 9,
+      "bounded-contexts/marketplace/features/unlisted-stock/api/route.ts": 1,
       "bounded-contexts/notifications/api.ts": 3,
       "bounded-contexts/ordering/features/orders/api/route.ts": 4,
       "bounded-contexts/ordering/features/postage-policies/api/route.ts": 3,

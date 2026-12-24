@@ -216,6 +216,10 @@ Examples:
 
 A Listing **offers everything in stock** (`followsStock`) when its seller sets no quantity. Its quantity cap rises on its own as stock is added or freed, or another Listing for the item gives units back, so the seller never edits the Listing to sell new copies. A Listing with a quantity keeps that limit.
 
+## Unlisted Stock Review
+
+An **Unlisted Stock Review** is a seller's one pass over stock that has units left to sell and no Listing, not even a draft or a paused one. Pricing works out an opening price for each item from the seller's own rules. The seller can type a price or leave an item out, then confirms the revision they read. Confirming puts every item with a price on sale, offering everything in stock. Prices older than a day must be worked out again first, and repeating a confirmation lists nothing twice.
+
 ## Inventory-Capacity Pause
 
 An **Inventory-Capacity Pause** is a system pause of a previously active Listing when Inventory has nothing left for it to sell: no stock at all, or none beside the other active Listings on the same item. A lone Listing with some of its quantity left stays active. Its `inventory-capacity` provenance is distinct from seller, policy and channel pauses. Reconciliation restores only still-capacity-paused native Listings that fit beside the active ones and pass current publication checks, preserving identity, price, quantity cap and Fee Locks. Blocked recovery stays actionable in Listing attention and detail until recovery or a superseding seller action. Historical missing reasons are never inferred to be capacity pauses.
