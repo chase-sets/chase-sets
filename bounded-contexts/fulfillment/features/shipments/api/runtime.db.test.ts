@@ -1224,10 +1224,14 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
       );
       expect(provider.purchaseUspsLabel).toHaveBeenCalledOnce();
       const { rows } = await pool.query(
-        "SELECT status, provider_invoked FROM fulfillment_postage_label_operations WHERE subject_id = $1",
+        `SELECT status, provider_invoked, closed_reason FROM fulfillment_postage_label_operations
+         WHERE subject_id = $1 ORDER BY provider_invoked DESC`,
         [shipmentId],
       );
-      expect(rows).toEqual([{ status: "ambiguous", provider_invoked: true }]);
+      expect(rows).toEqual([
+        { status: "ambiguous", provider_invoked: true, closed_reason: "invocation-outcome-unknown" },
+        { status: "failed-safe", provider_invoked: false, closed_reason: "active-target-conflict" },
+      ]);
     });
 
     it("closes a reservation the carrier refuses before anything is bought", async () => {
