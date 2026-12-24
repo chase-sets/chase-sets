@@ -246,6 +246,40 @@ describeDb("authoritative Auth Session actor resolution", () => {
     expect(membership).not.toHaveBeenCalled();
   });
 
+  it("lists a session past its expiry as expired before Auth records that it ended", async () => {
+    const elapsed = new Date(Date.now() - 60_000).toISOString();
+    // Newest first, so an expired session sits between the live ones on every page.
+    const newestFirst = [
+      ["ses_synthetic_list_a", futureExpiry()],
+      ["ses_synthetic_list_b", elapsed],
+      ["ses_synthetic_list_c", futureExpiry()],
+      ["ses_synthetic_list_d", elapsed],
+      ["ses_synthetic_list_e", futureExpiry()],
+    ] as const;
+    for (const [index, [sessionId, expiresAt]] of newestFirst.entries()) {
+      await insertProjectedSession(pool, { sessionId, expiresAt });
+      await pool.query("UPDATE identity_sessions SET updated_at = $2 WHERE session_id = $1", [
+        sessionId,
+        new Date(Date.now() - index * 60_000).toISOString(),
+      ]);
+    }
+    const list = async (params: Readonly<{ status?: string; limit?: number; offset?: number }>) => {
+      const { items, total } = await services.sessions.listSessions({ userId: USER_ID, ...params });
+      return { total, items: items.map(({ session_id, status }) => `${session_id.slice(-1)} ${status}`) };
+    };
+
+    await expect(list({ status: "active", limit: 2 })).resolves.toEqual({ total: 3, items: ["a active", "c active"] });
+    await expect(list({ status: "active", limit: 2, offset: 2 })).resolves.toEqual({ total: 3, items: ["e active"] });
+    await expect(list({ status: "expired" })).resolves.toEqual({ total: 2, items: ["b expired", "d expired"] });
+    await expect(list({})).resolves.toEqual({
+      total: 5,
+      items: ["a active", "b expired", "c active", "d expired", "e active"],
+    });
+    await expect(services.sessions.getSession("ses_synthetic_list_b")).resolves.toMatchObject({ status: "expired" });
+    // Only the reads changed: what Auth recorded still says active.
+    await expect(readProjectedSessionStatus(pool, "ses_synthetic_list_b")).resolves.toBe("active");
+  });
+
   describe("session-generation-zero-compatibility", () => {
     it("reads a pre-feature start, token, and row as generation 0 and authenticates exactly like a guarded start", async () => {
       const sessionId = "ses_synthetic_pre_feature";
