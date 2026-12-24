@@ -82,6 +82,7 @@ jobs:
       unit_tests_required: ${{ steps.gate-plan.outputs.unit_tests_required }}
       db_tests_required: ${{ steps.gate-plan.outputs.db_tests_required }}
       discovery_parity: ${{ steps.discovery-parity.outputs.selected }}
+      provider_browser_boundary: ${{ steps.provider-browser-boundary.outputs.selected }}
       native_crates_json: ${{ steps.native-crates.outputs.crates_json }}
       e2e_tests_required: ${{ steps.gate-plan.outputs.e2e_tests_required }}
       catalog_uat_synthetic_required: ${{ steps.gate-plan.outputs.catalog_uat_synthetic_required }}
@@ -132,6 +133,15 @@ jobs:
           selected="$(node ./scripts/lib/discovery-suggestion-parity-scope.mjs)"
           echo "selected=$selected" >> "$GITHUB_OUTPUT"
 
+      - name: Select provider browser boundary controls
+        id: provider-browser-boundary
+        env:
+          CHANGED_FILES_JSON: ${{ steps.scope.outputs.changed_files_json }}
+        run: |
+          set -euo pipefail
+          selected="$(node ./scripts/lib/provider-browser-boundary-scope.mjs)"
+          echo "selected=$selected" >> "$GITHUB_OUTPUT"
+
       - name: Select native crates to test
         id: native-crates
         env:
@@ -171,7 +181,11 @@ jobs:
           - phase: checks
             name: Static Source Checks
           - phase: tests
-            name: Static Script Tests
+            shard: 1/2
+            name: Static Script Tests (1/2)
+          - phase: tests
+            shard: 2/2
+            name: Static Script Tests (2/2)
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -203,7 +217,7 @@ jobs:
         env:
           CHANGED_FILES_JSON: ${{ needs.change-scope.outputs.changed_files_json }}
           FORMAT_CHECK_SCOPE: full
-        run: pnpm run test:scripts
+        run: pnpm run test:scripts --shard=${{ matrix.shard }}
 
   static:
     name: Static Checks
@@ -232,12 +246,15 @@ jobs:
         run: pnpm run verify:metadata
 
       - name: Install provider browser boundary
+        # Only an explicit "false" skips these controls, so an unknown selection still runs them.
+        if: needs['change-scope'].outputs.provider_browser_boundary != 'false'
         env:
           INSTALLER_TIMEOUT_SECONDS: "600"
           GH_TOKEN: ${{ github.token }}
         run: node scripts/provider-browser-install-timeout.mjs
 
       - name: Installed-boundary controls
+        if: needs['change-scope'].outputs.provider_browser_boundary != 'false'
         run: |
           python3 scripts/provider-object-disposition/browser-boundary/ownership.test.py
           python3 scripts/provider-object-disposition/browser-boundary/ownership-race.test.py
@@ -253,6 +270,10 @@ jobs:
           pnpm exec vitest run --config vitest.scripts.config.mjs scripts/provider-object-disposition/test-window-policy.test.mjs scripts/provider-object-disposition/browser-boundary/bootstrap.test.mjs scripts/provider-object-disposition/browser-boundary/protocol.test.mjs
           pnpm exec vitest run --config vitest.scripts.config.mjs scripts/provider-object-disposition/test-window-admission.test.mjs scripts/provider-object-disposition/test-window-main.test.mjs scripts/provider-object-disposition/test-window-driver.test.mjs scripts/provider-object-disposition/test-window-packet.test.mjs scripts/provider-object-disposition/publish-test-window.test.mjs scripts/provider-object-disposition/browser-boundary/installation-cycle.test.mjs scripts/provider-object-disposition/browser-boundary/browser-lifecycle-controls.test.mjs
           node scripts/provider-object-disposition/browser-boundary/hosted-controls.mjs
+
+      - name: Record unselected installed-boundary controls
+        if: needs['change-scope'].outputs.provider_browser_boundary == 'false'
+        run: echo "No changed file is an input of the provider browser boundary. Its installed controls did not run."
 
       - name: Remove owned provider browser boundary
         if: always()

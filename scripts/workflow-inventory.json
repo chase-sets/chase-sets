@@ -9939,6 +9939,7 @@
             "native_crates_json": "${{ steps.native-crates.outputs.crates_json }}",
             "pr_required_required": "${{ steps.gate-plan.outputs.pr_required_required }}",
             "preview_deploy_smoke_required": "${{ steps.gate-plan.outputs.preview_deploy_smoke_required }}",
+            "provider_browser_boundary": "${{ steps.provider-browser-boundary.outputs.selected }}",
             "required_proof_paths_json": "${{ steps.scope.outputs.required_proof_paths_json }}",
             "required_proof_selection_mode": "${{ fromJson(steps.scope.outputs.scope_json).requiredProofSelectionMode || '' }}",
             "static_required": "${{ steps.gate-plan.outputs.static_required }}",
@@ -9986,6 +9987,15 @@
             {
               "id": "discovery-parity",
               "name": "Select Discovery suggestion parity",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": ["steps.scope.outputs.changed_files_json"],
+              "artifact": null
+            },
+            {
+              "id": "provider-browser-boundary",
+              "name": "Select provider browser boundary controls",
               "uses": null,
               "run": true,
               "if": null,
@@ -11542,7 +11552,7 @@
               "name": "Install provider browser boundary",
               "uses": null,
               "run": true,
-              "if": null,
+              "if": "needs['change-scope'].outputs.provider_browser_boundary != 'false'",
               "outputReferences": [],
               "artifact": null
             },
@@ -11551,7 +11561,16 @@
               "name": "Installed-boundary controls",
               "uses": null,
               "run": true,
-              "if": null,
+              "if": "needs['change-scope'].outputs.provider_browser_boundary != 'false'",
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Record unselected installed-boundary controls",
+              "uses": null,
+              "run": true,
+              "if": "needs['change-scope'].outputs.provider_browser_boundary == 'false'",
               "outputReferences": [],
               "artifact": null
             },
