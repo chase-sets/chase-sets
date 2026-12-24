@@ -206,9 +206,11 @@ function deriveFromScript(root, scriptName, command, packageDirectory, tracked, 
       const script = nodeScriptFrom(tokens, nodeIndex);
       const resolved = script ? resolveTrackedModule(root, packageDirectory, script, tracked) : null;
       if (!resolved) {
-        // Production service launchers execute the generated runtime bundle;
+        // Production launchers execute the generated runtime bundle of the service or of the command they name;
         // the build script, not the generated dist file, owns heavy admission.
-        if (scriptName === "start:production" && /^(?:\.\/)?dist\/main\.js$/.test(script ?? "")) continue;
+        const production = /^([a-z-]+):production$/.exec(scriptName)?.[1];
+        const generated = `dist/${production === "start" ? "main" : production}.js`;
+        if (production && script?.replace(/^\.\//, "") === generated) continue;
         unresolved.add(`${packageDirectory || "."}: ${segment.trim()}`);
       } else if (!reviewedCheapNodeEntrypoints.has(resolved)) entrypoints.add(resolved);
     }
