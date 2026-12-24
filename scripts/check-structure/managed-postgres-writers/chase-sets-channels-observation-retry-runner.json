@@ -8,6 +8,6 @@
     "src/observation.rs": "c32ebbbba9b7fe6f5ec0d00ea4862cf5530cc4188baee6eab47a61cf43b965da",
     "src/page.rs": "112d4a6f41686ccfedca1c94d7f9b05181dbb65b9cadeeafe00197ade9a68254",
     "src/postgres.rs": "5037a7a13f73392a160e67555e2cf1d706305588605e61afe888abda3b8f1e98",
-    "src/tests.rs": "ff6a2f22e53a3f987b1eaf48a82b3069e9bfb8343aaa8f95f2c560a4cb353665"
+    "src/tests.rs": "85ad800892857992d2d40bb6f87c2d04f48d594fc87470a9893402d1936bda1f"
   }
 }
