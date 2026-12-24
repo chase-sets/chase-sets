@@ -616,6 +616,7 @@ export async function listPendingReviewsPastWindow(
 
 export type ReviewModerationTargetRow = Readonly<{
   review_id: string;
+  author_account_id: string;
   subject_account_id: string;
   status: string;
   revealed_at: string | null;
@@ -625,15 +626,15 @@ export type ReviewModerationTargetRow = Readonly<{
 /**
  * Minimal, unrestricted lookup for the report/moderation surfaces (m108):
  * unlike `getAccountReview`, this is not scoped to a viewing account --
- * reporting and operator moderation both need the review's subject and
- * reveal state regardless of who is asking.
+ * reporting and operator moderation both need the review's author, subject
+ * and reveal state regardless of who is asking.
  */
 export async function getReviewModerationTarget(
   db: PgQueryable,
   reviewId: string,
 ): Promise<ReviewModerationTargetRow | null> {
   const result = await db.query<ReviewModerationTargetRow>(
-    `SELECT review_id, subject_account_id, status, revealed_at::text AS revealed_at, held
+    `SELECT review_id, author_account_id, subject_account_id, status, revealed_at::text AS revealed_at, held
      FROM marketplace_review_pages
      WHERE review_id = $1`,
     [reviewId],

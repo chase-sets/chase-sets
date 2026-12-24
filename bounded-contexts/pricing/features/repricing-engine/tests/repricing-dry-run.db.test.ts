@@ -57,6 +57,8 @@ describeDb("repricing durable dry runs", () => {
     "real PostgreSQL scale and page statement count: $listings listings across $products products",
     async ({ listings, products }) => {
       await seedDryRunListings(pools.pricing, listings, products);
+      // Without this the page plans depend on whether background ANALYZE has reached the new rows yet.
+      await pools.pricing.query("ANALYZE pricing_market_listing_inputs");
       const statements: string[] = [];
       const pageSizes: number[] = [];
       let peakHeap = process.memoryUsage().heapUsed;
