@@ -863,35 +863,48 @@ jobs:
             if (!response.ok) throw new Error(`GitHub authority read failed with HTTP ${response.status}`);
             return response.json();
           };
-          const queryRuns = async (workflow, from) => {
-            const created = encodeURIComponent(`>=${new Date(from - 30 * 24 * 60 * 60 * 1000).toISOString()}`);
+          // GitHub serves at most 1,000 results of a filtered run listing, so a longer creation window is read in
+          // halves. Each part must match its own total, and one request budget bounds the whole census.
+          const queryRuns = async (workflow, from, to) => {
             const pageSize = 100;
-            const pageCap = 20;
-            const runs = [];
+            const resultCeiling = 1_000;
+            const requestBudget = 40;
+            const incomplete = () => new Error(`GitHub authority census is incomplete for ${workflow}`);
+            const instant = (second) => new Date(second * 1000).toISOString().replace(".000Z", "Z");
             const ids = new Set();
-            let expectedTotal = null;
-            for (let pageNumber = 1; pageNumber <= pageCap; pageNumber += 1) {
+            let requests = 0;
+            const readPage = async (first, last, pageNumber) => {
+              requests += 1;
+              if (requests > requestBudget) throw incomplete();
+              const created = encodeURIComponent(`${instant(first)}..${instant(last)}`);
               const page = await api(`actions/workflows/${workflow}/runs?created=${created}&per_page=${pageSize}&page=${pageNumber}`);
               if (!Array.isArray(page.workflow_runs) || page.workflow_runs.length > pageSize || !Number.isSafeInteger(page.total_count) || page.total_count < 0) {
-                throw new Error(`GitHub authority census is incomplete for ${workflow}`);
+                throw incomplete();
               }
-              if (expectedTotal === null) expectedTotal = page.total_count;
-              if (page.total_count !== expectedTotal || expectedTotal > pageCap * pageSize) {
-                throw new Error(`GitHub authority census is incomplete for ${workflow}`);
+              return page;
+            };
+            const createdBetween = async (first, last) => {
+              let page = await readPage(first, last, 1);
+              const expectedTotal = page.total_count;
+              if (expectedTotal > resultCeiling) {
+                if (first >= last) throw incomplete();
+                const middle = Math.floor((first + last) / 2);
+                return [...(await createdBetween(first, middle)), ...(await createdBetween(middle + 1, last))];
               }
-              for (const run of page.workflow_runs) {
-                if (!Number.isSafeInteger(run?.id) || ids.has(run.id)) {
-                  throw new Error(`GitHub authority census is incomplete for ${workflow}`);
+              const runs = [];
+              for (let pageNumber = 1; ; pageNumber += 1) {
+                if (pageNumber > 1) page = await readPage(first, last, pageNumber);
+                if (page.total_count !== expectedTotal) throw incomplete();
+                for (const run of page.workflow_runs) {
+                  if (!Number.isSafeInteger(run?.id) || ids.has(run.id)) throw incomplete();
+                  ids.add(run.id);
+                  runs.push(run);
                 }
-                ids.add(run.id);
-                runs.push(run);
+                if (runs.length === expectedTotal) return runs;
+                if (page.workflow_runs.length === 0 || runs.length > expectedTotal) throw incomplete();
               }
-              if (runs.length === expectedTotal) return runs;
-              if (page.workflow_runs.length === 0 || runs.length > expectedTotal) {
-                throw new Error(`GitHub authority census is incomplete for ${workflow}`);
-              }
-            }
-            throw new Error(`GitHub authority census is incomplete for ${workflow}`);
+            };
+            return createdBetween(Math.floor(from / 1000) - 30 * 24 * 60 * 60, Math.ceil(to / 1000));
           };
           // Read every attempt: a re-run's latest attempt can report an unchanged CA reconcile and a skipped deploy
           // while an earlier attempt of the same run changed staging inside the window.
@@ -958,7 +971,7 @@ jobs:
               if (memberSet.has(workflow) && String(run.id) !== String(process.env.GITHUB_RUN_ID)) activeMemberRuns.set(String(run.id), { run, workflow });
             }
             for (const workflow of members) {
-              for (const run of await queryRuns(workflow, from)) {
+              for (const run of await queryRuns(workflow, from, to)) {
                 if (String(run.id) === String(process.env.GITHUB_RUN_ID)) continue;
                 if (!Number.isSafeInteger(run.id) || !run.path || !run.run_attempt) throw new Error(`GitHub authority census returned malformed ${workflow} run`);
                 const runStarted = parseTime(run.run_started_at);
@@ -1013,7 +1026,9 @@ jobs:
           } catch (error) {
             const message = String(error?.message ?? error);
             const stale = message.startsWith("advisory post-window stale:");
-            const reason = stale ? message.slice("advisory post-window stale: ".length) : message.startsWith("advisory post-window authority unknown:") ? message : "advisory post-window authority unknown: GitHub authority read failed";
+            // Name the evaluator's own bounded refusals; any other error stays generic because its text is not ours.
+            const refusal = /^GitHub authority (?:read failed with HTTP \d{3}|(?:job )?census )/.test(message) ? message : "GitHub authority read failed";
+            const reason = stale ? message.slice("advisory post-window stale: ".length) : message.startsWith("advisory post-window authority unknown:") ? message : `advisory post-window authority unknown: ${refusal}`;
             output("freshness_status", stale ? "stale" : "unknown");
             output("freshness_reason", reason);
             output("error", reason);

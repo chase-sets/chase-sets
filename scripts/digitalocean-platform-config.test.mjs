@@ -555,6 +555,7 @@ async function executeAdvisoryPostWindow({
   overlap = false,
   superseded = false,
   capped = false,
+  overSearchCeiling = false,
   cancelled = false,
   preempted = false,
   seedFailure = false,
@@ -644,11 +645,42 @@ async function executeAdvisoryPostWindow({
       });
     }
     if (workflow) {
-      const requestedAt = Date.parse(
-        (new URL(request.url ?? "/", "http://127.0.0.1").searchParams.get("created") ?? "").replace(/^>=/u, ""),
-      );
+      const [requestedAt, requestedTo = Number.POSITIVE_INFINITY] = (url.searchParams.get("created") ?? "")
+        .replace(/^>=/u, "")
+        .split("..")
+        .map((instant) => Date.parse(instant));
       if (rerun && Number.isFinite(requestedAt) && requestedAt > Date.now() - 3 * 24 * 60 * 60 * 1000) {
         return send({ total_count: 0, workflow_runs: [] });
+      }
+      if (overSearchCeiling) {
+        if (workflow[1] !== "platform-production.yml") return send({ total_count: 0, workflow_runs: [] });
+        const newest = Date.now() - 3 * 60 * 60 * 1000;
+        const existing = Array.from({ length: 1_053 }, (_, index) => {
+          const createdAt = new Date(newest - index * 40 * 60 * 1000).toISOString();
+          return {
+            id: 10_000 + index,
+            path: `.github/workflows/${workflow[1]}`,
+            run_attempt: 1,
+            status: "completed",
+            created_at: createdAt,
+            updated_at: createdAt,
+            run_started_at: createdAt,
+          };
+        });
+        // Only the oldest run touches the window, so a census that stops at the ceiling cannot find it.
+        Object.assign(existing.at(-1), {
+          id: 5200,
+          updated_at: new Date().toISOString(),
+          run_started_at: new Date(Date.now() - 60_000).toISOString(),
+        });
+        const matching = existing.filter(({ created_at: createdAt }) => {
+          const created = Date.parse(createdAt);
+          return created >= requestedAt && created <= requestedTo;
+        });
+        // GitHub serves 1,000 results of a filtered run listing, then an empty page that reports a total of 0.
+        const offset = (Number(url.searchParams.get("page") ?? "1") - 1) * 100;
+        if (offset >= 1_000) return send({ total_count: 0, workflow_runs: [] });
+        return send({ total_count: matching.length, workflow_runs: matching.slice(offset, offset + 100) });
       }
       if (paginated || duplicateIds || shortNonfinalPage) {
         if (workflow[1] !== "platform-production.yml") return send({ total_count: 0, workflow_runs: [] });
@@ -7743,6 +7775,14 @@ cat "$GITHUB_OUTPUT"`,
     const capped = await executeAdvisoryPostWindow({ capped: true });
     expect(capped.status).not.toBe(0);
     expect(capped.outputs.freshness_status).toBe("unknown");
+    expect(capped.outputs.freshness_reason).toBe(
+      "advisory post-window authority unknown: GitHub authority census is incomplete for platform-preview-wildcard-tls.yml",
+    );
+
+    const overSearchCeiling = await executeAdvisoryPostWindow({ overSearchCeiling: true });
+    expect(overSearchCeiling.status).not.toBe(0);
+    expect(overSearchCeiling.outputs.freshness_status, overSearchCeiling.stderr).toBe("stale");
+    expect(overSearchCeiling.outputs.freshness_reason).toContain("run 5200");
 
     const paginated = await executeAdvisoryPostWindow({ paginated: true });
     expect(paginated.status).not.toBe(0);
