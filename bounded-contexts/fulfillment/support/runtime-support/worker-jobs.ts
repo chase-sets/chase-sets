@@ -140,7 +140,16 @@ export function createFulfillmentReturnShipmentDeadlineSweepRunners({
   if (fulfillment?.returnShipments?.sweepReturnShipmentDeadlines) {
     runners.push(
       createScheduledJobRunner("fulfillment.return-shipment-deadline-sweep", 5 * 60 * 1000, controlPlane, async () => {
-        const result = await fulfillment.returnShipments!.sweepReturnShipmentDeadlines!({ limit: 100 }, SYSTEM_CONTEXT);
+        const { problems, ...result } = await fulfillment.returnShipments!.sweepReturnShipmentDeadlines!(
+          { limit: 100 },
+          SYSTEM_CONTEXT,
+        );
+        for (const problem of problems) {
+          logger.warn("A lapsed return shipment was not expired.", {
+            type: "fulfillment.return-shipment-deadline-sweep",
+            ...problem,
+          });
+        }
         logger.info("Fulfillment return-shipment deadline sweep completed.", {
           type: "fulfillment.return-shipment-deadline-sweep",
           result,
@@ -170,10 +179,17 @@ export function createFulfillmentReturnLabelPurchaseReconciliationRunners({
         5 * 60 * 1000,
         controlPlane,
         async () => {
-          const result = await fulfillment.returnShipments!.labelPurchase!.reconcileStaleReturnLabelPurchases!({
+          const { problems, ...result } = await fulfillment.returnShipments!.labelPurchase!
+            .reconcileStaleReturnLabelPurchases!({
             staleAfterMs: 5 * 60 * 1000,
             limit: 100,
           });
+          for (const problem of problems) {
+            logger.warn("A stale return label purchase was not reconciled.", {
+              type: "fulfillment.return-label-purchase-reconciliation",
+              ...problem,
+            });
+          }
           logger.info("Fulfillment return-label purchase reconciliation completed.", {
             type: "fulfillment.return-label-purchase-reconciliation",
             result,
