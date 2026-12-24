@@ -1080,8 +1080,9 @@ void projectionWakeRelaySupervisor?.done.catch((error: unknown) => {
 const runnerCount = runnerGroups.reduce((total, group) => total + group.runners.length, 0);
 // Producers of event types newly added to existing subscriptions admit writes only once every live worker reads them.
 const consumedEventTypes = listConsumedEventTypes(runtime.subscriptionRunners);
-// A native job runs on the host's own sessions: its slot never holds one of this
-// worker's pooled connections beyond a single control query, so it is not counted.
+// A native job runs on the host's own sessions. Each slot holds at most one of this
+// worker's pooled connections, briefly: for a control query or, in the main slot, for
+// one that asks the job's own database. So neither is counted.
 const runnerCapacity = summarizeRunnerCapacity(
   config.pool.max,
   runnerGroupCapacityInputs(
