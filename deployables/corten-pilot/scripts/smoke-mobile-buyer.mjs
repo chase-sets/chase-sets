@@ -169,6 +169,14 @@ async function swipe(page, target, dx, dy, inspectDrag, scripted = true) {
 async function checkCheckoutInset(page) {
   const cdp = await page.context().newCDPSession(page);
   const dock = page.getByRole("navigation", { name: "Marketplace", exact: true });
+  // A full-page capture stretches the viewport; measure once the navigation is back on the screen.
+  const foot = page.viewportSize().height;
+  await expect
+    .poll(async () => {
+      const box = await dock.boundingBox();
+      return box !== null && box.y + box.height <= foot;
+    })
+    .toBe(true);
   const before = await dock.boundingBox();
   await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom: 34 } });
   await expect.poll(async () => (await dock.boundingBox()).y).toBe(before.y - 34);
