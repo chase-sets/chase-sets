@@ -55,7 +55,8 @@ describe("Corten admin staging deployment", () => {
       // Then for resolving the release record's metadata in one script shared with staging.
       // Then for checking its configuration through one tested script shared with preview and staging.
       "deploy-production": "cd752e7ff715150e46f5bb6e471727eb6dbd921995b1bbbc538d0a0d86729b43",
-      "notify-production-deploy-incident": "5dc71a8ede89c4398c474610a6649d85999bc9318febeef75fd77630035c40b7",
+      // Moved for naming the failed step in an incident with no known root cause.
+      "notify-production-deploy-incident": "f516f1e3a5068de2680393a39853ad87ee7c0cd83505a3b81ec26643b9054e11",
       "notify-production-rollback-incident": "1e0678d269ac8786b26137cfe55aff92a8b044ba54346b8fba9ca4658a599616",
     };
     const headings = [...workflowText.matchAll(/^  ([a-z][a-z0-9-]*):\n/gm)];
