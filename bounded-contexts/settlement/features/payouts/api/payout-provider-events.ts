@@ -88,7 +88,7 @@ export function createPayoutProviderEvents(
         }
         if (payout.status === "failed") {
           await recordOperation({
-            kind: "money-movement-webhook-ignored",
+            kind: "payout-review-required",
             providerEventId: event.providerEventId,
             accountId: payout.account_id,
             payoutId: payout.payout_id,
