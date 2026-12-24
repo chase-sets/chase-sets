@@ -10,6 +10,9 @@ tests pin its settings to Platform Operations' worker-graph contract and
 the domain functions it ports to their source files. This crate has no worker
 selection, grant, readiness, wake, session or serving change.
 
+It also runs `platform-operations.support-request-deadline-sweep`, the leased
+job described under [The deadline sweep](#the-deadline-sweep).
+
 The shared runner owns the sessions, lease, transaction, application ledger
 and quarantine. Each of the 25 `support.support-request.*` facts, read under
 the stream prefix `support.`, does in the pass's transaction what the
@@ -111,3 +114,64 @@ The group is `requiredDuringBootstrap` in `context.json`, so once it is
 enabled natively the deploy bootstrap's TypeScript seed drain still writes it
 under the group lease. The cutover has to account for that drain until
 bootstrap runs the native pass.
+
+## The deadline sweep
+
+`postgres::deadlines::run_deadlines` is one leased pass of
+`platform-operations.support-request-deadline-sweep`, claimed at the
+interval the worker configures. It reads the incumbent's six lists over
+`support_request_pages`, each at most a hundred cases, and serves them in the
+incumbent's order:
+
+1. a seller who let the response deadline pass gets the flow's default
+   resolution, or support's review where the flow has no default that is safe
+   without a person or the domain refuses it;
+2. a seller halfway to the deadline is reminded;
+3. support is reminded in the last quarter of its review window;
+4. any other overdue case goes to support;
+5. a decision closes once its seven days have passed;
+6. a delivered return's refund is released once its inspection window has.
+
+Each step folds the case's whole stream, decides again
+(`src/deadlines.rs`), and appends at the version it read. A case that has
+moved past its step is left alone. The unit tests pin the flow table to
+`flow-catalog.ts`, the lists to `queries.ts`, and the commands, their
+helpers, the fold and the sweep to their source text.
+
+It differs from the incumbent in these ways:
+
+- all six lists are read before the first append, where the incumbent reads each
+  just before it serves it. The page group may move a page in between, so an
+  overdue case and a decision to close are looked up again in their turn: the
+  page says whether the case is still with support, and whether it may close.
+  The other steps decide again from the stream alone. A case that joins a list
+  during the pass waits for the next interval;
+- a pass starts no case once half of its 60 seconds have gone. What is left
+  waits for the next interval, and always comes from the later lists, so a long
+  run of silent sellers delays closes and refund releases. The incumbent serves
+  all six lists every pass;
+- a page whose flow is unknown ends the pass at that case, in its turn. The
+  incumbent does the same, outside its per-case guard;
+- a stored remedy proposal, approval, effect or waiver is not read, since none
+  changes what a step decides. The incumbent folds them, so a malformed one
+  ends its pass;
+- a stored resolution whose finding is not text leaves the case alone, where
+  the incumbent's plain error ends the pass;
+- the seven days are counted in UTC, as above.
+
+`support-request-deadline-sweep-native-runner-parity.db.test.ts` compares the
+appended events, stream heads, row counts and schedules with the worker's own
+runner over the same stored facts.
+
+The target role needs SELECT on `support_request_pages`, SELECT and INSERT on
+`event_store_events`, SELECT, INSERT and UPDATE on `event_store_streams` and
+the events sequence. The control role needs the lease tables and
+`platform_scheduled_runners`.
+
+A case that moves between its read and its append ends the pass on both sides,
+and the next pass serves it.
+
+Before a cutover, time the six lists against the job's 15 second statement
+limit, check that a full pass fits in 30 seconds, and confirm that both
+runtimes' roles share a `TimeZone` and `DateStyle`: the reminder times are
+computed from the lists' rendered text.
