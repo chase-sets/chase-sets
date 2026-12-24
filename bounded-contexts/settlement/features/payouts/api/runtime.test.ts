@@ -3755,6 +3755,30 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       expect(walletEffect(harness, payoutId)).toEqual(["debit 12.21", "credit 12.21", "debit 0.29", "credit 0.29"]);
     });
 
+    it("keeps a payout that reconciliation sent while its request was still posting", async () => {
+      const harness = createRelocationHarness({
+        payoutRows: () =>
+          harness
+            .readAllEvents()
+            .filter((event) => event.eventType === "settlement.payout.requested")
+            .map((event) => relocationPayoutRow(event.streamId.replace("settlement.payout-", ""), requestedRow)),
+        payoutPostingFault: async () => {
+          await harness.payouts.reconcilePayoutsNeedingAttention({ accountId: "acc_seller", limit: 1 }, context);
+        },
+      });
+      await seedAvailableWallet(harness.wallets);
+      harness.takeEffects();
+
+      const { payoutId, payout } = await harness.payouts.requestPayout(
+        { accountId: "acc_seller" as never, amount: "12.50" },
+        context,
+      );
+
+      expect(payout.status).toBe("in-transit");
+      expect(sends(harness.takeEffects(payoutId))).toHaveLength(2);
+      expect(walletEffect(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
+    });
+
     it("asks for review when a failed payout has a transfer on record", async () => {
       let payoutRow: Record<string, unknown> | null = null;
       const harness = createRelocationHarness({

@@ -990,9 +990,17 @@ export function createPayoutRequestLifecycle(
         };
       }
 
-      // Reconciliation may have closed this payout if the request stalled, so check again before money leaves.
+      // If this request stalled, reconciliation may have closed the payout or already sent it.
       // A refund always records the failure first.
-      if ((await repository.load(`settlement.payout-${payoutId}`)).state.status !== "requested") {
+      const current = await repository.load(`settlement.payout-${payoutId}`);
+      if (current.state.status === "in-transit" || current.state.status === "completed") {
+        return {
+          payoutId,
+          version: current.version,
+          payout: requirePayoutSnapshot(current.state, current.version),
+        };
+      }
+      if (current.state.status === "failed") {
         const closed = await failPayoutAndReverseWallet(
           {
             payoutId,

@@ -146,7 +146,7 @@ export function createPayoutReconciliation(
     if (["paid", "succeeded", "completed"].includes(providerPayout.providerStatus)) {
       if (payout.status === "failed") {
         await recordOperation({
-          kind: "money-movement-webhook-ignored",
+          kind: "payout-review-required",
           accountId: payout.account_id,
           payoutId: payout.payout_id,
           providerPayoutReference: params.providerPayoutReference,
