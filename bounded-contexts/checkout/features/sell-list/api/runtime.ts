@@ -5,7 +5,7 @@ import {
   type MarketplaceRequestApiClient,
   type SellListPreparationRefusalReason,
 } from "./handoff-contracts";
-import type { SellListReviewSelections, SellListReviewReadiness } from "./review-plan-contracts";
+import type { SellListReviewAnswer, SellListReviewReadiness, SellListReviewSelections } from "./review-plan-contracts";
 import { buildSellListReviewPlan, readinessDecisionsFromReviewPlan } from "./review-plan";
 import { createSellListReviewPlans, staleSellListReview } from "./review-plan-store";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
@@ -61,6 +61,11 @@ import {
 } from "../domain/readiness";
 import { buildCheckoutSellListProjectionHandlers } from "../read-model/projection";
 import {
+  guestSellListSaleEstimate,
+  sellListSaleEstimate,
+  type SellListSaleEstimate,
+} from "../read-model/sale-estimate";
+import {
   getLatestSellListConfirmation,
   getSellListConfirmation,
   getCheckoutListingEvidenceCoverage,
@@ -76,8 +81,21 @@ import {
   type CheckoutOfferAcceptanceTermsSource,
   type CheckoutSellListConfirmationRow,
   type CheckoutSellListLineRow,
+  type CheckoutSellListRawReview,
   type CheckoutSellPayoutReadinessRow,
 } from "../read-model/queries";
+
+function reviewAnswer(
+  { readiness, reviewPlan, decisions }: SellListReviewReadiness,
+  review: CheckoutSellListRawReview | null,
+): SellListReviewAnswer {
+  return {
+    readiness,
+    reviewPlan,
+    decisions,
+    saleEstimate: sellListSaleEstimate(reviewPlan, readiness.includedLineIds, review),
+  };
+}
 
 function ownedLineFromProjection(line: CheckoutSellListLineRow): CheckoutSellListLine {
   return {
@@ -278,10 +296,12 @@ export type CheckoutSellListServices = Readonly<{
   createReviewReadiness: (
     params: Readonly<{ sellerAccountId: string; selections: SellListReviewSelections }>,
     context: EventStoreContext,
-  ) => Promise<SellListReviewReadiness>;
+  ) => Promise<SellListReviewAnswer>;
   getReviewReadiness: (
     params: Readonly<{ sellerAccountId: string; snapshotId: string; sourceRevision: string; confirmationId?: string }>,
-  ) => Promise<SellListReviewReadiness>;
+  ) => Promise<SellListReviewAnswer>;
+  /** What a guest's included lines would pay on the public standard terms. */
+  estimateGuestSale: (ownerId: string, includedLineIds: readonly string[]) => Promise<SellListSaleEstimate>;
   listLines: (sellerAccountId: string) => ReturnType<typeof listSellListLines>;
   getLatestConfirmation: (sellerAccountId: string) => ReturnType<typeof getLatestSellListConfirmation>;
   getConfirmation: (sellerAccountId: string, confirmationId: string) => ReturnType<typeof getSellListConfirmation>;
@@ -942,7 +962,7 @@ export function createCheckoutSellListRuntime(deps: CheckoutSellListRuntimeDeps)
         },
         context,
       );
-      return { readiness: stored.readiness, reviewPlan: stored.reviewPlan, decisions: stored.decisions };
+      return reviewAnswer(stored, assessed.review);
     },
     getReviewReadiness: async (params) => {
       const stored = await reviewPlans.read(params.sellerAccountId, params.snapshotId);
@@ -950,7 +970,9 @@ export function createCheckoutSellListRuntime(deps: CheckoutSellListRuntimeDeps)
       const preparation = params.confirmationId
         ? await preparations.read(params.sellerAccountId, params.confirmationId)
         : null;
+      let review: CheckoutSellListRawReview | null;
       if (preparation) {
+        review = preparation.review;
         const aggregate = await repository.load(sellListStreamId(params.sellerAccountId));
         if (
           preparation.sellListVersion !== aggregate.version ||
@@ -970,8 +992,14 @@ export function createCheckoutSellListRuntime(deps: CheckoutSellListRuntimeDeps)
           assessed.snapshot.sourceRevision !== params.sourceRevision
         )
           throw staleSellListReview();
+        review = assessed.review;
       }
-      return { readiness: stored.readiness, reviewPlan: stored.reviewPlan, decisions: stored.decisions };
+      return reviewAnswer(stored, review);
+    },
+    estimateGuestSale: async (ownerId, includedLineIds) => {
+      const lines = await listSellListLines(deps.db, ownerId);
+      const reviews = await loadCheckoutGuestSellListOfferReviews(commercialTermsResolver, lines);
+      return guestSellListSaleEstimate(lines, includedLineIds, reviews);
     },
     createReadinessSnapshot: async (params, context) => {
       if (params.confirmationId !== undefined && !/^[A-Za-z0-9_-]{1,128}$/.test(params.confirmationId))

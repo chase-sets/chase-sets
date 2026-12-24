@@ -424,7 +424,7 @@ describe("retained selector soundness and scoped-step contracts", () => {
 it("keeps the complete hosted and local static battery without the scoped package alias", () => {
   const workflow = readFileSync(path.join(repoRoot, ".github/workflows/platform-pr.yml"), "utf8");
   expect(workflow).toContain("run: pnpm run check:static -- --checks-only\n");
-  expect(workflow).toContain("run: pnpm run test:scripts\n");
+  expect(workflow).toContain("run: pnpm run test:scripts --shard=${{ matrix.shard }}\n");
   expect(workflow).not.toContain("pnpm run verify:static:scoped");
   expect(packageJson().scripts["verify:static:scoped"]).toBeUndefined();
   expect(existsSync(path.join(repoRoot, "scripts/verify-static-scoped.mjs"))).toBe(false);

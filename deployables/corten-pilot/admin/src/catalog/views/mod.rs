@@ -127,7 +127,6 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::accordion::Accordion,
     platform::ui::alert::Alert,
     platform::ui::badge::Badge,
-    platform::ui::button::Button,
     platform::ui::card::Card,
     platform::ui::checkbox::Checkbox,
     platform::ui::dialog::Dialog,

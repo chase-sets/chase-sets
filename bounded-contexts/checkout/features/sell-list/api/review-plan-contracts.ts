@@ -1,3 +1,4 @@
+import type { SellListSaleEstimate } from "../read-model/sale-estimate";
 import type { SellListReadinessSnapshot, SellListReadinessDecisionInput } from "../domain/readiness";
 
 export type SellListReviewPlan = Readonly<{
@@ -47,3 +48,6 @@ export type SellListReviewReadiness = Readonly<{
   reviewPlan: SellListReviewPlan;
   decisions: SellListReadinessDecisionInput;
 }>;
+
+/** A kept review as seller checkout reads it. The estimate is worked out at each read, never stored. */
+export type SellListReviewAnswer = SellListReviewReadiness & Readonly<{ saleEstimate: SellListSaleEstimate }>;

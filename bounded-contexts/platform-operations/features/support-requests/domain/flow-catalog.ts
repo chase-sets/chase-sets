@@ -96,7 +96,7 @@ export const supportFlowCatalog = [
     defaultResolution: "full-refund",
     autoResolvesOnSellerSilence: true,
     automationSummary:
-      "If delivery cannot be proven by the response deadline, the buyer is eligible for a full refund without additional buyer-seller messages.",
+      "If delivery cannot be proven by the response deadline, the buyer is eligible for a full refund.",
   },
   {
     flowType: "product-not-as-described",
@@ -137,7 +137,7 @@ export const supportFlowCatalog = [
     defaultResolution: "return-for-refund",
     autoResolvesOnSellerSilence: true,
     automationSummary:
-      "Photos and condition notes replace open-ended negotiation; seller chooses return, partial refund, replacement, or evidence challenge. If the seller does not respond by the deadline, the buyer is eligible for a return-for-refund without additional buyer-seller messages.",
+      "The seller can accept a return, offer a partial refund or a replacement, or send evidence that disputes the problem. If the seller does not respond by the deadline, the buyer is eligible for a return for refund.",
   },
   {
     flowType: "product-damaged",
@@ -180,7 +180,7 @@ export const supportFlowCatalog = [
     defaultResolution: "return-for-refund",
     autoResolvesOnSellerSilence: true,
     automationSummary:
-      "Damage evidence and carrier claim data allow support to resolve without parties negotiating packaging details. If the seller does not respond by the deadline, the buyer is eligible for a return-for-refund without additional buyer-seller messages.",
+      "Support can decide from the damage photos and any carrier claim. If the seller does not respond by the deadline, the buyer is eligible for a return for refund.",
   },
   {
     flowType: "wrong-product-received",
@@ -214,7 +214,7 @@ export const supportFlowCatalog = [
     defaultResolution: "replacement",
     autoResolvesOnSellerSilence: true,
     automationSummary:
-      "The seller chooses replacement, refund, or evidence challenge from structured options. If the seller does not respond by the deadline, a replacement is issued without additional buyer-seller messages.",
+      "The seller can send a replacement, refund the order, or send evidence that disputes the problem. If the seller does not respond by the deadline, a replacement is issued.",
   },
   {
     flowType: "missing-products",
@@ -248,7 +248,7 @@ export const supportFlowCatalog = [
     defaultResolution: "partial-refund",
     autoResolvesOnSellerSilence: false,
     automationSummary:
-      "Missing quantity is captured as structured evidence so support can calculate the remedy. If the seller does not respond by the deadline, the case moves to support review rather than resolving automatically, because the remedy amount needs to be calculated.",
+      "Support uses the missing quantity to work out the amount owed. If the seller does not respond by the deadline, the case moves to support review instead of resolving automatically, because that amount has to be calculated.",
   },
   {
     flowType: "authenticity-concern",
@@ -274,8 +274,7 @@ export const supportFlowCatalog = [
     allowedResolutions: ["return-for-refund", "full-refund", "no-action", "support-reviewed"],
     defaultResolution: "support-reviewed",
     autoResolvesOnSellerSilence: false,
-    automationSummary:
-      "Authenticity concerns go straight to support review with seller response captured through evidence, not direct debate.",
+    automationSummary: "Support reviews every authenticity concern. The seller responds by sending evidence.",
   },
   {
     flowType: "return-request",
@@ -318,7 +317,7 @@ export const supportFlowCatalog = [
     defaultResolution: "return-for-refund",
     autoResolvesOnSellerSilence: true,
     automationSummary:
-      "Return reasons, photos, condition notes, and seller receipt attestation are captured before refund release. If the seller does not respond by the deadline and the buyer's return evidence checklist is complete, the return is resolved automatically; otherwise the case moves to support review.",
+      "The return reason, photos, condition notes, and the seller's confirmation of receipt are recorded before a refund is released. If the seller does not respond by the deadline and the buyer has completed every required item, the return is resolved automatically; otherwise the case moves to support review.",
   },
   {
     flowType: "buyer-cancel-request",
@@ -336,7 +335,7 @@ export const supportFlowCatalog = [
     defaultResolution: "cancel-order",
     autoResolvesOnSellerSilence: true,
     automationSummary:
-      "If the order has not shipped, cancellation can be confirmed through structured seller action. If the seller does not respond by the deadline, the cancellation is confirmed automatically.",
+      "If the order has not shipped, the seller can confirm the cancellation. If the seller does not respond by the deadline, the cancellation is confirmed automatically.",
     confirmedResponseResponsibility: {
       responsibility: "buyer",
       evidenceBasis: {
@@ -377,8 +376,7 @@ export const supportFlowCatalog = [
     allowedResolutions: ["cancel-order", "full-refund", "support-reviewed"],
     defaultResolution: "full-refund",
     autoResolvesOnSellerSilence: false,
-    automationSummary:
-      "Seller fulfillment failures move directly to support so buyer refund and inventory cleanup are not delayed.",
+    automationSummary: "The case goes straight to support, so the buyer's refund is not delayed.",
   },
   {
     flowType: "refund-status",
@@ -403,7 +401,7 @@ export const supportFlowCatalog = [
     allowedResolutions: ["support-reviewed", "no-action"],
     defaultResolution: "support-reviewed",
     autoResolvesOnSellerSilence: false,
-    automationSummary: "Refund status is owned by support and payment data, avoiding buyer-seller back and forth.",
+    automationSummary: "Support checks the refund against the payment records.",
   },
   {
     flowType: "shipping-label-or-tracking",
@@ -428,7 +426,7 @@ export const supportFlowCatalog = [
     allowedResolutions: ["support-reviewed", "no-action"],
     defaultResolution: "support-reviewed",
     autoResolvesOnSellerSilence: false,
-    automationSummary: "Seller logistics issues are routed to support or carrier operations without buyer involvement.",
+    automationSummary: "Support or the carrier handles the problem. The buyer does not need to do anything.",
   },
   {
     flowType: "payment-problem",
@@ -453,7 +451,7 @@ export const supportFlowCatalog = [
     allowedResolutions: ["support-reviewed", "no-action", "full-refund"],
     defaultResolution: "support-reviewed",
     autoResolvesOnSellerSilence: false,
-    automationSummary: "Payment issues bypass seller response and route to support and payment operations.",
+    automationSummary: "Support handles payment problems. The seller does not need to respond.",
   },
 ] as const satisfies readonly SupportFlowDefinition[];
 

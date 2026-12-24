@@ -1,0 +1,54 @@
+/* A failed page is one calm panel: what happened, then the way on. */
+.recovery-state {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 40rem;
+  min-width: 0;
+  margin: clamp(var(--space-4), 8vh, 5rem) auto;
+  padding: clamp(var(--space-5), 5vw, 2.5rem);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-elevated);
+  color: var(--color-text);
+  box-shadow: var(--shadow-lg);
+}
+.recovery-state > h1 {
+  margin: 0;
+  font: 600 clamp(1.625rem, 4vw, 2.125rem) / 1.15 var(--font-display);
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  font: 600 1.25rem/1 var(--font-display);
+  letter-spacing: -0.045em;
+}
+.text {
+  margin: 0;
+  max-width: 34rem;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.actions:empty {
+  display: none;
+}
+@media (forced-colors: active) {
+  .recovery-state {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: none;
+  }
+  .text {
+    color: CanvasText;
+  }
+}

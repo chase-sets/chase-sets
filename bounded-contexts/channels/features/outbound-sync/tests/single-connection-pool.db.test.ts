@@ -92,12 +92,6 @@ describeDb("channels outbound paths on a single-connection pool", { timeout: 30_
       VALUES ('manual',$1,'item_manual','catalog_manual','1.00','USD',10,'[]','','active',now(),7)`,
       [target.accountId],
     );
-    await h.db.query(
-      `INSERT INTO channels_external_product_reference_facts VALUES ('tcgplayer','sku:2001','catalog_manual','[]','','linked',now(),1)`,
-    );
-    await h.db.query(
-      `INSERT INTO channels_external_catalog_item_reference_facts VALUES ('tcgplayer','product:1001','catalog_manual','linked',now(),1)`,
-    );
     const at = new Date().toISOString();
     const staged = await h.services.tcgplayerCsv.ingestTcgplayerExportSnapshot({
       snapshotId: "snapshot_single_connection",
@@ -111,6 +105,7 @@ describeDb("channels outbound paths on a single-connection pool", { timeout: 30_
     });
     expect(staged.kind).toBe("parsed");
     await h.enqueue("manual");
+    await h.linkTcgplayerRow("manual", "product:1001");
     const single = h.singleConnectionServices();
 
     const composed = await single.services.tcgplayerCsv.composeTcgplayerSyncRun(

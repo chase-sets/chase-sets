@@ -23,10 +23,10 @@ use platform::{
 };
 
 use crate::{
-    api::{SavedAddress, SellListConfirmation, SellListRow},
+    api::{SaleEstimateLine, SavedAddress, SellListConfirmation, SellListRow},
     app::url,
     cart_attempt::State as Attempted,
-    sell_checkout::{Attempt, Errors, LineResult, MANUAL, Payout, Recovery, Screen, Values, line_value},
+    sell_checkout::{Attempt, Errors, LineResult, MANUAL, Payout, Recovery, Screen, Values},
     sell_list::support_reference,
     text::{Pilot, SellCheckoutMsg, SellListMsg},
     views::on_marketplace,
@@ -44,13 +44,22 @@ fn dollars(t: SellCheckoutMsg, cents: i64) -> String {
     t.money(Decimal::new(i128::from(cents), 2), usd()).to_string()
 }
 
-fn has_price(line: &SellListRow) -> bool {
-    line.offer_price_amount.as_deref().or(line.minimum_listing_price_amount.as_deref()).and_then(platform::money::cents).is_some()
+/// An estimate in dollars, or that it is not quoted: a payout is never guessed from the offer price.
+fn estimated(t: SellCheckoutMsg, cents: Option<i64>) -> MoneyDisplay {
+    cents.map_or_else(
+        || MoneyDisplay::Fallback(t.route_estimate_not_quoted().to_owned()),
+        |cents| MoneyDisplay::Formatted(dollars(t, cents)),
+    )
 }
 
-fn priced_dollars(t: SellCheckoutMsg, cents: i64, has_price: bool) -> MoneyDisplay {
-    let text = dollars(t, cents);
-    if has_price { MoneyDisplay::Formatted(text) } else { MoneyDisplay::Fallback(text) }
+/// What a line pays in this sale. A line only listed pays when it sells, which is not an amount.
+fn line_payout(t: SellCheckoutMsg, estimate: Option<&SaleEstimateLine>) -> MoneyDisplay {
+    match estimate {
+        Some(line) if line.sale_quantity == 0 && line.listing.is_some() => {
+            MoneyDisplay::Fallback(t.route_estimate_line_pays_later().to_owned())
+        }
+        line => estimated(t, line.and_then(|l| l.payout_amount.as_deref()).and_then(platform::money::cents)),
+    }
 }
 
 /// The words that differ between an account's page and a guest's.
@@ -282,7 +291,7 @@ fn refused(errors: &Errors, fields: &[&str]) -> bool {
 #[component(css)]
 pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen: &'a Screen) -> impl Render {
     let w = Words::of(t, screen.account);
-    let total = priced_dollars(t, screen.total(), screen.lines.iter().any(has_price));
+    let total = estimated(t, screen.payout_cents());
     let blocked = screen.recovery.is_some() || screen.attempt.is_some();
     let quantity: u64 = screen.lines.iter().map(|l| l.quantity).sum();
     let count = screen.lines.len() as u64;
@@ -445,6 +454,7 @@ fn Summary<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen, total: &'a Mone
         t.guest_summary_reassurance().to_owned()
     };
     let ready = screen.readiness.as_ref().is_some_and(|r| r.status == "ready");
+    let lists = screen.estimate.iter().flat_map(|e| &e.lines).any(|l| l.listing.is_some());
     html! {
         <div class={(KitStack { gap: Gap::App }, gap_3(), Stack)}>
             <p class={Row}>
@@ -453,10 +463,11 @@ fn Summary<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen, total: &'a Mone
             </p>
             <ul class={Lines}>
                 for line in &screen.lines {
+                    let estimate = screen.line_estimate(&line.line_id);
                     <li class={Line}>
                         <p class={Spread}>
                             <span class={Strong}>{&line.item_title}</span>
-                            <span class={Strong}>{priced_dollars(t, line_value(line), has_price(line))}</span>
+                            <span class={Strong}>{line_payout(t, estimate)}</span>
                         </p>
                         if let Some(sub) = line.item_subtitle.as_deref().or(line.product_summary.as_deref()) {
                             <p class={Hint}>{sub}</p>
@@ -465,6 +476,13 @@ fn Summary<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen, total: &'a Mone
                             {if line.is_offer() { w.summary_selected_offer } else { w.summary_product_line }}
                             " · " {options(w, line)} " · ×" {line.quantity.to_string()}
                         </p>
+                        if let Some(listing) = estimate.and_then(|e| e.listing.as_ref()) {
+                            if let Some(price) = platform::money::cents(&listing.price_amount) {
+                                <p class={Hint}>
+                                    {t.route_estimate_line_listing(crate::text::sell_checkout_msg::RouteEstimateLineListing { quantity: listing.quantity, price: &dollars(t, price) }).to_string()}
+                                </p>
+                            }
+                        }
                     </li>
                 }
             </ul>
@@ -486,6 +504,11 @@ fn Summary<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen, total: &'a Mone
                     <dd>{total}</dd>
                 </div>
             </dl>
+            if screen.payout_cents().is_some() {
+                <p class={Hint}>
+                    {if lists { t.route_estimate_basis_listings() } else { t.route_estimate_basis() }}
+                </p>
+            }
             <p class={Hint}>{&reassurance}</p>
         </div>
     }

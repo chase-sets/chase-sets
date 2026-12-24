@@ -23,7 +23,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.cart.readModel.schema.create.table.if.not.exists.checkout":
     "\nCREATE TABLE IF NOT EXISTS checkout_cart_line_pages (\n  buyer_account_id text NOT NULL,\n  line_id text NOT NULL,\n  catalog_catalog_item_id text NOT NULL,\n  product_id text NOT NULL,\n  item_language_code text NULL,\n  item_title text NOT NULL,\n  item_subtitle text NULL,\n  item_image_url text NULL,\n  item_image_srcset text NULL,\n  item_image_loading_url text NULL,\n  item_image_loading_alt text NULL,\n  item_image_loading_srcset text NULL,\n  selected_options jsonb NOT NULL DEFAULT '[]'::jsonb,\n  product_summary text NULL,\n  quantity integer NOT NULL CHECK (quantity > 0),\n  fulfillment_mode text NOT NULL DEFAULT 'optimize',\n  locked_listing_id text NULL,\n  seller_preference_id text NULL,\n  availability_state text NOT NULL DEFAULT 'available',\n  created_at timestamptz NOT NULL DEFAULT now(),\n  updated_at timestamptz NOT NULL DEFAULT now(),\n  PRIMARY KEY (buyer_account_id, line_id)\n);\n\nCREATE INDEX IF NOT EXISTS checkout_cart_line_pages_buyer_idx\n  ON checkout_cart_line_pages (buyer_account_id, updated_at DESC, line_id ASC);\n\nCREATE INDEX IF NOT EXISTS checkout_cart_line_pages_catalog_version_idx\n  ON checkout_cart_line_pages (product_id);\n",
   "checkout.features.cart.ui.cartPage.browse.the.marketplace.and.add.a":
-    "Browse the marketplace and add a product to start building a Buy Cart checkout.",
+    "Add singles, graded cards or sealed products and they will show up here.",
   "checkout.features.cart.ui.cartPage.attempt.ambiguous.description":
     "Your change may or may not have been saved. Cart changes are paused until you refresh your cart or send the same change again.",
   "checkout.features.cart.ui.cartPage.attempt.ambiguous.title": "We couldn't confirm your cart change",
@@ -43,12 +43,13 @@ export const checkoutEnglishTranslations = {
   "checkout.features.cart.ui.cartPage.checkout.issue": "Checkout issue",
   "checkout.features.cart.ui.cartPage.decrease": "Decrease",
   "checkout.features.cart.ui.cartPage.empty.cart.protection.description":
-    "When you add items, checkout will show final shipping, tax, and payment details before you pay.",
-  "checkout.features.cart.ui.cartPage.empty.cart.protection.title": "Checkout protection stays visible",
+    "Checkout shows shipping, tax and fees before you pay for anything.",
+  "checkout.features.cart.ui.cartPage.empty.cart.protection.title": "Know your total before you pay",
   "checkout.features.cart.ui.cartPage.calculated.at.checkout": "Calculated at checkout",
   "checkout.features.cart.ui.cartPage.check.out": "Check out",
   "checkout.features.cart.ui.cartPage.delivery.address": "Add a shipping address at checkout to see delivery costs.",
   "checkout.features.cart.ui.cartPage.delivery.alternative": "With the switch",
+  "checkout.features.cart.ui.cartPage.delivery.at.checkout": "At checkout",
   "checkout.features.cart.ui.cartPage.delivery.basis":
     "Standard shipping to your first saved address. Card payment, before balance credits.",
   "checkout.features.cart.ui.cartPage.delivery.changed":
@@ -76,15 +77,15 @@ export const checkoutEnglishTranslations = {
   "checkout.features.cart.ui.cartPage.from": "from",
   "checkout.features.cart.ui.cartPage.fulfillment.needs.review": "Some items need attention",
   "checkout.features.cart.ui.cartPage.fulfillment.needs.review.description.many":
-    "{count} items need fulfillment, shipping measure, or availability resolved before checkout.",
+    "{count} items can't be checked out yet. Change the quantity, find another listing, or remove them to continue.",
   "checkout.features.cart.ui.cartPage.fulfillment.needs.review.description.one":
-    "1 item needs fulfillment, shipping measure, or availability resolved before checkout.",
+    "1 item can't be checked out yet. Change the quantity, find another listing, or remove it to continue.",
   "checkout.features.cart.ui.cartPage.items": "Items",
   "checkout.features.cart.ui.cartPage.increase": "Increase",
   "checkout.features.cart.ui.cartPage.lock.this.listing": "Lock this listing",
   "checkout.features.cart.ui.cartPage.locked.listing.summary":
-    "{listing} is locked for checkout unless availability changes.",
-  "checkout.features.cart.ui.cartPage.needs.fulfillment": "Needs fulfillment",
+    "You picked this listing. We won't switch sellers unless you ask.",
+  "checkout.features.cart.ui.cartPage.needs.fulfillment": "Not enough available",
   "checkout.features.cart.ui.cartPage.needs.review": "Needs review",
   "checkout.features.cart.ui.cartPage.no.payment.until.checkout": "No payment until checkout.",
   "checkout.features.cart.ui.cartPage.optimization.available.description":
@@ -98,25 +99,26 @@ export const checkoutEnglishTranslations = {
   "checkout.features.cart.ui.cartPage.priced.at.checkout": "Priced at checkout",
   "checkout.features.cart.ui.cartPage.preferred.listing": "Preferred listing",
   "checkout.features.cart.ui.cartPage.preferred.listing.summary":
-    "{listing} is the starting preference. Smart Match may choose another available listing.",
+    "You picked {listing}'s listing. Smart Match may use a different one unless you lock it.",
+  "checkout.features.cart.ui.cartPage.preferred.listing.summary.unnamed":
+    "You picked a listing. Smart Match may use a different one unless you lock it.",
   "checkout.features.cart.ui.cartPage.ready": "Ready",
   "checkout.features.cart.ui.cartPage.refresh.cart": "Refresh cart",
   "checkout.features.cart.ui.cartPage.remove": "Remove",
-  "checkout.features.cart.ui.cartPage.resolve.before.payment": "Resolve item availability before payment starts.",
+  "checkout.features.cart.ui.cartPage.resolve.before.payment": "Some items need attention first.",
   "checkout.features.cart.ui.cartPage.resolve.fulfillment": "Continue to checkout",
+  "checkout.features.cart.ui.cartPage.review.items": "Review items",
   "checkout.features.cart.ui.cartPage.review.items.before.checkout":
     "Review quantities and remove anything you do not want before checkout.",
   "checkout.features.cart.ui.cartPage.shipping.and.tax": "Shipping and tax",
-  "checkout.features.cart.ui.cartPage.shipping.measure.missing": "Shipping measure missing",
-  "checkout.features.cart.ui.cartPage.selected.listing": "Selected listing",
+  "checkout.features.cart.ui.cartPage.shipping.measure.missing": "Can't ship yet",
   "checkout.features.cart.ui.cartPage.keep.shopping": "Keep shopping",
   "checkout.features.cart.ui.cartPage.standard": "Standard",
   "checkout.features.cart.ui.cartPage.use.lower.fulfillment": "Use lower price",
-  "checkout.features.cart.ui.cartPage.simple.cart.description":
-    "Review your items, then continue to checkout when everything is ready.",
+  "checkout.features.cart.ui.cartPage.simple.cart.description": "Everything you plan to buy, in one place.",
   "checkout.features.cart.ui.cartPage.taxes.and.shipping.calculated": "Taxes and shipping are calculated at checkout.",
   "checkout.features.cart.ui.cartPage.unavailable": "Unavailable",
-  "checkout.features.cart.ui.cartPage.waiting.for.supply": "Waiting for supply",
+  "checkout.features.cart.ui.cartPage.waiting.for.supply": "Not available right now",
   "checkout.features.cart.ui.cartPage.your.cart": "Your cart",
   "checkout.features.cart.ui.cartPage.your.cart.is.empty": "Your buy cart is empty",
   "checkout.features.sessions.api.route.authentication.context.missing": "Authentication context missing.",
@@ -1000,6 +1002,13 @@ export const checkoutEnglishTranslations = {
   "checkout.routes.sellCheckoutSession.meta.title": "Seller Checkout | Chase Sets",
   "checkout.routes.sellCheckoutSession.meta.description":
     "Review guest seller contact, ship-from, payout setup, label preference, and sale readiness.",
+  "checkout.routes.sellCheckoutSession.estimate.not.quoted": "Not quoted yet",
+  "checkout.routes.sellCheckoutSession.estimate.basis":
+    "After sales fees, before shipping and order protection, for the offers you accept in this sale.",
+  "checkout.routes.sellCheckoutSession.estimate.basis.listings":
+    "After sales fees, before shipping and order protection, for the offers you accept in this sale. New listings pay when they sell.",
+  "checkout.routes.sellCheckoutSession.estimate.line.listing": "New listing: {quantity} at {price} each",
+  "checkout.routes.sellCheckoutSession.estimate.line.pays.later": "Pays when it sells",
   "checkout.routes.sellCheckoutSession.readiness.unavailable":
     "Sell List readiness could not be refreshed. Return to the Sell List and try again.",
   "checkout.routes.sellCheckoutSession.validation.seller.name.required": "Enter the seller name.",

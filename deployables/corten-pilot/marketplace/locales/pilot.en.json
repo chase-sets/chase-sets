@@ -446,15 +446,19 @@
     "saved_quantity_invalid": "Enter a Tracked Quantity: a whole number from 1 to 1,000,000."
   },
   "error": {
-    "forbidden_title": "Not allowed",
+    "forbidden_title": "You don't have access",
     "forbidden": "Your role cannot open this page.",
-    "not_found_title": "Not found",
-    "not_found": "There is nothing at this address.",
+    "not_found_title": "Page not found",
+    "not_found": "There is nothing at this address. The page may have moved, or the link may be incomplete.",
     "failed_title": "Something went wrong",
-    "failed": "The platform API did not answer. Try again in a moment.",
-    "not_received_title": "Not received",
+    "failed": "Chase Sets did not respond. Try again in a moment.",
+    "unconfirmed": "Your last action may not have been saved. Go back and check before you send it again.",
+    "not_completed": "This request could not be completed. Go back and start again.",
+    "retry": "Try again",
+    "browse": "Browse items",
+    "not_received_title": "Your request did not arrive",
     "not_received": "Check your connection and try again.",
-    "unidentified_title": "Not available",
+    "unidentified_title": "Your account could not load",
     "unidentified": "We could not check who you are. Try again in a moment."
   },
   "cart": {
@@ -599,6 +603,7 @@
   "seller_listings": {
     "one_photo": "1 photo",
     "one_fee_lock": "1 fee lock record",
+    "left_in_stock": "{quantity} left in stock",
     "select": "Select {title}",
     "pages": "Listing pages",
     "previous": "Previous page",
