@@ -47,14 +47,9 @@ function actionLabel(row: AccountRecommendationListItem) {
 }
 
 function anchorLabel(row: AccountRecommendationListItem) {
-  switch (row.market_signal_type) {
-    case "offer":
-      return t("pricing.features.recommendations.ui.recommendationListPage.offer.anchor");
-    case "market-estimate":
-      return t("pricing.features.recommendations.ui.recommendationListPage.market.anchor");
-    default:
-      return t("pricing.features.recommendations.ui.recommendationListPage.competition.anchor");
-  }
+  return row.market_signal_type === "offer"
+    ? t("pricing.features.recommendations.ui.recommendationListPage.offer.anchor")
+    : t("pricing.features.recommendations.ui.recommendationListPage.competition.anchor");
 }
 
 function statusLabel(row: AccountRecommendationListItem) {

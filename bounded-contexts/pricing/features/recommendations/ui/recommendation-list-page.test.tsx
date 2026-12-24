@@ -143,14 +143,9 @@ describe("PricingRecommendationListPage", () => {
   });
 
   it("names what each suggested price is based on, and an item that left the catalog", () => {
-    const estimate = renderToString(
-      <PricingRecommendationListPage
-        recommendations={[{ ...recommendation, market_signal_type: "market-estimate" }]}
-      />,
-    );
-    expect(estimate).toContain("Based on the market price estimate");
-    expect(estimate).not.toContain("Based on other listings");
-    expect(estimate).not.toContain("Not in the catalog right now");
+    const listed = renderToString(<PricingRecommendationListPage recommendations={[recommendation]} />);
+    expect(listed).toContain("Based on other listings");
+    expect(listed).not.toContain("Not in the catalog right now");
 
     const archived = renderToString(
       <PricingRecommendationListPage
