@@ -325,7 +325,7 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "98944f1d845ebadf13555440761dfd146011be7a10865b00d7531a9a9bc0b7ad",
+  manifest: "1e4b35e1ceca4ae68a6bb606c5e98f1b6fc838ed41024561f5725514cbb135c5",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "1895ed057420045d5ee6b507390ce24d48771723480108f9d4971910d90e4f61",
@@ -344,7 +344,7 @@ const categoryHost = {
     // Runs the durable job retention against the parity test's databases.
     "examples/durable_job_retention_runner_parity.rs":
       "d2142c8fa056a6e5d2c1221d7db3de46424145d0fc050aadb7866b2d68503b2a",
-    "src/projections/tests.rs": "2d9bd78c09d65214a62f90288092f4c8fc6c88e8f2d3a3e3aa6d92ea2866ed83",
+    "src/projections/tests.rs": "89a74f8858aa75e7708ff5a91caaf701d9322111b22109fb3fa7eac584656eab",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "82f7f2a1c7117fd68a8a39d279b33c974d34c17352890b9baf72c887c6a2d538",
   },
