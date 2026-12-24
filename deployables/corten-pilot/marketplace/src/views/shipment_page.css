@@ -1,70 +1,59 @@
-/* The account's shipments (Fulfillment's shipment-list-page.tsx and shipment-detail-page.tsx). The
-   list is one column of cards, two from 80rem; a shipment's page is one column, its facts two to a
-   row and its cover three to a row from 48rem. Every control is at least 2.75rem tall, and long
-   references and tracking numbers wrap instead of widening the page. */
+/* The account's shipments. The list is one column of cards, two from 80rem. A shipment's page is one
+   column, two from 64rem, under the panel that says where it is now. Every control is at least
+   2.75rem tall, and long references and tracking numbers wrap instead of widening the page. */
+.page,
+.column,
+.panel,
+.heading,
+.lines > li,
+.record,
+.record-list,
+.write,
+.controls,
+.fields,
+.field,
+.group {
+  display: grid;
+  min-width: 0;
+}
 .page {
-  display: grid;
-  gap: var(--space-6);
-  min-width: 0;
+  gap: var(--space-5);
 }
-.part {
-  display: grid;
-  gap: var(--space-3);
-  min-width: 0;
-}
-.section-title {
+.page p {
   margin: 0;
-  font: 600 1.5rem/1.25 var(--font-display);
-}
-.card-title {
-  margin: 0;
-  font: 600 1.125rem/1.4 var(--font-display);
   overflow-wrap: anywhere;
 }
-.muted {
+.heading {
+  gap: var(--space-2);
+}
+.title {
   margin: 0;
+  font: 600 1.875rem/1.2 var(--font-display);
+  overflow-wrap: anywhere;
+}
+.back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  color: var(--color-primary);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.muted {
   color: var(--color-text-secondary);
   font-size: 0.875rem;
   line-height: 1.5;
-  overflow-wrap: anywhere;
 }
 .strong {
-  margin: 0;
   color: var(--color-text);
   font-size: 0.9375rem;
   font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.list {
-  display: grid;
-  gap: var(--space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.list p {
-  margin: 0;
-  overflow-wrap: anywhere;
 }
 
-.card {
-  display: grid;
-  gap: var(--space-2);
-  min-width: 0;
-  padding: var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-}
-.tinted {
-  background: var(--color-surface-2);
-}
-.raised {
-  box-shadow: var(--shadow-sm);
-}
+/* The list. */
 .cards {
   display: grid;
-  gap: var(--space-3);
+  gap: var(--space-4);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -73,237 +62,57 @@
   display: grid;
   min-width: 0;
 }
-
-.badge {
-  display: inline-flex;
-  align-items: center;
-  max-width: 100%;
-  padding: 0.125rem var(--space-2);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-full);
-  color: var(--color-text-secondary);
-  font-size: 0.75rem;
-  font-weight: 600;
+.card-title {
+  margin: 0;
+  font: 600 1.0625rem/1.4 var(--font-display);
   overflow-wrap: anywhere;
 }
-.badge[data-tone="accent"] {
-  border-color: transparent;
-  background: var(--color-info-soft);
-  color: var(--color-info);
-}
-.badge[data-tone="success"] {
-  border-color: transparent;
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.badge[data-tone="warning"] {
-  border-color: transparent;
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
-}
-
-.primary,
-.secondary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-1);
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: 600 0.875rem/1.2 var(--font-body);
-  text-align: center;
-  text-decoration: none;
-}
-.primary {
-  border-color: var(--color-primary);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-}
-.primary:hover {
-  background: var(--color-primary-hover);
-}
-.secondary:hover {
-  background: var(--color-surface-2);
-}
-.actions {
+.row {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-3);
+  gap: var(--space-2) var(--space-3);
   align-items: center;
-  margin: 0;
+}
+.row:not(:has(*)) {
+  display: none;
 }
 
-.empty {
+/* A shipment. */
+.panel {
+  gap: var(--space-4);
+  align-content: start;
+  padding: var(--space-4);
+}
+.columns {
   display: grid;
-  gap: var(--space-2);
-  justify-items: center;
-  padding: var(--space-6) var(--space-4);
-  border: 1px dashed var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-  text-align: center;
-}
-.empty p {
-  margin: 0;
-}
-.empty-title {
-  margin: 0;
-  font: 700 1.25rem/1.3 var(--font-display);
-}
-
-.banner {
-  display: grid;
-  gap: var(--space-1);
-  margin: 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-}
-.banner p {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.info {
-  border-color: transparent;
-  background: var(--color-info-soft);
-}
-.warning {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-}
-
-/* A shipment's page. */
-.heading {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
+  gap: var(--space-5);
   align-items: start;
-  justify-content: space-between;
 }
-.eyebrow {
+.column {
+  gap: var(--space-5);
+}
+.status-title {
   margin: 0;
-  color: var(--color-primary);
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font: 600 1.5rem/1.25 var(--font-display);
 }
-.title {
+.part-title {
   margin: 0;
-  font: 600 1.875rem/1.2 var(--font-display);
-  overflow-wrap: anywhere;
+  font: 600 1.125rem/1.4 var(--font-display);
 }
-
-/* Its progress (MarketplaceStatusTimeline): each step a row with its state's mark. */
-.steps {
+.lines {
   display: grid;
-  gap: var(--space-3);
+  gap: var(--space-4);
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.step-item {
-  display: flex;
-  gap: var(--space-3);
-  align-items: start;
-  min-width: 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
+.lines > li {
+  gap: var(--space-2);
 }
-.marker {
-  flex: none;
-  width: 1.25rem;
-  height: 1.25rem;
-  margin-top: 0.125rem;
-  border: 2px solid var(--color-border-strong);
-  border-radius: var(--radius-full);
+.lines > li + li {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
 }
-.step-item[data-state="complete"] .marker {
-  border-color: var(--color-success);
-  background: var(--color-success-soft);
-}
-.step-item[data-state="current"] .marker {
-  border-color: var(--color-primary);
-}
-.step-item[data-state="issue"] .marker {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-}
-
-/* Facts (DetailConfidenceModule): each a tile with its label above its value. */
-.module {
-  display: grid;
-  gap: var(--space-3);
-  min-width: 0;
-  padding: var(--space-4) var(--space-4) 0;
-}
-.fact-list {
-  display: grid;
-  gap: var(--space-3);
-  margin: 0;
-}
-.fact-item {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-left: 3px solid var(--color-success);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-}
-.fact-item[data-tone="warning"] {
-  border-left-color: var(--color-warning);
-}
-.fact-item[data-tone="neutral"] {
-  border-left-color: var(--color-border-strong);
-}
-.fact-label {
-  color: var(--color-text-secondary);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-.fact-value {
-  margin: 0;
-  font-size: 0.875rem;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-/* What it is covered by (OrderProtectionModule). */
-.cover {
-  display: grid;
-  gap: var(--space-3);
-  min-width: 0;
-  padding: 0 var(--space-4);
-}
-.cover-title {
-  margin: 0;
-  color: var(--color-success);
-  font: 600 1.25rem/1.3 var(--font-display);
-}
-.cover-list {
-  display: grid;
-  gap: var(--space-4);
-  margin: 0;
-  padding: var(--space-4);
-  border-radius: var(--radius-md);
-  background: var(--color-success-soft);
-  list-style: none;
-}
-.cover-list li {
-  display: grid;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
 .chips {
   display: flex;
   flex-wrap: wrap;
@@ -312,106 +121,175 @@
   padding: 0;
   list-style: none;
 }
-.chip {
-  padding: 0.125rem var(--space-2);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  font-size: 0.75rem;
-  font-weight: 600;
+.address {
+  display: grid;
+  font-size: 0.9375rem;
+  font-style: normal;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.needs {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-1) 0 0;
+  padding-inline-start: 1.25rem;
+  font-size: 0.875rem;
+  line-height: 1.5;
 }
 
-/* The seller's actions: each a form. The label form's fields are a column on a phone and two to a
-   row from 48rem; while an action is unconfirmed every control is off. */
-.danger {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
-}
-.banner:focus {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
-}
-.status {
+/* Facts: a label beside its value, the value under it when both do not fit. */
+.facts {
   display: grid;
-  gap: var(--space-3);
+  gap: var(--space-2);
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
 }
+.facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+  justify-content: space-between;
+}
+.facts dt {
+  color: var(--color-text-secondary);
+}
+.facts dd {
+  min-width: 0;
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* The label's record, folded. */
+.records {
+  padding: 0 var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+.records > summary {
+  min-height: 2.75rem;
+}
+.record-list {
+  gap: var(--space-4);
+}
+.record {
+  gap: var(--space-2);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
+}
+
+/* What the last action did. The hidden form alone takes no space on the page. */
 .status:has(> form:only-child) {
   display: none;
 }
-.write {
+.notice {
   display: grid;
   gap: var(--space-2);
-  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+.notice[data-tone="danger"] {
+  border-color: var(--color-danger);
+  background: var(--color-danger-soft);
+}
+.notice[data-tone="warning"] {
+  border-color: var(--color-warning);
+  background: var(--color-warning-soft);
+}
+.notice:focus {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* The seller's actions: each a form, its controls off while an action is unconfirmed. */
+.write {
+  gap: var(--space-2);
 }
 .controls {
-  display: grid;
-  gap: var(--space-3);
-  justify-items: start;
-  min-width: 0;
+  gap: var(--space-4);
   margin: 0;
   padding: 0;
   border: 0;
 }
-.controls > .banner,
-.controls > .fields,
-.controls > .field {
-  justify-self: stretch;
+.controls > button {
+  justify-self: start;
 }
-.controls .primary,
-.controls .secondary {
-  cursor: pointer;
-}
-.controls:disabled .primary,
-.controls:disabled .secondary {
-  border-color: var(--color-border);
-  background: var(--color-surface-2);
-  color: var(--color-text-secondary);
-  cursor: not-allowed;
-}
-.fields {
-  display: grid;
-  gap: var(--space-3);
-  min-width: 0;
-}
-.field {
-  display: grid;
-  gap: var(--space-1);
-  min-width: 0;
-}
-.label {
-  font-size: 0.875rem;
-  font-weight: 600;
-}
-.input {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: 0.9375rem/1.4 var(--font-body);
-}
-.input[readonly] {
-  background: var(--color-surface-2);
+/* The last fold of a panel ends with the panel. */
+.panel > div > details:last-child {
+  border-bottom: 0;
 }
 .unavailable {
-  margin: 0;
   color: var(--color-danger);
   font-size: 0.875rem;
   font-weight: 600;
 }
+.fields {
+  gap: var(--space-3);
+}
+.field {
+  gap: var(--space-1);
+  align-content: start;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.field > .muted {
+  font-weight: 400;
+}
+.field > :is(input, select, textarea) {
+  min-height: 2.75rem;
+  font-weight: 400;
+}
+.group {
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.group > legend {
+  padding: 0 0 var(--space-2);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+.addresses {
+  min-width: 0;
+  border-top: 1px solid var(--color-border);
+}
+.address-line {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.address-line > .muted {
+  font-weight: 400;
+}
+.missing {
+  display: none;
+  color: var(--color-warning);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+/* An address with something wrong in it says so and stays in sight when it is folded: a browser
+   refuses to send the form for a field it cannot show, and says nothing. */
+.address-group:has(:invalid) .missing {
+  display: block;
+}
+.address-group:has(:invalid)::details-content {
+  content-visibility: visible;
+}
 
 @media (--md) {
-  .fact-list {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .cover-list {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+  .panel {
+    padding: var(--space-5);
+  }
+}
+@media (min-width: 64rem) {
+  .columns {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   }
 }
 @media (min-width: 80rem) {
