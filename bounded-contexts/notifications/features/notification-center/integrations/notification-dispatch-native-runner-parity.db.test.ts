@@ -958,7 +958,7 @@ it.skipIf(!config)(
         ).toEqual(
           ["notifications", "ordering"].map((target) => ({
             runner_name: target + ".notification-dispatcher",
-            interval_ms: String(intervalMs),
+            interval_ms: intervalMs,
             completed: true,
           })),
         );
@@ -976,4 +976,38 @@ it.skipIf(!config)(
 
 // What the native job tried, settled and sent, and what failed by its message's type; what the incumbent claimed;
 // how often each asked SES; and what became of the phase's deliveries.
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "a-contended=contended",
+  "a-sent=ran 1 1 1 | processed 1 | 1/1 | email>amazon-ses 1",
+  "a-again=not due",
+  "a-shorter=not due",
+  "a-none=ran 0 0 0 | processed 0 | 0/0 | email>amazon-ses 1",
+  "b-channels=ran 30 26 17 ordering.order.updated:feed-refused ordering.order.updated:no-adapter ordering.order.updated:no-adapter ordering.order.updated:no-adapter | processed 30 | 8/8 | email>amazon-ses 8, email>preference-filter 3, push>pending 3, rcs>noop 1, rcs>preference-filter 2, sms>noop 1, sms>preference-filter 2, web>pending 1, web>preference-filter 2, web>web-notification-feed 7",
+  "b-own=ran 5 5 5 | processed 5 | 2/2 | email>amazon-ses 10, email>preference-filter 3, push>pending 3, rcs>noop 1, rcs>preference-filter 2, sms>noop 1, sms>preference-filter 2, web>pending 1, web>preference-filter 2, web>web-notification-feed 10",
+  "c-templates=ran 25 25 25 | processed 25 | 25/25 | email>amazon-ses 25",
+  "c-noop=ran 3 3 2 | processed 3 | 0/0 | email>amazon-ses 25, email>noop 1, email>preference-filter 1, web>web-notification-feed 1",
+  "d-refused=ran 7 1 1 ordering.order.updated:ses-no-reply ordering.order.updated:ses-refused-400-MessageRejected ordering.order.updated:ses-refused-400-MessageRejected ordering.order.updated:ses-refused-429-TooManyRequestsException ordering.order.updated:ses-refused-500 ordering.order.updated:ses-unreadable | processed 7 | 13/21 | email>amazon-ses 1, email>failed 1, email>pending 5",
+  "d-waiting=ran 0 0 0 | processed 0 | 0/0 | email>amazon-ses 1, email>failed 1, email>pending 5",
+  "d-second=ran 9 4 4 ordering.order.updated:feed-refused ordering.order.updated:no-adapter ordering.order.updated:no-adapter ordering.order.updated:no-adapter ordering.order.updated:ses-refused-400-MessageRejected | processed 9 | 5/7 | email>amazon-ses 5, email>failed 1, email>pending 1",
+  "e-feedback=ran 16 13 4 customer-feedback.case.attention-digest:no-adapter customer-feedback.case.attention-requested:no-adapter customer-feedback.case.follow-up-requested:case-refused | processed 16 | 3/3 | email>amazon-ses 3, email>delivery-policy 7, email>pending 1, email>preference-filter 1, push>failed 1, push>pending 1, web>delivery-policy 1, web>web-notification-feed 1",
+  "e-second=ran 7 0 0 customer-feedback.case.attention-requested:no-adapter customer-feedback.case.follow-up-requested:case-refused ordering.order.updated:feed-refused ordering.order.updated:no-adapter ordering.order.updated:no-adapter ordering.order.updated:no-adapter ordering.order.updated:ses-refused-400-MessageRejected | processed 7 | 1/3 | email>amazon-ses 3, email>delivery-policy 7, email>pending 1, email>preference-filter 1, push>failed 1, push>pending 1, web>delivery-policy 1, web>web-notification-feed 1",
+  "e-repeated=ran 1 1 1 | processed 1 | 0/0 | email>amazon-ses 3, email>delivery-policy 7, email>pending 1, email>preference-filter 1, push>failed 1, push>pending 1, web>delivery-policy 1, web>web-notification-feed 1",
+  "f-claims=ran 3 3 3 | processed 3 | 0/0 | sms>failed 2, sms>noop 3, sms>pending 1, sms>sending 1",
+  "g-batches=ran 23 23 23 | processed 23 | 0/0 | sms>noop 23",
+  "h-preferences=ran 2 0 0 ordering.order.updated:preferences-unavailable ordering.order.updated:preferences-unavailable | processed 2 | sms>pending 1, web>pending 1",
+  "h-preferences-back=ran 9 2 1 customer-feedback.case.attention-requested:no-adapter customer-feedback.case.follow-up-requested:case-refused ordering.order.updated:feed-refused ordering.order.updated:no-adapter ordering.order.updated:no-adapter ordering.order.updated:no-adapter ordering.order.updated:ses-refused-400-MessageRejected | processed 9 | 1/3 | sms>preference-filter 1, web>web-notification-feed 1",
+  "h-feed=ran 2 1 0 ordering.order.updated:feed-unavailable | processed 2 | sms>preference-filter 2, web>pending 1, web>web-notification-feed 1",
+  "h-feed-back=ran 8 1 1 customer-feedback.case.attention-requested:no-adapter customer-feedback.case.follow-up-requested:case-refused ordering.order.updated:feed-refused ordering.order.updated:no-adapter ordering.order.updated:no-adapter ordering.order.updated:no-adapter ordering.order.updated:ses-refused-400-MessageRejected | processed 8 | 1/3 | sms>preference-filter 2, web>web-notification-feed 2",
+  "h-reports=ran 1 0 0 customer-feedback.case.attention-digest:not-reported | failed | email>sending 1, sms>preference-filter 2, web>web-notification-feed 2",
+  "h-reports-claimed=ran 0 0 0 | processed 0 | 0/0 | email>sending 1, sms>preference-filter 2, web>web-notification-feed 2",
+  "h-reports-back=ran 1 1 1 | processed 1 | 1/1 | email>amazon-ses 1, sms>preference-filter 2, web>web-notification-feed 2",
+  "k-notifications=ran 8 7 3 ordering.order.updated:no-adapter | processed 8 | 2/2 | email>amazon-ses 2, email>delivery-policy 1, email>preference-filter 1, push>pending 1, rcs>preference-filter 1, sms>preference-filter 1, web>web-notification-feed 1",
+  "k-second=ran 1 0 0 ordering.order.updated:no-adapter | processed 1 | 0/0 | email>amazon-ses 2, email>delivery-policy 1, email>preference-filter 1, push>pending 1, rcs>preference-filter 1, sms>preference-filter 1, web>web-notification-feed 1",
+  "j-native=ran 1 1 1",
+  "j-incumbent=processed 0",
+  "j-incumbent-sends=processed 1",
+  "j-native-after=ran 0 0 0",
+  "i-alone=ran 3 0 0 message:message-unreadable ordering.order.updated:no-recipient ordering.order.updated:unrenderable | 0 | email>pending 2, sms>failed 1",
+  "i-lease-lost=lease lost | 1 | pending 0 free 2, sent 1 free 1",
+  "i-slow=ran 4 4 4 | 4 | pending 0 free 1, sent 1 free 4",
+];
