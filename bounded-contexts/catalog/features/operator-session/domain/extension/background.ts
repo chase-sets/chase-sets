@@ -1,17 +1,30 @@
 import {
   closed,
   isCommand,
+  isFailureOf,
   isGrant,
   operatorEnvironments,
   operatorOrigins,
   type OperatorCommand,
   type OperatorEnvironment,
+  type OperatorFailureCode,
+  type OperatorFailureStage,
   type OperatorObservationRequest,
   type OperatorStatus,
 } from "./protocol";
-import { emptyOperatorRecord, isOperatorRecord, operatorRecordKey, type OperatorRecord } from "./record";
+import {
+  emptyOperatorRecord,
+  isOperatorFailureRecord,
+  isOperatorRecord,
+  operatorFailureKey,
+  operatorRecordKey,
+  type OperatorFailureRecord,
+  type OperatorRecord,
+} from "./record";
 import { createOperatorTransport } from "./transport";
 import { isSetNamesRequestResult, type SetNamesRequestResult } from "./set-names/probe";
+import type { SetNameAnswerFailure } from "./set-names/request";
+import type { SealedAnswer } from "./sealed-products/answer-contract";
 import type { SealedFetch } from "./sealed-products/collector";
 import { createSealedObservationDispatcher } from "./sealed-products/request";
 
@@ -19,7 +32,7 @@ export type OperatorAdapters = {
   storage: {
     restrictToTrustedContexts(): Promise<void>;
     read(key: string): Promise<unknown>;
-    write(key: string, value: OperatorRecord): Promise<void>;
+    write(key: string, value: OperatorRecord | OperatorFailureRecord): Promise<void>;
   };
   badge(required: boolean): Promise<void>;
   fetch: typeof fetch;
@@ -36,13 +49,29 @@ export type OperatorAdapters = {
   providerReadsArePaced?: boolean;
 };
 
-type Slot = { record: OperatorRecord; blocked: boolean; polling: boolean; queue: Promise<unknown> };
+type Slot = {
+  record: OperatorRecord;
+  failures: OperatorFailureRecord;
+  blocked: boolean;
+  polling: boolean;
+  queue: Promise<unknown>;
+};
 
 // Set-name failures carry only a code; sealed-product failures also name their kind.
 const reportsFailure = (body: string) => {
   const answer = JSON.parse(body) as { failure?: unknown; kind?: unknown };
   return answer.failure !== undefined || answer.kind === "failure";
 };
+// Tells Catalog the extension broke, in each answer's own closed form.
+const brokenAnswer = (kind: "set-names" | "sealed-products") =>
+  JSON.stringify(
+    kind === "set-names"
+      ? { failure: "extension-unavailable" satisfies SetNameAnswerFailure }
+      : ({ kind: "failure", code: "extension-unavailable", endpointCode: null } satisfies SealedAnswer),
+  );
+// Failures belong to the pairing they happened under.
+const failuresOf = ({ record, failures }: Slot) =>
+  failures.profileRevision === record.profileRevision ? failures.failures : [];
 
 export function createOperatorBackground(adapters: OperatorAdapters) {
   const transport = createOperatorTransport(adapters.fetch);
@@ -50,7 +79,13 @@ export function createOperatorBackground(adapters: OperatorAdapters) {
   const slots = new Map<OperatorEnvironment, Slot>(
     operatorEnvironments.map((environment) => [
       environment,
-      { record: emptyOperatorRecord(environment), blocked: false, polling: false, queue: Promise.resolve() },
+      {
+        record: emptyOperatorRecord(environment),
+        failures: { schemaVersion: 1, profileRevision: 0, failures: [] },
+        blocked: false,
+        polling: false,
+        queue: Promise.resolve(),
+      },
     ]),
   );
   const slot = (environment: OperatorEnvironment) => slots.get(environment)!;
@@ -62,6 +97,7 @@ export function createOperatorBackground(adapters: OperatorAdapters) {
       lastOutcome: current.record.lastOutcome,
       lastPushedAt: current.record.lastPushedAt,
       serverRevision: current.record.lastRevision,
+      failures: failuresOf(current),
     };
   };
   const ready = adapters.storage
@@ -78,6 +114,12 @@ export function createOperatorBackground(adapters: OperatorAdapters) {
             }
           } catch {
             current.blocked = true;
+          }
+          try {
+            const failures = await adapters.storage.read(operatorFailureKey(environment));
+            if (isOperatorFailureRecord(failures)) current.failures = failures;
+          } catch {
+            // Past failures are only shown; without them the pairing still works.
           }
         }),
       );
@@ -98,6 +140,35 @@ export function createOperatorBackground(adapters: OperatorAdapters) {
     await adapters.storage.write(operatorRecordKey(record.environment), record);
     current.record = record;
   }
+  /**
+   * Keeps the latest failure of one stage, or clears it with null. Never rejects: a failure that
+   * cannot be stored stays in memory, and never blocks the pairing it describes.
+   */
+  function note(
+    environment: OperatorEnvironment,
+    stage: OperatorFailureStage,
+    code: OperatorFailureCode | null,
+    revision?: number,
+  ): Promise<void> {
+    return serial(environment, async (current) => {
+      const { grant, profileRevision } = current.record;
+      if ((revision !== undefined && revision !== profileRevision) || (code && !grant)) return;
+      const before = failuresOf(current);
+      const kept = before.filter((failure) => !isFailureOf(stage, failure));
+      if (!code && kept.length === before.length) return;
+      current.failures = {
+        schemaVersion: 1,
+        profileRevision,
+        failures: code ? [...kept, { code, at: new Date().toISOString() }] : kept,
+      };
+      if (current.blocked) return;
+      try {
+        await adapters.storage.write(operatorFailureKey(environment), current.failures);
+      } catch {
+        // The page still shows it until the browser stops this worker.
+      }
+    });
+  }
   async function badge() {
     await adapters.badge([...slots.values()].some((current) => current.record.state === "re-pair-required"));
   }
@@ -106,10 +177,15 @@ export function createOperatorBackground(adapters: OperatorAdapters) {
     if (current.polling) return;
     current.polling = true;
     let release: (() => void) | undefined;
+    let revision: number | undefined;
     try {
       release = adapters.keepAlive?.();
+      await ready;
+      revision = current.record.profileRevision;
       // The server opens the next waiting request on each poll, so one alarm works through them all.
       while ((await answerNextRequest(environment)) && adapters.providerReadsArePaced);
+    } catch {
+      await note(environment, "poll", "poll-exception", revision);
     } finally {
       release?.();
       current.polling = false;
@@ -127,7 +203,14 @@ export function createOperatorBackground(adapters: OperatorAdapters) {
         : { grant: record.grant, profileRevision: record.profileRevision },
     );
     if (!pairing) return false;
+    const revision = pairing.profileRevision;
     const result = await transport.poll(environment, pairing.grant);
+    await note(
+      environment,
+      "poll",
+      result.outcome === "polled" || result.outcome === "grant-invalid" ? null : `poll-${result.outcome}`,
+      revision,
+    );
     const matches = ({ blocked, record }: Slot) =>
       !blocked && record.profileRevision === pairing.profileRevision && record.grant === pairing.grant;
     const clearGrant = async (current: Slot) => {
@@ -141,12 +224,21 @@ export function createOperatorBackground(adapters: OperatorAdapters) {
       });
       await badge();
     };
+    // What became of this request's answers. A replaced pairing or a refused grant is neither.
+    const delivery: { recorded: boolean; failed: "unavailable" | "refused" | "expired" | null } = {
+      recorded: false,
+      failed: null,
+    };
     const postAnswer = async (body: string, partIndex?: number): Promise<boolean> => {
       if (result.outcome !== "polled" || !result.request || result.request.kind === "market-observations") return false;
       const { requestId, expiresAt, kind } = result.request;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const flight = await serial(environment, async (current) => {
-          if (!matches(current) || Date.parse(expiresAt) <= Date.now()) return undefined;
+          if (!matches(current)) return undefined;
+          if (Date.parse(expiresAt) <= Date.now()) {
+            delivery.failed = "expired";
+            return undefined;
+          }
           return { answer: transport.postAnswer(environment, pairing.grant, kind, requestId, body, partIndex) };
         });
         if (!flight) return false;
@@ -159,6 +251,8 @@ export function createOperatorBackground(adapters: OperatorAdapters) {
         }
         if (answer.outcome !== "unavailable") {
           const recorded = answer.outcome === "recorded";
+          if (!recorded) delivery.failed = "refused";
+          else if (partIndex === undefined) delivery.recorded = true;
           if (recorded && partIndex === undefined) collected = !reportsFailure(body);
           if (recorded && kind === "sealed-products" && partIndex === undefined)
             await serial(environment, async (current) => {
@@ -168,6 +262,7 @@ export function createOperatorBackground(adapters: OperatorAdapters) {
         }
         const delay = Math.max(250, answer.retryAt - Date.now());
         if (attempt > 0 || delay > 2_000 || Date.now() + delay >= Date.parse(expiresAt)) {
+          delivery.failed = "unavailable";
           if (answer.retryAt > Date.now())
             await serial(environment, async (current) => {
               if (matches(current)) await write(current, { ...current.record, nextAttemptAt: answer.retryAt });
@@ -185,9 +280,14 @@ export function createOperatorBackground(adapters: OperatorAdapters) {
         await clearGrant(current);
       } else if (result.outcome === "unavailable" && result.retryAt > Date.now()) {
         await write(current, { ...record, nextAttemptAt: result.retryAt });
-      } else if (result.outcome === "polled" && result.request && Date.parse(result.request.expiresAt) > Date.now()) {
+      } else if (result.outcome === "polled" && result.request) {
         const request = result.request;
+        if (Date.parse(request.expiresAt) <= Date.now()) {
+          delivery.failed = "expired";
+          return;
+        }
         return {
+          kind: request.kind,
           finished:
             request.kind === "sealed-products" && dispatchSealed
               ? dispatchSealed(request, postAnswer, () => matches(current))
@@ -197,13 +297,23 @@ export function createOperatorBackground(adapters: OperatorAdapters) {
         };
       }
     });
-    await dispatch?.finished;
+    try {
+      await dispatch?.finished;
+    } catch {
+      await note(environment, "dispatch", "dispatch-exception", revision);
+      if (dispatch && dispatch.kind !== "market-observations" && !delivery.recorded)
+        await postAnswer(brokenAnswer(dispatch.kind));
+      // The next request waits for the next alarm, as after any other failure.
+      return false;
+    }
+    if (delivery.recorded) await note(environment, "dispatch", null, revision);
+    else if (delivery.failed) await note(environment, "dispatch", `dispatch-${delivery.failed}`, revision);
     return collected;
   }
   async function command(command: OperatorCommand): Promise<OperatorStatus> {
     const environment = command.environment;
     if (command.action === "poll-now") {
-      void poll(environment).catch(() => undefined);
+      void poll(environment);
       await ready;
       return status(environment);
     }

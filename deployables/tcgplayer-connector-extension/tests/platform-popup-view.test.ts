@@ -1,9 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  catalogFailureMessages,
+  catalogFailures,
   createStatusRelay,
   frameHeight,
   pairingFailureMessages,
   popupFrame,
+  readCatalog,
   sellerView,
   workRefusedView,
 } from "../src/platform-popup-view";
@@ -74,5 +77,38 @@ describe("platform-popup-view", () => {
     expect(frameHeight(10)).toBe(popupFrame.minHeight);
     expect(frameHeight(5000)).toBe(popupFrame.maxHeight);
     for (const value of [Number.NaN, Infinity, -1, 0, "300", null]) expect(frameHeight(value)).toBeNull();
+  });
+
+  it("names each Catalog environment's failures in words, and shows only the closed codes", () => {
+    const at = "2026-11-01T12:00:00.000Z";
+    for (const [code, message] of Object.entries(catalogFailureMessages)) {
+      expect(message).not.toMatch(/[_{}]|error|code/i);
+      const [line, ...rest] = catalogFailures([{ state: "idle", failures: [] }, { failures: [{ code, at }] }]);
+      expect(line).toMatch(/^production, .*2026/);
+      expect(line?.endsWith(`: ${message}`)).toBe(true);
+      expect(rest).toEqual([]);
+    }
+    const both = catalogFailures([
+      { failures: [{ code: "poll-refused", at }] },
+      { failures: [{ code: "dispatch-exception", at }] },
+    ]);
+    expect(both.map((line) => line.split(",")[0])).toEqual(["staging", "production"]);
+    for (const failure of [
+      { code: "https://provider.invalid/", at },
+      { code: "toString", at },
+      { code: "poll-refused", at: "yesterday" },
+      null,
+    ])
+      expect(catalogFailures([{ failures: [failure] }, null])).toEqual([]);
+    expect(catalogFailures([{ state: "unavailable" }, { failures: "poll-refused" }])).toEqual([]);
+  });
+
+  it("still shows one Catalog environment when the other's status cannot be read", async () => {
+    const send = vi.fn(async ({ environment }: { environment: string }) => {
+      if (environment === "staging") throw new Error("no answer");
+      return { state: "idle" };
+    });
+    expect(await readCatalog(send)).toEqual([{ state: "unavailable" }, { state: "idle" }]);
+    expect(send).toHaveBeenCalledTimes(2);
   });
 });

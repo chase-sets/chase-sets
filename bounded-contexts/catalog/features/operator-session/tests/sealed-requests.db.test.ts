@@ -232,6 +232,20 @@ describeDb("durable Scope Sync sealed requests", () => {
     ]);
   });
 
+  it("fails the child at once, as reported by the extension, when the extension broke before it had a result", async () => {
+    const h = await harness();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const failure = { kind: "failure", code: "extension-unavailable", endpointCode: null };
+    expect(await (await h.send(JSON.stringify(failure))).json()).toEqual(failure);
+    expect(await h.settle()).toMatchObject({
+      status: "failed",
+      units: [{ state: "failed", errorMessage: "extension-unavailable" }],
+    });
+    expect(failureLines(warn)).toEqual([
+      expect.objectContaining({ failureCode: "extension-unavailable", reason: "extension-reported" }),
+    ]);
+  });
+
   it("keeps and logs the value-free response shape the extension reports", async () => {
     const h = await harness();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

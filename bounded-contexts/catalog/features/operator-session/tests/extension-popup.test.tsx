@@ -8,7 +8,14 @@ import { probeTcgplayerSetNames, serializeSetNamesProbeReport } from "../domain/
 
 afterEach(() => cleanup());
 
-const status = { paired: false, state: "unpaired" as const, lastOutcome: null, lastPushedAt: null, serverRevision: 0 };
+const status = {
+  paired: false,
+  state: "unpaired" as const,
+  lastOutcome: null,
+  lastPushedAt: null,
+  serverRevision: 0,
+  failures: [],
+};
 const validBody = {
   errors: [],
   results: [
@@ -57,6 +64,35 @@ describe("TCGplayer SetNames popup states", () => {
     expect(screen.getByRole("button", { name: "Run probe" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /collect|post|sealed/i })).toBeNull();
   });
+
+  it("shows what the background's last failed poll and failed work were, for the chosen environment", async () => {
+    const request = vi.fn(async ({ environment }: { environment: string }) => ({
+      ...status,
+      paired: true,
+      state: "idle" as const,
+      failures:
+        environment === "staging"
+          ? [
+              { code: "poll-unavailable" as const, at: "2026-11-01T12:00:00.000Z" },
+              { code: "dispatch-exception" as const, at: "2026-11-01T12:05:00.000Z" },
+            ]
+          : [],
+    }));
+    render(
+      <ChaseRoot>
+        <OperatorExtensionPopup request={request} />
+      </ChaseRoot>,
+    );
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+    const [poll, work] = screen.getAllByRole("alert").map((alert) => alert.textContent);
+    expect(poll).toMatch(/2026.*: Chase Sets couldn't be reached, so no work was picked up\.$/);
+    expect(work).toMatch(/2026.*: The extension hit a problem while doing the work, so there is no result\.$/);
+    fireEvent.change(screen.getByLabelText("Environment"), { target: { value: "production" } });
+    await waitFor(() => expect(request).toHaveBeenLastCalledWith({ action: "status", environment: "production" }));
+    await waitFor(() => expect(screen.getByText("Paired. Session forwarding is ready.")).toBeTruthy());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("starts empty only after all product-line inputs are cleared and disables Run", async () => {
     await mount();
     for (const input of screen

@@ -60,6 +60,13 @@ product line or mapped set. Run now wakes the same poller and does not submit
 a set or approve a request. The separate SetNames probe remains available for
 diagnostics and does not post observations.
 
+A failed check for work, or failed work, is kept per environment as a fixed code
+and a time (`operatorFailureCodes` in Catalog's extension protocol), never as
+error text, and is shown in the popup until the next check or recorded answer
+succeeds. When the extension itself breaks during a request it answers
+`extension-unavailable`, so Catalog fails that job at once instead of waiting
+for its deadline. A failure never brings the next poll forward.
+
 The worker calls only the existing SetNames, sealed search and sealed detail
 endpoints, with omitted credentials, fixed timeouts, bounded reads and paced
 sealed requests. It never reads or writes provider cookies or logs secrets.

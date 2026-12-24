@@ -84,6 +84,9 @@ connector. Pairing is per environment; unpairing revokes the grant, not the
 browser/provider session. The popup cannot read stored grants or cookies. Its
 Run now control wakes the same service-worker poll as the scheduled alarm; it
 does not choose or approve the work. The separate SetNames probe is diagnostic.
+When its last check for work or its last piece of work failed, the extension
+shows that per environment as one of a few fixed reasons and a time, until the
+next check or recorded answer succeeds. It keeps no error text.
 
 - `Catalog observation request` is a durable, grant-bound offer for one
   browser-only Scope Sync child: either refresh SetNames for a product line or
