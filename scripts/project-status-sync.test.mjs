@@ -1216,6 +1216,16 @@ describe("Project GraphQL transport", () => {
     );
     expect(fetch).toHaveBeenCalledTimes(1);
   });
+
+  it("names GitHub's error type once without its message, so a token missing a scope is recognizable", async () => {
+    const denied = { type: "INSUFFICIENT_SCOPES", message: "unsafe diagnostic body" };
+    const errors = [denied, denied, { type: "unsafe diagnostic body" }];
+    const fetch = vi.fn().mockResolvedValue(Response.json({ errors }));
+    await expect(graphql(ITEMS_QUERY, variables, "synthetic-token", fetch)).rejects.toThrow(
+      /^Project GraphQL project items: missing data or GraphQL errors INSUFFICIENT_SCOPES \(HTTP 200\)$/,
+    );
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("authoritative collection completeness", () => {

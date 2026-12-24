@@ -132,7 +132,7 @@ const reviewedSiteContexts = {
     "d9afa69618c0fc844e2b6c82bd1ad7b74784eeea07b3a975b78721852ef879d6",
   "scripts/merge-qualification.mjs": "b04be2a584d6aa22fe04bc464f65a1bb317c9f62393c447d4e4a66daadfd1e3e",
   "scripts/platform-smoke.mjs": "679d7002ce663bfff8bd89e01d812042356dae56242f7a461aca8470ecd20723",
-  "scripts/project-status-sync.mjs": "3b138846928a499c5023cfba18c9e949a7fb9a741610fbfa4d93b28e909f6d27",
+  "scripts/project-status-sync.mjs": "d252047a30e103137afaf7838ab13af78e13926272cca8a85509e3087b3f2acc",
   "scripts/provider-object-disposition/browser-boundary/bootstrap.mjs":
     "f80e3e9f0740b6ad3dd65abd4390807146f896f57abae2edb2bcaff8b146d349",
   "scripts/provider-webhook-lifecycle.mjs": "60348f37a131d7b5e12d49396282334dd776a15bb4a75476efcb88cb774ea9f9",

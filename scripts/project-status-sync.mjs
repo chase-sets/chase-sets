@@ -300,7 +300,16 @@ export async function graphql(query, variables, token, fetchImplementation = glo
       throw new Error(`Project GraphQL ${operation}: invalid JSON (HTTP ${response.status})`);
     }
     if (!payload?.data || typeof payload.data !== "object" || Array.isArray(payload.data) || payload.errors) {
-      throw new Error(`Project GraphQL ${operation}: missing data or GraphQL errors (HTTP ${response.status})`);
+      // GitHub answers a missing token scope with HTTP 200 and a typed error.
+      // Report the fixed type code; messages can quote board content.
+      const types = [payload?.errors ?? []]
+        .flat()
+        .map((error) => error?.type)
+        .filter((type) => /^[A-Z_]{1,64}$/.test(type));
+      const detail = types.length > 0 ? ` ${[...new Set(types)].join(", ")}` : "";
+      throw new Error(
+        `Project GraphQL ${operation}: missing data or GraphQL errors${detail} (HTTP ${response.status})`,
+      );
     }
     return payload.data;
   }
