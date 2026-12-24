@@ -1593,7 +1593,8 @@ async function shippingAddresses(js, theme, forcedColors = "none") {
 
   const work = cards.nth(1);
   await work.getByText("Edit address", { exact: true }).tap();
-  await expect(work.getByLabel("City")).toHaveValue("Austin");
+  await expect(work.getByLabel("City", { exact: true })).toHaveValue("Austin");
+  await expect(work.getByLabel("Label", { exact: true })).toHaveAccessibleDescription(/We use the name and city/);
   for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     assert(await fits(), "editing an address fits at " + width);

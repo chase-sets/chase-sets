@@ -3,6 +3,7 @@
 //! its address as it is written on a label and what can be done with it, and the same labelled fields
 //! to add or change one.
 use corten::{form::Within, prelude::*, view::Id};
+use platform::ui::{field::Field, input::Input, select::Select, textarea::Textarea};
 
 /// Places under their title, one card each. `id` names the list for the page's outline.
 #[component(css = PlaceCard)]
@@ -85,8 +86,7 @@ pub enum Kind {
     Area,
 }
 
-/// A labelled input, its error next to it. The error is outside the label, so it is not part of
-/// the input's name (it describes it).
+/// A labelled input with its hint and its error, drawn by the kit's `Field`.
 #[component(css = PlaceCard)]
 pub fn PlaceField<'a, I: Id>(
     label: &'a str,
@@ -104,20 +104,20 @@ pub fn PlaceField<'a, I: Id>(
         Kind::Text | Kind::Area => "text",
     };
     html! {
-        <div class={Field}>
-            <label class={Field}>
-                <span class={Label}>{label}</span>
-                if matches!(kind, Kind::Area) {
-                    <textarea name={name} rows="2" required={required} {..errors.aria(name)}>{value}</textarea>
-                } else {
-                    <input type={input} name={name} value={value} autocomplete={auto} required={required} {..errors.aria(name)}>
-                }
-                if let Some(hint) = hint {
-                    <span class={Hint}>{hint}</span>
-                }
-            </label>
-            {errors.message(name)}
-        </div>
+        <Field id={errors.id(name)} label={label} hint={hint.unwrap_or_default()} error={errors.message(name)}>
+            if matches!(kind, Kind::Area) {
+                <textarea class={Textarea {}} rows="2" required={required} {..errors.control(name).hint()}>{value}</textarea>
+            } else {
+                <input
+                    class={Input {}}
+                    type={input}
+                    value={value}
+                    autocomplete={auto}
+                    required={required}
+                    {..errors.control(name).hint()}
+                >
+            }
+        </Field>
     }
 }
 
@@ -131,12 +131,8 @@ pub fn PlaceChoice<'a, I: Id, C: Render>(
     children: C,
 ) -> impl Render {
     html! {
-        <div class={Field}>
-            <label class={Field}>
-                <span class={Label}>{label}</span>
-                <select name={name} autocomplete={auto} required {..errors.aria(name)}>{children}</select>
-            </label>
-            {errors.message(name)}
-        </div>
+        <Field id={errors.id(name)} label={label} hint="" error={errors.message(name)}>
+            <select class={Select {}} autocomplete={auto} required {..errors.control(name).hint()}>{children}</select>
+        </Field>
     }
 }

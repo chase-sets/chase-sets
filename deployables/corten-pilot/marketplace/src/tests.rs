@@ -13108,7 +13108,7 @@ async fn the_addresses_page_shows_each_address_with_its_actions() {
     assert!(html.contains(r#"autocomplete="postal-code""#), "{html}");
     assert_eq!(html.matches(ATTEMPT_INPUT).count(), 6, "every write form carries an attempt: {html}");
     assert!(!html.contains(r#"<details class="fold__fold" open>"#), "adding and editing wait until they are wanted: {html}");
-    assert!(shown.contains("Remove this address? You won't be able to choose it at checkout."), "{shown}");
+    assert!(shown.contains("Remove this address? You won&#39;t be able to choose it at checkout."), "{shown}");
     let takes_over = "Your most recently updated address becomes the default.";
     assert_eq!(shown.matches(takes_over).count(), 1, "only removing the default moves it: {shown}");
 }
@@ -13163,7 +13163,10 @@ async fn a_refused_address_says_why_in_its_form_with_a_new_attempt() {
     let (status, _, html) = pilot.send(post(ADDRESSES, "addresser", &address_body(ATTEMPT, "1 Test Way", ""), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("City is required."), "{}", text(&html));
-    assert!(html.contains(r#"name="city" value="" autocomplete="address-level2" required aria-invalid="true""#), "{html}");
+    assert!(
+        html.contains(r#"value="" autocomplete="address-level2" required id="add-form-city" name="city" aria-invalid="true""#),
+        "{html}"
+    );
     assert!(html.contains(r#"value="Office""#), "what was sent is kept: {html}");
     assert_ne!(drawn_attempt(&html), ATTEMPT, "drawn with a new attempt");
 
@@ -21511,7 +21514,7 @@ async fn a_refused_withdrawal_says_why_and_a_lost_answer_is_asked_about() {
     // Superseded: Identity's rule, a refusal that recorded nothing.
     let (status, _, html) = pilot.send(refused(format!("intent=withdraw&attempt={ATTEMPT}&consent_id=cns_privacy_old"))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(html.contains("No change was recorded"), "{html}");
+    assert!(html.contains("Nothing was changed"), "{html}");
 
     // No answer that says what happened: the lookup settles it, or the page asks again with Withdraw off.
     let (status, headers, _) =
@@ -21522,7 +21525,7 @@ async fn a_refused_withdrawal_says_why_and_a_lost_answer_is_asked_about() {
     let to = headers[header::LOCATION].to_str().unwrap().to_owned();
     assert_eq!(to, format!("/account/consents?check={CHECK_DOWN}&target=cns_terms"));
     let (_, _, html) = pilot.send(get(&to, Some("buyer"))).await;
-    assert!(html.contains("We could not confirm the result") && html.contains("Check again"), "{html}");
+    assert!(html.contains("We could not confirm your change") && html.contains("Check again"), "{html}");
     let dialog = html.find(r#"id="withdraw-consent-dialog-cns_terms""#).unwrap();
     assert!(
         html[dialog..].split("</dialog>").next().unwrap().contains(" disabled>"),
@@ -21532,7 +21535,7 @@ async fn a_refused_withdrawal_says_why_and_a_lost_answer_is_asked_about() {
     assert!(!html[other..].split("</dialog>").next().unwrap().contains(" disabled>"), "another consent's is not: {html}");
     let (status, _, html) = pilot.send(refused(format!("intent=withdraw&attempt={NO_RECORD}&consent_id=cns_terms"))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "the lookup says nothing was recorded");
-    assert!(html.contains("No change was recorded"), "{html}");
+    assert!(html.contains("Nothing was changed"), "{html}");
 }
 
 const MONEY: &str = "/account/desk/money";
@@ -23296,7 +23299,7 @@ async fn a_refused_team_write_says_so_and_a_lost_answer_is_asked_about() {
     let body = format!("intent=change-role&attempt={ATTEMPT}&membership_id=mbr_owner&role_key=viewer");
     let (status, _, html) = pilot.send(post(TEAM, "teamer", &body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(html.contains("No change was recorded"), "{html}");
+    assert!(html.contains("Nothing was changed"), "{html}");
     // A refused invite is drawn again with what was typed.
     let body = format!("intent=create-invitation&attempt={ATTEMPT}&email=bad%40chasesets.test&role_key=fulfillment");
     let (status, _, html) = pilot.send(post(TEAM, "teamer", &body, false)).await;
@@ -23307,7 +23310,7 @@ async fn a_refused_team_write_says_so_and_a_lost_answer_is_asked_about() {
     let body = format!("intent=create-invitation&attempt={ATTEMPT}&email=taken%40chasesets.test");
     let (status, _, html) = pilot.send(post(TEAM, "teamer", &body, false)).await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(html.contains("The account changed"), "{html}");
+    assert!(html.contains("Something changed since you opened this page"), "{html}");
     // An out-of-date form and an intent the page does not offer send nothing.
     let before = team_writes(&pilot).len();
     let (status, _, html) = pilot.send(post(TEAM, "teamer", "intent=revoke&attempt=nope&membership_id=mbr_owner", false)).await;
@@ -23327,7 +23330,7 @@ async fn a_refused_team_write_says_so_and_a_lost_answer_is_asked_about() {
     let to = headers["location"].to_str().unwrap().to_owned();
     assert_eq!(to, format!("/account/team?check={CHECK_DOWN}&action=revoke&target=mbr_owner"));
     let (_, _, html) = pilot.send(get(&to, Some("teamer"))).await;
-    assert!(html.contains("We could not confirm the result") && html.contains("Check again"), "{html}");
+    assert!(html.contains("We could not confirm your change") && html.contains("Check again"), "{html}");
     let dialog = html.find(r#"id="revoke-member-dialog-mbr_owner""#).unwrap();
     assert!(
         html[dialog..].split("</dialog>").next().unwrap().contains(" disabled>"),
@@ -23336,7 +23339,7 @@ async fn a_refused_team_write_says_so_and_a_lost_answer_is_asked_about() {
     let body = format!("intent=revoke&attempt={NO_RECORD}&membership_id=mbr_owner");
     let (status, _, html) = pilot.send(post(TEAM, "teamer", &body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "the lookup says nothing was recorded, as a refusal does");
-    assert!(html.contains("No change was recorded"), "{html}");
+    assert!(html.contains("Nothing was changed"), "{html}");
 }
 
 #[tokio::test]

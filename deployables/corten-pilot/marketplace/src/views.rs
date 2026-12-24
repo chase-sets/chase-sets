@@ -237,6 +237,9 @@ pub const INVENTORY: &[Component] = &[
     Recovery,
     handlers::COMPONENT,
     Fold,
+    platform::ui::field::Field,
+    platform::ui::select::Select,
+    platform::ui::textarea::Textarea,
     PlaceCard,
     LocationCard,
     DecisionCard,
@@ -327,8 +330,17 @@ pub const NOTIFICATIONS: &[Component] = &[NotificationPage];
 
 /// The account's shipping addresses (`/account/shipping-addresses`): its cards, folds
 /// and dialog. No script: each address's Remove opens its dialog with `command="show-modal"`.
-pub const ADDRESSES: &[Component] =
-    &[PlaceCard, Fold, platform::ui::alert::Alert, platform::ui::checkbox::Checkbox, platform::ui::dialog::Dialog, AddressPage];
+pub const ADDRESSES: &[Component] = &[
+    platform::ui::field::Field,
+    platform::ui::select::Select,
+    platform::ui::textarea::Textarea,
+    platform::ui::alert::Alert,
+    platform::ui::checkbox::Checkbox,
+    platform::ui::dialog::Dialog,
+    PlaceCard,
+    Fold,
+    AddressPage,
+];
 
 /// The user's security page (`/account/security`): its stylesheet and corten-ui's Copy for a new
 /// secret. Revoke's dialog opens with `command="show-modal"`, which needs no script.
