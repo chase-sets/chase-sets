@@ -7,8 +7,7 @@ use chase_sets_projection_runner::{
         Audit, Handler,
         append::{Context, Decided, now},
         job::{Schedule, Write},
-        steps::{Steps, run_steps_fenced},
-        sweeps::Failed,
+        steps::{Fault, Steps, Tally, run_steps_fenced},
     },
 };
 use serde_json::json;
@@ -220,86 +219,9 @@ struct Purchase {
     key: String,
 }
 
-/// Why an item was not settled.
-enum Fault {
-    /// Itself, for a reason that is short and safe to log.
-    Failed(String),
-    /// The pass must end.
-    Ends(Error),
-}
-
-impl From<Error> for Fault {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Lease | Error::Drain => Self::Ends(error),
-            Error::Handler | Error::State => Self::Failed("record-refused".into()),
-            _ => Self::Failed("record-unavailable".into()),
-        }
-    }
-}
-
-impl From<chase_sets_easypost::Error> for Fault {
-    fn from(error: chase_sets_easypost::Error) -> Self {
-        use chase_sets_easypost::Error;
-        Self::Failed(match error {
-            Error::Unreachable => "carrier-unreachable".into(),
-            Error::Refused(status) => format!("carrier-refused-{status}"),
-            Error::Unreadable => "carrier-unreadable".into(),
-        })
-    }
-}
-
 /// A return whose facts are not what the incumbent writes, or that has moved on.
 fn refused(_: Refused) -> Error {
     Error::Handler
-}
-
-/// What a pass did so far.
-struct Tally {
-    due: u64,
-    ran: u64,
-    acted: u64,
-    failed: Vec<Failed>,
-}
-
-impl Tally {
-    fn of(due: usize) -> Self {
-        Self {
-            due: due as u64,
-            ran: 0,
-            acted: 0,
-            failed: Vec::new(),
-        }
-    }
-
-    /// Counts what came of one item. An error ends the pass.
-    fn count(&mut self, item: &str, settled: Result<bool, Fault>) -> Result<(), Error> {
-        match settled {
-            Ok(acted) => {
-                self.ran += 1;
-                self.acted += u64::from(acted);
-            }
-            Err(Fault::Ends(error)) => return Err(error),
-            Err(Fault::Failed(code)) => self.failed.push(Failed {
-                item: item.to_owned(),
-                code: Some(code),
-            }),
-        }
-        Ok(())
-    }
-}
-
-impl From<Tally> for Done {
-    fn from(tally: Tally) -> Self {
-        let Tally {
-            due, ran, acted, ..
-        } = tally;
-        Self {
-            pass: JobPass::Ran { due, ran, acted },
-            failed: tally.failed,
-            amounts: Vec::new(),
-        }
-    }
 }
 
 fn stream(return_id: &str) -> String {
@@ -374,7 +296,7 @@ async fn expire(
     let refund = match refund {
         Err(error) => {
             fail(steps, &operation, VOID_FAILED, &at).await?;
-            return Err(error.into());
+            return Err(Fault::Failed(error.code()));
         }
         // The label was used, so its parcel may be on the way. An expired return
         // would refuse its scans.
@@ -426,7 +348,7 @@ async fn reconcile(
     let label = match found {
         Err(error) => {
             put_back(steps, &purchase.operation, &at).await?;
-            return Err(error.into());
+            return Err(Fault::Failed(error.code()));
         }
         Ok(None) => {
             fail(steps, &purchase.operation, NOT_PURCHASED, &at).await?;
