@@ -110,6 +110,7 @@ pub mod contexts;
 pub mod drain;
 mod group;
 mod group_recovery;
+pub mod handoffs;
 pub mod job;
 mod lease;
 #[cfg(feature = "measures")]
@@ -127,6 +128,7 @@ pub mod steps;
 pub mod sweeps;
 pub(crate) mod target;
 pub mod tasks;
+pub mod terminal_recovery;
 pub use group::{GroupApplied, MemberPass, Members, run_group_fenced};
 pub use group_recovery::{GroupRecovered, GroupRecovery, recover_group_fenced, retry_group_fenced};
 pub use lease::{run_fenced, run_once};

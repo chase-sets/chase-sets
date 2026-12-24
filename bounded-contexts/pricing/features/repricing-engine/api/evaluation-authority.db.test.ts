@@ -27,11 +27,17 @@ import {
   type PgQueryable,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
+import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { module as pricingModule } from "../../../index";
 import { createPricingPlatformPolicyStore } from "../../../support/runtime-support/services";
 import { repricingPlatformSelector } from "./evaluation-authority";
 import { evaluationDigest, type EvaluationBinding } from "../domain/evaluation-authority";
 import { evaluationOwnerIdentity } from "./evaluation-owner-inputs";
+import {
+  nativeRecoveryConfiguration,
+  recoveryDatabaseScope,
+  startNativeRecovery,
+} from "./evaluation-recovery-native.test-support";
 import { reserveDailyChangesInTransaction } from "../read-model/daily-change-budget";
 import { dryRunBody, dryRunContext } from "../tests/dry-run-fixture";
 import { recordProductRoundDirection } from "../read-model/product-round-state";
@@ -40,6 +46,7 @@ import { repricingEnginePolicy } from "../domain/policy";
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is required.");
 const describeDb = databaseUrl ? describe : describe.skip;
+const nativeRunner = nativeRecoveryConfiguration();
 const names = ["pricing", "marketplace", "inventory", "catalog"] as const;
 const accountId = "acc_exact_synthetic";
 const catalogItemId = "cat_exact_synthetic";
@@ -94,11 +101,14 @@ function previousClock(pool: PgTransactionalPool, time = previousTime): PgTransa
 describeDb("Pricing Evaluated Decision with separate owner stores", () => {
   let pools: Readonly<Record<(typeof names)[number], PgTransactionalPool>>;
   let pricingUrl: string;
+  // With the native job's fixture configured, it takes every recovery pass that no test stops partway.
+  let native: Awaited<ReturnType<typeof startNativeRecovery>> | undefined;
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(databaseUrl!, names, "synthetic_evaluated_decision");
+    const urls = createMultiContextTestDatabaseUrls(databaseUrl!, names, recoveryDatabaseScope);
     pricingUrl = urls.pricing;
     await ensureMultiContextTestDatabases(databaseUrl!, urls);
     pools = createMultiContextTestPools(urls);
+    if (nativeRunner) native = await startNativeRecovery(nativeRunner, databaseUrl!, urls);
   });
   beforeEach(async () => {
     await resetMultiContextTestSchemas(pools);
@@ -106,8 +116,12 @@ describeDb("Pricing Evaluated Decision with separate owner stores", () => {
     await bootstrapContextDatabase(marketplaceModule, pools.marketplace);
     await pools.inventory.query(inventoryModule.schemaSql);
     await bootstrapContextDatabase({ contextName: "catalog", schemaSql: "" }, pools.catalog);
+    await native?.grant(pools);
   });
-  afterAll(async () => closeMultiContextTestPools(pools));
+  afterAll(async () => {
+    await native?.close();
+    await closeMultiContextTestPools(pools);
+  });
 
   async function fixture(ownScope = dryRunBody.scope, maxChangesPerDay = 1, rules = dryRunBody.rules) {
     const identity = await evaluationOwnerIdentity(pools.marketplace, "marketplace");
@@ -306,6 +320,14 @@ describeDb("Pricing Evaluated Decision with separate owner stores", () => {
     throw new Error(`Unexpected recovery error for ${id}`, { cause: error });
   };
 
+  /** One whole recovery pass of the runtime under test. */
+  async function recover(f: Fixture, reportFailure: (id: string, error: unknown) => void = unexpected) {
+    if (!native) return f.restart().recoverExpiredDecisions(reportFailure);
+    const pass = await native.run();
+    for (const id of pass.failed) reportFailure(id, undefined);
+    return pass.recovered;
+  }
+
   async function decision(requestId: string) {
     return (
       await pools.pricing.query<{
@@ -440,9 +462,8 @@ describeDb("Pricing Evaluated Decision with separate owner stores", () => {
     await bootstrapContextDatabase(marketplaceModule, pools.marketplace);
     expect(await witnessFact(deleted.requestId)).toMatchObject({ status: "SEEN" });
     expect(await charge()).toBe(6);
-    const runner = f.restart();
-    expect(await runner.recoverExpiredDecisions(unexpected)).toBe(1);
-    expect(await runner.recoverExpiredDecisions(unexpected)).toBe(0);
+    expect(await recover(f)).toBe(1);
+    expect(await recover(f)).toBe(0);
     expect(await charge()).toBe(5);
     expect(await charge(unexpired.preparationNotBefore!.slice(0, 10))).toBe(1);
     expect(await terminalFact(eligible.requestId)).toEqual({ status: "ABORTED", binding: eligible });
@@ -512,7 +533,7 @@ describeDb("Pricing Evaluated Decision with separate owner stores", () => {
       }
       expect(await witnessFact(original.requestId)).toMatchObject({ status: "SEEN" });
       expect(await registerRequestTerminalWitness(pools.marketplace, original)).toBeUndefined();
-      expect(await f.restart().recoverExpiredDecisions(unexpected)).toBe(0);
+      expect(await recover(f)).toBe(0);
       expect((await decision(original.requestId)).status).toBe("PREPARED");
     }
   });
@@ -692,7 +713,7 @@ describeDb("Pricing Evaluated Decision with separate owner stores", () => {
             expect(await charge()).toBe(1);
           }
         }
-        expect(await f.restart().recoverExpiredDecisions(unexpected)).toBe(prefix < 8 ? 1 : 0);
+        expect(await recover(f)).toBe(prefix < 8 ? 1 : 0);
         await assertDrained(original);
         expect(await charge()).toBe(0);
       }
@@ -730,7 +751,7 @@ describeDb("Pricing Evaluated Decision with separate owner stores", () => {
       expect((await decision(original.requestId)).status).toBe("RECOVERING");
       expect(await charge()).toBe(1);
 
-      overlapping = f.restart().recoverExpiredDecisions(unexpected);
+      overlapping = recover(f);
       await waitForBlockedClient(catalog);
       secondTakeover = f.restart().recoverExpiredDecisions(unexpected);
       expect(await charge()).toBe(1);
@@ -835,9 +856,13 @@ describeDb("Pricing Evaluated Decision with separate owner stores", () => {
           );
           break;
       }
-      const during = () => f.restart().recoverExpiredDecisions((_id, error) => errors.push(error));
-      await during();
-      await during();
+      const during = async (pass: (report: (id: string) => void) => Promise<number>) => {
+        const failed: string[] = [];
+        return { recovered: await pass((id) => failed.push(id)), failed };
+      };
+      const incumbent = await during((report) => f.restart().recoverExpiredDecisions(report));
+      expect(await during((report) => recover(f, report)), kind).toEqual(incumbent);
+      expect(incumbent.failed.includes(id), kind).toBe(kind === "missing-counter" || kind === "zero-counter");
       expect((await decision(id)).status, kind).toBe("RECOVERING");
       expect(await charge(day), kind).toBe(checkBudget ? 1 : kind === "zero-counter" ? 0 : undefined);
       if (kind === "wrong-day") expect(await charge("2026-01-31")).toBe(2);
@@ -854,8 +879,8 @@ describeDb("Pricing Evaluated Decision with separate owner stores", () => {
     }
     const day = "2026-01-21";
     const neverReserved = await preOpenCrash(f, await f.request("never-reserved"), true, `${day}T12:00:00.000Z`);
-    await f.restart().recoverExpiredDecisions(unexpected);
-    await f.restart().recoverExpiredDecisions(unexpected);
+    await recover(f);
+    await recover(f);
     await assertDrained(neverReserved);
     expect(await charge(day)).toBe(0);
   });
@@ -900,7 +925,14 @@ describeDb("Pricing Evaluated Decision with separate owner stores", () => {
       }
       return run();
     });
+    // The native pass meets the same failure in the stored row.
+    if (native)
+      await pools.pricing.query("UPDATE pricing_evaluated_decisions SET evidence_hash = $2 WHERE request_id = $1", [
+        failing.requestId,
+        "0".repeat(64),
+      ]);
     const run = async () => {
+      if (native) return recover(f, (id) => errors.push(id));
       calls.clear();
       const count = await f.restart({ pricing: refused }).recoverExpiredDecisions((id, error) => {
         expect(error).toBe(stopped);
@@ -919,10 +951,63 @@ describeDb("Pricing Evaluated Decision with separate owner stores", () => {
     expect(await saved()).toBe(key(70));
     await assertDrained(last);
     expect(await run()).toBe(0);
-    expect(calls.has(failing.requestId)).toBe(true);
+    if (!native) expect(calls.has(failing.requestId)).toBe(true);
     expect(errors).toEqual([failing.requestId, failing.requestId]);
     expect((await decision(unexpired.requestId)).status).toBe("PREPARED");
   });
+
+  it.skipIf(!nativeRunner)(
+    "claims its schedule under the worker's lease and goes on where its time ended",
+    async () => {
+      const f = await fixture(dryRunBody.scope, 10);
+      const key = (sequence: number) => sequence.toString(16).padStart(64, "0");
+      const crashed = [];
+      for (let i = 1; i <= 6; i++)
+        crashed.push(await preOpenCrash(f, await f.request(`late-${i}`, f.identity, catalogItemId, key(i))));
+      const { control, receipt } = native!;
+      const name = "pricing.evaluated-decision-recovery";
+      await control.query("DELETE FROM platform_scheduled_runners");
+      const lease = createPostgresWorkerLeasePort(control);
+      const held = await tryRunWithRenewedLease(
+        lease,
+        {
+          leaseName: `job:${name}`,
+          ownerId: "evaluated-decision-recovery-incumbent",
+          ttlMs: 20_000,
+          renewIntervalMs: 1_500,
+        },
+        () => receipt(60_000),
+      );
+      expect(held).toMatchObject({ acquired: true, result: "contended" });
+
+      // Each decision waits five seconds for a lock it does not get, so half the pass's time is over after four.
+      const holder = await pools.marketplace.connect();
+      try {
+        await holder.query("BEGIN");
+        await holder.query("LOCK TABLE event_request_terminal_witnesses IN ACCESS EXCLUSIVE MODE");
+        const reached = [1, 2, 3, 4].map((i) => ` decision.${key(i)}`).join("");
+        expect(await receipt(60_000)).toBe(`ran 6 0 0${reached}`);
+      } finally {
+        await holder.query("ROLLBACK");
+        holder.release();
+      }
+      const cursor = await pools.pricing.query(
+        "SELECT last_request_id FROM pricing_evaluated_decision_recovery_cursor",
+      );
+      expect(cursor.rows).toEqual([{ last_request_id: key(4) }]);
+      const schedule = await control.query(
+        `SELECT runner_name, interval_ms, last_completed_at >= last_started_at AS completed FROM platform_scheduled_runners`,
+      );
+      expect(schedule.rows).toEqual([{ runner_name: name, interval_ms: 60_000, completed: true }]);
+      expect(await receipt(60_000)).toBe("not due");
+
+      await control.query("UPDATE platform_scheduled_runners SET next_run_at = now()");
+      expect(await receipt(1)).toBe("ran 2 2 2");
+      expect(await receipt(1)).toBe("ran 4 4 4");
+      for (const binding of crashed) await assertDrained(binding);
+      expect(await charge()).toBe(0);
+    },
+  );
 
   function platformWrite(suffix: string, expectedVersion: AppendToStreamInput["expectedVersion"]): AppendToStreamInput {
     return {
