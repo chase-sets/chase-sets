@@ -1534,6 +1534,17 @@ describe("money movement adapters", () => {
       expect(calls).toHaveLength(2);
     });
 
+    it("refuses a transfer for a different amount, even when part of it was returned", async () => {
+      const { adapter, calls } = adapterAnswering(
+        Response.json({ id: "tr_123", amount: 2000, amount_reversed: 1221, reversals: { data: [{ id: "trr_part" }] } }),
+      );
+
+      await expect(adapter.reversePlatformTransfer(reversal)).rejects.toThrow(
+        "Stripe's transfer is for a different amount than the payout.",
+      );
+      expect(calls).toHaveLength(1);
+    });
+
     it("refuses an answer for another transfer", async () => {
       const { adapter, calls } = adapterAnswering(Response.json({ amount_reversed: 1221 }));
 
