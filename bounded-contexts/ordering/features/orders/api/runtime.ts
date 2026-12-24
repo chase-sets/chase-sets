@@ -2726,9 +2726,8 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       }
       if (!isCancelableOrderStatus(order.status) && !order.self_service_cancellation_available) {
         throw new OrderingDomainError(
-          order.cancellation_unavailable_reason === "fulfillment-started"
-            ? "Purchase cancellation is now handled through support because fulfillment has started."
-            : "Only pending purchases can be cancelled.",
+          paidOrderCancellationRefusal("Purchase", order.cancellation_unavailable_reason) ??
+            "Only pending purchases can be cancelled.",
         );
       }
 
@@ -2752,9 +2751,8 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       }
       if (!isCancelableOrderStatus(order.status) && !order.self_service_cancellation_available) {
         throw new OrderingDomainError(
-          order.cancellation_unavailable_reason === "fulfillment-started"
-            ? "Sale cancellation is now handled through support because fulfillment has started."
-            : "Only pending sales can be cancelled.",
+          paidOrderCancellationRefusal("Sale", order.cancellation_unavailable_reason) ??
+            "Only pending sales can be cancelled.",
         );
       }
 
@@ -2982,6 +2980,20 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       }),
     ],
   };
+}
+
+/** Why a paid order can no longer be cancelled here, or null when the order was never paid. */
+function paidOrderCancellationRefusal(order: "Purchase" | "Sale", reason: string | null) {
+  switch (reason) {
+    case "fulfillment-pending":
+      return `${order} cancellation is not ready yet because its shipment is still being set up. Try again in a few minutes.`;
+    case "shipment-cancelled":
+      return `${order} cancellation is now handled through support because its shipment was cancelled.`;
+    case "fulfillment-started":
+      return `${order} cancellation is now handled through support because fulfillment has started.`;
+    default:
+      return null;
+  }
 }
 
 function isCancelableOrderStatus(status: OrderStatus | string) {

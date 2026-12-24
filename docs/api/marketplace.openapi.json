@@ -17,7 +17,7 @@
       "sessionCookie": []
     },
     {
-      "apiKeyBearer": []
+      "sessionBearer": []
     }
   ],
   "tags": [
@@ -348,7 +348,7 @@
         "in": "cookie",
         "name": "chase_sets_session"
       },
-      "apiKeyBearer": {
+      "sessionBearer": {
         "type": "http",
         "scheme": "bearer"
       }
