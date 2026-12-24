@@ -654,7 +654,12 @@ fn Limits<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen) -> impl Render {
             <div class={Pair}>
                 <Limit label={p.listing_page_per_order()} name={f.max_units_per_order} value={&per_order} errors={&e} />
                 <Limit label={p.listing_page_per_day()} name={f.max_units_per_day} value={&per_day} errors={&e} />
-                <Limit label={p.listing_page_per_buyer()} name={f.max_units_per_customer_account} value={&per_buyer} errors={&e} />
+                <Limit
+                    label={p.listing_page_per_buyer()}
+                    name={f.max_units_per_customer_account}
+                    value={&per_buyer}
+                    errors={&e}
+                />
             </div>
             <p class={Row}>
                 <button class={primary()} type="submit" disabled={screen.blocked()}>{p.listing_page_save_limits()}</button>
