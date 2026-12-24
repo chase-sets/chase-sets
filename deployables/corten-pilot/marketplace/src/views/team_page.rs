@@ -361,18 +361,18 @@ fn InvitationCard<'a>(p: Pilot, invitation: &'a Invitation, may: May<'a>, said: 
             </p>
             if open && may.act_on(&invitation.role_key) {
                 <RecordActions>
-                        <form method="post" action={url::Team::default()}>
-                            <input type="hidden" name={f.intent} value="resend-invitation">
-                            <input type="hidden" name={f.invitation_id} value={id}>
-                            {SubmitKey::field(f.attempt)}
-                            <button
-                                class={outline()}
-                                type="submit"
-                                disabled={said.holds(AccountAction::ResendInvitation, Some(id))}
-                            >
-                                {p.account_pages_team_send_again()}
-                            </button>
-                        </form>
+                    <form method="post" action={url::Team::default()}>
+                        <input type="hidden" name={f.intent} value="resend-invitation">
+                        <input type="hidden" name={f.invitation_id} value={id}>
+                        {SubmitKey::field(f.attempt)}
+                        <button
+                            class={outline()}
+                            type="submit"
+                            disabled={said.holds(AccountAction::ResendInvitation, Some(id))}
+                        >
+                            {p.account_pages_team_send_again()}
+                        </button>
+                    </form>
                     <AskFirst id={&dialog} label={p.account_pages_team_cancel()} />
                 </RecordActions>
                 <ConfirmDialog
