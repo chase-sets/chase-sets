@@ -125,7 +125,7 @@ describe("the earnings read", () => {
       ).read({ tenantId: "tnt_1", accountId: "acc_1", days: 30, offset: 0 });
     for (const events of [
       ["evt-1", "evt-2"],
-      ["evt-1", "evt-2", "evt-3"],
+      ["evt-1", "evt-2", "evt-1"],
     ]) {
       expect((await read(events)).items).toMatchObject([{ cost: null, postage: "6.21", missing: ["cost"] }]);
     }
