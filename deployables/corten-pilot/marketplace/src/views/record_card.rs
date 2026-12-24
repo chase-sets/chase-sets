@@ -3,12 +3,16 @@
 //! cards, each with its name, its badges and what can be done with it.
 use corten::prelude::*;
 
-/// Records under their title, one card each. `id` names the list for the page's outline.
+/// Records under their title, one card each. `id` names the list for the page's outline, and `about`
+/// is what is true of all of them.
 #[component(css = RecordCard)]
-pub fn RecordList<'a, C: Render>(id: &'a str, title: &'a str, children: C) -> impl Render {
+pub fn RecordList<'a, C: Render>(id: &'a str, title: &'a str, about: Option<&'a str>, children: C) -> impl Render {
     html! {
         <section class={Records} aria-labelledby={id}>
             <h2 id={id} class={ListTitle}>{title}</h2>
+            if let Some(about) = about {
+                <p class={About}>{about}</p>
+            }
             <ul class={List}>{children}</ul>
         </section>
     }

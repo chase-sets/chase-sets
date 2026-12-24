@@ -5040,6 +5040,9 @@ impl AccountAction {
 /// The code of an attempt Identity was asked about and has no record of, as against one it refused.
 pub const UNRECORDED: &str = "not-recorded";
 
+/// The code of a change that would leave an account without an active owner.
+pub const LAST_OWNER: &str = "last-active-owner";
+
 /// What Identity answered about an account-management attempt (`MutationResult`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum AccountAnswer {
@@ -5110,6 +5113,10 @@ impl AccountAnswer {
                 field: None,
                 suggested: parsed.and_then(|b| b.suggested_address).map(Box::new),
             }),
+            // Identity answers its last-owner rule as a conflict, though nothing on the page is out of date.
+            (200 | 409, Some("conflict")) if code == LAST_OWNER => {
+                Ok(AccountAnswer::NotRecorded { code, field: None, suggested: None })
+            }
             (200 | 409, Some("conflict")) => Ok(AccountAnswer::Conflict),
             (_, Some("indeterminate")) | (500..=599, _) => Ok(AccountAnswer::Indeterminate),
             (400, None) => {
@@ -5323,6 +5330,7 @@ pub struct SecurityUser {
     pub display_name: String,
     pub given_name: String,
     pub family_name: String,
+    pub primary_email: Option<String>,
     pub auth_methods: Vec<String>,
     pub updated_at: String,
 }
@@ -5904,8 +5912,12 @@ pub struct SessionRecord {
     pub available_account_ids: Vec<String>,
     pub authentication_method: String,
     pub status: String,
+    pub started_at: Option<String>,
     pub expires_at: String,
     pub updated_at: String,
+    /// Active as recorded, but past its expiry when the page was read: it signs nobody in.
+    #[serde(skip_deserializing)]
+    pub lapsed: bool,
 }
 
 impl SessionRecord {
@@ -5917,6 +5929,19 @@ impl SessionRecord {
     /// The account it acts for: the display name, else the name, else the id.
     pub fn account(&self) -> &str {
         self.account_display_name.as_deref().or(self.account_name.as_deref()).unwrap_or(&self.account_id)
+    }
+
+    /// Marks an active session whose expiry is at or before `now` as lapsed. An expiry that does not
+    /// parse leaves it as recorded.
+    pub fn mark_lapsed(&mut self, now: time::OffsetDateTime) {
+        use time::format_description::well_known::Rfc3339;
+        self.lapsed = self.status == "active"
+            && time::OffsetDateTime::parse(&self.expires_at, &Rfc3339).is_ok_and(|expires| expires <= now);
+    }
+
+    /// Its status as it stands now: a lapsed session is expired before Auth records it.
+    pub fn effective_status(&self) -> &str {
+        if self.lapsed { "expired" } else { &self.status }
     }
 
     /// The accounts it could switch to: the available ones but the one it acts for.

@@ -31,6 +31,7 @@ use crate::{
     text::{CartMsg, Msg, Pilot, Restock},
 };
 
+mod account_frame;
 mod account_home_page;
 mod account_page;
 mod address_page;
@@ -108,6 +109,7 @@ mod team_page;
 mod turnaround_page;
 mod unlisted_stock_page;
 
+pub use account_frame::AccountHeader;
 pub use account_home_page::AccountHomePage;
 pub use account_page::{AccountPage, FeedbackId, ReviewId, account_live_parts};
 pub use address_page::AddressPage;
@@ -329,7 +331,14 @@ pub const ACCOUNT: &[Component] = &[AccountPage, corten_ui::dialog::COMPONENT, p
 /// The account's own page (`/account`). Its prefix holds every other `/account/..` area, and a page
 /// under nested areas links each one's stylesheet, so an area of its own would put this on every
 /// account page as one more request: it is in `App::components` instead (todd-skelton/corten#239).
-pub const ACCOUNT_HOME: &[Component] = &[AccountHomePage];
+pub const ACCOUNT_HOME: &[Component] = &[
+    platform::ui::card::Card,
+    platform::ui::alert::Alert,
+    platform::ui::field::Field,
+    FormFields,
+    AccountHeader,
+    AccountHomePage,
+];
 
 /// The notification center (`/account/notifications`).
 pub const NOTIFICATIONS: &[Component] = &[NotificationPage];
@@ -347,17 +356,40 @@ pub const ADDRESSES: &[Component] = &[
     PlaceLines,
     FormFields,
     Fold,
+    AccountHeader,
     AddressPage,
 ];
 
-/// The user's security page (`/account/security`): its stylesheet and corten-ui's Copy for a new
-/// secret. Revoke's dialog opens with `command="show-modal"`, which needs no script.
-pub const SECURITY: &[Component] = &[SecurityPage, corten_ui::CopyButton];
+/// The user's security page (`/account/security`), with corten-ui's Copy for a new secret. A key's
+/// dialogs open with `command="show-modal"`, which needs no script.
+pub const SECURITY: &[Component] = &[
+    platform::ui::card::Card,
+    platform::ui::field::Field,
+    platform::ui::alert::Alert,
+    platform::ui::dialog::Dialog,
+    RecordCard,
+    FormFields,
+    AccountHeader,
+    SecurityPage,
+    corten_ui::CopyButton,
+];
 
-/// The account's team (`/account/team`): its stylesheet.
-pub const TEAM: &[Component] = &[TeamPage];
-/// The user's consent history (`/account/consents`): its stylesheet.
-pub const CONSENTS: &[Component] = &[ConsentsPage];
+/// The account's team (`/account/team`): its people and invitations, a card each, and the folds their
+/// forms are in. Each dialog opens with `command="show-modal"`, which needs no script.
+pub const TEAM: &[Component] = &[
+    platform::ui::field::Field,
+    platform::ui::select::Select,
+    platform::ui::alert::Alert,
+    platform::ui::dialog::Dialog,
+    RecordCard,
+    FormFields,
+    Fold,
+    AccountHeader,
+    TeamPage,
+];
+/// The user's agreements (`/account/consents`), a card each.
+pub const CONSENTS: &[Component] =
+    &[platform::ui::alert::Alert, platform::ui::dialog::Dialog, EmptyState, RecordCard, AccountHeader];
 /// The account's reviews (`/account/reviews`, `/received`, `/written` and a review's own page):
 /// their stylesheet.
 pub const REVIEWS: &[Component] = &[ReviewsPage, platform::ui::meter::Meter];
@@ -366,9 +398,19 @@ pub const REVIEWS: &[Component] = &[ReviewsPage, platform::ui::meter::Meter];
 /// their stylesheet and corten-ui's Copy for the connector URL and a new signing secret. Revoke
 /// access's dialog opens with `command="show-modal"`, which needs no script.
 pub const AGENTS: &[Component] = &[AgentsPage, corten_ui::CopyButton];
-/// The user's sessions (`/account/sessions`): the list's and a session's stylesheet. Revoke's
+/// The user's sessions (`/account/sessions`): the list, a card each, and a session's page. Sign out's
 /// dialog opens with `command="show-modal"`, which needs no script.
-pub const SESSIONS: &[Component] = &[SessionsPage];
+pub const SESSIONS: &[Component] = &[
+    platform::ui::card::Card,
+    platform::ui::field::Field,
+    platform::ui::select::Select,
+    platform::ui::alert::Alert,
+    platform::ui::dialog::Dialog,
+    EmptyState,
+    RecordCard,
+    AccountHeader,
+    SessionsPage,
+];
 
 /// Create listing's page and its script.
 pub const NEW_LISTING: &[Component] = &[NewListingPage, listing_new_page::handlers::COMPONENT, Fold, PhotoChecks, TakeHomeLine];
@@ -875,7 +917,7 @@ pub fn page<'a>(
             <CreateForm t={t} p={p} viewer={viewer} draft={&create} enabled={enabled} />
         </Fold>
         if !cards.is_empty() {
-            <RecordList id="your-locations" title={t.page_current_locations()}>
+            <RecordList id="your-locations" title={t.page_current_locations()} about={None}>
                 for (location, update, archive) in &cards {
                     <LocationCard
                         t={t}

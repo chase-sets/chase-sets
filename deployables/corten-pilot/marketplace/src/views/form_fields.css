@@ -4,6 +4,17 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
   align-items: start;
 }
+.refusal {
+  margin-block-end: var(--space-4);
+}
+.controls {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
 .group {
   min-width: 0;
   margin: 0;

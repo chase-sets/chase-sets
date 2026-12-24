@@ -2,6 +2,23 @@
 use corten::{form::Within, prelude::*, view::Id};
 use platform::ui::{field::Field, input::Input, select::Select, textarea::Textarea};
 
+/// What was wrong with a form as a whole, read first when the page comes back refused. A refused
+/// field takes focus itself.
+#[component(css = FormFields)]
+pub fn FormRefusal<'a>(errors: &'a Errors) -> impl Render {
+    html! {
+        if errors.form().is_some() {
+            <div class={Refusal} tabindex="-1" autofocus>{errors.form_message()}</div>
+        }
+    }
+}
+
+/// A form's fields and its buttons, off while it is `held`: its last change is not confirmed yet.
+#[component(css = FormFields)]
+pub fn FormBody<C: Render>(held: bool, children: C) -> impl Render {
+    html! { <fieldset class={Controls} disabled={held}>{children}</fieldset> }
+}
+
 /// Fields side by side where there is room for two.
 #[component(css)]
 pub fn FormFields<C: Render>(children: C) -> impl Render {

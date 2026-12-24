@@ -12,7 +12,7 @@ const sellingChildren = ["Inventory", "Import", "Restock", "Listings", "Offer Ma
 const accountDestinations = [
   ["Payment methods", "/account/payment-methods"],
   ["Security", "/account/security"],
-  ["Consent History", "/account/consents"],
+  ["Your agreements", "/account/consents"],
 ] as const;
 
 async function openAccountAt(page: Page, viewport: Readonly<{ width: number; height: number }>) {

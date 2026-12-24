@@ -1,39 +1,35 @@
-//! The account's own page (Identity's `AccountProfilePage`): the header (the eyebrow, the account's
-//! marketplace name with its badges, the description) with Update Profile and the links to the
-//! shipping addresses, ship-from locations and listings; what the last write did; who is signed in
-//! (`ActorIdentityCue`'s panel); Marketplace Readiness's three signals; and Trust Details with the
-//! platform-protection cue. One column on a phone; the form's fields side by side and the signals
-//! three across from 48rem.
-use corten::{
-    i18n::{DateStyle, parse_timestamp},
-    prelude::*,
+//! The account's own page (Identity's `AccountProfilePage`): the marketplace name with its badges and
+//! who is signed in; a warning when the account is not active; what the last write did; the account's
+//! names, a form for who may change them; and the way to each of the account's other pages the reader
+//! may open, with what it is for.
+use corten::prelude::*;
+use platform::{
+    buttons::primary,
+    section::Section,
+    ui::{
+        alert::{Alert, AlertEmphasis, AlertVariant},
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        stack::{Cluster, Gap, Stack},
+    },
 };
-use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
 
-use super::on_marketplace;
+use super::{
+    account_frame::{AccountHeader, Fact, FactList, LastWrite, RecordActions, outcome, role_name},
+    form_fields::{FormBody, FormField, FormFields, FormRefusal, Kind},
+    on_marketplace,
+};
 use crate::{
     account_home::{AccountScreen, Draft, Place, ProfileInput},
     addresses::Said,
     api::ActorDisplay,
-    app::url,
-    text::{AccountHomeMsg, Pilot},
+    app::{ACCOUNTS_MANAGE, LISTINGS_VIEW, MEMBERSHIPS_VIEW, SECURITY_MANAGE, VIEW, url},
+    auth::Viewer,
+    text::{AccountHomeMsg, Pilot, pilot::AccountPagesHomeSignedIn},
 };
 
 /// The profile form: a refused update draws it again.
 #[derive(Id, Clone, Copy)]
 pub struct ProfileFormId;
-
-/// Identity's `formatMachineValue`: the word for a known value, else "Unrecognized {family}"
-/// with the value humanized when it is a plain token.
-fn machine(known: Option<&'static str>, t: AccountHomeMsg, family: &str, value: &str) -> String {
-    match (known, humanized(value)) {
-        (Some(word), _) => word.to_owned(),
-        (None, Some(human)) => t
-            .value_unrecognized_with_value(crate::text::account_home_msg::ValueUnrecognizedWithValue { family, value: &human })
-            .to_string(),
-        (None, None) => t.value_unrecognized(family).to_string(),
-    }
-}
 
 /// An unknown machine value as Identity shows it (`humanizeMachineToken`), when it is a plain
 /// token (`safeMachineToken`): `new-thing` is "New Thing".
@@ -53,38 +49,6 @@ pub(super) fn humanized(value: &str) -> Option<String> {
     })
 }
 
-pub fn account_type(t: AccountHomeMsg, value: &str) -> String {
-    let known = match value {
-        "personal" => Some(t.account_type_personal()),
-        "business" => Some(t.account_type_business()),
-        "enterprise" => Some(t.account_type_enterprise()),
-        _ => None,
-    };
-    machine(known, t, t.family_account_type(), value)
-}
-
-pub fn account_status(t: AccountHomeMsg, value: &str) -> String {
-    let known = match value {
-        "active" => Some(t.status_active()),
-        "suspended" => Some(t.status_suspended()),
-        "closed" => Some(t.status_closed()),
-        _ => None,
-    };
-    machine(known, t, t.family_account_status(), value)
-}
-
-pub fn membership_role(t: AccountHomeMsg, value: &str) -> String {
-    let known = match value {
-        "platform-admin" => Some(t.role_platform_admin()),
-        "owner" => Some(t.role_owner()),
-        "manager" => Some(t.role_manager()),
-        "fulfillment" => Some(t.role_fulfillment()),
-        "viewer" => Some(t.role_viewer()),
-        _ => None,
-    };
-    machine(known, t, t.family_membership_role(), value)
-}
-
 /// The account badges marketplace shows (`AccountBadgeList`): the known ones, in the order the
 /// account has them, a founding account's with its number.
 fn badges(t: AccountHomeMsg, badges: &[String], founder: Option<u32>) -> Vec<String> {
@@ -102,167 +66,176 @@ fn badges(t: AccountHomeMsg, badges: &[String], founder: Option<u32>) -> Vec<Str
         .collect()
 }
 
-/// A name and its badges.
-#[component(css = AccountHomePage)]
-fn Named<'a>(name: &'a str, badges: &'a [String]) -> impl Render {
-    html! {
-        <span class={Named}>
-            <span>{name}</span>
-            for badge in badges {
-                <span class={Badge { tone: BadgeTone::Info, emphasis: BadgeEmphasis::Soft }} title={badge}>{badge}</span>
-            }
-        </span>
-    }
+/// Who is signed in and as what, or nothing to say when that could not be read.
+fn signed_in(p: Pilot, actor: Option<&ActorDisplay>) -> Option<String> {
+    let actor = actor?;
+    let user = actor.user.display_name.as_deref().or(actor.user.primary_email.as_deref())?;
+    Some(match actor.membership.role_key.as_str() {
+        "" => p.account_pages_home_signed_in_user(user).to_string(),
+        role => p.account_pages_home_signed_in(AccountPagesHomeSignedIn { user, role: &role_name(p, role) }).to_string(),
+    })
+}
+
+/// The pages of the account the reader may open: each one's address, name and what it is for.
+fn pages(p: Pilot, viewer: &Viewer) -> Vec<(String, &'static str, &'static str)> {
+    let actor = &viewer.actor;
+    let all = [
+        (
+            actor.can(SECURITY_MANAGE),
+            url::Security::default().href(),
+            p.account_pages_home_security(),
+            p.account_pages_home_security_about(),
+        ),
+        (
+            actor.can(SECURITY_MANAGE),
+            url::Sessions::default().href(),
+            p.account_pages_home_sessions(),
+            p.account_pages_home_sessions_about(),
+        ),
+        (
+            actor.can(MEMBERSHIPS_VIEW),
+            url::Team::default().href(),
+            p.account_pages_home_team(),
+            p.account_pages_home_team_about(),
+        ),
+        (
+            true,
+            url::PaymentMethods::default().href(),
+            p.account_pages_home_payment_methods(),
+            p.account_pages_home_payment_methods_about(),
+        ),
+        (
+            true,
+            url::ShippingAddresses::default().href(),
+            p.account_pages_home_addresses(),
+            p.account_pages_home_addresses_about(),
+        ),
+        (
+            actor.can(VIEW),
+            url::Locations::default().href(),
+            p.account_pages_home_locations(),
+            p.account_pages_home_locations_about(),
+        ),
+        (
+            actor.can(LISTINGS_VIEW),
+            url::SellerListings::default().href(),
+            p.account_pages_home_time_away(),
+            p.account_pages_home_time_away_about(),
+        ),
+        (true, url::Consents::default().href(), p.account_pages_home_agreements(), p.account_pages_home_agreements_about()),
+    ];
+    all.into_iter().filter(|(open, ..)| *open).map(|(_, href, name, about)| (href, name, about)).collect()
 }
 
 /// The page.
 #[component(css)]
-pub fn AccountHomePage<'a>(t: AccountHomeMsg, p: Pilot, screen: &'a AccountScreen) -> impl Render {
+pub fn AccountHomePage<'a>(t: AccountHomeMsg, p: Pilot, viewer: &'a Viewer, screen: &'a AccountScreen) -> impl Render {
     let account = &screen.account;
-    let draft = screen.draft();
-    let held = screen.held();
     let shown = badges(t, &account.badges, account.founder_number);
-    let updated = if account.updated_at.is_empty() {
-        t.page_not_available().to_owned()
-    } else {
-        parse_timestamp(&account.updated_at)
-            .map_or_else(|| t.value_date_unavailable().to_owned(), |at| t.date(at, DateStyle::Medium).to_string())
-    };
-    let banner = match &screen.said {
-        Said::Editing => None,
-        Said::Saved => Some(("info", t.manage_state_succeeded())),
-        Said::NotSaved => Some(("danger", t.manage_state_failed_safe())),
-        Said::NotFound => Some(("warning", t.manage_state_not_found())),
-        Said::Conflict => Some(("warning", t.manage_state_conflict())),
-        Said::Unconfirmed { .. } => Some(("warning", t.manage_state_ambiguous())),
-        Said::Denied => Some(("danger", t.manage_state_route_denied())),
-    };
+    let who = signed_in(p, screen.actor.as_ref()).unwrap_or_else(|| p.account_pages_home_more().to_owned());
     let again = match &screen.said {
         Said::Unconfirmed { attempt, .. } => {
             Some(url::AccountHome { place: Place { check: Some(attempt.clone()), ..Place::default() } }.href())
         }
         _ => None,
     };
-    let status = account_status(t, &account.status);
+    let stopped = match account.status.as_str() {
+        "active" => None,
+        "suspended" => Some(p.account_pages_home_suspended().to_owned()),
+        "closed" => Some(p.account_pages_home_closed().to_owned()),
+        other => humanized(other).map(|status| p.account_pages_home_status(&status).to_string()),
+    };
     html! {
-        <header class={Header}>
-            <div class={Heading}>
-                <p class={Eyebrow}>{t.page_account()}</p>
-                <h1 class={Title}>
-                    <Named name={&account.display_name} badges={&shown} />
-                </h1>
-                <p class={Muted}>{t.page_profile_and_commercial_ownership_details_for()}</p>
+        <AccountHeader p={p} title={&account.display_name} description={&who} back={None} />
+        if !shown.is_empty() {
+            <div class={(Cluster { gap: Gap::Sm }, Badges)}>
+                for badge in &shown {
+                    <span class={Badge { tone: BadgeTone::Info, emphasis: BadgeEmphasis::Soft }}>{badge}</span>
+                }
             </div>
-            <div class={Actions}>
-                <ProfileForm t={t} draft={&draft} held={held} />
-                <nav class={Links}>
-                    <a class={(Button, Secondary)} href={url::ShippingAddresses::default()}>
-                        {t.page_manage_shipping_addresses()}
-                    </a>
-                    <a class={(Button, Secondary)} href={url::Locations::default()}>{t.page_manage_ship_from_locations()}</a>
-                    <a class={(Button, Secondary)} href={url::SellerListings::default()}>
-                        {t.page_manage_time_away_and_order_capacity()}
-                    </a>
-                </nav>
-            </div>
-        </header>
-        <div class={Status} role="status" aria-live="polite">
-            if let Some((tone, text)) = banner {
-                <div class={Banner} data-tone={tone} tabindex="-1" autofocus>
-                    <p class={Strong}>{text}</p>
-                    if let Some(again) = &again {
-                        <p><a href={again}>{p.addresses_check()}</a></p>
-                    }
-                </div>
-            }
-            if screen.pending {
-                <div class={Banner} data-tone="warning">
-                    <p>{p.account_home_pending()}</p>
-                </div>
-            }
-        </div>
-        if let Some(actor) = &screen.actor {
-            <ActorPanel t={t} actor={actor} />
         }
-        <section class={Part} aria-labelledby="readiness-title">
-            <h2 id="readiness-title" class={PartTitle}>{t.page_marketplace_readiness()}</h2>
-            <p class={Muted}>{t.page_marketplace_readiness_description()}</p>
-            <dl class={Metrics}>
-                <div class={Metric}>
-                    <dt>{t.page_account_type()}</dt>
-                    <dd class={Value}>{account_type(t, &account.account_type)}</dd>
-                    <dd class={Muted}>{t.page_commercial_identity()}</dd>
+        <LastWrite
+            p={p}
+            outcome={outcome(&screen.said, t, None)}
+            again={again}
+            pending={screen.pending.then(|| p.account_home_pending())}
+        />
+        if let Some(stopped) = &stopped {
+            <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
+                <strong>{stopped}</strong>
+                <p>{p.account_pages_home_status_help()}</p>
+                <p><a href={&on_marketplace("/contact")}>{t.page_contact_support()}</a></p>
+            </Alert>
+        }
+        <Section title={p.account_pages_home_names()}>
+            if viewer.actor.can(ACCOUNTS_MANAGE) {
+                <ProfileForm t={t} p={p} draft={&screen.draft()} held={screen.held()} />
+            } else {
+                <div class={Stack { gap: Gap::Md }}>
+                    <FactList>
+                        <Fact name={t.page_marketplace_name()} value={&account.display_name} />
+                        <Fact name={t.page_legal_name()} value={&account.name} />
+                    </FactList>
+                    <p>{p.account_pages_home_read_only()}</p>
                 </div>
-                <div class={Metric}>
-                    <dt>{t.page_status()}</dt>
-                    <dd class={Value}>{&status}</dd>
-                    <dd class={Muted}>{t.page_active_accounts_can_buy_sell_and_receive()}</dd>
-                </div>
-                <div class={Metric}>
-                    <dt>{t.page_updated()}</dt>
-                    <dd class={Value}>{&updated}</dd>
-                    <dd class={Muted}>{t.page_profile_changes_are_visible()}</dd>
-                </div>
-            </dl>
-        </section>
-        <section class={Part} aria-labelledby="trust-title">
-            <h2 id="trust-title" class={PartTitle}>{t.page_trust_details()}</h2>
-            <p class={Muted}>{t.page_trust_details_description()}</p>
-            <div class={Tinted}>
-                <dl class={Specs}>
-                    <div>
-                        <dt>{t.page_legal_name()}</dt>
-                        <dd>{&account.name}</dd>
-                    </div>
-                    <div>
-                        <dt>{t.page_marketplace_name()}</dt>
-                        <dd>{&account.display_name}</dd>
-                    </div>
-                    <div>
-                        <dt>{t.page_status()}</dt>
-                        <dd>{&status}</dd>
-                    </div>
-                </dl>
-                <div class={Cue}>
-                    <p class={Strong}>{t.page_platform_protection_active()}</p>
-                    <p class={Muted}>{t.page_platform_protection_active_description()}</p>
-                </div>
-            </div>
-        </section>
+            }
+        </Section>
+        <nav class={Hub} aria-labelledby="account-pages">
+            <h2 id="account-pages">{p.account_pages_home_more()}</h2>
+            <ul>
+                for (href, name, about) in &pages(p, viewer) {
+                    <li>
+                        <a href={href}>
+                            <strong>{*name}</strong>
+                            <span>{*about}</span>
+                        </a>
+                    </li>
+                }
+            </ul>
+        </nav>
     }
 }
 
-/// Update Profile: the legal and marketplace names, off while its last write is unconfirmed, with
-/// the marketplace name's guidance and where to read the guidelines or ask for help.
+/// The marketplace and legal names, off while their last write is unconfirmed, with what each is for
+/// and where to read the guidelines or ask for help.
 #[component(css = AccountHomePage)]
-fn ProfileForm<'a>(t: AccountHomeMsg, draft: &'a Draft, held: bool) -> impl Render {
+fn ProfileForm<'a>(t: AccountHomeMsg, p: Pilot, draft: &'a Draft, held: bool) -> impl Render {
     let f = ProfileInput::FIELDS;
     let (i, e) = (&draft.input, draft.errors.within(ProfileFormId));
     html! {
-        <form id={ProfileFormId} class={Form} method="post" action={url::AccountHome::default()}>
+        <form id={ProfileFormId} method="post" action={url::AccountHome::default()}>
             {SubmitKey::field(f.attempt)}
-            {draft.errors.form_message()}
-            if draft.name_refused {
-                <p class={Muted}>{t.page_draft_kept()}</p>
-            }
-            <fieldset class={Row} disabled={held}>
-                <div class={Field}>
-                    <label class={Field}>
-                        <span class={Label}>{t.page_legal_name()}</span>
-                        <input type="text" name={f.name} value={&i.name} required {..e.aria(f.name)}>
-                    </label>
-                    {e.message(f.name)}
-                </div>
-                <div class={Field}>
-                    <label class={Field}>
-                        <span class={Label}>{t.page_marketplace_name()}</span>
-                        <input type="text" name={f.display_name} value={&i.display_name} required {..e.aria(f.display_name)}>
-                    </label>
-                    {e.message(f.display_name)}
-                </div>
-                <button type="submit" class={Secondary}>{t.page_update_profile()}</button>
-            </fieldset>
-            <p class={Muted}>{t.page_public_name_guidance()}</p>
+            <FormRefusal errors={&draft.errors} />
+            <FormBody held={held}>
+                if draft.name_refused {
+                    <p>{t.page_draft_kept()}</p>
+                }
+                <FormFields>
+                    <FormField
+                        label={t.page_marketplace_name()}
+                        name={f.display_name}
+                        value={&i.display_name}
+                        kind={Kind::Text}
+                        auto="off"
+                        required={true}
+                        hint={Some(t.page_public_name_guidance())}
+                        errors={&e}
+                    />
+                    <FormField
+                        label={t.page_legal_name()}
+                        name={f.name}
+                        value={&i.name}
+                        kind={Kind::Text}
+                        auto="organization"
+                        required={true}
+                        hint={Some(p.account_pages_home_legal_hint())}
+                        errors={&e}
+                    />
+                </FormFields>
+                <RecordActions>
+                    <button class={primary()} type="submit">{p.addresses_save_changes()}</button>
+                </RecordActions>
+            </FormBody>
             <p class={Help}>
                 <a href={&on_marketplace("/help/buying/community-guidelines-and-enforcement")}>
                     {t.page_community_guidelines()}
@@ -270,38 +243,5 @@ fn ProfileForm<'a>(t: AccountHomeMsg, draft: &'a Draft, held: bool) -> impl Rend
                 <a href={&on_marketplace("/contact")}>{t.page_contact_support()}</a>
             </p>
         </form>
-    }
-}
-
-/// Who is signed in (`ActorIdentityCue` as a panel): the account with its badges, the user and
-/// the membership's role.
-#[component(css = AccountHomePage)]
-fn ActorPanel<'a>(t: AccountHomeMsg, actor: &'a ActorDisplay) -> impl Render {
-    let account = actor.account.display_name.as_deref().or(actor.account.name.as_deref()).unwrap_or(&actor.account.account_id);
-    let user = actor.user.display_name.as_deref().or(actor.user.primary_email.as_deref()).unwrap_or(&actor.user.user_id);
-    let detail = actor.user.primary_email.as_deref().unwrap_or(t.actor_current_user());
-    let shown = badges(t, &actor.account.badges, None);
-    html! {
-        <section class={(Part, Tinted)} aria-labelledby="identity-title">
-            <h2 id="identity-title" class={PartTitle}>{t.actor_signed_in_identity()}</h2>
-            <p class={Muted}>{t.actor_signed_in_identity_description()}</p>
-            <dl class={Metrics}>
-                <div class={Metric}>
-                    <dt>{t.actor_account()}</dt>
-                    <dd class={Value}><Named name={account} badges={&shown} /></dd>
-                    <dd class={Muted}>{t.actor_selected_account()}</dd>
-                </div>
-                <div class={Metric}>
-                    <dt>{t.actor_user()}</dt>
-                    <dd class={Value}>{user}</dd>
-                    <dd class={Muted}>{detail}</dd>
-                </div>
-                <div class={Metric}>
-                    <dt>{t.actor_membership()}</dt>
-                    <dd class={Value}>{membership_role(t, &actor.membership.role_key)}</dd>
-                    <dd class={Muted}>{t.actor_active_membership()}</dd>
-                </div>
-            </dl>
-        </section>
     }
 }

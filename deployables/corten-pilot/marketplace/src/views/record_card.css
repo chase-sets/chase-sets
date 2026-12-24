@@ -7,6 +7,11 @@
   margin: 0;
   font: 600 1.125rem/1.4 var(--font-display);
 }
+.about {
+  max-width: 48rem;
+  margin: 0;
+  color: var(--color-text-secondary);
+}
 .list {
   display: grid;
   gap: var(--space-4);

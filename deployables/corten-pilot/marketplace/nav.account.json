@@ -31,7 +31,7 @@
   },
   {
     "key": "consents",
-    "label": "Consent History",
+    "label": "Your agreements",
     "href": "/account/consents",
     "order": 230,
     "visibility": "signed-in",
