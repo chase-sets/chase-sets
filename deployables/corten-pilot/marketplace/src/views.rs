@@ -97,6 +97,7 @@ mod support_list_page;
 mod support_page;
 mod team_page;
 mod turnaround_page;
+mod unlisted_stock_page;
 
 pub use account_home_page::AccountHomePage;
 pub use account_page::{AccountPage, FeedbackId, ReviewId, account_live_parts};
@@ -180,6 +181,7 @@ pub use support_list_page::SupportListPage;
 pub use support_page::SupportPage;
 pub use team_page::TeamPage;
 pub use turnaround_page::TurnaroundPage;
+pub use unlisted_stock_page::UnlistedStockPage;
 
 /// Every component with a stylesheet or a script that pages in both areas render, tokens first.
 /// The kit's `Stack` is most screens' columns, so it is here rather than in each area's list.
@@ -227,6 +229,7 @@ pub const INVENTORY: &[Component] = &[
     ImportsPage,
     EmptyState,
     SkuReviewPage,
+    UnlistedStockPage,
     platform::ui::badge::Badge,
     crate::ledger::LedgerPage,
     listing_new_page::handlers::COMPONENT,

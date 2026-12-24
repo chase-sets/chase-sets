@@ -23,6 +23,7 @@ const visualEvidence = createVisualEvidenceRecorder({
 const imports = "/account/inventory/imports";
 const workspace = ["Shipping", "Inventory", "Listings", "Sales", "Browse"];
 const batch = imports + "/imb_1";
+const unlisted = "/account/inventory/unlisted";
 const item = "/account/inventory/items/inv_1";
 
 async function capture(page, name, theme, js = true) {
@@ -647,6 +648,9 @@ async function panels(width, theme) {
     ["payment", "payer", "/account/payments/pay_1"],
     ["pricing-health", "pricer", "/account/desk/pricing-health?policyId=rpp_busy"],
     ["import-check", "seller", imports + "/imb_check"],
+    ["unlisted", "unlisted_ready", unlisted],
+    ["unlisted-done", "unlisted_done", unlisted],
+    ["unlisted-banner", "unlisted_new", "/account/inventory"],
   ]) {
     await context.addCookies([
       { name: "chase_sets_session", value: session, url: origin },
@@ -669,6 +673,52 @@ async function panels(width, theme) {
     await audit(page, page.locator("main"), theme);
     await capture(page, name, theme);
   }
+  await context.close();
+}
+
+// Everything in stock goes on sale from one tap on a phone, and Enter in a price only saves it.
+async function sellStock(js) {
+  const context = await browser.newContext({
+    baseURL: origin,
+    viewport: { width: 390, height: 844 },
+    javaScriptEnabled: js,
+    hasTouch: true,
+    serviceWorkers: "block",
+  });
+  const page = await context.newPage();
+  await context.addCookies([{ name: "chase_sets_session", value: "unlisted_ready", url: origin }]);
+  const intents = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === unlisted) {
+      intents.push(new URLSearchParams(request.postData()).get("intent"));
+    }
+  });
+  await page.goto("/account/inventory");
+  await page.getByRole("link", { name: "Review prices" }).tap();
+  await expect(page).toHaveURL(unlisted);
+  const list = page.getByRole("button", { name: "Put 298 items on sale", exact: true });
+  await expect(list).toBeInViewport({ ratio: 1 });
+  const dock = await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox();
+  const box = await list.boundingBox();
+  assert.ok(box.height >= 44 && box.y + box.height <= dock.y, "One tap puts everything on sale, without scrolling");
+  assert.deepEqual(intents, [], "Opening the page lists nothing");
+
+  const price = page.getByRole("textbox", { name: "Price for Card 0", exact: true });
+  await price.fill("5.25");
+  await price.press("Enter");
+  await expect(page.getByText("Prices saved.", { exact: true })).toBeVisible();
+  assert.deepEqual(intents, ["save"], "Enter in a price saves it and lists nothing");
+
+  await page.getByRole("textbox", { name: "Price for Card 1", exact: true }).fill("five");
+  await page.getByRole("button", { name: "Save prices", exact: true }).tap();
+  const wrong = page.getByRole("textbox", { name: "Price for Card 1", exact: true });
+  await expect(page.getByText("Some prices need fixing. Nothing was saved.", { exact: true })).toBeVisible();
+  await expect(wrong).toHaveValue("five");
+  await expect(wrong).toHaveAttribute("aria-invalid", "true");
+  await wrong.fill("4.50");
+  await list.tap();
+  await expect.poll(() => intents.at(-1)).toBe("confirm");
+  await expect(page).toHaveURL(unlisted);
   await context.close();
 }
 
@@ -742,6 +792,7 @@ async function liveListingFocus() {
 try {
   await liveListingFocus();
   await steadyRows();
+  for (const js of [true, false]) await sellStock(js);
   await seller(390, "dark", false);
   await seller(390, "dark", true, "active");
   for (const width of [390, 1280, 320, 768]) {
