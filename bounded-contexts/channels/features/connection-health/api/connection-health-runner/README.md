@@ -30,6 +30,12 @@ This crate selects nothing. The worker's native host runs the job when
   decodes the health of each of them, so one it cannot read ends its pass there.
 - A connection with a malformed stream, health or policy ends the pass at that
   connection, as in the incumbent. Those already done stay done.
+- The heartbeat columns are held to their format by the table's own checks. The
+  incumbent also refuses a malformed pairing or connection id there, and does so for
+  every connection it listed before it judges the first.
+- The shared runner bounds a pass: it starts no connection after 30 seconds, and a
+  statement ends after 15. A policy being saved for longer than that ends the pass,
+  where the incumbent waits. What is left runs at the next interval.
 - A connection left alone (no authority, the connection projection not settled, no
   first fact, or a poll later than this pass's clock) counts as unchanged. The
   incumbent collects a reason for each, which its job drops.
@@ -57,3 +63,8 @@ The target role needs:
 The lock on `platform_policy_documents` waits for a policy being saved and holds up
 the next save until the connection's transaction ends. The incumbent takes the same
 lock.
+
+As in the incumbent, connections that stay listed but are never acted on (paused in
+their stream but not yet in its projection, without a first fact, or refused as
+older than their last observation) keep their place among the hundred on every pass.
+Count them before the cutover.

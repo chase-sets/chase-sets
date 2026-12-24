@@ -475,12 +475,38 @@ it.skipIf(!config)(
           await both(tag);
         };
 
+        const policy = (id: string, value: unknown, given: { from?: string; until?: string | null; event: string }) =>
+          onBoth(
+            `WITH document AS (INSERT INTO platform_policy_documents (document_id,policy_key,context_name,schema_summary,status,value,effective_from,effective_until,created_at,updated_at,stream_version)
+                VALUES ($1,'channels.connection-health','channels','v1','active',$2::text::jsonb,$3,$4,$3,$6::timestamptz+$7*interval '1 second',$7)
+                ON CONFLICT (document_id) DO UPDATE SET value=excluded.value,effective_until=excluded.effective_until,updated_at=excluded.updated_at
+                RETURNING document_id,policy_key,status,value,effective_from,effective_until,updated_at)
+              INSERT INTO platform_policy_document_history (event_id,document_id,policy_key,event_type,actor_user_id,status,value,effective_from,effective_until,recorded_at)
+              SELECT $5,document_id,policy_key,'platform-policy.document.revised','usr_operator',status,value,effective_from,effective_until,updated_at FROM document`,
+            [
+              id,
+              JSON.stringify(value),
+              given.from ?? "2026-12-02T00:00:00.123456Z",
+              given.until ?? null,
+              given.event,
+              "2026-12-02T00:00:00.654321Z",
+              ++facts,
+            ],
+          );
+
         // One worker runs the job at a time, at most once in its interval.
         note("a-contended", await leased(control, "job:" + job, "another-worker", () => probe()));
         await both("a-first");
         await both("a-again");
         note("a-shorter", await probe({ interval: minute }));
         await parity();
+        // With nothing due, only the incumbent looks at a policy its codec refuses.
+        await policy("pol_refused", { windowSeconds: 0 }, { event: "evt_policy_0" });
+        await comeDue();
+        note("a-refused", [await probe(), await ts(), await news()].join(" | "));
+        for (const table of ["platform_policy_document_history", "platform_policy_documents"])
+          await onBoth(`DELETE FROM ${table} WHERE document_id='pol_refused'`);
+        await again("a-restored");
         console.info("a: schedule");
 
         // Until the connection projection has settled, no row of it is trusted.
@@ -556,24 +582,6 @@ it.skipIf(!config)(
         console.info("c: closing and reopening");
 
         // A policy document is judged by its revision, not its values alone.
-        const policy = (id: string, value: unknown, given: { from?: string; until?: string | null; event: string }) =>
-          onBoth(
-            `WITH document AS (INSERT INTO platform_policy_documents (document_id,policy_key,context_name,schema_summary,status,value,effective_from,effective_until,created_at,updated_at,stream_version)
-                VALUES ($1,'channels.connection-health','channels','v1','active',$2::text::jsonb,$3,$4,$3,$6::timestamptz+$7*interval '1 second',$7)
-                ON CONFLICT (document_id) DO UPDATE SET value=excluded.value,effective_until=excluded.effective_until,updated_at=excluded.updated_at
-                RETURNING document_id,policy_key,status,value,effective_from,effective_until,updated_at)
-              INSERT INTO platform_policy_document_history (event_id,document_id,policy_key,event_type,actor_user_id,status,value,effective_from,effective_until,recorded_at)
-              SELECT $5,document_id,policy_key,'platform-policy.document.revised','usr_operator',status,value,effective_from,effective_until,updated_at FROM document`,
-            [
-              id,
-              JSON.stringify(value),
-              given.from ?? "2026-12-02T00:00:00.123456Z",
-              given.until ?? null,
-              given.event,
-              "2026-12-02T00:00:00.654321Z",
-              ++facts,
-            ],
-          );
         const strict = { windowSeconds: 2_592_000, consecutiveFailureThreshold: 1, failureBudgetCount: 1 };
         await policy("pol_strict", strict, { event: "evt_policy_1" });
         await policy("pol_ended", strict, { from: "2026-12-03T00:00:00Z", until: ago(60), event: "evt_policy_2" });
@@ -593,8 +601,8 @@ it.skipIf(!config)(
         await again("d-revised");
         console.info("d: policy");
 
-        // A policy its codec refuses, or a document without its history, ends the
-        // pass. Only the incumbent looks at it with nothing due.
+        // A policy its codec refuses, or a document without its history, ends a
+        // pass that has a connection due.
         await policy("pol_strict", { ...strict, more: 1 }, { event: "evt_policy_5" });
         await connect("e_late");
         await comeDue();
@@ -742,6 +750,8 @@ const RECEIPTS = [
   "a-first=ran 0 0 0 | processed 0 | ",
   "a-again=not due | processed 0 | ",
   "a-shorter=not due",
+  "a-refused=ran 0 0 0 | failed | ",
+  "a-restored=ran 0 0 0 | processed 0 | ",
   "b-unsettled=ran 1 1 0 | processed 0 | ",
   "b-rebuilding=ran 1 1 0 | processed 0 | ",
   "b-late=ran 10 10 8 | processed 8 | b_later connector-liveness 1 attention; b_later connector-liveness 1 reason-failing; b_late connector-liveness 1 attention; b_late connector-liveness 1 reason-failing; b_less_unwell connector-liveness 1 attention; b_less_unwell connector-liveness 1 reason-failing; b_resumed_since connector-liveness 1 attention; b_resumed_since connector-liveness 1 reason-failing; b_unwell polling 3 attention; b_unwell polling 3 reason-failing now; b_unwell connector-liveness 1 attention; b_unwell connector-liveness 1 reason-failing; b_well connector-liveness 1 attention; b_well connector-liveness 1 reason-failing; b-dashed connector-liveness 1 attention; b-dashed connector-liveness 1 reason-failing; b_recent connector-liveness 1 attention; b_recent connector-liveness 1 reason-failing",
