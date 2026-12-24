@@ -14,7 +14,10 @@ use corten::{
     prelude::*,
 };
 use corten_ui::RequiredWhen;
-use platform::ui::badge::{Badge, BadgeEmphasis};
+use platform::{
+    buttons::{destructive, outline, primary},
+    ui::badge::{Badge, BadgeEmphasis},
+};
 
 use super::{
     order_page::display_reference,
@@ -133,7 +136,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
                 <h1 class={Title}>{&request.flow.title}</h1>
                 <p class={Muted}>{reference}</p>
             </div>
-            <a class={(Button, Secondary)} href={url::SupportList::default()}>{t.page_back()}</a>
+            <a class={outline()} href={url::SupportList::default()}>{t.page_back()}</a>
         </header>
         <div class={Notices} role="status" aria-live="polite">
             if let Some(error) = &said.error {
@@ -156,7 +159,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
                         <input type="hidden" name={SupportInput::FIELDS.check_kind} value={&recovery.action_kind}>
                         <input type="hidden" name={SupportInput::FIELDS.check_attempt} value={&recovery.attempt}>
                         <input type="hidden" name={SupportInput::FIELDS.check_hash} value={&recovery.hash}>
-                        <button type="submit" class={Button}>{t.attempt_check_status()}</button>
+                        <button type="submit" class={primary()}>{t.attempt_check_status()}</button>
                     </form>
                 </div>
             }
@@ -244,7 +247,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
                             <input type="hidden" name={SupportInput::FIELDS.intent} value="escalate">
                             <input type="hidden" name={SupportInput::FIELDS.account} value={&screen.account}>
                             {SubmitKey::field(SupportInput::FIELDS.attempt)}
-                            <button type="submit" class={(Button, Secondary)}>{t.page_review_submit()}</button>
+                            <button type="submit" class={outline()}>{t.page_review_submit()}</button>
                         </fieldset>
                     </form>
                 }
@@ -343,7 +346,7 @@ fn EvidencePrompt<'a>(t: SupportMsg, screen: &'a SupportScreen, item: &'a Suppor
                         <textarea name={f.summary} rows="3" required maxlength="4000">{summary}</textarea>
                     </label>
                     <div class={End}>
-                        <button type="submit" class={Button}>{t.page_evidence_submit()}</button>
+                        <button type="submit" class={primary()}>{t.page_evidence_submit()}</button>
                     </div>
                 </fieldset>
             </form>
@@ -400,7 +403,7 @@ fn ResponseForm<'a>(t: SupportMsg, screen: &'a SupportScreen) -> impl Render {
                     <textarea name={f.summary} rows="3" required maxlength="4000">{summary}</textarea>
                 </label>
                 <div class={End}>
-                    <button type="submit" class={Button}>{t.page_response_submit()}</button>
+                    <button type="submit" class={primary()}>{t.page_response_submit()}</button>
                 </div>
             </fieldset>
         </form>
@@ -438,7 +441,7 @@ fn OfferDecision<'a>(t: SupportMsg, screen: &'a SupportScreen, offer: &'a Suppor
                         <input type="hidden" name={f.account} value={&screen.account}>
                         <input type="hidden" name={f.offer_id} value={&offer.offer_id}>
                         {SubmitKey::field(f.attempt)}
-                        <button type="submit" class={Button}>{t.page_offer_accept()}</button>
+                        <button type="submit" class={primary()}>{t.page_offer_accept()}</button>
                     </fieldset>
                 </form>
                 <form method="post" action={here()}>
@@ -447,7 +450,7 @@ fn OfferDecision<'a>(t: SupportMsg, screen: &'a SupportScreen, offer: &'a Suppor
                         <input type="hidden" name={f.account} value={&screen.account}>
                         <input type="hidden" name={f.offer_id} value={&offer.offer_id}>
                         {SubmitKey::field(f.attempt)}
-                        <button type="submit" class={(Button, Secondary)}>{t.page_offer_decline()}</button>
+                        <button type="submit" class={outline()}>{t.page_offer_decline()}</button>
                     </fieldset>
                 </form>
             </div>
@@ -476,7 +479,7 @@ fn CancelForm<'a>(t: SupportMsg, screen: &'a SupportScreen) -> impl Render {
                     <textarea name={f.reason} rows="2" required maxlength="4000">{reason}</textarea>
                 </label>
                 <div class={End}>
-                    <button type="submit" class={(Button, Danger)}>{t.page_cancel_submit()}</button>
+                    <button type="submit" class={destructive()}>{t.page_cancel_submit()}</button>
                 </div>
             </fieldset>
         </form>
