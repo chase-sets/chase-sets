@@ -194,7 +194,7 @@ export const marketplaceEnglishTranslations = {
     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
   "marketplace.app.routes.sitemap.xml.version.1.0.encoding.utf": '<?xml version="1.0" encoding="UTF-8"?>',
   "marketplace.app.seo.browse.the.chase.sets.marketplace.with":
-    "Browse the Chase Sets marketplace with server-rendered discovery results and item detail pages.",
+    "Browse trading cards, graded cards and sealed products on Chase Sets, and compare listings and open offers.",
   "marketplace.features.listings.api.listingGatePolicyRoute.authentication.context.missing":
     "Authentication context missing.",
   "marketplace.features.listings.api.listingGatePolicyRoute.authentication.context.missing.2":
