@@ -157,7 +157,13 @@ fn Part<'a>(t: RepricingMsg, p: Pilot, screen: &'a RecommendationsScreen) -> imp
                     <a class={outline()} href={url::Repricing::default()}>{t.list_caption()}</a>
                     if screen.manage {
                         <form class={Inline} method="post" action={&action_url}>
-                            <button type="submit" class={outline()} name={f.intent} value="refresh-recommendations" disabled={busy}>
+                            <button
+                                type="submit"
+                                class={outline()}
+                                name={f.intent}
+                                value="refresh-recommendations"
+                                disabled={busy}
+                            >
                                 {t.recs_refresh()}
                             </button>
                         </form>
