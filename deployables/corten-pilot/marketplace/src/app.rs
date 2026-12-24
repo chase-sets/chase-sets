@@ -653,7 +653,7 @@ pub mod url {
             pub check: Check,
         }
 
-        /// Put on hold, from the item's page.
+        /// Hold stock, from the item's page.
         #[route("/account/inventory/items/{id}/holds", post = crate::inventory_item::hold)]
         pub struct StockHold<'a> {
             pub id: &'a str,

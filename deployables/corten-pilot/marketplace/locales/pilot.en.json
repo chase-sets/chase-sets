@@ -736,7 +736,7 @@
     "choose_option": "Choose an option",
     "delta": "Enter a whole number other than 0, like 5 or -1.",
     "delta_hint": "For example, 5 adds five and -1 removes one.",
-    "hold_hint": "Stock on hold can’t be sold until you release it.",
+    "hold_hint": "Held stock can’t be sold until you release it.",
     "count_one": "{count} item",
     "count_other": "{count} items",
     "expires_in_days": "Expires in {count} days",
