@@ -2,7 +2,7 @@
 //! own. A job is off unless the worker configures its socket together with its
 //! interval, whether its appends notify the wake relay, and the binding of every
 //! context it reads and writes.
-use crate::retention;
+use crate::{durable_jobs, retention};
 use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
 use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
 use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
@@ -79,6 +79,7 @@ jobs! {
     "pricing.market-rollups-closer" => market_rollups::run_market_rollups, MarketRollups;
     "customer-feedback.attention-digest" => feedback::run_digest, AttentionDigest;
     "retention-sweeps" => retention::run_retention_sweeps, RetentionSweeps, FURTHER;
+    "durable-jobs.retention" => durable_jobs::run_durable_jobs, DurableJobs, FURTHER;
 }
 
 /// The one job that addresses people also takes whom from the worker

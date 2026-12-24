@@ -123,6 +123,7 @@ pub mod row;
 pub(crate) mod source;
 pub mod sweeps;
 pub(crate) mod target;
+pub mod tasks;
 pub use group::{GroupApplied, MemberPass, Members, run_group_fenced};
 pub use group_recovery::{GroupRecovered, GroupRecovery, recover_group_fenced, retry_group_fenced};
 pub use lease::{run_fenced, run_once};

@@ -222,12 +222,8 @@ pub async fn run_job_fenced<J: Job>(
         control,
         owner,
         async move |control, active, _, _| {
-            let target = Transactions {
-                client: session.db.client(),
-                begin: schedule.begin_sql(),
-                target: schedule.target,
-                active,
-            };
+            let target =
+                Transactions::new(&schedule, session.db.client(), schedule.target, active);
             let work = claimed(job, &schedule, interval_ms, control.db.client(), &target);
             match tokio::time::timeout(schedule.pass_timeout, work).await {
                 Ok(result) if result != Err(Error::Drain) => WorkerLeaseWork::Drained(result),
@@ -279,17 +275,32 @@ async fn claimed<J: Job>(
     })
 }
 
-struct Transactions<'a> {
+/// The transactions of a job's pass on one context's session.
+pub(super) struct Transactions<'a> {
     client: &'a Client,
     begin: String,
     target: &'static str,
     active: &'a dyn Fn() -> bool,
 }
 
-impl Transactions<'_> {
+impl<'a> Transactions<'a> {
+    pub(super) fn new(
+        schedule: &Schedule,
+        client: &'a Client,
+        target: &'static str,
+        active: &'a dyn Fn() -> bool,
+    ) -> Self {
+        Self {
+            client,
+            begin: schedule.begin_sql(),
+            target,
+            active,
+        }
+    }
+
     /// One transaction, committed only when its work succeeds under the lease.
     /// `Error::Drain` means its end is not confirmed.
-    async fn run<T>(
+    pub(super) async fn run<T>(
         &self,
         work: impl AsyncFnOnce(&mut Handler<'_>) -> Result<T, Error>,
     ) -> Result<T, Error> {

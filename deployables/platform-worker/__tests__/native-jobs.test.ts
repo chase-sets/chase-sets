@@ -188,8 +188,9 @@ describe("native scheduled jobs", () => {
   it("takes each job's interval from where its context's own schedule does", () => {
     const contexts = new URL("../../../bounded-contexts/", import.meta.url);
     // The worker's own, which no context schedules.
-    const { [RETENTION_SWEEP_RUNNER_NAME]: retention, ...owned } = NATIVE_JOBS;
+    const { [RETENTION_SWEEP_RUNNER_NAME]: retention, "durable-jobs.retention": durableJobs, ...owned } = NATIVE_JOBS;
     expect(retention.intervalMs).toBe(DEFAULT_RETENTION_SWEEP_RUNNER_INTERVAL_MS);
+    expect(durableJobs.intervalMs).toBe(60 * 60 * 1000);
     for (const [name, job] of Object.entries(owned)) {
       const context = JSON.parse(
         readFileSync(new URL(`${job.targetContextName}/context.json`, contexts), "utf8"),

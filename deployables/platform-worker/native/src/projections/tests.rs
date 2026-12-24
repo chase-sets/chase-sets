@@ -1,5 +1,5 @@
 use super::*;
-use chase_sets_platform_worker::retention;
+use chase_sets_platform_worker::{durable_jobs, retention};
 use chase_sets_projection_runner::postgres::sweeps::Failed;
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -2891,6 +2891,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 retention::RetentionSweeps::SCHEDULE.name,
                 "retention-sweeps.run"
             ),
+            (
+                durable_jobs::DurableJobs::SCHEDULE.name,
+                "durable-jobs.retention.run"
+            ),
         ]
     );
     // The host's limit covers every job's own.
@@ -3027,6 +3031,30 @@ fn a_job_over_several_contexts_binds_and_attests_them_all() {
         "DISCOVERY_CATEGORY_AUTH_SCHEMA",
     ];
     assert!(job_config(&AUTH.map(|key| (key, None))).is_none());
+}
+
+/// Its tasks are named apart, as the worker reads an item, and on contexts the
+/// job binds; those of one context follow each other, so they share a session.
+#[test]
+fn the_durable_job_retention_works_on_the_contexts_it_binds() {
+    let job = jobs::JOBS
+        .iter()
+        .find(|job| job.name() == "durable-jobs.retention")
+        .unwrap();
+    let tasks = durable_jobs::tasks();
+    let mut worked: Vec<_> = tasks.iter().map(|task| task.context).collect();
+    worked.dedup();
+    let mut bound: Vec<_> = job.contexts().collect();
+    bound.sort_unstable();
+    worked.sort_unstable();
+    assert_eq!(worked, bound);
+    let items: Vec<_> = tasks.iter().map(|task| task.item()).collect();
+    for (i, item) in items.iter().enumerate() {
+        assert!(!items[..i].contains(item), "{item}");
+        let named = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || ".-".contains(c);
+        // Room for why a task was withheld.
+        assert!(item.len() < 64 && item.chars().all(named), "{item}");
+    }
 }
 
 #[test]

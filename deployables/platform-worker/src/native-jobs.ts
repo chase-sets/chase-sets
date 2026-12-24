@@ -98,6 +98,13 @@ export const NATIVE_JOBS = Object.freeze({
     ] as const),
     intervalMs: 3_600_000,
   }),
+  // Every context that keeps durable jobs: deletes the ones that ended a week ago, and what
+  // Inventory's imports leave behind. It runs hourly, as createInfrastructureScheduledRunners has it.
+  "durable-jobs.retention": Object.freeze({
+    targetContextName: "catalog",
+    furtherContextNames: Object.freeze(["discovery", "inventory", "pricing", "settlement"] as const),
+    intervalMs: 3_600_000,
+  }),
 } as const);
 
 export type NativeJobName = keyof typeof NATIVE_JOBS;
