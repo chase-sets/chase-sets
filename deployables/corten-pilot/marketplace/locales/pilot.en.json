@@ -693,6 +693,7 @@
     "status_uploaded": "Uploaded",
     "status_checking": "Checking",
     "status_ready": "Ready to import",
+    "status_checked": "Checked",
     "status_none_passed": "No rows passed",
     "status_importing": "Importing",
     "status_partial": "Partly imported",
