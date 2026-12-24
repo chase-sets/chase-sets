@@ -1563,7 +1563,85 @@ async function checkoutRecordedPayment(js, theme, forcedColors = "none") {
   await page.context().close();
 }
 
+/** Where a buyer has orders sent: the first address, the saved ones, changing one and removing one. */
+async function shippingAddresses(js, theme, forcedColors = "none") {
+  const page = await open(js, "reduce", theme, forcedColors);
+  const main = page.locator("main");
+  const as = (session) => page.context().addCookies([{ name: "chase_sets_session", value: session, url: origin }]);
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
+  const audit = (part, name) => (js ? auditPanel(page, part, name, theme) : undefined);
+  await as("addresser_new");
+  await page.setViewportSize({ width: 320, height: 740 });
+  await visit(page, "/account/shipping-addresses");
+  await expect(main.getByLabel("Recipient name")).toBeVisible();
+  await expect(main.getByRole("listitem")).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await audit(main, "First address");
+  await capture(page, "addresses-empty", theme, js);
+
+  await as("addresser");
+  await visit(page, "/account/shipping-addresses");
+  const cards = main.getByRole("region", { name: "Saved addresses" }).getByRole("listitem");
+  await expect(cards).toHaveCount(2);
+  await expect(main.getByLabel("Recipient name").first()).toBeHidden();
+  assert(
+    await cards.first().evaluate((el) => el.getBoundingClientRect().top < innerHeight / 2 + 100),
+    "a saved address is in view without scrolling past a form",
+  );
+  await audit(main, "Saved addresses");
+  await capture(page, "addresses", theme, js);
+
+  const work = cards.nth(1);
+  await work.getByText("Edit address", { exact: true }).tap();
+  await expect(work.getByLabel("City", { exact: true })).toHaveValue("Austin");
+  await expect(work.getByLabel("Label", { exact: true })).toHaveAccessibleDescription(/We use the name and city/);
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    assert(await fits(), "editing an address fits at " + width);
+    await work.evaluate((el) => el.scrollIntoView({ block: "start", behavior: "instant" }));
+    if (width !== 320) await capture(page, "addresses-edit-" + width, theme, js);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await work.getByLabel("Address line 1").fill("0 Nowhere");
+  await work.getByRole("button", { name: "Save changes" }).tap();
+  const undelivered = work.getByText("We could not confirm that mail can be delivered to this address.");
+  await expect(undelivered).toBeInViewport({ ratio: 1 });
+  await expect(undelivered.locator("..")).toBeFocused();
+  await expect(work.getByLabel("Address line 1")).toHaveValue("0 Nowhere");
+  await capture(page, "addresses-edit-refused", theme, js);
+  await visit(page, "/account/shipping-addresses");
+  await work.getByRole("button", { name: "Remove" }).tap();
+  const asks = page.getByRole("dialog", { name: "Remove this address?" });
+  await expect(asks).toBeVisible();
+  assert(await asks.evaluate((el) => el.matches(":modal")), "Remove asks in a modal");
+  await audit(asks, "Remove address");
+  await capture(page, "addresses-remove", theme, js);
+  await asks.getByRole("button", { name: "Cancel" }).tap();
+  await expect(asks).toBeHidden();
+
+  await main.getByText("Add an address", { exact: true }).tap();
+  const add = page.locator("#add-form");
+  await add.getByLabel("Recipient name").fill("Synthetic Collector");
+  await add.getByLabel("Address line 1").fill("1 Suggest Way");
+  await add.getByLabel("City").fill("Austin");
+  await add.getByLabel("State").fill("TX");
+  await add.getByLabel("Postal code").fill("78701");
+  await add.getByRole("button", { name: "Save address" }).tap();
+  const suggested = add.getByRole("button", { name: "Use suggested address" });
+  await expect(suggested).toBeVisible();
+  await suggested.scrollIntoViewIfNeeded();
+  assert(await fits(), "the suggested address fits");
+  await audit(add, "Suggested address");
+  await capture(page, "addresses-suggested", theme, js);
+  await add.getByRole("button", { name: "Use the address I entered" }).tap();
+  await expect(main.getByText("Your change was saved")).toBeVisible();
+  await page.context().close();
+}
+
 try {
+  await shippingAddresses(true, "light");
+  await shippingAddresses(false, "dark");
+  await shippingAddresses(true, "dark", "active");
   await checkoutStart(true, "dark");
   await checkoutStart(false, "light");
   await checkoutStart(true, "light", "active");

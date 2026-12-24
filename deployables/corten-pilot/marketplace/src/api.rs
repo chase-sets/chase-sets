@@ -5123,6 +5123,9 @@ impl AccountAction {
     }
 }
 
+/// The code of an attempt Identity was asked about and has no record of, as against one it refused.
+pub const UNRECORDED: &str = "not-recorded";
+
 /// What Identity answered about an account-management attempt (`MutationResult`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum AccountAnswer {
@@ -5131,7 +5134,7 @@ pub enum AccountAnswer {
     Committed(Option<String>),
     /// Nothing was recorded, for `code`: `validation-failed` (with the field a required-field
     /// refusal names), one of [`DISPLAY_NAME_REJECTIONS`] (with `displayName`),
-    /// `address-standardization-suggested` (with the address), and the rest.
+    /// `address-standardization-suggested` (with the address), [`UNRECORDED`], and the rest.
     NotRecorded { code: String, field: Option<String>, suggested: Option<Box<SuggestedAddress>> },
     /// The address book changed under the write (`owner-state-conflict`, `attempt-hash-conflict`, ..).
     Conflict,

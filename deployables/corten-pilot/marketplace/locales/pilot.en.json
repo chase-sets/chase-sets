@@ -718,11 +718,17 @@
     "archive_help": "You can’t add stock to an archived location or bring it back."
   },
   "addresses": {
-    "close": "Close",
     "cancel": "Cancel",
     "check": "Check again",
     "suggested": "Suggested address",
-    "entered": "Address entered"
+    "entered": "Address you entered",
+    "united_states": "United States",
+    "optional": "Optional",
+    "line1_hint": "We can’t send to PO boxes, US territories or military addresses yet.",
+    "label_hint": "Such as Home or Work. We use the name and city if you leave it empty.",
+    "save_changes": "Save changes",
+    "remove_title": "Remove this address?",
+    "remove_default": "Your most recently updated address becomes the default."
   },
   "account_home": {
     "pending": "Your profile is still updating. This page reads it again in a moment."

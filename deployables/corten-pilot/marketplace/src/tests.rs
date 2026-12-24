@@ -656,7 +656,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "to_finish" | "channel_dark" => actor(&["fulfillment.view", "fulfillment.manage"]),
             "to_look" | "channel_quiet" => actor(&["fulfillment.view"]),
             // An account that may change its shipping addresses (`watcher` may only read them).
-            "addresser" => actor(&["accounts.view", "accounts.manage"]),
+            // `addresser_new` has saved none yet.
+            "addresser" | "addresser_new" => actor(&["accounts.view", "accounts.manage"]),
             // A user on its security page: its names and API keys.
             "guard" => actor(&["security.manage"]),
             // A member on its account's team: `teamer` may change it, `team_reader` may only see it.
@@ -4732,10 +4733,7 @@ async fn the_pilots_own_checks_call_nothing() {
     let (status, _, html) = pilot.send(post(SCREEN, "seller", &body, true)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains(r#"id="create-form-ship_from_city-error""#) && html.contains(r#"aria-invalid="true""#), "{html}");
-    assert!(
-        html.contains(r#"</label><p class="field-error" id="create-form-ship_from_city-error">"#),
-        "the error is not in the label: {html}"
-    );
+    assert!(html.contains(r#"<label for="create-form-ship_from_city">City</label>"#), "the error is not in the label: {html}");
     assert!(pilot.inventory_calls().is_empty(), "nothing is sent to the API");
 }
 
@@ -11964,8 +11962,12 @@ fn identity(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Opti
             "Projection read model did not catch up to the requested write receipt before the freshness timeout.",
         )),
         ("GET", "") => {
-            let items = [shipping_address("adr_home", "Home", true), shipping_address("adr_work", "Work", false)];
-            Some(Json(json!({ "items": items, "total": 2, "count": 2 })).into_response())
+            let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()).unwrap_or_default();
+            let mut items = vec![shipping_address("adr_home", "Home", true), shipping_address("adr_work", "Work", false)];
+            if cookie.contains("chase_sets_session=addresser_new") {
+                items.clear();
+            }
+            Some(Json(json!({ "items": items, "total": items.len(), "count": items.len() })).into_response())
         }
         _ if matches!(attempt, NO_RECORD | APPLIED_BEFORE | CHECK_DOWN) => Some(indeterminate()),
         ("POST", "") if sent["city"] == "" => {
@@ -11979,7 +11981,7 @@ fn identity(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Opti
             } })))
                 .into_response(),
         ),
-        ("POST", "") if sent["line1"] == "0 Nowhere" => Some(
+        ("POST" | "PUT", _) if sent["line1"] == "0 Nowhere" => Some(
             (StatusCode::BAD_REQUEST, Json(json!({ "outcome": "not-recorded", "code": "shipping-address-undeliverable" }))).into_response(),
         ),
         ("POST", "") => Some(address_committed("adr_new")),
@@ -12215,7 +12217,11 @@ async fn a_refused_or_conflicting_profile_says_so_and_a_page_still_catching_up_r
     let (status, _, html) =
         pilot.send(post(ACCOUNT_HOME, "addresser", &profile_body(ATTEMPT, "Conflict Co", "Shop"), false)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
-    assert!(text(&html).contains("The account changed. Review its current state before submitting again."), "{}", text(&html));
+    assert!(
+        text(&html).contains("Something changed since you opened this page. Check it before you try again."),
+        "{}",
+        text(&html)
+    );
 
     let (status, _, _) = pilot.send(post(ACCOUNT_HOME, "addresser", &profile_body("not-an-attempt", "A", "B"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -12250,7 +12256,7 @@ async fn a_profile_update_without_an_answer_is_asked_about_and_one_that_cannot_b
 
     let (status, _, html) = pilot.send(post(ACCOUNT_HOME, "addresser", &profile_body(NO_RECORD, "A", "B"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("No change was recorded. Review and submit again."), "{}", text(&html));
+    assert!(text(&html).contains("We can&#39;t find your change. Check this page before you try again."), "{}", text(&html));
 
     let (status, headers, _) = pilot.send(post(ACCOUNT_HOME, "addresser", &profile_body(CHECK_DOWN, "A", "B"), false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
@@ -12259,7 +12265,7 @@ async fn a_profile_update_without_an_answer_is_asked_about_and_one_that_cannot_b
     let (status, _, html) = pilot.send(get(&to, Some("addresser"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        text(&html).contains("We could not confirm the result. Do not repeat this action yet. Check again"),
+        text(&html).contains("We could not confirm your change. Check again before you repeat it. Check again"),
         "{}",
         text(&html)
     );
@@ -12556,14 +12562,18 @@ async fn a_key_write_without_an_answer_is_asked_about_and_its_lost_secret_is_sai
     assert_eq!(to, format!("/account/security?check={CHECK_DOWN}&action=rotate-api-key&target=key_live"));
     let (status, _, html) = pilot.send(get(&to, Some("guard"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("We could not confirm the result. Do not repeat this action yet."), "{}", text(&html));
+    assert!(text(&html).contains("We could not confirm your change. Check again before you repeat it."), "{}", text(&html));
     let rotate = html.find(r#"value="rotate-api-key""#).unwrap();
     assert!(html[rotate..].split("</form>").next().unwrap().contains("disabled"), "Rotate is held: {html}");
 
     let body = format!("intent=update-user&attempt={NO_RECORD}&display_name=A&given_name=&family_name=");
     let (status, _, html) = pilot.send(post(SECURITY, "guard", &body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("No change was recorded."), "{}", text(&html));
+    assert!(text(&html).contains("We can&#39;t find your change. Check this page before you try again."), "{}", text(&html));
+    let body = format!("intent=revoke-api-key&attempt={NO_RECORD}&api_key_id=key_live");
+    let (status, _, html) = pilot.send(post(SECURITY, "guard", &body, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&html).contains("We can&#39;t find your change. Check this page before you try again."), "{}", text(&html));
 }
 
 const SESSIONS_API: &str = "/api/auth/sessions";
@@ -13295,8 +13305,11 @@ async fn the_addresses_page_shows_each_address_with_its_actions() {
     let (status, _, html) = pilot.send(get(ADDRESSES, Some("addresser"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Account Shipping Addresses Manage reusable recipient destinations for faster checkout."), "{shown}");
-    assert!(shown.contains("Home Default Synthetic Collector 1 Test Way Austin, TX 78701 US"), "{shown}");
+    assert!(
+        shown.contains("Account Shipping addresses Save where you want orders sent, then choose one at checkout."),
+        "{shown}"
+    );
+    assert!(shown.contains("Home Default Synthetic Collector 1 Test Way Austin, TX 78701 United States"), "{shown}");
     assert!(html.contains(r#"href="/account">Back to account</a>"#), "the pilot's account page: {html}");
     assert!(html.contains(r#"action="/account/shipping-addresses/adr_work/default""#), "Work may be made the default");
     assert!(!html.contains(r#"action="/account/shipping-addresses/adr_home/default""#), "Home is the default already");
@@ -13305,6 +13318,40 @@ async fn the_addresses_page_shows_each_address_with_its_actions() {
     assert!(html.contains(r#"command="show-modal""#) && html.contains("<dialog"), "{html}");
     assert!(html.contains(r#"autocomplete="postal-code""#), "{html}");
     assert_eq!(html.matches(ATTEMPT_INPUT).count(), 6, "every write form carries an attempt: {html}");
+    assert!(!html.contains(r#"<details class="fold__fold" open>"#), "adding and editing wait until they are wanted: {html}");
+    assert!(shown.contains("Remove this address? You won&#39;t be able to choose it at checkout."), "{shown}");
+    let takes_over = "Your most recently updated address becomes the default.";
+    assert_eq!(shown.matches(takes_over).count(), 1, "only removing the default moves it: {shown}");
+}
+
+#[tokio::test]
+async fn the_first_address_is_asked_for_at_once_and_a_refused_form_is_not_left_folded() {
+    let pilot = Pilot::new().await;
+    let open = r#"<details class="fold__fold" open>"#;
+    let (status, _, html) = pilot.send(get(ADDRESSES, Some("addresser_new"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert_eq!(html.matches(open).count(), 1, "{html}");
+    assert!(text(&html).contains("Your first address becomes your default."), "{}", text(&html));
+    assert!(!html.contains(r#"name="make_default""#), "Identity makes the first one the default: {html}");
+    assert!(!text(&html).contains("Saved addresses"), "no empty list under the form: {}", text(&html));
+
+    // A refused add stays open, and a country checkout does not send to stays as it was entered.
+    let body = address_body(ATTEMPT, "1 Suggest Way", "Montreal").replace("country=US", "country=CA");
+    let (status, _, html) = pilot.send(post(ADDRESSES, "addresser", &body, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert_eq!(html.matches(open).count(), 1, "{html}");
+    assert!(html.contains(r#"<option value="CA" selected>CA</option>"#), "{html}");
+    assert!(html.contains(r#"name="make_default" value="true" checked"#), "the choice is kept: {html}");
+
+    // A refused edit opens its own card's form, whose reason takes focus.
+    let edit = "/account/shipping-addresses/adr_work";
+    let (status, _, html) = pilot.send(post(edit, "addresser", &address_body(ATTEMPT, "0 Nowhere", "Austin"), false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert_eq!(html.matches(open).count(), 1, "{html}");
+    let form = html.split(open).nth(1).unwrap().split("</form>").next().unwrap();
+    assert!(form.contains(r#"action="/account/shipping-addresses/adr_work""#), "Work's own form: {form}");
+    assert!(form.contains(r#"value="0 Nowhere""#), "what was typed is kept: {form}");
+    assert!(form.contains(r#"<div tabindex="-1" autofocus><p class="form-error" role="alert">"#), "{form}");
 }
 
 #[tokio::test]
@@ -13337,13 +13384,16 @@ async fn a_refused_address_says_why_in_its_form_with_a_new_attempt() {
     let (status, _, html) = pilot.send(post(ADDRESSES, "addresser", &address_body(ATTEMPT, "1 Test Way", ""), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("City is required."), "{}", text(&html));
-    assert!(html.contains(r#"name="city" value="" autocomplete="address-level2" required aria-invalid="true""#), "{html}");
+    assert!(
+        html.contains(r#"value="" autocomplete="address-level2" required id="add-form-city" name="city" aria-invalid="true""#),
+        "{html}"
+    );
     assert!(html.contains(r#"value="Office""#), "what was sent is kept: {html}");
     assert_ne!(drawn_attempt(&html), ATTEMPT, "drawn with a new attempt");
 
     let (status, _, html) = pilot.send(post(ADDRESSES, "addresser", &address_body(ATTEMPT, "0 Nowhere", "Austin"), true)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("We could not verify this as a deliverable address."), "{}", text(&html));
+    assert!(text(&html).contains("We could not confirm that mail can be delivered to this address."), "{}", text(&html));
 
     let (status, _, _) =
         pilot.send(post(ADDRESSES, "addresser", &address_body("not-an-attempt", "1 Test Way", "Austin"), false)).await;
@@ -13358,7 +13408,8 @@ async fn an_address_the_api_would_change_offers_its_suggestion_and_sends_the_cho
         pilot.send(post(ADDRESSES, "addresser", &address_body(ATTEMPT, "1 Suggest Way", "Austin"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Choose which address to save in a new attempt."), "{shown}");
+    assert!(shown.contains("Which address should we save?"), "{shown}");
+    assert_eq!(html.matches("autofocus").count(), 1, "the choice takes focus: {html}");
     assert!(shown.contains("Suggested address 1 SUGGEST WAY, AUSTIN, TX, 78701-0001, US"), "{shown}");
     assert!(html.contains(r#"name="decision" value="accept-suggested">Use suggested address</button>"#), "{html}");
     assert!(html.contains(r#"name="decision" value="keep-original">"#), "{html}");
@@ -13384,9 +13435,26 @@ async fn an_address_write_without_an_answer_is_asked_about_and_one_that_cannot_b
     let (status, _, html) =
         pilot.send(post(ADDRESSES, "addresser", &address_body(NO_RECORD, "1 Test Way", "Austin"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("No change was recorded. Review and submit again."), "{}", text(&html));
+    assert!(text(&html).contains("We can&#39;t find your change. Check this page before you try again."), "{}", text(&html));
+    assert!(!text(&html).contains("Nothing was changed"), "no record is not a refusal: {}", text(&html));
 
     let archive = "/account/shipping-addresses/adr_work/archive";
+    let (status, _, html) = pilot.send(post(archive, "addresser", &format!("attempt={NO_RECORD}"), false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&html).contains("We can&#39;t find your change. Check this page before you try again."), "{}", text(&html));
+    for asked in [
+        format!("check={NO_RECORD}&action=archive&target=adr_work"),
+        "check=nope&action=archive".into(),
+        format!("check={ATTEMPT}"),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("{ADDRESSES}?{asked}"), Some("addresser"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(
+            text(&html).contains("We can&#39;t find your change. Check this page before you try again."),
+            "{asked}: {}",
+            text(&html)
+        );
+    }
     let (status, headers, _) = pilot.send(post(archive, "addresser", &format!("attempt={CHECK_DOWN}"), false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     let to = headers["location"].to_str().unwrap().to_owned();
@@ -13395,7 +13463,7 @@ async fn an_address_write_without_an_answer_is_asked_about_and_one_that_cannot_b
     let (status, _, html) = pilot.send(get(&to, Some("addresser"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        text(&html).contains("We could not confirm the result. Do not repeat this action yet. Check again"),
+        text(&html).contains("We could not confirm your change. Check again before you repeat it. Check again"),
         "{}",
         text(&html)
     );
@@ -13412,7 +13480,11 @@ async fn a_default_on_a_changed_address_says_the_account_changed_and_a_list_stil
     let (status, _, html) =
         pilot.send(post("/account/shipping-addresses/adr_gone/default", "addresser", &format!("attempt={ATTEMPT}"), false)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
-    assert!(text(&html).contains("The account changed. Review its current state before submitting again."), "{}", text(&html));
+    assert!(
+        text(&html).contains("Something changed since you opened this page. Check it before you try again."),
+        "{}",
+        text(&html)
+    );
     let (status, headers, _) = pilot
         .send(post("/account/shipping-addresses/adr_work", "addresser", &address_body(ATTEMPT, "2 Test Way", "Austin"), false))
         .await;
@@ -13424,7 +13496,7 @@ async fn a_default_on_a_changed_address_says_the_account_changed_and_a_list_stil
     let to = format!("{ADDRESSES}?after_write={}&saved={ATTEMPT}", receipt_at("45"));
     let (status, _, html) = pilot.send(get(&to, Some("addresser"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Shipping addresses are still updating. Reload this page in a moment."), "{}", text(&html));
+    assert!(text(&html).contains("Your addresses are still updating. This page checks again in a moment."), "{}", text(&html));
     assert!(html.contains(r#"data-corten-read-again="2""#), "the page reads itself again: {html}");
 }
 
@@ -21690,7 +21762,7 @@ async fn a_refused_withdrawal_says_why_and_a_lost_answer_is_asked_about() {
     // Superseded: Identity's rule, a refusal that recorded nothing.
     let (status, _, html) = pilot.send(refused(format!("intent=withdraw&attempt={ATTEMPT}&consent_id=cns_privacy_old"))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(html.contains("No change was recorded"), "{html}");
+    assert!(html.contains("Nothing was changed"), "{html}");
 
     // No answer that says what happened: the lookup settles it, or the page asks again with Withdraw off.
     let (status, headers, _) =
@@ -21701,7 +21773,7 @@ async fn a_refused_withdrawal_says_why_and_a_lost_answer_is_asked_about() {
     let to = headers[header::LOCATION].to_str().unwrap().to_owned();
     assert_eq!(to, format!("/account/consents?check={CHECK_DOWN}&target=cns_terms"));
     let (_, _, html) = pilot.send(get(&to, Some("buyer"))).await;
-    assert!(html.contains("We could not confirm the result") && html.contains("Check again"), "{html}");
+    assert!(html.contains("We could not confirm your change") && html.contains("Check again"), "{html}");
     let dialog = html.find(r#"id="withdraw-consent-dialog-cns_terms""#).unwrap();
     assert!(
         html[dialog..].split("</dialog>").next().unwrap().contains(" disabled>"),
@@ -21710,8 +21782,8 @@ async fn a_refused_withdrawal_says_why_and_a_lost_answer_is_asked_about() {
     let other = html.find(r#"id="withdraw-consent-dialog-cns_seller""#).unwrap();
     assert!(!html[other..].split("</dialog>").next().unwrap().contains(" disabled>"), "another consent's is not: {html}");
     let (status, _, html) = pilot.send(refused(format!("intent=withdraw&attempt={NO_RECORD}&consent_id=cns_terms"))).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "the lookup says nothing was recorded");
-    assert!(html.contains("No change was recorded"), "{html}");
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "the lookup has no record of it");
+    assert!(text(&html).contains("We can&#39;t find your change. Check this page before you try again."), "{html}");
 }
 
 const MONEY: &str = "/account/desk/money";
@@ -23475,7 +23547,7 @@ async fn a_refused_team_write_says_so_and_a_lost_answer_is_asked_about() {
     let body = format!("intent=change-role&attempt={ATTEMPT}&membership_id=mbr_owner&role_key=viewer");
     let (status, _, html) = pilot.send(post(TEAM, "teamer", &body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(html.contains("No change was recorded"), "{html}");
+    assert!(html.contains("Nothing was changed"), "{html}");
     // A refused invite is drawn again with what was typed.
     let body = format!("intent=create-invitation&attempt={ATTEMPT}&email=bad%40chasesets.test&role_key=fulfillment");
     let (status, _, html) = pilot.send(post(TEAM, "teamer", &body, false)).await;
@@ -23486,7 +23558,7 @@ async fn a_refused_team_write_says_so_and_a_lost_answer_is_asked_about() {
     let body = format!("intent=create-invitation&attempt={ATTEMPT}&email=taken%40chasesets.test");
     let (status, _, html) = pilot.send(post(TEAM, "teamer", &body, false)).await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(html.contains("The account changed"), "{html}");
+    assert!(html.contains("Something changed since you opened this page"), "{html}");
     // An out-of-date form and an intent the page does not offer send nothing.
     let before = team_writes(&pilot).len();
     let (status, _, html) = pilot.send(post(TEAM, "teamer", "intent=revoke&attempt=nope&membership_id=mbr_owner", false)).await;
@@ -23506,7 +23578,7 @@ async fn a_refused_team_write_says_so_and_a_lost_answer_is_asked_about() {
     let to = headers["location"].to_str().unwrap().to_owned();
     assert_eq!(to, format!("/account/team?check={CHECK_DOWN}&action=revoke&target=mbr_owner"));
     let (_, _, html) = pilot.send(get(&to, Some("teamer"))).await;
-    assert!(html.contains("We could not confirm the result") && html.contains("Check again"), "{html}");
+    assert!(html.contains("We could not confirm your change") && html.contains("Check again"), "{html}");
     let dialog = html.find(r#"id="revoke-member-dialog-mbr_owner""#).unwrap();
     assert!(
         html[dialog..].split("</dialog>").next().unwrap().contains(" disabled>"),
@@ -23514,8 +23586,8 @@ async fn a_refused_team_write_says_so_and_a_lost_answer_is_asked_about() {
     );
     let body = format!("intent=revoke&attempt={NO_RECORD}&membership_id=mbr_owner");
     let (status, _, html) = pilot.send(post(TEAM, "teamer", &body, false)).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "the lookup says nothing was recorded, as a refusal does");
-    assert!(html.contains("No change was recorded"), "{html}");
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "the lookup has no record of it");
+    assert!(text(&html).contains("We can&#39;t find your change. Check this page before you try again."), "{html}");
 }
 
 #[tokio::test]
