@@ -15714,7 +15714,7 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
     // What the boxes are for is said with or without a script. Select all is the script's: it has no
     // name, so it is never sent, and the stylesheet draws it only once the script has counted.
     assert!(page.contains("Check listings to pause or withdraw them together."), "{page}");
-    assert_eq!(html.matches(r#"<input type="checkbox">"#).count(), 1, "{html}");
+    assert_eq!(html.matches(r#"<input data-ref="all" type="checkbox">"#).count(), 1, "{html}");
     assert!(page.contains("Select all on this page"), "{page}");
     // A rate with nothing behind it says only that.
     let disputes = page.split_once("Dispute rate ").expect("the dispute rate").1;
