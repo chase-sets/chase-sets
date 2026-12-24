@@ -239,13 +239,18 @@ function parseSubscriptionCheckpointRecoveryState(
   };
 }
 
+/**
+ * Writes the marker a crash truncated from a checkpoint still at 0. Such a checkpoint needs no
+ * recovery, but freshness reads join the marker and stay unproven without it. It only ever inserts,
+ * and only at 0, so a caller without the group lease cannot vouch for a checkpoint that has moved.
+ */
 export async function restoreZeroSubscriptionRecoveryMarker(
   db: PgTransactionalPool,
   checkpointKey: string,
   context?: ProjectionRunContext,
 ): Promise<void> {
   await withProjectionTransaction(db, context, async (client) => {
-    // Recheck under the checkpoint row lock; the runner's earlier read may be stale.
+    // Recheck under the checkpoint row lock; the caller's earlier read may be stale.
     await client.query(
       `INSERT INTO ${PROJECTION_RECOVERY_MARKERS_TABLE} (
        projection_kind, projection_key, last_global_position, updated_at

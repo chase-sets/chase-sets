@@ -41,7 +41,10 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { eventSubscriptionSchemaSql } from "../bounded-context-runtime/schema";
-import { saveSubscriptionCheckpoint } from "../bounded-context-runtime/subscription-store";
+import {
+  restoreZeroSubscriptionRecoveryMarker,
+  saveSubscriptionCheckpoint,
+} from "../bounded-context-runtime/subscription-store";
 import {
   bootstrapPlatformControlPlane,
   createPostgresEvidenceWindowRegistration,
@@ -3816,6 +3819,51 @@ describe("projection-group-recovery-marker Postgres", () => {
     await expect(readMarker()).resolves.toEqual([{ last_global_position: "0" }]);
     await expect(readCheckpoint()).resolves.toEqual(checkpoint);
     await expect(truncateCount()).resolves.toBe(truncates);
+  });
+
+  it("restores no zero marker for a checkpoint that moves while the restore waits", async () => {
+    const group = makeGroup();
+    const { checkpointKey } = group.subscriptionRunners[0];
+    await createProjectionGroupWorkerRunner(group).runOnce();
+    await pools.marker.query("DELETE FROM event_projection_recovery_markers");
+    const markers = async () =>
+      (await pools.marker.query("SELECT last_global_position::text FROM event_projection_recovery_markers")).rows;
+
+    // The dispatcher restores without the group lease, so another writer may hold the checkpoint row.
+    const writer = await pools.marker.connect();
+    let restore: Promise<void> | undefined;
+    try {
+      await writer.query("BEGIN");
+      await writer.query(
+        "UPDATE event_subscription_checkpoints SET last_global_position = 5 WHERE checkpoint_key = $1",
+        [checkpointKey],
+      );
+      restore = restoreZeroSubscriptionRecoveryMarker(pools.marker, checkpointKey);
+      await vi.waitFor(
+        async () =>
+          expect(
+            (
+              await pools.marker.query(
+                `SELECT 1 FROM pg_stat_activity
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'
+                   AND query LIKE 'INSERT INTO event_projection_recovery_markers%'`,
+              )
+            ).rows,
+          ).toHaveLength(1),
+        { timeout: 5_000 },
+      );
+      await writer.query("COMMIT");
+      await restore;
+    } finally {
+      await writer.query("ROLLBACK").catch(() => undefined);
+      writer.release();
+      await restore?.catch(() => undefined);
+    }
+    await expect(markers()).resolves.toEqual([]);
+
+    await pools.marker.query("UPDATE event_subscription_checkpoints SET last_global_position = 0");
+    await restoreZeroSubscriptionRecoveryMarker(pools.marker, checkpointKey);
+    await expect(markers()).resolves.toEqual([{ last_global_position: "0" }]);
   });
 
   it("resets and replays a positive checkpoint when its existing marker is behind", async () => {
