@@ -15,6 +15,7 @@ use corten::{
 };
 use corten_ui::CheckboxGroup;
 use platform::{
+    buttons::{outline, primary},
     theme::gap_2,
     ui::{
         accordion::Accordion,
@@ -152,7 +153,7 @@ pub fn SupportListPage<'a>(t: SupportMsg, screen: &'a SupportListScreen) -> impl
                         <input type="hidden" name={OpenInput::FIELDS.account} value={&screen.account}>
                         <input type="hidden" name={OpenInput::FIELDS.check_attempt} value={&recovery.attempt}>
                         <input type="hidden" name={OpenInput::FIELDS.check_hash} value={&recovery.hash}>
-                        <button type="submit" class={Button}>{t.attempt_check_status()}</button>
+                        <button type="submit" class={primary()}>{t.attempt_check_status()}</button>
                     </form>
                 </div>
             }
@@ -168,8 +169,8 @@ pub fn SupportListPage<'a>(t: SupportMsg, screen: &'a SupportListScreen) -> impl
                     <div class={Card}>
                         <p>{t.list_intake_from_order()}</p>
                         <p class={Row}>
-                            <a class={Button} href={url::Purchases::default()}>{t.list_intake_purchases()}</a>
-                            <a class={(Button, Secondary)} href={url::Sales::default()}>{t.list_intake_sales()}</a>
+                            <a class={primary()} href={url::Purchases::default()}>{t.list_intake_purchases()}</a>
+                            <a class={outline()} href={url::Sales::default()}>{t.list_intake_sales()}</a>
                         </p>
                     </div>
                 }
@@ -486,7 +487,7 @@ fn IntakePanel<'a>(t: SupportMsg, screen: &'a SupportListScreen, intake: &'a Int
             <div class={Banner} data-tone="warning">
                 <p class={Strong}>{t.list_duplicate_title()}</p>
                 <p>{t.list_duplicate_description()}</p>
-                <p><a class={(Button, Secondary)} href={ExistingCaseId.fragment()}>{t.list_duplicate_view()}</a></p>
+                <p><a class={outline()} href={ExistingCaseId.fragment()}>{t.list_duplicate_view()}</a></p>
             </div>
             <div class={Card} id={ExistingCaseId}>
                 <p class={Row}>
@@ -600,7 +601,7 @@ fn ItemsStep<'a>(t: SupportMsg, intake: &'a Intake) -> impl Render {
                 </Checkboxes>
             }
             <div class={End}>
-                <button type="submit" class={Button} name="step" value="issue">{t.list_intake_continue()}</button>
+                <button type="submit" class={primary()} name="step" value="issue">{t.list_intake_continue()}</button>
             </div>
         </form>
     }
@@ -633,10 +634,10 @@ fn IssueStep<'a>(t: SupportMsg, intake: &'a Intake) -> impl Render {
                 }
             </fieldset>
             <div class={End}>
-                <button type="submit" class={(Button, Secondary)} name="step" value="items" formnovalidate>
+                <button type="submit" class={outline()} name="step" value="items" formnovalidate>
                     {t.list_intake_back()}
                 </button>
-                <button type="submit" class={Button} name="step" value="review">{t.list_intake_continue()}</button>
+                <button type="submit" class={primary()} name="step" value="review">{t.list_intake_continue()}</button>
             </div>
         </form>
     }
@@ -703,10 +704,10 @@ fn ReviewStep<'a>(t: SupportMsg, screen: &'a SupportListScreen, intake: &'a Inta
                         </label>
                     }
                     <div class={End}>
-                        <a class={(Button, Secondary)} href={url::SupportList { ask: screen.ask.at(Step::Issue) }}>
+                        <a class={outline()} href={url::SupportList { ask: screen.ask.at(Step::Issue) }}>
                             {t.list_intake_back()}
                         </a>
-                        <button type="submit" class={Button}>{t.list_intake_submit()}</button>
+                        <button type="submit" class={primary()}>{t.list_intake_submit()}</button>
                     </div>
                 </fieldset>
             </form>
@@ -714,7 +715,7 @@ fn ReviewStep<'a>(t: SupportMsg, screen: &'a SupportListScreen, intake: &'a Inta
                 <form method="post" action={here} enctype="multipart/form-data">
                     <input type="hidden" name={f.intent} value="new-batch">
                     <input type="hidden" name={f.account} value={&screen.account}>
-                    <button type="submit" class={(Button, Secondary)}>{t.list_photos_new_batch()}</button>
+                    <button type="submit" class={outline()}>{t.list_photos_new_batch()}</button>
                 </form>
             }
         }

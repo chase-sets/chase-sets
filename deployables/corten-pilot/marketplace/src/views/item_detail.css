@@ -69,13 +69,6 @@
   gap: var(--space-1);
   min-width: 0;
 }
-.summary .save .button {
-  border-radius: var(--radius-full);
-  color: var(--color-primary);
-  background: var(--color-primary-soft);
-  border-color: transparent;
-  font-size: 0.875rem;
-}
 .summary .banner,
 .summary .save:has(.error) {
   grid-column: 1/-1;
@@ -206,9 +199,6 @@
   }
   .title {
     font-size: clamp(1.5rem, 7vw, 2rem);
-  }
-  .summary .save .button {
-    padding-inline: var(--space-3);
   }
   .detail {
     gap: var(--space-4);
@@ -341,14 +331,9 @@
   flex-shrink: 0;
   gap: var(--space-1);
 }
-.dock-actions .button {
+.dock-actions a {
   border-radius: var(--radius-full);
   padding-inline: var(--space-3);
-}
-.dock-actions .button:not(.primary) {
-  background: none;
-  border-color: transparent;
-  color: var(--color-text-secondary);
 }
 @media (max-width: 23rem) {
   .dock-bar {
@@ -363,7 +348,7 @@
     width: 100%;
     flex-wrap: wrap;
   }
-  .dock-actions .button {
+  .dock-actions a {
     flex: 1;
     min-width: 0;
     padding-inline: var(--space-1);
@@ -732,37 +717,6 @@
     grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
   }
 }
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: inherit;
-  font-weight: 600;
-  text-align: center;
-  text-decoration: none;
-  cursor: pointer;
-}
-.button:disabled,
-.buy-actions:disabled .button {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.primary {
-  border-color: var(--color-primary);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-}
-@media (hover: hover) {
-  .primary:hover:not(:disabled) {
-    background: var(--color-primary-hover);
-  }
-}
 .error {
   margin: 0;
   color: var(--color-danger);
@@ -917,7 +871,7 @@
   line-height: 1.25rem;
   overflow-wrap: anywhere;
 }
-.similar-text .button {
+.similar-text > a {
   justify-self: start;
   margin-top: var(--space-1);
 }

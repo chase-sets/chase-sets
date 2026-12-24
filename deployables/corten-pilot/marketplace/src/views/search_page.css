@@ -15,51 +15,6 @@
   font-weight: 600;
 }
 
-.primary,
-.secondary,
-.ghost {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  font: 600 0.9375rem/1.2 var(--font-body);
-  text-decoration: none;
-  cursor: pointer;
-}
-.primary {
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-}
-@media (hover: hover) {
-  .primary:hover {
-    background: var(--color-primary-hover);
-  }
-}
-.secondary {
-  border-color: var(--color-border-strong);
-  background: var(--color-surface);
-  color: var(--color-text);
-}
-@media (hover: hover) {
-  .secondary:hover:not(:disabled) {
-    background: var(--color-surface-2);
-  }
-}
-.ghost {
-  border-color: transparent;
-  background: transparent;
-  color: var(--color-primary);
-}
-@media (hover: hover) {
-  .ghost:hover {
-    background: var(--color-primary-soft);
-  }
-}
-
 .words {
   display: flex;
   flex: 1 1 18rem;
@@ -187,41 +142,33 @@
   outline: 2px solid var(--color-ring);
   outline-offset: 2px;
 }
-.mast .words .primary,
-.mast .secondary {
+/* The bar's own controls: the kit's ghost buttons, rounded and as tall as the bar. */
+.submit,
+.opener {
+  flex: none;
   min-height: 2.875rem;
   border-radius: var(--radius-full);
-  background: var(--color-surface-2);
-  border-color: transparent;
-  color: var(--color-text);
-  font-size: 0.875rem;
-  padding-inline: var(--space-3);
 }
-.mast .words .primary {
-  flex: none;
+.submit {
   width: 2.875rem;
-  padding: 0;
   color: var(--color-primary);
   font-size: 1.25rem;
 }
-.mast .words:has(input:placeholder-shown):not(:focus-within) .primary {
+.submit[aria-busy="true"] .submit-icon {
+  display: none;
+}
+.opener {
+  min-width: 2.875rem;
+  padding-inline: var(--space-3);
+}
+.opener svg {
+  font-size: 1.125rem;
+}
+.mast .words:has(input:placeholder-shown):not(:focus-within) .submit {
   position: absolute;
   overflow: hidden;
   clip-path: inset(50%);
   width: 1px;
-}
-.mast .secondary {
-  flex: none;
-  min-width: 2.875rem;
-}
-.mast .secondary svg {
-  font-size: 1.125rem;
-}
-@media (hover: hover) {
-  .mast .words .primary:hover,
-  .mast .secondary:hover {
-    background: var(--color-primary-soft);
-  }
 }
 .mast .count {
   white-space: nowrap;
@@ -285,11 +232,9 @@
   }
   .controls .bulk button {
     flex: 1.2;
-    color: var(--color-primary);
-    border-color: transparent;
-    background: var(--color-primary-soft);
     font-size: 0.8125rem;
-    padding-inline: var(--space-2);
+    /* Its label takes two lines here. */
+    padding: var(--space-1) var(--space-2);
   }
 }
 .hero {
@@ -512,18 +457,11 @@
     grid-row: 2;
     justify-self: end;
     margin: 0;
-    min-height: var(--control-height);
-    padding-inline: var(--space-3);
-    border: 0;
-    border-radius: var(--radius-full);
-    color: var(--color-primary);
-    background: var(--color-primary-soft);
-    font: 600 0.875rem var(--font-body);
   }
   .filters-head {
     grid-template-columns: minmax(0, 1fr) auto;
   }
-  .filters-foot .primary {
+  .filters-foot button {
     flex: 1;
   }
   .filters-foot > * {
@@ -875,22 +813,15 @@
   gap: var(--space-1);
   margin: var(--space-1) 0 0;
 }
-.intents .primary,
-.intents .ghost {
-  min-height: var(--control-height);
-  max-width: 100%;
-  border-radius: var(--radius-lg);
-  text-align: center;
-  overflow-wrap: anywhere;
+/* Three to a tile, so each has less room than a button usually takes. */
+.intents > a {
+  gap: var(--space-1);
   padding: var(--space-1) 0.125rem;
   font-size: 0.8125rem;
 }
 .intents > :only-child {
   grid-column: 1 / -1;
   justify-self: start;
-}
-.market-part .intents > .ghost {
-  border: 1px solid var(--color-border);
 }
 .card-body .muted {
   font-size: 0.8125rem;
@@ -904,11 +835,10 @@
   top: var(--space-1);
   right: var(--space-1);
 }
-.save .ghost {
+/* It sits on the picture, so it keeps a surface of its own. */
+.save button {
   border-radius: var(--radius-full);
-  width: var(--control-height);
   background: var(--color-surface-elevated);
-  color: var(--color-text);
   box-shadow: var(--shadow-sm);
   font-size: 1.125rem;
 }
@@ -947,12 +877,10 @@
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr));
   gap: var(--space-4);
 }
-.shelf-head .secondary {
-  border: 0;
-  background: none;
-  color: var(--color-primary);
+/* Text links, in line with the words around them. */
+.shelf-head > a,
+.arrivals .intents > a {
   padding-inline: 0;
-  font-size: 0.875rem;
 }
 .shelf-head .muted {
   display: none;
@@ -974,12 +902,6 @@
 .shelf-section .card-media {
   aspect-ratio: 1;
 }
-.arrivals .intents .primary {
-  background: none;
-  border: 0;
-  padding: 0;
-  color: var(--color-primary);
-}
 .feature {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -992,6 +914,9 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface-2);
   box-shadow: var(--shadow-sm);
+}
+.feature > a {
+  margin-top: auto;
 }
 .feature > :not(.feature-icon) {
   grid-column: 2;
@@ -1010,9 +935,6 @@
   margin: 0;
   font-size: 0.875rem;
   overflow-wrap: anywhere;
-}
-.feature .secondary {
-  margin-top: auto;
 }
 
 @media (--md) {

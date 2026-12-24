@@ -175,7 +175,12 @@ async function checkCheckoutInset(page) {
     assert(
       await button.evaluate((el) => {
         const rect = el.getBoundingClientRect();
-        return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+        // Pay now is off until Stripe's fields load, and a kit button that is off lets the pointer through.
+        // Hold it solid while asking what is on top there.
+        el.style.pointerEvents = "auto";
+        const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+        el.style.pointerEvents = "";
+        return el.contains(hit);
       }),
       "checkout action receives taps",
     );
