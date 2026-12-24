@@ -4,7 +4,8 @@
  * holds its interval or, where its context fixes one, the interval itself. The
  * host's registry is native/src/projections/jobs.rs. A job due every second also
  * has the query that finds a row while anything waits for it: the worker asks it
- * before it takes the host.
+ * before it takes the host. A job that addresses people also names the worker
+ * setting that lists them.
  *
  * Both runtimes take the same lease and claim the same schedule row, so while a
  * job moves between them only one runs it for each interval.
@@ -64,6 +65,12 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "pricing",
     intervalKey: "marketRollupsCloserIntervalMs",
   }),
+  // Customer Feedback: tells each owner, and the team, which feedback cases need attention.
+  "customer-feedback.attention-digest": Object.freeze({
+    targetContextName: "customer-feedback",
+    intervalKey: "customerFeedbackAttentionDigestIntervalMs",
+    recipientsKey: "customerFeedbackAttentionTeamRecipientUserIds",
+  }),
   // Platform Operations: resolves, reminds, escalates, closes and releases the support requests whose time has come.
   "platform-operations.support-request-deadline-sweep": Object.freeze({
     targetContextName: "platform-operations",
@@ -73,9 +80,10 @@ export const NATIVE_JOBS = Object.freeze({
 
 export type NativeJobName = keyof typeof NATIVE_JOBS;
 type IntervalKey = Extract<(typeof NATIVE_JOBS)[NativeJobName], { intervalKey: string }>["intervalKey"];
+type RecipientsKey = Extract<(typeof NATIVE_JOBS)[NativeJobName], { recipientsKey: string }>["recipientsKey"];
 
-/** A job the host is to serve, at the interval it claims its schedule for. */
-export type NativeJobSchedule = Readonly<{ name: NativeJobName; intervalMs: number }>;
+/** A job the host is to serve, at the interval it claims its schedule for and, if it addresses people, to whom. */
+export type NativeJobSchedule = Readonly<{ name: NativeJobName; intervalMs: number; recipients?: readonly string[] }>;
 
 // The schedule row's interval is a Postgres integer.
 const MAX_INTERVAL_MS = 2_147_483_647;
@@ -88,8 +96,15 @@ export function validNativeJobInterval(intervalMs: number) {
   return Number.isSafeInteger(intervalMs) && intervalMs >= 1 && intervalMs <= MAX_INTERVAL_MS;
 }
 
+/** Whether a job has the recipients it needs, if any: ids the host can read back from a comma-separated list. */
+export function validNativeJobRecipients({ name, recipients }: NativeJobSchedule) {
+  return "recipientsKey" in NATIVE_JOBS[name]
+    ? recipients !== undefined && recipients.every((id) => id.length > 0 && !id.includes(","))
+    : recipients === undefined;
+}
+
 /** The host's environment variable for one of a job's settings. */
-export function nativeJobVariable(name: NativeJobName, setting: "SOCKET" | "INTERVAL_MS" | "WAKES") {
+export function nativeJobVariable(name: NativeJobName, setting: "SOCKET" | "INTERVAL_MS" | "WAKES" | "RECIPIENTS") {
   return `NATIVE_JOB_${name.toUpperCase().replaceAll(/[.-]/gu, "_")}_${setting}`;
 }
 
@@ -117,18 +132,24 @@ export function loadNativeJobs(value: string | undefined, categoryHost: "off" | 
  */
 export function nativeJobSchedules(
   names: readonly NativeJobName[],
-  intervals: Readonly<Record<IntervalKey, number | null>>,
+  settings: Readonly<Record<IntervalKey, number | null> & Record<RecipientsKey, readonly string[]>>,
 ): readonly NativeJobSchedule[] {
   return Object.freeze(
-    names.flatMap((name) => {
+    names.flatMap((name): readonly NativeJobSchedule[] => {
       const job = NATIVE_JOBS[name];
       if ("intervalMs" in job) return [Object.freeze({ name, intervalMs: job.intervalMs })];
-      const configured = intervals[job.intervalKey];
+      const configured = settings[job.intervalKey];
       if (!configured) return [];
       const intervalMs = Math.max(1, Math.floor(configured));
       if (!validNativeJobInterval(intervalMs))
         throw new Error(`${job.intervalKey} must be at most ${MAX_INTERVAL_MS} for a native job.`);
-      return [Object.freeze({ name, intervalMs })];
+      return [
+        Object.freeze({
+          name,
+          intervalMs,
+          ...("recipientsKey" in job ? { recipients: settings[job.recipientsKey] } : {}),
+        }),
+      ];
     }),
   );
 }

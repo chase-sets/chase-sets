@@ -2796,6 +2796,9 @@ fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
             if s == jobs::variable(job.name(), "WAKES") {
                 return Some("off".into());
             }
+            if job.name() == jobs::ADDRESSED && s == jobs::variable(job.name(), "RECIPIENTS") {
+                return Some("usr_b,usr_a".into());
+            }
         }
         let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
         let (group, key) = rest.rsplit_once('_')?;
@@ -2806,6 +2809,7 @@ fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
             "MARKETPLACE",
             "SETTLEMENT",
             "PRICING",
+            "CUSTOMER_FEEDBACK",
         ]
         .contains(&group)
         {
@@ -2829,6 +2833,7 @@ fn job_socket(index: usize) -> String {
 
 #[test]
 fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
+    use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
     use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
@@ -2882,6 +2887,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <market_rollups::MarketRollups as Job>::SCHEDULE.name,
                 "pricing.market-rollups-closer.run"
+            ),
+            (
+                <feedback::AttentionDigest as Job>::SCHEDULE.name,
+                "customer-feedback.attention-digest.run"
             ),
             (
                 <support::Deadlines as Job>::SCHEDULE.name,
@@ -2958,6 +2967,41 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     for key in KEYS {
         assert!(job_config(&[(key, None)]).is_none(), "{key}");
     }
+}
+
+#[test]
+fn only_the_job_that_addresses_people_comes_with_whom() {
+    let recipients = jobs::variable(jobs::ADDRESSED, "RECIPIENTS");
+    assert_eq!(
+        recipients,
+        "NATIVE_JOB_CUSTOMER_FEEDBACK_ATTENTION_DIGEST_RECIPIENTS"
+    );
+    let addressed = |edits: &[(&str, Option<&str>)]| {
+        let config = job_config(edits)?;
+        let mut jobs = config.jobs.into_iter();
+        let job = jobs.find(|j| j.job.name() == jobs::ADDRESSED).unwrap();
+        assert!(jobs.all(|j| j.recipients.is_none()));
+        job.recipients
+    };
+    assert_eq!(addressed(&[]).unwrap(), ["usr_b", "usr_a"]);
+    // Nobody is an answer; no answer, or a list with a gap, is refused.
+    let nobody: Vec<String> = addressed(&[(&recipients, Some(""))]).unwrap();
+    assert!(nobody.is_empty());
+    for bad in [None, Some(","), Some("usr_a,"), Some("usr_a,,usr_b")] {
+        assert!(job_config(&[(&recipients, bad)]).is_none(), "{bad:?}");
+    }
+    let other = jobs::variable(jobs::JOBS[0].name(), "RECIPIENTS");
+    assert!(job_config(&[(&other, Some("usr_a"))]).is_none());
+    // They do not come without the job.
+    let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::ADDRESSED, s));
+    // Nothing else here works on its context, so the binding goes too.
+    let binding = ["URL", "ROLE", "DATABASE", "SCHEMA"]
+        .map(|key| format!("DISCOVERY_CATEGORY_CUSTOMER_FEEDBACK_{key}"));
+    let off = off.iter().chain(&binding);
+    let mut edits: Vec<_> = off.map(|name| (name.as_str(), None)).collect();
+    assert!(job_config(&edits).is_none());
+    edits.push((&recipients, None));
+    assert_eq!(job_config(&edits).unwrap().jobs.len(), jobs::JOBS.len() - 1);
 }
 
 #[test]

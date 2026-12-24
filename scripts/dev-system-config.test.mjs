@@ -764,6 +764,8 @@ describe("native Discovery host in a development stack", () => {
     contextDatabaseUrls: {
       catalog: "postgresql://cs_x_catalog:cs_x_catalog@localhost:6400/cs_x_catalog",
       collections: "postgresql://cs_x_collections:cs_x_collections@localhost:6400/cs_x_collections",
+      "customer-feedback":
+        "postgresql://cs_x_customer_feedback:cs_x_customer_feedback@localhost:6400/cs_x_customer_feedback",
       discovery: "postgresql://cs_x_discovery:cs_x_discovery@localhost:6400/cs_x_discovery",
       inventory: "postgresql://cs_x_inventory:cs_x_inventory@localhost:6400/cs_x_inventory",
       marketplace: "postgresql://cs_x_marketplace:cs_x_marketplace@localhost:6400/cs_x_marketplace",
@@ -798,13 +800,14 @@ describe("native Discovery host in a development stack", () => {
       WORKER_DISCOVERY_PICKER_HOST: "native",
       WORKER_NATIVE_PROJECTION_GROUPS: "allocation",
       WORKER_NATIVE_JOBS:
-        "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer,platform-operations.support-request-deadline-sweep",
+        "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer,customer-feedback.attention-digest,platform-operations.support-request-deadline-sweep",
       WORKER_DISCOVERY_HOST_BINARY: binary,
       CHASE_SETS_DEV_POSTGRES_CA: ca,
     });
     for (const [name, database] of [
       ["BOOTSTRAP_DATABASE_URL_CATALOG", "cs_x_catalog"],
       ["BOOTSTRAP_DATABASE_URL_COLLECTIONS", "cs_x_collections"],
+      ["BOOTSTRAP_DATABASE_URL_CUSTOMER_FEEDBACK", "cs_x_customer_feedback"],
       ["BOOTSTRAP_DATABASE_URL_DISCOVERY", "cs_x_discovery"],
       ["BOOTSTRAP_DATABASE_URL_INVENTORY", "cs_x_inventory"],
       ["BOOTSTRAP_DATABASE_URL_MARKETPLACE", "cs_x_marketplace"],

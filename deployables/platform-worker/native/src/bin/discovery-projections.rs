@@ -1288,6 +1288,10 @@ async fn host() -> Result<(), ()> {
     if !chase_sets_projection_runner::postgres::contexts::keep(config.further().ok_or(())?) {
         return Err(());
     }
+    let team = config.jobs.iter().find_map(|job| job.recipients.clone());
+    if team.is_some_and(|team| !jobs::address_team(team)) {
+        return Err(());
+    }
     let mut paths = vec![path];
     paths.extend(search_host.as_ref().map(|host| host.path));
     paths.extend(picker_host.as_ref().map(|host| host.path));
