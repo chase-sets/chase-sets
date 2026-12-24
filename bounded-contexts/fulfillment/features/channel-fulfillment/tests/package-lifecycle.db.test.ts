@@ -26,6 +26,8 @@ import {
   recordPackageWriteBack,
   retryRejectedTrackingWriteBack,
 } from "../domain/package-shipping";
+import { channelFulfillmentRecordId } from "../domain/record";
+import { readOrderPostage } from "../read-model/order-postage";
 import { buildChannelPackageProjectionHandlers, readChannelPackageStates } from "../read-model/package-projection";
 import {
   claimReservedPostageOperation,
@@ -378,6 +380,52 @@ describeDb("channel package lifecycle (hosted DB)", () => {
       "Test labels never mark an order shipped.",
     );
     expect(await store.readAll()).toEqual([]);
+  });
+
+  it("tells each order of a package what it paid for postage until the label is voided", async () => {
+    const orders = ["order-1", "order-2", "order-3"].map((externalOrderReference) => ({
+      connectionId: "conn_1",
+      providerKey: "tcgplayer",
+      externalOrderReference,
+    }));
+    const [lead, member, tested] = orders.map((order) =>
+      channelFulfillmentRecordId({ ...order, accountId: "acc_seller" }),
+    ) as [string, string, string];
+    const seller = { tenantId: "tnt_identity", sellerAccountId: "acc_seller" };
+    const buy = async (subjectId: string, providerMode: string, request: object, bought: boolean) => {
+      const { operation } = await reservePostageOperation(pool, {
+        ...seller,
+        providerName: "easypost",
+        providerMode,
+        subjectKind: "channel-fulfillment-record",
+        subjectId,
+        keyDigest: `digest_${subjectId}`,
+        requestHash: subjectId,
+        targetKey: "purchase",
+        operationKind: "purchase-usps-label",
+        request,
+      });
+      if (!bought) return;
+      const claim = (await claimReservedPostageOperation(pool, operation))!;
+      await transitionPostageOperation(pool, {
+        claim,
+        from: "reserved",
+        to: "effect-applied",
+        providerResult: { postageAmountCents: 501 },
+        completedAt: "2026-12-17T00:00:00.000Z",
+      });
+    };
+    await buy(lead, "production", { batch: "batch_db_1", orders: [lead, member], amountCents: 520 }, true);
+    await buy(member, "production", { batch: "batch_db_1", combinedInto: lead }, false);
+    await buy(tested, "test", { batch: "batch_db_1", orders: [tested], amountCents: 520 }, true);
+    const paid = (accountId: string) => readOrderPostage(pool, { tenantId: seller.tenantId, accountId, orders });
+
+    expect(await paid(seller.sellerAccountId)).toEqual([251, 250, null]);
+    expect(await paid("acc_other")).toEqual([null, null, null]);
+    await pool.query("UPDATE fulfillment_postage_label_operations SET status='failed-safe' WHERE subject_id=$1", [
+      lead,
+    ]);
+    expect(await paid(seller.sellerAccountId)).toEqual([null, null, null]);
   });
 
   describe("voiding the label", () => {
