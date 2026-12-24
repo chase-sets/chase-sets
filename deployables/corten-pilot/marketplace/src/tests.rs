@@ -25149,7 +25149,8 @@ const HEALTH_SCREEN: &str = "/account/desk/pricing-health";
 
 /// Pricing health, as the stand-in answers it: two policies, the first with a stored verdict in
 /// USD, two goals, a completed and a running candidate, and a disclosed and an undisclosed grade.
-/// `rpp_2` has no check yet; `rpp_busy` is computing its first; `rpp_euro` sells in two currencies;
+/// `rpp_2` has no check yet, `rpp_stale` only goals compared earlier; `rpp_busy` is computing its first;
+/// `rpp_euro` sells in two currencies;
 /// `rpp_floor`'s goal would price below its floor, `rpp_used`'s is the one in use, `rpp_halted` cannot
 /// change prices and `rpp_rules` has more than one rule. `rpp_gone` is not found; `rpp_down` fails on
 /// Pricing's side. Compute and Compare are accepted; `canCompute` is Pricing's word for `pricer` only.
@@ -25220,7 +25221,7 @@ fn pricing_health(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
         candidate
     };
     let data = |id: &str| {
-        let checked = !matches!(id, "rpp_2" | "rpp_busy");
+        let checked = !matches!(id, "rpp_2" | "rpp_busy" | "rpp_stale");
         let currencies = if id == "rpp_euro" { json!({ "EUR": currency, "USD": currency }) } else { json!({ "USD": currency }) };
         json!({
             "policies": [target("rpp_1"), target("rpp_2")],
@@ -25239,13 +25240,13 @@ fn pricing_health(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
                 { "goalId": "next-gen", "goalVersion": 2, "lifecycle": "selectable", "parameterSchema": {}, "parameters": { "k": 2 },
                   "requiredCurveFeatures": ["storeWinShare"], "requiresEconomics": false },
             ],
-            "comparison": if checked && id != "rpp_rules" {
+            "comparison": if (checked || id == "rpp_stale") && id != "rpp_rules" {
                 json!([candidate(id, "fixed-percentile", "dry_c1"), running(id, "next-gen", "dry_c2")])
             } else {
                 json!([])
             },
             "recommendation": match id {
-                "rpp_2" | "rpp_busy" => json!({ "kind": "compute-verdict" }),
+                "rpp_2" | "rpp_busy" | "rpp_stale" => json!({ "kind": "compute-verdict" }),
                 "rpp_halted" => json!({ "kind": "halted" }),
                 "rpp_floor" => json!({ "kind": "attention", "currency": "USD", "reason": "floor-binding", "count": 2, "affectedListedValue": 90 }),
                 "rpp_used" | "rpp_market" => json!({ "kind": "no-change" }),
@@ -25386,7 +25387,6 @@ async fn pricing_health_shows_a_policys_verdict_its_goals_compared_and_the_platf
     );
     assert!(!shown.contains("What to do next") && !shown.contains("Your policy now"), "{shown}");
     assert!(shown.contains("Price at the 65th market percentile Choose the market price at percentile 65."), "{shown}");
-    assert!(shown.contains("Check prices before you switch.") && !html.contains(r#"value="apply""#), "{shown}");
     assert!(shown.contains("Uses these registered curve features: Store Win Share. Parameters: k: 2."), "{shown}");
     let (_, _, html) = pilot.send(get(&at("rpp_busy"), Some("pricer"))).await;
     let shown = text(&html);
@@ -25438,6 +25438,11 @@ async fn pricing_health_offers_only_a_goal_the_policy_can_switch_to() {
         // The goal in use is the policy: it is not listed twice.
         assert_eq!(shown.contains("Your policy now"), policy != "rpp_used", "{policy}: {shown}");
     }
+    // Goals compared but no current check: Pricing cannot say whether repricing is halted.
+    let (_, _, html) = pilot.send(get(&format!("{HEALTH_SCREEN}?policyId=rpp_stale"), Some("pricer"))).await;
+    let shown = text(&html);
+    assert!(shown.contains("No up-to-date check for this policy"), "{shown}");
+    assert!(shown.contains("Check prices before you switch.") && !html.contains(r#"value="apply""#), "{shown}");
     // More than one rule: no goal can price it, so there is nothing to compare or to do next.
     let (_, _, html) = pilot.send(get(&format!("{HEALTH_SCREEN}?policyId=rpp_rules"), Some("pricer"))).await;
     let shown = text(&html);
