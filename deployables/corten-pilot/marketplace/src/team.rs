@@ -1,7 +1,8 @@
 //! The account's team (Identity's marketplace `account-team` route): invite someone by email with
-//! a role, and each member (Change Role, then Revoke behind a dialog or Reinstate) and invitation
-//! (Resend, and Cancel behind a dialog, while it is pending). Every rule is the API's: who may be invited, which
-//! roles may be granted, that the last owner keeps the account.
+//! a role, and each member (Change role, then Remove behind a dialog or Add back) and invitation
+//! (Send again, and Cancel behind a dialog, while it is pending). Every rule is the API's: who may be
+//! invited, which roles may be granted, that the last owner keeps the account. The page offers only
+//! what the API would take: no role above the reader's own, and nothing that leaves no owner.
 //!
 //! Each write is an Identity account-management attempt, as the shipping addresses' are: the
 //! form's `SubmitKey` is the `Idempotency-Key`, an answer the pilot did not get is asked about at
@@ -32,7 +33,9 @@ use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::{
     addresses::Said,
-    api::{AccountAction, AccountAnswer, Addresses as _, ApiError, Invitation, Membership, TeamCalls as _, UNRECORDED},
+    api::{
+        AccountAction, AccountAnswer, Addresses as _, ApiError, Invitation, LAST_OWNER, Membership, TeamCalls as _, UNRECORDED,
+    },
     app::{Shared, read_failed, sign_in, url},
     auth::{TeamOwner, Viewer},
     recovery::valid_attempt,
@@ -42,6 +45,12 @@ use crate::{
 
 /// The roles an invitation or a member may be given, in Identity's order (`GRANTABLE_ROLE_KEYS`).
 pub const ROLES: [&str; 4] = ["owner", "manager", "fulfillment", "viewer"];
+
+/// The roles someone with `actor` may give, most able first: none above their own. Every one when the
+/// actor's role is not one an account grants (a platform administrator's).
+pub fn grantable(actor: &str) -> &'static [&'static str] {
+    &ROLES[ROLES.iter().position(|role| *role == actor).unwrap_or(0)..]
+}
 
 /// How long an invitation stays open: marketplace's action sends seven days from now.
 const INVITATION_DAYS: i64 = 7;
@@ -111,7 +120,8 @@ pub struct Draft {
 }
 
 /// The page: the account's members and invitations (as they were while the lists catch up with a
-/// write), what the last write did, an invitation it could not email, and a refused invite.
+/// write), what the last write did, an invitation it could not email, a refusal's own words when it
+/// has no form to say them in, and a refused invite.
 #[derive(Serialize, ToJson)]
 pub struct TeamScreen {
     pub memberships: Vec<Membership>,
@@ -120,14 +130,23 @@ pub struct TeamScreen {
     pub said: Said,
     pub unsent: Option<String>,
     #[serde(skip)]
+    pub refused: Option<&'static str>,
+    #[serde(skip)]
     pub posted: Option<Draft>,
 }
 
 impl TeamScreen {
+    /// Whether `member` is the one active owner, whom Identity keeps as they are.
+    pub fn only_owner(&self, member: &Membership) -> bool {
+        let owns = |m: &Membership| m.status == "active" && m.role_key == "owner";
+        owns(member) && self.memberships.iter().filter(|m| owns(m)).count() == 1
+    }
+
     /// The invite form: a refused invite as it was sent, else empty with the role `viewer`.
     pub fn invite(&self) -> Draft {
-        self.posted.clone().filter(|draft| draft.input.action() == Some(AccountAction::CreateInvitation)).unwrap_or_else(|| {
-            Draft { input: TeamInput { role_key: "viewer".into(), ..TeamInput::default() }, errors: Errors::new() }
+        self.posted.clone().unwrap_or_else(|| Draft {
+            input: TeamInput { role_key: "viewer".into(), ..TeamInput::default() },
+            errors: Errors::new(),
         })
     }
 }
@@ -150,15 +169,17 @@ pub(crate) async fn page(
         (None, _) => Said::Editing,
     };
     let unsent = place.unsent.filter(|id| id.starts_with("ivt_") && id.len() <= 100);
-    let read = Read { after_write: place.after_write.as_deref(), unsent };
+    let read = Read { after_write: place.after_write.as_deref(), unsent, refused: None };
     render(&req, &viewer, &config, &headers, read, said, None, StatusCode::OK).await
 }
 
-/// What the page is read with: the write's receipt, and an invitation it saved but could not email.
+/// What the page is read with: the write's receipt, an invitation it saved but could not email, and a
+/// refusal's own words.
 #[derive(Default)]
 struct Read<'a> {
     after_write: Option<&'a str>,
     unsent: Option<String>,
+    refused: Option<&'static str>,
 }
 
 /// What the API says came of `attempt`, for the page.
@@ -206,14 +227,14 @@ async fn render(
     };
     let now = time::OffsetDateTime::now_utc();
     invitations.iter_mut().for_each(|invitation| invitation.mark_lapsed(now));
-    let screen = TeamScreen { memberships, invitations, pending, said, unsent: read.unsent, posted };
+    let screen = TeamScreen { memberships, invitations, pending, said, unsent: read.unsent, refused: read.refused, posted };
     let t: TeamMsg = req.t();
     let head = html! {
         if pending {
             <ReadAgain after={std::time::Duration::from_secs(2)} />
         }
     };
-    let view = html! { <views::TeamPage t={t} p={req.t()} screen={&screen} /> };
+    let view = html! { <views::TeamPage t={t} p={req.t()} viewer={viewer} screen={&screen} /> };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_title()} head={head}>{view}</Layout>
     };
@@ -234,12 +255,15 @@ pub(crate) async fn write(
     let action = input.action();
     let attempt = attempt_text(&input.attempt).to_owned();
     let refuse = |message: &'static str| {
-        let mut errors = Errors::new();
-        errors.add_form(message);
-        // Only the invite form is drawn again; any other refusal is the page's banner, with its words.
-        let said = if action == Some(AccountAction::CreateInvitation) { Said::Editing } else { Said::NotSaved };
-        let posted = Some(Draft { input: input.clone(), errors });
-        render(req, viewer, config, headers, Read::default(), said, posted, StatusCode::UNPROCESSABLE_ENTITY)
+        // Only the invite form is drawn again; any other refusal is said at the top of the page.
+        let (said, read, posted) = if action == Some(AccountAction::CreateInvitation) {
+            let mut errors = Errors::new();
+            errors.add_form(message);
+            (Said::Editing, Read::default(), Some(Draft { input: input.clone(), errors }))
+        } else {
+            (Said::NotSaved, Read { refused: Some(message), ..Read::default() }, None)
+        };
+        render(req, viewer, config, headers, read, said, posted, StatusCode::UNPROCESSABLE_ENTITY)
     };
     let Some(action) = action else { return refuse(t.manage_state_failed_safe()).await };
     if !valid_attempt(&attempt) {
@@ -311,6 +335,7 @@ pub(crate) async fn write(
         }
         AccountAnswer::NotRecorded { code, .. } if code == "validation-failed" => refuse(t.action_validation()).await,
         AccountAnswer::NotRecorded { code, .. } if code == UNRECORDED => refuse(t.manage_state_not_found()).await,
+        AccountAnswer::NotRecorded { code, .. } if code == LAST_OWNER => refuse(p.account_pages_team_last_owner()).await,
         AccountAnswer::NotRecorded { .. } => refuse(t.manage_state_failed_safe()).await,
         AccountAnswer::Conflict => {
             render(req, viewer, config, headers, Read::default(), Said::Conflict, None, StatusCode::CONFLICT).await
@@ -345,6 +370,30 @@ mod tests {
         assert_eq!(instant(at), "2026-10-29T20:16:40.123Z");
         let whole = OffsetDateTime::from_unix_timestamp(1_793_305_000).unwrap();
         assert_eq!(instant(whole), "2026-10-29T20:16:40Z");
+    }
+
+    #[test]
+    fn a_role_grants_none_above_itself_and_the_last_owner_is_known() {
+        assert_eq!(grantable("owner"), ["owner", "manager", "fulfillment", "viewer"]);
+        assert_eq!(grantable("manager"), ["manager", "fulfillment", "viewer"]);
+        assert_eq!(grantable("viewer"), ["viewer"]);
+        assert_eq!(grantable("platform-admin"), ROLES, "an administrator may give any");
+        let member =
+            |role: &str, status: &str| Membership { role_key: role.into(), status: status.into(), ..Membership::default() };
+        let team = |memberships: Vec<Membership>| TeamScreen {
+            memberships,
+            invitations: Vec::new(),
+            pending: false,
+            said: Said::Editing,
+            unsent: None,
+            refused: None,
+            posted: None,
+        };
+        let one = team(vec![member("owner", "active"), member("owner", "revoked"), member("manager", "active")]);
+        assert!(one.only_owner(&one.memberships[0]), "a removed owner does not count");
+        assert!(!one.only_owner(&one.memberships[1]) && !one.only_owner(&one.memberships[2]));
+        let two = team(vec![member("owner", "active"), member("owner", "active")]);
+        assert!(!two.only_owner(&two.memberships[0]));
     }
 
     #[test]
