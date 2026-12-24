@@ -65,7 +65,7 @@ describe("SecurityPage pending state", () => {
     expect(busy(create)).toEqual({ disabled: false, busy: "true" });
     expect(busy(profile)).toEqual({ disabled: false, busy: null });
     transport.posts()[1].respond({ outcome: "not-recorded", code: "not-recorded" });
-    await screen.findByText("No change was recorded. Review and submit again.");
+    await screen.findByText("Nothing was changed. Check this page and try again.");
     await waitFor(() => expect(busy(create)).toEqual({ disabled: false, busy: null }));
   });
 });
