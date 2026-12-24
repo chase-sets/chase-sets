@@ -206,7 +206,7 @@ const states = async (db: PgQueryable, pattern: string) =>
     await all(
       db,
       `SELECT wake_intent_id || ' ' || state AS held FROM platform_projection_wake_intents
-        WHERE wake_intent_id LIKE $1 ORDER BY wake_intent_id COLLATE "C"`,
+        WHERE wake_intent_id ~ $1 ORDER BY wake_intent_id COLLATE "C"`,
       [pattern],
     )
   ).map(({ held }) => held);
@@ -351,7 +351,7 @@ it.skipIf(!config)(
         await same();
         const [intentsLeft, readinessLeft, waitersLeft] = await contents(pools.native);
         // Those still in time, and overdue claims still held or without an end.
-        expect(await states(pools.native, "%:-%")).toEqual([
+        expect(await states(pools.native, "^[a-z]+:-")).toEqual([
           "claimed:-1 minute:30 minutes claimed",
           "claimed:-1 minute:none claimed",
           "claimed:-2 hours:30 minutes claimed",
@@ -378,13 +378,13 @@ it.skipIf(!config)(
         await due();
         await pass("full");
         await same();
-        expect(await states(pools.native, "many:%")).toEqual(
+        expect(await states(pools.native, "^many:")).toEqual(
           ["501", "502", "503", "504", "505"].map((n) => `many:${n} queued`),
         );
         await due();
         await pass("remainder");
         await same();
-        expect(await states(pools.native, "many:%")).toEqual([]);
+        expect(await states(pools.native, "^many:")).toEqual([]);
 
         // Transactions that hold overdue intents: one of the worker's role has
         // sat idle for over a minute, another only just began, and a third is
@@ -402,14 +402,14 @@ it.skipIf(!config)(
         await due();
         await pass("pinned");
         await same();
-        expect(await states(pools.native, "pin:%")).toEqual(["pin:other queued", "pin:recent queued"]);
+        expect(await states(pools.native, "^pin:")).toEqual(["pin:other queued", "pin:recent queued"]);
         expect(await Promise.all(orphans.map((session) => session.alive()))).toEqual([false, false]);
         expect(await Promise.all(others.map((session) => session.alive()))).toEqual([true, true, true, true]);
         for (const session of [...orphans, ...others]) await session.release();
         await due();
         await pass("released");
         await same();
-        expect(await states(pools.native, "pin:%")).toEqual([]);
+        expect(await states(pools.native, "^pin:")).toEqual([]);
 
         // A task that fails leaves the run uncompleted.
         await both(
@@ -427,13 +427,13 @@ it.skipIf(!config)(
         await both(`REVOKE DELETE ON platform_projection_wake_intents FROM ${ROLE}`);
         await due();
         await pass("undeleted");
-        expect(await states(pools.native, "late")).toEqual(["late queued"]);
-        expect(await states(pools.incumbent, "late")).toEqual(["late expired"]);
+        expect(await states(pools.native, "^late$")).toEqual(["late queued"]);
+        expect(await states(pools.incumbent, "^late$")).toEqual(["late expired"]);
         await both(`GRANT DELETE ON platform_projection_wake_intents TO ${ROLE}`);
         await due();
         await pass("recovered");
         await same();
-        expect(await states(pools.native, "late")).toEqual([]);
+        expect(await states(pools.native, "^late$")).toEqual([]);
       });
       expect(receipts).toEqual(RECEIPTS);
     } finally {
