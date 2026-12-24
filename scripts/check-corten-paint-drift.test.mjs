@@ -5,6 +5,7 @@ import {
   checkSemanticPaintFiles,
   checkSharedHoverFill,
   checkSpotlightTheme,
+  checkTouchHover,
   collectLocalButtonCounts,
   compareCortenPaintCounts,
   compareLocalButtonCounts,
@@ -91,6 +92,30 @@ describe("Corten paint drift guard", () => {
     ).toEqual([
       "fill.css:5: a shared button hover must tint with background-image, not set a fill.",
       "color.css:1: a shared button hover must tint with background-image, not set a fill.",
+    ]);
+  });
+
+  it("keeps hover styles off a screen that is only touched", () => {
+    expect(
+      checkTouchHover({
+        "wrapped.css": "@media (hover: hover) {\n  .go:hover {\n    color: red;\n  }\n}",
+        "nested.css":
+          "@supports (appearance: base-select) {\n  @media (hover: hover) { .option:hover { color: red; } }\n}",
+        "resting.css": "/* .go:hover { color: red; } */\n.go:not(:hover) { color: red; }",
+        "easing.css": ".go:is(:hover, :focus-visible) {\n  transition: color 1s;\n}",
+      }),
+    ).toEqual([]);
+    expect(
+      checkTouchHover({
+        "page.css":
+          "@media (hover: hover) { .a:hover { color: red; } }\n.b { gap: 0; }\n.b:hover,\n.b:focus { color: red; }",
+        "wide.css": "@media (min-width: 64rem) {\n  .row:hover { background: red; }\n}",
+        "both.css": ".go:hover { transition: color 1s; color: red; }",
+      }),
+    ).toEqual([
+      "page.css:3: put a :hover style inside @media (hover: hover); a tap leaves it on.",
+      "wide.css:2: put a :hover style inside @media (hover: hover); a tap leaves it on.",
+      "both.css:1: put a :hover style inside @media (hover: hover); a tap leaves it on.",
     ]);
   });
 

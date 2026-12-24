@@ -15,6 +15,7 @@
     border: 1px solid var(--border); border-radius: calc(var(--radius) - 2px); box-shadow: 0 4px 12px rgb(0 0 0 / .1);
   }
   .select option { padding: .375rem .5rem; border-radius: calc(var(--radius) - 4px); }
-  .select option:hover, .select option:focus-visible { background: var(--accent); color: var(--accent-foreground); }
+  .select option:focus-visible { background: var(--accent); color: var(--accent-foreground); }
+  @media (hover: hover) { .select option:hover { background: var(--accent); color: var(--accent-foreground); } }
   .select option::checkmark { order: 1; margin-left: auto; }
 }

@@ -563,8 +563,10 @@
   .line td {
     overflow-wrap: anywhere;
   }
-  .line:hover {
-    background: var(--color-surface-2);
+  @media (hover: hover) {
+    .line:hover {
+      background: var(--color-surface-2);
+    }
   }
   .table {
     display: table;

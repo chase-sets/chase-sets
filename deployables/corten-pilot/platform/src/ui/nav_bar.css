@@ -29,7 +29,7 @@
 /* The links are the bar's text color in full (a mix would fall under 4.5:1 on a bar whose own pair
    only just passes), so a hovered link is marked by a faint underline and the current one by a
    solid one, each in that color. */
-.sections > a:hover { box-shadow: inset 0 -2px color-mix(in oklab, var(--card-foreground) 35%, var(--card)); }
+@media (hover: hover) { .sections > a:hover { box-shadow: inset 0 -2px color-mix(in oklab, var(--card-foreground) 35%, var(--card)); } }
 .sections > a:focus-visible { outline: 2px solid var(--card-foreground); outline-offset: -2px; border-radius: 2px; }
 /* A browser that tabs to a scrolling row (Firefox) rings it inside, in the bar's color too. */
 .sections:focus-visible { outline: 2px solid var(--card-foreground); outline-offset: -2px; }

@@ -114,6 +114,35 @@ export function checkSharedHoverFill(sources) {
   return violations;
 }
 
+/**
+ * A touch screen keeps `:hover` on the last thing tapped, so a hover style outside
+ * `@media (hover: hover)` leaves a tapped control looking chosen. Easing alone paints nothing.
+ */
+export function checkTouchHover(sources) {
+  const violations = [];
+  for (const [file, source] of Object.entries(sources)) {
+    const rules = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
+    const open = [];
+    let start = 0;
+    for (const { 0: brace, index } of rules.matchAll(/[{};]/g)) {
+      const text = rules.slice(start, index);
+      start = index + 1;
+      if (brace === "{") {
+        const hovers = text.replaceAll(":not(:hover)", "").includes(":hover");
+        const paints = !/^\s*transition(?:-[\w-]+)?:[^;{}]*;?\s*\}/.test(rules.slice(start));
+        if (hovers && paints && !open.some((prelude) => /@media\b.*\(hover: hover\)/.test(prelude))) {
+          const line = rules.slice(0, index - text.trimStart().length).split("\n").length;
+          violations.push(`${file}:${line}: put a :hover style inside @media (hover: hover); a tap leaves it on.`);
+        }
+        open.push(text);
+      } else if (brace === "}") {
+        open.pop();
+      }
+    }
+  }
+  return violations;
+}
+
 /** The count on a navigation entry sits over its icon, so it is not one of the page's badges. */
 const ownBadgeFiles = new Set([`${governedPrefix}marketplace/src/views/market_nav.css`]);
 
@@ -230,6 +259,7 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
     ...checkSemanticPaintFiles(current),
     ...checkSpotlightTheme(await collectCortenViews(rootDir)),
     ...checkSharedHoverFill(readAppStyles(rootDir)),
+    ...checkTouchHover({ ...styles, ...readAppStyles(rootDir) }),
     ...checkLocalBadges(styles),
     ...checkLocalPhoneSummaries(styles),
   ].sort();

@@ -24,10 +24,15 @@
   font-weight: 600;
   cursor: pointer;
 }
-.account [aria-haspopup="menu"]:hover,
 .account [aria-haspopup="menu"][aria-expanded="true"] {
   background: var(--color-surface-2);
   color: var(--color-text);
+}
+@media (hover: hover) {
+  .account [aria-haspopup="menu"]:hover {
+    background: var(--color-surface-2);
+    color: var(--color-text);
+  }
 }
 .account [role="menu"]:popover-open {
   display: grid;
@@ -73,9 +78,11 @@
   color: var(--color-text-secondary);
   text-decoration: none;
 }
-.item:hover {
-  color: var(--color-text);
-  background: var(--color-surface-2);
+@media (hover: hover) {
+  .item:hover {
+    color: var(--color-text);
+    background: var(--color-surface-2);
+  }
 }
 .item[aria-current="page"] {
   color: var(--color-primary);
@@ -157,8 +164,10 @@
   font-weight: 600;
   cursor: pointer;
 }
-.control:hover {
-  background: var(--color-surface-2);
+@media (hover: hover) {
+  .control:hover {
+    background: var(--color-surface-2);
+  }
 }
 .open {
   display: none;

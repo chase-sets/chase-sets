@@ -22,7 +22,7 @@
   background: var(--background); color: var(--foreground); font-size: .8125rem; font-weight: 500; font-variant-numeric: tabular-nums;
 }
 .steps li > a { transition: color .15s; }
-.steps li > a:hover { color: var(--foreground); }
+@media (hover: hover) { .steps li > a:hover { color: var(--foreground); } }
 .steps li > a:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .steps [aria-current="step"] { color: var(--foreground); font-weight: 500; }
 .steps [aria-current="step"]::before { border: 2px solid var(--primary); background: var(--primary); color: var(--primary-foreground); }

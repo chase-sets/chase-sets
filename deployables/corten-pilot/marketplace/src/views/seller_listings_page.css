@@ -134,9 +134,11 @@
   flex-shrink: 0;
   color: var(--color-text-secondary);
 }
-.status-rail > div:is(:hover, :focus-within, :has([aria-current])) {
-  border-color: var(--color-primary);
-  background: color-mix(in srgb, var(--color-primary) 9%, var(--color-surface));
+@media (hover: hover) {
+  .status-rail > div:is(:hover, :focus-within, :has([aria-current])) {
+    border-color: var(--color-primary);
+    background: color-mix(in srgb, var(--color-primary) 9%, var(--color-surface));
+  }
 }
 .status-rail .hint {
   grid-column: 1 / -1;
