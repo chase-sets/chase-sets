@@ -473,7 +473,9 @@ it.skipIf(!config)(
           [RETENTION_SWEEP_RUNNER_NAME],
         );
         const rest = await incumbent(config, passwords, "native");
-        receipts.push(`handback=processed ${rest.processed}, ${rest.completed.length} completed, ${rest.failed.length} failed`);
+        receipts.push(
+          `handback=processed ${rest.processed}, ${rest.completed.length} completed, ${rest.failed.length} failed`,
+        );
 
         // When the other contexts' sweeps have been due longer, as they have after
         // such a pass, the same two keep none of them from running.
