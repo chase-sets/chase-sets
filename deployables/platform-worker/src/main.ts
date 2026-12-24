@@ -524,6 +524,11 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // the host of a reaction or a job appends to that context by the same rule.
   commitWakes: (sourceContextName) =>
     createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName }).enabled === true,
+  // The account this worker moves money on; the host is given it only with a job
+  // that asks Stripe. Without one such a job stays here, on the stand-in gateway.
+  ...(config.moneyMovement.kind === "stripe"
+    ? { stripe: { secretKey: config.moneyMovement.secretKey, apiBaseUrl: config.moneyMovement.apiBaseUrl } }
+    : {}),
   // While this worker refuses the zero-tax quote, so must whoever turns accepted
   // offers into orders: a group whose runner knows only that quote stays here.
   zeroTaxOrders: taxQuoteHostPort.taxQuoteResolver === undefined,

@@ -26,7 +26,10 @@ import {
   nativeJobFurtherContexts,
   nativeJobSchedules,
   nativeJobVariable,
+  validNativeStripeAccount,
   type NativeJobName,
+  type NativeJobSchedule,
+  type NativeStripeAccount,
 } from "../src/native-jobs";
 import { hostContexts, NATIVE_HOST_CONTEXTS } from "../src/native-shared-groups";
 
@@ -35,18 +38,21 @@ const STARTS = "marketplace.seller-away-window-start-sweep";
 const PUBLICATION = "marketplace.review-opportunity-publication";
 const BACKFILL = "marketplace.review-opportunity-backfill";
 const DIGEST = "customer-feedback.attention-digest";
+const LIABILITY = "settlement.liability-reconciliation";
 const url = (name: string) =>
   `postgresql://cs_production_${name}:s3cret-value@private-db.example.ondigitalocean.com:25060/chase_sets_production_${name}?sslmode=verify-full&sslrootcert=/var/run/ca.crt`;
 const urls = { catalog: url("catalog"), discovery: url("discovery"), control: url("control") };
 const marketplace = url("marketplace");
+const settlement = url("settlement");
 const build = "src-" + "a".repeat(40);
 const jobs = [{ name: RESTORES, intervalMs: 60_000 }] as const;
-const databases = Object.fromEntries(
-  Object.entries(categoryHostTargets({ ...urls, marketplace }, false, [], {}, jobs)).map(([name, target]) => [
-    name,
-    target!.database,
-  ]),
-) as Parameters<typeof jobHostFingerprint>[0]["databases"];
+const databasesOf = (listed: readonly NativeJobSchedule[]) =>
+  Object.fromEntries(
+    Object.entries(categoryHostTargets({ ...urls, marketplace, settlement }, false, [], {}, listed)).map(
+      ([name, target]) => [name, target!.database],
+    ),
+  ) as Parameters<typeof jobHostFingerprint>[0]["databases"];
+const databases = databasesOf(jobs);
 const fingerprint = (overrides: Partial<Parameters<typeof jobHostFingerprint>[0]> = {}) =>
   jobHostFingerprint({
     build,
@@ -127,6 +133,7 @@ describe("native scheduled jobs", () => {
       spendHoldSweepIntervalMs: null,
       sellerFundsReleaseIntervalMs: null,
       settlementAccountLinkageCloserIntervalMs: null,
+      liabilityReconciliationIntervalMs: null,
       marketRollupsCloserIntervalMs: null,
       customerFeedbackAttentionDigestIntervalMs: 900_000,
       customerFeedbackAttentionTeamRecipientUserIds: ["usr_a", "usr_b"],
@@ -188,6 +195,72 @@ describe("native scheduled jobs", () => {
       { name: RESTORES, recipients: ["usr_a"] },
     ])
       expect(() => environment(refused), JSON.stringify(refused)).toThrow("refused");
+  });
+
+  it("gives the host the Stripe account with a job that asks Stripe, and never without one", () => {
+    const environment = (name: NativeJobName, stripe?: NativeStripeAccount) => {
+      const listed = [{ name, intervalMs: 60_000 }];
+      return categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        categoryHostTargets({ ...urls, marketplace, settlement }, false, [], {}, listed),
+        {},
+        undefined,
+        undefined,
+        undefined,
+        {},
+        undefined,
+        () => true,
+        listed.map((job) => ({ ...job, socket: "/tmp/x/job-0.sock" })),
+        stripe,
+      );
+    };
+    const given = (env: Record<string, string>) =>
+      Object.fromEntries(Object.entries(env).filter(([name]) => name.includes("STRIPE")));
+    const secretKey = "sk_test_fixture";
+    expect(given(environment(LIABILITY, { secretKey }))).toEqual({ NATIVE_STRIPE_SECRET_KEY: secretKey });
+    const apiBaseUrl = "http://localhost:4010";
+    expect(given(environment(LIABILITY, { secretKey, apiBaseUrl }))).toEqual({
+      NATIVE_STRIPE_SECRET_KEY: secretKey,
+      NATIVE_STRIPE_API_BASE_URL: apiBaseUrl,
+    });
+    expect(given(environment(RESTORES, { secretKey, apiBaseUrl }))).toEqual({});
+    expect(() => environment(LIABILITY)).toThrow("refused");
+    expect(() => environment(LIABILITY, { secretKey: "" })).toThrow("refused");
+    // The names the host reads them by.
+    const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
+    expect(registry).toContain('pub const STRIPE_KEY: &str = "NATIVE_STRIPE_SECRET_KEY";');
+    expect(registry).toContain('pub const STRIPE_BASE: &str = "NATIVE_STRIPE_API_BASE_URL";');
+    const paid = /pub const PAID: &\[&str\] = &\[([^\]]*)\];/u.exec(registry)?.[1];
+    expect([...paid!.matchAll(/"([^"]+)"/gu)].map((match) => match[1])).toEqual(
+      Object.entries(NATIVE_JOBS).flatMap(([name, job]) => ("asksStripe" in job ? [name] : [])),
+    );
+  });
+
+  it("knows a Stripe account the host would refuse before it is given one", () => {
+    const key = "sk_test_fixture";
+    for (const apiBaseUrl of [
+      undefined,
+      "https://api.stripe.com",
+      "https://stripe.example.test:8443/",
+      "http://localhost:4010",
+      "http://127.0.0.1:4010",
+      "http://[::1]:4010",
+    ])
+      expect(validNativeStripeAccount({ secretKey: key, apiBaseUrl }), apiBaseUrl).toBe(true);
+    for (const apiBaseUrl of [
+      "",
+      "stripe",
+      "http://stripe.example.test",
+      "https://stripe.example.test/v1",
+      "https://stripe.example.test?a=b",
+      "https://stripe.example.test/?",
+      "https://stripe.example.test/#",
+      "https://user@stripe.example.test",
+      "ftp://localhost",
+    ])
+      expect(validNativeStripeAccount({ secretKey: key, apiBaseUrl }), apiBaseUrl).toBe(false);
+    for (const secretKey of ["", "sk test", "sk:test", "sk\n", "sk\u00e9"])
+      expect(validNativeStripeAccount({ secretKey }), secretKey).toBe(false);
   });
 
   it("takes each job's interval from where its context's own schedule does", () => {
@@ -287,9 +360,11 @@ describe("a native job's runner", () => {
     options: Readonly<{
       notDue?: boolean;
       intervalMs?: number;
+      name?: NativeJobName;
       admission?: typeof admitted | { pass: () => Promise<{ admitted: false }> };
     }> = {},
   ) => {
+    const { name = RESTORES } = options;
     const { root } = await scratch();
     const socket = join(root, "job.sock");
     const lines: string[] = [];
@@ -298,15 +373,20 @@ describe("a native job's runner", () => {
       return answer(line);
     });
     const info = vi.fn();
+    const warn = vi.fn();
     const error = vi.fn();
     const query = vi.fn(async () => ({ rows: options.notDue ? [{}] : [] }));
-    const dispatch = createNativeJobDispatch(RESTORES, {
-      host: { build, databases, jobs: { [RESTORES]: { socket, intervalMs: options.intervalMs ?? 60_000 } } },
+    const dispatch = createNativeJobDispatch(name, {
+      host: {
+        build,
+        databases: databasesOf([{ name, intervalMs: 60_000 }]),
+        jobs: { [name]: { socket, intervalMs: options.intervalMs ?? 60_000 } },
+      },
       control: { query } as never,
       admission: (options.admission ?? admitted) as never,
-      logger: { info, warn: vi.fn(), error },
+      logger: { info, warn, error },
     });
-    return { dispatch, lines, info, error, query };
+    return { dispatch, lines, info, warn, error, query };
   };
 
   it("runs the job on the host once it is due and admitted, under a lease of its own", async () => {
@@ -350,6 +430,28 @@ describe("a native job's runner", () => {
       await dispatch.runner.runOnce();
       expect(lines).toHaveLength(1);
       expect(info, `${intervalMs} ${reply}`).toHaveBeenCalledTimes(reported);
+    }
+  });
+
+  it("warns of a pass that found something wrong, and only of a job that looks for it", async () => {
+    if (process.platform === "win32") return;
+    for (const [name, reply, warned] of [
+      [LIABILITY, "ran 1 1 1 providerAvailableAmount:248.99 driftAmount:-1.01\n", true],
+      [LIABILITY, "ran 1 1 0 providerAvailableAmount:248.99 driftAmount:-1.01\n", false],
+      [RESTORES, "ran 1 1 1\n", false],
+    ] as const) {
+      const { dispatch, info, warn } = await setup(() => reply, { name });
+      await dispatch.runner.runOnce();
+      const [logged, silent] = warned ? [warn, info] : [info, warn];
+      expect(logged, `${name} ${reply}`).toHaveBeenCalledExactlyOnceWith(
+        "Native scheduled job completed.",
+        expect.objectContaining({
+          type: name,
+          runtime: "native",
+          ...(name === LIABILITY ? { providerAvailableAmount: "248.99", driftAmount: "-1.01" } : {}),
+        }),
+      );
+      expect(silent).not.toHaveBeenCalled();
     }
   });
 
@@ -463,8 +565,11 @@ describe("a job on the native host at boot", () => {
       silent?: boolean;
       marketplaceUrl?: string;
       commitWakes?: boolean;
+      jobs?: readonly NativeJobSchedule[];
+      stripe?: NativeStripeAccount;
     }>,
   ) => {
+    const listed = options.jobs ?? jobs;
     const { root, buildFile } = await scratch();
     const children: FakeChild[] = [];
     const errors: unknown[][] = [];
@@ -488,10 +593,11 @@ describe("a job on the native host at boot", () => {
     const starting = startDiscoveryCategoryNative({
       startup,
       projectionGroups: [category as never],
-      urls: { ...urls, marketplace: options.marketplaceUrl ?? marketplace },
+      urls: { ...urls, marketplace: options.marketplaceUrl ?? marketplace, settlement },
       control: { query: async () => ({ rows: [] }) } as never,
       logger,
-      jobs,
+      jobs: listed,
+      ...(options.stripe ? { stripe: options.stripe } : {}),
       ...(options.commitWakes === false ? {} : { commitWakes: () => true }),
       launch: {
         spawnProcess: ((_binary: string, _args: string[], spawned: { env: Record<string, string> }) => {
@@ -509,18 +615,28 @@ describe("a job on the native host at boot", () => {
     });
     await vi.waitFor(() => expect(children).toHaveLength(1), 5_000);
     const env = children[0]!.env;
-    const jobSocket = env[nativeJobVariable(RESTORES, "SOCKET")];
-    if (jobSocket) await listen(jobSocket, () => (options.silent ? undefined : (options.attests ?? fingerprint())));
+    for (const { name, intervalMs } of listed) {
+      const jobSocket = env[nativeJobVariable(name, "SOCKET")];
+      const attests = () =>
+        options.attests ??
+        fingerprint({
+          job: name,
+          targetContextName: NATIVE_JOBS[name].targetContextName,
+          intervalMs,
+          databases: databasesOf(listed.filter((job) => env[nativeJobVariable(job.name, "SOCKET")])),
+        });
+      if (jobSocket) await listen(jobSocket, () => (options.silent ? undefined : attests()));
+    }
     await listen(env.DISCOVERY_CATEGORY_SOCKET!, () => undefined);
     const started = await starting;
     if (started.state !== "native") throw new Error("expected native");
     cleanups.push(() => started.host.stop());
     return { started, env, errors };
   };
-  const refusal = (stage: string, reason: string) => [
+  const refusal = (stage: string, reason: string, job: NativeJobName = RESTORES) => [
     [
       "Native job refused at boot; the TypeScript runner keeps the job.",
-      { type: "native-job-host.boot_refused", job: RESTORES, stage, reason },
+      { type: "native-job-host.boot_refused", job, stage, reason },
     ],
   ];
 
@@ -547,6 +663,26 @@ describe("a job on the native host at boot", () => {
       const { started, errors } = await start(options);
       expect(started.jobRunners).toEqual({});
       expect(errors).toEqual(refusal("dispatcher", reason));
+    }
+  });
+
+  it("takes over a job that asks Stripe only beside an account the host accepts, and leaves the others alone", async () => {
+    if (process.platform === "win32") return;
+    const both = [...jobs, { name: LIABILITY, intervalMs: 60_000 }] as const;
+    const stripe = { secretKey: "sk_test_fixture", apiBaseUrl: "https://stripe.example.test" };
+    const served = await start({ jobs: both, stripe });
+    expect(served.errors).toEqual([]);
+    expect(Object.keys(served.started.jobRunners)).toEqual([RESTORES, LIABILITY]);
+    expect(served.env).toMatchObject({
+      NATIVE_STRIPE_SECRET_KEY: stripe.secretKey,
+      NATIVE_STRIPE_API_BASE_URL: stripe.apiBaseUrl,
+    });
+    for (const refused of [undefined, { ...stripe, apiBaseUrl: "http://stripe.example.test" }]) {
+      const { started, env, errors } = await start({ jobs: both, ...(refused ? { stripe: refused } : {}) });
+      expect(Object.keys(started.jobRunners)).toEqual([RESTORES]);
+      expect(Object.keys(env).filter((name) => /STRIPE|SETTLEMENT/u.test(name))).toEqual([]);
+      expect(errors).toEqual(refusal("host", "stripe", LIABILITY));
+      expect(JSON.stringify(errors)).not.toContain("sk_test");
     }
   });
 
@@ -585,6 +721,9 @@ describe("platform-worker native job wiring", () => {
     expect(checked).toBeLessThan(flat.indexOf("awaitadmitDiscoveryCategoryStartup("));
     expect(flat).toContain("...(nativeJobs.length>0?{jobs:nativeJobs}:{}),");
     expect(flat).toContain("control:pools.control,pools,logger,");
+    expect(flat).toContain(
+      '...(config.moneyMovement.kind==="stripe"?{stripe:{secretKey:config.moneyMovement.secretKey,',
+    );
   });
 
   it("runs a job in one lane only, apart from the TypeScript jobs and the pool budget", () => {

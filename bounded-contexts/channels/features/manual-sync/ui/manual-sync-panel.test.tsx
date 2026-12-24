@@ -25,7 +25,7 @@ describe("channels-manual-sync-design-system", () => {
       { initialEntries: ["/"] },
     );
     render(<RouterProvider router={router} />);
-    const button = screen.getByRole("button", { name: "Compose Staged batch" });
+    const button = screen.getByRole("button", { name: "Prepare the file" });
     fireEvent.submit(button.closest("form")!);
     await waitFor(() => expect(action).toHaveBeenCalledTimes(1));
     expect(button.closest("form")?.getAttribute("aria-busy")).toBe("true");
@@ -45,39 +45,39 @@ describe("channels-manual-sync-design-system", () => {
       attentionReason: "recovery",
       actions: ["retry-clamp"],
     });
-    expect(markup).toContain("Inbound sales visibility is live");
-    expect(markup).not.toContain("Inbound sales visibility is dark");
-    expect(markup).toContain("Inbound clamp recovery needs review");
-    expect(markup).toContain("Retry inbound clamp");
-    expect(markup).not.toContain("Clamp and download CSV");
+    expect(markup).toContain("The Chase Sets extension is connected");
+    expect(markup).not.toContain("see your TCGplayer sales");
+    expect(markup).toContain("Some listings may still be paused");
+    expect(markup).toContain("Finish pausing listings");
+    expect(markup).not.toContain("Pause listings and download the file");
   });
 
   it.each([
-    ["no-inbound-authority", "No paired connector currently authorizes inbound data."],
-    ["inbound-authority-revoked", "inbound authorization has ended"],
-    ["provider-has-no-inbound", "This provider does not support inbound coverage."],
-    ["inbound-authority-failing", "Inbound authorization is failing."],
+    ["no-inbound-authority", "No Chase Sets extension is connected."],
+    ["inbound-authority-revoked", "The Chase Sets extension is no longer connected."],
+    ["provider-has-no-inbound", "send its sales to Chase Sets."],
+    ["inbound-authority-failing", "The connection to your Chase Sets extension"],
   ] as const)("renders the closed dark reason %s", (reason, description) => {
     const markup = markupOf({ ...panel(null), inboundCoverage: { state: "dark", reason } });
     expect(markup).toContain(description);
-    expect(markup).not.toContain("Inbound sales visibility is live");
+    expect(markup).not.toContain("The Chase Sets extension is connected");
   });
 
-  const noRunLabels = ["Compose Staged batch", "Ingest Live export", "Ingest Staged export"];
+  const noRunLabels = ["Prepare the file", "Send Live export", "Send Staged export"];
   const runLabels = [
-    "Clamp and download CSV",
-    "Retry inbound clamp",
-    "Record upload attempt",
-    "Record validation cancellation",
-    "Release before submission",
-    "Verify newer Staged snapshot",
+    "Pause listings and download the file",
+    "Finish pausing listings",
+    "I uploaded the file",
+    "I cancelled the upload at TCGplayer",
+    "I didn&#x27;t upload it",
+    "Check the update",
   ];
 
   it.each([
     [null, noRunLabels],
-    ["composed", ["Clamp and download CSV"]],
-    ["claimed", ["Record upload attempt", "Record validation cancellation", "Release before submission"]],
-    ["awaiting-verification", ["Ingest Staged export", "Verify newer Staged snapshot"]],
+    ["composed", ["Pause listings and download the file"]],
+    ["claimed", ["I uploaded the file", "I cancelled the upload at TCGplayer", "I didn&#x27;t upload it"]],
+    ["awaiting-verification", ["Send Staged export", "Check the update"]],
     ["applied", noRunLabels],
     ["validation-rejected", noRunLabels],
     ["application-unknown", noRunLabels],
@@ -90,7 +90,7 @@ describe("channels-manual-sync-design-system", () => {
       state === "awaiting-verification" ? { ...current, verificationCandidate: candidate() } : current,
     );
     expect(markup).toContain('data-testid="manual-sync-panel"');
-    expect(markup).toContain("Inbound sales visibility is dark");
+    expect(markup).toContain("see your TCGplayer sales");
     for (const label of labels) expect(markup).toContain(label);
     for (const label of runLabels.filter((label) => !(labels as readonly string[]).includes(label))) {
       expect(markup).not.toContain(label);
@@ -110,12 +110,12 @@ describe("channels-manual-sync-design-system", () => {
       expect(leaseFacts(markup)).toEqual(
         uploaded
           ? [
-              ["Lease expires", "2026-09-10T12:30:00Z"],
-              ["Upload attempted", "2026-09-10T12:05:07.123Z"],
+              ["Finish by", "2026-09-10T12:30:00Z"],
+              ["Uploaded", "2026-09-10T12:05:07.123Z"],
             ]
-          : [["Lease expires", "2026-09-10T12:30:00Z"]],
+          : [["Finish by", "2026-09-10T12:30:00Z"]],
       );
-      expect(markup).toContain("Lease remaining");
+      expect(markup).toContain("Time left");
       expect(markup).toContain("30m 0s");
     },
   );
@@ -132,19 +132,19 @@ describe("channels-manual-sync-design-system", () => {
       expect(leaseFacts(markup)).toEqual(
         uploaded
           ? [
-              ["Lease expires", "2026-09-10T12:30:00Z"],
-              ["Upload attempted", "2026-09-10T12:05:07.123Z"],
+              ["Finish by", "2026-09-10T12:30:00Z"],
+              ["Uploaded", "2026-09-10T12:05:07.123Z"],
             ]
-          : [["Lease expires", "2026-09-10T12:30:00Z"]],
+          : [["Finish by", "2026-09-10T12:30:00Z"]],
       );
-      expect(markup).not.toContain("Lease remaining");
+      expect(markup).not.toContain("Time left");
       expect(markup).not.toContain("30m 0s");
     },
   );
 
-  it("manual-sync-lease-facts: no run shows Not claimed and no lease facts", () => {
+  it("manual-sync-lease-facts: no run shows Not started and no lease facts", () => {
     const markup = markupOf(panel(null));
-    expect(markup).toContain("Not claimed");
+    expect(markup).toContain("Not started");
     expect(leaseFacts(markup)).toEqual([]);
   });
 
@@ -156,20 +156,19 @@ describe("channels-manual-sync-design-system", () => {
     expect(fields[0]).toContain('value="cis_candidate_7"');
     expect(markup).not.toContain("Verification snapshot ID");
     expect(verifyFacts(markup)).toEqual([
-      ["Staged snapshot", "cis_candidate_7"],
-      ["Captured", "2026-09-10T12:06:00.000Z"],
+      ["Received", "2026-09-10T12:06:00.000Z"],
       ["Rows", "42"],
     ]);
-    expect(markup).toContain("Verify newer Staged snapshot");
+    expect(markup).toContain("Check the update");
   });
 
   it("manual-sync-verify-bound-snapshot: without a candidate shows guidance and no Verify submit", () => {
     const markup = markupOf(panel("awaiting-verification"));
-    expect(markup).toContain("Ingest a Staged export to verify");
+    expect(markup).toContain("Send a Staged export to confirm the upload");
     expect(markup).not.toContain('name="verificationSnapshotId"');
-    expect(markup).not.toContain("Verify newer Staged snapshot");
+    expect(markup).not.toContain("Check the update");
     expect(markup).not.toContain('value="verify"');
-    expect(markup).toContain("Ingest Staged export");
+    expect(markup).toContain("Send Staged export");
   });
 
   it("renders clamp recovery as a distinct safe action and suppresses ordinary readiness", () => {
@@ -184,14 +183,14 @@ describe("channels-manual-sync-design-system", () => {
     const recoveryMarkup = markupOf(recovery);
 
     expect(readyMarkup).toContain("Ready to download");
-    expect(readyMarkup).toContain("Clamp and download CSV");
+    expect(readyMarkup).toContain("Pause listings and download the file");
     expect(readyMarkup).toContain('action="/account/channels/connection-tcg/manual-sync/download"');
     expect(readyMarkup).not.toContain('data-testid="manual-sync-recovery"');
     expect(recoveryMarkup).toContain('data-testid="manual-sync-recovery"');
-    expect(recoveryMarkup).toContain("Inbound clamp recovery needs review");
-    expect(recoveryMarkup).toContain("Retry inbound clamp");
+    expect(recoveryMarkup).toContain("Some listings may still be paused");
+    expect(recoveryMarkup).toContain("Finish pausing listings");
     expect(recoveryMarkup).not.toContain("Ready to download");
-    expect(recoveryMarkup).not.toContain("Clamp and download CSV");
+    expect(recoveryMarkup).not.toContain("Pause listings and download the file");
   });
 });
 

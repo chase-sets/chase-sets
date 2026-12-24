@@ -697,10 +697,18 @@ export function createGroupProjectionSocket(
  * changed something. `not-due` means its interval has not passed since the last
  * claim, by either runtime; `contended` that another worker holds its lease.
  * `failed` names up to eight items that failed without ending the pass, each with
- * the database's SQLSTATE if it gave one.
+ * the database's SQLSTATE if it gave one. `amounts` are up to four the pass measured,
+ * each under a name that ends in `Amount`, for the worker to log.
  */
 export type JobReply =
-  | Readonly<{ kind: "ran"; due: number; ran: number; acted: number; failed?: readonly FailedJobItem[] }>
+  | Readonly<{
+      kind: "ran";
+      due: number;
+      ran: number;
+      acted: number;
+      failed?: readonly FailedJobItem[];
+      amounts?: Readonly<Record<string, string>>;
+    }>
   | Readonly<{ kind: "not-due" | "contended" | "failed" }>;
 
 export type FailedJobItem = Readonly<{ item: string; code: string | null }>;
@@ -713,9 +721,9 @@ export type JobPort = Readonly<{
 }>;
 
 const JOB_RAN =
-  /^ran (0|[1-9]\d{0,8}) (0|[1-9]\d{0,8}) (0|[1-9]\d{0,8})((?: [a-z][a-z0-9.-]{0,95}=(?:-|[0-9A-Z]{5})){0,8})\n$/u;
-// A pass that names eight failed items.
-const JOB_REPLY_LIMIT = 1024;
+  /^ran (0|[1-9]\d{0,8}) (0|[1-9]\d{0,8}) (0|[1-9]\d{0,8})((?: [a-z][a-z0-9.-]{0,95}=(?:-|[0-9A-Z]{5})){0,8})((?: [a-z][A-Za-z]{0,25}Amount:-?\d{1,12}\.\d{2}){0,4})\n$/u;
+// A pass that names eight failed items and four amounts.
+const JOB_REPLY_LIMIT = 1280;
 
 function parseJobReply(frame: string): JobReply {
   if (frame === "not-due\n") return { kind: "not-due" };
@@ -731,8 +739,19 @@ function parseJobReply(frame: string): JobReply {
       const [item, code] = named.split("=") as [string, string];
       return { item, code: code === "-" ? null : code };
     });
+  const amounts = match[5]!
+    .split(" ")
+    .slice(1)
+    .map((named) => named.split(":") as [string, string]);
   if (ran + failed.length > due || acted > ran) throw unavailable();
-  return { kind: "ran", due, ran, acted, ...(failed.length > 0 ? { failed } : {}) };
+  return {
+    kind: "ran",
+    due,
+    ran,
+    acted,
+    ...(failed.length > 0 ? { failed } : {}),
+    ...(amounts.length > 0 ? { amounts: Object.fromEntries(amounts) } : {}),
+  };
 }
 
 /** A client for one scheduled job's socket on the native host; it sends only that job's run verb. */

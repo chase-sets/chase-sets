@@ -45,7 +45,7 @@ pub(super) fn action_value(action: ShipmentAction) -> &'static str {
 }
 
 /// An action's words (`actionLabel`); one the pilot does not know has none and is not drawn.
-fn action_label(t: ShipmentsMsg, action: ShipmentAction) -> Option<&'static str> {
+pub(super) fn action_label(t: ShipmentsMsg, action: ShipmentAction) -> Option<&'static str> {
     Some(match action {
         ShipmentAction::StartPacking => t.center_action_start_packing(),
         ShipmentAction::CompletePacking => t.center_action_complete_packing(),
@@ -82,7 +82,7 @@ fn status_tone(status: &str) -> &'static str {
 }
 
 /// The exception types a seller may raise, in the order the select offers them.
-fn exception_types(t: ShipmentsMsg) -> [(&'static str, &'static str); 5] {
+pub(super) fn exception_types(t: ShipmentsMsg) -> [(&'static str, &'static str); 5] {
     [
         ("carrier-delay", t.center_exception_carrier_delay()),
         ("damaged-package", t.center_exception_damaged()),
@@ -93,7 +93,7 @@ fn exception_types(t: ShipmentsMsg) -> [(&'static str, &'static str); 5] {
 }
 
 /// An exception type's words, or the type as the API names it.
-fn exception_label(t: ShipmentsMsg, kind: &str) -> String {
+pub(super) fn exception_label(t: ShipmentsMsg, kind: &str) -> String {
     exception_types(t).iter().find(|(value, _)| *value == kind).map_or_else(|| kind.to_owned(), |(_, label)| (*label).to_owned())
 }
 
@@ -259,13 +259,6 @@ fn Bucket<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, bucket: &'a Command
 fn ItemCard<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, item: &'a CommandCenterItem, writes: bool) -> impl Render {
     let id = item.shipment_id.as_str();
     let buyer = item.buyer_display_name.as_deref().filter(|b| !b.is_empty()).unwrap_or(t.center_buyer_unknown());
-    let summary = t
-        .center_summary(crate::text::shipments_msg::CenterSummary {
-            buyer,
-            quantity: item.total_quantity,
-            lines: item.line_count,
-        })
-        .to_string();
     let open = url::SaleShipment { id, place: Default::default() }.href();
     let disclosed: Vec<(ShipmentAction, &str)> =
         item.plan.disclosed.iter().filter_map(|a| action_label(t, *a).map(|label| (*a, label))).collect();
@@ -275,7 +268,7 @@ fn ItemCard<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, item: &'a Command
                 <p class={CardTitle}>{item_title(t, item)}</p>
                 <span class={Badge} data-tone={status_tone(&item.status)}>{status_label(t, &item.status)}</span>
             </div>
-            <p class={Muted}>{&summary}</p>
+            <p class={Muted}>{buyer}{" · "}{p.shipment_items(item.total_quantity)}</p>
             if let Some(kind) = item.current_exception_type.as_deref() {
                 <div class={(Banner, Warning)} role="note">
                     <p class={Strong}>{exception_label(t, kind)}</p>

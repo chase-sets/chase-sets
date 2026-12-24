@@ -198,6 +198,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::brand_mark::BrandMark,
     platform::ui::stack::Stack,
     platform::ui::icon::Icon,
+    platform::ui::missing_picture::MissingPicture,
     Button,
     RecoveryState,
     platform::ui::orientation::OrientationRail,
@@ -226,7 +227,6 @@ pub const INVENTORY: &[Component] = &[
     InventoryPage,
     InventoryItemPage,
     ImportsPage,
-    EmptyState,
     SkuReviewPage,
     platform::ui::badge::Badge,
     crate::ledger::LedgerPage,
@@ -435,7 +435,16 @@ pub const SUBMITTED_OFFERS: &[Component] =
 pub const ORDERS: &[Component] =
     &[OrderPage, OrderReviewPage, order_review_page::draft::COMPONENT, crate::order_history::HistoryPage];
 /// The buyer's shipment pages (Fulfillment's).
-pub const SHIPMENTS: &[Component] = &[ShipmentPage];
+pub const SHIPMENTS: &[Component] = &[
+    ShipmentPage,
+    EmptyState,
+    platform::ui::accordion::Accordion,
+    platform::ui::alert::Alert,
+    platform::ui::badge::Badge,
+    platform::ui::select::Select,
+    platform::ui::steps::Steps,
+    platform::ui::textarea::Textarea,
+];
 /// The seller's: the command center, a shipment's page, the packing page with its script, which
 /// the command center and the shipment page's Start packing form also use, and the packing slips
 /// with Print's. Not the buyer's, whose pages never pack.
@@ -446,6 +455,11 @@ pub const SALE_SHIPMENTS: &[Component] = &[
     BatchDocumentsPage,
     platform::ui::table::Table,
     ShipmentPage,
+    platform::ui::accordion::Accordion,
+    platform::ui::alert::Alert,
+    platform::ui::badge::Badge,
+    platform::ui::select::Select,
+    platform::ui::textarea::Textarea,
     PackingPage,
     platform::ui::steps::Steps,
     platform::ui::progress::Progress,
@@ -496,9 +510,16 @@ pub struct Forms {
     pub draft: Option<(Which, Draft)>,
 }
 
-/// The picture an item shows when it has neither a picture nor a fallback of its own (catalog-seed's
-/// `defaultProductImageUrl`, which marketplace serves): game-neutral, not any game's card back.
+/// The address Catalog gives an item that has neither a picture nor a fallback of its own
+/// (catalog-seed's `defaultProductImageUrl`). Still served, for what already names it; the pages
+/// draw `MissingPicture` in its place.
 pub const DEFAULT_PRODUCT_IMAGE: &str = "/fake-cdn/assets/product-image-placeholder.svg";
+
+/// A product's picture on marketplace's origin, or none when the address is blank or stands for a
+/// picture that does not exist.
+pub fn product_picture(url: Option<&str>) -> Option<String> {
+    url.filter(|url| !url.trim().is_empty() && !url.ends_with(DEFAULT_PRODUCT_IMAGE)).map(on_marketplace)
+}
 
 /// A link to a marketplace page outside the pilot.
 pub fn marketplace(path: &str) -> Option<Uri> {

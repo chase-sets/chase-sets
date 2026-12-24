@@ -13,6 +13,7 @@ use platform::{
     surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        missing_picture::MissingPicture,
         segmented::{SegmentedLinks, SegmentedWidth},
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
     },
@@ -542,6 +543,7 @@ fn Dock<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a 
                     <div class={DockActions}>
                         <a
                             class={(Button, (screen.market == Market::Buy).then_some(Primary))}
+                            aria-current={(screen.market == Market::Buy).then_some("page")}
                             href={&to_rail(Market::Buy)}
                             on:click={track(Market::Buy)}
                         >
@@ -549,6 +551,7 @@ fn Dock<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a 
                         </a>
                         <a
                             class={(Button, (screen.market == Market::Sell).then_some(Primary))}
+                            aria-current={(screen.market == Market::Sell).then_some("page")}
                             href={&to_rail(Market::Sell)}
                             on:click={track(Market::Sell)}
                         >
@@ -556,6 +559,7 @@ fn Dock<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a 
                         </a>
                         <a
                             class={(Button, (screen.market == Market::Watch).then_some(Primary))}
+                            aria-current={(screen.market == Market::Watch).then_some("page")}
                             href={&to_rail(Market::Watch)}
                             on:click={track(Market::Watch)}
                         >
@@ -655,7 +659,7 @@ fn SimilarCard<'a>(t: ItemMsg, item: &'a SimilarItem) -> impl Render {
                             alt={&alt}
                         >
                     }
-                    None => { <span class={SimilarNoImage} role="img" aria-label={&alt}></span> }
+                    None => { <MissingPicture caption={None} /> }
                 }
             </div>
             <div class={SimilarText}>

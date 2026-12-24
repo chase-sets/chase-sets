@@ -12,8 +12,9 @@ const [base = "http://localhost:7792", stateFile = "../../artifacts/corten-pilot
 const list = `${base}/account/inventory/locations`;
 const stamp = Date.now().toString(36);
 const text = {
-  ready: "Inventory changes are ready.",
-  confirmed: "The original Inventory change is confirmed.",
+  // Nothing to say about a change: the line is there, empty.
+  ready: "",
+  confirmed: "Your inventory change is saved.",
   uncertain:
     "The Inventory result is uncertain. Check the original result or contact support before making another change.",
   pending: "Storage locations are still updating",
