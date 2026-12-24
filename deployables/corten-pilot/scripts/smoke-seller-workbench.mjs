@@ -541,6 +541,13 @@ async function seller(width, theme, js, forcedColors = "none") {
   );
   await page.goBack();
   await expect(page).toHaveURL(/offset=100/);
+  // The link covers its whole tile, so a held press on the count has to open it too.
+  const count = await health.locator("dd").filter({ hasText: /^\d/ }).nth(2).boundingBox();
+  await page.mouse.move(count.x + count.width / 2, count.y + count.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(150);
+  await page.mouse.up();
+  await expect(page).toHaveURL(/\/account\/listings\?status=paused&search=Base%20Set$/);
   await visit(page, "/account/listings?settingsAction=set-order-capacity&maxOpenOrders=9");
   // An action parameter reopens settings. Without a receipt the server's cap still wins.
   await expect(page.getByText("Current cap: 5 open orders")).toBeVisible();
