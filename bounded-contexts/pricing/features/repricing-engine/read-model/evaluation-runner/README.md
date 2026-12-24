@@ -136,7 +136,12 @@ It differs from the incumbent in these ways:
 
 - A pass has 40 seconds and starts no decision after 20. The cursor then
   returns to the last decision it reached, so the next pass goes on from there.
-  The incumbent has no time limit of its own.
+  A pass that reaches no decision by then, or that its 40 seconds end, leaves
+  the cursor at the end of its page, as a stopped incumbent does: the rest of
+  the page waits until the cursor comes round again. The incumbent has no time
+  limit of its own.
+- The incumbent is scheduled only where the worker has the evaluation authority's
+  owner and consumer databases. This job runs wherever it is listed.
 - The incumbent reads the evidence with its full schema and refuses a row with
   a member of the wrong type. This job checks the evidence's hash, the members
   and grants it needs and the terminal made from it. A row with a matching hash

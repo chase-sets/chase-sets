@@ -54,7 +54,7 @@ impl Stores<'_> {
             if self
                 .further
                 .as_ref()
-                .is_none_or(|(open, _)| *open != context)
+                .is_none_or(|(open, held)| *open != context || held.db.client().is_closed())
             {
                 self.further = None;
                 self.further = Some((context, contexts::open(context).await?));

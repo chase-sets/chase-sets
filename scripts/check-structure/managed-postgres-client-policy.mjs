@@ -287,7 +287,7 @@ const projectionRunner = {
     // Runs a job of fixed tasks over several contexts, and deletes ended durable jobs.
     "src/postgres/tasks.rs": "b9d821edabed1c76c3373008e4db71df8f3144a34cf69ba463357e117d6be50c",
     // Runs a job whose items each move through several contexts' databases.
-    "src/postgres/handoffs.rs": "39add10e9f2e31706a96a81c24097b3f41507cfcc05af78b8285686f2a6b51d1",
+    "src/postgres/handoffs.rs": "02453931ec3fa7175b1e8cd0b0997bfc44a97340623524b6ac9b9e441c9004d9",
     // Ends a request whose preparation stopped, and releases what it reserved.
     "src/postgres/terminal_recovery.rs": "b9f593fbe2eeb1220b3c8106a80903ca5947d8d59b4290415df0b47e2a91447e",
     // Runs a group's member subscriptions under its one lease.
