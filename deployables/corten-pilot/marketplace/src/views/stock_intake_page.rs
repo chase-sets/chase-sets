@@ -178,7 +178,13 @@ fn Intake<'a>(p: Pilot, screen: &'a IntakeScreen) -> impl Render {
                         for (at, counted) in elsewhere.into_iter().enumerate() {
                             <li class={Row}>
                                 <p class={Name}>{&counted.name}</p>
-                                <Count p={p} card={&counted.card} name={&counted.name} typed={Some(counted)} at={&format!("kept-{at}")} />
+                                <Count
+                                    p={p}
+                                    card={&counted.card}
+                                    name={&counted.name}
+                                    typed={Some(counted)}
+                                    at={&format!("kept-{at}")}
+                                />
                             </li>
                         }
                     </ul>
@@ -224,8 +230,13 @@ fn CardRow<'a>(p: Pilot, card: &'a Card, typed: Option<&'a Counted>, at: usize) 
     let item = &card.item.card;
     let image = similar_image(item);
     let badges = card.item.display_badges.iter().filter(|badge| badge.kind == "variant" || badge.kind == "rarity");
-    let about: Vec<&str> =
-        item.subtitle.as_deref().into_iter().chain(badges.map(|badge| badge.label.as_str())).filter(|text| !text.is_empty()).collect();
+    let about: Vec<&str> = item
+        .subtitle
+        .as_deref()
+        .into_iter()
+        .chain(badges.map(|badge| badge.label.as_str()))
+        .filter(|text| !text.is_empty())
+        .collect();
     let stock: Vec<String> = card
         .choices
         .iter()
@@ -261,7 +272,10 @@ fn CardRow<'a>(p: Pilot, card: &'a Card, typed: Option<&'a Counted>, at: usize) 
                 if !stock.is_empty() { <p class={Stock}>{stock.join(" \u{b7} ")}</p> }
             </div>
             if card.choices.is_empty() {
-                <a class={Alone} href={format!("{}?catalogItemId={}", url::Inventory::default().href(), segment(&item.catalog_item_id))}>
+                <a
+                    class={Alone}
+                    href={format!("{}?catalogItemId={}", url::Inventory::default().href(), segment(&item.catalog_item_id))}
+                >
                     {p.stock_intake_alone()}
                     <span class={Hidden}>{&item.title}</span>
                 </a>

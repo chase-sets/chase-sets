@@ -355,11 +355,7 @@ impl StockIntakeCalls for Caller<'_> {
         let error = &body["error"];
         let text = |value: &serde_json::Value| value.as_str().filter(|text| !text.is_empty()).map(str::to_owned);
         Err(IntakeRefusal {
-            error: ApiError::Status {
-                status,
-                code: text(&error["code"]),
-                message: text(&error["message"]).unwrap_or_default(),
-            },
+            error: ApiError::Status { status, code: text(&error["code"]), message: text(&error["message"]).unwrap_or_default() },
             card: text(&error["line"]["catalogItemId"]),
         })
     }

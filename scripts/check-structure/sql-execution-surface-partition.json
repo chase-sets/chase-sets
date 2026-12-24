@@ -658,7 +658,7 @@
   ],
   "unprovableForm": ["infrastructure/platform-runtime/realtime-stream-limiter.ts"],
   "unresolvedMemberRoots": {
-    "count": 296,
+    "count": 297,
     "fileCounts": {
       "bounded-contexts/auth/features/sessions/api/route.ts": 1,
       "bounded-contexts/auth/support/ucp-support/connector-oauth.ts": 1,

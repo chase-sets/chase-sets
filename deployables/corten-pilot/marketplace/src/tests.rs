@@ -4090,7 +4090,11 @@ fn stock_intake_api(
     let command: Value = serde_json::from_str(body).unwrap();
     let lines = command["lines"].as_array().unwrap();
     if stand.applied.lock().unwrap().contains_key(&attempt) {
-        return Some(refusal(StatusCode::CONFLICT, "inventory_attempt_conflict", "This change was already submitted with other values."));
+        return Some(refusal(
+            StatusCode::CONFLICT,
+            "inventory_attempt_conflict",
+            "This change was already submitted with other values.",
+        ));
     }
     if let Some(index) = lines.iter().position(|line| line["quantity"] == 13) {
         let error = json!({
@@ -32334,7 +32338,9 @@ async fn a_set_of_cards_is_counted_in_from_one_page() {
     let (status, _, html) = pilot.send(get("/account/inventory/add?q=time", Some("intake_all"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let words = text(&html);
-    for expected in ["Card 1", "Time Spiral \u{b7} Rare", "1,200 in stock, Near Mint", "1 to 50 of 120", "Add separately", "Timeshifted"] {
+    for expected in
+        ["Card 1", "Time Spiral \u{b7} Rare", "1,200 in stock, Near Mint", "1 to 50 of 120", "Add separately", "Timeshifted"]
+    {
         assert!(words.contains(expected), "{expected}: {words}");
     }
     assert_eq!(html.matches(r#"name="count""#).count(), 49, "a count for each card but the one added on its own: {html}");
@@ -32425,7 +32431,11 @@ async fn an_intake_that_cannot_be_sent_adds_nothing_and_keeps_what_was_typed() {
         let form = intake_form(0, &[("1", "4")], "intent=add").replace("location=loc_main", "location=");
         let (status, _, html) = pilot.send(post(ADD, "intake_two", &form, script)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
-        assert!(text(&html).contains("Choose where to add these cards.") && text(&html).contains("Choose a location Main shelf Box"), "{}", text(&html));
+        assert!(
+            text(&html).contains("Choose where to add these cards.") && text(&html).contains("Choose a location Main shelf Box"),
+            "{}",
+            text(&html)
+        );
         assert!(pilot.writes().is_empty(), "nothing was sent");
     }
     // One the API refuses names the card, and the next try is a new one.

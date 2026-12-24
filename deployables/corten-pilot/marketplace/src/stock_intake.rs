@@ -176,7 +176,10 @@ pub enum Notice {
     Cost,
     Location,
     /// The API's reason, and the card it is about.
-    Refused { card: Option<String>, message: String },
+    Refused {
+        card: Option<String>,
+        message: String,
+    },
     /// No answer, so it is not known whether they were added. Sending it again is safe.
     Unconfirmed,
 }
