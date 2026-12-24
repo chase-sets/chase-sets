@@ -3212,6 +3212,22 @@ export const mcpToolCatalog = [
                 description: "Catalog resolution status.",
                 enum: ["native", "resolved", "unresolved"],
               },
+              item_title: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Name of the matched item. Null until the row is matched and its item has arrived.",
+              },
+              item_subtitle: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Set and number, or other detail, of that item.",
+              },
+              card_variant: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Printing of that item, such as Reverse Foil. Two printings of a card can share a title.",
+              },
+              product_summary: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Chosen options in words, such as a condition or a grade.",
+              },
               validation_errors: {
                 type: "array",
                 description: "Validation errors for the row.",

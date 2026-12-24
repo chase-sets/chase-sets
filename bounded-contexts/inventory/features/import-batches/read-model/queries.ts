@@ -17,6 +17,10 @@ import {
   type InventoryImportConnectorShadow,
 } from "./connector-shadows";
 import { INVENTORY_IMPORT_CREATE_JOB_KINDS } from "../domain/job-kinds";
+import {
+  summarizeSelectedOptions,
+  type InventoryProductSchema,
+} from "../../inventory-items/integrations/catalog/versioning";
 
 export type InventoryImportBatchStatus =
   | "uploaded"
@@ -47,6 +51,13 @@ export type InventoryImportBatchRow = Readonly<{
   catalog_item_id: string | null;
   product_id: string | null;
   selected_options: readonly { dimensionId: string; optionId: string }[];
+  /** The matched item's name. Null when nothing matched, or Inventory has no copy of the item yet. */
+  item_title: string | null;
+  item_subtitle: string | null;
+  /** The matched item's printing, such as Reverse Foil: two printings of a card share a title. */
+  card_variant: string | null;
+  /** The chosen options in words, such as a condition or a grade. */
+  product_summary: string | null;
   storage_location_id: string | null;
   total_quantity: number | null;
   acquisition_occurred_at: string | null;
@@ -100,9 +111,20 @@ export type InventoryImportBatchDetail = InventoryImportBatch &
 export type InventoryImportBatchResolution = InventoryImportBatchDetail &
   Readonly<{ next_needs_seller_row_id: string | null }>;
 
+type ImportBatchRowItemNames = Pick<
+  InventoryImportBatchRow,
+  "item_title" | "item_subtitle" | "card_variant" | "product_summary"
+>;
+
 type RawImportBatchRow = Omit<
   InventoryImportBatchRow,
-  "raw_row" | "external_reference" | "selected_options" | "validation_errors" | "needs_seller" | "held_reason"
+  | "raw_row"
+  | "external_reference"
+  | "selected_options"
+  | "validation_errors"
+  | "needs_seller"
+  | "held_reason"
+  | keyof ImportBatchRowItemNames
 > &
   Readonly<{
     raw_row: unknown;
@@ -114,6 +136,13 @@ type RawImportBatchRow = Omit<
 
 const IMPORT_BATCH_CREATE_JOB_KINDS_SQL = INVENTORY_IMPORT_CREATE_JOB_KINDS.map((kind) => `'${kind}'`).join(", ");
 const IMPORT_COMMIT_CENSUS_PAGE_SIZE = 100;
+const IMPORT_ITEM_NAMES_PAGE_SIZE = 500;
+const UNNAMED_ITEM: ImportBatchRowItemNames = {
+  item_title: null,
+  item_subtitle: null,
+  card_variant: null,
+  product_summary: null,
+};
 
 export type InventoryImportCommitParentCensus = Readonly<{
   total: number;
@@ -353,6 +382,7 @@ function normalizeRow(row: RawImportBatchRow, sourceKey: InventoryImportSourceKe
       : undefined;
   return {
     ...row,
+    ...UNNAMED_ITEM,
     needs_seller: importRowNeedsSeller({
       sourceKey,
       status: row.status,
@@ -392,12 +422,64 @@ function normalizeRow(row: RawImportBatchRow, sourceKey: InventoryImportSourceKe
   };
 }
 
+/**
+ * Names each row's matched item from Inventory's copy of the catalog, as the stock list does. A read of
+ * a whole batch goes a page at a time, so it never holds every item's product schema at once.
+ */
+async function nameImportBatchRows(
+  db: PgQueryable,
+  rows: readonly InventoryImportBatchRow[],
+): Promise<InventoryImportBatchRow[]> {
+  const named: InventoryImportBatchRow[] = [];
+  for (let start = 0; start < rows.length; start += IMPORT_ITEM_NAMES_PAGE_SIZE) {
+    const page = rows.slice(start, start + IMPORT_ITEM_NAMES_PAGE_SIZE);
+    const itemIds = [...new Set(page.flatMap((row) => (row.catalog_item_id ? [row.catalog_item_id] : [])))];
+    if (itemIds.length === 0) {
+      named.push(...page);
+      continue;
+    }
+    const items = await db.query<{
+      catalog_item_id: string;
+      title: string;
+      subtitle: string | null;
+      card_variant: string | null;
+      product_schema: InventoryProductSchema | null;
+    }>(
+      `SELECT catalog_item_id, title, subtitle, card_variant, product_schema
+       FROM inventory_catalog_items
+       WHERE catalog_item_id = ANY($1::text[])`,
+      [itemIds],
+    );
+    const byId = new Map(items.rows.map((item) => [item.catalog_item_id, item]));
+    for (const row of page) {
+      const item = row.catalog_item_id ? byId.get(row.catalog_item_id) : undefined;
+      // An item whose name has not arrived is stored with an empty title.
+      named.push(
+        item?.title.trim()
+          ? {
+              ...row,
+              item_title: item.title,
+              item_subtitle: item.subtitle,
+              card_variant: item.card_variant,
+              product_summary: summarizeSelectedOptions(item.product_schema, row.selected_options) || null,
+            }
+          : row,
+      );
+    }
+  }
+  return named;
+}
+
 export async function getImportBatch(
   db: PgQueryable,
   batchId: string,
   accountId: string,
   page?: Readonly<{ limit: number; offset?: number }>,
-  options?: Readonly<{ stockProgressionEnabled?: boolean }>,
+  options?: Readonly<{
+    stockProgressionEnabled?: boolean;
+    /** False for a command that only needs the rows' own facts: it reads every row and shows none. */
+    itemNames?: boolean;
+  }>,
 ): Promise<InventoryImportBatchDetail | null> {
   const batchResult = await db.query<InventoryImportBatch & Readonly<{ held_count?: number | string | null }>>(
     `SELECT
@@ -484,15 +566,16 @@ export async function getImportBatch(
   });
   // A shadow is never applied: nothing is ready to commit and no row asks the seller for a fix here.
   const shadow = Boolean(batch.connector_shadow);
+  const normalizedRows = rows.rows.map((row) => {
+    const normalized = normalizeRow(row, batch.source_key);
+    return shadow ? { ...normalized, needs_seller: false } : normalized;
+  });
   return {
     ...batch,
     held_count: Number(heldCount ?? 0),
     can_commit: readiness.canCommit && !shadow,
     commit_ready_count: shadow ? 0 : readiness.commitReadyCount,
-    rows: rows.rows.map((row) => {
-      const normalized = normalizeRow(row, batch.source_key);
-      return shadow ? { ...normalized, needs_seller: false } : normalized;
-    }),
+    rows: options?.itemNames === false ? normalizedRows : await nameImportBatchRows(db, normalizedRows),
   };
 }
 

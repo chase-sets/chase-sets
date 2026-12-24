@@ -482,6 +482,11 @@ class ImportBatchDb implements PgQueryable {
       );
     }
 
+    // No fixture item has a name yet, as when Inventory has not received it from Catalog.
+    if (sql.includes("FROM inventory_catalog_items")) {
+      return this.result([]);
+    }
+
     if (sql.includes("FROM inventory_import_batches")) {
       const accountId = String(values[0]);
       const rows = [...this.batches.values()].filter((batch) => batch.account_id === accountId);

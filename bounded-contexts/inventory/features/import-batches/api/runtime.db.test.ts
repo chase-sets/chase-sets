@@ -342,6 +342,54 @@ describeDb("Import Product review and commit in real storage", () => {
     },
   );
 
+  it("names each row's matched item, telling two printings of one card apart", async () => {
+    await seedRows(5, "native-csv", "imb_names");
+    const schema = {
+      canonicalDimensionOrder: [{ dimensionId: "condition", dimensionName: "Condition" }],
+      dimensions: [
+        {
+          dimensionId: "condition",
+          dimensionName: "Condition",
+          required: true,
+          appliesWhen: [],
+          allowedOptions: [{ optionId: "nm", code: "near-mint", label: "Near Mint" }],
+        },
+      ],
+    };
+    await pools.inventory.query(
+      `INSERT INTO inventory_catalog_items (catalog_item_id, status, title, subtitle, card_variant, product_schema)
+       VALUES ('cat_abra', 'active', 'Abra', 'Twilight Masquerade #80', 'Standard Set', $1::jsonb),
+              ('cat_abra_foil', 'active', 'Abra', 'Twilight Masquerade #80', 'Parallel Set - Reverse Foil', $1::jsonb)`,
+      [JSON.stringify(schema)],
+    );
+    // Rows 1 and 2: the two printings. Row 3: an item Inventory does not have. Row 4: one that arrived without a
+    // title. Row 5: no match.
+    await pools.inventory.query(
+      `UPDATE inventory_import_batch_rows
+       SET catalog_item_id = (ARRAY['cat_abra', 'cat_abra_foil', 'cat_unknown', 'cat_active', NULL])[row_number],
+           selected_options = '[{"dimensionId":"condition","optionId":"nm"}]'::jsonb
+       WHERE batch_id = 'imb_names'`,
+    );
+    const named = async (page: { limit: number; offset?: number }) =>
+      (await runtime().getBatch("imb_names", accountId, page))!.rows.map((row) => [
+        row.row_number,
+        row.item_title,
+        row.item_subtitle,
+        row.card_variant,
+        row.product_summary,
+      ]);
+    expect(await named({ limit: 100 })).toEqual([
+      [1, "Abra", "Twilight Masquerade #80", "Standard Set", "Condition: Near Mint"],
+      [2, "Abra", "Twilight Masquerade #80", "Parallel Set - Reverse Foil", "Condition: Near Mint"],
+      [3, null, null, null, null],
+      [4, null, null, null, null],
+      [5, null, null, null, null],
+    ]);
+    expect(await named({ limit: 1, offset: 1 })).toEqual([
+      [2, "Abra", "Twilight Masquerade #80", "Parallel Set - Reverse Foil", "Condition: Near Mint"],
+    ]);
+  });
+
   it("AC-04 bootstraps a valid keyset scan index through an idempotent migration", async () => {
     await bootstrapContextDatabase(inventoryModule, pools.inventory);
     const indexes = await pools.inventory.query<{ valid: boolean; definition: string }>(

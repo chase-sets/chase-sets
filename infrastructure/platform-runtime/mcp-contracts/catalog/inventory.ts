@@ -104,6 +104,19 @@ const importBatchRowOutputProperty: McpJsonSchemaProperty = {
     status: stringProperty("Import row status.", ["accepted", "rejected", "committed"]),
     quantity_mode: stringProperty("How row quantities affect stock.", ["add", "replace"]),
     resolution_status: stringProperty("Catalog resolution status.", ["native", "resolved", "unresolved"]),
+    item_title: nullableProperty({
+      type: "string",
+      description: "Name of the matched item. Null until the row is matched and its item has arrived.",
+    }),
+    item_subtitle: nullableProperty({ type: "string", description: "Set and number, or other detail, of that item." }),
+    card_variant: nullableProperty({
+      type: "string",
+      description: "Printing of that item, such as Reverse Foil. Two printings of a card can share a title.",
+    }),
+    product_summary: nullableProperty({
+      type: "string",
+      description: "Chosen options in words, such as a condition or a grade.",
+    }),
     validation_errors: arrayProperty("Validation errors for the row.", stringProperty("Validation error.")),
     created_at: stringProperty("Creation timestamp."),
     updated_at: stringProperty("Last update timestamp."),

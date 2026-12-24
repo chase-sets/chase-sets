@@ -25769,7 +25769,7 @@ fn import_job(id: &str, status: &str) -> Value {
 /// The stand-in Inventory import API. Batches: `imb_1` (3 rows: one accepted, one rejected that
 /// needs the seller, one rejected with a product, which does not), `imb_big` (150 rows, 100 a page),
 /// `imb_done` (committed, nothing to commit), `imb_held` (accepted rows Inventory will not commit
-/// yet), `imb_gone` unknown; a read that waits for 43 is
+/// yet), `imb_names` (rows with and without their item's name), `imb_gone` unknown; a read that waits for 43 is
 /// still catching up. Jobs: `job_run` running, `job_done` finished with `imb_1` and a receipt at
 /// 42, `job_fail` failed, `job_code` failed with only a code, `job_other` another account's. A create needs its attempt and refuses
 /// rows that say `bad`; a commit needs its attempt and refuses `imb_done`. A row's fix needs its
@@ -25859,6 +25859,37 @@ fn imports_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> O
                     row["listing_price_currency_code"] = json!("USD");
                     row["listing_quantity_cap"] = json!(2);
                     detail["rows"] = json!([row]);
+                    detail
+                }
+                "imb_names" => {
+                    let mut detail = import_batch("imb_names", "ready-to-commit", 6, 4, 2, 0);
+                    let named = |mut row: Value, printing: &str| {
+                        row["catalog_item_id"] = json!("cat_card");
+                        row["item_title"] = json!("Charizard");
+                        row["item_subtitle"] = json!("Base Set");
+                        row["card_variant"] = json!(printing);
+                        row
+                    };
+                    let from = |mut row: Value, name: &str| {
+                        row["external_reference"] =
+                            json!({ "providerKey": "tcgplayer", "externalKey": "sku:7001", "displayName": name });
+                        row
+                    };
+                    let accepted = |n: u64| import_row(&format!("row_{n}"), n, "accepted", "resolved", Some("prd_1"), &[]);
+                    let mut noted = named(accepted(2), "Parallel Set - Reverse Foil");
+                    noted["product_summary"] = json!("Form: graded | Grading Company: psa | Grade: mint-9");
+                    noted["seller_sku"] = json!("CHAR-RH");
+                    noted["row_note"] = json!("blue binder");
+                    let mut plain = named(from(accepted(1), "Charizard 4/102 | Near Mint"), "Standard Set");
+                    plain["product_summary"] = json!("Form: Raw | Condition: Near Mint");
+                    detail["rows"] = json!([
+                        plain,
+                        noted,
+                        from(accepted(3), "Kadabra 081/167"),
+                        accepted(4),
+                        from(import_row("row_5", 5, "rejected", "unresolved", None, &["No match."]), "Alakazam 082/167"),
+                        named(import_row("row_6", 6, "rejected", "resolved", None, &["Choose a condition."]), "Standard Set"),
+                    ]);
                     detail
                 }
                 "imb_held" => {
@@ -26300,6 +26331,37 @@ async fn the_csv_downloads_pass_on_the_apis_file_and_nothing_else() {
     }
     let (status, _, _) = pilot.send(get("/account/inventory/imports/template.csv", Some("other"))).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn an_import_row_leads_with_its_matched_item_beside_the_sellers_own_text() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_names"), Some("seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = text(&html);
+    for row in [
+        // Two printings of one card, told apart, each beside what the seller wrote.
+        "1 Charizard Base Set \u{b7} Standard Set \u{b7} Raw \u{b7} Near Mint In your import: Charizard 4/102 | Near Mint TCGplayer sku:7001 Passed",
+        "2 Charizard Base Set \u{b7} Parallel Set - Reverse Foil \u{b7} Graded \u{b7} PSA \u{b7} Mint 9 In your import: CHAR-RH \u{b7} blue binder Passed",
+        // Matched, but Inventory does not have the item's name yet: the seller's text, or none to show.
+        "3 Kadabra 081/167 TCGplayer sku:7001 Passed",
+        "4 Row from your file Passed",
+        // Not matched.
+        "5 Alakazam 082/167 TCGplayer sku:7001 No match yet Needs you",
+        // Matched to an item, with a condition still to choose.
+        "6 Charizard Base Set \u{b7} Standard Set Needs you",
+    ] {
+        assert!(shown.contains(row), "{row}: {shown}");
+    }
+    assert!(!shown.contains("cat_card") && !shown.contains("prd_1"), "by name, not by id: {shown}");
+
+    // The drawer names the row's item the same way.
+    let (_, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_names?resolveRowId=row_6"), Some("seller"))).await;
+    let drawer = text(html.split_once(r#"id="fix-dialog""#).unwrap().1.split_once("</dialog>").unwrap().0);
+    assert!(drawer.contains("Item Charizard Base Set \u{b7} Standard Set Quantity 2"), "{drawer}");
+    let (_, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_names?resolveRowId=row_5"), Some("seller"))).await;
+    let drawer = text(html.split_once(r#"id="fix-dialog""#).unwrap().1.split_once("</dialog>").unwrap().0);
+    assert!(drawer.contains("Item Alakazam 082/167 TCGplayer sku:7001 Quantity 2"), "{drawer}");
 }
 
 #[tokio::test]
@@ -33048,7 +33110,12 @@ fn live_check(id: &str) -> Option<Value> {
                 true,
             ),
             listing("row_3", 3, "rejected", None, &["Quantity must be a whole number."], false),
-            listing("row_4", 4, "accepted", Some("prd_4"), &[], false),
+            {
+                let mut row = listing("row_4", 4, "accepted", Some("prd_4"), &[], false);
+                row["item_title"] = json!("Ember Hound, Core Set");
+                row["card_variant"] = json!("Standard Set");
+                row
+            },
         ]
     } else {
         vec![]
@@ -33095,9 +33162,13 @@ async fn a_connector_check_shows_what_it_would_change_and_offers_nothing_to_appl
         "Held for review Confirm which printing this is in your TCGplayer listing review to stock it.",
         "Can’t be linked",
         "Quantity must be a whole number.",
+        // A match leads with its name, beside the seller's listing; one without a name keeps the listing's.
+        "1 Ember Hound 1 TCGplayer 7001 ",
+        "4 Ember Hound, Core Set Standard Set On TCGplayer: Ember Hound 4 TCGplayer 7004 ",
     ] {
         assert!(shown.contains(expected), "{expected}: {shown}");
     }
+    assert!(!shown.contains("cat_card"), "by name, not by id: {shown}");
     // The one next step: the TCGplayer listings review, from the summary and from the held listing.
     assert_eq!(html.matches(r#"href="/account/inventory/tcgplayer-listings""#).count(), 2, "{html}");
     assert!(!listings_fold(&html).contains(" open"), "the listings start folded: {html}");

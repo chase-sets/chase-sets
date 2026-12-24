@@ -1184,9 +1184,15 @@ export function indexInventoryImportCommitRows(
 }
 
 export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRuntimeDeps): InventoryImportBatchServices {
-  const readBatch = (batchId: string, accountId: string, page?: Readonly<{ limit: number; offset?: number }>) =>
+  const readBatch = (
+    batchId: string,
+    accountId: string,
+    page?: Readonly<{ limit: number; offset?: number }>,
+    options?: Readonly<{ itemNames?: boolean }>,
+  ) =>
     getImportBatch(deps.db, batchId, accountId, page, {
       stockProgressionEnabled: deps.importProductRollout?.stockProgressionEnabled,
+      ...options,
     });
   const validateRow = createInventoryImportRowValidator(deps);
   const jobStore = createPostgresDurableJobStore<
@@ -1375,7 +1381,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     const expectedRowFingerprint = params.expectedRowFingerprint;
 
     const decide = async () => {
-      const detail = await readBatch(params.batchId, params.accountId);
+      const detail = await readBatch(params.batchId, params.accountId, undefined, { itemNames: false });
       const row = detail?.rows.find((candidate) => candidate.row_id === params.rowId);
       if (!detail || !row) {
         throw new ImportRowResolveConflict("row_not_found");
@@ -1761,7 +1767,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     if (deps.importProductRollout?.stockProgressionEnabled === false) {
       throw new InventoryDomainError("Import stock progression is disabled; Product review remains available.");
     }
-    const detail = await getImportBatch(deps.db, params.batchId, params.accountId);
+    const detail = await getImportBatch(deps.db, params.batchId, params.accountId, undefined, { itemNames: false });
     if (!detail) {
       throw new InventoryDomainError("Import batch not found.");
     }
@@ -1944,7 +1950,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     }
 
     await refreshBatchCounts(deps.db, params.batchId);
-    const committed = await getImportBatch(deps.db, params.batchId, params.accountId);
+    const committed = await getImportBatch(deps.db, params.batchId, params.accountId, undefined, { itemNames: false });
     if (!committed) {
       throw new InventoryDomainError("Import batch not found.");
     }
@@ -2414,7 +2420,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       };
     },
     enqueueCommitBatchJob: async (params, context) => {
-      const detail = await readBatch(params.batchId, params.accountId);
+      const detail = await readBatch(params.batchId, params.accountId, undefined, { itemNames: false });
       if (!detail) {
         throw new InventoryDomainError("Import batch not found.");
       }
