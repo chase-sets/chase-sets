@@ -7,8 +7,8 @@ use super::{
 use crate::{
     Event, Return,
     support::{
-        CANCELLED, CONFLICT, Case, Directive, ENDED, LEFT_OVER, PROVIDER_ERROR, REJECTED, Source, UNLINKED,
-        UNSUPPORTED, marks, remedy_id, return_id,
+        CANCELLED, CONFLICT, Case, Directive, ENDED, LEFT_OVER, PROVIDER_ERROR, REJECTED, Source,
+        UNLINKED, UNSUPPORTED, marks, remedy_id, return_id,
     },
 };
 use chase_sets_easypost::{EasyPost, Error as Carrier, Order, RefundStatus};
