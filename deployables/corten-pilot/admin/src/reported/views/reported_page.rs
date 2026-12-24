@@ -120,16 +120,16 @@ fn reasons(item: &QueueItem) -> String {
 }
 
 /// A status's pill (`statusTone`).
-#[component]
+#[component(css = ReportedPage)]
 fn StatusPill<'a>(t: Ops, value: &'a str) -> impl Render {
     let words = status(t, value);
     html! {
         match value {
-            "dismissed" => <span class={toned(BadgeTone::Neutral)}>{&words}</span>,
-            "auto-unlisted" => <span class={toned(BadgeTone::Warning)}>{&words}</span>,
+            "dismissed" => <span class={(toned(BadgeTone::Neutral), Whole)}>{&words}</span>,
+            "auto-unlisted" => <span class={(toned(BadgeTone::Warning), Whole)}>{&words}</span>,
             "manually-unlisted" | "suspension-escalated" | "review-withdrawn" | "review-feedback-redacted"
-            | "review-reply-withdrawn" | "profile-display-name-redacted" => <span class={toned(BadgeTone::Destructive)}>{&words}</span>,
-            _ => <span class={toned(BadgeTone::Primary)}>{&words}</span>,
+            | "review-reply-withdrawn" | "profile-display-name-redacted" => <span class={(toned(BadgeTone::Destructive), Whole)}>{&words}</span>,
+            _ => <span class={(toned(BadgeTone::Primary), Whole)}>{&words}</span>,
         }
     }
 }

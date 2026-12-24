@@ -11028,7 +11028,7 @@ async fn integration_health_draws_the_apis_composed_surface_for_its_address() {
         "a stale budget's reason: {html}"
     );
     assert!(html.contains("Beyond the provider") && html.contains("12 / one set"), "{html}");
-    assert!(html.contains("cards: 1 / complete / 2026-11-04T10:05:00.000Z / -"), "the count spend: {html}");
+    assert!(html.contains("cards: 1 / complete / Nov 4, 2026, 10:05 AM UTC / -"), "the count spend: {html}");
     assert!(
         html.contains("Imports are stopped.") && !html.contains(">promotion<"),
         "only the rollout stops that are not open: {html}"

@@ -130,6 +130,15 @@ async function operator(width, theme, js) {
     attention.locator("tr").filter({ hasText: "Glurak" }).getByRole("button", { name: "Accept" }),
   ).toBeDisabled();
   const review = alias.getByRole("button", { name: "Evidence" });
+  if (!phone) {
+    await page.setViewportSize({ width: 1024, height: 940 });
+    const tops = [];
+    for (const name of ["Evidence", "Accept", "Reject"]) {
+      tops.push((await alias.getByRole("button", { name, exact: true }).boundingBox()).y);
+    }
+    assert.ok(Math.max(...tops) - Math.min(...tops) < 2, `an item's commands take more than one row: ${tops}`);
+    await page.setViewportSize({ width, height: 940 });
+  }
   if (phone) await review.tap();
   else await review.click();
   const sheet = page.locator("#attention-sheet");

@@ -42,10 +42,10 @@ fn when(t: Com, at: &str) -> String {
 }
 
 /// A pill in one of the design system's tones (admin-web's accent is the info tone).
-#[component]
+#[component(css = MoneyHealthPage)]
 fn Tone<'a>(words: &'a str, tone: &'static str) -> impl Render {
     let tone = if tone == "accent" { "info" } else { tone };
-    html! { <span class={toned_by_name(tone)}>{words}</span> }
+    html! { <span class={(toned_by_name(tone), Whole)}>{words}</span> }
 }
 
 /// An empty table's words (`DataTable`'s empty state).

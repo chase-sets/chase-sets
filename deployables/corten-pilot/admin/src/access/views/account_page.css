@@ -84,6 +84,10 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface-2);
 }
+/* A tab's panel spaces its cards; a session's stand in the page. */
+:not([role="tabpanel"]) > .card + .card {
+  margin-block-start: var(--space-4);
+}
 .secret {
   border-color: var(--color-warning);
   background: var(--color-warning-soft);
@@ -189,6 +193,12 @@
 .table .actions,
 .table .inline {
   flex-wrap: nowrap;
+}
+.table .inline button {
+  white-space: nowrap;
+}
+.table .inline select {
+  min-inline-size: 7rem;
 }
 .table tbody tr:last-child td {
   border-bottom: 0;

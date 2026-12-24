@@ -208,6 +208,7 @@
     clip-path: inset(50%);
   }
   .table,
+  .table .caption,
   .table tbody,
   .table tr,
   .table td {
@@ -224,6 +225,7 @@
   .table td[data-label]::before {
     content: attr(data-label);
     display: block;
+    font-family: var(--font-body);
     font-size: 0.75rem;
     font-weight: 600;
     color: var(--color-text-secondary);

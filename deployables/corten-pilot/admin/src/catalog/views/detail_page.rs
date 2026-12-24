@@ -1,5 +1,5 @@
 use corten::{prelude::*, view::AttrValue};
-use platform::ui::table::TableLayout;
+use platform::ui::table::{CellLabel, TableLayout};
 
 use super::{
     Draft, StatusPill,
@@ -194,7 +194,7 @@ pub fn OptionTable<'a>(
         if dimension.options.is_empty() {
             <Empty title={t.dimension_no_options()} description={t.dimension_add_an_option_to_this_dimension()} />
         } else {
-            <Table label={&label} head={&head} all={None} layout={TableLayout::Scroll}>
+            <Table label={&label} head={&head} all={None} layout={TableLayout::Stack}>
                 for option in &dimension.options {
                     <OptionRow t={t} dimension={dimension} option={option} refused={refused} />
                 }
@@ -257,12 +257,28 @@ pub fn OptionRow<'a>(
     let dash = "\u{2014}";
     html! {
         <tr>
-            <td>{&option.code}</td>
-            <td>{if option.label.is_empty() { dash } else { &option.label }}</td>
-            <td>{option.numeric_value.map(|n| n.to_string()).unwrap_or_else(|| dash.to_owned())}</td>
-            <td>{option.display_order}</td>
-            <td><StatusPill status={&option.status} toned={false} /></td>
             <td>
+                <CellLabel>{t.dimension_code()}</CellLabel>
+                {&option.code}
+            </td>
+            <td>
+                <CellLabel>{t.dimension_label()}</CellLabel>
+                {if option.label.is_empty() { dash } else { &option.label }}
+            </td>
+            <td>
+                <CellLabel>{t.dimension_numeric_value()}</CellLabel>
+                {option.numeric_value.map(|n| n.to_string()).unwrap_or_else(|| dash.to_owned())}
+            </td>
+            <td>
+                <CellLabel>{t.dimension_order()}</CellLabel>
+                {option.display_order}
+            </td>
+            <td>
+                <CellLabel>{t.dimension_status()}</CellLabel>
+                <StatusPill status={&option.status} toned={false} />
+            </td>
+            <td>
+                <CellLabel>{t.dimension_actions()}</CellLabel>
                 <div class={RowActions}>
                     if dimension.dimension.status != "archived" {
                         <Trigger dialog={&dialog} label={t.dimension_edit_2()} secondary />

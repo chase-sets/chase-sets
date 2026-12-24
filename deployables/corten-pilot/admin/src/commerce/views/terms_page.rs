@@ -4,7 +4,10 @@
 //! opens over the page as an open `<dialog>` closed by a link back to the page; corten-ui's dialog
 //! makes it modal with JavaScript. Every form is a plain post or get; the script only re-reads Create
 //! account override when its account changes, which Review does without it.
-use corten::prelude::*;
+use corten::{
+    i18n::{DateStyle, TimeStyle, parse_timestamp},
+    prelude::*,
+};
 use platform::buttons::{outline, primary};
 
 use crate::{
@@ -26,6 +29,11 @@ pub struct TermsSheetTitleId;
 /// A date as admin-web's `dateOnly` writes it: the first ten characters.
 fn date(at: &str) -> &str {
     at.get(..10).unwrap_or(at)
+}
+
+/// The moment itself, for the facts and the history, where the hour matters.
+fn moment(t: Com, at: &str) -> String {
+    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
 }
 
 /// The fee as "rate + fixed".
@@ -102,7 +110,7 @@ fn TermsHistory<'a>(t: Com, history: &'a [HistoryItem]) -> impl Render {
                                 {t.ct_history_event_status(crate::text::com::CtHistoryEventStatus { event_type: &item.event_type, status: &item.status })}
                             </p>
                             <p class={Muted}>{t.ct_history_actor(&item.actor_user_id)}</p>
-                            <p class={Small}>{&item.recorded_at}</p>
+                            <p class={Small}>{moment(t, &item.recorded_at)}</p>
                         </li>
                     }
                 </ol>
@@ -239,8 +247,11 @@ fn ScheduleSheet<'a>(t: Com, schedule: &'a Schedule, active: Option<&'a Schedule
     let facts = vec![
         (t.ct_status(), fees.status.clone()),
         (t.ct_account_type(), schedule.account_type.clone()),
-        (t.ct_effective_from(), fees.effective_from.clone()),
-        (t.ct_effective_until(), fees.effective_until.clone().unwrap_or_else(|| t.ct_open_ended().to_owned())),
+        (t.ct_effective_from(), moment(t, &fees.effective_from)),
+        (
+            t.ct_effective_until(),
+            fees.effective_until.as_deref().map_or_else(|| t.ct_open_ended().to_owned(), |at| moment(t, at)),
+        ),
     ];
     html! {
         <TermsSheet t={t} title={&fees.label} description={Some(t.ct_schedule_sheet_description())} close={t.ct_close_schedule()}>
@@ -278,8 +289,11 @@ fn AgreementSheet<'a>(
     let facts = vec![
         (t.ct_account(), format!("{} ({})", agreement.account(), agreement.account_id)),
         (t.ct_status(), fees.status.clone()),
-        (t.ct_effective_from(), fees.effective_from.clone()),
-        (t.ct_effective_until(), fees.effective_until.clone().unwrap_or_else(|| t.ct_open_ended().to_owned())),
+        (t.ct_effective_from(), moment(t, &fees.effective_from)),
+        (
+            t.ct_effective_until(),
+            fees.effective_until.as_deref().map_or_else(|| t.ct_open_ended().to_owned(), |at| moment(t, at)),
+        ),
     ];
     html! {
         <TermsSheet

@@ -211,8 +211,8 @@ pub(super) fn usage_budget(t: Cat, row: &HealthProvider) -> Vec<(&'static str, S
         Some(spends) if !spends.is_empty() => spends
             .iter()
             .map(|s| {
-                let observed = s.observed_at.as_deref().unwrap_or(unreported);
-                let expires = s.expires_at.as_deref().unwrap_or(unreported);
+                let observed = s.observed_at.as_deref().map_or_else(|| unreported.to_owned(), |at| when(t, at));
+                let expires = s.expires_at.as_deref().map_or_else(|| unreported.to_owned(), |at| when(t, at));
                 format!("{}: {} / {} / {observed} / {expires}", s.kind, s.credits, s.outcome)
             })
             .collect::<Vec<_>>()
@@ -431,8 +431,8 @@ fn capabilities(t: Cat, row: &HealthProvider) -> Vec<(&'static str, String)> {
         Some(spends) if !spends.is_empty() => spends
             .iter()
             .map(|s| {
-                let observed = s.observed_at.as_deref().unwrap_or(unobserved);
-                let expires = s.expires_at.as_deref().unwrap_or("-");
+                let observed = s.observed_at.as_deref().map_or_else(|| unobserved.to_owned(), |at| when(t, at));
+                let expires = s.expires_at.as_deref().map_or_else(|| "-".to_owned(), |at| when(t, at));
                 format!("{}: {} / {} / {observed} / {expires}", s.kind, s.credits, s.outcome)
             })
             .collect::<Vec<_>>()
@@ -995,13 +995,14 @@ fn AuditWorkspace<'a>(t: Cat, req: &'a Req, audit: &'a AuditEvidence, id: &'stat
                                 let target = state_label(&target);
                                 let codes = if row.diagnostic_codes.is_empty() { none.to_owned() } else { row.diagnostic_codes.iter().take(3).cloned().collect::<Vec<_>>().join(", ") };
                                 let category = state_label(&row.category);
+                                let occurred = when(t, &row.occurred_at);
                                 <tr>
                                     <td>
                                         <CellLabel>{t.wb_audit_table_event()}</CellLabel>
                                         <Cell
                                             title={&row.event_name}
                                             description={Some(row.event_id.as_str())}
-                                            detail={Some(row.occurred_at.as_str())}
+                                            detail={Some(occurred.as_str())}
                                         />
                                     </td>
                                     <td>

@@ -57,6 +57,9 @@
   display: grid;
   gap: var(--space-3);
 }
+.part + .part {
+  margin-block-start: var(--space-6);
+}
 .part-title {
   margin: 0;
   font: 600 1.25rem/1.4 var(--font-display);

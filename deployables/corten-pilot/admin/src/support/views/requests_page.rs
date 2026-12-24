@@ -115,7 +115,7 @@ fn when(t: Sup, at: Option<&str>) -> String {
 /// A pill (`Badge`): its words and its tone.
 #[component]
 fn Tag<'a>(words: &'a str, tone: &'a str) -> impl Render {
-    html! { <span class={toned_by_name(tone)}>{words}</span> }
+    html! { <span class={(toned_by_name(tone), Whole)}>{words}</span> }
 }
 
 /// A deadline's countdown and its time (`SupportDeadlineCountdown`).
@@ -161,7 +161,7 @@ fn Order<'a>(t: Sup, order_id: &'a str, marketplace: Option<&'a str>) -> impl Re
                     </a>
                 </span>
             } else {
-                <Tag words={t.ops_order_marketplace_link_unavailable()} tone="warning" />
+                <span class={(Small, Words)}>{t.ops_order_marketplace_link_unavailable()}</span>
             }
         </span>
     }

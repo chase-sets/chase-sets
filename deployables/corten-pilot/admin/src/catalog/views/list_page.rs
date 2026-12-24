@@ -15,6 +15,7 @@ use crate::{
         url,
     },
     text::{Cat, Pilot},
+    views::small,
 };
 
 /// A list page's title and its actions (the create button).
@@ -35,7 +36,7 @@ pub fn Filters<'a, C: Render>(t: Cat, action: &'a str, children: C) -> impl Rend
     html! {
         <form class={Filters} role="search" method="get" action={action} aria-label={t.list_filters()}>
             {children}
-            <button type="submit" class={Apply}>{t.list_apply_filters()}</button>
+            <button type="submit" class={(small::primary(), Apply)}>{t.list_apply_filters()}</button>
         </form>
     }
 }

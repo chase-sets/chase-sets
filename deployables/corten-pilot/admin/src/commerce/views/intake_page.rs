@@ -2,7 +2,7 @@
 //! status, the banners, the facility form (before a facility is open), the scan, six figures (one
 //! column on a phone, two from 40rem, three from 64rem), then the scanned package beside its form
 //! (stacked on a phone) or the unidentified-package form, the queue and the unidentified packages,
-//! each table scrolling on its own on a phone. Every form is a plain post or get; the script only
+//! each table's rows a block of labelled lines on a phone. Every form is a plain post or get; the script only
 //! says when the station is offline (and disables its submits, as admin-web does) and prints.
 use corten::{
     form::DrawZone,
@@ -15,6 +15,7 @@ use platform::{
     ui::{
         badge::BadgeTone,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+        table::{CellLabel, Table as KitTable, TableLayout},
     },
 };
 
@@ -463,83 +464,89 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                 <h2 class={Heading}>{t.ri_queue()}</h2>
                 <p class={Muted}>{t.ri_queue_description()}</p>
                 <div class={Scroll}>
-                    <table class={Table}>
-                        <caption>{t.ri_queue_caption()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.ri_return_shipment()}</th>
-                                <th scope="col">{t.ri_tracking()}</th>
-                                <th scope="col">{t.ri_status()}</th>
-                                <th scope="col">{t.ri_delivered()}</th>
-                                <th scope="col">{t.ri_received()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for item in &screen.queue {
+                    <KitTable layout={TableLayout::Stack}>
+                        <table class={Table}>
+                            <caption>{t.ri_queue_caption()}</caption>
+                            <thead>
                                 <tr>
-                                    <td class={Words}>{&item.return_shipment_id}</td>
-                                    <td class={Words}>{item.tracking_identifier.as_deref().unwrap_or("\u{2014}")}</td>
-                                    <td>{&item.status}</td>
-                                    <td>{when(t, item.delivered_at.as_deref(), "\u{2014}")}</td>
-                                    <td>{when(t, item.received_at.as_deref(), "\u{2014}")}</td>
+                                    <th scope="col">{t.ri_return_shipment()}</th>
+                                    <th scope="col">{t.ri_tracking()}</th>
+                                    <th scope="col">{t.ri_status()}</th>
+                                    <th scope="col">{t.ri_delivered()}</th>
+                                    <th scope="col">{t.ri_received()}</th>
                                 </tr>
-                            }
-                        </tbody>
-                    </table>
+                            </thead>
+                            <tbody>
+                                for item in &screen.queue {
+                                    <tr>
+                                        <td class={Words}><CellLabel>{t.ri_return_shipment()}</CellLabel>{&item.return_shipment_id}</td>
+                                        <td class={Words}><CellLabel>{t.ri_tracking()}</CellLabel>{item.tracking_identifier.as_deref().unwrap_or("\u{2014}")}</td>
+                                        <td><CellLabel>{t.ri_status()}</CellLabel>{&item.status}</td>
+                                        <td><CellLabel>{t.ri_delivered()}</CellLabel>{when(t, item.delivered_at.as_deref(), "\u{2014}")}</td>
+                                        <td><CellLabel>{t.ri_received()}</CellLabel>{when(t, item.received_at.as_deref(), "\u{2014}")}</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </KitTable>
                 </div>
             </section>
             <section class={Card}>
                 <h2 class={Heading}>{t.ri_unidentified_packages()}</h2>
                 <p class={Muted}>{t.ri_unidentified_description()}</p>
                 <div class={Scroll}>
-                    <table class={Table}>
-                        <caption>{t.ri_unidentified_caption()}</caption>
-                        <thead>
-                            <tr>
-                                <th scope="col">{t.ri_custody_identifier()}</th>
-                                <th scope="col">{t.ri_received()}</th>
-                                <th scope="col">{t.ri_condition()}</th>
-                                <th scope="col">{t.ri_reconciled_return_shipment()}</th>
-                                <th scope="col">{t.ri_reconcile()}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            for item in &screen.unidentified {
+                    <KitTable layout={TableLayout::Stack}>
+                        <table class={Table}>
+                            <caption>{t.ri_unidentified_caption()}</caption>
+                            <thead>
                                 <tr>
-                                    <td class={Words}>{&item.custody_identifier}</td>
-                                    <td>{when(t, Some(&item.received_at), "\u{2014}")}</td>
-                                    <td>{&item.package_condition}</td>
-                                    <td class={Words}>
-                                        {item.return_shipment_id.as_deref().unwrap_or(t.ri_awaiting_reconciliation())}
-                                    </td>
-                                    <td>
-                                        if item.return_shipment_id.is_some() {
-                                            {t.ri_complete()}
-                                        } else {
-                                            <form class={Form} method="post" action={&station} enctype="multipart/form-data">
-                                                <input type="hidden" name={f.intent} value="reconcile">
-                                                <input type="hidden" name={f.facility_id} value={&screen.facility_id}>
-                                                <input
-                                                    type="hidden"
-                                                    name={f.unidentified_package_id}
-                                                    value={&item.unidentified_package_id}
-                                                >
-                                                <label class={Field}>
-                                                    <span>{t.ri_return_shipment()}</span>
-                                                    <input type="text" name={f.return_shipment_id} required autocomplete="off">
-                                                </label>
-                                                <label class={Field}>
-                                                    <span>{t.ri_reason()}</span>
-                                                    <input type="text" name={f.reason} required>
-                                                </label>
-                                                <button type="submit" class={outline()}>{t.ri_reconcile()}</button>
-                                            </form>
-                                        }
-                                    </td>
+                                    <th scope="col">{t.ri_custody_identifier()}</th>
+                                    <th scope="col">{t.ri_received()}</th>
+                                    <th scope="col">{t.ri_condition()}</th>
+                                    <th scope="col">{t.ri_reconciled_return_shipment()}</th>
+                                    <th scope="col">{t.ri_reconcile()}</th>
                                 </tr>
-                            }
-                        </tbody>
-                    </table>
+                            </thead>
+                            <tbody>
+                                for item in &screen.unidentified {
+                                    <tr>
+                                        <td class={Words}><CellLabel>{t.ri_custody_identifier()}</CellLabel>{&item.custody_identifier}</td>
+                                        <td><CellLabel>{t.ri_received()}</CellLabel>{when(t, Some(&item.received_at), "\u{2014}")}</td>
+                                        <td><CellLabel>{t.ri_condition()}</CellLabel>{&item.package_condition}</td>
+                                        <td class={Words}>
+                                            <CellLabel>{t.ri_reconciled_return_shipment()}</CellLabel>
+                                            {item.return_shipment_id.as_deref().unwrap_or(t.ri_awaiting_reconciliation())}
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.ri_reconcile()}</CellLabel>
+                                            if item.return_shipment_id.is_some() {
+                                                {t.ri_complete()}
+                                            } else {
+                                                <form class={Form} method="post" action={&station} enctype="multipart/form-data">
+                                                    <input type="hidden" name={f.intent} value="reconcile">
+                                                    <input type="hidden" name={f.facility_id} value={&screen.facility_id}>
+                                                    <input
+                                                        type="hidden"
+                                                        name={f.unidentified_package_id}
+                                                        value={&item.unidentified_package_id}
+                                                    >
+                                                    <label class={Field}>
+                                                        <span>{t.ri_return_shipment()}</span>
+                                                        <input type="text" name={f.return_shipment_id} required autocomplete="off">
+                                                    </label>
+                                                    <label class={Field}>
+                                                        <span>{t.ri_reason()}</span>
+                                                        <input type="text" name={f.reason} required>
+                                                    </label>
+                                                    <button type="submit" class={outline()}>{t.ri_reconcile()}</button>
+                                                </form>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </KitTable>
                 </div>
             </section>
         </div>

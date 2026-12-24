@@ -59,6 +59,7 @@
 .field {
   display: grid;
   gap: var(--space-1);
+  align-content: start;
   min-width: 0;
   font-size: 0.875rem;
   font-weight: 600;
@@ -251,6 +252,10 @@
 @media (min-width: 80rem) {
   .fields {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  /* The drawer keeps its width, so its fields keep two columns. */
+  .drawer .fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 /* A phone: the sheet is the screen. */

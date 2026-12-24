@@ -82,6 +82,10 @@
 .banner p {
   margin: 0;
 }
+/* The inbox's summary stands in the page, which leaves the space under a part to it. */
+.page > .banner {
+  margin-block-end: var(--space-4);
+}
 .banner-title {
   font-weight: 600;
 }
@@ -159,6 +163,9 @@
   flex-wrap: wrap;
   gap: var(--space-1);
   align-items: flex-start;
+}
+.row-actions + .fold {
+  margin-block-start: var(--space-1);
 }
 /* A reject or revoke: its button opens the reason under it, without JavaScript. */
 .fold > summary {
@@ -379,6 +386,7 @@
     grid-template-columns: 1fr;
   }
   .actions > *,
+  .actions form > button,
   .buttons > * {
     flex: 1 1 100%;
   }

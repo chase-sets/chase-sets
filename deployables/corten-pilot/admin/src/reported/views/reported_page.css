@@ -69,16 +69,27 @@
   font-size: 0.875rem;
 }
 .table th {
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-3) var(--space-2);
   text-align: start;
   font-weight: 600;
-  white-space: nowrap;
+  white-space: normal;
+  vertical-align: bottom;
   border-bottom: 1px solid var(--color-border);
 }
 .table td {
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-3) var(--space-2);
   border-bottom: 1px solid var(--color-border);
   vertical-align: middle;
+}
+/* Eleven columns share the page: headings wrap, a status does not, and an id breaks last. */
+.table :is(th, td):first-child {
+  padding-inline-start: var(--space-4);
+}
+.table .words {
+  min-inline-size: 6.5rem;
+}
+.whole {
+  white-space: nowrap;
 }
 .table tr:last-child td {
   border-bottom: 0;
@@ -195,5 +206,16 @@
   }
   .table tbody tr:not(:last-child) {
     border-bottom: 1px solid var(--color-border);
+  }
+}
+
+/* Stacked, a row's link is a full target's height: its label stands level with its words. */
+@media not (--wide) {
+  .table tbody td {
+    grid-template-columns: minmax(8.5rem, 2fr) minmax(0, 3fr);
+    padding-inline: var(--space-4);
+  }
+  .table td:has(> .open) {
+    align-items: center;
   }
 }

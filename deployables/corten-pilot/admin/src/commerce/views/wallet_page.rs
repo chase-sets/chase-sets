@@ -601,7 +601,7 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
                                         <tr>
                                             <td>
                                                 <CellLabel>{t.ww_status()}</CellLabel>
-                                                <span class={toned(status_tone)}>{status_label(t, &row.status)}</span>
+                                                <span class={(toned(status_tone), Whole)}>{status_label(t, &row.status)}</span>
                                                 <span class={(Muted, Words, Block)}>{&row.adjustment_id}</span>
                                             </td>
                                             <td>

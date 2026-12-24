@@ -95,3 +95,10 @@
     border-bottom: 1px solid var(--color-border);
   }
 }
+
+/* On its own line on a phone, the way back starts where the text above it does. */
+@media not (--wide) {
+  .focus a {
+    margin-inline-start: calc(-1 * var(--control-padding));
+  }
+}

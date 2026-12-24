@@ -246,3 +246,10 @@
     border-bottom: 1px solid var(--color-border);
   }
 }
+
+/* Stacked, a row's link is a full target's height: its label stands level with its words. */
+@media not (--wide) {
+  .table td:has(> .open) {
+    align-items: center;
+  }
+}

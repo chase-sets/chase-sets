@@ -73,6 +73,10 @@
   justify-content: space-between;
 }
 .gate p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  align-items: center;
   margin: 0;
 }
 .small {
@@ -182,6 +186,9 @@
 }
 .table td.words {
   min-inline-size: 14rem;
+}
+.table [data-tone] {
+  white-space: nowrap;
 }
 .table tr:last-child td {
   border-bottom: 0;

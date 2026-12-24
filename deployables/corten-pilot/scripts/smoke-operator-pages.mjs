@@ -14,7 +14,7 @@ const PAGES = [
   ["home", "/", "staff"],
   ["sign-in", "/access/sign-in", null],
   ["account-select", "/access/account-select", null],
-  ["magic-link", "/access/sign-in/magic?token=used", null],
+  ["magic-link", "/access/sign-in/magic?token=used", null, 401],
   ["access-accounts", "/access/accounts", "access-staff"],
   ["access-users", "/access/users", "access-staff"],
   ["access-memberships", "/access/memberships", "access-staff"],
@@ -69,7 +69,8 @@ const PAGES = [
   ["reported-review", "/support/reported-content/review/rev_1", "moderator"],
   ["risk-alerts", "/support/risk-alerts", "moderator"],
   ["risk-alert", "/support/risk-alerts/ral_1", "moderator"],
-  ["reference-lookup", "/support/reference-lookup", "moderator"],
+  ["reference-lookup", "/support/reference-lookup", "platform-support-operator"],
+  ["reference-lookup-found", "/support/reference-lookup?reference=ORD-OFFSITE", "platform-support-operator"],
   ["csat", "/support/csat?ratings=4", "feedback-viewer"],
   ["feedback", "/support/platform-feedback", "feedback-manager"],
   ["feedback-item", "/support/platform-feedback/pfb_1", "feedback-manager"],
@@ -135,7 +136,8 @@ function measure({ phone, scope }) {
   const found = [];
   if (phone) {
     for (const el of [...buttons, ...[...root.querySelectorAll(typed)].filter(visible)]) {
-      const { width, height } = el.getBoundingClientRect();
+      // A field in an input group is tapped anywhere in the group's box.
+      const { width, height } = (el.closest('[class*="input-group"]') ?? el).getBoundingClientRect();
       if (width < 43.5 || height < 43.5)
         found.push(`small target ${Math.round(width)}x${Math.round(height)}: ${name(el)}`);
     }
@@ -199,7 +201,16 @@ async function review(browser, width, theme) {
     if (wide > width + 1) problems.push(`${at}: scrolls sideways to ${wide}`);
     for (const found of await page.evaluate(measure, { phone, scope })) problems.push(`${at}: ${found}`);
     const picture = fileURLToPath(new URL(`operator-page-${name}-${theme}-${width}.png`, folder));
-    await recorder.capture(page, picture, { theme, state: "ready", fullPage: scope === "body" });
+    // A picture of the whole page would draw the phone's fixed bar across its middle.
+    const fullPage = scope === "body";
+    const bar = (visibility) =>
+      page.evaluate((value) => {
+        const nav = document.querySelector("[data-admin-bottom-nav]");
+        if (nav) nav.style.visibility = value;
+      }, visibility);
+    if (fullPage) await bar("hidden");
+    await recorder.capture(page, picture, { theme, state: "ready", fullPage });
+    if (fullPage) await bar("");
   }
 
   for (const [name, path, session, expected = 200] of PAGES) {
