@@ -588,13 +588,18 @@ export function createEasyPostPostageLabelProvider(
           "Content-Type": "application/json",
         },
       });
+      let shipment: EasyPostShipment | undefined;
       if (response.status === 404) {
-        // A wrong address answers 404 as well. Only an account that can be read says there is none.
-        await easyPostRequest("/shipments?page_size=1", { method: "GET" });
-        return null;
+        // A wrong address answers 404 as well, so the account's latest purchases have to be readable
+        // and must not hold it either.
+        const recent = await easyPostRequest<{ shipments: readonly EasyPostShipment[] }>("/shipments?page_size=100", {
+          method: "GET",
+        });
+        shipment = recent.shipments.find((candidate) => candidate.reference === request.idempotencyKey);
+      } else {
+        shipment = await parseEasyPostResponse<EasyPostShipment>(response, providerMode);
       }
-      const shipment = await parseEasyPostResponse<EasyPostShipment>(response, providerMode);
-      if (!shipment.postage_label) {
+      if (!shipment?.postage_label) {
         return null;
       }
       validateProviderInsurance(request.insuranceAmount, shipment.insurance, providerMode);

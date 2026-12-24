@@ -620,16 +620,24 @@ describe("EasyPost postage adapter", () => {
       createEasyPostPostageLabelProvider({
         apiKey: "EZTK_test",
         fetch: (async (input: RequestInfo | URL) =>
-          String(input).endsWith("/shipments?page_size=1") ? list : shipment) as typeof globalThis.fetch,
+          String(input).endsWith("/shipments?page_size=100") ? list : shipment) as typeof globalThis.fetch,
       }).recoverPurchasedUspsLabel!({ idempotencyKey: "cs_ful_1" });
     await expect(recover(Response.json({ shipments: [] }))).resolves.toBeNull();
     await expect(recover(new Response("{}", { status: 404 }))).rejects.toThrow("EasyPost request failed.");
+    await expect(recover(Response.json({}))).rejects.toThrow();
+    const label = { id: "pl_1", label_pdf_url: "https://l.test/1.pdf" };
+    const listed = { id: "shp_1", mode: "test", reference: "cs_ful_1", postage_label: label, tracking_code: "9400" };
+    const others = { ...listed, id: "shp_2", reference: "cs_ful_2" };
+    await expect(recover(Response.json({ shipments: [others] }))).resolves.toBeNull();
+    await expect(recover(Response.json({ shipments: [others, listed] }))).resolves.toMatchObject({
+      providerShipmentId: "shp_1",
+    });
     const unread = new Response("{}", { status: 500 });
     await expect(
       recover(unread, Response.json({ id: "shp_1", mode: "test", postage_label: null })),
     ).resolves.toBeNull();
     // Bought, though its tracking number is not back yet.
-    const bought = { id: "shp_1", mode: "test", postage_label: { id: "pl_1", label_pdf_url: "https://l.test/1.pdf" } };
+    const bought = { id: "shp_1", mode: "test", postage_label: label };
     await expect(recover(unread, Response.json(bought))).rejects.toMatchObject({ capability: "tracking" });
   });
 
