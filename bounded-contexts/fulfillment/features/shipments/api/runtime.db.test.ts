@@ -39,6 +39,7 @@ import {
 import { buildFulfillmentShipmentProjectionHandlers } from "../read-model/projection";
 import { buildChannelRecordProjectionHandlers } from "../../channel-fulfillment/read-model/projection";
 import { createFulfillmentShipmentRuntime } from "./runtime";
+import { createFulfillmentPostageLabelVoidReconciliationRunners } from "../../../support/runtime-support/worker-jobs";
 
 const adminDatabaseUrl = process.env.TEST_DATABASE_URL;
 if (!adminDatabaseUrl && process.env.CI)
@@ -902,6 +903,43 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
     expect(receipt.rows).toEqual([
       { handoff_state: "unmatched", processing_result: "unmatched", subject_kind: null, subject_id: null },
     ]);
+  });
+
+  it("leaves a shipment's day-old void to the operation reconciliation and finishes the void sweep", async () => {
+    await pool.query(
+      `INSERT INTO fulfillment_postage_label_operations (
+         operation_key, operation_id, operation_kind, subject_kind, subject_id,
+         tenant_id, seller_account_id, key_digest, request_hash, target_key,
+         provider_name, provider_mode, idempotency_key, status, created_at, updated_at
+       ) VALUES (
+         'day-old-void', 'pop_day_old_void', 'void-label', 'shipment', 'shp_7171', 'tnt_1', 'acc_seller',
+         'day-old-void', 'day-old-void', 'void:shp_7171:label', 'fake-postage', 'test', 'day-old-void',
+         'provider-succeeded', now() - interval '2 days', now() - interval '2 days'
+       )`,
+    );
+    const shipments = createFulfillmentShipmentRuntime({
+      eventStore: createPostgresEventStore({ pool }),
+      checkpointStore: {} as never,
+      db: pool,
+    });
+    const settleVoids = vi.fn(async () => ({ checked: 2, failed: 0 }));
+    const [sweep] = createFulfillmentPostageLabelVoidReconciliationRunners({
+      services: { fulfillment: { shipments, channelFulfillment: { postage: { settleVoids } } } },
+      controlPlane: {
+        claimScheduledRunner: async () => true,
+        recordScheduledRunnerCompleted: async () => undefined,
+      },
+      logger: { info: vi.fn() },
+    } as unknown as Parameters<typeof createFulfillmentPostageLabelVoidReconciliationRunners>[0]);
+
+    await expect(sweep!.runOnce()).resolves.toMatchObject({ processed: 2 });
+    expect(settleVoids).toHaveBeenCalledOnce();
+    const kept = await pool.query(
+      "SELECT status, error_message FROM fulfillment_postage_label_operations WHERE operation_key = 'day-old-void'",
+    );
+    expect(kept.rows).toEqual([{ status: "provider-succeeded", error_message: null }]);
+    const stale = await listStalePostageOperationLocators(pool, { staleBefore: new Date().toISOString() });
+    expect(stale.map((locator) => locator.operationId)).toContain("pop_day_old_void");
   });
 
   it("shipment-label-refund-terminal-idempotency rejects a stale operation write after an interleaving", async () => {
