@@ -393,6 +393,12 @@ describeDb("channel package lifecycle (hosted DB)", () => {
     ) as [string, string, string];
     const seller = { tenantId: "tnt_identity", sellerAccountId: "acc_seller" };
     const buy = async (subjectId: string, providerMode: string, request: object, bought: boolean) => {
+      await pool.query(
+        `INSERT INTO fulfillment_channel_fulfillment_record_tenant_resolutions
+           (channel_fulfillment_record_id, tenant_id, seller_account_id, status, reason_code, resolved_at)
+         VALUES ($1,$2,$3,'resolved','accepted',now())`,
+        [subjectId, seller.tenantId, seller.sellerAccountId],
+      );
       const { operation } = await reservePostageOperation(pool, {
         ...seller,
         providerName: "easypost",
