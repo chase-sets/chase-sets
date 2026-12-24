@@ -700,6 +700,13 @@ async function panels(width, theme) {
       .locator("main table")
       .evaluateAll((tables) => tables.filter((t) => t.offsetWidth > t.parentElement.clientWidth + 1).length);
     assert.equal(cut, 0, `${name} tables fit their box at ${width}`);
+    if (width >= 768) {
+      const apart = await page.locator("[data-search-row-slot]").evaluate((search) => {
+        const middle = (box) => box.top + box.height / 2;
+        return middle(search.getBoundingClientRect()) - middle(search.nextElementSibling.getBoundingClientRect());
+      });
+      assert.ok(Math.abs(apart) < 8, `the search and account share a row on ${name} at ${width}: ${apart}`);
+    }
     if (name === "shipment-ready") await foldedAction(page);
     if (name === "shipment-label") await foldedAddress(page);
     await audit(page, page.locator("main"), theme);
@@ -717,6 +724,46 @@ async function panels(width, theme) {
     }
   }
   await context.close();
+}
+
+// Browse has its own search, so the bar hides the shared one. The account and cart then stay beside
+// the brand or the sections instead of taking a row by themselves.
+async function catalogBar() {
+  for (const width of [768, 1024]) {
+    const context = await browser.newContext({
+      baseURL: origin,
+      viewport: { width, height: 920 },
+      colorScheme: "light",
+      serviceWorkers: "block",
+    });
+    await context.route("**/*", (route) =>
+      new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+    );
+    const page = await context.newPage();
+    for (const session of ["shopper", "seller", "banker"]) {
+      await context.addCookies([
+        { name: "chase_sets_session", value: session, url: origin },
+        { name: "chase_sets_color_mode", value: "light", url: origin },
+      ]);
+      await visit(page, "/search?q=pika");
+      const search = page.locator("[data-search-row-slot]");
+      await expect(search).toBeHidden();
+      const beside = await search.evaluate((slot) => {
+        const ends = slot.nextElementSibling.getBoundingClientRect();
+        const middle = ends.top + ends.height / 2;
+        const tools = slot.parentElement;
+        return Array.from(tools.parentElement.children)
+          .filter((peer) => peer !== tools && peer.getBoundingClientRect().width)
+          .some((peer) => {
+            const box = peer.getBoundingClientRect();
+            return Math.abs(box.top + box.height / 2 - middle) < 8;
+          });
+      });
+      assert.ok(beside, `the account shares a row on Browse for ${session} at ${width}`);
+      await capture(page, "browse-bar-" + session, "light");
+    }
+    await context.close();
+  }
 }
 
 // An action besides the next one is folded until it is wanted, and opening one folds the other.
@@ -818,6 +865,7 @@ async function liveListingFocus() {
 try {
   await liveListingFocus();
   await steadyRows();
+  await catalogBar();
   await seller(390, "dark", false);
   await seller(390, "dark", true, "active");
   for (const width of [390, 1280, 320, 768]) {
