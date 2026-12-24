@@ -184,7 +184,7 @@ describe("checkout cart page", () => {
 
     expect(markup.match(/>\$12\.34<\/dd>/g)?.length).toBe(1);
     expect(markup.match(/>\$12\.34<\/div>/g)?.length).toBe(1);
-    expect(markup).toContain("4 items need fulfillment");
+    expect(markup).toContain("4 items can&#x27;t be checked out yet.");
   });
 
   it("renders the returned currency-mismatch answer even when raw seller options look ready", () => {
@@ -333,7 +333,7 @@ describe("checkout cart page", () => {
       />,
     );
     const warningRow = rowFrom(warning);
-    expect(within(warningRow).getByText("Shipping measure missing").className).not.toContain("bg-success-soft");
+    expect(within(warningRow).getByText("Can't ship yet").className).not.toContain("bg-success-soft");
     expect(within(warningRow).queryByText("Ready")).toBeNull();
   });
 
@@ -547,8 +547,8 @@ describe("checkout cart page", () => {
     expect(markup).toContain("Priced at checkout");
     expect(markup).toContain("Taxes and shipping are calculated at checkout.");
     expect(markup).not.toContain("Some items need attention");
-    expect(markup).not.toContain("0 items need fulfillment");
-    expect(markup).not.toContain("Resolve item availability before payment starts.");
+    expect(markup).not.toContain("0 items can");
+    expect(markup).not.toContain("Some items need attention first.");
   });
 
   it("keeps the neutral state while a ready cart quantity change is pending", async () => {
@@ -560,8 +560,8 @@ describe("checkout cart page", () => {
     await waitFor(() => expect(quantitySpinbutton().value).toBe("3"));
 
     expect(screen.queryByText("Some items need attention")).toBeNull();
-    expect(screen.queryByText("0 items need fulfillment")).toBeNull();
-    expect(screen.queryByText("Resolve item availability before payment starts.")).toBeNull();
+    expect(screen.queryByText(/^0 items/)).toBeNull();
+    expect(screen.queryByText("Some items need attention first.")).toBeNull();
     expect(screen.getAllByText("Taxes and shipping are calculated at checkout.").length).toBeGreaterThan(0);
   });
 
@@ -937,7 +937,7 @@ describe("checkout cart page", () => {
 
     expect(markup).toContain("Preferred listing");
     expect(markup).toContain(
-      "Card Vault is the starting preference. Smart Match may choose another available listing.",
+      "You picked Card Vault&#x27;s listing. Smart Match may use a different one unless you lock it.",
     );
     expect(markup).toContain("Lock this listing");
     expect(markup).toContain('data-optimistic-strategy="optimistic-with-correction"');
@@ -955,7 +955,7 @@ describe("checkout cart page", () => {
 
     await user.click(screen.getByRole("button", { name: "Lock this listing" }));
 
-    await waitFor(() => expect(screen.getByText(/is locked for checkout unless availability changes/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/We won't switch sellers unless you ask/)).toBeTruthy());
     expect(screen.queryByText("Preferred listing")).toBeNull();
     expect(mockFetcherSubmit).toHaveBeenCalledTimes(1);
 
@@ -977,7 +977,7 @@ describe("checkout cart page", () => {
     const { rerender } = render(<TestCheckoutCartPage cartLines={[preferredLine]} />);
 
     await user.click(screen.getByRole("button", { name: "Lock this listing" }));
-    await waitFor(() => expect(screen.getByText(/is locked for checkout unless availability changes/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/We won't switch sellers unless you ask/)).toBeTruthy());
 
     mockUseFetcher.mockImplementation(() => ({
       state: "idle",
@@ -1002,7 +1002,7 @@ describe("checkout cart page", () => {
 
     // Locked listing → exact line price (2 × $395.00), no "from" prefix on it.
     expect(markup).toContain("$790.00");
-    expect(markup).toContain("is locked for checkout unless availability changes.");
+    expect(markup).toContain("You picked this listing.");
   });
 
   it("renders one complete EUR line and total in its authoritative currency", () => {
@@ -1163,18 +1163,18 @@ describe("checkout cart page", () => {
     const markup = renderToString(<TestCheckoutCartPage cartLines={[unavailableLine]} />);
 
     expect(markup).toContain("Some items need attention");
-    expect(markup).toContain("1 item needs fulfillment, shipping measure, or availability resolved before checkout.");
+    expect(markup).toContain("1 item can&#x27;t be checked out yet.");
     // The needs-review banner is warning-toned, not the default info-blue (#1932).
     expect(markup).toContain("bg-warning-soft");
     expect(markup).not.toContain("bg-info-soft");
-    expect(markup).toContain("Waiting for supply");
+    expect(markup).toContain("Not available right now");
     expect(markup).toContain("Find alternatives");
     expect(markup).toContain('href="/search?q=Charizard"');
     expect(markup).toContain("Continue to checkout");
     // No priced options → the single quiet deferred price statement on that line.
     expect(markup).toContain("Priced at checkout");
     expect(markup).toContain('href="/checkout/buy/readiness"');
-    expect(markup).toContain("Resolve item availability before payment starts.");
+    expect(markup).toContain("Some items need attention first.");
     expect(markup).not.toContain('action="/checkout/buy/readiness"');
     expect(markup).not.toContain("Check out");
     // The redundant per-line "Resolve before checkout" sentence is gone; the
@@ -1200,7 +1200,7 @@ describe("checkout cart page", () => {
     const markup = renderToString(<TestCheckoutCartPage cartLines={[lockedMissingOption]} />);
 
     expect(markup).toContain("Some items need attention");
-    expect(markup).toContain("Waiting for supply");
+    expect(markup).toContain("Not available right now");
     expect(markup).toContain("Continue to checkout");
     expect(markup).toContain('href="/checkout/buy/readiness"');
     expect(markup).not.toContain('action="/checkout/buy/readiness"');
@@ -1223,7 +1223,7 @@ describe("checkout cart page", () => {
     const markup = renderToString(<TestCheckoutCartPage cartLines={[missingMeasureLine]} />);
 
     expect(markup).toContain("Some items need attention");
-    expect(markup).toContain("Shipping measure missing");
+    expect(markup).toContain("Can&#x27;t ship yet");
     expect(markup).toContain("Continue to checkout");
     expect(markup).toContain('href="/checkout/buy/readiness"');
     expect(markup).not.toContain('action="/checkout/buy/readiness"');
@@ -1422,10 +1422,8 @@ describe("checkout cart page", () => {
     const markup = renderToString(<TestCheckoutCartPage cartLines={[]} />);
 
     expect(markup).toContain("Your buy cart is empty");
-    expect(markup).toContain("Browse the marketplace and add a product to start building a Buy Cart checkout.");
-    expect(markup).toContain(
-      "When you add items, checkout will show final shipping, tax, and payment details before you pay.",
-    );
+    expect(markup).toContain("Add singles, graded cards or sealed products and they will show up here.");
+    expect(markup).toContain("Checkout shows shipping, tax and fees before you pay for anything.");
     expect(markup).toContain("Keep shopping");
     const container = document.createElement("div");
     container.innerHTML = markup;
@@ -1455,7 +1453,7 @@ describe("checkout cart page", () => {
     expect(markup).toContain("Refresh cart");
     expect(markup).toContain('href="/account/cart?afterWrite=receipt"');
     expect(markup).not.toContain("Your buy cart is empty");
-    expect(markup).not.toContain("Browse the marketplace and add a product to start building a Buy Cart checkout.");
+    expect(markup).not.toContain("Add singles, graded cards or sealed products and they will show up here.");
   });
 
   it("shows actionable empty-cart recovery for expired fresh-write handoffs", () => {

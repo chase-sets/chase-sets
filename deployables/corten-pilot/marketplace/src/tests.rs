@@ -4816,7 +4816,8 @@ async fn delivered_cart_refuses_guests_and_distinguishes_unknown_from_free() {
     assert!(!pilot.stand.calls.lock().unwrap().iter().any(|c| c.path == QUOTE));
     let (status, _, html) = pilot.send(get(DELIVERED, Some("collector"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("Add a shipping address") && html.contains("Unavailable") && !html.contains("$0.00"), "{html}");
+    assert!(html.contains("Add a shipping address") && html.contains("<small>At checkout</small>"), "{html}");
+    assert!(!html.contains("Unavailable") && !html.contains("$0.00"), "a cost that waits for an address did not fail: {html}");
     assert_eq!(html.matches(r#"id="cart-costs""#).count(), 1);
     assert_eq!(checkout_forms(&html).len(), 1);
     assert!(html.contains(r#"name="offer" value="""#));
@@ -4877,7 +4878,7 @@ async fn the_cart_shows_each_line_the_total_and_the_lower_price_the_api_offers()
     assert!(pikachu < charizard, "{page}");
     assert_eq!(html.matches("data-reason>Ready<").count(), 2, "{html}");
     assert!(page.contains("Raw Near Mint"), "{page}");
-    assert!(page.contains("Chase Sets is locked for checkout unless availability changes."), "{page}");
+    assert!(page.contains("You picked this listing. We won") && page.contains("switch sellers unless you ask."), "{page}");
     assert!(page.contains("Chase Sets \u{2605} 5.0 (1)"), "{page}");
     assert!(page.contains("$21.50") && page.contains("$399.99"), "{page}");
     assert!(page.contains("Estimated item subtotal $421.49 Final total confirmed at checkout"), "the API's subtotal: {page}");
@@ -4912,7 +4913,7 @@ async fn a_cart_that_cannot_check_out_says_which_lines_need_attention() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(main_content_of(&html));
     assert!(page.contains("Some items need attention"), "{page}");
-    assert!(page.contains("2 items need fulfillment, shipping measure, or availability resolved before checkout."), "{page}");
+    assert!(page.contains("Change the quantity, find another listing, or remove them to continue."), "{page}");
     assert!(!page.contains("Save "), "a cart that needs attention offers no lower price: {page}");
     // The two Pikachu lines are one, quantity 3, before the older Mew; Smart Match prices it "from".
     assert_eq!(html.matches("data-cart-line=").count(), 2, "{html}");
@@ -4923,15 +4924,19 @@ async fn a_cart_that_cannot_check_out_says_which_lines_need_attention() {
         html.contains(r#"<p class="cart-item__price" data-price><span class="cart-item__from">from</span> <span class="numeric-value__amount">$53.85</span></p>"#),
         "only the amount in an indicative cart price gets the numeric role: {html}"
     );
-    assert!(html.contains("data-reason>Needs fulfillment<"), "{html}");
+    assert!(html.contains("data-reason>Not enough available<"), "{html}");
+    assert!(page.contains("You picked Card Vault") && page.contains("Smart Match may use a different one"), "{page}");
     // The API says the other currency's line needs review.
     assert!(html.contains("data-reason>Needs review<"), "{html}");
     assert!(page.contains("Priced at checkout"), "a line without a priced listing, and the total: {page}");
     assert!(html.contains("data-price>Priced at checkout</p>"), "a deferred price stays plain text: {html}");
     assert_eq!(page.matches("Find alternatives").count(), 1, "only the line with no fulfillment: {page}");
     assert!(html.contains(r#"href="http://localhost:7753/search?q=Pikachu""#), "{html}");
-    assert!(html.contains(">Continue to checkout<") && !html.contains(">Check out<"), "{html}");
-    assert!(page.contains("Resolve item availability before payment starts."), "{page}");
+    // Checkout would refuse this cart, so its one action goes to the first line to fix.
+    assert!(html.contains(r##"href="#cart-line-cli_pikachu_a">Review items<"##), "{html}");
+    assert_eq!(html.matches(r#"id="cart-line-cli_pikachu_a""#).count(), 1, "{html}");
+    assert!(!html.contains(">Continue to checkout<") && !html.contains(">Check out<"), "{html}");
+    assert!(page.contains("Some items need attention first."), "{page}");
     assert!(!page.contains("Use lower price"), "{page}");
 }
 
@@ -4961,7 +4966,8 @@ async fn an_empty_cart_offers_to_keep_shopping() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     assert!(page.contains("Your buy cart is empty"), "{page}");
-    assert!(page.contains("Checkout protection stays visible"), "{page}");
+    assert!(page.contains("Know your total before you pay"), "{page}");
+    assert!(!page.contains("Review your items"), "nothing to review yet: {page}");
     assert!(
         html.contains(r#"class="empty-state__empty-state" aria-label="Your buy cart is empty" data-state="empty"#),
         "the empty cart keeps the focused empty-state treatment: {html}"
