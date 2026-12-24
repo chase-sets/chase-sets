@@ -18,6 +18,16 @@ pub mod shared;
 #[path = "projections/jobs.rs"]
 pub mod jobs;
 
+/// What the retention job deletes from each context.
+#[cfg(feature = "discovery-projections")]
+#[path = "projections/retention.rs"]
+pub mod retention;
+
+/// What the durable job retention job deletes from each context.
+#[cfg(feature = "discovery-projections")]
+#[path = "projections/durable_jobs.rs"]
+pub mod durable_jobs;
+
 use chase_sets_bounded_context_runtime::{
     ApplicationLease, IdleCheckpointClock, SubscriptionHandlerFailureEvidence,
 };
