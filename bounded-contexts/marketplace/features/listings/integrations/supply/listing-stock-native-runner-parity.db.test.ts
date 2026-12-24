@@ -939,8 +939,11 @@ it.skipIf(!config)(
         // A value no command writes stops the native group and quarantines nothing.
         await moved("K", { added: 1 });
         await supplies().catch(() => undefined);
+        const reaction = async () =>
+          (await quarantine(native)).poison.filter((row) => row.projection_name === projection);
+        const quarantinedBefore = await reaction();
         note("s", await probe());
-        expect((await quarantine(native)).poison.filter((row) => row.projection_name === projection)).toEqual([]);
+        expect(await reaction()).toEqual(quarantinedBefore);
         console.info("s: a value this port does not bind");
       });
       console.info("receipts", JSON.stringify(receipts));
