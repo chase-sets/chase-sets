@@ -512,7 +512,6 @@ const schedulerOwnedArtifacts = new Set([
   "scripts/run-workspaces.mjs",
   "scripts/run-workspaces.test.mjs",
   "scripts/workspace-test-duration-hints-v1.json",
-  "scripts/fixtures/workspace-unit-duration-replay-v1.json",
 ]);
 const deploymentScriptPatterns = [
   /^Dockerfile\.corten-(?:app|admin|marketplace|public)(?:\.dockerignore)?$/,
