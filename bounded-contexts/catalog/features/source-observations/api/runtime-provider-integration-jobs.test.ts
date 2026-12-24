@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import scrydexLorcanaCardResponse from "./__fixtures__/scrydex-lorcana-card-print/documented-card-response.json";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { DurableJobHandoffError } from "@chase-sets/platform-runtime/durable-job-store";
+import { WorkerStoppedError } from "@chase-sets/platform-runtime/worker-stop";
 import type { SourceObservationListRow } from "../read-model/queries";
 import type { ProviderScopeMappingRow } from "../../provider-scope-mapping/read-model/queries";
 import type { ProviderAdapter } from "./provider-adapters/provider-adapter";
@@ -80,6 +81,32 @@ describe("applied merge-candidate reference refresh", () => {
     ).resolves.toEqual({ linked: 1, alreadyLinked: 0, refused: 1 });
 
     expect(calls).toEqual(["LinkExternalCatalogItemReference", "LinkExternalCatalogItemReference"]);
+  });
+
+  it("links no further reference once the import is interrupted", async () => {
+    const run = new AbortController();
+    const commandHandler = vi.fn(async () => {
+      run.abort();
+      return { newEvents: [{}], state: {}, version: 0, storedEvents: [] } as never;
+    });
+
+    await expect(
+      linkReviewedCatalogItemReferences({
+        items: { commandHandler } as unknown as CatalogItemServices,
+        refresh: {
+          candidateId: "cand_refresh",
+          catalogItemId: "cat_refresh",
+          references: [
+            { providerKey: "tcgplayer", externalKey: "product:1" },
+            { providerKey: "cardmarket", externalKey: "product:2" },
+          ],
+        },
+        context,
+        signal: run.signal,
+      }),
+    ).rejects.toThrow();
+
+    expect(commandHandler).toHaveBeenCalledTimes(1);
   });
 
   it("reports linked, already-linked, and refused references in the import outcome", async () => {
@@ -1584,7 +1611,11 @@ describe("source observation runtime: provider integration jobs", () => {
           if (foundCandidates && sql.includes("UPDATE catalog_source_observation_integration_durable_jobs")) {
             if (Date.now() >= claimDeadline) return { rowCount: 0, rows: [] as Row[] };
             if (sql.includes("SET claimed_until")) {
-              if (!canRenew) return { rowCount: 0, rows: [] as Row[] };
+              if (!canRenew) {
+                // The claim is no longer this worker's, so it cannot hand it back either.
+                claimDeadline = 0;
+                return { rowCount: 0, rows: [] as Row[] };
+              }
               claimDeadline = Date.now() + claimTtlMs;
             }
           }
@@ -2579,6 +2610,89 @@ describe("source observation runtime: provider integration jobs", () => {
     expect(harness.appendedSourceEvents).toEqual([]);
     expect(harness.renewAttempts).toBe(1);
   });
+
+  it("hands an import back to the queue, attempt uncounted, when its worker is stopped", async () => {
+    const harness = createIntegrationJobClaimHandoffHarness({ renewSucceeds: true });
+    const worker = new AbortController();
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      worker.abort(new WorkerStoppedError());
+      return Response.json({
+        id: "base1",
+        name: "Base Set",
+        serie: { id: "base", name: "Base" },
+        cardCount: { official: 102, total: 102 },
+        cards: [{ id: "base1-1", localId: "1", name: "Abra" }],
+      });
+    });
+    const services = createSourceObservationRuntime(harness.deps, {} as CatalogItemServices, harness.referenceData);
+
+    try {
+      await expect(
+        services.processNextIntegrationJob({
+          claimOwnerId: "worker-1",
+          claimTtlMs: 120_000,
+          signal: worker.signal,
+        }),
+      ).resolves.toBe(0);
+    } finally {
+      fetch.mockRestore();
+    }
+
+    expect(worker.signal.aborted).toBe(true);
+    expect(harness.job).toMatchObject({
+      status: "queued",
+      claim_owner_id: null,
+      claimed_until: null,
+      attempt_count: 0,
+      progress: { phase: "processing", completed: 0, total: 1, currentName: "base1", status: null },
+      result: null,
+      error_message: null,
+    });
+    expect(harness.appendedSourceEvents).toEqual([]);
+  });
+
+  it.each(["a lost lease", "a failed claim renewal"])(
+    "counts the attempt when %s interrupts an import",
+    async (cause) => {
+      let renewals = 0;
+      const harness = createIntegrationJobClaimHandoffHarness({
+        renewSucceeds: true,
+        onRenew: () => {
+          renewals += 1;
+          // The first renewal follows the fetch. The second starts the write.
+          if (cause === "a failed claim renewal" && renewals > 1) throw new Error("Query read timeout");
+        },
+      });
+      const run = new AbortController();
+      const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+        if (cause === "a lost lease") run.abort();
+        return Response.json({
+          id: "base1",
+          name: "Base Set",
+          serie: { id: "base", name: "Base" },
+          cardCount: { official: 102, total: 102 },
+          cards: [{ id: "base1-1", localId: "1", name: "Abra" }],
+        });
+      });
+      const services = createSourceObservationRuntime(harness.deps, {} as CatalogItemServices, harness.referenceData);
+
+      try {
+        await expect(
+          services.processNextIntegrationJob({
+            claimOwnerId: "worker-1",
+            claimTtlMs: 120_000,
+            signal: run.signal,
+          }),
+        ).resolves.toBe(0);
+      } finally {
+        fetch.mockRestore();
+      }
+
+      // The claim is left to expire, so an import that causes this every time still reaches its attempt limit.
+      expect(harness.job).toMatchObject({ status: "running", claim_owner_id: "worker-1", attempt_count: 1 });
+      expect(harness.appendedSourceEvents).toEqual([]);
+    },
+  );
 
   it("continues an interrupted import instead of recording the same cards again", async () => {
     const { eventStore, streams } = createInMemoryEventStore();

@@ -62,8 +62,8 @@ describe("authoritative-stream-read-classification-acceptance-control", () => {
     expect(production.totals).toMatchObject({
       roots: production.roots.length,
       loadedRoots: production.roots.length,
-      discoveredCallCandidates: 31,
-      authoritativeSites: 29,
+      discoveredCallCandidates: 30,
+      authoritativeSites: 28,
       helperSites: 1,
       ambiguousOriginSites: 0,
       outOfLocationHelperSites: 0,
@@ -87,10 +87,6 @@ describe("authoritative-stream-read-classification-acceptance-control", () => {
       ["bounded-contexts/auth/features/sessions/api/owner-epochs.ts", "CANONICAL"],
       ["bounded-contexts/catalog/features/operator-session/api/market-observations.ts", "CANONICAL"],
       ["bounded-contexts/catalog/features/source-observations/api/promotion/promotion-material-guards.ts", "CANONICAL"],
-      [
-        "bounded-contexts/catalog/features/source-observations/api/source-observation-merge-candidate-runtime.ts",
-        "CANONICAL",
-      ],
       [
         "bounded-contexts/catalog/features/source-observations/api/source-observation-merge-candidate-runtime.ts",
         "CANONICAL",
