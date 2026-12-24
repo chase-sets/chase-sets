@@ -29,6 +29,7 @@ export const DELIVERY_LANES = Object.freeze([
 ]);
 
 const CIRCUIT_TITLE_PREFIX = "[Delivery circuit]";
+const CIRCUIT_ISSUE_CREATOR = "github-actions[bot]";
 const MARKER_PATTERN = /<!--\s*delivery-failure-signature\/v1\s+([\s\S]*?)\s*-->/g;
 const SUMMARY_PATTERN = /<!-- delivery-circuit-summary:start -->[\s\S]*?<!-- delivery-circuit-summary:end -->/;
 const BROWSER_AUTHORITY_PREFIX = "provider-browser-install-authority-observation ";
@@ -542,7 +543,14 @@ export async function collectMergeGroupFailureSignatures(options) {
       }
       let record = mergeCircuitRecord(previous, observation.signature, [observation.occurrence], options.checkedAt);
       if (issue) record.canonicalIssueNumber = issue.number;
+      const creating = !issue && options.mutate !== false;
       issue = await upsertCircuitIssue(options, issue, record);
+      if (creating && issue.user?.login !== CIRCUIT_ISSUE_CREATOR) {
+        throw new Error(
+          `Circuit issue ${issue.number} was not created by ${CIRCUIT_ISSUE_CREATOR}, so the guard cannot see it. ` +
+            "Run the Platform Delivery Failure Signatures workflow instead.",
+        );
+      }
       record = { ...record, canonicalIssueNumber: issue.number };
       if (parseCircuitMarker(issue.body)?.canonicalIssueNumber !== issue.number && options.mutate !== false) {
         issue = await updateCircuitIssue(options, issue, record);
@@ -892,10 +900,19 @@ async function fetchFailedStepLog(options, jobId, failedStep) {
 async function fetchCircuitIssues(options) {
   const url = new URL(`${options.apiBaseUrl}/repos/${options.repository}/issues`);
   url.searchParams.set("state", "all");
-  url.searchParams.set("sort", "updated");
-  url.searchParams.set("direction", "desc");
+  // Creation order is fixed, so an issue updated during the read cannot move to a page already read.
+  url.searchParams.set("sort", "created");
+  url.searchParams.set("direction", "asc");
   url.searchParams.set("per_page", "100");
-  return fetchPaginated(options, url, (body) => (body ?? []).filter(isCircuitIssue), 300);
+  const everyIssue = new URL(url);
+  // Workflows create every circuit. Anyone can remove a label from an active hold; nobody can change its creator.
+  url.searchParams.set("creator", CIRCUIT_ISSUE_CREATOR);
+  let issues = await fetchPaginated(options, url, (body) => body ?? []);
+  // GitHub answers an unknown creator with an empty list, which must not read as "no holds".
+  if (issues.length === 0) issues = await fetchPaginated(options, everyIssue, (body) => body ?? []);
+  return issues
+    .filter(isCircuitIssue)
+    .sort((left, right) => Date.parse(right.updated_at ?? 0) - Date.parse(left.updated_at ?? 0));
 }
 
 async function ensureRepairLabel(options) {

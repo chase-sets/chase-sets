@@ -848,6 +848,7 @@ describe("GitHub event evaluation", () => {
           state: "open",
           title: "created",
           body: issueBody,
+          user: { login: "github-actions[bot]" },
           type: { name: "Bug", is_enabled: true },
         });
       }
@@ -1211,6 +1212,7 @@ describe("GitHub event evaluation", () => {
           state: "open",
           title: "created",
           body,
+          user: { login: "github-actions[bot]" },
           type: { name: "Bug", is_enabled: true },
         });
       }
@@ -1249,18 +1251,18 @@ describe("GitHub event evaluation", () => {
     expect(separate.signature).not.toBe(imported.signature);
   });
 
-  it("filters pull requests before the circuit issue lookup cap", async () => {
+  it("reads every page of circuit issues, past pull requests and hundreds of recovered circuits", async () => {
     const active = circuit({ canonicalIssueNumber: 5309 });
     const fetchImpl = async (url) => {
       const parsed = new URL(url);
       const page = Number(parsed.searchParams.get("page") ?? 1);
       const body =
-        page <= 3
+        page <= 4
           ? Array.from({ length: 100 }, (_, index) => ({
               number: page * 1000 + index,
-              pull_request: {},
-              title: `PR ${page}-${index}`,
-              body: "",
+              ...(index % 10 === 0
+                ? { pull_request: {}, title: `PR ${page}-${index}`, body: "" }
+                : { title: "circuit", body: renderCircuitMarker(circuit({ state: "recovered" })) }),
             }))
           : [{ number: 5309, state: "open", title: "circuit", body: renderCircuitMarker(active) }];
       return {
@@ -1268,7 +1270,7 @@ describe("GitHub event evaluation", () => {
         status: 200,
         headers: {
           get: (name) =>
-            name === "link" && page < 4
+            name === "link" && page < 5
               ? `<https://api.github.test/repos/chase-sets/chase-sets/issues?state=all&per_page=100&page=${page + 1}>; rel="next"`
               : null,
         },
@@ -1288,6 +1290,78 @@ describe("GitHub event evaluation", () => {
     });
 
     expect(result.record).toMatchObject({ decision: "block", holds: [{ issueNumber: 5309 }] });
+  });
+
+  describe("circuit issue lookup", () => {
+    // Answers the issue list as GitHub does: every filter applies, and an unknown creator matches nothing.
+    const issueApi = (issues) => {
+      const queries = [];
+      return {
+        queries,
+        fetchImpl: async (url) => {
+          const query = Object.fromEntries(new URL(url).searchParams);
+          queries.push(query);
+          const labels = query.labels?.split(",") ?? [];
+          return Response.json(
+            issues.filter(
+              (issue) =>
+                (query.state === "all" || issue.state === (query.state ?? "open")) &&
+                (!query.creator || issue.user.login === query.creator) &&
+                labels.every((name) => issue.labels.some((label) => label.name === name)),
+            ),
+          );
+        },
+      };
+    };
+    const holdIssue = (overrides = {}) => ({
+      number: 5309,
+      state: "open",
+      title: "[Delivery circuit] merge-group: E2E Tests",
+      body: renderCircuitMarker(circuit({ canonicalIssueNumber: 5309 })),
+      user: { login: "github-actions[bot]" },
+      labels: [{ name: "kind:ops" }, { name: "area:infrastructure" }],
+      ...overrides,
+    });
+    const guard = (fetchImpl) =>
+      collectMergeGroupFailureSignatures({
+        command: "guard",
+        repository: "chase-sets/chase-sets",
+        checkedAt: "2026-07-17T12:00:00.000Z",
+        lanes: ["merge-group"],
+        automatic: true,
+        mutate: false,
+        fetchImpl,
+        apiBaseUrl: "https://api.github.test",
+      });
+
+    it.each([
+      ["with its original labels", {}],
+      ["after someone removes one label", { labels: [{ name: "kind:ops" }] }],
+      ["after someone relabels it", { labels: [{ name: "kind:product" }, { name: "area:discovery" }] }],
+      ["after someone removes every label", { labels: [] }],
+      ["after someone closes it by hand", { state: "closed" }],
+      ["after someone renames it", { title: "Renamed" }],
+    ])("blocks on an active hold %s", async (_label, overrides) => {
+      const api = issueApi([holdIssue(overrides)]);
+      expect((await guard(api.fetchImpl)).record).toMatchObject({ decision: "block", holds: [{ issueNumber: 5309 }] });
+      expect(api.queries).toEqual([
+        { state: "all", sort: "created", direction: "asc", per_page: "100", creator: "github-actions[bot]" },
+      ]);
+    });
+
+    it("reads every issue when the creator filter matches nothing, so a hold cannot disappear with it", async () => {
+      const api = issueApi([holdIssue({ user: { login: "renamed-actions[bot]" } })]);
+      expect((await guard(api.fetchImpl)).record).toMatchObject({ decision: "block", holds: [{ issueNumber: 5309 }] });
+      expect(api.queries.map((query) => query.creator)).toEqual(["github-actions[bot]", undefined]);
+    });
+
+    it("does not let an issue written by hand hold a lane", async () => {
+      const api = issueApi([
+        holdIssue({ user: { login: "someone" } }),
+        holdIssue({ number: 1, title: "Unrelated workflow issue", body: "" }),
+      ]);
+      expect((await guard(api.fetchImpl)).record).toMatchObject({ decision: "allow", holds: [] });
+    });
   });
 
   it("audits amended heads while retaining repair ownership by PR number", async () => {
