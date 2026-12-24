@@ -110,7 +110,11 @@ fn optional_contexts() -> Option<Vec<&'static str>> {
         .chain(multi)
         .flat_map(|replay| [replay.source, replay.target])
         .chain(GROUPS.iter().flat_map(|group| group.further()))
-        .chain(MULTI_GROUPS.iter().flat_map(|group| group.reads.iter().copied()))
+        .chain(
+            MULTI_GROUPS
+                .iter()
+                .flat_map(|group| group.reads.iter().copied()),
+        )
         .chain(JOBS.iter().flat_map(HostedJob::contexts));
     for context in named {
         if context == "control" {
@@ -432,7 +436,10 @@ impl Config {
     pub fn further(&self) -> Option<Vec<(&'static str, Endpoint<'_>)>> {
         let mut further: Vec<(&str, Endpoint<'_>)> = Vec::new();
         let groups = self.shared.iter().flat_map(|s| s.group.further());
-        let multi = self.multi.iter().flat_map(|m| m.group.reads.iter().copied());
+        let multi = self
+            .multi
+            .iter()
+            .flat_map(|m| m.group.reads.iter().copied());
         let jobs = self.jobs.iter().flat_map(|j| j.job.further.iter().copied());
         for context in groups.chain(multi).chain(jobs) {
             if !further.iter().any(|(named, _)| *named == context) {

@@ -330,7 +330,7 @@ const categoryHost = {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "1895ed057420045d5ee6b507390ce24d48771723480108f9d4971910d90e4f61",
     "src/bin/discovery-projections.rs": "927820ce5225cfdbdc6d6ebbc4e91495cc5a31820ad4f8d36c01b10cabdbca03",
-    "src/projections/config.rs": "1f7f335363f2931786481218ef1fab85e61a1299f61fd05184bd8afcfd1f1847",
+    "src/projections/config.rs": "0a4c05acbde108791e787d0e4a84bc83a80f79e0cb4a3c54ea496779150f3ec3",
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "a5041cf16921197d14559ef03c716646ddcfda34e15ea9f1aaf7a1a5af8d5f49",
     // The registry of scheduled jobs served through the shared runner's job pass.
