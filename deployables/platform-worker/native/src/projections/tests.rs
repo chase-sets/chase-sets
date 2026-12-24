@@ -2810,6 +2810,7 @@ fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
             "SETTLEMENT",
             "PRICING",
             "CUSTOMER_FEEDBACK",
+            "PLATFORM_OPERATIONS",
         ]
         .contains(&group)
         {
