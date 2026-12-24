@@ -16459,8 +16459,8 @@ async fn an_open_offer_says_when_its_automatic_price_keeps_sellers_from_acceptin
     let pilot = Pilot::new().await;
     for (policy, card, page) in [
         ("bop_follows", "Pikachu Open", "Open to sellers Its price follows the market, up to your limit."),
-        ("bop_held", "Pikachu Can't be accepted", "Sellers can't accept this Its automatic price is paused"),
-        ("bop_ended", "Pikachu Can't be accepted", "Sellers can't accept this Its automatic price was stopped"),
+        ("bop_held", "Pikachu Can&#39;t be accepted", "Sellers can&#39;t accept this Its automatic price is paused"),
+        ("bop_ended", "Pikachu Can&#39;t be accepted", "Sellers can&#39;t accept this Its automatic price was stopped"),
     ] {
         let (status, _, html) = pilot.send(get(&format!("/account/offers/submitted?policy={policy}"), Some("trader"))).await;
         assert_eq!(status, StatusCode::OK, "{html}");
@@ -16641,7 +16641,7 @@ async fn new_terms_that_leave_out_an_offer_the_policy_prices_are_refused_before_
     assert!(policy_commands(&pilot, "bop_far").is_empty());
     let (_, _, html) = pilot.send(get("/account/offers/submitted?policy=bop_far", Some("trader"))).await;
     let page = text(&html);
-    assert!(page.contains("This also prices an offer that isn't in this list, so you can't change it here."), "{page}");
+    assert!(page.contains("This also prices an offer that isn&#39;t in this list, so you can&#39;t change it here."), "{page}");
     assert!(!page.contains("Change this automatic price") && html.contains(r#"value="stop""#), "{html}");
 }
 
@@ -16679,14 +16679,17 @@ async fn open_offers_say_they_are_hidden_while_the_buyer_is_away() {
     let (status, _, html) = pilot.send(get(SUBMITTED_OFFERS, Some("offers_away"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Your offers are switched off while you're away, so sellers can't see your open offers."), "{page}");
+    assert!(
+        page.contains("Your offers are switched off while you&#39;re away, so sellers can&#39;t see your open offers."),
+        "{page}"
+    );
     // Only an open offer is hidden by it: a paused one already is, and an accepted one is an order.
-    assert!(page.contains("Pikachu Hidden while you're away") && page.contains("Charizard Paused"), "{page}");
+    assert!(page.contains("Pikachu Hidden while you&#39;re away") && page.contains("Charizard Paused"), "{page}");
     assert!(page.contains("Mewtwo Accepted"), "{page}");
     assert_eq!(hrefs(&html, "Change your time away"), ["/account/listings"], "{html}");
     let (_, _, html) = pilot.send(get("/account/offers/submitted/off_open", Some("offers_away"))).await;
     let page = text(&html);
-    assert!(page.contains("Hidden from sellers Your offers are switched off while you're away"), "{page}");
+    assert!(page.contains("Hidden from sellers Your offers are switched off while you&#39;re away"), "{page}");
     assert!(!page.contains("Open to sellers") && page.contains("Change your time away"), "{page}");
 }
 
@@ -16702,7 +16705,7 @@ async fn the_submitted_offers_show_each_offer_with_its_status_and_changes() {
         "Charizard Paused",
         "Mewtwo Accepted",
         "Seller Rated 4.8 out of 5 from 9 reviews",
-        "A seller accepted it. If you haven't paid yet, pay from your purchases before the deadline or the order is cancelled. Go to purchases",
+        "A seller accepted it. If you haven&#39;t paid yet, pay from your purchases before the deadline or the order is cancelled. Go to purchases",
     ] {
         assert!(page.contains(words), "{words:?} in {page}");
     }
@@ -21102,7 +21105,11 @@ async fn a_refused_sign_in_says_why_on_the_same_step() {
     let cases = [
         ("collector%40example.test", StatusCode::UNPROCESSABLE_ENTITY, "That email and password don&#39;t match."),
         ("limited%40example.test", StatusCode::TOO_MANY_REQUESTS, "Too many attempts. Wait a while, then try again."),
-        ("broken%40example.test", StatusCode::UNPROCESSABLE_ENTITY, "Something went wrong. Check what you entered and try again."),
+        (
+            "broken%40example.test",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Something went wrong. Check what you entered and try again.",
+        ),
     ];
     for (email, status_wanted, message) in cases {
         let body = format!("intent=password&email={email}&password=wrong");
@@ -21129,7 +21136,10 @@ async fn an_account_that_may_act_for_two_chooses_one_then_goes_back() {
     let (status, _, html) =
         pilot.send(with_cookie("/account/select?returnTo=%2Faccount%2Fcart", "chase_sets_account_selection=sel_1")).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("Chase Sets Shop") && html.contains("Synthetic Collector") && html.contains("Your role: Member"), "{html}");
+    assert!(
+        html.contains("Chase Sets Shop") && html.contains("Synthetic Collector") && html.contains("Your role: Member"),
+        "{html}"
+    );
     assert!(html.contains(r#"name="accountId" value="acc_b""#), "{html}");
 
     let choose =
@@ -21378,7 +21388,10 @@ async fn an_acceptance_that_is_not_a_session_says_where_the_attempt_stands_and_c
         pilot.send(sign_in_post("/invite/ivt_1?token=good", None, &format!("attempt={INVITE_ATTEMPT}&password=clash"))).await;
     assert_eq!(status, StatusCode::OK);
     let page = text(&html);
-    assert!(page.contains("This invitation is already being used") && page.contains("Check where it stands before you try again."), "{page}");
+    assert!(
+        page.contains("This invitation is already being used") && page.contains("Check where it stands before you try again."),
+        "{page}"
+    );
     assert!(
         html.contains(r#"href="/sign-in""#) && html.contains(&format!(r#"name="attempt" value="{INVITE_ATTEMPT}""#)),
         "{html}"
@@ -26377,7 +26390,7 @@ async fn an_offers_page_shows_its_overview_and_the_changes_its_status_allows() {
     let (_, _, html) = pilot.send(get("/account/offers/submitted/off_taken", Some("trader"))).await;
     let shown = text(&html);
     assert!(shown.contains("Seller Rated 4.8 out of 5 from 9 reviews") && !shown.contains("acc_maker"), "{shown}");
-    assert!(shown.contains("Accepted A seller accepted it. If you haven't paid yet, pay from your purchases before the deadline or the order is cancelled. Go to purchases"), "{shown}");
+    assert!(shown.contains("Accepted A seller accepted it. If you haven&#39;t paid yet, pay from your purchases before the deadline or the order is cancelled. Go to purchases"), "{shown}");
     assert!(!html.contains(r#"name="row""#), "{html}");
 
     // A reader without offers.manage sees the overview only.
