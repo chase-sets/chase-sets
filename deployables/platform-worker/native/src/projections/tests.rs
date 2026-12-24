@@ -2833,6 +2833,7 @@ fn job_socket(index: usize) -> String {
 #[test]
 fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_channels_connection_health_runner::postgres as connection_health;
+    use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
     use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
     use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
@@ -2938,6 +2939,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <connection_health::ConnectorLiveness as Job>::SCHEDULE.name,
                 "channels.connector-liveness-sweep.run"
+            ),
+            (
+                ebay_receipts::ReceiptExpiry::SCHEDULE.name,
+                "channels.ebay-account-deletion-receipt-expiry.run"
             ),
             (
                 retention::RetentionSweeps::SCHEDULE.name,
