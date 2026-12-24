@@ -9848,7 +9848,7 @@ fn order(id: &str, status: &str, unavailable: Option<&str>) -> Value {
 /// The account's orders, as the stand-in answers them. Purchases: `ord_open` is pending payment,
 /// `ord_paying` is pending a payment that was started, `ord_held` waits for its items to be
 /// reserved, `ord_paid` is paid and not packed yet, `ord_packed` is being packed (cancelling it is
-/// refused), `ord_part` arrived in part and `ord_arrived` whole with its review still to write,
+/// refused), `ord_new`'s shipment is not set up yet, `ord_unshipped`'s was cancelled, `ord_part` arrived in part and `ord_arrived` whole with its review still to write,
 /// `ord_lost`'s cancellation fails, `ord_dropped` is cancelled already and `ord_gone` is not found. A read after
 /// a cancellation at 42 has caught up (the purchase is cancelled); one at 43 has not. The sale
 /// `ord_sold` has a held case and a refund.
@@ -9930,6 +9930,8 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
             paid
         }
         "ord_packed" => order(rest, "ready-for-fulfillment", Some("fulfillment-started")),
+        "ord_new" => order(rest, "ready-for-fulfillment", Some("fulfillment-pending")),
+        "ord_unshipped" => order(rest, "ready-for-fulfillment", Some("shipment-cancelled")),
         "ord_part" | "ord_arrived" => {
             let mut sent = order(rest, "ready-for-fulfillment", Some("fulfillment-started"));
             sent["ready_for_fulfillment_at"] = "2026-10-25T14:12:00.000Z".into();
@@ -10272,6 +10274,10 @@ async fn a_purchase_opens_with_where_it_stands_and_offers_what_fits() {
     let (shown, html) = page("ord_packed").await;
     assert!(shown.contains("Order paid You can’t cancel this order now. View shipments"), "{shown}");
     assert!(!html.contains("/cancel\""), "{html}");
+    // Its shipment is not set up yet: no Cancel to be refused, and nothing to follow.
+    let (shown, html) = page("ord_new").await;
+    assert!(shown.contains("Order paid We’re setting up its shipment, so you can’t cancel it just yet."), "{shown}");
+    assert!(!html.contains("/cancel\"") && !shown.contains("View shipments") && !shown.contains("Ask to cancel"), "{shown}");
     let (shown, html) = page("ord_part").await;
     assert!(shown.contains("1 of 2 packages delivered"), "{shown}");
     assert!(!shown.contains("Ask to cancel") && shown.contains("Report a problem"), "{shown}");
@@ -10289,6 +10295,22 @@ async fn a_purchase_opens_with_where_it_stands_and_offers_what_fits() {
     assert!(shown.contains("Refund requested $5.00") && shown.contains("Refund issued"), "{shown}");
     assert!(shown.contains("Support cases SUP-HASPF77D Closed"), "{shown}");
     assert_eq!(hrefs(&html, "Leave a review"), ["/account/purchases/ord_arrived/review"], "{html}");
+}
+
+#[tokio::test]
+async fn an_order_whose_shipment_was_cancelled_is_sent_to_support_to_cancel() {
+    let pilot = Pilot::new().await;
+    for (side, who, flow) in [("purchases", "shopper", "buyer-cancel-request"), ("sales", "merchant", "seller-cannot-fulfill")] {
+        let (status, _, html) = pilot.send(get(&format!("/account/{side}/ord_unshipped"), Some(who))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let shown = text(&html);
+        assert!(
+            shown.contains("The shipment was cancelled The order is still open. Contact support to cancel it too."),
+            "{shown}"
+        );
+        assert_eq!(hrefs(&html, "Ask to cancel"), [format!("/account/support?orderId=ord_unshipped&flow={flow}")], "{html}");
+        assert!(!html.contains("/cancel\"") && !shown.contains("Ready to pack"), "{shown}");
+    }
 }
 
 #[tokio::test]

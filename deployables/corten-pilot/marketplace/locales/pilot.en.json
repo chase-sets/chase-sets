@@ -613,6 +613,9 @@
       "paid_cancellable": "The seller hasn’t started packing. You can cancel until they do.",
       "started": "Order paid",
       "started_text": "You can’t cancel this order now.",
+      "preparing_text": "We’re setting up its shipment, so you can’t cancel it just yet. Try again in a few minutes.",
+      "unshipped": "The shipment was cancelled",
+      "unshipped_text": "The order is still open. Contact support to cancel it too.",
       "part_delivered": "{delivered} of {total} packages delivered",
       "part_delivered_text": "Your shipments show where the rest is.",
       "delivered_on": "It arrived {date}. Report most problems within 30 days of delivery.",
@@ -628,6 +631,7 @@
       "sale_ready_text": "The buyer has paid.",
       "sale_ready_cancellable": "The buyer has paid. They can cancel until you start packing.",
       "sale_started": "Order paid",
+      "sale_preparing_text": "We’re setting up its shipment. You can pack it in a few minutes.",
       "sale_started_text": "The buyer can’t cancel it now. Your shipments show the next step.",
       "sale_cancelled_text": "Don’t send anything for it."
     },
