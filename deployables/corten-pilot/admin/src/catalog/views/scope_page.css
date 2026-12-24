@@ -160,28 +160,8 @@
   gap: var(--space-1);
   align-items: flex-start;
 }
-.small {
-  min-height: 2rem;
-  padding: 0 var(--space-3);
-  font-size: 0.875rem;
-}
-.secondary {
-  background: var(--color-secondary);
-  color: var(--color-secondary-foreground);
-  border-color: var(--color-border-strong);
-}
-.danger-button {
-  background: var(--color-danger);
-  border-color: var(--color-danger);
-  color: var(--color-danger-contrast);
-}
 /* A reject or revoke: its button opens the reason under it, without JavaScript. */
 .fold > summary {
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid;
-  border-radius: var(--radius-md);
-  cursor: pointer;
   list-style: none;
 }
 .fold > summary::-webkit-details-marker {
@@ -404,12 +384,5 @@
   }
   .reason-form {
     max-width: none;
-  }
-}
-
-/* Below the wide breakpoint, a 44px touch target, as admin-web's controls are; wider, the compact size stays. */
-@media not (--wide) {
-  .small {
-    min-height: var(--control-height-sm);
   }
 }

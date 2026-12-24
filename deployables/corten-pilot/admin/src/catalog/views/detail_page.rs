@@ -14,6 +14,7 @@ use crate::{
         url,
     },
     text::{Cat, Pilot},
+    views::small,
 };
 
 /// A record's page: breadcrumbs back to its list, its name, and what follows.
@@ -94,21 +95,21 @@ pub fn LifecycleForm<'a, I: Id + AttrValue + Copy>(
                 if step.confirm {
                     let dialog = super::id_with(&id, &format!("-{}", step.action));
                     let title = t.lifecycle_confirm_action_title(step.label).to_string();
-                    <button type="button" class={(Small, Danger)} command="show-modal" commandfor={&dialog}>{step.label}</button>
+                    <button type="button" class={small::destructive()} command="show-modal" commandfor={&dialog}>{step.label}</button>
                     <dialog class={Confirm} id={&dialog} role="alertdialog" aria-label={&title}>
                         <h3>{&title}</h3>
                         <p>{t.lifecycle_confirm_action_description(step.label.to_lowercase())}</p>
                         <div class={Buttons}>
-                            <button type="button" class={(Small, Secondary)} command="close" commandfor={&dialog}>
+                            <button type="button" class={small::outline()} command="close" commandfor={&dialog}>
                                 {t.lifecycle_cancel()}
                             </button>
-                            <button type="submit" class={(Small, Danger)} name={f.action} value={step.action}>
+                            <button type="submit" class={small::destructive()} name={f.action} value={step.action}>
                                 {step.label}
                             </button>
                         </div>
                     </dialog>
                 } else {
-                    <button type="submit" class={Small} name={f.action} value={step.action}>{step.label}</button>
+                    <button type="submit" class={small::primary()} name={f.action} value={step.action}>{step.label}</button>
                 }
             }
         </form>
@@ -130,12 +131,12 @@ pub fn OptionLifecycleForm<'a, I: Id + AttrValue + Copy>(
             {errors.form_message()}
             <input type="hidden" name={f.status} value={status}>
             if status == "active" {
-                <button type="submit" class={(Small, Secondary)} name={f.action} value="deprecate">
+                <button type="submit" class={small::outline()} name={f.action} value="deprecate">
                     {t.dimension_deprecate_2()}
                 </button>
             }
             if status == "deprecated" {
-                <button type="submit" class={(Small, Secondary)} name={f.action} value="reactivate">
+                <button type="submit" class={small::outline()} name={f.action} value="reactivate">
                     {t.dimension_reactivate()}
                 </button>
             }
@@ -150,7 +151,7 @@ pub fn RemoveForm<'a, I: Id + AttrValue + Copy>(id: I, action: &'a str, label: &
     html! {
         <form class={Inline} id={id} method="post" action={action} data-patch>
             {errors.form_message()}
-            <button type="submit" class={(Small, Danger)}>{label}</button>
+            <button type="submit" class={small::destructive()}>{label}</button>
         </form>
     }
 }
@@ -166,7 +167,7 @@ pub fn Opener<'a>(action: &'a str, after_write: Option<&'a str>, label: &'a str)
             if let Some(after_write) = after_write {
                 <input type="hidden" name={f.after_write} value={after_write}>
             }
-            <button type="submit" class={Small}>{label}</button>
+            <button type="submit" class={small::primary()}>{label}</button>
         </form>
     }
 }

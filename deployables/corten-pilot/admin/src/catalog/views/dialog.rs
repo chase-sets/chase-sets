@@ -4,7 +4,10 @@ use corten::{
     view::{AttrValue, Id},
 };
 use corten_ui::{ComboBox, Picker, Toast, Toaster};
-use platform::ui::alert::{AlertEmphasis, FailedAlert};
+use platform::{
+    buttons::primary,
+    ui::alert::{AlertEmphasis, FailedAlert},
+};
 
 use crate::{
     catalog::api::{ReferenceRow, ReferenceType},
@@ -14,7 +17,7 @@ use crate::{
         TemplateInput,
     },
     text::{Cat, Pilot},
-    views::Draft,
+    views::{Draft, small},
 };
 
 /// A dialog around a form, opened by its [`Trigger`] (`command="show-modal"`, no script). It is
@@ -49,7 +52,7 @@ pub fn CatalogDialog<'a, I: Id + AttrValue + Copy, C: Render>(
         >
             <header class={Head}>
                 <h2 class={Title} id={&heading}>{title}</h2>
-                <button type="button" class={(Small, Secondary)} command="close" commandfor={id}>{close}</button>
+                <button type="button" class={small::outline()} command="close" commandfor={id}>{close}</button>
             </header>
             if let Some(description) = description {
                 <p class={Description}>{description}</p>
@@ -67,9 +70,9 @@ pub fn CatalogDialog<'a, I: Id + AttrValue + Copy, C: Render>(
 pub fn Trigger<'a, I: Id + AttrValue + Copy>(dialog: I, label: &'a str, secondary: bool) -> impl Render {
     html! {
         if secondary {
-            <button type="button" class={(Small, Secondary)} command="show-modal" commandfor={dialog}>{label}</button>
+            <button type="button" class={small::outline()} command="show-modal" commandfor={dialog}>{label}</button>
         } else {
-            <button type="button" class={Small} command="show-modal" commandfor={dialog}>{label}</button>
+            <button type="button" class={small::primary()} command="show-modal" commandfor={dialog}>{label}</button>
         }
     }
 }
@@ -85,9 +88,9 @@ pub fn Opens<'a>(action: &'a str, fields: &'a [(FieldName, &'a str)], label: &'a
                 <input type="hidden" name={*name} value={*value}>
             }
             if secondary {
-                <button type="submit" class={(Small, Secondary)}>{label}</button>
+                <button type="submit" class={small::outline()}>{label}</button>
             } else {
-                <button type="submit" class={Small}>{label}</button>
+                <button type="submit" class={small::primary()}>{label}</button>
             }
         </form>
     }
@@ -226,7 +229,7 @@ pub fn DimensionForm<'a, I: Id + AttrValue + Copy>(
             />
             <p class={Hint}>{t.dimension_option_matching_description()}</p>
             <div class={Footer}>
-                <button type="submit">{if create { t.dimension_list_create() } else { t.dimension_save_3() }}</button>
+                <button type="submit" class={primary()}>{if create { t.dimension_list_create() } else { t.dimension_save_3() }}</button>
             </div>
         </form>
     }
@@ -260,7 +263,7 @@ pub fn FieldForm<'a, I: Id + AttrValue + Copy>(
                 <Check label={t.field_sortable()} name={f.sortable} checked={i.sortable} />
             </div>
             <div class={Footer}>
-                <button type="submit">{if create { t.field_list_create() } else { t.field_save() }}</button>
+                <button type="submit" class={primary()}>{if create { t.field_list_create() } else { t.field_save() }}</button>
             </div>
         </form>
     }
@@ -295,7 +298,7 @@ pub fn CategoryForm<'a, I: Id + AttrValue + Copy>(
             <Input label={parent} name={f.parent_category_id} value={&i.parent_category_id} errors={&e} />
             <Input label={t.category_display_order()} name={f.display_order} value={&i.display_order} errors={&e} />
             <div class={Footer}>
-                <button type="submit">{save}</button>
+                <button type="submit" class={primary()}>{save}</button>
             </div>
         </form>
     }
@@ -323,7 +326,7 @@ pub fn ComponentForm<'a, I: Id + AttrValue + Copy>(
             <Input label={t.component_name()} name={f.name} value={&i.name} errors={&e} />
             <Input label={t.component_description()} name={f.description} value={&i.description} errors={&e} />
             <div class={Footer}>
-                <button type="submit">{if create { t.component_list_create() } else { t.component_save() }}</button>
+                <button type="submit" class={primary()}>{if create { t.component_list_create() } else { t.component_save() }}</button>
             </div>
         </form>
     }
@@ -347,7 +350,7 @@ pub fn FieldRuleForm<'a, I: Id + AttrValue + Copy>(
                 <Check label={t.component_required_3()} name={f.required} checked={i.required} />
             </div>
             <div class={Footer}>
-                <button type="submit">{t.component_add()}</button>
+                <button type="submit" class={primary()}>{t.component_add()}</button>
             </div>
         </form>
     }
@@ -384,7 +387,7 @@ pub fn DimensionRuleForm<'a, I: Id + AttrValue + Copy>(
                 errors={&e}
             />
             <div class={Footer}>
-                <button type="submit">{t.component_add_2()}</button>
+                <button type="submit" class={primary()}>{t.component_add_2()}</button>
             </div>
         </form>
     }
@@ -412,7 +415,7 @@ pub fn RefTypeForm<'a, I: Id + AttrValue + Copy>(
             <TextArea label={t.ref_type_attribute_keys()} name={f.attribute_keys} value={&i.attribute_keys} errors={&e} />
             <p class={Hint}>{t.ref_type_attribute_keys_description()}</p>
             <div class={Footer}>
-                <button type="submit">{if create { t.ref_type_list_create() } else { t.ref_type_save() }}</button>
+                <button type="submit" class={primary()}>{if create { t.ref_type_list_create() } else { t.ref_type_save() }}</button>
             </div>
         </form>
     }
@@ -529,20 +532,20 @@ pub fn RefRecordForm<'a, I: Id + AttrValue + Copy>(
                             <label class={Label} for={ReferenceRowId(row_id)}>{t.ref_record_reference_record()}</label>
                             <ComboBox field={picker} />
                         </div>
-                        <button type="submit" class={(Small, Danger)} name={f.rerow} value={row} formnovalidate>
+                        <button type="submit" class={small::destructive()} name={f.rerow} value={row} formnovalidate>
                             {t.ref_record_remove()}
                         </button>
                     </div>
                 }
                 {e.message(f.relationship_type)}
                 <div>
-                    <button type="submit" class={(Small, Secondary)} name={f.rerow} value="add" formnovalidate>
+                    <button type="submit" class={small::outline()} name={f.rerow} value="add" formnovalidate>
                         {t.ref_record_add_relationship()}
                     </button>
                 </div>
             </fieldset>
             <div class={Footer}>
-                <button type="submit">{if create { t.ref_record_list_create() } else { t.ref_record_save() }}</button>
+                <button type="submit" class={primary()}>{if create { t.ref_record_list_create() } else { t.ref_record_save() }}</button>
             </div>
         </form>
     }
@@ -601,7 +604,7 @@ pub fn TemplateForm<'a, I: Id + AttrValue + Copy>(
                 errors={&e}
             />
             <div class={Footer}>
-                <button type="submit">{if create { t.template_list_create() } else { t.template_save() }}</button>
+                <button type="submit" class={primary()}>{if create { t.template_list_create() } else { t.template_save() }}</button>
             </div>
         </form>
     }
@@ -627,7 +630,7 @@ pub fn BlueprintForm<'a, I: Id + AttrValue + Copy>(
             <Input label={t.blueprint_name()} name={f.name} value={&i.name} errors={&e} />
             <Input label={t.blueprint_description()} name={f.description} value={&i.description} errors={&e} />
             <div class={Footer}>
-                <button type="submit">{if create { t.blueprint_list_create() } else { t.blueprint_save() }}</button>
+                <button type="submit" class={primary()}>{if create { t.blueprint_list_create() } else { t.blueprint_save() }}</button>
             </div>
         </form>
     }
@@ -643,7 +646,7 @@ pub fn AttachForm<'a, I: Id + AttrValue + Copy>(t: Cat, id: I, action: &'a str, 
             {form.errors.form_message()}
             <Input label={t.blueprint_component_id()} name={f.component_id} value={&i.component_id} errors={&e} />
             <div class={Footer}>
-                <button type="submit">{t.blueprint_attach()}</button>
+                <button type="submit" class={primary()}>{t.blueprint_attach()}</button>
             </div>
         </form>
     }
@@ -664,7 +667,7 @@ pub fn OrderForm<'a, I: Id + AttrValue + Copy>(t: Cat, id: I, action: &'a str, f
                 errors={&e}
             />
             <div class={Footer}>
-                <button type="submit">{t.blueprint_save_2()}</button>
+                <button type="submit" class={primary()}>{t.blueprint_save_2()}</button>
             </div>
         </form>
     }
@@ -696,18 +699,18 @@ pub fn FieldRulesForm<'a, I: Id + AttrValue + Copy>(
                         <input type="checkbox" name={f.required} value={row} checked={*required}>
                         {t.blueprint_required_3()}
                     </label>
-                    <button type="submit" class={(Small, Danger)} name={f.rerow} value={row} formnovalidate>
+                    <button type="submit" class={small::destructive()} name={f.rerow} value={row} formnovalidate>
                         {t.blueprint_remove()}
                     </button>
                 </div>
             }
             <div>
-                <button type="submit" class={(Small, Secondary)} name={f.rerow} value="add" formnovalidate>
+                <button type="submit" class={small::outline()} name={f.rerow} value="add" formnovalidate>
                     {t.blueprint_add_rule()}
                 </button>
             </div>
             <div class={Footer}>
-                <button type="submit">{t.blueprint_save_3()}</button>
+                <button type="submit" class={primary()}>{t.blueprint_save_3()}</button>
             </div>
         </form>
     }
@@ -738,7 +741,7 @@ pub fn DimensionRulesForm<'a, I: Id + AttrValue + Copy>(
                             <input type="checkbox" name={f.required} value={row} checked={rule.required}>
                             {t.blueprint_required_4()}
                         </label>
-                        <button type="submit" class={(Small, Danger)} name={f.rerow} value={row} formnovalidate>
+                        <button type="submit" class={small::destructive()} name={f.rerow} value={row} formnovalidate>
                             {t.blueprint_remove_2()}
                         </button>
                     </div>
@@ -753,12 +756,12 @@ pub fn DimensionRulesForm<'a, I: Id + AttrValue + Copy>(
                 </fieldset>
             }
             <div>
-                <button type="submit" class={(Small, Secondary)} name={f.rerow} value="add" formnovalidate>
+                <button type="submit" class={small::outline()} name={f.rerow} value="add" formnovalidate>
                     {t.blueprint_add_rule_2()}
                 </button>
             </div>
             <div class={Footer}>
-                <button type="submit">{t.blueprint_save_4()}</button>
+                <button type="submit" class={primary()}>{t.blueprint_save_4()}</button>
             </div>
         </form>
     }
@@ -800,19 +803,19 @@ pub fn OptionForm<'a, I: Id + AttrValue + Copy>(
                             <span class={Label}>{t.dimension_label()}</span>
                             <input type="text" name={f.label_value} value={*value}>
                         </label>
-                        <button type="submit" class={(Small, Danger)} name={f.relabel} value={row} formnovalidate>
+                        <button type="submit" class={small::destructive()} name={f.relabel} value={row} formnovalidate>
                             {t.dimension_remove()}
                         </button>
                     </div>
                 }
                 <div>
-                    <button type="submit" class={(Small, Secondary)} name={f.relabel} value="add" formnovalidate>
+                    <button type="submit" class={small::outline()} name={f.relabel} value="add" formnovalidate>
                         {t.dimension_add_label()}
                     </button>
                 </div>
             </fieldset>
             <div class={Footer}>
-                <button type="submit">{submit}</button>
+                <button type="submit" class={primary()}>{submit}</button>
             </div>
         </form>
     }
@@ -828,7 +831,7 @@ pub fn ReorderForm<'a, I: Id + AttrValue + Copy>(t: Cat, id: I, action: &'a str,
             {form.errors.form_message()}
             <Input label={t.dimension_option_ids()} name={f.option_ids} value={&i.option_ids} errors={&e} />
             <div class={Footer}>
-                <button type="submit">{t.dimension_save_2()}</button>
+                <button type="submit" class={primary()}>{t.dimension_save_2()}</button>
             </div>
         </form>
     }

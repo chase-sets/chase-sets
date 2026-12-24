@@ -23,7 +23,7 @@ use crate::{
         url,
     },
     text::{Cat, Pilot},
-    views::{Draft, LiveStatus, LiveWords},
+    views::{Draft, LiveStatus, LiveWords, small},
 };
 
 /// How many records a preview or a result lists (admin-web's dialogs show the first 20).
@@ -278,7 +278,7 @@ fn ItemChanges<'a>(t: Cat, query: &'a url::ItemQuery, pending: Pending) -> impl 
                         for (name, value) in &kept {
                             <input type="hidden" name={*name} value={value.as_str()}>
                         }
-                        <button type="submit" class={Small}>{t.realtime_reload()}</button>
+                        <button type="submit" class={small::primary()}>{t.realtime_reload()}</button>
                     </form>
                 </div>
             }
@@ -347,7 +347,7 @@ pub fn item_rows<'a>(
 fn DraftsButton<'a>(t: Cat, action: &'a str) -> impl Render {
     let f = ItemBulkInput::FIELDS;
     html! {
-        <button type="submit" class={(Small, Danger)} name={f.mode} value="ids" formaction={action} data-checked>
+        <button type="submit" class={small::destructive()} name={f.mode} value="ids" formaction={action} data-checked>
             {t.item_list_remove_drafts_from_selected()}
         </button>
     }
@@ -427,7 +427,7 @@ pub fn ItemForm<'a, I: Id + AttrValue + Copy>(t: Cat, id: I, action: &'a str, fo
             <Input label={t.item_list_language_code()} name={f.language_code} value={&form.input.language_code} errors={&e} />
             <Input label={t.item_list_description()} name={f.description} value={&form.input.description} errors={&e} />
             <div class={Footer}>
-                <button type="submit" class={Small}>{t.item_list_create()}</button>
+                <button type="submit" class={small::primary()}>{t.item_list_create()}</button>
             </div>
         </form>
     }
@@ -548,8 +548,8 @@ pub fn ItemPreviewDialog<'a>(
                 <input type="hidden" name={f.category_id} value={&input.category_id}>
                 <input type="hidden" name={f.tags} value={&input.tags}>
                 <div class={Footer}>
-                    <button type="submit" class={Small} disabled={!ready}>{confirm_label}</button>
-                    <button type="button" class={(Small, Secondary)} command="close" commandfor={ids::PREVIEW_DIALOG}>
+                    <button type="submit" class={small::primary()} disabled={!ready}>{confirm_label}</button>
+                    <button type="button" class={small::outline()} command="close" commandfor={ids::PREVIEW_DIALOG}>
                         {t.item_list_cancel()}
                     </button>
                 </div>
@@ -667,10 +667,10 @@ pub fn DraftsDialog<'a>(
                     <input type="hidden" name={f.ids} value={id}>
                 }
                 <div class={Footer}>
-                    <button type="submit" class={(Small, Danger)} disabled={!ready}>
+                    <button type="submit" class={small::destructive()} disabled={!ready}>
                         {t.item_list_remove_drafts()}
                     </button>
-                    <button type="button" class={(Small, Secondary)} command="close" commandfor={ids::PREVIEW_DIALOG}>
+                    <button type="button" class={small::outline()} command="close" commandfor={ids::PREVIEW_DIALOG}>
                         {t.item_list_cancel()}
                     </button>
                 </div>
@@ -707,7 +707,7 @@ pub fn ItemJobOutcome<'a>(t: Cat, job: &'a Job<serde_json::Value>) -> impl Rende
                                 <input type="hidden" name={f.ids} value={id}>
                             }
                             <div class={Footer}>
-                                <button type="submit" class={Small}>{t.item_list_retry_failed_items()}</button>
+                                <button type="submit" class={small::primary()}>{t.item_list_retry_failed_items()}</button>
                             </div>
                         </form>
                     }

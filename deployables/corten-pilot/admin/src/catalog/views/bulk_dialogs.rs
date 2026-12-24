@@ -10,6 +10,7 @@ use crate::{
         form::BulkInput,
     },
     text::{Cat, Pilot},
+    views::small,
 };
 
 /// How many records a preview or a result lists (admin-web's dialog shows the first 20).
@@ -60,8 +61,8 @@ pub fn PreviewDialog<'a>(t: Cat, p: Pilot, shown: Previewed<'a>) -> impl Patch {
                     <input type="hidden" name={f.ids} value={id}>
                 }
                 <div class={Footer}>
-                    <button type="submit" class={Small} disabled={!ready}>{t.bulk_confirm()}</button>
-                    <button type="button" class={(Small, Secondary)} command="close" commandfor={ids::PREVIEW_DIALOG}>
+                    <button type="submit" class={small::primary()} disabled={!ready}>{t.bulk_confirm()}</button>
+                    <button type="button" class={small::outline()} command="close" commandfor={ids::PREVIEW_DIALOG}>
                         {t.bulk_cancel()}
                     </button>
                 </div>

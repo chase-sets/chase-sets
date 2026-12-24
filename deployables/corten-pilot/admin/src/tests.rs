@@ -3063,35 +3063,50 @@ async fn a_stacked_rows_action_is_a_44px_touch_target_at_phone_width() {
     }
 }
 /// The admin's small buttons and button links take the theme's small control height (44px, the design
-/// system's) below the wide breakpoint, as admin-web's controls do at its default density; wider,
-/// their compact sizes stay.
+/// system's) below the wide breakpoint, as admin-web's controls do at its default density. The kit's
+/// small Button has it at every width, so a sheet that uses that Button sets no height of its own; the
+/// links and close buttons still drawn by a page keep their compact sizes on a wide screen.
 #[test]
 fn the_admins_small_buttons_are_44px_touch_targets_at_phone_width() {
+    let kit = include_str!("../../platform/src/ui/button.css");
+    let small = kit.lines().find(|line| line.starts_with(".sm {")).expect("the kit has a small Button");
+    assert!(small.contains("min-height: var(--control-height-sm);"), "{small}");
+    let sizes = kit.matches(".sm").count();
+    assert_eq!(sizes, 1, "no other rule, in a media query or not, changes the small Button");
+
+    let kits = [
+        ("projections/views/console_page.css", include_str!("projections/views/console_page.css")),
+        ("catalog/views/attention_panel.css", include_str!("catalog/views/attention_panel.css")),
+        ("growth/views/google_shopping_page.css", include_str!("growth/views/google_shopping_page.css")),
+        ("catalog/views/bulk_rows.css", include_str!("catalog/views/bulk_rows.css")),
+        ("providers/views/providers_page.css", include_str!("providers/views/providers_page.css")),
+        ("growth/views/promo_page.css", include_str!("growth/views/promo_page.css")),
+        ("policy_console/views/policy_console_page.css", include_str!("policy_console/views/policy_console_page.css")),
+        ("catalog/views/catalog_dialog.css", include_str!("catalog/views/catalog_dialog.css")),
+        ("catalog/views/detail_page.css", include_str!("catalog/views/detail_page.css")),
+        ("commerce/views/wallet_page.css", include_str!("commerce/views/wallet_page.css")),
+        ("catalog/views/item_form.css", include_str!("catalog/views/item_form.css")),
+        ("catalog/views/item_page.css", include_str!("catalog/views/item_page.css")),
+        ("catalog/views/preview_dialog.css", include_str!("catalog/views/preview_dialog.css")),
+        ("catalog/views/scope_page.css", include_str!("catalog/views/scope_page.css")),
+        ("catalog/views/sync_batch_page.css", include_str!("catalog/views/sync_batch_page.css")),
+    ];
+    for (file, css) in kits {
+        for rule in css.split('}') {
+            let Some((selector, body)) = rule.rsplit_once('{') else { continue };
+            let names_a_button = selector
+                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_'))
+                .any(|part| matches!(part, "button" | ".button" | ".small" | ".compact" | ".secondary" | ".small.button"));
+            assert!(!(names_a_button && body.contains("height:")), "{file}: {selector} sizes the kit's Button");
+        }
+    }
+
     let sheets = [
         ("operations/views/attention_page.css", include_str!("operations/views/attention_page.css"), ".open"),
         ("views/live_status.css", include_str!("views/live_status.css"), ".reload"),
         ("projections/views/detail_sheet.css", include_str!("projections/views/detail_sheet.css"), ".close"),
-        ("projections/views/console_page.css", include_str!("projections/views/console_page.css"), ".compact"),
         ("views/policy_sheet.css", include_str!("views/policy_sheet.css"), ".close"),
-        ("catalog/views/attention_panel.css", include_str!("catalog/views/attention_panel.css"), ".small"),
-        ("growth/views/google_shopping_page.css", include_str!("growth/views/google_shopping_page.css"), ".small.button"),
-        ("catalog/views/bulk_rows.css", include_str!("catalog/views/bulk_rows.css"), ".small"),
-        ("providers/views/providers_page.css", include_str!("providers/views/providers_page.css"), ".button"),
-        ("growth/views/promo_page.css", include_str!("growth/views/promo_page.css"), ".small"),
-        (
-            "policy_console/views/policy_console_page.css",
-            include_str!("policy_console/views/policy_console_page.css"),
-            ".table .button",
-        ),
-        ("catalog/views/catalog_dialog.css", include_str!("catalog/views/catalog_dialog.css"), ".small"),
-        ("catalog/views/detail_page.css", include_str!("catalog/views/detail_page.css"), ".small"),
-        ("commerce/views/wallet_page.css", include_str!("commerce/views/wallet_page.css"), ".small"),
-        ("catalog/views/item_form.css", include_str!("catalog/views/item_form.css"), ".small"),
         ("catalog/views/item_page.css", include_str!("catalog/views/item_page.css"), ".link"),
-        ("catalog/views/item_page.css", include_str!("catalog/views/item_page.css"), ".small"),
-        ("catalog/views/preview_dialog.css", include_str!("catalog/views/preview_dialog.css"), ".small"),
-        ("catalog/views/scope_page.css", include_str!("catalog/views/scope_page.css"), ".small"),
-        ("catalog/views/sync_batch_page.css", include_str!("catalog/views/sync_batch_page.css"), ".small"),
     ];
     for (file, css, selector) in sheets {
         let phone = css.split("@media").skip(1).any(|block| {
@@ -4771,12 +4786,15 @@ async fn the_attention_queue_sits_above_the_scopes_with_its_counts_and_items() {
     );
     assert!(html.contains(r#"<dialog id="attention-sheet"></dialog>"#), "the sheet is drawn when opened: {html}");
     assert!(
-        html.contains(r#"value="h1"><button type="submit" class="attention-panel__small">Accept</button>"#),
+        html.contains(r#"value="h1"><button type="submit" class="button__button button__outline button__sm">Accept</button>"#),
         "a candidate with its target: {html}"
     );
     assert!(
-        html.contains(r#"value="h2"><button type="submit" class="attention-panel__small" disabled>Accept</button>"#)
-            && html.contains(r#"value="Reject"><button type="submit" class="attention-panel__small" disabled>Reject</button>"#),
+        html.contains(
+            r#"value="h2"><button type="submit" class="button__button button__outline button__sm" disabled>Accept</button>"#
+        ) && html.contains(
+            r#"value="Reject"><button type="submit" class="button__button button__outline button__sm" disabled>Reject</button>"#
+        ),
         "a candidate whose target is missing cannot be accepted or rejected: {html}"
     );
 
@@ -4789,7 +4807,7 @@ async fn the_attention_queue_sits_above_the_scopes_with_its_counts_and_items() {
 
     let (_, _, html) = pilot.send(get("/catalog/scopes", Some("catalog-viewer"))).await;
     assert!(
-        html.contains(r#"<button type="submit" class="attention-panel__small" disabled>Accept</button>"#),
+        html.contains(r#"<button type="submit" class="button__button button__outline button__sm" disabled>Accept</button>"#),
         "a viewer may not act: {html}"
     );
 }

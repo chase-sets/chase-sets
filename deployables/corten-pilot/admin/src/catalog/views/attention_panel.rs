@@ -26,7 +26,7 @@ use crate::{
         scopes::url::{AttentionDone, ScopeQuery, Scopes},
     },
     text::{Cat, Pilot},
-    views::{Draft, link_to},
+    views::{Draft, link_to, small},
 };
 
 fn severity(t: Cat, severity: Severity) -> (&'static str, Tone) {
@@ -325,7 +325,7 @@ fn AttentionRow<'a>(t: Cat, query: &'a ScopeQuery, item: &'a AttentionItem, mana
                 <div class={Actions}>
                     <button
                         type="submit"
-                        class={(Small, Secondary)}
+                        class={small::primary()}
                         aria-describedby={&description}
                         form={ids::ATTENTION_OPEN}
                         name="item"
@@ -366,7 +366,7 @@ fn CommandButton<'a>(t: Cat, query: &'a ScopeQuery, resolution: &'a Resolution, 
                 if resolution.requires_reason {
                     <input type="hidden" name="reason" value={&label}>
                 }
-                <button type="submit" class={Small} disabled={!manage || resolution.unavailable}>{&label}</button>
+                <button type="submit" class={small::outline()} disabled={!manage || resolution.unavailable}>{&label}</button>
             </form>
         }
     }
@@ -485,7 +485,7 @@ pub fn ParkForm<'a, I: Id + AttrValue + Copy>(
                 </label>
                 {e.message(f.reason)}
             </div>
-            <button type="submit" class={(Small, Secondary)} disabled={!manage}>{submit}</button>
+            <button type="submit" class={small::primary()} disabled={!manage}>{submit}</button>
         </form>
     }
 }
@@ -541,7 +541,7 @@ pub fn AttentionBanner<'a>(
                     if let Some(key) = parked {
                         <form method="post" action={&restore} data-patch>
                             <input type="hidden" name={f.item_key} value={key}>
-                            <button type="submit" class={(Small, Secondary)} disabled={!manage}>
+                            <button type="submit" class={small::primary()} disabled={!manage}>
                                 {t.attention_action_restore()}
                             </button>
                         </form>

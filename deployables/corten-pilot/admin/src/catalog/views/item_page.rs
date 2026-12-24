@@ -11,7 +11,10 @@ use corten::{
     prelude::*,
     view::{AttrValue, Id},
 };
-use platform::ui::table::TableLayout;
+use platform::{
+    buttons::{outline, primary},
+    ui::table::TableLayout,
+};
 use serde_json::Value;
 
 use super::{
@@ -32,7 +35,7 @@ use crate::{
         url::{self, item as at},
     },
     text::{Cat, Pilot},
-    views::link_to,
+    views::{link_to, small},
 };
 
 const DASH: &str = "\u{2014}";
@@ -612,7 +615,7 @@ pub fn RowForm<'a>(
             for (name, value) in hidden {
                 <input type="hidden" name={*name} value={*value}>
             }
-            <button type="submit" class={(Small, Danger)}>{label}</button>
+            <button type="submit" class={small::destructive()}>{label}</button>
             {errors.form_message()}
         </form>
     }
@@ -651,7 +654,7 @@ fn FieldValues<'a>(
         <ItemPage title={t.item_field_values()}>
             if editable {
                 <form class={Opener} method="get" action={&open} data-patch>
-                    <button type="submit" class={Small}>{t.item_set_field_value()}</button>
+                    <button type="submit" class={small::primary()}>{t.item_set_field_value()}</button>
                 </form>
             }
             if rows.is_empty() {
@@ -839,7 +842,7 @@ pub fn ContentsPart<'a>(
                     if editable && screen.contents.is_some() {
                         <form class={Opener} method="get" action={&add} data-patch>
                             <input type="hidden" name={VersionInput::FIELDS.expected_version} value={&version}>
-                            <button type="submit" class={Small}>{t.item_add_content_line()}</button>
+                            <button type="submit" class={small::primary()}>{t.item_add_content_line()}</button>
                         </form>
                     }
                     <LineTable
@@ -1171,11 +1174,11 @@ pub fn PublishForm<'a>(t: Cat, id: &'a str, form: &'a Draft<PublishInput>, readi
             }
             <div class={Footer}>
                 if readiness.retryable || !form.errors.is_empty() {
-                    <button type="submit" class={Secondary} formmethod="get" formnovalidate>
+                    <button type="submit" class={outline()} formmethod="get" formnovalidate>
                         {t.item_recheck_display_identity()}
                     </button>
                 }
-                <button type="submit">{t.item_publish_2()}</button>
+                <button type="submit" class={primary()}>{t.item_publish_2()}</button>
             </div>
         </form>
     }
@@ -1196,7 +1199,7 @@ pub fn IdForm<'a, I: Id + AttrValue + Copy>(
         <form class={Form} id={id} method="post" action={action} data-patch>
             {form.errors.form_message()}
             <Input label={label} name={f.id} value={&form.input.id} errors={&e} />
-            <div class={Footer}><button type="submit">{submit}</button></div>
+            <div class={Footer}><button type="submit" class={primary()}>{submit}</button></div>
         </form>
     }
 }
@@ -1285,7 +1288,7 @@ pub fn FieldValueForm<'a>(t: Cat, id: &'a str, form: &'a Draft<FieldValueInput>,
                 <span class={Muted}>{t.item_value_description()}</span>
                 {e.message(f.value)}
             </div>
-            <div class={Footer}><button type="submit">{t.item_set()}</button></div>
+            <div class={Footer}><button type="submit" class={primary()}>{t.item_set()}</button></div>
         </form>
     }
 }
@@ -1300,7 +1303,7 @@ pub fn MetadataForm<'a>(t: Cat, id: &'a str, form: &'a Draft<MetadataInput>) -> 
             {form.errors.form_message()}
             <Input label={t.item_language_code()} name={f.language_code} value={&i.language_code} errors={&e} />
             <Input label={t.item_description()} name={f.description} value={&i.description} errors={&e} />
-            <div class={Footer}><button type="submit">{t.item_save()}</button></div>
+            <div class={Footer}><button type="submit" class={primary()}>{t.item_save()}</button></div>
         </form>
     }
 }
@@ -1331,7 +1334,7 @@ pub fn ListForm<'a, I: Id + AttrValue + Copy>(
             } else {
                 <Input label={label} name={f.text} value={&i.text} errors={&e} />
             }
-            <div class={Footer}><button type="submit">{submit}</button></div>
+            <div class={Footer}><button type="submit" class={primary()}>{submit}</button></div>
         </form>
     }
 }
@@ -1360,7 +1363,7 @@ pub fn FallbackForm<'a>(t: Cat, id: &'a str, form: &'a Draft<FallbackInput>) -> 
                 </label>
                 {e.message(f.variants)}
             </div>
-            <div class={Footer}><button type="submit">{t.item_save_4()}</button></div>
+            <div class={Footer}><button type="submit" class={primary()}>{t.item_save_4()}</button></div>
         </form>
     }
 }
@@ -1393,7 +1396,7 @@ pub fn ReferenceForm<'a, I: Id + AttrValue + Copy>(
                     >
                 </label>
             }
-            <div class={Footer}><button type="submit">{t.item_link()}</button></div>
+            <div class={Footer}><button type="submit" class={primary()}>{t.item_link()}</button></div>
         </form>
     }
 }
@@ -1483,7 +1486,7 @@ pub fn ContentForm<'a>(t: Cat, id: &'a str, form: &'a Draft<ContentLineInput>, c
             </label>
             <Input label={t.item_quantity()} name={f.quantity} value={&i.quantity} errors={&e} />
             <input type="hidden" name={f.expected_version} value={&i.expected_version}>
-            <div class={Footer}><button type="submit">{t.item_add_content_line()}</button></div>
+            <div class={Footer}><button type="submit" class={primary()}>{t.item_add_content_line()}</button></div>
         </form>
     }
 }
