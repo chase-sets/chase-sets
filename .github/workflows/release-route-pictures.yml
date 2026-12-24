@@ -2,7 +2,8 @@ name: Release Route Pictures
 
 # After a release, draws every page and state in packages/design-system/ROUTE_VISUAL_CONTRACT.json from the
 # released code and keeps the pictures. The pages run against the pilot's own test fixtures on this runner:
-# nothing here reads staging or production. No release or merge waits for it.
+# nothing here reads staging or production. No release or merge waits for it. A release that lands while
+# another is being drawn waits, and only the newest waiting one is drawn.
 on:
   workflow_run:
     workflows: [Platform Deploy]
@@ -17,27 +18,54 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  pictures:
-    name: Release Route Pictures
+  released:
+    name: Find the Released Commit
     # A staging recovery releases nothing to production.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.display_title == 'Platform Deploy')
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      commit: ${{ steps.release.outputs.commit }}
+      pictured: ${{ steps.release.outputs.pictured }}
+    steps:
+      # The deployed marker, not the deploy run's own commit, which can be a later main than it released. A
+      # deploy run that changed nothing leaves it where it was, and its pictures are already kept. A run by
+      # hand draws them again.
+      - name: Read the released commit and whether its pictures are kept
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/production" --jq .object.sha)"
+          pictured=false
+          if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then
+            kept="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=route-pictures-$commit&per_page=100" \
+              --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)] | length')"
+            if [ "$kept" -gt 0 ]; then pictured=true; fi
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "pictured=$pictured" >> "$GITHUB_OUTPUT"
+
+  pictures:
+    name: Release Route Pictures
+    needs: released
+    if: needs.released.outputs.pictured == 'false'
+    runs-on: ubuntu-24.04
+    # More than its limited steps together, so a slow run still keeps the pictures it took.
+    timeout-minutes: 90
     permissions:
       contents: read
     steps:
-      # The deployed marker, not the deploy run's own commit, which can be a later main than it released.
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
-          ref: production
+          ref: ${{ needs.released.outputs.commit }}
           persist-credentials: false
-
-      - name: Read the released commit
-        id: release
-        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - uses: ./.github/actions/setup-pnpm-workspace
         with:
@@ -97,7 +125,7 @@ jobs:
       - name: Check that every page and state was pictured
         id: complete
         env:
-          RELEASED: ${{ steps.release.outputs.commit }}
+          RELEASED: ${{ needs.released.outputs.commit }}
         run: |
           node deployables/corten-pilot/scripts/validate-route-evidence.mjs "$RELEASED" \
             artifacts/corten-pilot/routes/public/manifest.json \
@@ -107,7 +135,9 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: route-pictures-${{ steps.release.outputs.commit }}-${{ github.run_attempt }}${{ steps.complete.outcome != 'success' && '-incomplete' || '' }}
+          # The whole set has the commit's own name, which the first job looks for.
+          name: route-pictures-${{ needs.released.outputs.commit }}${{ steps.complete.outcome != 'success' && format('-incomplete-{0}', github.run_attempt) || '' }}
+          overwrite: true
           path: artifacts/corten-pilot/routes
           if-no-files-found: warn
           retention-days: 14

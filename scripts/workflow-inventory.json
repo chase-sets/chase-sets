@@ -22064,11 +22064,11 @@
         {
           "id": "pictures",
           "name": "Release Route Pictures",
-          "needs": [],
-          "if": "github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.display_title == 'Platform Deploy')",
+          "needs": ["released"],
+          "if": "needs.released.outputs.pictured == 'false'",
           "uses": null,
           "runsOn": "ubuntu-24.04",
-          "timeoutMinutes": 75,
+          "timeoutMinutes": 90,
           "environment": null,
           "permissions": {
             "contents": "read"
@@ -22082,16 +22082,7 @@
               "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
               "run": false,
               "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": "release",
-              "name": "Read the released commit",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
+              "outputReferences": ["needs.released.outputs.commit"],
               "artifact": null
             },
             {
@@ -22172,7 +22163,7 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.release.outputs.commit"],
+              "outputReferences": ["needs.released.outputs.commit"],
               "artifact": null
             },
             {
@@ -22181,15 +22172,46 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "${{ !cancelled() }}",
-              "outputReferences": ["steps.release.outputs.commit"],
+              "outputReferences": ["needs.released.outputs.commit"],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
-                "name": "route-pictures-${{ steps.release.outputs.commit }}-${{ github.run_attempt }}${{ steps.complete.outcome != 'success' && '-incomplete' || '' }}",
+                "name": "route-pictures-${{ needs.released.outputs.commit }}${{ steps.complete.outcome != 'success' && format('-incomplete-{0}', github.run_attempt) || '' }}",
                 "path": "artifacts/corten-pilot/routes",
                 "ifNoFilesFound": "warn",
                 "runId": null
               }
+            }
+          ],
+          "secretReferences": []
+        },
+        {
+          "id": "released",
+          "name": "Find the Released Commit",
+          "needs": [],
+          "if": "github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.display_title == 'Platform Deploy')",
+          "uses": null,
+          "runsOn": "ubuntu-24.04",
+          "timeoutMinutes": 5,
+          "environment": null,
+          "permissions": {
+            "actions": "read",
+            "contents": "read"
+          },
+          "strategyKeys": [],
+          "outputs": {
+            "commit": "${{ steps.release.outputs.commit }}",
+            "pictured": "${{ steps.release.outputs.pictured }}"
+          },
+          "steps": [
+            {
+              "id": "release",
+              "name": "Read the released commit and whether its pictures are kept",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
             }
           ],
           "secretReferences": []
