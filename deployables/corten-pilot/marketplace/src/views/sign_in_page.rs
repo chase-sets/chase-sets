@@ -231,7 +231,7 @@ fn Challenge<'a>(p: Pilot, screen: &'a SignInScreen, identifier: &'a str, method
     };
     html! {
         if methods.len() > 1 {
-            <nav class={SegmentedLinks { width: SegmentedWidth::Fill }} aria-label={p.sign_in_method()}>
+            <nav class={(SegmentedLinks { width: SegmentedWidth::Fill }, Methods)} aria-label={p.sign_in_method()}>
                 for choice in methods {
                     <a
                         href={url::SignIn { ask: ask.with_method(*choice) }}
@@ -412,7 +412,7 @@ pub fn RegisterPage<'a>(p: Pilot, screen: &'a RegisterScreen) -> impl Render {
             }
             <section class={(panel(), Body)}>
                 <nav
-                    class={SegmentedLinks { width: SegmentedWidth::Fill }}
+                    class={(SegmentedLinks { width: SegmentedWidth::Fill }, Methods)}
                     aria-label={p.sign_in_register_method()}
                     on:connect={analytics::watch(signal, method.key(), screen.opened)}
                 >
@@ -639,7 +639,7 @@ pub fn InvitePage<'a>(p: Pilot, screen: &'a InviteScreen) -> impl Render {
                             <Refused title={p.sign_in_join_failed()} text={p.sign_in_join_failed_about()} />
                         }
                         <section class={(panel(), Body)}>
-                            <nav class={SegmentedLinks { width: SegmentedWidth::Fill }} aria-label={p.sign_in_register_method()}>
+                            <nav class={(SegmentedLinks { width: SegmentedWidth::Fill }, Methods)} aria-label={p.sign_in_register_method()}>
                                 for choice in invite::Method::ALL {
                                     <a
                                         href={url::Invite { id: &screen.id, invited: screen.invited.with_method(choice) }}

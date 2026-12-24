@@ -104,8 +104,17 @@ pub fn AccountPage<'a>(t: AccountMsg, reviews: ReviewsMsg, p: Pilot, screen: &'a
             if account.status != "active" {
                 <Unavailable t={t} account={Some(account)} />
             } else {
-                <Head t={t} p={p} account={account} name={name} />
-                <Chips t={t} screen={screen} />
+                <section
+                    class={(CardPanel { size: CardSize::Md, surface: CardSurface::Raised }, HeadPanel)}
+                    aria-labelledby="account-name"
+                >
+                    <Head t={t} p={p} account={account} name={name} />
+                    <Chips t={t} screen={screen} />
+                    <div class={Notes}>
+                        <a href={&on_marketplace("/help/buying/order-protection")}>{p.account_protected()}</a>
+                        <a class={Aside} href={&on_marketplace("/contact")}>{p.account_report()}</a>
+                    </div>
+                </section>
                 <Listings t={t} p={p} account={account} />
                 if reviewed(account) || !account.listings.is_empty() {
                     <Reviews reviews={reviews} p={p} screen={screen} name={name} />
@@ -172,7 +181,7 @@ fn BrowseLink(t: AccountMsg) -> impl Render {
 }
 
 /// Who the account is: its name and badges, what it is selling, how it is rated as a seller and since
-/// when, that its orders are protected, and the way to report it.
+/// when.
 #[component(css = AccountPage)]
 fn Head<'a>(t: AccountMsg, p: Pilot, account: &'a PublicAccount, name: &'a str) -> impl Render {
     let seller = account.as_seller();
@@ -189,11 +198,7 @@ fn Head<'a>(t: AccountMsg, p: Pilot, account: &'a PublicAccount, name: &'a str) 
         _ => t.badges_founder().to_owned(),
     });
     html! {
-        <section
-            id={AccountHeadId}
-            class={(CardPanel { size: CardSize::Md, surface: CardSurface::Raised }, HeadPanel)}
-            aria-labelledby="account-name"
-        >
+        <div id={AccountHeadId} class={HeadPanel}>
             <div class={Names}>
                 <h1 id="account-name" class={Title}>{name}</h1>
                 if account.badges.iter().any(|b| b == "trusted-seller") {
@@ -219,15 +224,12 @@ fn Head<'a>(t: AccountMsg, p: Pilot, account: &'a PublicAccount, name: &'a str) 
                     </div>
                 }
             </dl>
-            <div class={Notes}>
-                <a href={&on_marketplace("/help/buying/order-protection")}>{p.account_protected()}</a>
-                <a class={Aside} href={&on_marketplace("/contact")}>{p.account_report()}</a>
-            </div>
-        </section>
+        </div>
     }
 }
 
-/// The seller's chips (`BehavioralMetricsChipRow`): each only when the API says its rate is
+/// The seller's chips (`BehavioralMetricsChipRow`), in the head's card but outside what a live change
+/// draws again, as that read does not have them: each only when the API says its rate is
 /// confidently good; nothing when none is.
 #[component(css = AccountPage)]
 fn Chips<'a>(t: AccountMsg, screen: &'a AccountScreen) -> impl Render {

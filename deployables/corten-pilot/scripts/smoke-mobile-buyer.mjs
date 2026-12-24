@@ -1869,7 +1869,7 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
   // Nobody signed in: the ways in, each with one next step.
   await look([
     ["sign-in", "/sign-in?returnTo=%2Faccount%2Fcart", "Sign in"],
-    ["sign-in-password", "/sign-in?signInIdentifier=%2B15550100&signInMethod=password", "Sign in"],
+    ["sign-in-password", "/sign-in?signInIdentifier=buyer%40example.test&signInMethod=password", "Sign in"],
     ["register", "/register?returnTo=%2Faccount%2Fcart", "Create your account"],
     ["register-password", "/register?registrationMethod=password", "Create your account"],
     ["account-public", "/accounts/chase-sets", "Chase Sets"],

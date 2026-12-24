@@ -3132,7 +3132,7 @@ fn public_accounts(method: &Method, path: &str, session: &str, body: &str) -> Op
             a["listings"] = json!([listing("lst_psa_8", "psa-8", "CHI-ANNEX-2"), listing("lst_stl", "stl-copy", "STL-1")]);
             Json(a).into_response()
         }
-        "quiet" => Json(account("quiet", "acc_quiet", "active")).into_response(),
+        "quiet" | "acc_quiet" => Json(account("quiet", "acc_quiet", "active")).into_response(),
         "closed" => Json(account("closed", "acc_closed", "closed")).into_response(),
         "down" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         _ => refusal(StatusCode::NOT_FOUND, "not_found", "Account not found."),
