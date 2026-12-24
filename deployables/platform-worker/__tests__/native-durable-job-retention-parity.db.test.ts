@@ -562,7 +562,7 @@ it.skipIf(!config)(
           await ids(inventory, "SELECT batch_id FROM inventory_import_batches WHERE status='expired' ORDER BY 1"),
         ).toEqual(["audited", "expired"]);
         expect(
-          await ids(inventory, "SELECT input_id || ' ' || reason FROM inventory_import_source_cleanup ORDER BY 1"),
+          await ids(inventory, "SELECT input_id || ' ' || reason FROM inventory_import_source_cleanup ORDER BY input_id COLLATE \"C\""),
         ).toEqual([
           "in-audited earlier",
           "in-committed precommit-resume-window-expired",
