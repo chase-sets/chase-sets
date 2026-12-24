@@ -113,6 +113,9 @@ infrastructure/**/target
 !bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner/**/*.rs
 !bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner/**/Cargo.toml
 !bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner/**/Cargo.lock
+!bounded-contexts/channels/features/ebay-account-deletion/api/receipt-expiry-runner/**/*.rs
+!bounded-contexts/channels/features/ebay-account-deletion/api/receipt-expiry-runner/**/Cargo.toml
+!bounded-contexts/channels/features/ebay-account-deletion/api/receipt-expiry-runner/**/Cargo.lock
 !bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/*.rs
 !bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/Cargo.toml
 !bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/Cargo.lock
@@ -715,6 +718,7 @@ bounded-contexts/catalog/features/source-observations/read-model/source-observat
 bounded-contexts/channels/features/connection-health/api/connection-health-runner/**/target
 bounded-contexts/channels/features/connections/read-model/connection-runner/**/target
 bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner/**/target
+bounded-contexts/channels/features/ebay-account-deletion/api/receipt-expiry-runner/**/target
 bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/target
 bounded-contexts/channels/features/listing-composition/integrations/desired-state-runner/**/target
 bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner/**/target
