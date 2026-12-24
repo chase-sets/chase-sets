@@ -56,7 +56,6 @@ import {
   getSellerShipment,
   getShipmentForPostageRecovery,
   listStaleFulfillmentPostageLabelOperations,
-  listStaleFulfillmentPostageLabelVoidOperations,
   listSellerCommandCenterShipments,
   listSellerPackingSlips,
   listBuyerShipments,
@@ -267,10 +266,6 @@ export type FulfillmentShipmentServices = Readonly<{
     params?: Readonly<{ staleBefore?: string; staleAfterMs?: number; limit?: number }>,
     context?: EventStoreContext,
   ) => Promise<{ checked: number; attached: number; voided: number; failed: number }>;
-  reconcileStalePostageLabelVoids: (
-    params?: Readonly<{ staleBefore?: string; staleAfterMs?: number; limit?: number }>,
-    context?: EventStoreContext,
-  ) => Promise<{ checked: number; failed: number }>;
   listStalePostageOperationLocators: (
     params: Readonly<{
       staleBefore: string;
@@ -2680,29 +2675,6 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
 
         await recordOrphanedProviderLabelVoided(operation, recoveredLabel);
         result.voided += 1;
-      }
-
-      return result;
-    },
-    reconcileStalePostageLabelVoids: async (params = {}) => {
-      const staleBefore =
-        params.staleBefore ??
-        new Date(Date.now() - Math.max(1, params.staleAfterMs ?? 24 * 60 * 60 * 1000)).toISOString();
-      const operations = await listStaleFulfillmentPostageLabelVoidOperations(deps.db, {
-        staleBefore,
-        limit: params.limit,
-      });
-      const result = {
-        checked: operations.length,
-        failed: 0,
-      };
-
-      for (const operation of operations) {
-        await recordFulfillmentPostageLabelOperationFailed(deps.db, {
-          operationKey: operation.operation_key,
-          errorMessage: "Postage label void request is stale without a terminal provider refund status.",
-        });
-        result.failed += 1;
       }
 
       return result;

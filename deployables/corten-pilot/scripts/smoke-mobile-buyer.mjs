@@ -1851,6 +1851,25 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
   const audit = (part, name) => (js ? auditPanel(page, part, name, theme) : undefined);
   const show = (part) => part.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  // Tabbing down the page never leaves the control that has focus under the shell's top or bottom bar.
+  const tabsClear = async (from, name) => {
+    await from.focus();
+    let seen = 0;
+    for (; seen < 40; seen += 1) {
+      const covered = await page.evaluate(() => {
+        const el = document.activeElement;
+        if (!el?.closest("main")) return null;
+        const box = el.getBoundingClientRect();
+        const top = document.querySelector("[data-shell-header-box='painted']").getBoundingClientRect().bottom;
+        const bottom = document.querySelector(".market-nav__phone").getBoundingClientRect().top;
+        return box.bottom > bottom || (box.top < top && scrollY > 0) ? el.outerHTML.slice(0, 120) : "";
+      });
+      if (covered === null) break;
+      assert.equal(covered, "", name + ": a focused control is under a bar");
+      await page.keyboard.press("Tab");
+    }
+    assert(seen > 5, name + " was tabbed through, " + seen + " controls");
+  };
   const look = async (pages) => {
     for (const [name, path, heading] of pages) {
       await page.setViewportSize({ width: 390, height: 844 });
@@ -1906,6 +1925,7 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
   await expect(main.getByRole("radio", { checked: true })).toHaveCount(0);
   await main.getByLabel("2 out of 5 stars").check();
   await main.getByText("Was there a problem with this order?", { exact: true }).tap();
+  await tabsClear(main.getByLabel("2 out of 5 stars"), "writing a review");
   await main.getByLabel("Arrived damaged").check();
   await show(stars.first());
   await capture(page, "review-write-low", theme, js);

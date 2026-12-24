@@ -3,7 +3,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { hostedPrFiles, runStaticChecks } from "./check-static.mjs";
+import { hostedCandidateFiles, runStaticChecks } from "./check-static.mjs";
 import { buildMinimalProcessEnvironment } from "./lib/process.mjs";
 import { readJson, repoRoot } from "./lib/repo.mjs";
 
@@ -49,16 +49,20 @@ describe("static check entrypoint", () => {
     ["pull_request", ["scripts/.gitattributes"], false],
     ["pull_request", ["scripts/opaque-violation.data"], false],
     ["pull_request", [], false],
-    ["merge_group", ["scripts/check-structure/managed-postgres-client-policy.mjs"], false],
-    ["merge_group", ["README.md"], false],
+    ["merge_group", ["scripts/check-structure/managed-postgres-client-policy.mjs"], true],
+    ["merge_group", ["README.md"], true],
+    ["merge_group", ["README.md", "scripts/check-structure/run.mjs"], false],
+    ["merge_group", ["scripts/check-static.mjs"], false],
+    ["merge_group", ["pnpm-lock.yaml"], false],
+    ["merge_group", [], false],
     ["push", ["README.md"], false],
   ])(
     "keeps the structure scan and scopes only the extra mutation proof on %s %j",
     async (event, files, aggregateOnly) => {
       const run = vi.fn(() => 0);
-      const readPrFiles = vi.fn(() => files);
+      const readCandidateFiles = vi.fn(() => files);
       const env = { GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: event, GITHUB_JOB: "static-source" };
-      expect(await runStaticChecks(["--checks-only"], { run, acquire: vi.fn(), env, readPrFiles })).toBe(0);
+      expect(await runStaticChecks(["--checks-only"], { run, acquire: vi.fn(), env, readCandidateFiles })).toBe(0);
       const chain = readJson(path.join(repoRoot, "package.json")).scripts["verify:static"].split(" && ").slice(0, -1);
       expect(run.mock.calls).toEqual(
         chain.map((command) => [
@@ -67,18 +71,23 @@ describe("static check entrypoint", () => {
             : command.split(" ").slice(1),
         ]),
       );
-      expect(readPrFiles).toHaveBeenCalledTimes(event === "pull_request" ? 1 : 0);
+      expect(readCandidateFiles).toHaveBeenCalledTimes(event === "push" ? 0 : 1);
     },
   );
 
-  it("uses the first parent of the exact PR merge and sees both sides of a rename", () => {
-    const root = mkdtempSync(path.join(tmpdir(), "static-merge-"));
+  function gitFixture(prefix) {
+    const root = mkdtempSync(path.join(tmpdir(), prefix));
     const git = (...args) =>
       execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], {
         cwd: root,
         encoding: "utf8",
         windowsHide: true,
       }).trim();
+    return { root, git };
+  }
+
+  it("uses the first parent of the exact PR merge and sees both sides of a rename", () => {
+    const { root, git } = gitFixture("static-merge-");
     try {
       git("init", "-q", "-b", "main");
       const input = "scripts/check-structure/rule.mjs";
@@ -93,13 +102,41 @@ describe("static check entrypoint", () => {
       git("switch", "-q", "main");
       git("merge", "--no-ff", "-qm", "synthetic", "change");
       const env = {
+        GITHUB_EVENT_NAME: "pull_request",
         GITHUB_SHA: git("rev-parse", "HEAD"),
         GITHUB_REF: "refs/pull/1/merge",
         CHANGED_FILES_JSON: '["unrelated.md"]',
       };
-      expect(hostedPrFiles(env, root)).toEqual([input, "unrelated.md"]);
-      expect(hostedPrFiles({ ...env, GITHUB_SHA: git("rev-parse", "HEAD^2") }, root)).toEqual([]);
-      expect(hostedPrFiles({ ...env, GITHUB_REF: "refs/heads/main" }, root)).toEqual([]);
+      expect(hostedCandidateFiles(env, root)).toEqual([input, "unrelated.md"]);
+      expect(hostedCandidateFiles({ ...env, GITHUB_SHA: git("rev-parse", "HEAD^2") }, root)).toEqual([]);
+      expect(hostedCandidateFiles({ ...env, GITHUB_REF: "refs/heads/main" }, root)).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("compares a merge group with main, including the entries queued ahead of it", () => {
+    const { root, git } = gitFixture("static-group-");
+    const commit = (file) => {
+      writeFileSync(path.join(root, file), "fixture\n");
+      git("add", ".");
+      git("commit", "-qm", file);
+    };
+    try {
+      git("init", "-q", "-b", "main");
+      commit("base.md");
+      git("update-ref", "refs/remotes/origin/main", "HEAD");
+      const env = { GITHUB_EVENT_NAME: "merge_group", GITHUB_REF: "refs/heads/gh-readonly-queue/main/pr-2-fixture" };
+      expect(hostedCandidateFiles({ ...env, GITHUB_SHA: git("rev-parse", "HEAD") }, root)).toEqual([]);
+      commit("ahead.md");
+      commit("own.md");
+      env.GITHUB_SHA = git("rev-parse", "HEAD");
+      expect(hostedCandidateFiles(env, root)).toEqual(["ahead.md", "own.md"]);
+      expect(hostedCandidateFiles({ ...env, GITHUB_SHA: git("rev-parse", "HEAD^") }, root)).toEqual([]);
+      expect(hostedCandidateFiles({ ...env, GITHUB_REF: "refs/heads/main" }, root)).toEqual([]);
+      expect(hostedCandidateFiles({ ...env, GITHUB_REF: undefined }, root)).toEqual([]);
+      git("update-ref", "refs/remotes/origin/main", "HEAD^");
+      expect(hostedCandidateFiles(env, root)).toEqual(["own.md"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -115,7 +152,7 @@ describe("static check entrypoint", () => {
       acquire: vi.fn(),
       env,
       loadPackage: () => pkg,
-      readPrFiles: () => ["README.md"],
+      readCandidateFiles: () => ["README.md"],
     });
     expect(run).toHaveBeenCalledWith(["run", "check:structure"]);
   });
