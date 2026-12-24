@@ -30,7 +30,7 @@ import {
   nativeJobSchedules,
   nativeJobSends,
   nativeJobVariable,
-  nativeJobWaits,
+  nativeJobRunsApart,
   validNativeEasyPostAccount,
   validNativeEmail,
   validNativeStripeAccount,
@@ -460,10 +460,20 @@ describe("native scheduled jobs", () => {
     for (const apiKey of ["", "a key", "a:key", "key\n", "k\u00e9y"]) expect(valid({ apiKey }), apiKey).toBe(false);
   });
 
-  it("runs exactly the jobs that wait on another service beside the host's other passes", () => {
-    const waiting = (Object.keys(NATIVE_JOBS) as NativeJobName[]).filter(nativeJobWaits);
-    expect(waiting.filter((name) => !nativeJobSends(name))).toEqual([SWEEP, PURCHASES]);
-    expect(waiting.filter(nativeJobSends)).toHaveLength(10);
+  it("runs exactly the jobs that are long or wait on another service beside the host's other passes", () => {
+    const apart = (Object.keys(NATIVE_JOBS) as NativeJobName[]).filter(nativeJobRunsApart);
+    expect(apart.filter((name) => !nativeJobSends(name))).toEqual([
+      // Pricing's, each of which can go through every product.
+      "pricing.market-rollups-closer",
+      "pricing.repricing-drift-sweep",
+      "pricing.repricing-activity-digest",
+      "pricing.forecast-grading",
+      "pricing.market-estimates-closer",
+      "pricing.demand-curve-closer",
+      SWEEP,
+      PURCHASES,
+    ]);
+    expect(apart.filter(nativeJobSends)).toHaveLength(10);
   });
 
   it("takes each job's interval from where its context's own schedule does", () => {
