@@ -37,6 +37,7 @@ import {
   withListingSnapshot,
 } from "../domain/round";
 import { createRepricingDryRunServices } from "./dry-run";
+import { createOpeningPriceServices, type OpeningPriceServices } from "./opening-prices";
 import {
   repricingPolicyEvaluatedEventType,
   type RepricingEvaluationSkipReason,
@@ -147,6 +148,7 @@ type RepricingEngineRuntimeDeps = Readonly<{
 }>;
 
 export type RepricingEngineServices = ReturnType<typeof createRepricingDryRunServices> &
+  OpeningPriceServices &
   Readonly<{
     enqueueMarketPriceSignal: (
       input: Readonly<{
@@ -466,6 +468,13 @@ export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): 
 
   return {
     ...createRepricingDryRunServices(deps.db, resolvePolicy, deps.economics, deps.sellerMarketNames),
+    ...createOpeningPriceServices({
+      db: deps.db,
+      economics: deps.economics,
+      resolvePolicy,
+      resolveSellerMarketPolicies,
+      sellerMarketNames: deps.sellerMarketNames,
+    }),
     enqueueMarketPriceSignal,
     enqueueCompetingAskSignal,
     enqueueDailyDriftSweep,

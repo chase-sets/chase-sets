@@ -280,6 +280,7 @@ pub mod url {
     pub use support::{SupportCase, SupportList};
     pub use team::Team;
     pub use turnaround::Turnaround;
+    pub use unlisted_stock::UnlistedStock;
 
     /// The routes in no area, all public. The home page: marketplace's index route is its search
     /// route, so it is the search at `/` (with nothing asked, the landing and its shelf); an area's
@@ -768,6 +769,20 @@ pub mod url {
         #[route("/account/inventory/restock-decisions/{id}/write-off", post = crate::restock::write_off)]
         pub struct WrittenOff<'a> {
             pub id: &'a str,
+        }
+    }
+
+    /// What is in stock and not for sale yet (Marketplace's `unlisted-stock`, see `unlisted_stock`),
+    /// in the inventory screens' area: it needs `listings.view` to read and `listings.manage` to
+    /// write, not theirs, so its caller is its own.
+    #[corten::routes(state = crate::app::Shared, area = super::inventory::Inventory, caller = crate::auth::ListingManager)]
+    pub mod unlisted_stock {
+        /// The review and a page of its items; working prices out, changing them and listing post to it.
+        #[derive(Clone, Debug, Default)]
+        #[route("/account/inventory/unlisted", get = crate::unlisted_stock::page, post = crate::unlisted_stock::act)]
+        pub struct UnlistedStock {
+            #[route(query)]
+            pub place: crate::unlisted_stock::Place,
         }
     }
 
@@ -2183,7 +2198,9 @@ pub(super) fn app_with_middleware<M: corten::middleware::Middleware>(config: Con
         .components(views::SEARCH)
         .components(views::ACCOUNT_HOME)
         .area(|area| url::account_home::area(area, shared.clone()))
-        .area(|area| url::inventory::area(area, shared.clone()).components(views::INVENTORY))
+        .area(|area| {
+            url::unlisted_stock::area(url::inventory::area(area, shared.clone()), shared.clone()).components(views::INVENTORY)
+        })
         .area(|area| url::cart::area(area, shared.clone()).components(views::CART))
         // The checkout page takes a new card in its payment step and confirms it on Pay now, so it
         // loads Stripe.js as the payment pages do.

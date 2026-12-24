@@ -4,6 +4,8 @@ export type MarketplaceListingDomainErrorCode =
   | "shipping-measure-missing"
   | "certification-number-required"
   | "certification-number-invalid"
+  | "already-listed"
+  | "out-of-stock"
   | "command-rejected";
 
 export class MarketplaceListingDomainError extends Error {
