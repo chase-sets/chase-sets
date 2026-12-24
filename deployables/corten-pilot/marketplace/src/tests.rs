@@ -23662,7 +23662,7 @@ async fn seller_checkout_shows_the_reviewed_lines_the_payout_and_one_form_from_t
         "Selected offer",
         "Product line",
         "New listing: 1 at $21.00 each",
-        "After sales fees, for the offers you accept in this sale. New listings pay when they sell.",
+        "After sales fees, before shipping and order protection, for the offers you accept in this sale. New listings pay when they sell.",
     ] {
         assert!(page.contains(words), "{words}: {page}");
     }
@@ -23954,7 +23954,10 @@ async fn a_guests_seller_checkout_checks_the_form_and_goes_to_registration() {
     assert!(!html.contains(r#"name="payoutMethod""#), "a guest has no saved payout: {html}");
     let words = text(&html);
     assert!(words.contains("$33.72") && !words.contains("$35.50"), "the payout is after fees: {words}");
-    assert!(words.contains("After sales fees, for the offers you accept in this sale."), "{words}");
+    assert!(
+        words.contains("After sales fees, before shipping and order protection, for the offers you accept in this sale."),
+        "{words}"
+    );
     assert!(!words.contains("New listings pay when they sell."), "the sale lists nothing: {words}");
 
     let at = "/checkout/sell/session/chk_guest";

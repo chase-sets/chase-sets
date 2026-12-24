@@ -1005,9 +1005,10 @@ export const checkoutEnglishTranslations = {
   "checkout.routes.sellCheckoutSession.meta.description":
     "Review guest seller contact, ship-from, payout setup, label preference, and sale readiness.",
   "checkout.routes.sellCheckoutSession.estimate.not.quoted": "Not quoted yet",
-  "checkout.routes.sellCheckoutSession.estimate.basis": "After sales fees, for the offers you accept in this sale.",
+  "checkout.routes.sellCheckoutSession.estimate.basis":
+    "After sales fees, before shipping and order protection, for the offers you accept in this sale.",
   "checkout.routes.sellCheckoutSession.estimate.basis.listings":
-    "After sales fees, for the offers you accept in this sale. New listings pay when they sell.",
+    "After sales fees, before shipping and order protection, for the offers you accept in this sale. New listings pay when they sell.",
   "checkout.routes.sellCheckoutSession.estimate.line.listing": "New listing: {quantity} at {price} each",
   "checkout.routes.sellCheckoutSession.estimate.line.pays.later": "Pays when it sells",
   "checkout.routes.sellCheckoutSession.readiness.unavailable":

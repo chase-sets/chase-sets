@@ -167,27 +167,31 @@ export function devDiscoveryHostWorkerEnv({ binary, ca, sandbox }) {
     url.searchParams.set("uselibpqcompat", "true");
     return url.toString();
   };
-  const { catalog, collections, discovery, inventory, marketplace, pricing, settlement } = sandbox.contextDatabaseUrls;
-  if (!catalog || !collections || !discovery || !inventory || !marketplace || !pricing || !settlement)
-    throw new Error(
-      "The sandbox has no Catalog, Collections, Discovery, Inventory, Marketplace, Pricing or Settlement database.",
-    );
+  // The owners of the groups and jobs named below.
+  const owners = [
+    "catalog",
+    "collections",
+    "customer-feedback",
+    "discovery",
+    "inventory",
+    "marketplace",
+    "pricing",
+    "settlement",
+  ].map((owner) => {
+    const databaseUrl = sandbox.contextDatabaseUrls[owner];
+    if (!databaseUrl) throw new Error(`The sandbox has no ${owner} database.`);
+    return [`BOOTSTRAP_DATABASE_URL_${owner.toUpperCase().replaceAll("-", "_")}`, verified(databaseUrl)];
+  });
   return {
     WORKER_DISCOVERY_CATEGORY_HOST: "native",
     WORKER_DISCOVERY_SEARCH_HOST: "native",
     WORKER_DISCOVERY_PICKER_HOST: "native",
     WORKER_NATIVE_PROJECTION_GROUPS: "allocation",
     WORKER_NATIVE_JOBS:
-      "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer",
+      "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer,customer-feedback.attention-digest",
     WORKER_DISCOVERY_HOST_BINARY: binary,
     CHASE_SETS_DEV_POSTGRES_CA: ca,
-    BOOTSTRAP_DATABASE_URL_CATALOG: verified(catalog),
-    BOOTSTRAP_DATABASE_URL_COLLECTIONS: verified(collections),
-    BOOTSTRAP_DATABASE_URL_DISCOVERY: verified(discovery),
-    BOOTSTRAP_DATABASE_URL_INVENTORY: verified(inventory),
-    BOOTSTRAP_DATABASE_URL_MARKETPLACE: verified(marketplace),
-    BOOTSTRAP_DATABASE_URL_PRICING: verified(pricing),
-    BOOTSTRAP_DATABASE_URL_SETTLEMENT: verified(settlement),
+    ...Object.fromEntries(owners),
     BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL: verified(sandbox.controlDatabaseUrl),
   };
 }
