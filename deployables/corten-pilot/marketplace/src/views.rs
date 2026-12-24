@@ -73,6 +73,7 @@ mod payout_setup_page;
 mod pick_page;
 mod postage_page;
 mod pricing_health_page;
+mod product_options;
 mod recommendations_page;
 mod recovery;
 mod repricing_editor;
@@ -410,8 +411,18 @@ pub const SUPPORT: &[Component] = &[
 pub const REPRICING: &[Component] = &[RepricingPage, repricing_page::handlers::COMPONENT, platform::ui::stats::Stats];
 /// The pricing recommendations (`/account/repricing`) and the kit's Stats for its signals.
 pub const RECOMMENDATIONS: &[Component] = &[RecommendationsPage, platform::ui::stats::Stats, EmptyState];
-/// Pricing health (`/account/desk/pricing-health`).
-pub const PRICING_HEALTH: &[Component] = &[PricingHealthPage];
+/// Pricing health (`/account/desk/pricing-health`) and the kit it is drawn with: a check's figures, the
+/// goals compared in a table, the question before a switch and the disclosures under them.
+pub const PRICING_HEALTH: &[Component] = &[
+    PricingHealthPage,
+    platform::ui::accordion::Accordion,
+    platform::ui::alert::Alert,
+    platform::ui::badge::Badge,
+    platform::ui::dialog::Dialog,
+    platform::ui::select::Select,
+    platform::ui::stats::Stats,
+    platform::ui::table::Table,
+];
 pub const CHANNELS: &[Component] = &[ChannelsPage, ListingDifferencesPage, EmptyState];
 /// Bulk reprice (`/account/bulk-reprice`) and the kit's Stats for its job's counts.
 pub const BULK_REPRICE: &[Component] = &[BulkRepricePage, platform::ui::stats::Stats];

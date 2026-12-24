@@ -17,7 +17,7 @@ use platform::{
     },
 };
 
-use super::{DEFAULT_PRODUCT_IMAGE, listing_page::options, on_marketplace};
+use super::{DEFAULT_PRODUCT_IMAGE, on_marketplace, product_options::options};
 use crate::{
     accounts::{AccountScreen, MOST_DETAILS, REASONS, ReviewNotice, ReviewReportFields, Role},
     api::{AccountListing, AccountReview, PublicAccount},

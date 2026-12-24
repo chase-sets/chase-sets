@@ -49,8 +49,8 @@ use serde_json::json;
 
 use crate::{
     api::{
-        ApiError, AuthenticityChoice, CheckoutSession, CheckoutSessions as _, ConfirmBody, ConfirmRefusal, FulfillmentPreview,
-        PaymentPreview, PaymentStart, PaymentSummary, SavedAddress, SavedInstrument, SellerGroup, SessionAddress, Wallet,
+        ApiError, AuthenticityChoice, CheckoutSession, CheckoutSessions as _, ConfirmBody, ConfirmRefusal, DeliveryEstimate,
+        FulfillmentPreview, PaymentPreview, PaymentStart, PaymentSummary, SavedAddress, SavedInstrument, SessionAddress, Wallet,
     },
     app::{ACCOUNTS_VIEW, GUEST_CHECKOUT, ORDERS_MANAGE, PAYOUTS_VIEW, Shared, sign_in, sign_in_back_to, url},
     auth::{CheckoutBuyer, Viewer},
@@ -471,6 +471,15 @@ async fn settle_contact(
     }
 }
 
+/// When an order is expected, over all its sellers.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Arrival<'a> {
+    pub earliest: &'a str,
+    pub latest: &'a str,
+    pub packages: u64,
+    pub signature: bool,
+}
+
 /// The page, worked out from the reads (`useCheckoutSessionModel` for a signed-in buyer).
 pub struct Screen {
     pub session: CheckoutSession,
@@ -885,8 +894,20 @@ impl Screen {
             .unwrap_or_else(|| self.address.email.as_deref().unwrap_or(""))
     }
 
-    pub fn first_group(&self) -> Option<&SellerGroup> {
-        self.preview.as_ref().and_then(|p| p.seller_groups.first())
+    /// When the whole order is expected, across every seller: the first package's earliest day to
+    /// the last one's latest, how many packages, and whether any of them must be signed for.
+    pub fn arrival(&self) -> Option<Arrival<'_>> {
+        let groups = &self.preview.as_ref()?.seller_groups;
+        let days = |day: fn(&DeliveryEstimate) -> &str| {
+            groups.iter().map(move |g| day(&g.delivery_estimate)).filter(|day| !day.trim().is_empty())
+        };
+        (!groups.is_empty()).then(|| Arrival {
+            // The API sends days as `2026-11-04`, which sort as they fall.
+            earliest: days(|e| &e.earliest_date).min().unwrap_or(""),
+            latest: days(|e| &e.latest_date).max().unwrap_or(""),
+            packages: groups.iter().map(|g| g.delivery_estimate.package_count).sum(),
+            signature: groups.iter().any(|g| g.postage_requirements.signature_required),
+        })
     }
 
     /// Only Payments quotes the payable total. Fulfillment's preview excludes the checkout fee.
@@ -1684,7 +1705,7 @@ async fn record_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{AuthenticityOffer, FeeQuote, PreviewLine, PreviewTotals};
+    use crate::api::{AuthenticityOffer, FeeQuote, PostageRequirements, PreviewLine, PreviewTotals, SellerGroup};
 
     #[test]
     fn pay_now_follows_only_stripes_hosted_check() {
@@ -1855,6 +1876,31 @@ mod tests {
         assert_eq!(screen.notice, Some(Notice::ReviewUpdated));
         let place = Place { payment_method_category: Some("cash".into()), ..Place::default() };
         assert_eq!(Screen::new(reads(vec![home()], true), place, None).method, "card");
+    }
+
+    #[test]
+    fn the_delivery_estimate_covers_every_seller() {
+        let group = |earliest: &str, latest: &str, packages, signature_required| SellerGroup {
+            delivery_estimate: DeliveryEstimate {
+                earliest_date: earliest.into(),
+                latest_date: latest.into(),
+                package_count: packages,
+            },
+            postage_requirements: PostageRequirements { signature_required },
+            ..Default::default()
+        };
+        let mut r = reads(vec![home()], true);
+        let preview = r.session.fulfillment_preview_snapshot.as_mut().unwrap();
+        preview.seller_groups = vec![
+            group("2026-11-04", "2026-11-09", 1, false),
+            group("2026-11-02", "2026-11-06", 2, true),
+            group("", "", 0, false),
+        ];
+        let screen = Screen::new(r, Place::default(), None);
+        assert_eq!(
+            screen.arrival(),
+            Some(Arrival { earliest: "2026-11-02", latest: "2026-11-09", packages: 3, signature: true })
+        );
     }
 
     #[test]

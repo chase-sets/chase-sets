@@ -93,9 +93,12 @@ export function buildCheckoutNoticeCandidates(input: CheckoutNoticeCandidatesInp
         <CheckoutStateNotice
           tone="warning"
           title={t("checkout.features.sessions.ui.checkoutPage.checkout.needs.cart.review")}
-          description={t("checkout.features.sessions.ui.checkoutPage.checkout.needs.cart.review.description", {
-            count: input.unavailableCheckoutLines.length || input.unavailableCount,
-          })}
+          description={t(
+            (input.unavailableCheckoutLines.length || input.unavailableCount) === 1
+              ? "checkout.features.sessions.ui.checkoutPage.checkout.needs.cart.review.itemsOne"
+              : "checkout.features.sessions.ui.checkoutPage.checkout.needs.cart.review.itemsOther",
+            { count: input.unavailableCheckoutLines.length || input.unavailableCount },
+          )}
           action={
             <LinkButton href="/account/cart" tone="secondary" size="sm">
               {t("checkout.features.sessions.ui.checkoutPage.review.buy.cart")}

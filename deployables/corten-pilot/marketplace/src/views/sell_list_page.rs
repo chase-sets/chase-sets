@@ -23,6 +23,7 @@ use platform::{
     },
 };
 
+use super::product_options::options_text;
 use crate::{
     api::{ListingEvidence, OfferReview, SellListConfirmation, SellTerms},
     app::url,
@@ -634,7 +635,7 @@ fn LineCard<'a>(t: SellListMsg, line: &'a Line, surface: Surface, selectable: bo
         1 => t.page_offer_count_one(1u64).to_string(),
         n => t.page_offer_count_many(n as u64).to_string(),
     };
-    let subtitle = row.item_subtitle.clone().or_else(|| row.product_summary.clone());
+    let subtitle = row.item_subtitle.clone().or_else(|| options_text(row.product_summary.as_deref()));
     let net = match best {
         Some((_, Some(net))) => dollars(t, net),
         _ => t.page_not_quoted_yet().to_owned(),
