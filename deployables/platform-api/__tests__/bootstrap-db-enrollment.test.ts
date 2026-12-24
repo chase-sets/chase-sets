@@ -479,7 +479,7 @@ describe("Platform API bootstrap DB enrollment", () => {
     expect(result.expectedCaseCount).toBe(81);
     expect(result.caseCount).toBe(result.expectedCaseCount);
     expect(result.fileCount).toBe(13);
-    expect(result.partitionUnitCount).toBe(4);
+    expect(result.partitionUnitCount).toBe(2);
   });
 
   it("preserves all 68 non-bootstrap composition case identities and their DB enrollment", () => {
@@ -977,26 +977,26 @@ describe("Platform API bootstrap DB enrollment", () => {
   });
 
   it("fails naming a numbered unit hosted CI executes that owns no manifested DB file", async () => {
-    // The hidden unit is a real `test:db:5` script the `test:db*` selector runs.
+    // The hidden unit is a real `test:db:3` script the `test:db*` selector runs.
     // It pays for its own boot, so it has to own manifested executable entries.
     const fixture = await createFixture(shippedShapedFiles(), {
       extraSources: {
         "plain-unit.test.ts": ['import { it } from "vitest";', 'it("needs no database", () => {});'].join("\n"),
       },
       mutatePackageJson: (packageJson) => {
-        packageJson.scripts["test:db:5"] = "vitest run __tests__/plain-unit.test.ts --maxWorkers=3";
+        packageJson.scripts["test:db:3"] = "vitest run __tests__/plain-unit.test.ts --maxWorkers=3";
       },
     });
     const result = runFixture(fixture);
 
-    expect(result.partitionUnitCount).toBe(5);
+    expect(result.partitionUnitCount).toBe(3);
     expect(result.violations).toEqual([
-      "test:db:5 selects non-DB test entry '__tests__/plain-unit.test.ts'",
-      "test:db:5 is executed by hosted CI but owns no manifested bootstrap DB file; every numbered execution " +
+      "test:db:3 selects non-DB test entry '__tests__/plain-unit.test.ts'",
+      "test:db:3 is executed by hosted CI but owns no manifested bootstrap DB file; every numbered execution " +
         "unit must own manifested executable DB entries",
     ]);
     await editScripts(fixture, (scripts) => {
-      delete scripts["test:db:5"];
+      delete scripts["test:db:3"];
     });
     expect(runFixture(fixture).violations).toEqual([]);
   });
@@ -1527,7 +1527,7 @@ describe("bootstrap DB evidence", () => {
   it("keeps the guard prefix and both reporters on every numbered DB script", () => {
     const { scripts } = JSON.parse(readFileSync(join(testDirectory, "../package.json"), "utf8"));
     const units = Object.keys(scripts).filter((name) => /^test:db:\d+$/.test(name));
-    expect(units).toEqual(["test:db:1", "test:db:2", "test:db:3", "test:db:4"]);
+    expect(units).toEqual(["test:db:1", "test:db:2"]);
     for (const name of units) {
       expect(scripts[name]).toMatch(/^node \.\/scripts\/check-bootstrap-db-enrollment\.mjs && vitest run /);
       expect(scripts[name]).toContain(
