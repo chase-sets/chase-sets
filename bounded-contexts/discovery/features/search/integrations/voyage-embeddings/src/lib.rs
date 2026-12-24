@@ -245,7 +245,9 @@ fn read(reply: &Value, asked: usize) -> Option<Embeddings> {
         })
         .collect::<Option<Vec<_>>>()?;
     entries.sort_by(|(a, _), (b, _)| a.partial_cmp(b).expect("a JSON number is not NaN"));
-    let tokens = reply.get("usage").and_then(|usage| usage.get("total_tokens"));
+    let tokens = reply
+        .get("usage")
+        .and_then(|usage| usage.get("total_tokens"));
     Some(Embeddings {
         vectors: entries.into_iter().map(|(_, vector)| vector).collect(),
         tokens: tokens.and_then(Value::as_f64).unwrap_or_default() as u64,

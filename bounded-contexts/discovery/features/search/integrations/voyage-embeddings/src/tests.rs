@@ -42,8 +42,7 @@ async fn stand_in(settings: Settings) -> (Voyage, TcpListener) {
 
 async fn asked(texts: &[&str], reply: String) -> (Result<Embeddings, Error>, String, String) {
     let (voyage, listener) = stand_in(Settings::default()).await;
-    let (embeddings, (head, body)) =
-        tokio::join!(voyage.documents(texts), answer(listener, reply));
+    let (embeddings, (head, body)) = tokio::join!(voyage.documents(texts), answer(listener, reply));
     (embeddings, head, body)
 }
 
@@ -103,14 +102,29 @@ async fn a_batch_is_asked_for_once_and_answered_in_its_own_order() {
 async fn a_refusal_keeps_its_status_and_when_to_ask_again_and_nothing_else() {
     let quoted = r#"{"detail":"title: A"}"#;
     for (status, headers, after, passing) in [
-        ("429 Too Many Requests", "Retry-After: 2\r\n", Some(2000), true),
-        ("503 Service Unavailable", "Retry-After: 0.0004\r\n", Some(1), true),
+        (
+            "429 Too Many Requests",
+            "Retry-After: 2\r\n",
+            Some(2000),
+            true,
+        ),
+        (
+            "503 Service Unavailable",
+            "Retry-After: 0.0004\r\n",
+            Some(1),
+            true,
+        ),
         ("500 Internal Server Error", "", None, true),
         ("408 Request Timeout", "Retry-After: soon\r\n", None, true),
         ("401 Unauthorized", "Retry-After: 9\r\n", Some(9000), false),
         ("403 Forbidden", "", None, false),
         ("400 Bad Request", "", None, false),
-        ("302 Found", "Location: http://127.0.0.1:1/\r\n", None, false),
+        (
+            "302 Found",
+            "Location: http://127.0.0.1:1/\r\n",
+            None,
+            false,
+        ),
     ] {
         let (refused, _, _) = asked(&["a"], reply(status, headers, quoted)).await;
         let error = Error::Refused {
