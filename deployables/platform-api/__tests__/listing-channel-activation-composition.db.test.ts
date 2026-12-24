@@ -24,8 +24,7 @@ import {
 } from "@chase-sets/bounded-context-runtime";
 import {
   createMultiContextTestDatabaseUrls,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { getApiHostContextNames } from "@chase-sets/platform-runtime/api";
 import { module as authModule } from "@chase-sets/auth";
@@ -183,42 +182,42 @@ vi.mock("@chase-sets/event-core-postgres", async (importOriginal) => {
 
 describe("listing channel activation real composition", () => {
   let pools: PlatformApiTestPools;
-  const activeContextNames = [
-    "auth",
-    "identity",
-    "channels",
-    "inventory",
-    "marketplace",
-    "catalog",
-    "pricing",
-  ] as const;
+  let snapshots: Awaited<ReturnType<typeof prepareOwnerSchemas>> | undefined;
+  let databaseUrls: Parameters<typeof createPlatformApiPools>[0]["contextDatabaseUrls"];
+
+  // This fixture initializes owner schemas, not the host's seed bootstrap.
+  const prepareOwnerSchemas = (databaseBaseUrl: string) =>
+    createMultiContextTestSnapshots(databaseBaseUrl, "listing_channel_activation_10410", {
+      auth: (pool) => bootstrapContextDatabase(authModule, pool),
+      identity: (pool) => bootstrapContextDatabase(identityModule, pool),
+      channels: (pool) => bootstrapContextDatabase(channelsModule, pool),
+      inventory: (pool) => bootstrapContextDatabase(inventoryModule, pool),
+      marketplace: (pool) => bootstrapContextDatabase(marketplaceModule, pool),
+      catalog: (pool) => bootstrapContextDatabase(catalogModule, pool),
+      pricing: (pool) => bootstrapContextDatabase(pricingModule, pool),
+    });
+
   beforeAll(async () => {
     const databaseBaseUrl = process.env.TEST_DATABASE_URL;
     if (!databaseBaseUrl) throw new Error("TEST_DATABASE_URL is required for listing composition DB proofs.");
-    const databaseUrls = createMultiContextTestDatabaseUrls(
-      databaseBaseUrl,
-      getApiHostContextNames(apiContextRegistry, "platform-api"),
-      "listing_channel_activation_10410",
-    );
-    await ensureMultiContextTestDatabases(
-      databaseBaseUrl,
-      Object.fromEntries(activeContextNames.map((name) => [name, databaseUrls[name]])),
-    );
+    snapshots = await prepareOwnerSchemas(databaseBaseUrl);
+    databaseUrls = {
+      ...createMultiContextTestDatabaseUrls(
+        databaseBaseUrl,
+        getApiHostContextNames(apiContextRegistry, "platform-api"),
+        "listing_channel_activation_10410",
+      ),
+      ...snapshots.databaseUrls,
+    };
+  }, 120_000);
+  beforeEach(async () => {
+    await snapshots!.restore();
     pools = createPlatformApiPools({
       runtimeProfile: "public",
       sharedDatabaseUrl: null,
       contextDatabaseUrls: databaseUrls,
       port: 6182,
     });
-  });
-  // This fixture initializes owner schemas, not the host's seed bootstrap.
-  beforeEach(async () => {
-    await resetMultiContextTestSchemas(Object.fromEntries(activeContextNames.map((name) => [name, pools[name]])));
-  }, 30_000);
-  afterAll(async () => {
-    if (pools) await closePlatformApiPools(pools);
-  });
-  beforeEach(async () => {
     appendProbe.before = undefined;
     appendProbe.beforeCommit = undefined;
     appendProbe.commitProbeError = undefined;
@@ -228,16 +227,12 @@ describe("listing channel activation real composition", () => {
     appendProbe.mutant = "none";
     appendProbe.omit = "none";
     appendProbe.unavailable = false;
-    for (const [module, pool] of [
-      [authModule, pools.auth],
-      [identityModule, pools.identity],
-      [channelsModule, pools.channels],
-      [inventoryModule, pools.inventory],
-      [marketplaceModule, pools.marketplace],
-    ] as const)
-      await bootstrapContextDatabase(module, pool);
+  }, 30_000);
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    if (pools) await closePlatformApiPools(pools);
   });
-  afterEach(() => vi.restoreAllMocks());
+  afterAll(async () => snapshots?.close());
 
   function host() {
     return createPlatformApiHost({
@@ -441,8 +436,6 @@ describe("listing channel activation real composition", () => {
   }
 
   async function pricingFixture(categoryScoped = false) {
-    await bootstrapContextDatabase(catalogModule, pools.catalog);
-    await bootstrapContextDatabase(pricingModule, pools.pricing);
     const f = await fixture(host());
     const pricing = f.runtime.services.pricing as PricingServices;
     const catalog = f.runtime.services.catalog as ReturnType<typeof catalogModule.createServices>;
