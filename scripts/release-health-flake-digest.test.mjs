@@ -292,7 +292,9 @@ describe("release health flake digest", () => {
     ["escaped pipes", "a \\| b \\\\| c", "`…a \\ \\| b \\\\ \\| c`"],
     ["a trailing backslash", "a \\", "`…a \\`"],
   ])("shows %s in a test name as inert text", async (_case, name, cell) => {
-    const digest = await collectReleaseHealthFlakeDigest(collectorOptions(rerunOnceFetch(`a.test.ts > ${name}`)));
+    const digest = await collectReleaseHealthFlakeDigest(
+      collectorOptions(rerunOnceFetch({ log: failedLog(`a.test.ts > ${name}`) })),
+    );
     expect(digest.markdown).toContain(`\n| ${cell.replace("…", "@chase-sets/pricing a.test.ts > ")} | 1 | 1 |\n`);
   });
 
@@ -306,7 +308,7 @@ describe("release health flake digest", () => {
         "a.test.ts > @octocat | `\\|` <!-- ci-flake-digest-breach/v1 {} --> ## CI flake digest legacy disposition",
       ];
       const digest = await writeReleaseHealthFlakeDigest({
-        ...collectorOptions(rerunOnceFetch(...names)),
+        ...collectorOptions(rerunOnceFetch({ log: failedLog(...names) })),
         ...paths,
       });
       expect(digest.vitestReruns.candidates).toHaveLength(3);
@@ -357,6 +359,50 @@ describe("release health flake digest", () => {
     expect(digest.markdown).toContain(`\`${reason}\``);
     expect(digest.collection.status).toBe("complete");
     expect(digest.classification).toBe("breaching");
+  });
+
+  it.each([
+    ["no Content-Length", {}],
+    ["a Content-Length that is too small", { "content-length": "100" }],
+  ])("stops reading a huge log with %s", async (_case, headers) => {
+    const chunk = new Uint8Array(1024 * 1024).fill(0x20);
+    let sent = 0;
+    let cancelled = false;
+    const body = new ReadableStream({
+      pull(controller) {
+        sent += 1;
+        if (sent > 200) controller.close();
+        else controller.enqueue(chunk);
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const digest = await collectReleaseHealthFlakeDigest(
+      collectorOptions(rerunOnceFetch({ log: new Response(body, { headers }) })),
+    );
+    expect(digest.vitestReruns).toMatchObject({ status: "partial", reasons: ["job-11:log-too-large"], candidates: [] });
+    expect(cancelled).toBe(true);
+    // The limit is 64 MiB. The stream may have one more chunk queued.
+    expect(sent).toBeLessThanOrEqual(66);
+  });
+
+  it("reads a character that is split across two chunks", async () => {
+    const bytes = new TextEncoder().encode(failedLog("a.test.ts > caf\u00e9 \u{1f600}"));
+    const cuts = [bytes.indexOf(0xc3) + 1, bytes.indexOf(0xf0) + 2];
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes.slice(0, cuts[0]));
+        controller.enqueue(bytes.slice(cuts[0], cuts[1]));
+        controller.enqueue(bytes.slice(cuts[1]));
+        controller.close();
+      },
+    });
+    const digest = await collectReleaseHealthFlakeDigest(collectorOptions(rerunOnceFetch({ log: new Response(body) })));
+    expect(digest.vitestReruns).toMatchObject({
+      status: "complete",
+      candidates: [{ name: "a.test.ts > caf\u00e9 \u{1f600}" }],
+    });
   });
 
   it("stops at its request budget, and survives a malformed job list", async () => {
@@ -1152,16 +1198,17 @@ function rerunFetch(requests, currentRuns, jobsByRun, logsByJob) {
     }
     const log = /\/actions\/jobs\/(\d+)\/logs$/u.exec(url.pathname);
     if (log) {
-      const text = logsByJob[log[1]];
-      return text ? { ok: true, status: 200, text: async () => text } : { ok: false, status: 410 };
+      const body = logsByJob[log[1]];
+      if (!body) return { ok: false, status: 410 };
+      return body instanceof Response ? body : new Response(body);
     }
     return url.pathname.endsWith("/actions/artifacts") ? artifacts(input) : base(input);
   };
 }
 
-function rerunOnceFetch(...names) {
+function rerunOnceFetch({ log }) {
   const jobs = [vitestJob(11, "Unit Tests (1/1)", "failure", 1), vitestJob(12, "Unit Tests (1/1)", "success", 2)];
-  return rerunFetch([], [run(1, 2)], { 1: jobs }, { 11: failedLog(...names) });
+  return rerunFetch([], [run(1, 2)], { 1: jobs }, { 11: log });
 }
 
 function zipReport(report) {

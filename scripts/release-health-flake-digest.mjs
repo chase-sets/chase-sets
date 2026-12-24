@@ -631,11 +631,7 @@ async function collectVitestReruns(options, currentSource) {
       );
       if (!passed) continue;
       try {
-        const log = await request(`/actions/jobs/${job.id}/logs`, (response) => {
-          if (Number(response.headers?.get?.("content-length")) > MAX_VITEST_LOG_BYTES)
-            throw new Error("log-too-large");
-          return response.text();
-        });
+        const log = await request(`/actions/jobs/${job.id}/logs`, readBoundedLog);
         const { failures, gaps } = readVitestFailures(log, definition);
         failedJobsRead += 1;
         reasons.push(...gaps.map((gap) => `job-${job.id}:${gap}`));
@@ -684,6 +680,20 @@ async function collectVitestReruns(options, currentSource) {
         a.name.localeCompare(b.name),
     ),
   };
+}
+
+// Counts the bytes as they arrive, because the length header can be missing or wrong. Leaving the loop early cancels
+// the download.
+async function readBoundedLog(response) {
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let log = "";
+  for await (const chunk of response.body ?? []) {
+    bytes += chunk.byteLength;
+    if (bytes > MAX_VITEST_LOG_BYTES) throw new Error("log-too-large");
+    log += decoder.decode(chunk, { stream: true });
+  }
+  return log + decoder.decode();
 }
 
 async function listRunJobs(request, runId) {
