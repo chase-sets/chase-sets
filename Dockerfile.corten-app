@@ -67,14 +67,16 @@ ENV HOST=0.0.0.0
 ENV PORT=8080
 EXPOSE 8080
 
+# Each release reuses the compiled app from the previous release's image when its Cargo inputs are
+# unchanged. --link keeps that layer independent of the runtime stage, which is always rebuilt.
 FROM runtime AS admin
-COPY --from=build-admin /app/deployables/corten-pilot/target/release/corten-pilot-admin /usr/local/bin/corten-pilot-admin
+COPY --link --from=build-admin /app/deployables/corten-pilot/target/release/corten-pilot-admin /usr/local/bin/corten-pilot-admin
 CMD ["/usr/local/bin/corten-pilot-admin"]
 
 FROM runtime AS marketplace
-COPY --from=build-marketplace /app/deployables/corten-pilot/target/release/corten-pilot-marketplace /usr/local/bin/corten-pilot-marketplace
+COPY --link --from=build-marketplace /app/deployables/corten-pilot/target/release/corten-pilot-marketplace /usr/local/bin/corten-pilot-marketplace
 CMD ["/usr/local/bin/corten-pilot-marketplace"]
 
 FROM runtime AS public
-COPY --from=build-public /app/deployables/corten-pilot/target/release/corten-pilot-public /usr/local/bin/corten-pilot-public
+COPY --link --from=build-public /app/deployables/corten-pilot/target/release/corten-pilot-public /usr/local/bin/corten-pilot-public
 CMD ["/usr/local/bin/corten-pilot-public"]

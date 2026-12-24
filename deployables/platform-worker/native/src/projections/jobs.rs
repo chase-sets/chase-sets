@@ -20,6 +20,7 @@ use chase_sets_projection_runner::postgres::{
     job::{Job, Schedule},
     sweeps::Done,
 };
+use chase_sets_settlement_liability_runner::postgres as liability;
 use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
 use chase_sets_support_request_page_runner::postgres::deadlines as support;
 use std::{future::Future, pin::Pin};
@@ -84,6 +85,7 @@ jobs! {
     "settlement.spend-hold-sweep" => wallets::run_spend_holds, SpendHolds;
     "settlement.seller-funds-release" => wallets::run_seller_funds, SellerFunds;
     "settlement.account-linkage-closer" => wallets::run_account_linkage, AccountLinkage;
+    "settlement.liability-reconciliation" => liability::run_liability_reconciliation, LiabilityReconciliation;
     "pricing.market-rollups-closer" => market_rollups::run_market_rollups, MarketRollups;
     "pricing.repricing-drift-sweep" => repricing::run_drift_sweep, DriftSweep;
     "pricing.repricing-activity-digest" => evaluations::run_activity_digest, ActivityDigest;
@@ -103,6 +105,12 @@ jobs! {
 /// (`RECIPIENTS`), before its first pass.
 pub const ADDRESSED: &str = "customer-feedback.attention-digest";
 pub use feedback::address_team;
+
+/// The jobs that ask Stripe. The worker names its account with them (`STRIPE_KEY`
+/// and, for another address than Stripe's own, `STRIPE_BASE`), before their first pass.
+pub const PAID: &[&str] = &["settlement.liability-reconciliation"];
+pub const STRIPE_KEY: &str = "NATIVE_STRIPE_SECRET_KEY";
+pub const STRIPE_BASE: &str = "NATIVE_STRIPE_API_BASE_URL";
 
 /// Recipients as the worker writes them: user ids joined by commas, or nothing
 /// for none.

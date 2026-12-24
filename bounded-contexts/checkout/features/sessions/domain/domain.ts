@@ -450,6 +450,15 @@ function normalizeLine(line: CheckoutSessionLine): CheckoutSessionLine {
   };
 }
 
+/** An accepted Offer always becomes an order with standard shipping, so a purchase intent takes no other option. */
+function sessionShippingOption(sourceType: CheckoutSourceType | null, value: string): ShippingOption {
+  const option = normalizeShippingOption(value);
+  if (sourceType === "offer-intent" && option !== "standard") {
+    throw new CheckoutDomainError("Accepted offers ship with standard shipping.", "shipping_option_unavailable");
+  }
+  return option;
+}
+
 function normalizeOptimizationGoal(value: CheckoutOptimizationGoal | undefined) {
   return value === "fewest-shipments" ? "fewest-shipments" : "lowest-total";
 }
@@ -748,7 +757,7 @@ export const decideCheckoutSession: AggregateDecider<
             cartReadinessSnapshot,
             presentedAnonymousCartId,
             splitGroupHandoff,
-            shippingOption: normalizeShippingOption(command.shippingOption),
+            shippingOption: sessionShippingOption(command.sourceType, command.shippingOption),
             lines,
             handoffExpiresAt: command.handoffExpiresAt ?? null,
             createdAt: normalizeRequiredText(command.createdAt, "Checkout session must record a creation timestamp."),
@@ -807,7 +816,7 @@ export const decideCheckoutSession: AggregateDecider<
           type: "checkout.session.shipping-option-selected",
           data: {
             sessionId: state.sessionId,
-            shippingOption: normalizeShippingOption(command.shippingOption),
+            shippingOption: sessionShippingOption(state.sourceType, command.shippingOption),
             selectedAt: normalizeRequiredText(command.selectedAt, "Shipping selection must record a timestamp."),
           },
         },

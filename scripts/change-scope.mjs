@@ -448,6 +448,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner",
   "bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner",
   "bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner",
+  "bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner",
   "bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner",
   "bounded-contexts/settlement/features/protection-coverage/integrations/coverage-command-runner",
   "bounded-contexts/settlement/features/protection-coverage/read-model/coverage-runner",
@@ -472,6 +473,7 @@ export const categoryHostImageCrates = Object.freeze([
   "infrastructure/platform-policy/native-projection-runner",
   "infrastructure/platform-runtime/native",
   "deployables/platform-worker/native",
+  "infrastructure/stripe-connect/native",
 ]);
 // Any file in those crates except build output under a target directory.
 const categoryHostImagePatterns = categoryHostImageCrates.map(
