@@ -7582,7 +7582,7 @@ async fn add_to_list_opens_a_dialog_the_page_drew_with_the_accounts_recent_lists
     assert_eq!(status, StatusCode::OK, "{html}");
     // The button opens the dialog with no script; the dialog is drawn closed.
     assert!(
-        html.contains(r#"<button type="button" class="button button__outline button__sm" command="show-modal" commandfor="save-to-list" aria-label="Add Charizard · Raw / Near Mint to a Saved List">Add to List</button>"#),
+        html.contains(r#"<button type="button" class="button__button button__outline button__sm" command="show-modal" commandfor="save-to-list" aria-label="Add Charizard · Raw / Near Mint to a Saved List">Add to List</button>"#),
         "{html}"
     );
     let dialog = html.split(r#"id="save-to-list""#).nth(1).expect("the dialog").split("</dialog>").next().unwrap();
@@ -7613,7 +7613,10 @@ async fn add_to_list_opens_a_dialog_the_page_drew_with_the_accounts_recent_lists
         .nth(1)
         .expect("the guest's form");
     assert!(
-        form.split("</form>").next().unwrap().contains(r#"<button type="submit" class="button button__outline button__sm""#),
+        form.split("</form>")
+            .next()
+            .unwrap()
+            .contains(r#"<button type="submit" class="button__button button__outline button__sm""#),
         "{form}"
     );
     // An account that cannot manage Saved Lists is told so in the dialog, without a read.
@@ -7891,7 +7894,7 @@ async fn add_matching_products_to_buy_cart_previews_what_the_search_would_add() 
     for field in [
         r#"<input type="hidden" name="q" value="pika">"#,
         r#"<input type="hidden" name="dimension.dim_grade" value="chc_10">"#,
-        r#"<button type="submit" class="button button__outline button__md">Add matching products to Buy Cart</button>"#,
+        r#"<button type="submit" class="button__button button__outline button__md">Add matching products to Buy Cart</button>"#,
     ] {
         assert!(form.contains(field), "{field}: {form}");
     }
@@ -8151,7 +8154,9 @@ async fn a_seller_without_a_ship_from_sees_its_setup_before_they_can_list() {
     );
     assert!(page.contains("Ship-from setup is required before quick listing."), "{page}");
     assert!(
-        html.contains(r#"<button type="submit" class="button button__primary button__md" disabled>Create listing</button>"#),
+        html.contains(
+            r#"<button type="submit" class="button__button button__primary button__md" disabled>Create listing</button>"#
+        ),
         "{html}"
     );
     // The setup's own form, after it.
@@ -8194,7 +8199,7 @@ async fn the_ship_from_setup_is_the_listing_stock_location_and_the_page_waits_fo
     let overlay = pilot.stand.calls.lock().unwrap().iter().rev().find(|c| c.path == OVERLAY).cloned().unwrap();
     assert_eq!(waits_for(&overlay.headers).as_deref(), Some("42"));
     assert!(
-        html.contains(r#"<button type="submit" class="button button__primary button__md">Create listing</button>"#),
+        html.contains(r#"<button type="submit" class="button__button button__primary button__md">Create listing</button>"#),
         "{html}"
     );
     assert!(!html.contains(r#"action="/items/charizard/ship-from""#) && !html.contains("data-corten-read-again"), "{html}");
