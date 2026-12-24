@@ -5,9 +5,9 @@
   "consumers": {
     "examples/fulfillment_postage_operation_runner_parity.rs": "fe38fd9c0a9e08912d070ca646bc1072d8e5cd35c5d3e6f997f22799c8504e03",
     "src/lib.rs": "570faea7aa2b96de21df7b518ff5cdcb0ca6a75861d6b276d4a0b883038f631f",
-    "src/postgres.rs": "add098bf635cc85b32ca9011ea352751d68a0977889367ff608a485723076811",
-    "src/postgres/shipments.rs": "18a1d33cfa7f2e949d05e049446dea6764153ef85293b08c0dbfce8c41bf7b4d",
+    "src/postgres.rs": "279d0a6776922a3e88a85b9fc18e5fd18a0d764f914063ea47bf7708a078c9f6",
+    "src/postgres/shipments.rs": "20e1b01a4c06412d713123e4396d56f857048cffb8ae853b43c42dfa832f64fe",
     "src/shipment.rs": "59c36815fe8fff7965310bfe99c06c134b15b35750f254af97f5763aadd302c8",
-    "src/tests.rs": "64dee3cf507038a831c83a0fcdb40a8a97f684595339927b3d813378f5676c88"
+    "src/tests.rs": "8582f358dfb0dea6aac0775766d04844eb18b2bb778f357fd97f704b4f408139"
   }
 }

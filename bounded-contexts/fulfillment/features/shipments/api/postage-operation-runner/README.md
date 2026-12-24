@@ -72,8 +72,18 @@ later pass takes the shipment's operations until an operator restores the bindin
 
 It differs from the incumbent:
 
-- A pass takes at most 100 operations, and starts none after its first ten seconds. What
+- The carrier has 15 seconds to rate a label or to void one, and 30 to sell it. The
+  incumbent sets no limit. **A label sold by a slower answer is paid for but not recorded:**
+  its operation is `ambiguous`, and an operator attaches the label or asks for its money
+  back.
+- A pass takes at most 100 operations, and starts none after its first five seconds. What
   it did not reach is first at the next interval. The incumbent goes on to the last one.
+  An operation that cannot be read stays among the oldest, so 100 of those would keep a
+  pass from the others. Each pass names them.
+- It claims an operation for two minutes. The incumbent's minute can end before a slow
+  purchase is recorded.
+- An operation that becomes `ambiguous` because its claim lapsed is named as left. The
+  incumbent counts it as checked.
 - Both settle the other operations when one cannot be settled. The incumbent fails a pass
   in which every operation failed. Here it is a completed pass that names each one.
 - A stored answer is recorded only under a claim that still holds. The incumbent appends

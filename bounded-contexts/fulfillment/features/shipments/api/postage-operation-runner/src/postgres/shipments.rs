@@ -1,6 +1,6 @@
 //! `fulfillment.postage-operation-reconciliation`: a shipment's own label purchases and
 //! voids that their request left unfinished.
-use super::{CLAIM, FULFILLMENT, STARTING};
+use super::{CLAIM, FULFILLMENT};
 use crate::{
     PROVIDER,
     shipment::{Halt, Kind, Shipment},
@@ -22,6 +22,12 @@ use std::{num::NonZeroU32, time::Duration};
 
 /// The incumbent's page. What a pass does not reach is first at the next one.
 const BATCH: i64 = 100;
+/// No operation starts later in a pass than this. One bought last, with every request
+/// taking its longest, still has twenty seconds of the pass left for the database.
+pub(crate) const STARTING: Duration = Duration::from_secs(5);
+/// How long an operation is claimed for. The incumbent's minute is only a little more
+/// than a purchase may take, and a label bought under a lapsed claim is not recorded.
+pub(crate) const CLAIM_SECONDS: i32 = 120;
 /// Under whom the incumbent records what an operation did.
 pub(crate) const ACTOR: &str = "usr_fulfillment_system";
 
@@ -35,7 +41,7 @@ impl PostageOperations {
         target: FULFILLMENT,
         statement_seconds: NonZeroU32::new(5).unwrap(),
         idle_transaction_seconds: NonZeroU32::new(8).unwrap(),
-        pass_timeout: Duration::from_secs(60),
+        pass_timeout: Duration::from_secs(70),
     };
 }
 
@@ -268,7 +274,14 @@ async fn take<'a>(
     let rows = handler
         .query(
             &claim,
-            &[&of.operation, &of.tenant, generation, status, &at],
+            &[
+                &of.operation,
+                &of.tenant,
+                generation,
+                status,
+                &at,
+                &CLAIM_SECONDS,
+            ],
         )
         .await?;
     let Some(row) = rows.first() else {

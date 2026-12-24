@@ -439,6 +439,7 @@ mod sql {
         PROVIDER,
         postgres::{shipments::*, *},
     };
+    use std::time::Duration;
 
     fn authority() -> String {
         include_str!("../../../read-model/postage-operation-authority.ts").replace("\r\n", "\n")
@@ -467,7 +468,7 @@ mod sql {
             assert!(authority.contains(&claim), "{claim}");
         }
         assert_eq!(authority.matches("leaseMs = 60_000,").count(), 3);
-        assert!(CLAIM.contains("interval '60 seconds'"));
+        assert_eq!(crate::postgres::CLAIM_SECONDS, 60);
         let moved = from(TRANSITION, "WHERE")
             .replace("$5::text::timestamptz", "$5")
             .replace("$10", "$14");
@@ -535,10 +536,13 @@ mod sql {
         assert!(worker.contains(&declared), "{declared}");
         assert!(worker.contains("const staleBefore = new Date(Date.now() - 5 * 60 * 1000)"));
         assert!(STALE.contains("now() - interval '5 minutes'"));
-        // A label bought last in a pass is stored before the pass and its claim end.
-        let longest = STARTING + chase_sets_easypost::PURCHASE_LIMIT;
-        assert!(longest < schedule.pass_timeout);
-        assert!(CLAIM.contains("interval '60 seconds'"));
+        // A label bought last in a pass is stored before the pass and its claim end, with
+        // four statements that each take their longest.
+        let database = 4 * Duration::from_secs(schedule.statement_seconds.get().into());
+        let bought = chase_sets_easypost::PURCHASE_LIMIT + database;
+        assert!(shipments::STARTING + bought <= schedule.pass_timeout);
+        let claimed = Duration::from_secs(shipments::CLAIM_SECONDS.unsigned_abs().into());
+        assert!(schedule.pass_timeout < claimed);
     }
 
     #[test]
@@ -561,7 +565,8 @@ mod sql {
         assert!(schedule.valid());
         let declared = format!("\"{}\",\n        5 * 60 * 1000,", schedule.name);
         assert!(worker.contains(&declared), "{declared}");
-        let longest = STARTING + chase_sets_easypost::LIMIT * chase_sets_easypost::REFUND_REQUESTS;
+        let longest = crate::postgres::STARTING
+            + chase_sets_easypost::LIMIT * chase_sets_easypost::REFUND_REQUESTS;
         assert!(longest < schedule.pass_timeout);
     }
 }
