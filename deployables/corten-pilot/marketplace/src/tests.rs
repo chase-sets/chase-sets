@@ -24734,10 +24734,10 @@ async fn an_accounts_sell_list_shows_each_lines_readiness_the_payout_in_cents_an
     for words in ["$17.75", "$20.00", "$3.56", "$67.44", "Pikachu", "Collector Zero"] {
         assert!(page.contains(words), "{words}: {page}");
     }
-    // The title stands beside each photo, so a photo that fails to load adds no words of its own.
-    let photos: Vec<&str> = html.split("<img ").skip(1).map(|tag| tag.split('>').next().unwrap()).collect();
-    let photos: Vec<&&str> = photos.iter().filter(|tag| tag.contains("_t.jpg")).collect();
-    assert!(!photos.is_empty() && photos.iter().all(|tag| tag.contains(r#"alt="""#)), "{photos:?}");
+    // The title stands beside a line's own photo, so that one adds no words if it fails to load. The
+    // photos a buyer will see are named by what they show.
+    assert!(html.contains(r#"src="https://cdn.example/ph_front_t.jpg" alt="" "#), "{html}");
+    assert!(html.contains(r#"src="https://cdn.example/ph_front_t.jpg" alt="Front" "#), "{html}");
     assert!(!page.contains("Needs action"), "{page}");
     assert!(html.contains(r#"value="review-sell-list-checkout""#), "{html}");
     assert!(!html.contains(r#"value="review-sell-list-checkout" disabled"#), "Continue is offered: {html}");
