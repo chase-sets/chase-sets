@@ -1409,6 +1409,11 @@
       "purpose": "The ebay-orders slice reads each eBay seller's orders, records managed listings' sales through Inventory once, and keeps the few lines the seller must check. It never keeps buyer data.",
       "expectedConsumers": ["Channels module composition, eBay connection routes and platform worker"]
     },
+    "sale-earnings": {
+      "classification": "slice",
+      "purpose": "The sale-earnings slice reads what each imported channel sale earned after refunds, fees, postage and stock cost, and says which part of a sale is still unknown. It writes nothing.",
+      "expectedConsumers": ["Channels account routes and the seller earnings page"]
+    },
     "ebay-publication": {
       "classification": "slice",
       "purpose": "The ebay-publication slice sends price and quantity changes to the eBay listings a seller manages in Chase Sets, and holds back stock eBay sold before its order was read.",
