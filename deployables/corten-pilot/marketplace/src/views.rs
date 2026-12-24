@@ -390,6 +390,7 @@ pub const PAYMENT_METHODS: &[Component] =
 /// (`/account/support/{id}`), with corten-ui's `CheckboxGroup` on the affected items and
 /// `RequiredWhen` on a partial refund's amount; the handlers check both without a script.
 pub const SUPPORT: &[Component] = &[
+    platform::ui::accordion::Accordion,
     SupportListPage,
     SupportPage,
     corten_ui::CheckboxGroup,
