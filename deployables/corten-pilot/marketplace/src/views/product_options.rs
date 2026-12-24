@@ -86,11 +86,11 @@ mod tests {
         for line in seed.lines() {
             if let Some(found) = quoted(line, "code:") {
                 code = Some(found);
-            } else if let Some(written) = quoted(line, "label:") {
-                if let Some(code) = code.take() {
-                    assert_eq!(label(code), written, "{code}");
-                    seen += 1;
-                }
+            } else if let Some(written) = quoted(line, "label:")
+                && let Some(code) = code.take()
+            {
+                assert_eq!(label(code), written, "{code}");
+                seen += 1;
             }
         }
         assert!(seen >= 28, "read {seen} options from Catalog's seed");
