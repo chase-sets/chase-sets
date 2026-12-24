@@ -116,7 +116,7 @@ pub fn FactList<C: Render>(children: C) -> impl Render {
 #[component(css = AccountHeader)]
 pub fn Fact<'a>(name: &'a str, value: &'a str) -> impl Render {
     html! {
-        <div class={Fact}>
+        <div class={FactRow}>
             <dt>{name}</dt>
             <dd>{value}</dd>
         </div>
@@ -179,7 +179,7 @@ pub fn role_name(p: Pilot, role: &str) -> String {
         "fulfillment" => p.account_pages_role_fulfillment(),
         "viewer" => p.account_pages_role_viewer(),
         "platform-admin" => p.account_pages_role_platform_admin(),
-        _ => return humanized(role).unwrap_or_else(|| p.account_pages_role_other().to_owned()),
+        _ => return humanized(role).unwrap_or_else(|| p.account_pages_role_unknown().to_owned()),
     };
     known.to_owned()
 }
@@ -205,7 +205,7 @@ pub fn sign_in_method(p: Pilot, method: &str) -> String {
         "google" => p.account_pages_method_google(),
         "facebook" => p.account_pages_method_facebook(),
         "social-login" => p.account_pages_method_social(),
-        _ => return humanized(method).unwrap_or_else(|| p.account_pages_method_other().to_owned()),
+        _ => return humanized(method).unwrap_or_else(|| p.account_pages_method_unknown().to_owned()),
     };
     known.to_owned()
 }

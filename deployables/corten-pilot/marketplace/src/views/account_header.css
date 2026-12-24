@@ -15,16 +15,16 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
   margin: 0;
 }
-.fact {
+.fact-row {
   display: grid;
   gap: 0.125rem;
   min-width: 0;
 }
-.fact dt {
+.fact-row dt {
   color: var(--color-text-secondary);
   font-size: 0.875rem;
 }
-.fact dd {
+.fact-row dd {
   margin: 0;
   font-weight: 600;
   overflow-wrap: anywhere;
