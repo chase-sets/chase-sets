@@ -14319,15 +14319,15 @@ async fn a_paused_listing_says_why_and_leads_with_publish_only_when_that_is_the_
     for (id, says, link) in [
         (
             "lst_paused_stock",
-            "Paused There isn't enough stock for it. It goes back on sale by itself when you add more. If another listing sells the same stock, lower a quantity, then publish this one. Open its stock",
+            "Paused There isn't enough stock for it. It goes back on sale by itself when you add enough. If another listing sells the same stock, lower a quantity, then publish this one. Open its stock",
             r#"<a href="/account/inventory/items/inv_etb">Open its stock</a>"#,
         ),
         (
             "lst_paused_away",
-            "There is enough now, but it's still paused. Turn your listings back on, then publish it.",
+            "Stock came back, but it's still paused. Turn your listings back on, then publish it.",
             r#"<a href="/account/listings">Open your listings</a>"#,
         ),
-        ("lst_paused_check", "There is enough now, but it's still paused. Publish it to put it back on sale.", ""),
+        ("lst_paused_check", "Stock came back, but it's still paused. Publish it to put it back on sale.", ""),
         (
             "lst_paused_prices",
             "Your repricing policy had no prices to work from. It goes back on sale by itself",
