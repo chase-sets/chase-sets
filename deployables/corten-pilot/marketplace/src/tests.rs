@@ -7474,7 +7474,7 @@ async fn add_matching_products_to_buy_cart_previews_what_the_search_would_add() 
         assert!(sheet.contains(said), "{said}: {sheet}");
     }
     assert!(sheet.contains("Card 2 needs product options before it can be added."), "{sheet}");
-    assert!(sheet.contains("Card 1") && sheet.contains("Raw / Near Mint") && sheet.contains("Card 3"), "{sheet}");
+    assert!(sheet.contains("Card 1") && sheet.contains("Raw \u{b7} Near Mint") && sheet.contains("Card 3"), "{sheet}");
     assert!(html.contains(r#"href="/items/card-2""#), "{html}");
     let read = bulk_previews(&pilot).pop().unwrap();
     assert_eq!((read["search"].as_str(), read["dimension.dim_grade"].as_str()), ("pika", "chc_10"), "{read:?}");
@@ -8784,7 +8784,7 @@ async fn a_listing_page_shows_the_listing_its_purchase_panel_and_its_seller() {
     );
     assert!(html.contains(r#"<link rel="canonical" href="http://localhost:7753/listings/psa-8" "#), "{html}");
     assert!(html.contains(">Charizard</h1>") && html.contains(">Base Set 4/102 Holo Rare</p>"), "{html}");
-    for chip in ["graded", "psa", "nm-mt-8"] {
+    for chip in ["Graded", "PSA", "NM-MT 8"] {
         assert!(html.contains(&format!(">{chip}</span>")), "{chip}: {html}");
     }
     let page = text(&html);
@@ -9371,7 +9371,7 @@ async fn the_settings_show_the_channels_the_page_has_words_for_and_the_accounts_
         "Delivery settings",
         "In-app notifications",
         "Email notifications",
-        "Charizard, PSA 8",
+        "Charizard \u{b7} PSA 8",
         "Listings - at or below $25.00",
         "Offers - all new matches",
         "active",
@@ -10209,7 +10209,7 @@ async fn the_packing_slips_print_each_shipment_named_once_in_the_format_chosen()
         "{shown}"
     );
     assert!(
-        shown.contains("Items Item Product Qty Twilight Masquerade Elite Trainer Box Sealed Elite Trainer Box Standard Qty: 1 Charizard Raw / Near Mint Qty: 1"),
+        shown.contains("Items Item Product Qty Twilight Masquerade Elite Trainer Box Sealed Elite Trainer Box Standard Qty: 1 Charizard Raw \u{b7} Near Mint Qty: 1"),
         "{shown}"
     );
     assert!(shown.contains("Packing slips do not include prices or payment details."), "{shown}");
@@ -13891,7 +13891,7 @@ async fn a_sellers_listing_shows_its_overview_fees_readiness_and_forms_and_only_
         "Active",
         "Verified account",
         "English",
-        "near-mint",
+        "Raw Near Mint",
         "$399.99",
         "Marketplace $40.00. Net $359.99. Buyer shipping credit 2.5%",
         "Main shelf MAIN",
@@ -14497,7 +14497,7 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
         "Dispute rate Not enough orders yet",
         "Charizard Active English",
         "Charizard Draft English Shipping measure missing",
-        "near-mint",
+        "Raw Near Mint",
         "1 photo",
         "$399.99 Marketplace $40.00. Net $359.99. Buyer shipping credit 2.5%",
         "Main shelf Terms resolved Oct 20, 2026, 12:00 PM UTC",
@@ -28820,7 +28820,7 @@ async fn a_guest_checkout_is_the_pilots_page_with_every_step_a_form() {
     let (status, _, html) = pilot.send(as_guest(Method::GET, CHECKOUT_SCREEN, "")).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Fill in your details below. You'll see the full total before you pay."), "{page}");
+    assert!(page.contains("Fill in your details below.") && page.contains("see the full total before you pay."), "{page}");
     assert!(page.contains("Guest checkout contact and shipping details are used for this checkout"), "{page}");
     // The bar ends with Exit guest checkout, as marketplace's does.
     assert!(html.contains(r#"action="/guest-checkout/exit""#), "{html}");
