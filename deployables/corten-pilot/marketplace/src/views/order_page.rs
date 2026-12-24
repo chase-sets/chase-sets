@@ -142,11 +142,14 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Ren
         Side::Seller => (t.sales_sales(), t.sales_seller(), t.sales_review_sales_created_by_checkout_and(), t.list_all_sales()),
     };
     let orders = &screen.orders;
-    let metrics = [
-        (orders.total, title),
-        (orders.summary.total_quantity, t.list_items()),
-        (orders.summary.pending_count, t.list_pending()),
-    ];
+    // The count is of orders not paid for yet (reserving, or waiting for payment), and a seller's tile
+    // says so: "pending" is also what money in their balance is called.
+    let unpaid = match side {
+        Side::Buyer => t.list_pending(),
+        Side::Seller => p.orders_not_paid(),
+    };
+    let metrics =
+        [(orders.total, title), (orders.summary.total_quantity, t.list_items()), (orders.summary.pending_count, unpaid)];
     html! {
         <div class={Page}>
             <platform::section::PageHeader eyebrow={eyebrow} title={title} description={description} />
@@ -290,12 +293,13 @@ fn OrderCardView<'a>(t: OrdersMsg, p: Pilot, side: Side, order: &'a OrderCard) -
                     <dd class={Strong}>{order.total_quantity}</dd>
                 </div>
                 <div>
-                    <dt class={Muted}>{t.list_total()}</dt>
+                    // On a sale the total is the buyer's, with their shipping and tax: not the seller's money.
+                    <dt class={Muted}>{if side == Side::Seller { p.orders_buyer_total() } else { t.list_total() }}</dt>
                     <dd class={Strong}>{&usd(t, &order.total_amount)}</dd>
                 </div>
                 if side == Side::Seller {
                     <div>
-                        <dt class={Muted}>{t.list_seller_payout()}</dt>
+                        <dt class={Muted}>{p.order_you_get()}</dt>
                         <dd class={Strong}>{&usd(t, &order.seller_payout_amount)}</dd>
                     </div>
                 }
@@ -704,8 +708,8 @@ fn Now<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
             }
             if held {
                 <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
-                    <strong>{t.money_hold_title()}</strong>
-                    <p>{t.money_hold_description(usd(t, &order.seller_payout_amount))}</p>
+                    <strong>{p.order_hold_title()}</strong>
+                    <p>{p.order_hold_text(usd(t, &order.seller_payout_amount))}</p>
                 </Alert>
             }
             <div class={Row}>
@@ -890,8 +894,15 @@ fn Total<'a>(t: OrdersMsg, p: Pilot, order: &'a OrderDetail) -> impl Render {
 /// What the seller is paid, in lines that add up to it. The seller agreement promises Order
 /// Protection and the shipping allowance each on their own; the allowance is what the buyer was not
 /// charged, so it is said beside the lines and not added to them.
+///
+/// The amount goes to the seller's balance, as pending, when the buyer's payment is captured, and is
+/// theirs to pay out once delivery is recorded and Settlement's clearance window has passed; a refund
+/// or a dispute can take it back even then. So the page says which of those this order has reached,
+/// and never calls the amount a payout, which is the transfer to the seller's bank.
 #[component(css = OrderPage)]
 fn Payout<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
+    let unpaid = matches!(facts.state, State::Reserving | State::AwaitingPayment | State::Confirming);
+    let paid = matches!(facts.state, State::Paid | State::Preparing | State::Started | State::Unshipped);
     let o = facts.order;
     let (items, fee) = (cents(&o.item_subtotal_amount), cents(&o.marketplace_sales_fee_amount));
     let protection = cents(&o.protection_allowance_amount);
@@ -904,17 +915,29 @@ fn Payout<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
     ];
     html! {
         <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="order-total">
-            <h2 id="order-total" class={PartTitle}>{p.order_payout_title()}</h2>
+            <h2 id="order-total" class={PartTitle}>
+                {if unpaid { p.order_payout_title_unpaid() } else { p.order_payout_title() }}
+            </h2>
             if facts.state == State::Cancelled {
                 <p class={Muted}>{p.order_payout_cancelled()}</p>
             } else {
-                <Sums lines={lines} total={(t.list_seller_payout(), usd(t, &o.seller_payout_amount))} />
+                <Sums lines={lines} total={(p.order_you_get(), usd(t, &o.seller_payout_amount))} />
                 <p class={Muted}>
                     if cents(&o.shipping_allowance_amount) > 0 {
                         {p.order_payout_allowance(usd(t, &o.shipping_allowance_amount))}" "
                     }
                     {p.order_payout_postage()}
                 </p>
+                if unpaid {
+                    <p data-order-money="unpaid">{p.order_payout_unpaid()}</p>
+                } else if paid {
+                    <p data-order-money="pending">
+                        {p.order_payout_pending()}" "
+                        <a href={crate::app::url::Money::default()}>{p.order_payout_money()}</a>
+                        " \u{b7} "
+                        <a href={&market_href("/help/selling/getting-paid")}>{p.order_payout_how()}</a>
+                    </p>
+                }
             }
             if let Some(money) = facts.refunded() {
                 <p>
