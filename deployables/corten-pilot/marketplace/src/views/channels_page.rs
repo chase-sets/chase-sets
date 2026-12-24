@@ -348,7 +348,14 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
             }
             match &screen.manual {
                 Some(panel) => {
-                    <ManualSync t={t} p={p} id={&connection.connection_id} panel={panel} said={&screen.said} manage={screen.manage} />
+                    <ManualSync
+                        t={t}
+                        p={p}
+                        id={&connection.connection_id}
+                        panel={panel}
+                        said={&screen.said}
+                        manage={screen.manage}
+                    />
                 }
                 None => {
                     <div class={Banner} data-tone="danger" role="alert">
