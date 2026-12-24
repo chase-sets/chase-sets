@@ -423,8 +423,8 @@ it.skipIf(!config)(
       /** Failures another source of health recorded, one a minute up to this many seconds ago. */
       const failed = (id: string, code: string, generation: number, count: number, seconds: number) =>
         onBoth(
-          `INSERT INTO channel_health_observations SELECT $2,$3,n,1,$1,$2,$4,$3,'failure',$6::timestamptz-n*interval '1 minute','{}' FROM generate_series(1,$5::int) AS n`,
-          [id, code, digest("d"), generation, count, ago(seconds)],
+          `INSERT INTO channel_health_observations SELECT $2,$7,n,1,$1,$2,$4,$3,'failure',$6::timestamptz-n*interval '1 minute','{}' FROM generate_series(1,$5::int) AS n`,
+          [id, code, digest("d"), generation, count, ago(seconds), String(++facts).padStart(64, "0")],
         );
 
       const ts = async (db = inc, c = otherControl) => {
