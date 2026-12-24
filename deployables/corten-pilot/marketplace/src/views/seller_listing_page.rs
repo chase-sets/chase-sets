@@ -267,7 +267,7 @@ fn Said<'a>(t: SellerListingMsg, p: Pilot, r: ListingRecoveryMsg, id: &'a str, s
 }
 
 /// Why a listing is paused, which decides whether publishing it is the way back.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 enum Paused<'a> {
     Seller,
     /// Its stock no longer covers it, alone or together with the item's other listings. It returns by
@@ -426,8 +426,7 @@ fn Actions<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen) -> impl Render 
     let l = &screen.listing;
     let off = screen.blocked();
     let paused = Paused::of(l);
-    // Out of stock, publishing cannot put anything on sale; the listing returns with its stock.
-    let publish = matches!(l.status.as_str(), "draft" | "paused") && !screen.incomplete() && paused != Some(Paused::NoStock);
+    let publish = matches!(l.status.as_str(), "draft" | "paused") && !screen.incomplete();
     let next = paused.is_none_or(Paused::publish_next);
     let guidelines = on_marketplace("/help/buying/community-guidelines-and-enforcement");
     html! {

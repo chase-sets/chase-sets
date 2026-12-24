@@ -14348,7 +14348,8 @@ async fn a_paused_listing_says_why_and_leads_with_publish_only_when_that_is_the_
         assert!(page.contains(says), "{id}: {page}");
         assert!(html.contains(link), "{id}: {html}");
         // Publish is always offered, and leads only when it is what the seller should do next.
-        let button = html.split("Publish listing</button>").next().unwrap().rsplit("<button").next().unwrap();
+        let (before, _) = html.split_once("Publish listing</button>").unwrap_or_else(|| panic!("{id} offers no Publish: {html}"));
+        let button = before.rsplit("<button").next().unwrap();
         let next = matches!(id, "lst_paused_away" | "lst_paused_check");
         assert_eq!(button.contains("primary"), next, "{id}: {button}");
     }
