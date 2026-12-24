@@ -489,12 +489,13 @@ pub const SUBMITTED_OFFERS: &[Component] = &[
 ];
 
 /// The account's orders (`/account/purchases` and `/account/sales`), with the kit's notices and the
-/// dialog that asks before one is cancelled.
+/// dialog that asks before one is cancelled, and what the sales earned.
 pub const ORDERS: &[Component] = &[
     OrderPage,
     OrderReviewPage,
     order_review_page::draft::COMPONENT,
     crate::order_history::HistoryPage,
+    crate::sale_earnings::EarningsPage,
     platform::ui::dialog::Dialog,
 ];
 /// The buyer's shipment pages (Fulfillment's).
