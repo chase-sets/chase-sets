@@ -19320,7 +19320,12 @@ async fn a_payment_refunded_or_disputed_after_it_was_paid_says_so() {
     let pilot = Pilot::new().await;
     for (id, heading, refunded, last) in [
         ("pay_refunded", "Payment refunded The full payment was refunded.", Some("Refunded $638.83"), "Refund issued"),
-        ("pay_part_refunded", "Payment partially refunded Part of this payment was refunded.", Some("Refunded $20.00"), "Refund issued"),
+        (
+            "pay_part_refunded",
+            "Payment partially refunded Part of this payment was refunded.",
+            Some("Refunded $20.00"),
+            "Refund issued",
+        ),
         (
             "pay_disputed",
             "Payment disputed A dispute was opened with the bank or card issuer for this payment.",
