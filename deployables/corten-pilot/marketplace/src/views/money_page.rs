@@ -200,7 +200,7 @@ pub fn PayoutPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a PayoutScreen) -> impl R
                     </div>
                     <div>
                         <dt>{p.money_amounts_fee()}</dt>
-                        <dd>{money_display(t, &payout.fee_amount, currency)}</dd>
+                        <dd>{signed(t, "debit", &payout.fee_amount, currency)}</dd>
                     </div>
                     <div class={Total}>
                         <dt>{if failed { p.money_amounts_net_failed() } else { p.money_amounts_net() }}</dt>
@@ -276,15 +276,12 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Ren
             <dl class={Stats { surface: StatsSurface::Cards }}>
                 <Stat
                     label={p.money_available()}
-                    value={money_display(t, &wallet.available_balance_amount, currency)}
+                    value={money(t, &wallet.available_balance_amount, currency)}
                     note={t.page_pending_balance(&money(t, &wallet.pending_balance_amount, currency))}
                     tone={StatTone::Neutral}
                 />
                 if complete {
                     <Stat label={t.page_next_payout()} value={next.0} note={next.1} tone={StatTone::Neutral} />
-                }
-                if !blocked.is_empty() {
-                    <Stat label={p.money_attention()} value={t.number(count(blocked.len()))} note="" tone={StatTone::Warning} />
                 }
             </dl>
         </section>
@@ -358,10 +355,6 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Ren
             </section>
         </div>
     }
-}
-
-fn count(n: usize) -> u64 {
-    u64::try_from(n).unwrap_or(u64::MAX)
 }
 
 /// Request a payout: the form, or why there is none to fill in and where to fix it.
@@ -465,7 +458,7 @@ fn Confirm<'a>(t: MoneyMsg, p: Pilot, currency: &'a str, confirmation: &'a Confi
                 for line in &preview.fee_lines {
                     <div>
                         <dt>{&line.label}</dt>
-                        <dd>{money_display(t, &line.amount, currency)}</dd>
+                        <dd>{signed(t, "debit", &line.amount, currency)}</dd>
                     </div>
                 }
                 <div class={Total}>

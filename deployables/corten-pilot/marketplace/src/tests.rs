@@ -21452,7 +21452,7 @@ async fn payout_setup_shows_the_status_what_it_needs_and_stripes_form() {
     // One status and one thing to do: the form below. What is missing and the steps are for a setup
     // that has started.
     assert!(shown.contains("Set up payouts Add your details below"), "{shown}");
-    assert!(shown.contains("Not checked yet Check again") && shown.contains("Contact support"), "{shown}");
+    assert!(shown.contains("Not checked yet Check now") && shown.contains("Contact support"), "{shown}");
     assert!(!shown.contains("still needed") && !shown.contains("Setup progress"), "{shown}");
     assert!(
         html.contains(r#"name="intent" value="refresh-payout-setup""#) && html.contains(r#"name="mode" value="setup""#),
@@ -21629,7 +21629,7 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
     assert!(shown.contains("Available balance $26.83 $106.96 pending"), "{shown}");
     // Settlement's next payout and blocked ones, as it answers them.
     assert!(shown.contains("Next payout $9.73 Estimated by Oct 29, 2026"), "{shown}");
-    assert!(shown.contains("Payouts to look at 2"), "the failed one and the one with no provider reference: {shown}");
+    assert!(shown.contains("Payouts to look at $9.73 Failed"), "the ones to act on come first: {shown}");
     let blocked = |id: &str| {
         let (_, row) = html.split_once(&format!(r#"data-blocked-payout="{id}""#)).unwrap_or_else(|| panic!("{id}: {html}"));
         row.split_once("</li>").unwrap().0.to_owned()
@@ -21840,7 +21840,7 @@ async fn a_payout_is_previewed_then_confirmed_with_its_attempt() {
         pilot.send(post(MONEY, "banker", "intent=preview-payout&amount=%241%2C299.50&note=Rent", false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Check your payout Payout amount $1,299.50 Payout fee $0.27"), "{shown}");
+    assert!(shown.contains("Check your payout Payout amount $1,299.50 Payout fee −$0.27"), "{shown}");
     assert!(shown.contains("You’ll have $21.83 left") && shown.contains("Confirm payout Change it Cancel"), "{shown}");
     assert!(!html.contains(r#"value="preview-payout""#), "one step at a time: {html}");
     assert!(html.contains(r#"name="note" value="Rent""#), "the note goes with it: {html}");
@@ -21902,7 +21902,7 @@ async fn a_payouts_page_shows_its_status_amounts_moments_and_timeline() {
     assert_eq!(post_write_outcomes(), [("read_data", "none", "fresh", String::new())]);
     let words = text(&html);
     assert!(words.contains("Payout PYO-pyo_paid") && words.contains("Paid $9.73 was paid to your payout account."), "{words}");
-    assert!(words.contains("Payout amount $10.00 Payout fee $0.27 You get $9.73"), "{words}");
+    assert!(words.contains("Payout amount $10.00 Payout fee −$0.27 You get $9.73"), "{words}");
     assert!(words.contains("Last checked Oct 24, 2026"), "{words}");
     // The kit's Steps as a timeline, an <ol> named by its label (no <nav>), every step done.
     assert!(html.contains(r#"<div class="steps__steps steps__timeline"><ol aria-label="Progress">"#), "{html}");

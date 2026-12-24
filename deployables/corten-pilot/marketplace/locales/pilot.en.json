@@ -1489,6 +1489,7 @@
     "checked_now": "We checked your payout setup again.",
     "last_checked": "Last checked {time}",
     "never_checked": "Not checked yet",
+    "check_now": "Check now",
     "check_again": "Check again",
     "support": "Contact support",
     "try_again": "Try again",

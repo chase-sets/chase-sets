@@ -126,9 +126,9 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a SetupScreen) -> im
         Mode::Management => (Mode::Setup, p.payout_account_back_to_setup(), "management", p.payout_account_form_change()),
         Mode::Setup => (Mode::Management, p.payout_account_change(), "setup", p.payout_account_form_setup()),
     };
-    let checked = readiness.updated_at.as_deref().map_or_else(
-        || p.payout_account_never_checked().to_owned(),
-        |at| p.payout_account_last_checked(&date_time(t, at)).to_string(),
+    let (checked, check) = readiness.updated_at.as_deref().map_or_else(
+        || (p.payout_account_never_checked().to_owned(), p.payout_account_check_now()),
+        |at| (p.payout_account_last_checked(&date_time(t, at)).to_string(), p.payout_account_check_again()),
     );
     let f = SetupForm::FIELDS;
     html! {
@@ -183,7 +183,7 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a SetupScreen) -> im
                     <form method="post" action={&here}>
                         <input type="hidden" name={f.intent} value={REFRESH}>
                         <input type="hidden" name={f.mode} value={mode}>
-                        <button type="submit" class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} id="payout-refresh">{p.payout_account_check_again()}</button>
+                        <button type="submit" class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} id="payout-refresh">{check}</button>
                     </form>
                     if screen.offers_support && standing.next != Next::Support {
                         <a class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }} href={url::SupportList::default()}>{p.payout_account_support()}</a>
