@@ -1,5 +1,9 @@
 import { afterAll, beforeAll, beforeEach } from "vitest";
-import { bootstrapContextDatabase, createProjectionAwarePool } from "@chase-sets/bounded-context-runtime";
+import {
+  bootstrapContextDatabase,
+  createProjectionAwarePool,
+  drainLocalProjectionHandlerSets,
+} from "@chase-sets/bounded-context-runtime";
 import type { TestDatabaseSnapshot } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as catalogModule } from "../../../index";
@@ -17,8 +21,9 @@ export type ProvisionCatalogSnapshot = (
 ) => Promise<TestDatabaseSnapshot>;
 
 /**
- * Gives every test a bootstrapped Catalog database seeded with catalog-integration-bootstrap, and
- * services created on it.
+ * Gives every test a bootstrapped Catalog database seeded with catalog-integration-bootstrap, with
+ * its projections caught up, and services created on it. The seed itself leaves most projections
+ * behind, so without this drain the first one in every test would apply the whole seed again.
  */
 export function useSeededCatalogDatabase(
   provisionSnapshot: ProvisionCatalogSnapshot,
@@ -30,6 +35,8 @@ export function useSeededCatalogDatabase(
     snapshot = await provisionSnapshot(async (pool) => {
       await bootstrapContextDatabase(catalogModule, pool);
       await seedCatalogDatabase(pool, undefined, { enabledDataProfiles: ["catalog-integration-bootstrap"] });
+      const { projectors } = createCatalogServices(createProjectionAwarePool(pool));
+      await drainLocalProjectionHandlerSets("catalog", pool, projectors);
     });
   });
 

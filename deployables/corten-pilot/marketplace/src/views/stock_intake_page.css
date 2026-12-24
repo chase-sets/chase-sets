@@ -1,0 +1,180 @@
+.page,
+.intro,
+.form,
+.about,
+.field,
+.copies,
+.list {
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.page,
+.form {
+  gap: var(--space-4);
+}
+.page {
+  max-width: 56rem;
+  overflow-wrap: anywhere;
+}
+.page > [role="status"]:empty {
+  position: absolute;
+}
+.page :is(h1, p, ul) {
+  margin: 0;
+}
+.intro,
+.about,
+.field,
+.copies {
+  gap: var(--space-1);
+}
+.back {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--space-1);
+  min-height: var(--control-height);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.back svg {
+  width: 1rem;
+}
+.title {
+  font: 600 clamp(1.625rem, 4vw, 2.25rem) / 1.15 var(--font-display);
+  letter-spacing: -0.04em;
+}
+.muted {
+  color: var(--color-text-secondary);
+  font-size: 0.9375rem;
+}
+.stock {
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+.warning {
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-warning-soft);
+}
+.wrong {
+  color: var(--color-danger);
+  font-size: 0.875rem;
+}
+.find,
+.how {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-3);
+}
+.field {
+  flex: 1 1 12rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.field :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.words {
+  flex-basis: 16rem;
+}
+.cost > summary,
+.kept > summary {
+  display: list-item;
+  align-content: center;
+  min-height: var(--control-height);
+  font-weight: 600;
+  cursor: pointer;
+}
+.cost .field {
+  max-width: 16rem;
+}
+.list {
+  gap: 0;
+  padding: 0;
+  list-style: none;
+}
+.row {
+  display: grid;
+  grid-template-columns: 3rem minmax(0, 1fr) 5rem;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.kept .row {
+  grid-template-columns: minmax(0, 1fr) 5rem;
+}
+.picture {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 4.25rem;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-2);
+  color: var(--color-text-secondary);
+}
+.picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.picture svg {
+  width: 1.25rem;
+}
+.name {
+  font-weight: 600;
+  line-height: 1.3;
+}
+.copies input:not([type="hidden"]) {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.alone {
+  font-size: 0.875rem;
+  text-align: center;
+}
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+/* The one button that adds stays in reach under a long list, above a phone's bottom bar. */
+.bar {
+  position: sticky;
+  bottom: calc(var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px));
+  z-index: 1;
+  display: flex;
+  padding: var(--space-3) 0;
+  background: var(--color-background);
+}
+/* A field reached by keyboard is never under that bar. */
+.form :is(input, select, summary, a, .pager button) {
+  scroll-margin-block-end: calc(
+    var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px) + var(--control-height) + 2 * var(--space-4)
+  );
+}
+@media (max-width: 40rem) {
+  .bar button {
+    flex: 1;
+  }
+}

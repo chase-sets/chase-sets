@@ -94,8 +94,11 @@ pub fn InventoryPage<'a>(
                 <p class={Muted}>{t.list_manage_private_seller_stock_availability_and()}</p>
             </div>
             <div class={Row}>
+                if may_add {
+                    <a class={Button} href={url::AddStock::default()}>{p.stock_intake_title()}</a>
+                }
                 if may_add && !adding {
-                    <a class={Button} href={screen.place.at(screen.place.bounds().1).at(AddStockId)}>
+                    <a class={(Button, Secondary)} href={screen.place.at(screen.place.bounds().1).at(AddStockId)}>
                         {t.list_create_inventory_item()}
                     </a>
                 }

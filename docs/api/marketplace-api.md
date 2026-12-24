@@ -8,12 +8,14 @@ The canonical machine-readable contract is [`marketplace.openapi.json`](./market
 
 ## Authentication
 
-Clients authenticate with either the browser session cookie or a bearer API key:
+Clients authenticate with a session token, sent as the browser session cookie or as a bearer token:
 
 ```http
-Authorization: Bearer key_...
 Cookie: chase_sets_session=...
+Authorization: Bearer ...
 ```
+
+An access token that an account granted to a linked agent (`ucp_at_...`) is accepted as a bearer token too, within the scopes it was granted. No endpoint accepts an Identity API key (`key_...`) for signing in yet.
 
 Account-scoped endpoints resolve tenant, user, account, and permissions from the authenticated actor. Do not send `accountId` as an authority field in request bodies; bodies may include account IDs only when the owning business action explicitly models another participant.
 
@@ -141,6 +143,15 @@ Listing publication:
 For an imported graded draft, `POST /api/marketplace/account/listings/{id}/certification-number` accepts `certificationNumber` and an `idempotencyKey` (and an optional `requestHash`). It requires `listings.manage` and validates against the active Listing Evidence Policy. It returns `certification-number-set` with the Listing id and version. Invalid values return `400 listing_certification_number_invalid`; ungraded or previously published Listings refuse the command. Publishing a graded draft without a number returns `409 listing_certification_number_required`. Seller-initiated Listing creation still requires a number for graded items. Certification entry is HTTP-only; it has no MCP tool.
 
 Advanced inventory workflows may still call `GET /api/inventory/items` and `GET /api/marketplace/account/listing-inventory` before binding a Listing to a specific existing Inventory Item.
+
+Counting stock in:
+
+1. `GET /api/inventory/stock-intake/cards?catalogItemIds={id},{id}`
+2. `POST /api/inventory/stock-intake`
+
+The read takes up to 100 Catalog Items and returns every ungraded way to count each one in, such as its conditions, with the `selectedOptions` to send back and the copies already held. `choices` is empty when a card needs more than one choice; create that item with `POST /api/inventory/items`.
+
+The write takes one `storageLocationId`, 1 to 100 `lines` of `catalogItemId`, `selectedOptions` and `quantity`, and optionally one `acquisitionCostAmount` per copy with its `acquisitionCostCurrencyCode`. It requires `inventory.manage` and an `Inventory-Mutation-Attempt` header, like other Inventory writes. Copies are added to stock already held at that location. The request succeeds or fails as a whole: a refused line returns `400 stock_intake_line_refused` with `line.index` and `line.catalogItemId`, and nothing is added. Graded cards are created one at a time so each keeps its certification number. The MCP tools are `inventory.list-intake-cards` and `inventory.add-stock`.
 
 High-dollar Listing publication can fail with `validation_failed` when Marketplace requires Listing Photo evidence or account trust before activation. Draft creation remains allowed; only buyer-visible publication is blocked until the Listing and account-risk policy clears.
 

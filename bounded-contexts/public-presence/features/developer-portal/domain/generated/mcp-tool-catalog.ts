@@ -2396,6 +2396,162 @@ export const mcpToolCatalog = [
     expectedUsage: ["Use when an agent needs account profile facts or status."],
   },
   {
+    name: "inventory.add-stock",
+    title: "Add Stock",
+    description:
+      "Count many cards into one storage location at once. Copies are added to stock that is already there. If one line is refused, nothing is added.",
+    availability: "available",
+    serviceId: "inventory",
+    risk: "sensitive",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["accountId", "storageLocationId", "lines", "idempotencyKey", "confirmationText"],
+      properties: {
+        accountId: {
+          type: "string",
+          description: "Authenticated account scope.",
+        },
+        storageLocationId: {
+          type: "string",
+          description: "Storage location that receives the cards (ULID).",
+        },
+        lines: {
+          type: "array",
+          description: "1 to 100 cards. Graded cards are added one at a time instead.",
+          items: {
+            type: "object",
+            description: "One card and how many copies to add.",
+            additionalProperties: false,
+            required: ["catalogItemId", "selectedOptions", "quantity"],
+            properties: {
+              catalogItemId: {
+                type: "string",
+                description: "Catalog Item identifier.",
+              },
+              selectedOptions: {
+                type: "array",
+                description: "Options from inventory.list-intake-cards.",
+                items: {
+                  type: "object",
+                  description: "One chosen option.",
+                  additionalProperties: false,
+                  required: ["dimensionId", "optionId"],
+                  properties: {
+                    dimensionId: {
+                      type: "string",
+                      description: "Catalog dimension, such as condition.",
+                    },
+                    optionId: {
+                      type: "string",
+                      description: "Chosen option of that dimension.",
+                    },
+                  },
+                },
+              },
+              quantity: {
+                type: "integer",
+                description: "Copies to add, from 1 to 10,000.",
+              },
+            },
+          },
+        },
+        acquisitionCostAmount: {
+          type: "string",
+          description: "What each copy cost, in decimal currency format. Send it with its currency.",
+        },
+        acquisitionCostCurrencyCode: {
+          type: "string",
+          description: "Three-letter ISO-4217 currency code.",
+        },
+        idempotencyKey: {
+          type: "string",
+          description:
+            "Caller-created Inventory mutation attempt UUIDv4. Reuse only for the same normalized intent; after response loss read the original result.",
+        },
+        confirmationText: {
+          type: "string",
+          description: "Exact user or policy confirmation text.",
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
+        },
+      },
+    },
+    outputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["accountId", "storageLocationId", "quantityAdded", "status", "lines"],
+      properties: {
+        accountId: {
+          type: "string",
+          description: "Authenticated account scope.",
+        },
+        storageLocationId: {
+          type: "string",
+          description: "Storage location the cards were counted into.",
+        },
+        quantityAdded: {
+          type: "integer",
+          description: "Copies added in total.",
+        },
+        status: {
+          type: "string",
+          description: "Always added: a refused request adds nothing.",
+          enum: ["added"],
+        },
+        lines: {
+          type: "array",
+          description: "What each line added, in the order sent.",
+          items: {
+            type: "object",
+            description: "One line.",
+            additionalProperties: false,
+            required: ["catalogItemId", "itemId", "quantity", "created"],
+            properties: {
+              catalogItemId: {
+                type: "string",
+                description: "Catalog Item identifier.",
+              },
+              itemId: {
+                type: "string",
+                description: "Inventory item that holds the copies.",
+              },
+              quantity: {
+                type: "integer",
+                description: "Copies added.",
+              },
+              created: {
+                type: "boolean",
+                description: "Whether the inventory item is new.",
+              },
+            },
+          },
+        },
+      },
+    },
+    permissionBoundary: {
+      scope: "account",
+      requiredPermissions: ["inventory.manage"],
+      requiredScopes: ["inventory:write"],
+      accountScoped: true,
+      auditPrincipal: "actor",
+    },
+    guardrails: {
+      confirmation: {
+        required: true,
+        prompt: "Confirm the exact business action before invoking this tool.",
+        matchInputField: "confirmationText",
+      },
+      idempotencyKey: "required",
+      idempotencyAuthority: "owner",
+      dryRunSupported: false,
+      notes: ["Write through the owning bounded context and emit normal domain events."],
+    },
+    expectedUsage: ["Use to add new stock a set or a stack at a time. Use inventory.adjust-item to correct a count."],
+  },
+  {
     name: "inventory.adjust-item",
     title: "Adjust Inventory Item",
     description: "Adjust inventory item quantity through the stock ledger while preserving active hold constraints.",
@@ -3086,6 +3242,130 @@ export const mcpToolCatalog = [
       notes: ["Return only account-scoped data that the actor can already view."],
     },
     expectedUsage: ["Use before creating an import batch so agents can choose the right sourceKey and row shape."],
+  },
+  {
+    name: "inventory.list-intake-cards",
+    title: "List Cards To Count In",
+    description:
+      "Read what each card can be counted in as, such as its conditions, and how many copies the account already holds.",
+    availability: "available",
+    serviceId: "inventory",
+    risk: "read",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["accountId", "catalogItemIds"],
+      properties: {
+        accountId: {
+          type: "string",
+          description: "Authenticated account scope.",
+        },
+        catalogItemIds: {
+          type: "array",
+          description: "1 to 100 Catalog Items.",
+          items: {
+            type: "string",
+            description: "Catalog Item identifier.",
+          },
+        },
+      },
+    },
+    outputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["accountId", "items", "total", "count"],
+      properties: {
+        accountId: {
+          type: "string",
+          description: "Authenticated account scope.",
+        },
+        items: {
+          type: "array",
+          description: "The active cards that were asked for, in that order.",
+          items: {
+            type: "object",
+            description: "One card.",
+            additionalProperties: false,
+            required: ["catalogItemId", "choices"],
+            properties: {
+              catalogItemId: {
+                type: "string",
+                description: "Catalog Item identifier.",
+              },
+              choices: {
+                type: "array",
+                description: "Every ungraded way to count the card in. Empty when it needs more than one choice.",
+                items: {
+                  type: "object",
+                  description: "One way to count the card in, such as a condition.",
+                  additionalProperties: false,
+                  required: ["code", "label", "selectedOptions", "onHand"],
+                  properties: {
+                    code: {
+                      type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                      description: "Option code, such as near-mint.",
+                    },
+                    label: {
+                      type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                      description: "Option name.",
+                    },
+                    selectedOptions: {
+                      type: "array",
+                      description: "Send these back when adding stock.",
+                      items: {
+                        type: "object",
+                        description: "One chosen option.",
+                        additionalProperties: false,
+                        required: ["dimensionId", "optionId"],
+                        properties: {
+                          dimensionId: {
+                            type: "string",
+                            description: "Catalog dimension, such as condition.",
+                          },
+                          optionId: {
+                            type: "string",
+                            description: "Chosen option of that dimension.",
+                          },
+                        },
+                      },
+                    },
+                    onHand: {
+                      type: "integer",
+                      description: "Copies the account already holds, at every storage location.",
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        total: {
+          type: "integer",
+          description: "Cards returned.",
+        },
+        count: {
+          type: "integer",
+          description: "Cards returned.",
+        },
+      },
+    },
+    permissionBoundary: {
+      scope: "account",
+      requiredPermissions: ["inventory.view"],
+      requiredScopes: ["inventory:read"],
+      accountScoped: true,
+      auditPrincipal: "actor",
+    },
+    guardrails: {
+      confirmation: {
+        required: false,
+      },
+      idempotencyKey: "not-applicable",
+      idempotencyAuthority: "platform",
+      dryRunSupported: false,
+      notes: ["Return only account-scoped data that the actor can already view."],
+    },
+    expectedUsage: ["Use before adding stock, to get the selected options for each card."],
   },
   {
     name: "inventory.list-items",

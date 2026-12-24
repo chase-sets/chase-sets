@@ -9,11 +9,8 @@ import {
 } from "@chase-sets/bounded-context-runtime";
 import type { ProjectorHandler } from "@chase-sets/event-core/projector";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createTestDatabaseSnapshot,
+  type TestDatabaseSnapshot,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as catalogModule } from "../../../../index";
@@ -60,21 +57,24 @@ const changedSeedLifecycle = [
 type StoredEventInput = Readonly<{ eventType: string; payload: JsonObject }>;
 
 describeDb("promoted Source Observation scenario seed database lifecycle", () => {
+  let snapshot: TestDatabaseSnapshot | undefined;
   let pool: PgTransactionalPool;
   const servicesForProjection = () => createCatalogServices(createProjectionAwarePool(pool));
 
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["catalog"], "catalog_scenario_observation_seed");
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
-    pool = createMultiContextTestPools(urls).catalog;
+    snapshot = await createTestDatabaseSnapshot(
+      databaseBaseUrl!,
+      "catalog",
+      "catalog_scenario_observation_seed",
+      (fresh) => bootstrapContextDatabase(catalogModule, fresh),
+    );
   });
 
   beforeEach(async () => {
-    await resetMultiContextTestSchemas({ catalog: pool });
-    await bootstrapContextDatabase(catalogModule, pool);
+    pool = await snapshot!.restore();
   });
 
-  afterAll(async () => closeMultiContextTestPools({ catalog: pool }));
+  afterAll(async () => snapshot?.close());
 
   it("matches the shipped One Piece raw SKU to its promoted printing and language, never item defaults", async () => {
     await seedCatalogDatabase(pool, undefined, { enabledDataProfiles: ["scenario-seed"] });
@@ -746,8 +746,7 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
     });
 
     // Promotion-side drift cannot be reconciled without promoting twice, so it is refused by name.
-    await resetMultiContextTestSchemas({ catalog: pool });
-    await bootstrapContextDatabase(catalogModule, pool);
+    pool = await snapshot!.restore();
     const refusingServices = servicesForProjection();
     await appendCatalogItemLifecycle(pool, refusingServices, catalogSeedIds.items.pikachuJungle);
     await appendObservationHistory(pool, [record, mutateEvent(promoted, { promotionPlanFingerprint: "f".repeat(64) })]);

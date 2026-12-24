@@ -355,6 +355,7 @@ describe("representative refresh phase isolation (synthetic runtime)", () => {
       state.options.runtime,
       { signal: expect.any(AbortSignal), settleIdleCheckpoints: true },
       vi.mocked(createProjectionGroupLeasePort).mock.results[0]!.value.runWithLease,
+      expect.objectContaining({ recordSettled: expect.any(Function) }),
     );
     expect(state.createListing).toHaveBeenCalledWith(
       expect.objectContaining({ priceCurrencyCode: "USD", quantityCap: 2 }),
