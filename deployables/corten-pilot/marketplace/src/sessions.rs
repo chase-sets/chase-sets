@@ -5,8 +5,8 @@
 //! Auth requires `security.manage` for every session call, so every handler takes a
 //! `SecurityOwner`; marketplace's routes ask only for a signed-in user and let the API refuse.
 //! The list is where the user is signed in now, with a link to every sign-in (`?status=all`); the API
-//! filters and pages it. It has no Search: for a user, Auth replaces it with the user's id. A session
-//! past its expiry signs nobody in, so it is shown as expired before Auth records that.
+//! filters and pages it. It has no Search: for a user, Auth replaces it with the user's id. Auth
+//! answers a session past its expiry as expired.
 //!
 //! Neither write is an attempt (Auth takes no `Idempotency-Key` for them). Auth names a refusal
 //! (`session_not_active`, `session_account_current`, `session_account_unavailable`) and answers a
@@ -177,11 +177,6 @@ pub(crate) async fn list(
         Ok(found) => found,
         Err(error) => return read_failed(&req, Some(&viewer), error, None),
     };
-    let now = time::OffsetDateTime::now_utc();
-    sessions.iter_mut().for_each(|session| session.mark_lapsed(now));
-    if status == Some(ACTIVE) {
-        sessions.retain(|session| !session.lapsed);
-    }
     // The browser being used comes first; the rest stay newest first.
     sessions.sort_by_key(|session| session.session_id != viewer.actor.session_id);
     let screen = ListScreen { sessions, status: status.map(str::to_owned), total, limit: limit.into(), offset: offset.into() };
@@ -201,7 +196,7 @@ pub(crate) async fn page(
     let (id, place) = (route.id, route.place);
     let receipt = Receipt::from_param(place.after_write.as_deref());
     let caller = config.platform.caller(&headers, config.proto, receipt.as_ref());
-    let (mut session, pending) = match caller.session(&id).await {
+    let (session, pending) = match caller.session(&id).await {
         Ok(session) => (session, false),
         // The write's projection is not readable yet: the session as it was, marked as updating.
         Err(error) if receipt.is_some() && error.catching_up() => {
@@ -213,7 +208,6 @@ pub(crate) async fn page(
         }
         Err(error) => return failed_read(&req, &viewer, error),
     };
-    session.mark_lapsed(time::OffsetDateTime::now_utc());
     let screen = SessionScreen { session, said: place.said, pending };
     let p: Pilot = req.t();
     let head = html! {
@@ -318,20 +312,6 @@ mod tests {
         assert_eq!(with("pending", "900", "x").status(), Some("active"), "a status Auth does not know is the usual list");
         assert_eq!(with("pending", "900", "x").limit(), MAX_LIMIT);
         assert_eq!((Filters::default().status(), Filters::default().limit()), (Some("active"), 50));
-    }
-
-    #[test]
-    fn a_session_past_its_expiry_is_expired_before_auth_records_it() {
-        let now = time::OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap();
-        let with = |status: &str, expires_at: &str| {
-            let mut s = SessionRecord { status: status.into(), expires_at: expires_at.into(), ..SessionRecord::default() };
-            s.mark_lapsed(now);
-            s
-        };
-        assert_eq!(with("active", "2026-12-01T00:00:00Z").effective_status(), "expired");
-        assert_eq!(with("active", "2099-01-01T00:00:00Z").effective_status(), "active");
-        assert_eq!(with("revoked", "2026-12-01T00:00:00Z").effective_status(), "revoked");
-        assert_eq!(with("active", "soon").effective_status(), "active", "an expiry that does not parse");
     }
 
     #[test]

@@ -501,6 +501,8 @@ export const doksStagingApiOverrides = {
   replicas: 2,
   envOverrides: {
     PROJECTION_INLINE_APPLY_ENABLED: "true",
+    // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
+    CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
   },
   resources: {
     requests: {

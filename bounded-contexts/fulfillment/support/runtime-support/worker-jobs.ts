@@ -37,6 +37,7 @@ export function createFulfillmentPostageOperationReconciliationRunners({
           let afterOperationId: string | null = null;
           let checked = 0;
           let quarantined = 0;
+          let closed = 0;
           while (true) {
             const locators = await fulfillment.shipments!.listStalePostageOperationLocators!({
               staleBefore,
@@ -48,6 +49,7 @@ export function createFulfillmentPostageOperationReconciliationRunners({
               const result = await fulfillment.shipments!.reconcilePostageOperationLocator!(locator);
               checked += 1;
               if (result.outcome === "quarantined") quarantined += 1;
+              if (result.outcome === "closed") closed += 1;
             }
             if (locators.length < 100) break;
             const last = locators.at(-1)!;
@@ -58,6 +60,7 @@ export function createFulfillmentPostageOperationReconciliationRunners({
             type: "fulfillment.postage-operation-reconciliation",
             checked,
             quarantined,
+            closed,
           });
           return checked;
         },
