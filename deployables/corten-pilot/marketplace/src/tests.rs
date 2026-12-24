@@ -29685,6 +29685,8 @@ async fn checkout_start_for_the_cart_reads_its_readiness_and_a_refusal_shows_its
     let page = text(&html);
     assert!(page.contains("Checkout needs attention"), "{page}");
     assert!(html.contains(r#"href="/account/cart""#), "{html}");
+    // How many items the cart holds was not read, so the page does not say.
+    assert!(!page.contains("1 item"), "{page}");
 }
 
 #[tokio::test]
