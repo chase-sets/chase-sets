@@ -9849,7 +9849,7 @@ fn order(id: &str, status: &str, unavailable: Option<&str>) -> Value {
 /// `ord_paying` is pending a payment that was started, `ord_held` waits for its items to be
 /// reserved, `ord_paid` is paid and not packed yet, `ord_packed` is being packed (cancelling it is
 /// refused), `ord_part` arrived in part and `ord_arrived` whole with its review still to write,
-/// `ord_lost`'s cancellation fails and `ord_gone` is not found. A read after
+/// `ord_lost`'s cancellation fails, `ord_dropped` is cancelled already and `ord_gone` is not found. A read after
 /// a cancellation at 42 has caught up (the purchase is cancelled); one at 43 has not. The sale
 /// `ord_sold` has a held case and a refund.
 fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response> {
@@ -9906,6 +9906,7 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
                 "Purchase cancellation is now handled through support because fulfillment has started.",
             ),
             "ord_lost" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+            "ord_dropped" => refusal(StatusCode::CONFLICT, "order_already_cancelled", "This order was already cancelled."),
             _ => committed(StatusCode::OK, "ordering", "42", json!({ "order_id": id, "status": "cancelled" })),
         });
     }
@@ -9919,6 +9920,7 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
     }
     let mut detail = match rest {
         "ord_open" if waits.as_deref() == Some("42") => order(rest, "cancelled", Some("already-cancelled")),
+        "ord_dropped" => order(rest, "cancelled", Some("already-cancelled")),
         "ord_open" => order(rest, "pending-payment", Some("payment-pending")),
         "ord_paying" => order(rest, "pending-payment", Some("payment-unresolved")),
         "ord_held" => order(rest, "pending-reservation", None),
@@ -10046,7 +10048,9 @@ async fn a_purchase_whose_payment_was_started_says_it_is_being_confirmed_and_can
     assert!(shown.contains("Payment is still being confirmed"), "{shown}");
     assert!(shown.contains("A payment was started for this purchase."), "{shown}");
     assert!(!shown.contains("Cancel purchase") && !html.contains("/cancel\""), "{html}");
-    assert!(shown.contains("Pay now"), "{shown}");
+    // Payments answers with the payment already started, so this goes on with it.
+    assert!(shown.contains("Continue payment") && !shown.contains("Pay now"), "{shown}");
+    assert!(html.contains(r#"href="/account/payments/new?orderIds=ord_paying""#), "{html}");
 }
 
 #[tokio::test]
@@ -10333,6 +10337,10 @@ async fn a_cancellation_the_api_refuses_is_the_order_with_what_it_said() {
         html.contains(r#"href="/account/support?orderId=ord_packed&amp;flow=buyer-cancel-request">Ask to cancel</a>"#),
         "{html}"
     );
+    // Pressed twice, or in a second tab: the order is cancelled, which is all there is to say.
+    let (status, _, html) = pilot.send(post("/account/purchases/ord_dropped/cancel", "shopper", "", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(text(&html).contains("Order cancelled") && !text(&html).contains("wasn’t cancelled"), "{}", text(&html));
     // An answer that is not a refusal is the error page; an unknown order is not found.
     let (status, _, _) = pilot.send(post("/account/purchases/ord_lost/cancel", "shopper", "", false)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
@@ -10351,7 +10359,7 @@ async fn a_sale_shows_the_sellers_money_holds_and_a_cancel_that_asks_first() {
     // What the seller is paid, in lines that add up to it.
     assert!(
         shown.contains(
-            "What you’re paid Items $44.50 Sales fee -$3.17 Order Protection -$0.45 Shipping paid to you $12.82 Your payout $53.70 Your shipping allowance took $1.77 off the buyer’s shipping. Postage you buy isn’t included. The buyer was refunded $5.00. The buyer’s total is $57.32, with shipping and tax."
+            "What you’re paid Items $44.50 Sales fee -$3.17 Order Protection -$0.45 Shipping paid to you $12.82 Your payout $53.70 Your shipping allowance took $1.77 off the buyer’s shipping. Postage you buy isn’t included. The buyer was refunded $5.00. Your payout above is from when the order was placed. The buyer’s total is $57.32, with shipping and tax."
         ),
         "{shown}"
     );
