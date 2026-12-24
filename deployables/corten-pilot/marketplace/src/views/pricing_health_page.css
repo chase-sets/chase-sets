@@ -195,6 +195,9 @@
 .compare th {
   white-space: normal;
 }
+.compare td > button {
+  white-space: nowrap;
+}
 /* A goal's name leads its row on a phone. */
 .goal-cell {
   min-width: 9rem;
