@@ -49,7 +49,7 @@ const reviewedSites = {
   ".github/workflows/platform-production-cluster-addons.yml": 2,
   ".github/workflows/platform-production-marker-recovery-receipt.yml": 1,
   ".github/workflows/platform-production-stale-helm-recovery.yml": 1,
-  ".github/workflows/platform-production.yml": 10,
+  ".github/workflows/platform-production.yml": 11,
   ".github/workflows/platform-registry-cleanup.yml": 1,
   ".github/workflows/platform-seed-packs-apply.yml": 2,
   ".github/workflows/platform-staging-advisory-evidence.yml": 2,
@@ -110,7 +110,7 @@ const reviewedSiteContexts = {
     "1a3218a5b45409f579f8e3e419b97974ff3bd0f5427693d777faf11d5a254f03",
   ".github/workflows/platform-production-stale-helm-recovery.yml":
     "874cc16209c22390554079f4f5232158e578673c4d387afa04fadcac8d0c6e3d",
-  ".github/workflows/platform-production.yml": "ee0eef3db4c3cf9929c28c3adbde8db10909f6f927b1801420438899b3695d40",
+  ".github/workflows/platform-production.yml": "6a1921e6f9ef897e40626f302585815d70ee5827c80d9df3ef10db9c56c8f17f",
   ".github/workflows/platform-registry-cleanup.yml": "c500979160961b98da3ecc8db439bba5370f5e3914f8ab784bebb2c88f562e71",
   ".github/workflows/platform-seed-packs-apply.yml": "c7d398976c70d96686f0197e193ca25328c6b2fb93efba73b189de5aa0b0c082",
   ".github/workflows/platform-staging-advisory-evidence.yml":

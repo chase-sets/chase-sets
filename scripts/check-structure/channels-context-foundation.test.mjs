@@ -301,6 +301,12 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
           "Open Inventory's channel SKU links from each Live export, hand due SKUs to the paired connector and record what it read; absent, connectors are never asked to read SKUs.",
       },
       {
+        portName: "sellerListingPhotos",
+        providedBy: "marketplace",
+        purpose:
+          "Supply the public photos of a seller's active Marketplace listings for new eBay listings; absent, nothing new can be listed on eBay.",
+      },
+      {
         portName: "liveExportShadowImports",
         providedBy: "inventory",
         purpose:
@@ -556,6 +562,12 @@ describe("channels-context-foundation", () => {
           providedBy: "inventory",
           purpose:
             "Open Inventory's channel SKU links from each Live export, hand due SKUs to the paired connector and record what it read; absent, connectors are never asked to read SKUs.",
+        },
+        {
+          portName: "sellerListingPhotos",
+          providedBy: "marketplace",
+          purpose:
+            "Supply the public photos of a seller's active Marketplace listings for new eBay listings; absent, nothing new can be listed on eBay.",
         },
         {
           portName: "liveExportShadowImports",

@@ -10,8 +10,6 @@ import type { EventStoreContext, ExpectedStreamVersion, StoredEvent } from "@cha
 import type { ChannelProviderRegistry } from "../../publication-port/domain/contracts";
 import type { ClaimedOperationClaimant, OutboundSyncServices } from "../../outbound-sync/domain/contracts";
 import type { ChannelCompositionProfileRegistry } from "../../listing-composition/domain/contracts";
-import type { ChannelListingCompositionServices } from "../../listing-composition/api/runtime";
-import { readComposeChannelListingProviderProductReferences } from "../../listing-composition/read-model/queries";
 import {
   composeTcgplayerReservation,
   tcgplayerExternalListingId,
@@ -25,7 +23,6 @@ import {
   type ChannelInventorySnapshot,
   type ChannelSyncRun,
   type ChannelSyncRunEvent,
-  type ChannelSyncRunMember,
   type ManualClaimLeasePolicySnapshot,
   type ParsedTcgplayerExport,
   type TcgplayerExportIngestLimits,
@@ -64,7 +61,7 @@ import {
   readLatestSnapshotRows,
   readRun,
   readSnapshotRowsById,
-  readTcgplayerConditionMappingInputs,
+  readTcgplayerExternalListingIds,
   type ReadLatestSnapshotRowsInput,
 } from "../read-model/queries";
 import {
@@ -82,7 +79,6 @@ export type TcgplayerCsvRuntimeDependencies = Readonly<{
     OutboundSyncServices,
     "reserveClaimedOutboundOperationsInTransaction" | "reportClaimedOperationOutcomes"
   >;
-  listingComposition: Pick<ChannelListingCompositionServices, "recordChannelMappingCandidates">;
   providerRegistry: ChannelProviderRegistry;
   compositionProfiles: ChannelCompositionProfileRegistry;
 }>;
@@ -234,7 +230,7 @@ export function createTcgplayerCsvRuntime(dependencies: TcgplayerCsvRuntimeDepen
     validateComposeInput(input);
     // A transaction-scoped lock stays on the composing transaction's backend under PgBouncer transaction pooling;
     // the committed composed run then refuses later compositions as outstanding.
-    const result = await withPgTransaction(dependencies.db, async (db) => {
+    return withPgTransaction(dependencies.db, async (db) => {
       await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`tcgplayer-run:${input.connectionId}`]);
       const outstanding = await db.query(
         "SELECT 1 FROM channel_sync_runs WHERE connection_id=$1 AND state IN ('composed','claimed','awaiting-verification') LIMIT 1",
@@ -272,13 +268,9 @@ export function createTcgplayerCsvRuntime(dependencies: TcgplayerCsvRuntimeDepen
         db,
       );
       if (!reservation) return null;
-      const references = await readComposeChannelListingProviderProductReferences(db, {
-        providerKey: identity.providerKey,
-        operations: reservation.operations,
-      });
-      const conditionMappings = await readTcgplayerConditionMappingInputs(db, {
+      const externalListingIds = await readTcgplayerExternalListingIds(db, {
         connectionId: input.connectionId,
-        operations: reservation.operations,
+        channelListingIds: reservation.operations.map((operation) => operation.channelListingId),
       });
       const pin = await readSchemaPin(db, input.connectionId);
       if (!pin) throw new ChannelSyncRunError("staged-basis-unavailable", "Staged schema is not pinned.");
@@ -289,8 +281,7 @@ export function createTcgplayerCsvRuntime(dependencies: TcgplayerCsvRuntimeDepen
         basisSnapshotGeneration: basis.snapshot.snapshotGeneration,
         basisRows: basis.rows,
         header: pin.header,
-        references,
-        conditionMappings,
+        externalListingIds,
         profile,
         maxRowsPerBatch: input.resolvedPolicy.maxRowsPerBatch,
       });
@@ -339,15 +330,6 @@ export function createTcgplayerCsvRuntime(dependencies: TcgplayerCsvRuntimeDepen
       if (!run) throw new Error("Projected Channel Sync Run was not readable.");
       return { run, composition };
     });
-    if (result) {
-      await recordMappingCandidates(
-        dependencies.listingComposition,
-        input.connectionId,
-        result.composition.members,
-        context,
-      );
-    }
-    return result;
   };
 
   const transition = async (
@@ -908,35 +890,6 @@ async function appendRunEvent(
   const committed = stored[0];
   if (!committed || stored.length !== 1) throw new Error("Channel Sync Run event append returned no receipt.");
   return committed;
-}
-
-async function recordMappingCandidates(
-  service: Pick<ChannelListingCompositionServices, "recordChannelMappingCandidates">,
-  connectionId: string,
-  members: readonly ChannelSyncRunMember[],
-  context: EventStoreContext,
-): Promise<void> {
-  const candidates = [];
-  const discovered = new Set<string>();
-  for (const member of members) {
-    if (member.memberKind !== "refused" || !member.mappingDimension || !member.mappingSourceKey) continue;
-    const identity = `${member.mappingDimension}\u0000${member.mappingSourceKey}`;
-    if (discovered.has(identity)) continue;
-    discovered.add(identity);
-    candidates.push({
-      dimension: member.mappingDimension,
-      sourceKey: member.mappingSourceKey,
-      proposedTargetKey: null,
-      confidenceTier: "low" as const,
-      evidence: { listingId: member.listingId, derivedFrom: "tcgplayer-staged-export" },
-    });
-  }
-  if (candidates.length > 0) {
-    await service.recordChannelMappingCandidates(
-      { connectionId, provenance: "export-discovered", candidates },
-      context,
-    );
-  }
 }
 
 async function reportTerminalRun(

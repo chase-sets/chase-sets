@@ -568,6 +568,18 @@ async function seller(width, theme, js, forcedColors = "none") {
     await visit(page, "/account/sales/shipments/shp_full/packing");
     await checkStickyActions(page, ["Finish packing"]);
   }
+  // The shipping home with orders to ship, then with batches to finish and one order to fix.
+  for (const [name, who] of [
+    ["shipping", "shipper"],
+    ["shipping-finish", "to_finish"],
+  ]) {
+    await account(who);
+    await visit(page, "/account/sales/shipments");
+    const work = page.getByRole("region", { name: "TCGplayer and eBay orders" });
+    await expect(work.getByRole("link").first()).toBeInViewport();
+    if (js) await audit(page, work, theme);
+    await capture(page, name, theme, js);
+  }
   await context.close();
   console.log("Seller workbench:", width, theme, js ? "touch and keyboard" : "no script");
 }

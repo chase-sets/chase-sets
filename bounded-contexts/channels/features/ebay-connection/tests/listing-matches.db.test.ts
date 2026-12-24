@@ -1,4 +1,6 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import { catalogSeedIds } from "@chase-sets/catalog-seed/ids";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
@@ -235,7 +237,7 @@ describe("committed existing offer links", () => {
               { merchantLocationKey: "warehouse-1", storageLocationId: "storage-1", materialFingerprint: "" },
             ],
           },
-          [{ product: "567", variation: "" }],
+          [{ product: "567", variation: "", certificate: null }],
         ),
       ).toMatchObject([{ listingId: "listing-a", priceUsd }]);
     }
@@ -677,6 +679,84 @@ describe("committed existing offer links", () => {
     await db.query("UPDATE channels_ebay_listing_checks SET due_at=now() WHERE connection_id=$1", [connectionId]);
     expect(await jobs.processListingCheck()).toBe(0);
     expect(moves()).toBe(2);
+  });
+  it("states eBay's condition from the item's own options, and finds a slab by its certificate alone", async () => {
+    const db = f.db();
+    const account = "acc_ebay_conditions";
+    const { form, condition, gradingCompany, grade } = catalogSeedIds.dimensions;
+    const add = async (id: string, options: Record<string, string>, gradedCard: object | null) => {
+      await db.query(
+        `INSERT INTO channels_inventory_item_facts
+        (item_id,account_id,catalog_item_id,storage_location_id,total_quantity,updated_at,item_stream_version)
+        VALUES ($1,$2,'printing-' || $1::text,'storage-1',1,now(),1)`,
+        [id, account],
+      );
+      await db.query(
+        `INSERT INTO channels_listing_publication_facts
+        (listing_id,account_id,inventory_item_id,catalog_item_id,quantity_cap,selected_options,selected_option_key,listing_status,item_title,graded_card,updated_at,listing_stream_version)
+        VALUES ('listing-' || $1::text,$2,$1,'printing-' || $1::text,1,$3,$1,'active',$1,$4,now(),1)`,
+        [
+          id,
+          account,
+          JSON.stringify(Object.entries(options).map(([dimensionId, optionId]) => ({ dimensionId, optionId }))),
+          gradedCard && JSON.stringify(gradedCard),
+        ],
+      );
+    };
+    await add(
+      "raw",
+      {
+        [form.dimensionId]: form.optionIds.raw,
+        [condition.dimensionId]: condition.optionIds.excellent,
+      },
+      null,
+    );
+    await add(
+      "slab",
+      {
+        [form.dimensionId]: form.optionIds.graded,
+        [gradingCompany.dimensionId]: gradingCompany.optionIds.psa,
+        [grade.dimensionId]: grade.optionIds.mint9,
+      },
+      { gradingCompany: "PSA", grade: "Mint 9", certificationNumber: "# 0012 34", conditionDescriptors: [] },
+    );
+    const find = (offers: Parameters<typeof matchingStock>[3]) =>
+      matchingStock(
+        db,
+        account,
+        {
+          connectionId: "connection-without-mappings",
+          setupGeneration: 1,
+          policies: [],
+          locationPairs: [
+            { merchantLocationKey: "warehouse-1", storageLocationId: "storage-1", materialFingerprint: "" },
+          ],
+        },
+        offers,
+      );
+    const sku = createHash("sha256").update("raw").digest("hex");
+    expect(await find([{ product: null, variation: sku, certificate: null }])).toMatchObject([
+      { itemId: "raw", graded: false, condition: JSON.stringify(["USED_VERY_GOOD", ["40001", "400015"]]) },
+    ]);
+    expect(await find([{ product: "unknown-epid", variation: "", certificate: "001234" }])).toMatchObject([
+      {
+        itemId: "slab",
+        graded: true,
+        certificate: "001234",
+        condition: JSON.stringify(["LIKE_NEW", ["27501", "275010"], ["27502", "275022"]]),
+      },
+    ]);
+    expect(await find([{ product: null, variation: "", certificate: "1234" }])).toEqual([]);
+    // A mapping the seller accepted still decides.
+    await db.query(
+      `INSERT INTO channels_channel_mappings
+      (connection_id,dimension,source_key,target_key,confidence_tier,review_status,provenance,evidence,updated_at,last_stream_version)
+      VALUES ('connection-without-mappings','condition',$1,'NEW_OTHER','manual','accepted','operator','{}',now(),1)`,
+      [`selected-option:${condition.dimensionId}:${condition.optionIds.excellent}`],
+    );
+    expect(await find([{ product: null, variation: sku, certificate: null }])).toMatchObject([
+      { itemId: "raw", condition: "NEW_OTHER" },
+    ]);
   });
   it("reserves listing census calls before a check starts and keeps the last results when the budget is spent", async () => {
     const db = f.db();

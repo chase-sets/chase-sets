@@ -256,6 +256,11 @@
       "purpose": "Open Inventory's channel SKU links from each Live export, hand due SKUs to the paired connector and record what it read; absent, connectors are never asked to read SKUs."
     },
     {
+      "portName": "sellerListingPhotos",
+      "providedBy": "marketplace",
+      "purpose": "Supply the public photos of a seller's active Marketplace listings for new eBay listings; absent, nothing new can be listed on eBay."
+    },
+    {
       "portName": "liveExportShadowImports",
       "providedBy": "inventory",
       "purpose": "Check each automatic TCGplayer Live export as an Inventory import that is never applied; absent, exports persist as snapshots only."
@@ -956,6 +961,21 @@
           "bounded-contexts/channels/features/ebay-connection/tests/listing-matches.db.test.ts",
           "bounded-contexts/channels/features/ebay-connection/tests/listing-matches.test.ts",
           "bounded-contexts/channels/features/ebay-connection/tests/legacy-listings.test.ts"
+        ]
+      }
+    },
+    {
+      "id": "channels.ebay-new-listings",
+      "owner": "channels",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": ["api-route:bounded-contexts/channels/features/ebay-connection/api/route.ts:POST /connections/:id/new-listings"],
+      "visibleDestination": { "description": "The page presents what is waiting to be listed, what eBay refused and what can still be listed, read back in the same transaction as the request." },
+      "proof": {
+        "authoritativeResponse": "The locked seller binding, the last finished listing check and current stock and prices decide each request, and the worker decides them again before it calls eBay. The response reads the queue it just wrote, not a projection.",
+        "tests": [
+          "bounded-contexts/channels/features/ebay-publication/tests/new-listing.test.ts",
+          "bounded-contexts/channels/features/ebay-publication/tests/new-listings.db.test.ts"
         ]
       }
     },

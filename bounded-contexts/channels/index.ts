@@ -182,6 +182,12 @@ import { buildChannelListingStateProjectionHandlers } from "./features/listing-c
 import { buildTcgplayerCsvProjectionHandlers } from "./features/tcgplayer-csv/read-model/projection";
 import { channelProviderRegistry, channelProviderRegistryWith } from "./features/publication-port/api/registry";
 import { createEbayPublicationRuntime } from "./features/ebay-publication/api/runtime";
+import type { OutboundSyncRuntimeDependencies } from "./features/outbound-sync/domain/contracts";
+import { createEbayNewListings, type SellerListingPhotos } from "./features/ebay-publication/api/new-listings";
+import {
+  ebayNewListingMigrations,
+  ebayNewListingRetentionSweeps,
+} from "./features/ebay-publication/read-model/new-listings";
 import { ebayCompositionProfiles, ebayOutboundBudgets } from "./features/ebay-publication/domain/profile";
 import { createPolicyCache } from "@chase-sets/platform-policy/cache";
 import type { PolicyDefinition } from "@chase-sets/platform-policy/define-policy";
@@ -317,6 +323,8 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     resolveTcgplayerOrderPullAuthority?: () => Promise<unknown>;
     /** Inventory's channel SKU links and stock counts; absent, connectors are never asked to read SKUs. */
     channelSkuReads?: ChannelSkuReadPort;
+    /** Marketplace's public photos of a seller's active listings; absent, nothing new can be listed on eBay. */
+    sellerListingPhotos?: SellerListingPhotos;
     /** Inventory's check of each automatic TCGplayer Live export; absent, exports persist as snapshots only. */
     liveExportShadowImports?: LiveExportShadowImportPort;
     /** Inventory's account-scoped legacy cutover fence; absent for contexts without migration. */
@@ -341,6 +349,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...listingCheckMigrations,
     ...listingCensusBudgetMigrations,
     ...ebayOrderSchemaMigrations,
+    ...ebayNewListingMigrations,
     ...ebayDeletionConsumerSchemaMigrations,
     ...channelListingCompositionSchemaMigrations,
     ...outboundSyncSchemaMigrations,
@@ -363,6 +372,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...fulfillmentObservationRetentionSweeps,
     ...ebayConnectionRetentionSweeps,
     ...ebayOrderRetentionSweeps,
+    ...ebayNewListingRetentionSweeps,
   ],
   retentionExemptions: [
     ...outboundWriteBackRetentionExemptions,
@@ -471,6 +481,38 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
           async () => (await resolveChannelPolicy(channelStockAllocationBufferPolicy, db)).value,
         ),
     });
+    const readAdditionalOutboundHold: OutboundSyncRuntimeDependencies["readAdditionalOutboundHold"] = async (
+      { connectionId, providerIdentity },
+      db,
+    ) => {
+      let killSwitch = null;
+      try {
+        killSwitch = (await resolveChannelPolicy(channelOutboundKillSwitchPolicy, db)).value;
+      } catch {
+        // A policy this process never loaded and cannot read fails closed as an operator hold.
+      }
+      const sources: ("health" | "operator-kill" | "cutover")[] = [];
+      if (await readChannelHealthHold(connectionId, db)) sources.push("health");
+      if (ports.readInventoryCutoverHold) {
+        const cutover = await ports.readInventoryCutoverHold(
+          (await readReconciliationConnection(db, connectionId))?.accountId ?? "",
+          db,
+        );
+        if (cutover.held) sources.push("cutover");
+      }
+      if (
+        killSwitch === null ||
+        killSwitch.heldConnectionIds.includes(connectionId) ||
+        killSwitch.heldProviderKeys.includes(providerIdentity.providerKey)
+      ) {
+        sources.push("operator-kill");
+      }
+      return { held: sources.length > 0, sources };
+    };
+    const resolveBuffer = (db: PgQueryable) =>
+      resolveChannelStockAllocationBufferPolicy(
+        async () => (await resolveChannelPolicy(channelStockAllocationBufferPolicy, db)).value,
+      );
     const outboundSync = createOutboundSyncRuntime(
       {
         db: pool,
@@ -511,31 +553,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
           resolveConnectorPolicy: async () =>
             decodeConnectorPolicy((await policies.resolvePolicy(connectorTransportPolicy)).value),
         },
-        readAdditionalOutboundHold: async ({ connectionId, providerIdentity }, db) => {
-          let killSwitch = null;
-          try {
-            killSwitch = (await resolveChannelPolicy(channelOutboundKillSwitchPolicy, db)).value;
-          } catch {
-            // A policy this process never loaded and cannot read fails closed as an operator hold.
-          }
-          const sources: ("health" | "operator-kill" | "cutover")[] = [];
-          if (await readChannelHealthHold(connectionId, db)) sources.push("health");
-          if (ports.readInventoryCutoverHold) {
-            const cutover = await ports.readInventoryCutoverHold(
-              (await readReconciliationConnection(db, connectionId))?.accountId ?? "",
-              db,
-            );
-            if (cutover.held) sources.push("cutover");
-          }
-          if (
-            killSwitch === null ||
-            killSwitch.heldConnectionIds.includes(connectionId) ||
-            killSwitch.heldProviderKeys.includes(providerIdentity.providerKey)
-          ) {
-            sources.push("operator-kill");
-          }
-          return { held: sources.length > 0, sources };
-        },
+        readAdditionalOutboundHold,
       },
       {
         assertDelistDirective: assertChannelListingDelistDirective,
@@ -566,7 +584,6 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       eventStore,
       transactionalEventStore: eventStore,
       outboundSync,
-      listingComposition,
       providerRegistry: channelProviderRegistry,
       compositionProfiles,
     });
@@ -595,13 +612,18 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         ebayConnection,
         storageLocationAuthority,
         connectionEpochs,
-        resolveBuffer: (db) =>
-          resolveChannelStockAllocationBufferPolicy(
-            async () => (await resolveChannelPolicy(channelStockAllocationBufferPolicy, db)).value,
-          ),
+        resolveBuffer,
       }),
       ebayOrders,
       ebayPublication,
+      ebayNewListings: createEbayNewListings({
+        db: pool,
+        eventStore,
+        ebayConnection,
+        readHold: readAdditionalOutboundHold,
+        resolveBuffer,
+        readPhotos: ports.sellerListingPhotos,
+      }),
       providerRegistry: channelProviderRegistryWith(ebayPublication.descriptors),
       ebaySellerSetupReconciliation: createEbaySellerSetupReconciliation({
         db: pool,

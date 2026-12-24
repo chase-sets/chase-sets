@@ -29,9 +29,7 @@ describeDb("manual-sync-connector-coverage / manual-sync-coverage-composition", 
 
   it("all real panel builders share authority while connector-claimed runs retain no manual actions", async () => {
     await h.enqueue("1001");
-    await h.db.query(
-      `INSERT INTO channels_external_product_reference_facts VALUES ('tcgplayer','sku:2001','catalog_1001','[]','','linked',now(),1)`,
-    );
+    await h.linkTcgplayerRow("1001", "product:1001");
     const at = new Date().toISOString();
     const staged = await h.services.tcgplayerCsv.ingestTcgplayerExportSnapshot({
       snapshotId: "snapshot_coverage_7995",
@@ -102,9 +100,7 @@ describeDb("manual-sync-connector-coverage / manual-sync-coverage-composition", 
     },
   ])("verify-candidate-selection: $name", async ({ uploadAttemptedAt, ingests, candidate }) => {
     await h.enqueue("1001");
-    await h.db.query(
-      `INSERT INTO channels_external_product_reference_facts VALUES ('tcgplayer','sku:2001','catalog_1001','[]','','linked',now(),1)`,
-    );
+    await h.linkTcgplayerRow("1001", "product:1001");
     const stagedCsv = "TCGplayer Id,Total Quantity,Add to Quantity,TCG Marketplace Price\n1001,0,0,1.00";
     const ingest = async (at: string) => {
       vi.setSystemTime(new Date(at));
