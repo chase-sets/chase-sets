@@ -4,7 +4,7 @@
   "manifest": "a62b1102336fc95aaa75a47d8ae6ba838a12b63fb1420546338f712d3b05a234",
   "consumers": {
     "examples/notification_dispatch_runner_parity.rs": "56f942b829951d13ec292b4262eefeb542622ded8ddc16f77ef9d98b529fdfd5",
-    "src/lib.rs": "7e2ce598559292490bb2105f34722d653488df2136bc0d26dc8953a1abe79833",
+    "src/lib.rs": "ab766474e9ff02617500794743f39eff8b60ac70d0a55f9a2a816a80301431f0",
     "src/postgres.rs": "d8959dae7dbc364e16fb0904f250ceeb38efee96c299270f41b2d8dffb337b67",
     "src/template.rs": "4242002b5f14244873098ab5527541b1adcefdb6395d8223c0a4199dabbfe649",
     "src/tests.rs": "8d93a8aad3e7459dce572620be6ed1dfe89613084e25e678d6f4a06d490247c8"

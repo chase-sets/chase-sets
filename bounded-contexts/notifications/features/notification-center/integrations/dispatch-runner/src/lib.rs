@@ -318,6 +318,23 @@ impl Message {
             .message
             .get("recipientAccountId")
             .and_then(Value::as_str);
+        let mut payload = json!({
+            "eventSchemaVersion": 1,
+            "purpose": purpose,
+            "caseId": case,
+            "attentionId": attention,
+            "digestId": digest,
+            "deliveryReference": delivery,
+            "outcome": outcome,
+            "channel": self.channel(),
+            "attemptCount": attempt,
+            "maxAttempts": attempts,
+            "reportedAt": at,
+        });
+        // A message without a version reports none, rather than null.
+        if let Some(version) = self.message.get("templateVersion") {
+            payload["templateVersion"] = version.clone();
+        }
         Some(Report {
             stream: format!(
                 "notifications.customer-feedback-delivery-{}",
@@ -326,20 +343,7 @@ impl Message {
             tenant,
             account: account.unwrap_or("acc_platform").to_owned(),
             trace: self.correlation().to_owned(),
-            payload: json!({
-                "eventSchemaVersion": 1,
-                "purpose": purpose,
-                "caseId": case,
-                "attentionId": attention,
-                "digestId": digest,
-                "deliveryReference": delivery,
-                "outcome": outcome,
-                "channel": self.channel(),
-                "templateVersion": self.message.get("templateVersion"),
-                "attemptCount": attempt,
-                "maxAttempts": attempts,
-                "reportedAt": at,
-            }),
+            payload,
         })
     }
 

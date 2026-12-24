@@ -18,8 +18,10 @@ passes the check that asks Customer Feedback whether a follow-up may still be se
 ## A pass
 
 - It lasts at most 60 seconds. Batches of 10 are claimed in the first 15 seconds and
-  no delivery starts after 30, so that one that takes its longest is still recorded. What
-  is then left of a batch is given back without counting an attempt.
+  no delivery starts after 30, which leaves an email its 20 seconds and time to record it.
+  What is then left of a batch is given back without counting an attempt. If the database
+  is so slow that the 60 seconds end after SES took an email and before it is recorded, the
+  email is sent again once its claim runs out.
 - When the lease is lost, a delivery already sent is still recorded, and the rest of the
   batch is given back. When the end of a transaction on the job's own context is not
   confirmed, the pass ends at once and its claims run out after a minute.
@@ -28,22 +30,25 @@ passes the check that asks Customer Feedback whether a follow-up may still be se
 
 ## Differences from the incumbent
 
+- A pass claims batches of 10 for 15 seconds, under the job's lease. The incumbent claims
+  50 once, and holds no lease.
 - An email is tried again within an attempt only when SES could not be reached or
-  answered 429 or 5xx. The incumbent asks up to three times after any error, so an email
-  whose reply was lost can go out three times. Here the outbox tries it again later, which
-  can still send it twice.
+  answered 429 or 5xx. The incumbent asks three times after any error, on top of the AWS
+  client's own retries, so an email whose reply was lost can go out several times. Here the
+  outbox tries it again later, which can still send it twice.
 - One request to SES has 10 seconds and one email 20. The incumbent sets no limit.
 - `last_error` holds a code such as `ses-refused-429-TooManyRequestsException`,
   `feed-unavailable` or `no-recipient`, never the provider's own text.
 - A message no dispatcher can read fails for good. The incumbent throws on it, and leaves
   the rest of its batch claimed.
-- An email for nobody fails without asking SES.
-- An email whose data the plain template cannot write, such as a list, fails instead of
-  being sent.
+- An email with no `to` fails without asking SES, even when it has a `cc`.
+- An email whose data holds a list or an object fails instead of being sent, even when its
+  template does not use that value.
 - When Customer Feedback's delivery report cannot be recorded, only that delivery stays
   claimed, to be delivered again a minute later. The incumbent throws and leaves the rest
   of the batch claimed as well.
-- An account's preferences are read once in a batch.
+- The incumbent logs every email it tries. Here the pass reports its counts, and lists what
+  failed.
 
 ## Evidence and cutover
 
