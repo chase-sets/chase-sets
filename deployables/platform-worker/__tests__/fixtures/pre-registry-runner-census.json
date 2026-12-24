@@ -297,6 +297,11 @@
           "intervalMs": 60000
         },
         {
+          "name": "marketplace.unlisted-stock-work",
+          "lease": "job:marketplace.unlisted-stock-work",
+          "intervalMs": 1000
+        },
+        {
           "name": "platform-operations.seller-compliance-cohort-sweep",
           "lease": "job:platform-operations.seller-compliance-cohort-sweep",
           "intervalMs": 60000
@@ -585,6 +590,11 @@
           "name": "marketplace.managed-offer-recovery",
           "lease": "job:marketplace.managed-offer-recovery",
           "intervalMs": 60000
+        },
+        {
+          "name": "marketplace.unlisted-stock-work",
+          "lease": "job:marketplace.unlisted-stock-work",
+          "intervalMs": 1000
         },
         {
           "name": "payments.wallet-funding-reconciliation",
@@ -972,6 +982,11 @@
           "intervalMs": 60000
         },
         {
+          "name": "marketplace.unlisted-stock-work",
+          "lease": "job:marketplace.unlisted-stock-work",
+          "intervalMs": 1000
+        },
+        {
           "name": "platform-operations.seller-compliance-cohort-sweep",
           "lease": "job:platform-operations.seller-compliance-cohort-sweep",
           "intervalMs": 60000
@@ -1262,6 +1277,11 @@
           "intervalMs": 60000
         },
         {
+          "name": "marketplace.unlisted-stock-work",
+          "lease": "job:marketplace.unlisted-stock-work",
+          "intervalMs": 1000
+        },
+        {
           "name": "payments.wallet-funding-reconciliation",
           "lease": "job:payments.wallet-funding-reconciliation",
           "intervalMs": 43210
@@ -1494,6 +1514,7 @@
     "marketplace.review-opportunity-backfill": "context-owned migration",
     "marketplace.managed-offer-work": "context-owned migration",
     "marketplace.managed-offer-recovery": "context-owned migration",
+    "marketplace.unlisted-stock-work": "context-owned migration",
     "platform-operations.seller-compliance-cohort-sweep": "context-owned migration",
     "fulfillment.postage-operation-reconciliation": "context-owned migration",
     "fulfillment.postage-label-void-reconciliation": "context-owned migration",
