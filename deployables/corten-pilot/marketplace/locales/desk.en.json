@@ -98,7 +98,7 @@
   "channel_reason.connector-liveness": "Connector not responding",
   "manual.ready": "A manual sync is ready to download",
   "manual.unknown": "We don't know whether your last manual sync was applied",
-  "manual.recovery": "Some listings may still be paused after a manual sync",
+  "manual.recovery": "Some listings still need pausing for your manual sync",
   "manual.action": "Open manual sync",
   "manual.source": "Channel sync"
 }

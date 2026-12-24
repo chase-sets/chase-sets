@@ -30,7 +30,7 @@
 //! answer. Its writes post to `{id}/manual-sync` (an export's ingest, a file, to the connection's
 //! `ingest` post, `{id}?do=ingest`) and go back to the connection, or draw it with what was refused;
 //! an ingest draws it with Channels' receipt (422 when Channels refused the export), and its address
-//! opened again is the connection. Pause listings and download the file posts to `{id}/manual-sync/download`
+//! opened again is the connection. Download the file posts to `{id}/manual-sync/download`
 //! and answers Channels' CSV, or, refused, the connection with what was refused, as the other
 //! writes do (`PageOr`).
 //!
@@ -165,6 +165,8 @@ pub enum ManualSaid {
     Invalid,
     /// Compose needs a Staged export newer than the last verified run.
     StagedBasis,
+    /// Some listings an earlier sync paused could not be put back on sale.
+    StillPaused,
     /// An export's ingest, with Channels' receipt.
     Ingested(Box<IngestReceipt>),
 }
@@ -989,8 +991,9 @@ async fn manual_refused(
     }
 }
 
-/// Every manual sync step but the download and the exports (`compose`, `retry-clamp`, `release`,
-/// `validation-cancelled`, `upload-attempt` and `verify`): the connection again, or the page with what was refused.
+/// Every manual sync step but the download and the exports (`compose`, `resume-listings`, `retry-clamp`,
+/// `release`, `validation-cancelled`, `upload-attempt` and `verify`): the connection again, or the page with
+/// what was refused or is still paused.
 pub(crate) async fn manual_sync(
     req: Req,
     Caller(ChannelsMember(viewer)): Caller<ChannelsMember>,
@@ -1006,6 +1009,12 @@ pub(crate) async fn manual_sync(
     let caller = config.platform.caller(&headers, config.proto, None);
     let outcome = match (form.intent.as_str(), form.run()) {
         ("compose", _) => caller.compose_manual_sync(id).await,
+        ("resume-listings", _) => match caller.resume_paused_listings(id).await {
+            Ok(panel) if panel.listings_paused => {
+                return manual_page(&req, &viewer, &config, &headers, id, ManualSaid::StillPaused, StatusCode::CONFLICT).await;
+            }
+            answered => answered.map(|_| ()),
+        },
         (step @ ("retry-clamp" | "release" | "validation-cancelled"), Some(run)) => caller.manual_sync_step(id, run, step).await,
         ("upload-attempt", Some(run)) => caller.record_upload_attempt(id, run, form.file_name.trim()).await,
         ("verify", Some(run)) => {
@@ -1069,7 +1078,7 @@ pub(crate) async fn manual_sync_ingest(
     }
 }
 
-/// Pause listings and download the file: Channels claims the composed run and sends its Staged batch, passed on
+/// Download the file: Channels claims the composed run and sends its Staged batch, passed on
 /// with its type, file name and the run's new revision. A refused download is the connection with
 /// what was refused, as the panel's other writes answer.
 pub(crate) async fn manual_sync_download(

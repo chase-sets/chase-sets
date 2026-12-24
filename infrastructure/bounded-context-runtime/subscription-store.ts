@@ -206,6 +206,21 @@ export async function loadSubscriptionCheckpointRecoveryState(
   return row ? parseSubscriptionCheckpointRecoveryState(row) : { checkpoint: null, recoveryRequired: false };
 }
 
+/** The recovery state of each stored checkpoint among the given keys, in one read. */
+export async function loadSubscriptionCheckpointRecoveryStates(
+  db: PgQueryable,
+  checkpointKeys: readonly string[],
+): Promise<ReadonlyMap<string, SubscriptionCheckpointRecoveryState>> {
+  const result = await db.query<SubscriptionCheckpointRecoveryRow & Readonly<{ checkpoint_key: string }>>(
+    `SELECT checkpoint.checkpoint_key, checkpoint.last_global_position,
+            recovery.last_global_position AS recovery_global_position
+     ${subscriptionCheckpointRecoveryJoinSql}
+     WHERE checkpoint.checkpoint_key = ANY($1::text[])`,
+    [checkpointKeys],
+  );
+  return new Map(result.rows.map((row) => [row.checkpoint_key, parseSubscriptionCheckpointRecoveryState(row)]));
+}
+
 function parseSubscriptionCheckpointRecoveryState(
   row: SubscriptionCheckpointRecoveryRow,
 ): SubscriptionCheckpointRecoveryState {
