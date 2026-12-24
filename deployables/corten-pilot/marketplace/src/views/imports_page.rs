@@ -103,7 +103,7 @@ fn row_state(p: Pilot, row: &ImportRow) -> (BadgeTone, &'static str) {
 
 /// What a job says. Inventory names some failures with a code, which is not for the seller: those
 /// say what the failure means for their stock instead.
-fn job_message<'a>(t: ImportsMsg, p: Pilot, job: &'a JobNotice, importing: bool) -> &'a str {
+fn job_message(t: ImportsMsg, p: Pilot, job: &JobNotice, importing: bool) -> &str {
     match job.message.as_deref().filter(|message| message.contains(' ')) {
         Some(message) => message,
         None if !job.failed => t.page_import_job_waiting(),
@@ -150,10 +150,24 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
                     }
                 </div>
                 <nav class={Actions} aria-label={t.page_inventory_import()}>
-                    <a class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }} href={url::Ledger::default()}>{p.ledger_title()}</a>
-                    <a class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }} href={url::Inventory::default()}>{t.page_inventory()}</a>
-                    <a class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }} href={url::SellerListings::default()}>{t.page_listings()}</a>
-                    <a class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }} href={url::Recommendations::default()}>{t.page_pricing()}</a>
+                    <a class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }} href={url::Ledger::default()}>
+                        {p.ledger_title()}
+                    </a>
+                    <a class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }} href={url::Inventory::default()}>
+                        {t.page_inventory()}
+                    </a>
+                    <a
+                        class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }}
+                        href={url::SellerListings::default()}
+                    >
+                        {t.page_listings()}
+                    </a>
+                    <a
+                        class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }}
+                        href={url::Recommendations::default()}
+                    >
+                        {t.page_pricing()}
+                    </a>
                 </nav>
             </header>
             <div class={Notices} role="status" aria-live="polite">
@@ -169,9 +183,23 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
                                 }
                             </ul>
                             if screen.upload.csv_text.is_empty() {
-                                <p><a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href="#import-file">{t.page_ebay_replace()}</a></p>
+                                <p>
+                                    <a
+                                        class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
+                                        href="#import-file"
+                                    >
+                                        {t.page_ebay_replace()}
+                                    </a>
+                                </p>
                             } else {
-                                <p><a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href="#import-rows">{t.page_ebay_review()}</a></p>
+                                <p>
+                                    <a
+                                        class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
+                                        href="#import-rows"
+                                    >
+                                        {t.page_ebay_review()}
+                                    </a>
+                                </p>
                             }
                         } else {
                             <p class={Muted}>{error}</p>
@@ -191,17 +219,35 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
                         // A failed job's address keeps every write waiting, so the way on leaves it.
                         match (job.failed, detail) {
                             (false, _) => {
-                                <p><a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }} href={&screen.here}>{p.imports_check_again()}</a></p>
+                                <p>
+                                    <a
+                                        class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
+                                        href={&screen.here}
+                                    >
+                                        {p.imports_check_again()}
+                                    </a>
+                                </p>
                             }
                             (true, Some(detail)) => {
                                 <p>
-                                    <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }} href={batch_href(&detail.batch.batch_id, 0)} data-reload>
+                                    <a
+                                        class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
+                                        href={batch_href(&detail.batch.batch_id, 0)}
+                                        data-reload
+                                    >
                                         {p.imports_back_to_import()}
                                     </a>
                                 </p>
                             }
                             (true, None) => {
-                                <p><a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }} href={url::Imports::default()}>{p.imports_start_new()}</a></p>
+                                <p>
+                                    <a
+                                        class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
+                                        href={url::Imports::default()}
+                                    >
+                                        {p.imports_start_new()}
+                                    </a>
+                                </p>
                             }
                         }
                     </div>
@@ -210,14 +256,22 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
                     <div class={Notice} data-tone="warning">
                         <p class={Strong}>{m.list_storage_location()}</p>
                         <p class={Muted}>{p.imports_locations_unavailable()}</p>
-                        <p><a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }} href={&screen.here}>{p.imports_check_again()}</a></p>
+                        <p>
+                            <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }} href={&screen.here}>
+                                {p.imports_check_again()}
+                            </a>
+                        </p>
                     </div>
                 }
                 if screen.batches_unavailable {
                     <div class={Notice} data-tone="warning">
                         <p class={Strong}>{t.page_recent_imports()}</p>
                         <p class={Muted}>{p.imports_batches_unavailable()}</p>
-                        <p><a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }} href={&screen.here}>{p.imports_check_again()}</a></p>
+                        <p>
+                            <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }} href={&screen.here}>
+                                {p.imports_check_again()}
+                            </a>
+                        </p>
                     </div>
                 }
             </div>
@@ -240,7 +294,14 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
                     if expired || screen.upload.error.is_some() || screen.location_writes_wait() {
                         <UploadForm t={t} p={p} screen={screen} />
                     } else {
-                        <div><a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::Imports::default()}>{t.page_upload_csv()}</a></div>
+                        <div>
+                            <a
+                                class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
+                                href={url::Imports::default()}
+                            >
+                                {t.page_upload_csv()}
+                            </a>
+                        </div>
                     }
                 }
                 (None, _) => {
@@ -405,11 +466,19 @@ fn UploadForm<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen) -> impl Re
                     <p class={Hint}>{p.imports_file_or_rows()}</p>
                 </details>
                 <div class={Actions}>
-                    <button type="submit" class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} disabled={screen.location_writes_wait()}>
+                    <button
+                        type="submit"
+                        class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }}
+                        disabled={screen.location_writes_wait()}
+                    >
                         {t.page_validate_import()}
                     </button>
-                    <a class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }} href={url::ImportTemplate} download>{t.page_download_native_template()}</a>
-                    <a class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }} href={url::ImportExport} download>{t.page_export_current_inventory()}</a>
+                    <a class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }} href={url::ImportTemplate} download>
+                        {t.page_download_native_template()}
+                    </a>
+                    <a class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }} href={url::ImportExport} download>
+                        {t.page_export_current_inventory()}
+                    </a>
                 </div>
             </form>
         </section>
@@ -439,7 +508,10 @@ fn Review<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen, detail: &'a cr
                     </p>
                     <p class={Muted}>{t.page_resolve_rows_in_place()}</p>
                     <p>
-                        <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={resolve_href(&batch.batch_id, screen.offset, Some(&first.row_id))}>
+                        <a
+                            class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }}
+                            href={resolve_href(&batch.batch_id, screen.offset, Some(&first.row_id))}
+                        >
                             {t.page_resolve_rows()}
                         </a>
                     </p>
@@ -458,7 +530,13 @@ fn Review<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen, detail: &'a cr
                     </div>
                     <form method="post" action={url::ImportCommit { batch: &batch.batch_id }}>
                         {SubmitKey::field(CommitFields::FIELDS.attempt)}
-                        <button type="submit" class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} disabled={screen.writes_wait()}>{t.page_commit_accepted_rows()}</button>
+                        <button
+                            type="submit"
+                            class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }}
+                            disabled={screen.writes_wait()}
+                        >
+                            {t.page_commit_accepted_rows()}
+                        </button>
                     </form>
                 </div>
             } else if batch.committed_count > 0 {
@@ -467,9 +545,16 @@ fn Review<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen, detail: &'a cr
                         <p class={Strong}>{p.imports_imported(batch.committed_count)}</p>
                     </div>
                     <p class={Actions}>
-                        <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::Inventory::default()}>{p.imports_view_inventory()}</a>
+                        <a
+                            class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
+                            href={url::Inventory::default()}
+                        >
+                            {p.imports_view_inventory()}
+                        </a>
                         if detail.rows.iter().any(|row| row.committed_listing_id.is_some()) {
-                            <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={drafts()}>{p.imports_see_drafts()}</a>
+                            <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={drafts()}>
+                                {p.imports_see_drafts()}
+                            </a>
                         }
                     </p>
                 </div>
@@ -501,10 +586,14 @@ fn Review<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen, detail: &'a cr
             if previous.is_some() || next.is_some() {
                 <nav class={Actions} aria-label={p.imports_rows()}>
                     if let Some(href) = &previous {
-                        <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={href}>{t.import_rows_previous()}</a>
+                        <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={href}>
+                            {t.import_rows_previous()}
+                        </a>
                     }
                     if let Some(href) = &next {
-                        <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={href}>{t.import_rows_next()}</a>
+                        <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={href}>
+                            {t.import_rows_next()}
+                        </a>
                     }
                 </nav>
             }
@@ -581,7 +670,12 @@ fn Row<'a>(t: ImportsMsg, p: Pilot, row: &'a ImportRow, batch: &'a ImportBatch, 
             </td>
             <td data-label={t.page_errors_and_outcomes()}>
                 if resolve {
-                    <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Sm }} href={resolve_href(&batch.batch_id, offset, Some(&row.row_id))}>{t.page_resolve_row()}</a>
+                    <a
+                        class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Sm }}
+                        href={resolve_href(&batch.batch_id, offset, Some(&row.row_id))}
+                    >
+                        {t.page_resolve_row()}
+                    </a>
                 }
                 if !row.validation_errors.is_empty() {
                     for message in &row.validation_errors {
@@ -665,7 +759,14 @@ fn LiveCheck<'a>(
             if !live {
                 <div class={Notice} data-tone="warning">
                     <p class={Strong}>{p.imports_shadow_replaced()}</p>
-                    <p><a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }} href={url::Imports::default()}>{p.imports_shadow_recent()}</a></p>
+                    <p>
+                        <a
+                            class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
+                            href={url::Imports::default()}
+                        >
+                            {p.imports_shadow_recent()}
+                        </a>
+                    </p>
                 </div>
             }
             if let Some((title, hint)) = incomplete {
@@ -675,7 +776,12 @@ fn LiveCheck<'a>(
                     // A later check is a new batch: the recent imports are where it shows up.
                     if live {
                         <p>
-                            <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }} href={url::Imports::default()}>{p.imports_shadow_recent()}</a>
+                            <a
+                                class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
+                                href={url::Imports::default()}
+                            >
+                                {p.imports_shadow_recent()}
+                            </a>
                         </p>
                     }
                 </div>
@@ -699,7 +805,11 @@ fn LiveCheck<'a>(
             <div class={(Notice, Attention)} data-tone="warning">
                 <p class={Strong}>{p.imports_shadow_held(held)}</p>
                 <p class={Muted}>{p.imports_shadow_held_hint()}</p>
-                <p><a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={url::SkuReview::default()}>{p.imports_shadow_review()}</a></p>
+                <p>
+                    <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={url::SkuReview::default()}>
+                        {p.imports_shadow_review()}
+                    </a>
+                </p>
             </div>
         }
         if done && batch.total_count > 0 {
@@ -723,10 +833,14 @@ fn LiveCheck<'a>(
                 if previous.is_some() || next.is_some() {
                     <nav class={Actions} aria-label={p.imports_rows()}>
                         if let Some(href) = &previous {
-                            <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={href}>{t.import_rows_previous()}</a>
+                            <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={href}>
+                                {t.import_rows_previous()}
+                            </a>
                         }
                         if let Some(href) = &next {
-                            <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={href}>{t.import_rows_next()}</a>
+                            <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={href}>
+                                {t.import_rows_next()}
+                            </a>
                         }
                     </nav>
                 }
@@ -762,7 +876,9 @@ fn CheckRow<'a>(t: ImportsMsg, p: Pilot, row: &'a ImportRow, live: bool) -> impl
                     <span class={Small}>{message}</span>
                 }
                 if held && live {
-                    <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }} href={url::SkuReview::default()}>{p.imports_shadow_review()}</a>
+                    <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }} href={url::SkuReview::default()}>
+                        {p.imports_shadow_review()}
+                    </a>
                 }
             </td>
         </tr>
@@ -908,7 +1024,9 @@ fn FixDialog<'a>(
         >
             <div class={DialogHead}>
                 <h2 id="import-fix-title" class={PartTitle}>{t.page_resolve_import_row(row.row_number)}</h2>
-                <a ref={back} class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Sm }} href={&close}>{t.page_close()}</a>
+                <a ref={back} class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Sm }} href={&close}>
+                    {t.page_close()}
+                </a>
             </div>
             <p id="import-fix-progress" class={Muted}>
                 {t.page_resolve_progress(crate::text::imports_msg::PageResolveProgress { position: fixing.position, total: fixing.total })}

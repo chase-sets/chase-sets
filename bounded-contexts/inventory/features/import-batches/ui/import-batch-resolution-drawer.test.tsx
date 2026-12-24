@@ -105,7 +105,7 @@ describe("import-batch resolution drawer", () => {
       />,
     );
     expect(screen.getByText("Fix row 4")).toBeTruthy();
-    expect(screen.getByText("Row 2 of 2 to resolve")).toBeTruthy();
+    expect(screen.getByText("2 of 2 to fix")).toBeTruthy();
   });
 
   it("does not open a rejected unresolved row when needs_seller is false", () => {
@@ -131,7 +131,7 @@ describe("import-batch resolution drawer", () => {
 
     // The drawer opens over the batch surface with the resolution form and progress.
     expect(screen.getByText("Fix row 2")).toBeTruthy();
-    expect(screen.getByText("Row 1 of 1 to resolve")).toBeTruthy();
+    expect(screen.getByText("1 of 1 to fix")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Save fix" })).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "Card or product" })).toBeTruthy();
     expect(document.querySelector('input[type="hidden"][name="catalogItemId"]')).not.toBeNull();

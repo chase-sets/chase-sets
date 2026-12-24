@@ -89,7 +89,7 @@ describe("Import job recovery", () => {
 
   it("shows accessible loading, disconnect and failed states without enabling another upload", () => {
     render(view("job_a"));
-    expect(screen.getByText("Waiting for the worker to report progress.")).toBeTruthy();
+    expect(screen.getByText("Getting started.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Check rows" }).matches(":disabled")).toBe(true);
     const { observer } = observations[0]!;
     act(() => observer.onConnectionStateChange?.(false));
@@ -122,7 +122,7 @@ describe("Import job recovery", () => {
     rendered.rerender(view("job_b"));
     expect(first.close).toHaveBeenCalledOnce();
     expect(screen.queryByText("Progress job_a")).toBeNull();
-    expect(screen.getByText("Waiting for the worker to report progress.")).toBeTruthy();
+    expect(screen.getByText("Getting started.")).toBeTruthy();
     const second = observations[1]!;
     act(() => second.observer.onStatus(snapshot("job_b")));
     act(() => {
@@ -498,7 +498,7 @@ describe("InventoryImportBatchPage", () => {
     expect(html).toContain("Catalog item was not found.");
     expect(html).toContain("Inventory item inv_3 created.");
     expect(html).toContain("Draft listing lst_3 created.");
-    expect(html).toContain("Cap: 2");
+    expect(html).toContain("Up to 2 for sale");
   });
 
   it("renders a resolve trigger and attention banner for unresolved native rows", () => {

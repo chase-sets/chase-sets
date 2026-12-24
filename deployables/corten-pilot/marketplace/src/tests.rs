@@ -25032,7 +25032,7 @@ async fn the_imports_page_lists_batches_and_offers_the_upload_form() {
     for code in ["ready-to-commit", "committed", "imb_1"] {
         assert!(!shown.contains(code), "{code}: {shown}");
     }
-    assert!(shown.contains("Adds each row's quantity to what you have."), "each choice says what it does: {shown}");
+    assert!(shown.contains("Adds each row&#39;s quantity to what you have."), "each choice says what it does: {shown}");
     assert!(!html.contains(r#"class="imports-page__paste" open"#), "pasting stays folded until it is wanted: {html}");
     assert!(html.contains(r#"action="/account/inventory/imports" enctype="multipart/form-data""#), "{html}");
     assert!(html.contains(r#"<option value="loc_main">Main shelf</option>"#), "{html}");
@@ -25080,7 +25080,7 @@ async fn an_import_job_is_followed_until_it_sends_the_page_to_its_batch() {
     let (_, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}?jobId=job_code"), Some("seller"))).await;
     assert!(text(&html).contains("nothing was added to your stock"), "{}", text(&html));
     let (_, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_1?jobId=job_code"), Some("seller"))).await;
-    assert!(text(&html).contains("We couldn't confirm that every row was imported."), "{}", text(&html));
+    assert!(text(&html).contains("We couldn&#39;t confirm that every row was imported."), "{}", text(&html));
     assert!(!html.contains("reconciliation_required"), "{html}");
     assert!(html.contains(r#"href="/account/inventory/imports/imb_1""#) && html.contains("Back to this import"), "{html}");
     assert!(!html.contains("data-corten-read-again"), "a failed job is not followed: {html}");
@@ -25101,7 +25101,7 @@ async fn a_batch_shows_its_rows_the_rows_that_need_the_seller_and_commit() {
         html.contains(r#"href="/account/inventory/imports/imb_1?resolveRowId=row_2""#),
         "Resolve opens the drawer here: {html}"
     );
-    assert!(shown.contains("1 row is ready to import. Adds each row's quantity to what you have. Nothing changes in your stock until you import the ready rows. Import ready rows"), "{shown}");
+    assert!(shown.contains("1 row is ready to import. Adds each row&#39;s quantity to what you have. Nothing changes in your stock until you import the ready rows. Import ready rows"), "{shown}");
     assert!(html.contains(r#"action="/account/inventory/imports/imb_1/commit""#), "{html}");
     assert!(
         shown.contains("No catalog product matches this row.") && shown.contains("Quantity must be a whole number."),
