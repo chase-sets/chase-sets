@@ -1310,6 +1310,8 @@ export function createNativeJobDispatch(
             ran: reply.ran,
             acted: reply.acted,
             runMs,
+            // What the pass measured, such as a shortfall, which nothing else shows.
+            ...reply.amounts,
           });
         return result(reply.ran);
       },

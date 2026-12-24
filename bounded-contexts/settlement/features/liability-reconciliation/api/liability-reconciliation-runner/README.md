@@ -19,14 +19,18 @@ its TypeScript runner, which then compares against the stand-in gateway.
   is for.
 - Stripe has ten seconds to answer in full. The incumbent has no limit of its own.
 - A balance without its `available` list, or with an entry in US dollars whose amount
-  is missing or not a whole number of cents, records nothing. The incumbent reads a
+  is missing or not written as a whole number of cents (`100.0` and `1e2` are not),
+  records nothing. The incumbent reads a
   missing one as nothing held and would raise a shortfall. A redirect is refused, and
   the incumbent follows it.
-- The incumbent logs each run with its amounts, at warning level when Stripe falls
-  short. The host logs that the pass ran, at warning level when it recorded a
-  shortfall, without the amounts. The recorded run carries them.
+- The worker logs each native run as a completed native job, with the incumbent's
+  amounts under their names and at warning level when Stripe falls short. The status
+  and the currency are not repeated there.
 
-After any failure both record nothing and ask again at the next interval.
+In both, an empty `available` list, or one without US dollars, reads as nothing held
+and can raise a false shortfall. After any failure both ask again at the next interval.
+A run that was recorded before the pass failed to mark its schedule complete stays
+recorded, and the worker logs the pass as failed instead of its amounts.
 
 ## Evidence and cutover
 

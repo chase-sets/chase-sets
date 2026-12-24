@@ -63,9 +63,14 @@ async fn probe(data: Value) -> Option<String> {
     let interval = i32::try_from(data.get("interval")?.as_i64()?).ok()?;
     let pass = run_liability_reconciliation(interval, target, control, OWNER).await;
     Some(match pass {
-        Ok(JobPass::Contended) => "contended".into(),
-        Ok(JobPass::NotDue) => "not due".into(),
-        Ok(JobPass::Ran { due, ran, acted }) => format!("ran {due} {ran} {acted}"),
+        Ok(done) => match done.pass {
+            JobPass::Contended => "contended".into(),
+            JobPass::NotDue => "not due".into(),
+            JobPass::Ran { due, ran, acted } => done.amounts.iter().fold(
+                format!("ran {due} {ran} {acted}"),
+                |receipt, (_, amount)| format!("{receipt} {amount}"),
+            ),
+        },
         Err(Error::Identity) => "identity refused".into(),
         Err(Error::Lease) => "lease lost".into(),
         Err(Error::Handler) => "item refused".into(),

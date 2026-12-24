@@ -2,13 +2,14 @@ use crate::reconcile;
 pub use chase_sets_projection_runner::postgres::{
     Endpoint, Error,
     job::{JobPass, Schedule},
+    sweeps::Done,
 };
 use chase_sets_projection_runner::postgres::{
     Handler,
     append::now,
     job::{Job, run_job_fenced},
 };
-use std::{num::NonZeroU32, time::Duration};
+use std::{cell::OnceCell, num::NonZeroU32, time::Duration};
 
 const CURRENCY: &str = "usd";
 
@@ -42,25 +43,27 @@ pub(crate) const RECORD: &str = "INSERT INTO settlement_liability_reconciliation
 
 /// One leased pass of `settlement.liability-reconciliation`. The host names the
 /// Stripe account (`chase_sets_stripe::keep`) before the first. A run that
-/// changed something recorded a shortfall.
+/// changed something recorded a shortfall; either way the amounts it compared come
+/// with it.
 pub async fn run_liability_reconciliation(
     interval_ms: i32,
     target: Endpoint<'_>,
     control: Endpoint<'_>,
     owner: &str,
-) -> Result<JobPass, Error> {
-    run_job_fenced(
-        &LiabilityReconciliation,
-        interval_ms,
-        target,
-        control,
-        owner,
-    )
-    .await
+) -> Result<Done, Error> {
+    let job = LiabilityReconciliation::default();
+    let pass = run_job_fenced(&job, interval_ms, target, control, owner).await?;
+    Ok(Done {
+        amounts: job.amounts.into_inner().unwrap_or_default(),
+        ..pass.into()
+    })
 }
 
 /// Public so the host's registry reads its schedule.
-pub struct LiabilityReconciliation;
+#[derive(Default)]
+pub struct LiabilityReconciliation {
+    amounts: OnceCell<Vec<(&'static str, String)>>,
+}
 
 /// What Stripe holds available, in cents, and when the comparison began.
 pub struct Balance {
@@ -119,6 +122,8 @@ impl Job for LiabilityReconciliation {
                 ],
             )
             .await?;
+        // One balance a pass, so this is set once.
+        let _ = self.amounts.set(found.amounts());
         Ok(found.short)
     }
 }

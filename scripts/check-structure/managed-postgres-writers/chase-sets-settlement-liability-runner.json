@@ -3,9 +3,9 @@
   "holds": "The liability reconciliation runner holds the insert of one reconciliation run and the two totals it compares with Stripe's balance, and binds the job to the shared runner.",
   "manifest": "cd3e1a230ba8efc8bbc4b705e2ed5f18a524bc0df14e479b843fdb8132782d7c",
   "consumers": {
-    "examples/settlement_liability_reconciliation_runner_parity.rs": "ccc9c4fa277f570213e6b61524875f3fbe69899c113f9881a2f59ddadbfff019",
-    "src/lib.rs": "506f15b8e16ccce8ffe62bc7bf2d93450977b528ba644d76d9cdad49394d1b2e",
-    "src/postgres.rs": "0a304121a943676abe647a9eedc35461a94179c4c61dec1de11cb87cc84612f7",
-    "src/tests.rs": "799938dea03a8518634a84d6406bac02c992988b2db11a812251e4aa56df0a5a"
+    "examples/settlement_liability_reconciliation_runner_parity.rs": "e702875a5ce8d10250dec141d028ec2ba1e47a89bf6523119d8f56f14c09b5f2",
+    "src/lib.rs": "6be46ba32cf1a05002ab6b252640cf2e3ea84ddc31250a807d173172ffd1ac3b",
+    "src/postgres.rs": "25488fc63e8cce3079f0450005a4b8966b127e751b4a41255d7adba754482ec8",
+    "src/tests.rs": "7995f5407db9033b6d326b68a4f7e00bc97814e801697723917a5ed64ff31b59"
   }
 }

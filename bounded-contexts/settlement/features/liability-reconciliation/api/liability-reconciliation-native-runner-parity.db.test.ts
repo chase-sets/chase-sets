@@ -479,6 +479,7 @@ it.skipIf(!config)(
           ["e-down", 500, "down"],
           ["e-not-json", 200, "<html>"],
           ["e-null", 200, "null"],
+          ["e-null-entry", 200, '{"available":[null]}'],
         ] as const) {
           stripe.answers(status, body);
           await again(tag);
@@ -543,24 +544,25 @@ it.skipIf(!config)(
   600_000,
 );
 
-// What the native job read as due, ran and found short; what the incumbent counted; how often each asked
+// What the native job read as due, ran and found short, and the obligation, balance and drift it gave the
+// worker to log; what the incumbent counted; how often each asked
 // Stripe; and the runs the native one recorded: wallets, payouts, obligation, held, drift and status.
 const RECEIPTS = [
   "a-contended=contended",
-  "a-empty=ran 1 1 0 | processed 0 | 1 | 0.00+0.00=0.00 0.00 0.00 ok",
+  "a-empty=ran 1 1 0 0.00 0.00 0.00 | processed 0 | 1 | 0.00+0.00=0.00 0.00 0.00 ok",
   "a-again=not due | processed 0 | 0 | ",
   "a-shorter=not due",
-  "b-sums=ran 1 1 0 | processed 0 | 1 | 135.00+65.50=200.50 200.50 0.00 ok",
-  "b-same=ran 1 1 0 | processed 0 | 1 | 135.00+65.50=200.50 200.50 0.00 ok",
-  "c-equal=ran 1 1 0 | processed 0 | 1 | 250.00+0.00=250.00 250.00 0.00 ok",
-  "c-surplus=ran 1 1 0 | processed 0 | 1 | 250.00+0.00=250.00 99999.99 99749.99 ok",
-  "c-within=ran 1 1 0 | processed 0 | 1 | 250.00+0.00=250.00 249.00 -1.00 ok",
-  "c-beyond=ran 1 1 1 | processed 1 | 1 | 250.00+0.00=250.00 248.99 -1.01 shortfall-alarm",
-  "c-overdrawn=ran 1 1 1 | processed 1 | 1 | 0.00+0.00=0.00 -1.01 -1.01 shortfall-alarm",
-  "c-overdrawn-within=ran 1 1 0 | processed 0 | 1 | 0.00+0.00=0.00 -1.00 -1.00 ok",
-  "c-in-debt=ran 1 1 0 | processed 0 | 1 | -50.00+0.00=-50.00 0.00 50.00 ok",
-  "c-none=ran 1 1 1 | processed 1 | 1 | 1.01+0.00=1.01 0.00 -1.01 shortfall-alarm",
-  "c-largest=ran 1 1 0 | processed 0 | 1 | 9999999998.99+0.00=9999999998.99 9999999998.99 0.00 ok",
+  "b-sums=ran 1 1 0 200.50 200.50 0.00 | processed 0 | 1 | 135.00+65.50=200.50 200.50 0.00 ok",
+  "b-same=ran 1 1 0 200.50 200.50 0.00 | processed 0 | 1 | 135.00+65.50=200.50 200.50 0.00 ok",
+  "c-equal=ran 1 1 0 250.00 250.00 0.00 | processed 0 | 1 | 250.00+0.00=250.00 250.00 0.00 ok",
+  "c-surplus=ran 1 1 0 250.00 99999.99 99749.99 | processed 0 | 1 | 250.00+0.00=250.00 99999.99 99749.99 ok",
+  "c-within=ran 1 1 0 250.00 249.00 -1.00 | processed 0 | 1 | 250.00+0.00=250.00 249.00 -1.00 ok",
+  "c-beyond=ran 1 1 1 250.00 248.99 -1.01 | processed 1 | 1 | 250.00+0.00=250.00 248.99 -1.01 shortfall-alarm",
+  "c-overdrawn=ran 1 1 1 0.00 -1.01 -1.01 | processed 1 | 1 | 0.00+0.00=0.00 -1.01 -1.01 shortfall-alarm",
+  "c-overdrawn-within=ran 1 1 0 0.00 -1.00 -1.00 | processed 0 | 1 | 0.00+0.00=0.00 -1.00 -1.00 ok",
+  "c-in-debt=ran 1 1 0 -50.00 0.00 50.00 | processed 0 | 1 | -50.00+0.00=-50.00 0.00 50.00 ok",
+  "c-none=ran 1 1 1 1.01 0.00 -1.01 | processed 1 | 1 | 1.01+0.00=1.01 0.00 -1.01 shortfall-alarm",
+  "c-largest=ran 1 1 0 9999999998.99 9999999998.99 0.00 | processed 0 | 1 | 9999999998.99+0.00=9999999998.99 9999999998.99 0.00 ok",
   "d-owed-too-large=item refused | failed | 1 | ",
   "d-sum-too-large=item refused | failed | 1 | ",
   "d-held-too-large=item refused | failed | 1 | ",
@@ -570,16 +572,17 @@ const RECEIPTS = [
   "e-down=source refused | failed | 1 | ",
   "e-not-json=source refused | failed | 1 | ",
   "e-null=source refused | failed | 1 | ",
+  "e-null-entry=source refused | failed | 1 | ",
   "e-hung-up=source refused | failed | 1 | ",
-  "e-back=ran 1 1 0 | processed 0 | 1 | 10.00+0.00=10.00 10.00 0.00 ok",
+  "e-back=ran 1 1 0 10.00 10.00 0.00 | processed 0 | 1 | 10.00+0.00=10.00 10.00 0.00 ok",
   "f-no-list=source refused | 1 | ",
   "f-no-amount=source refused | 1 | ",
   "f-part-cent=source refused | 1 | ",
   "f-silent=source refused | 1 | ",
-  "f-back=ran 1 1 0 | processed 0 | 1 | 10.00+0.00=10.00 10.00 0.00 ok",
+  "f-back=ran 1 1 0 10.00 10.00 0.00 | processed 0 | 1 | 10.00+0.00=10.00 10.00 0.00 ok",
   "g-no-payouts=database refused | failed | 1 | ",
-  "g-back=ran 1 1 0 | processed 0 | 1 | 10.00+0.00=10.00 10.00 0.00 ok",
-  "h-native=ran 1 1 0",
+  "g-back=ran 1 1 0 10.00 10.00 0.00 | processed 0 | 1 | 10.00+0.00=10.00 10.00 0.00 ok",
+  "h-native=ran 1 1 0 10.00 10.00 0.00",
   "h-incumbent-waits=processed 0",
   "h-incumbent=processed 0",
   "h-native-waits=not due",

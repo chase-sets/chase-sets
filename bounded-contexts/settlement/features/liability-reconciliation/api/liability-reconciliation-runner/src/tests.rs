@@ -107,6 +107,15 @@ mod sql {
         let worker = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
         assert!(worker.contains(&format!("\"{}\",", schedule.name)));
         assert!(worker.contains("return result.status === \"shortfall-alarm\" ? 1 : 0;"));
+        let logged = crate::reconcile("250.00", "0.00", 24_899)
+            .unwrap()
+            .amounts();
+        assert_eq!(logged.len(), worker.matches("Amount: result.").count());
+        for (name, _) in &logged {
+            assert!(worker.contains(&format!("{name}: result.{name},")));
+        }
+        let values: Vec<_> = logged.iter().map(|(_, amount)| amount.as_str()).collect();
+        assert_eq!(values, ["250.00", "248.99", "-1.01"]);
         let call = chase_sets_stripe::LIMIT.as_secs();
         assert!(call < u64::from(schedule.idle_transaction_seconds.get()));
         // The shared job runner starts no item once half of the pass has gone.

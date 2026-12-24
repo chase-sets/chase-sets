@@ -98,9 +98,12 @@ fn origin(text: &str) -> Option<Url> {
 }
 
 /// The sum of a balance's available entries in one currency. None for a balance
-/// without the list, or an entry in that currency without a whole amount.
+/// without the list, a null entry, or one in that currency without a whole amount.
 fn available(balance: &Value, currency: &str) -> Option<i64> {
     let entries = balance.get("available")?.as_array()?;
+    if entries.iter().any(Value::is_null) {
+        return None;
+    }
     entries
         .iter()
         .filter(|entry| entry.get("currency").and_then(Value::as_str) == Some(currency))

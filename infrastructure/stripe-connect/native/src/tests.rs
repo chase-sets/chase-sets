@@ -9,7 +9,7 @@ use tokio::{
 async fn asked(reply: &str) -> (Result<i64, Error>, String) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
-    let stripe = Stripe::new("sk_test_fixture", Some(&base)).unwrap();
+    let stripe = Stripe::new("fixture-key", Some(&base)).unwrap();
     let serve = async {
         let (mut stream, _) = listener.accept().await.unwrap();
         let mut request = Vec::new();
@@ -36,8 +36,8 @@ async fn a_balance_is_asked_for_as_the_incumbent_asks() {
     assert_eq!(balance, Ok(-250));
     let request = request.to_ascii_lowercase();
     assert!(request.starts_with("get /v1/balance http/1.1\r\n"));
-    // `sk_test_fixture:` in base64.
-    assert!(request.contains("\r\nauthorization: basic c2tfdgvzdf9maxh0dxjlog==\r\n"));
+    // `fixture-key:` in base64.
+    assert!(request.contains("\r\nauthorization: basic zml4dhvyzs1rzxk6\r\n"));
     assert!(request.contains(&format!("\r\nstripe-version: {VERSION}\r\n")));
 }
 
@@ -62,7 +62,7 @@ async fn anything_but_a_whole_reply_is_an_error() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         format!("http://{}", listener.local_addr().unwrap())
     };
-    let stripe = Stripe::new("sk_test_fixture", Some(&closed)).unwrap();
+    let stripe = Stripe::new("fixture-key", Some(&closed)).unwrap();
     let balance = stripe.available_balance("usd").await;
     assert_eq!(balance, Err(Error::Unreachable));
 }
@@ -81,14 +81,17 @@ fn only_the_currency_asked_for_counts() {
         assert_eq!(usd(&[five.clone(), entry("usd", wrong)]), None);
     }
     let most = entry("usd", json!(i64::MAX));
-    assert_eq!(usd(&[most, five]), None);
+    assert_eq!(usd(&[most, five.clone()]), None);
+    // The incumbent throws on an entry that is null and passes over any other without a currency.
+    assert_eq!(usd(&[five.clone(), json!(null)]), None);
+    assert_eq!(usd(&[five.clone(), json!("usd"), json!({})]), Some(500));
     assert_eq!(available(&json!({ "available": {} }), "usd"), None);
     assert_eq!(available(&json!(null), "usd"), None);
 }
 
 #[test]
 fn a_key_goes_only_to_an_https_origin_or_this_machine() {
-    let taken = |base| Stripe::new("sk_test_fixture", base).is_some();
+    let taken = |base| Stripe::new("fixture-key", base).is_some();
     for base in [
         None,
         Some("https://api.stripe.com"),
@@ -113,7 +116,7 @@ fn a_key_goes_only_to_an_https_origin_or_this_machine() {
     ] {
         assert!(!taken(Some(base)), "{base}");
     }
-    for key in ["", "sk test", "sk:test", "sk_test\n", "sk_t\u{e9}st"] {
+    for key in ["", "a key", "a:key", "key\n", "k\u{e9}y"] {
         assert!(Stripe::new(key, None).is_none(), "{key:?}");
     }
 }

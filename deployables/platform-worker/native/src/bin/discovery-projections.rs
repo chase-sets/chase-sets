@@ -203,7 +203,8 @@ impl Line for JobPass {
 const FAILED_NAMED: usize = 8;
 
 /// A job's pass, then each item that failed without ending it as
-/// ` <item>=<SQLSTATE>`, or ` <item>=-` when the server gave no code.
+/// ` <item>=<SQLSTATE>`, or ` <item>=-` when the server gave no code, then each
+/// amount it measured as ` <name>:<amount>`.
 impl Line for Done {
     fn line(self) -> String {
         let mut line = self.pass.line();
@@ -211,6 +212,9 @@ impl Line for Done {
         for failed in self.failed.iter().take(FAILED_NAMED) {
             let code = failed.code.as_deref().unwrap_or("-");
             line.push_str(&format!(" {}={code}", failed.item));
+        }
+        for (name, amount) in &self.amounts {
+            line.push_str(&format!(" {name}:{amount}"));
         }
         line.push('\n');
         line

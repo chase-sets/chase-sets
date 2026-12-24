@@ -30,6 +30,15 @@ impl Reconciliation {
     pub fn status(&self) -> &'static str {
         if self.short { "shortfall-alarm" } else { "ok" }
     }
+
+    /// What the incumbent logs of a run, under its names.
+    pub fn amounts(&self) -> Vec<(&'static str, String)> {
+        vec![
+            ("expectedObligationAmount", self.obligation.clone()),
+            ("providerAvailableAmount", self.available.clone()),
+            ("driftAmount", self.drift.clone()),
+        ]
+    }
 }
 
 /// `evaluateLiabilityReconciliation` over the two totals as Postgres writes them

@@ -425,8 +425,8 @@ describe("a native job's runner", () => {
   it("warns of a pass that found something wrong, and only of a job that looks for it", async () => {
     if (process.platform === "win32") return;
     for (const [name, reply, warned] of [
-      [LIABILITY, "ran 1 1 1\n", true],
-      [LIABILITY, "ran 1 1 0\n", false],
+      [LIABILITY, "ran 1 1 1 providerAvailableAmount:248.99 driftAmount:-1.01\n", true],
+      [LIABILITY, "ran 1 1 0 providerAvailableAmount:248.99 driftAmount:-1.01\n", false],
       [RESTORES, "ran 1 1 1\n", false],
     ] as const) {
       const { dispatch, info, warn } = await setup(() => reply, { name });
@@ -434,7 +434,11 @@ describe("a native job's runner", () => {
       const [logged, silent] = warned ? [warn, info] : [info, warn];
       expect(logged, `${name} ${reply}`).toHaveBeenCalledExactlyOnceWith(
         "Native scheduled job completed.",
-        expect.objectContaining({ type: name, runtime: "native" }),
+        expect.objectContaining({
+          type: name,
+          runtime: "native",
+          ...(name === LIABILITY ? { providerAvailableAmount: "248.99", driftAmount: "-1.01" } : {}),
+        }),
       );
       expect(silent).not.toHaveBeenCalled();
     }

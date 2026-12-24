@@ -2803,7 +2803,7 @@ fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
             }
         }
         if s == jobs::STRIPE_KEY {
-            return Some("sk_test_fixture".into());
+            return Some("fixture-key".into());
         }
         let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
         let (group, key) = rest.rsplit_once('_')?;
@@ -3165,6 +3165,7 @@ fn job_replies_count_what_was_due_ran_and_acted() {
             failed("auth.expired-sessions", Some("57014")),
             failed("pricing.captures", None),
         ],
+        amounts: Vec::new(),
     };
     assert_eq!(
         reply(Ok(Some(done.clone()))),
@@ -3176,6 +3177,21 @@ fn job_replies_count_what_was_due_ran_and_acted() {
         format!("ran 12 2 0{}\n", " a.b=-".repeat(8))
     );
     assert_eq!(reply(Ok(Some(Done::from(JobPass::NotDue)))), "not-due\n");
+
+    // What a pass measured comes last.
+    let mut measured = Done::from(JobPass::Ran {
+        due: 1,
+        ran: 1,
+        acted: 1,
+    });
+    measured.amounts = vec![
+        ("providerAvailableAmount", "248.99".into()),
+        ("driftAmount", "-1.01".into()),
+    ];
+    assert_eq!(
+        reply(Ok(Some(measured))),
+        "ran 1 1 1 providerAvailableAmount:248.99 driftAmount:-1.01\n"
+    );
 }
 
 /// A job has no checkpoint to recover, rebuild or retry a stream from.
