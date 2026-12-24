@@ -16,7 +16,7 @@ use corten::{
     prelude::*,
 };
 use platform::ui::{
-    badge::{Badge, BadgeEmphasis},
+    badge::{Badge, BadgeEmphasis, BadgeTone},
     checkbox::Checkbox,
     input::Input,
 };
