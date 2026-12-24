@@ -16,6 +16,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    buttons::{ghost, outline, primary},
     numeric_value::MoneyDisplay,
     theme::gap_3,
     ui::{
@@ -230,8 +231,8 @@ pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen) ->
                     <p class={Strong}>{t.page_account_gate_title()}</p>
                     <p>{t.page_account_gate_description()}</p>
                     <p class={Row}>
-                        <a class={Button} href={&register}>{t.page_create_account()}</a>
-                        <a class={(Button, Secondary)} href={&sign_in}>{t.page_sign_in()}</a>
+                        <a class={primary()} href={&register}>{t.page_create_account()}</a>
+                        <a class={outline()} href={&sign_in}>{t.page_sign_in()}</a>
                     </p>
                 </div>
             }
@@ -279,9 +280,9 @@ pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen) ->
                     }}
                 </p>
                 <p class={Row}>
-                    <a class={(Button, Secondary)} href={screen.surface.path()}>{t.page_refresh_sell_list()}</a>
+                    <a class={outline()} href={screen.surface.path()}>{t.page_refresh_sell_list()}</a>
                     if !screen.lines.is_empty() {
-                        <button class={Button} type="button" disabled>{continue_label}</button>
+                        <button class={primary()} type="button" disabled>{continue_label}</button>
                     }
                 </p>
             </div>
@@ -289,14 +290,14 @@ pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen) ->
             <EmptyState title={t.page_sell_list_update_missing_title()}>
                 <p class={Muted}>{t.route_sell_list_missing_after_fresh_write()}</p>
                 <p class={Row}>
-                    <a class={(Button, Secondary)} href={screen.surface.path()}>{t.page_refresh_sell_list()}</a>
-                    <a class={Button} href={url::Search::PATH}>{t.page_browse_products()}</a>
+                    <a class={outline()} href={screen.surface.path()}>{t.page_refresh_sell_list()}</a>
+                    <a class={primary()} href={url::Search::PATH}>{t.page_browse_products()}</a>
                 </p>
             </EmptyState>
         } else if screen.lines.is_empty() {
             <EmptyState title={t.page_your_sell_list_is_empty()}>
                 <p class={Muted}>{t.page_add_selected_offers_or_products()}</p>
-                <p class={Row}><a class={Button} href={url::Search::PATH}>{t.page_browse_products()}</a></p>
+                <p class={Row}><a class={primary()} href={url::Search::PATH}>{t.page_browse_products()}</a></p>
             </EmptyState>
         } else {
             <Review t={t} p={p} screen={screen} continue_label={continue_label} />
@@ -345,7 +346,7 @@ fn AttemptBanner<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, attem
                 for (name, value) in &attempt.resend {
                     <input type="hidden" name={name} value={value}>
                 }
-                <button class={Button} type="submit">{t.attempt_retry()}</button>
+                <button class={primary()} type="submit">{t.attempt_retry()}</button>
             </form>
         </div>
     }
@@ -437,7 +438,7 @@ fn Review<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, continue_lab
                                 <p>{t.page_payout_blocks_acceptance()}</p>
                             }
                         </div>
-                        <a class={(Button, Secondary)} href={screen.payout_setup_href()}>{t.page_set_up_payouts()}</a>
+                        <a class={outline()} href={screen.payout_setup_href()}>{t.page_set_up_payouts()}</a>
                     </div>
                 }
                 <section class={Section} aria-labelledby="sell-list-items-title">
@@ -453,7 +454,7 @@ fn Review<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, continue_lab
                         <div class={Bulk}>
                             <p class={Row}>
                                 <button
-                                    class={Button}
+                                    class={primary()}
                                     type="submit"
                                     form={SellListFormId}
                                     name="intent"
@@ -464,7 +465,7 @@ fn Review<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, continue_lab
                                     {t.page_accept_selected()}
                                 </button>
                                 <button
-                                    class={(Button, Secondary)}
+                                    class={outline()}
                                     type="button"
                                     command="show-modal"
                                     commandfor={DeclineDialogId}
@@ -472,7 +473,7 @@ fn Review<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, continue_lab
                                 >
                                     {t.page_decline_selected()}
                                 </button>
-                                <button class={(Button, Secondary)} type="reset" form={SellListFormId}>
+                                <button class={outline()} type="reset" form={SellListFormId}>
                                     {t.page_clear_selection()}
                                 </button>
                             </p>
@@ -481,7 +482,7 @@ fn Review<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, continue_lab
                                 <p class={Muted}>{t.page_decline_selected_description()}</p>
                                 <p class={Row}>
                                     <button
-                                        class={(Button, Secondary)}
+                                        class={outline()}
                                         type="button"
                                         command="close"
                                         commandfor={DeclineDialogId}
@@ -489,7 +490,7 @@ fn Review<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, continue_lab
                                         {t.page_decline_selected_cancel()}
                                     </button>
                                     <button
-                                        class={Button}
+                                        class={primary()}
                                         type="submit"
                                         form={SellListFormId}
                                         name="intent"
@@ -514,7 +515,7 @@ fn Review<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, continue_lab
                             </span>
                         </p>
                         <button
-                            class={Button}
+                            class={primary()}
                             type="submit"
                             form={SellListFormId}
                             name="intent"
@@ -537,7 +538,7 @@ fn Review<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, continue_lab
                         payout_amount={&payout_amount}
                     />
                     <button
-                        class={Button}
+                        class={primary()}
                         type="submit"
                         form={SellListFormId}
                         name="intent"
@@ -546,7 +547,7 @@ fn Review<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, continue_lab
                     >
                         {continue_label}
                     </button>
-                    <a class={(Button, Secondary)} href={&recovery_href}>{recovery_label}</a>
+                    <a class={outline()} href={&recovery_href}>{recovery_label}</a>
                 </div>
             </aside>
         </div>
@@ -733,19 +734,19 @@ fn LineCard<'a>(t: SellListMsg, p: Pilot, line: &'a Line, surface: Surface, sele
             <div class={Actions}>
                 if !ready.ready && row.is_offer() {
                     if let Some(setup) = line.setup_href() {
-                        <a class={(Button, Secondary)} href={setup}>{t.page_create_matching_listing()}</a>
+                        <a class={outline()} href={setup}>{t.page_create_matching_listing()}</a>
                     }
                 }
                 if !ready.ready && !row.is_offer() && offers == 0 {
                     if let Some(setup) = line.setup_href() {
-                        <a class={(Button, Secondary)} href={setup}>{t.page_create_listing()}</a>
+                        <a class={outline()} href={setup}>{t.page_create_listing()}</a>
                     }
                     if let Some(inventory) = line.inventory_href() {
-                        <a class={(Button, Ghost)} href={inventory}>{t.page_add_inventory()}</a>
+                        <a class={ghost()} href={inventory}>{t.page_add_inventory()}</a>
                     }
                 }
                 <details class={More}>
-                    <summary class={(Button, Secondary)} aria-label={&review_label}>
+                    <summary class={outline()} aria-label={&review_label}>
                         {t.page_review_offers_and_terms()}
                     </summary>
                     <div class={(KitStack { gap: Gap::App }, gap_3(), Stack)}>
@@ -772,7 +773,7 @@ fn LineCard<'a>(t: SellListMsg, p: Pilot, line: &'a Line, surface: Surface, sele
                     <input type="hidden" name="intent" value="remove-sell-list-line">
                     <input type="hidden" name="lineId" value={&row.line_id}>
                     {SubmitKey::field(LineForm::FIELDS.attempt_id)}
-                    <button class={(Button, Ghost)} type="submit" disabled={held}>{t.page_remove()}</button>
+                    <button class={ghost()} type="submit" disabled={held}>{t.page_remove()}</button>
                 </form>
             </div>
         </li>
@@ -1063,7 +1064,7 @@ fn EvidenceReview<'a>(t: SellListMsg, p: Pilot, e: &'a ListingEvidence, surface:
                                         }
                                     </select>
                                 </label>
-                                <button class={(Button, Secondary)} type="submit" disabled={held}>
+                                <button class={outline()} type="submit" disabled={held}>
                                     {t.page_evidence_classify_action()}
                                 </button>
                             </form>
@@ -1080,7 +1081,7 @@ fn EvidenceReview<'a>(t: SellListMsg, p: Pilot, e: &'a ListingEvidence, surface:
                         <span class={Hint}>{t.page_evidence_photo_description()}</span>
                         <input type="file" name="listingPhoto" accept="image/jpeg,image/png,image/webp" required>
                     </label>
-                    <button class={(Button, Secondary)} type="submit" disabled={held}>{t.page_evidence_add_action()}</button>
+                    <button class={outline()} type="submit" disabled={held}>{t.page_evidence_add_action()}</button>
                 </form>
             }
         </section>
@@ -1205,13 +1206,13 @@ fn ConfirmationPanel<'a>(t: SellListMsg, confirmation: &'a SellListConfirmation)
                 </ul>
             }
             <p class={Row}>
-                <a class={(Button, Secondary)} href={url::Sales::default()}>
+                <a class={outline()} href={url::Sales::default()}>
                     {t.page_latest_confirmation_view_committed_sales()}
                 </a>
-                <a class={(Button, Secondary)} href={url::SaleShipments::default()}>
+                <a class={outline()} href={url::SaleShipments::default()}>
                     {t.page_latest_confirmation_view_sale_shipments()}
                 </a>
-                <a class={(Button, Ghost)} href={url::SupportList::default()}>
+                <a class={ghost()} href={url::SupportList::default()}>
                     {t.page_latest_confirmation_open_support()}
                 </a>
             </p>

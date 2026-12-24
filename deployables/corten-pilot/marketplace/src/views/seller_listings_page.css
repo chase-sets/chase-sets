@@ -489,9 +489,8 @@
   .search-form .field :is(input, select) {
     padding-inline: var(--space-2);
   }
-  .search-form .row .button {
+  .search-form .row > * {
     flex: 1;
-    font-size: 0.875rem;
     padding-inline: var(--space-1);
   }
   .listing > .lines {
@@ -509,10 +508,12 @@
   .bar .row {
     gap: var(--space-1);
   }
-  .bar .button {
-    padding-inline: var(--space-2);
+  /* A label that wraps stays inside one control's height: the bar sticks over the list. */
+  .bar .row > * {
+    padding: var(--space-1) var(--space-2);
     flex: 1 1 7rem;
     font-size: 0.8125rem;
+    line-height: 1.2;
   }
   .metrics.status-rail {
     gap: var(--space-1);
@@ -535,9 +536,8 @@
     padding: var(--space-2);
     margin-block-end: var(--space-3);
   }
-  .header .actions .button {
+  .header .actions > a {
     flex: 1 1 auto;
-    font-size: 0.875rem;
   }
 }
 @media (width < 27rem) {
@@ -547,7 +547,7 @@
   }
 }
 @media (width < 23rem) {
-  .header .actions .button {
+  .header .actions > a {
     padding-inline: var(--space-2);
   }
   .controls summary svg:first-child {
@@ -590,25 +590,6 @@
 }
 .disclosure[open] > summary {
   margin-block-end: var(--space-3);
-}
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--control-height);
-  padding: var(--control-py) var(--control-px);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font-weight: 600;
-  text-decoration: none;
-  text-align: center;
-}
-.secondary {
-  background: var(--color-surface);
-  color: var(--color-text);
-  border-color: var(--color-border-strong);
 }
 @media (--md) {
   .grid {

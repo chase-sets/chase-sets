@@ -127,31 +127,6 @@
   min-width: 0;
   margin: 0;
 }
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--control-height);
-  padding: var(--control-py) var(--control-px);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font: inherit;
-  font-weight: 600;
-  text-decoration: none;
-  text-align: center;
-  cursor: pointer;
-}
-.button:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-.secondary {
-  background: var(--color-surface);
-  color: var(--color-text);
-  border-color: var(--color-border-strong);
-}
 .layout {
   display: grid;
   gap: var(--space-5);
@@ -342,7 +317,7 @@
   background: var(--color-surface);
   box-shadow: 0 -0.25rem 1rem rgb(0 0 0 / 0.08);
 }
-.dock > .button {
+.dock > button {
   flex: 1 1 100%;
 }
 /* While a field is being filled in, the bar steps out of its way. */
@@ -355,7 +330,7 @@
   .grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .dock > .button {
+  .dock > button {
     flex: 0 0 auto;
   }
 }

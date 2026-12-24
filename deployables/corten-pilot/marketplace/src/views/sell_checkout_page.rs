@@ -17,6 +17,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    buttons::{outline, primary},
     numeric_value::MoneyDisplay,
     theme::gap_3,
     ui::{
@@ -291,8 +292,8 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
                 }
             </div>
             <p class={Row}>
-                <a class={(Button, Secondary)} href={back}>{w.back_to_sell_list}</a>
-                <a class={(Button, Secondary)} href={url::ShippingSetup::PATH}>{t.shipping_setup()}</a>
+                <a class={outline()} href={back}>{w.back_to_sell_list}</a>
+                <a class={outline()} href={url::ShippingSetup::PATH}>{t.shipping_setup()}</a>
             </p>
         </header>
         if let Some(attempt) = &screen.attempt {
@@ -302,7 +303,7 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
             <div class={Banner} data-tone="warning" role="status">
                 <p class={Strong}>{recovery_title(t, screen.account, recovery)}</p>
                 <p>{recovery_description(t, screen.account, recovery)}</p>
-                <p><a class={Button} href={back}>{w.review_sell_list}</a></p>
+                <p><a class={primary()} href={back}>{w.review_sell_list}</a></p>
             </div>
         }
         <div class={Layout}>
@@ -368,13 +369,13 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
                         }
                     </section>
                     <p class={(Row, Desktop)}>
-                        <button class={Button} type="submit" disabled={blocked}>{w.review_sale}</button>
-                        <a class={(Button, Secondary)} href={back}>{w.back_to_sell_list}</a>
+                        <button class={primary()} type="submit" disabled={blocked}>{w.review_sale}</button>
+                        <a class={outline()} href={back}>{w.back_to_sell_list}</a>
                     </p>
                 </form>
                 <div class={Dock}>
                     <p class={Total}><span class={Big}>{&total}</span> <span class={Hint}>{w.estimated_payout}</span></p>
-                    <button class={Button} type="submit" form={SellCheckoutFormId} disabled={blocked}>{w.review_sale}</button>
+                    <button class={primary()} type="submit" form={SellCheckoutFormId} disabled={blocked}>{w.review_sale}</button>
                 </div>
             </div>
             <aside class={Aside} aria-label={w.summary_title}>
@@ -418,7 +419,7 @@ fn AttemptBanner<'a>(s: SellListMsg, p: Pilot, screen: &'a Screen, attempt: &'a 
                 for (name, value) in &attempt.resend {
                     <input type="hidden" name={name} value={value}>
                 }
-                <button class={Button} type="submit">{s.attempt_retry()}</button>
+                <button class={primary()} type="submit">{s.attempt_retry()}</button>
             </form>
         </div>
     }
@@ -858,14 +859,14 @@ pub fn SellConfirmationPage<'a>(
             <p class={Row}>
                 // Where what was confirmed goes on: a sale, else a listing, else the list it came from.
                 if sold {
-                    <a class={Button} href={<url::Sales as Route>::PATH}>{t.signed_view_committed_sales()}</a>
+                    <a class={primary()} href={<url::Sales as Route>::PATH}>{t.signed_view_committed_sales()}</a>
                 } else if listed {
-                    <a class={Button} href={<url::SellerListings as Route>::PATH}>{p.sell_list_view_listings()}</a>
+                    <a class={primary()} href={<url::SellerListings as Route>::PATH}>{p.sell_list_view_listings()}</a>
                 }
                 if sold || listed {
-                    <a class={(Button, Secondary)} href={url::SellList::PATH}>{t.signed_back_to_sell_list()}</a>
+                    <a class={outline()} href={url::SellList::PATH}>{t.signed_back_to_sell_list()}</a>
                 } else {
-                    <a class={Button} href={url::SellList::PATH}>{t.signed_back_to_sell_list()}</a>
+                    <a class={primary()} href={url::SellList::PATH}>{t.signed_back_to_sell_list()}</a>
                 }
             </p>
         </header>

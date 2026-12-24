@@ -11,6 +11,7 @@
 //! open; the dialog is modal once it joins the page (corten-ui's `dialog::modal`).
 use corten::{i18n::Currency, prelude::*, view::AttrValue};
 use platform::{
+    buttons::{ghost, outline, primary},
     surface::{Elevation, Surface},
     ui::badge::{Badge, BadgeEmphasis, BadgeTone},
 };
@@ -95,15 +96,15 @@ pub fn InventoryPage<'a>(
             </div>
             <div class={Row}>
                 if may_add {
-                    <a class={Button} href={url::AddStock::default()}>{p.stock_intake_title()}</a>
+                    <a class={primary()} href={url::AddStock::default()}>{p.stock_intake_title()}</a>
                 }
                 if may_add && !adding {
-                    <a class={(Button, Secondary)} href={screen.place.at(screen.place.bounds().1).at(AddStockId)}>
+                    <a class={outline()} href={screen.place.at(screen.place.bounds().1).at(AddStockId)}>
                         {t.list_create_inventory_item()}
                     </a>
                 }
-                <a class={(Button, Secondary)} href={url::Locations::default()}>{t.list_manage_locations()}</a>
-                <a class={(Button, Secondary)} href={url::SkuReview::default()}>{p.sku_review_title()}</a>
+                <a class={outline()} href={url::Locations::default()}>{t.list_manage_locations()}</a>
+                <a class={outline()} href={url::SkuReview::default()}>{p.sku_review_title()}</a>
             </div>
         </header>
         <super::Recovery t={m} viewer={viewer} status={&screen.status} check={&again.check} again={&again.href()} list={&list} />
@@ -146,7 +147,7 @@ fn UnlistedBanner<'a>(p: Pilot, stock: &'a UnlistedStock, can_list: bool) -> imp
             <div class={(Notice, Unlisted)}>
                 <p class={Strong}>{p.unlisted_stock_banner(stock.unlisted.items)}</p>
                 if let Some(status) = working {
-                    <a class={(Button, Secondary)} href={url::UnlistedStock::default()}>
+                    <a class={outline()} href={url::UnlistedStock::default()}>
                         if status == StockReviewStatus::Ready {
                             {p.unlisted_stock_banner_review()}
                         } else {
@@ -155,7 +156,7 @@ fn UnlistedBanner<'a>(p: Pilot, stock: &'a UnlistedStock, can_list: bool) -> imp
                     </a>
                 } else if can_list {
                     <form method="post" action={url::UnlistedStock::default()}>
-                        <button class={Button} type="submit" name={StockForm::FIELDS.intent} value="start">
+                        <button class={primary()} type="submit" name={StockForm::FIELDS.intent} value="start">
                             {p.unlisted_stock_banner_start()}
                         </button>
                     </form>
@@ -287,11 +288,11 @@ pub fn CreateItemForm<'a>(
                         </label>
                     </div>
                     <p class={Row}>
-                        <button class={Button} type="submit" disabled={create.ready().is_none()}>
+                        <button class={primary()} type="submit" disabled={create.ready().is_none()}>
                             {t.list_create_inventory_item_2()}
                         </button>
                         if screen.locations.is_empty() && !screen.locations_unread {
-                            <a class={(Button, Ghost)} href={url::Locations::default()}>{t.list_need_a_location_first()}</a>
+                            <a class={outline()} href={url::Locations::default()}>{t.list_need_a_location_first()}</a>
                         }
                     </p>
                 </div>
@@ -355,7 +356,7 @@ pub fn Picker<'a>(t: InventoryMsg, p: Pilot, draft: &'a Draft, catalog: &'a Cata
                             }
                             <p>
                                 <button
-                                    class={(Button, Secondary)}
+                                    class={outline()}
                                     type="submit"
                                     name={f.redraw}
                                     value="1"
@@ -372,7 +373,7 @@ pub fn Picker<'a>(t: InventoryMsg, p: Pilot, draft: &'a Draft, catalog: &'a Cata
                     }
                 }
                 <p>
-                    <button class={(Button, Ghost)} type="submit" name={f.change} value="1" formmethod="get" formnovalidate>
+                    <button class={ghost()} type="submit" name={f.change} value="1" formmethod="get" formnovalidate>
                         {p.listing_new_change_item()}
                     </button>
                 </p>
@@ -393,7 +394,7 @@ pub fn Picker<'a>(t: InventoryMsg, p: Pilot, draft: &'a Draft, catalog: &'a Cata
             <p id="item-search-hint" class={Hint}>{t.list_search_by_title_or_paste_catalog()}</p>
             <div class={Row}>
                 <button
-                    class={(Button, Secondary)}
+                    class={outline()}
                     type="submit"
                     name={f.redraw}
                     value="1"
@@ -418,7 +419,7 @@ pub fn Picker<'a>(t: InventoryMsg, p: Pilot, draft: &'a Draft, catalog: &'a Cata
                                 }
                             </div>
                             <button
-                                class={(Button, Secondary)}
+                                class={outline()}
                                 type="submit"
                                 name={f.choose}
                                 value={&item.catalog_item_id}
@@ -447,7 +448,7 @@ fn Items<'a>(t: InventoryMsg, p: Pilot, screen: &'a InventoryScreen) -> impl Ren
     html! {
         if none && page.total > 0 {
             <EmptyState title={t.list_empty_page()}>
-                <a class={(Button, Secondary)} href={screen.place.at(0)}>{t.list_first_page()}</a>
+                <a class={outline()} href={screen.place.at(0)}>{t.list_first_page()}</a>
             </EmptyState>
         } else if none && !screen.items_unread {
             <EmptyState title={t.list_no_inventory_items_yet()}>
@@ -478,13 +479,13 @@ fn Items<'a>(t: InventoryMsg, p: Pilot, screen: &'a InventoryScreen) -> impl Ren
         if paged {
             <nav class={Pages} aria-label={p.inventory_pages()}>
                 if offset > 0 {
-                    <a class={(Button, Secondary)} href={screen.place.at(offset.saturating_sub(limit))} rel="prev">
+                    <a class={outline()} href={screen.place.at(offset.saturating_sub(limit))} rel="prev">
                         {p.inventory_previous()}
                     </a>
                 }
                 <span>{p.inventory_page_of(crate::text::pilot::InventoryPageOf { page: current, pages })}</span>
                 if offset + limit < page.total {
-                    <a class={(Button, Secondary)} href={screen.place.at(offset + limit)} rel="next">{p.inventory_next()}</a>
+                    <a class={outline()} href={screen.place.at(offset + limit)} rel="next">{p.inventory_next()}</a>
                 }
             </nav>
         }
@@ -520,13 +521,13 @@ fn ItemRow<'a>(t: InventoryMsg, p: Pilot, item: &'a InventoryItem, screen: &'a I
             <td class={Number} data-label={t.list_available()}>{item.available_quantity}</td>
             <td data-label={t.list_acquisition_cost_2()}>{cost(t, item)}</td>
             <td class={Actions}>
-                <a class={(Button, Secondary, Small)} href={&open}>{t.list_open()}</a>
+                <a class={outline()} href={&open}>{t.list_open()}</a>
                 if item.available_quantity > 0 {
-                    <a class={(Button, Ghost, Small)} href={&listing}>{t.list_create_listing()}</a>
+                    <a class={outline()} href={&listing}>{t.list_create_listing()}</a>
                 }
                 if screen.can_record_sale {
                     <a
-                        class={(Button, Secondary, Small)}
+                        class={outline()}
                         href={screen.place.selling(id)}
                         aria-label={p.inventory_record_sale_for(label(item)).to_string()}
                     >
@@ -577,7 +578,7 @@ pub fn SaleOutcome<'a>(t: InventoryMsg, outcome: &'a Outcome, verified: Option<V
             if !outcome.orders.is_empty() {
                 <p class={Row}>
                     for order in &outcome.orders {
-                        <a class={(Button, Secondary, Small)} href={url::Sale { id: order, after: Default::default() }}>
+                        <a class={outline()} href={url::Sale { id: order, after: Default::default() }}>
                             {t.sale_affected_order(order)}
                         </a>
                     }
@@ -611,7 +612,7 @@ fn SaleDialog<'a>(
         >
             <div class={DialogHead}>
                 <h2 id="sale-title" class={PartTitle}>{t.sale_title()}</h2>
-                <a ref={back} class={(Button, Ghost, Small)} href={close}>{t.sale_close()}</a>
+                <a ref={back} class={ghost()} href={close}>{t.sale_close()}</a>
             </div>
             <p id="sale-description" class={Muted}>{t.sale_sheet_description(label(item))}</p>
             <div role="alert">
@@ -732,7 +733,7 @@ pub fn SaleForm<'a, A: AttrValue>(
             } else {
                 <input type="hidden" name={f.collision_mode} value="protect-orders">
             }
-            <p><button class={Button} type="submit">{t.sale_submit()}</button></p>
+            <p><button class={primary()} type="submit">{t.sale_submit()}</button></p>
         </form>
     }
 }
