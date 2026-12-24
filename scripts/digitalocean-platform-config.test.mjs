@@ -2074,7 +2074,8 @@ describe("Platform Deploy staging recovery", () => {
   const validation = resolve.steps.find((step) => step.name === "Validate staging-only recovery request");
 
   function runRecoveryStep(job, name, shell, extraEnv = {}) {
-    const step = jobs[job].steps.find((candidate) => candidate.name === name);
+    const { steps } = typeof job === "string" ? jobs[job] : job;
+    const step = steps.find((candidate) => candidate.name === name);
     const root = mkdtempSync(join(tmpdir(), "staging-recovery-"));
     try {
       const result = spawnSync(
@@ -2318,6 +2319,40 @@ describe("Platform Deploy staging recovery", () => {
     const cache = present ? `--cache-from type=registry,ref=${second} ` : "";
     expect(calls).toContain(`docker buildx build --pull ${cache}--cache-to type=inline --load `);
     expect(calls.includes(`inspect ${third}`)).toBe(!present);
+  });
+
+  it.each([
+    { label: "the nearest main release's image", present: true, fetchStatus: 0 },
+    { label: "nothing when no release image exists", present: false, fetchStatus: 0 },
+    { label: "nothing when the earlier commits cannot be fetched", present: false, fetchStatus: 1 },
+  ])("builds a preview image from $label as cache", ({ present, fetchStatus }) => {
+    const repository = "registry.digitalocean.com/chase-sets/chase-sets-platform";
+    const [first, second, third] = ["b", "c", "d"].map((digit) => `${repository}:${digit.repeat(40)}`);
+    const stubs = [
+      'doctl() { [ "$1 $2" = "registry get" ] && printf "chase-sets"; return 0; }',
+      "node() { return 0; }",
+      'git() { printf "git %s\\n" "$*" >> calls; case "$1" in fetch) return "$FETCH_STATUS";; rev-list) printf "%s\\n" $EARLIER_COMMITS;; esac; }',
+      'docker() { printf "docker %s\\n" "$*" >> calls; [ "$2" = build ] || [ "${5:-}" = "--format" ] || { [ -n "$EARLIER_IMAGE" ] && [ "$4" = "$EARLIER_IMAGE" ]; }; }',
+    ].join("\n");
+    const preview = parse(platformPrWorkflow).jobs["preview-deploy-smoke"];
+    const { status, stderr, output, calls } = runRecoveryStep(preview, "Build and push platform image", stubs, {
+      DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK: "chase-sets",
+      PLATFORM_IMAGE_REPOSITORY: "chase-sets-platform",
+      TF_VAR_platform_image_tag: "pr-1-head",
+      RUNNER_TEMP: ".",
+      GITHUB_SHA: "e".repeat(40),
+      FETCH_STATUS: String(fetchStatus),
+      EARLIER_COMMITS: fetchStatus === 0 ? ["b", "c", "d"].map((digit) => digit.repeat(40)).join(" ") : "",
+      EARLIER_IMAGE: present ? second : "",
+    });
+    expect(status, stderr).toBe(0);
+    expect(output).toContain(`image=${repository}:pr-1-head`);
+    expect(calls).toContain(`git fetch --quiet --no-tags --depth=13 origin ${"e".repeat(40)}`);
+    expect(calls).toContain("git rev-list --first-parent --skip=1 --max-count=12 HEAD");
+    const cache = present ? `--cache-from type=registry,ref=${second} ` : "";
+    expect(calls).toContain(`docker buildx build --pull ${cache}--push --tag ${repository}:pr-1-head .`);
+    expect(calls.includes(`inspect ${first}`)).toBe(fetchStatus === 0);
+    expect(calls.includes(`inspect ${third}`)).toBe(fetchStatus === 0 && !present);
   });
 
   it("lets a release take the native host and the Corten apps from an earlier image", () => {
