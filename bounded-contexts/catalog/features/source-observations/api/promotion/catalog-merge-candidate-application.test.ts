@@ -6,11 +6,8 @@ import {
   drainLocalProjectionHandlerSets,
 } from "@chase-sets/bounded-context-runtime";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createTestDatabaseSnapshot,
+  type TestDatabaseSnapshot,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
@@ -2308,23 +2305,28 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
 
 describeDb("Catalog Merge Candidate application with registered Magic profiles (db)", () => {
   const scopeRecordId = "scope_time_spiral";
+  let snapshot: TestDatabaseSnapshot | undefined;
   let pool: PgTransactionalPool;
   let services: CatalogServices;
   let store: ReturnType<typeof createPostgresEventStore>;
 
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["catalog"], "magic_candidate_application");
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
-    pool = createMultiContextTestPools(urls).catalog;
+    snapshot = await createTestDatabaseSnapshot(
+      databaseBaseUrl!,
+      "catalog",
+      "magic_candidate_application",
+      async (fresh) => {
+        await bootstrapContextDatabase(catalogModule, fresh);
+        await seedCatalogDatabase(fresh, undefined, { enabledDataProfiles: ["catalog-integration-bootstrap"] });
+      },
+    );
   });
   beforeEach(async () => {
-    await resetMultiContextTestSchemas({ catalog: pool });
-    await bootstrapContextDatabase(catalogModule, pool);
-    await seedCatalogDatabase(pool, undefined, { enabledDataProfiles: ["catalog-integration-bootstrap"] });
+    pool = await snapshot!.restore();
     services = createCatalogServices(createProjectionAwarePool(pool));
     store = createPostgresEventStore({ pool });
   });
-  afterAll(async () => closeMultiContextTestPools({ catalog: pool }));
+  afterAll(async () => snapshot?.close());
   afterEach(() => vi.unstubAllGlobals());
 
   function candidateCommands() {

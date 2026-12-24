@@ -1,11 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as pricingModule } from "../../../index";
 import { buildPricingMarketTradesProjectionHandlers } from "../../market-trades/integrations/source/source-projection";
@@ -28,7 +25,6 @@ if (!databaseBaseUrl && process.env.CI) {
   throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
 }
 const describeDb = databaseBaseUrl ? describe : describe.skip;
-const contextNames = ["pricing"] as const;
 
 // Monotonic version stamped in delivery order so the projection's stream-version
 // guards advance across an entity's lifecycle events even when these seed events
@@ -46,26 +42,20 @@ function event(type: string, data: Record<string, unknown>, recordedAt: string, 
 }
 
 describeDb("pricing platform-wide market analytics SQL persistence boundary", () => {
-  let pools: Readonly<Record<(typeof contextNames)[number], PgTransactionalPool>>;
+  let snapshots: MultiContextTestSnapshots<"pricing"> | undefined;
+  let pools: Readonly<Record<"pricing", PgTransactionalPool>>;
 
   beforeAll(async () => {
-    const databaseUrls = createMultiContextTestDatabaseUrls(
-      databaseBaseUrl!,
-      contextNames,
-      "pricing_platform_analytics",
-    );
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, databaseUrls);
-    pools = createMultiContextTestPools(databaseUrls);
+    snapshots = await createMultiContextTestSnapshots(databaseBaseUrl!, "pricing_platform_analytics", {
+      pricing: (pool) => pool.query(pricingModule.schemaSql),
+    });
   });
 
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await pools.pricing.query(pricingModule.schemaSql);
+    pools = await snapshots!.restore();
   });
 
-  afterAll(async () => {
-    await closeMultiContextTestPools(pools);
-  });
+  afterAll(async () => snapshots?.close());
 
   function tradeHandlers(pool: PgTransactionalPool) {
     return buildPricingMarketTradesProjectionHandlers(pool);

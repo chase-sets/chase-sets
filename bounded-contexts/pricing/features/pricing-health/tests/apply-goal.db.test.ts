@@ -2,11 +2,8 @@ import { beforeAll, beforeEach, afterAll, describe, expect, it, vi } from "vites
 import { Hono } from "hono";
 import type { PricingApiEnv } from "../../../api";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createPostgresEventStore, initializeConfigurationConsumer } from "@chase-sets/event-core-postgres";
@@ -34,23 +31,20 @@ const describeDb = databaseBaseUrl ? describe : describe.skip;
 const now = "2026-10-20T00:00:00.000Z";
 
 describeDb("Pricing Health apply compared goal", () => {
+  let snapshots: MultiContextTestSnapshots<"pricing" | "consumer"> | undefined;
   let pools: Readonly<Record<"pricing" | "consumer", PgTransactionalPool>>;
 
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(
-      databaseBaseUrl!,
-      ["pricing", "consumer"],
-      "pricing_apply_goal_9772",
-    );
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
-    pools = createMultiContextTestPools(urls);
+    snapshots = await createMultiContextTestSnapshots(databaseBaseUrl!, "pricing_apply_goal_9772", {
+      pricing: (pool) => pool.query(pricingModule.schemaSql),
+      consumer: async () => undefined,
+    });
   });
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await pools.pricing.query(pricingModule.schemaSql);
+    pools = await snapshots!.restore();
     await seedDryRunListings(pools.pricing, 1, 1);
   });
-  afterAll(async () => closeMultiContextTestPools(pools));
+  afterAll(async () => snapshots?.close());
 
   async function fixture() {
     const services = comparisonTestServices(pools.pricing);

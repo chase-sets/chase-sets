@@ -373,6 +373,26 @@ describe("ordering order detail page", () => {
     },
   );
 
+  it.each([
+    ["buyer", "shipment-cancelled", "Ask to cancel", "The shipment for this purchase was cancelled."],
+    ["buyer", "fulfillment-pending", "Report a problem", "This purchase can't be cancelled yet"],
+    ["seller", "shipment-cancelled", "Ask to cancel", "The shipment for this sale was cancelled."],
+    ["seller", "fulfillment-pending", "Report a problem", "This sale can't be cancelled yet"],
+  ] as const)("says why a paid order cannot be cancelled here (%s, %s)", (role, reason, link, notice) => {
+    render(
+      <OrderingOrderDetailPage
+        role={role}
+        backHref="/account/purchases"
+        supportHref="/account/support?orderId=ord_1"
+        order={{ ...packedOrder, cancellation_unavailable_reason: reason }}
+      />,
+    );
+    expect(screen.getByText(notice, { exact: false })).toBeTruthy();
+    expect(screen.queryByText("started packing", { exact: false })).toBeNull();
+    expect(screen.getByRole("link", { name: link })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Cancel (purchase|sale)$/ })).toBeNull();
+  });
+
   it.each(["buyer", "seller"] as const)(
     "suppresses cancellation-window status and actions for a cancelled $role",
     (role) => {

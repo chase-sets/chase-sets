@@ -1,11 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
@@ -42,21 +39,19 @@ const placement = {
 };
 
 describeDb("issue-7169-ac3-stock-invariants: PostgreSQL authority", () => {
-  let pools: Readonly<Record<"inventory", PgTransactionalPool>>;
+  let snapshots: MultiContextTestSnapshots<"inventory"> | undefined;
   let pool: PgTransactionalPool;
   let services: ReturnType<typeof inventoryModule.createServices>;
   let eventStore: ReturnType<typeof createPostgresEventStore>;
 
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["inventory"], "c1_recovery");
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
-    pools = createMultiContextTestPools(urls);
-    pool = pools.inventory;
+    snapshots = await createMultiContextTestSnapshots(databaseBaseUrl!, "c1_recovery", {
+      inventory: (database) => bootstrapContextDatabase(inventoryModule, database),
+    });
   });
-  afterAll(async () => closeMultiContextTestPools(pools));
+  afterAll(async () => snapshots?.close());
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await bootstrapContextDatabase(inventoryModule, pool);
+    ({ inventory: pool } = await snapshots!.restore());
     const discoveryPool: PgTransactionalPool = {
       ...pool,
       connect: async () => {

@@ -24,8 +24,8 @@ use crate::{
 };
 
 /// The kind of write an attempt is (`InventoryMutationFamily`), as the API keeps it: the
-/// storage locations' three, a restock decision's, Create inventory item's, and an item's
-/// adjustment and holds.
+/// storage locations' three, a restock decision's, Create inventory item's, an item's
+/// adjustment and holds, and Add cards'.
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq, corten::UrlValue)]
 pub enum Family {
     #[serde(rename = "location-create")]
@@ -44,6 +44,8 @@ pub enum Family {
     HoldCreate,
     #[serde(rename = "hold-release")]
     HoldRelease,
+    #[serde(rename = "stock-intake")]
+    StockIntake,
 }
 
 impl Family {
@@ -57,6 +59,7 @@ impl Family {
             Family::ItemAdjust => "item-adjust",
             Family::HoldCreate => "hold-create",
             Family::HoldRelease => "hold-release",
+            Family::StockIntake => "stock-intake",
         }
     }
 }

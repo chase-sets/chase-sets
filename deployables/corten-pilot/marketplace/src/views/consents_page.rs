@@ -79,6 +79,7 @@ pub fn ConsentsPage<'a>(t: ConsentsMsg, p: Pilot, screen: &'a ConsentsScreen) ->
         Said::Saved => Some(("info", t.manage_state_succeeded())),
         // A refusal's own words (an out-of-date form, no consent chosen), else nothing was recorded.
         Said::NotSaved => Some(("danger", screen.refused.unwrap_or(t.manage_state_failed_safe()))),
+        Said::NotFound => Some(("warning", t.manage_state_not_found())),
         Said::Conflict => Some(("warning", t.manage_state_conflict())),
         Said::Unconfirmed { .. } => Some(("warning", t.manage_state_ambiguous())),
         Said::Denied => Some(("danger", t.manage_state_route_denied())),

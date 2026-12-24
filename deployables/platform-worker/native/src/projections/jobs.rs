@@ -94,6 +94,7 @@ jobs! {
     "pricing.forecast-grading" => forecasts::run_forecast_grading, ForecastGrading;
     "pricing.market-estimates-closer" => market_estimates::run_market_estimates, MarketEstimates;
     "pricing.demand-curve-closer" => market_estimates::run_demand_curves, DemandCurves;
+    "pricing.evaluated-decision-recovery" => evaluations::run_decision_recovery, DecisionRecovery, FURTHER;
     "customer-feedback.attention-digest" => feedback::run_digest, AttentionDigest;
     "platform-operations.support-request-deadline-sweep" => support::run_deadlines, Deadlines;
     "platform-operations.gmv-reconciliation" => gmv::run_gmv_reconciliation, GmvReconciliation, FURTHER;

@@ -66,7 +66,7 @@ function createForm() {
   return document.querySelector<HTMLFormElement>('form:has(input[name="intent"][value="create"])')!;
 }
 async function openUpdate(index = 1) {
-  fireEvent.click(screen.getAllByRole("button", { name: "Update address" })[index]);
+  fireEvent.click(screen.getAllByRole("button", { name: "Edit address" })[index]);
   const dialog = await screen.findByRole("dialog");
   return { dialog, form: dialog.querySelector("form")! };
 }
@@ -110,7 +110,7 @@ describe("ShippingAddressPage pending state", () => {
       [base, address("adr_home", "Home", false), address("adr_work", "Work", false)],
       (addresses) => <ShippingAddressPage addresses={addresses} />,
     );
-    const [home, work] = screen.getAllByRole("button", { name: "Set default" });
+    const [home, work] = screen.getAllByRole("button", { name: "Make default" });
     await waitFor(() => expect(home.matches(":disabled")).toBe(false));
     const save = screen.getByRole("button", { name: "Save address" });
     fireEvent.change(screen.getByLabelText("City"), { target: { value: "Typed city" } });
@@ -131,7 +131,7 @@ describe("ShippingAddressPage pending state", () => {
     expect(busy(home)).toEqual({ disabled: false, busy: "true" });
     loads[0]([{ ...base, is_default: false }, address("adr_home", "Home", true), address("adr_work", "Work", false)]);
     await settleAccountManagementRoute(router, () => !home.isConnected);
-    const defaultButtons = screen.getAllByRole("button", { name: "Set default" });
+    const defaultButtons = screen.getAllByRole("button", { name: "Make default" });
     expect(defaultButtons.map((button) => new FormData(button.closest("form")!).get("shippingAddressId"))).toEqual([
       "adr_base",
       "adr_work",
@@ -145,7 +145,7 @@ describe("ShippingAddressPage pending state", () => {
     expect(transport.posts()[1].body?.get("shippingAddressId")).toBe("adr_work");
     expect(busy(work)).toEqual({ disabled: false, busy: "true" });
     transport.posts()[1].respond({ outcome: "not-recorded", code: "not-recorded" });
-    await screen.findByText("No change was recorded. Review and submit again.");
+    await screen.findByText("Nothing was changed. Check this page and try again.");
     await waitFor(() => expect(busy(work)).toEqual({ disabled: false, busy: null }));
   });
 
@@ -168,7 +168,7 @@ describe("ShippingAddressPage pending state", () => {
       await waitFor(() => expect(transport.posts()).toHaveLength(attempt));
       expect(busy(save)).toEqual({ disabled: false, busy: "true" });
       transport.posts()[attempt - 1].respond({ outcome: "not-recorded", code: "validation-failed" }, 400);
-      await screen.findByText("No change was recorded. Review and submit again.");
+      await screen.findByText("Nothing was changed. Check this page and try again.");
       await waitFor(() => expect(busy(save)).toEqual({ disabled: false, busy: null }));
       expect((screen.getByLabelText("City") as HTMLInputElement).value).toBe("Chicago");
     }
@@ -212,12 +212,12 @@ describe("ShippingAddressPage", () => {
       />,
     );
 
-    expect(container.textContent).toContain("Shipping Addresses");
+    expect(container.textContent).toContain("Shipping addresses");
     expect(container.textContent).toContain("Home");
     expect(container.textContent).toContain("Default");
     expect(container.textContent).toContain("100 Market Street");
-    expect(container.textContent).toContain("Update address");
-    expect(container.textContent).toContain("Archive");
+    expect(container.textContent).toContain("Edit address");
+    expect(container.textContent).toContain("Remove");
     expect(container.querySelectorAll(".min-w-0.max-w-full.rounded-tokenLg.shadow-tokenLg")).toHaveLength(1);
     expect(container.querySelectorAll(".min-w-0.max-w-full.rounded-tokenLg.bg-surface-2")).toHaveLength(1);
   });

@@ -223,6 +223,9 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Ren
             <section class={Part} aria-labelledby="order-list">
                 <div class={ListHead}>
                     <h2 id="order-list" class={SectionTitle}>{all}</h2>
+                    if screen.may_view_earnings && orders.total > 0 {
+                        <a class={Secondary} href={crate::app::url::SaleEarnings::default()}>{p.earnings_title()}</a>
+                    }
                     if screen.may_view_history && orders.total > 0 {
                         <a class={Secondary} href={crate::app::url::OrderHistory::default()}>{p.history_title()}</a>
                     }
@@ -268,6 +271,11 @@ fn NoOrders<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Render {
                         if screen.may_view_history {
                             <p>{p.orders_elsewhere()}</p>
                             <p><a class={Secondary} href={crate::app::url::OrderHistory::default()}>{p.history_title()}</a></p>
+                            if screen.may_view_earnings {
+                                <p>
+                                    <a class={Secondary} href={crate::app::url::SaleEarnings::default()}>{p.earnings_title()}</a>
+                                </p>
+                            }
                         } else {
                             <p>
                                 <a class={Secondary} href={crate::app::url::SellerListings::default()}>
@@ -429,10 +437,19 @@ impl<'a> Known<'a> {
         self.order.cancellation_unavailable_reason.as_deref() == Some("fulfillment-started")
     }
 
+    fn shipment_cancelled(&self) -> bool {
+        self.order.cancellation_unavailable_reason.as_deref() == Some("shipment-cancelled")
+    }
+
+    /// Only support can still cancel this paid order.
+    fn support_cancels(&self) -> bool {
+        self.fulfillment_started() || self.shipment_cancelled()
+    }
+
     /// The pilot's support page for the order (Report a problem), with the flow the page offers.
     fn support_href(&self) -> String {
         let flow = match self.side {
-            Side::Buyer if self.fulfillment_started() => Some("buyer-cancel-request"),
+            Side::Buyer if self.support_cancels() => Some("buyer-cancel-request"),
             Side::Buyer => None,
             Side::Seller => Some("seller-cannot-fulfill"),
         };
@@ -657,6 +674,12 @@ fn OrderFacts<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
         (false, "ready-for-fulfillment") if facts.fulfillment_started() => {
             Some(t.detail_cancellation_window_fulfillment_started(&lower).to_string())
         }
+        (false, "ready-for-fulfillment") if facts.shipment_cancelled() => {
+            Some(t.detail_cancellation_window_shipment_cancelled(&lower).to_string())
+        }
+        (false, "ready-for-fulfillment") if order.cancellation_unavailable_reason.as_deref() == Some("fulfillment-pending") => {
+            Some(t.detail_cancellation_window_fulfillment_pending(&lower).to_string())
+        }
         _ => None,
     };
     let deadline = facts.payment_deadline().map(|at| t.detail_payment_deadline_description(&date_time(t, at)).to_string());
@@ -686,7 +709,7 @@ fn OrderFacts<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
     };
     let unresolved = facts.payment_unresolved().then(|| t.detail_payment_unresolved_description(&lower).to_string());
     let support = !(facts.fully_delivered && facts.fulfillment_started());
-    let support_label = if facts.fulfillment_started() { t.detail_ask_to_cancel() } else { t.detail_open_support() };
+    let support_label = if facts.support_cancels() { t.detail_ask_to_cancel() } else { t.detail_open_support() };
     let fulfillment = (!matches!(order.status.as_str(), "pending-payment" | "pending-reservation")).then(|| match facts.side {
         Side::Buyer => crate::app::url::Shipments.href(),
         Side::Seller => crate::app::url::SaleShipments::default().href(),

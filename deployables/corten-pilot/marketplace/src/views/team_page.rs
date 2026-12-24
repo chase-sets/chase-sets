@@ -92,6 +92,7 @@ pub fn TeamPage<'a>(t: TeamMsg, p: Pilot, screen: &'a TeamScreen) -> impl Render
         Said::NotSaved => {
             Some(("danger", screen.posted.as_ref().and_then(|d| d.errors.form()).unwrap_or(t.manage_state_failed_safe())))
         }
+        Said::NotFound => Some(("warning", t.manage_state_not_found())),
         Said::Conflict => Some(("warning", t.manage_state_conflict())),
         Said::Unconfirmed { .. } => Some(("warning", t.manage_state_ambiguous())),
         Said::Denied => Some(("danger", t.manage_state_route_denied())),

@@ -2944,6 +2944,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "pricing.demand-curve-closer.run"
             ),
             (
+                evaluations::DecisionRecovery::SCHEDULE.name,
+                "pricing.evaluated-decision-recovery.run"
+            ),
+            (
                 <feedback::AttentionDigest as Job>::SCHEDULE.name,
                 "customer-feedback.attention-digest.run"
             ),
@@ -3276,10 +3280,13 @@ fn a_job_over_several_contexts_binds_and_attests_them_all() {
         .map(|bound| bound.split_once('=').unwrap().0)
         .collect();
     assert_eq!(named, job.contexts().chain(["control"]).collect::<Vec<_>>());
-    // Every context of the host's, in the order its groups and jobs name them.
+    // Every further context of the host's jobs. Catalog, this job's target, is
+    // among them because the decision recovery works there too.
     let mut further: Vec<_> = on.further().unwrap().iter().map(|(c, _)| *c).collect();
     further.sort_unstable();
-    assert_eq!(further, retention::FURTHER);
+    let mut every: Vec<_> = job.contexts().collect();
+    every.sort_unstable();
+    assert_eq!(further, every);
 
     const AUTH: [&str; 4] = [
         "DISCOVERY_CATEGORY_AUTH_URL",

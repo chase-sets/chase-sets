@@ -366,10 +366,12 @@ button.button {
   font-weight: 600;
   cursor: pointer;
 }
-.button:not(.primary):hover:not(:disabled) {
-  background: var(--color-primary-soft);
-  border-color: var(--color-primary);
-  color: var(--color-text);
+@media (hover: hover) {
+  .button:not(.primary):hover:not(:disabled) {
+    background: var(--color-primary-soft);
+    border-color: var(--color-primary);
+    color: var(--color-text);
+  }
 }
 .post {
   display: grid;

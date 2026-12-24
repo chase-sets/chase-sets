@@ -411,6 +411,24 @@ describeDb("postage subject production composition fence", () => {
     ).toHaveLength(1);
   });
 
+  it("tells a retry that its purchase was closed before it reached the carrier", async () => {
+    const gate = deferred();
+    gate.resolve();
+    const { provider } = gatedProvider(pool, gate);
+    const services = await createPackedShipmentRuntime(pool, "shp_closed", provider);
+    const attemptId = "018f47d2-9d2a-4d68-8f33-6fb718c3f1c1";
+    await purchaseShipment(services, "shp_closed", attemptId);
+    await pool.query(
+      `UPDATE fulfillment_postage_label_operations
+       SET status = 'failed-safe', closed_reason = 'shipment-refuses-postage-operation', provider_invoked = false
+       WHERE subject_kind = 'shipment' AND subject_id = 'shp_closed'`,
+    );
+    await expect(purchaseShipment(services, "shp_closed", attemptId)).rejects.toThrow(
+      "Postage label purchase was closed before it reached the carrier. Start a new one.",
+    );
+    expect(provider.purchaseUspsLabel).toHaveBeenCalledOnce();
+  });
+
   it("postage-subject-fence drives actual Shipment, Return Shipment, and reservation-only record effects", async () => {
     const gates: Array<ReturnType<typeof deferred>> = [];
     const operations: Promise<unknown>[] = [];

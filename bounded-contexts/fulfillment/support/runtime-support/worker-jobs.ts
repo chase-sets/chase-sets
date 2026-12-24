@@ -37,6 +37,7 @@ export function createFulfillmentPostageOperationReconciliationRunners({
           let afterOperationId: string | null = null;
           let checked = 0;
           let quarantined = 0;
+          let closed = 0;
           while (true) {
             const locators = await fulfillment.shipments!.listStalePostageOperationLocators!({
               staleBefore,
@@ -48,6 +49,7 @@ export function createFulfillmentPostageOperationReconciliationRunners({
               const result = await fulfillment.shipments!.reconcilePostageOperationLocator!(locator);
               checked += 1;
               if (result.outcome === "quarantined") quarantined += 1;
+              if (result.outcome === "closed") closed += 1;
             }
             if (locators.length < 100) break;
             const last = locators.at(-1)!;
@@ -58,6 +60,7 @@ export function createFulfillmentPostageOperationReconciliationRunners({
             type: "fulfillment.postage-operation-reconciliation",
             checked,
             quarantined,
+            closed,
           });
           return checked;
         },
@@ -98,27 +101,20 @@ export function createFulfillmentPostageLabelVoidReconciliationRunners({
   const fulfillment = services.fulfillment as FulfillmentServices | undefined;
   const runners: WorkerRunner[] = [];
   const channelPostage = fulfillment?.channelFulfillment?.postage;
-  if (fulfillment?.shipments?.reconcileStalePostageLabelVoids) {
+  if (channelPostage?.settleVoids) {
     runners.push(
       createScheduledJobRunner(
         "fulfillment.postage-label-void-reconciliation",
         5 * 60 * 1000,
         controlPlane,
         async () => {
-          const channelLabels = (await channelPostage?.settleVoids()) ?? { checked: 0, failed: 0 };
+          // A shipment's own voids are followed by `fulfillment.postage-operation-reconciliation`.
+          const channelLabels = await channelPostage.settleVoids();
           logger.info("Channel order label voids followed up.", {
             type: "fulfillment.channel-label-void-reconciliation",
             result: channelLabels,
           });
-          const result = await fulfillment.shipments!.reconcileStalePostageLabelVoids!({
-            staleAfterMs: 24 * 60 * 60 * 1000,
-            limit: 100,
-          });
-          logger.info("Fulfillment postage label void reconciliation completed.", {
-            type: "fulfillment.postage-label-void-reconciliation",
-            result,
-          });
-          return result.checked + channelLabels.checked;
+          return channelLabels.checked;
         },
       ),
     );

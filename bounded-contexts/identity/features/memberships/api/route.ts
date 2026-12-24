@@ -7,6 +7,7 @@ import { conflictResponse } from "@chase-sets/http/responses";
 import type { IdentityApiEnv } from "../../../api";
 import {
   canAssignRole,
+  canManageRole,
   formatGrantableRoleKeys,
   parseGrantableRoleKey,
   parseRoleKey,
@@ -26,6 +27,18 @@ function canManageMembership(
   membership: Readonly<{ user_id: string; account_id: string }>,
 ) {
   return !actor || actor.roleKey === PLATFORM_ADMIN_ROLE_KEY || actor.accountId === membership.account_id;
+}
+
+/** Changing, removing or restoring a member also needs a role at least as high as theirs. */
+function canChangeMember(
+  actor: IdentityApiEnv["Variables"]["actor"],
+  membership: Readonly<{ user_id: string; account_id: string; role_key: string }>,
+) {
+  if (!canManageMembership(actor, membership)) return false;
+  if (!actor) return true;
+  const actorRole = parseRoleKey(actor.roleKey);
+  const memberRole = parseRoleKey(membership.role_key);
+  return actorRole !== null && memberRole !== null && canManageRole(actorRole, memberRole);
 }
 
 function forbidden() {
@@ -152,7 +165,7 @@ export function membershipRoutes(
         404,
       );
     }
-    if (!canManageMembership(c.var.actor, membership)) {
+    if (!canChangeMember(c.var.actor, membership)) {
       return c.json(forbidden(), 403);
     }
     const body = await c.req.json();
@@ -185,7 +198,7 @@ export function membershipRoutes(
         404,
       );
     }
-    if (!canManageMembership(c.var.actor, membership)) {
+    if (!canChangeMember(c.var.actor, membership)) {
       return c.json(forbidden(), 403);
     }
     if (await wouldRemoveLastOwner(services, accounts, membership)) {
@@ -193,7 +206,7 @@ export function membershipRoutes(
     }
     const result = await services.commandHandler({
       streamId: `identity.membership-${membershipId}`,
-      command: { type: "RevokeMembership" },
+      command: { type: "RevokeMembership", assignmentAuthority: assignmentAuthority(c.var.actor) },
       context: c.get("context"),
     });
     return c.json({ id: membershipId, version: result.version, status: result.state.status });
@@ -210,12 +223,12 @@ export function membershipRoutes(
         404,
       );
     }
-    if (!canManageMembership(c.var.actor, membership)) {
+    if (!canChangeMember(c.var.actor, membership)) {
       return c.json(forbidden(), 403);
     }
     const result = await services.commandHandler({
       streamId: `identity.membership-${membershipId}`,
-      command: { type: "ReinstateMembership" },
+      command: { type: "ReinstateMembership", assignmentAuthority: assignmentAuthority(c.var.actor) },
       context: c.get("context"),
     });
     return c.json({ id: membershipId, version: result.version, status: result.state.status });

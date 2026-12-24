@@ -235,7 +235,7 @@ pub mod url {
     pub use guest_payments::{GuestPayment, GuestPaymentStatus};
     pub use home::{FakeCdnAsset, Home, Sitemap, SitemapPage, SocialSignIn};
     pub use inventory::{
-        Archive, ImportBatch, ImportCommit, ImportExport, ImportResolve, ImportTemplate, Imports, Inventory, Ledger,
+        AddStock, Archive, ImportBatch, ImportCommit, ImportExport, ImportResolve, ImportTemplate, Imports, Inventory, Ledger,
         LedgerActivate, LedgerTemplate, Location, Locations, OfflineSale, Restock, Restocked, SkuReview, StockHold, StockItem,
         StockRelease, StockSale, WrittenOff,
     };
@@ -263,7 +263,7 @@ pub mod url {
         Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, PickList, Postage, PostageDocumentAction,
         PostageDocuments, PostageLabels, SaleShipment, SaleShipments,
     };
-    pub use sales::{OrderHistory, Sale, SaleCancel, Sales};
+    pub use sales::{OrderHistory, Sale, SaleCancel, SaleEarnings, Sales};
     pub use search::{Search, SearchCart, SearchLive, SearchSuggest};
     pub use security::Security;
     pub use sell_checkout::{SellCheckout, SellConfirmation};
@@ -631,6 +631,14 @@ pub mod url {
             pub place: crate::inventory_list::Place,
             #[route(query)]
             pub check: Check,
+        }
+
+        /// Many cards counted into stock at once (see `stock_intake`): the search, and its form.
+        #[derive(Clone, Debug, Default)]
+        #[route("/account/inventory/add", get = crate::stock_intake::page, post = crate::stock_intake::act)]
+        pub struct AddStock {
+            #[route(query)]
+            pub place: crate::stock_intake::Place,
         }
 
         /// Record an offline sale of the item, from the list's page.
@@ -1749,6 +1757,14 @@ pub mod url {
         pub struct OrderHistory {
             #[route(query)]
             pub place: crate::order_history::Place,
+        }
+
+        /// What the seller's sales earned after fees, postage and cost.
+        #[derive(Clone, Debug, Default)]
+        #[route("/account/sales/earnings", get = crate::sale_earnings::page)]
+        pub struct SaleEarnings {
+            #[route(query)]
+            pub place: crate::sale_earnings::Place,
         }
 
         /// A sale, read after the write whose receipt it carries.

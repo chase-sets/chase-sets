@@ -376,9 +376,24 @@ export type CatalogMergeCandidateAttentionPage = Readonly<{
 }>;
 
 /**
+ * True for a candidate a repeat import superseded: it is stale and released every
+ * Source Observation to its successors, so nobody can review or promote it. Only
+ * supersession empties a candidate, and it never happens to a reviewed one. A
+ * later import that regenerates the candidate gives it members again.
+ */
+export function supersededCatalogMergeCandidateSql(alias: string): string {
+  return `(${alias}.status = 'stale'
+        AND NOT EXISTS (
+          SELECT 1 FROM catalog_merge_candidate_observations released_member
+           WHERE released_member.candidate_id = ${alias}.candidate_id
+        ))`;
+}
+
+/**
  * Attention queue: merge candidates in `has-conflicts` (critical) or `stale`
- * (warning). Counts each status's unparked cohort and reads one window in queue
- * order: conflicts before stale, oldest first within each, then candidate id.
+ * (warning), without superseded ones. Counts each status's unparked cohort and
+ * reads one window in queue order: conflicts before stale, oldest first within
+ * each, then candidate id.
  */
 export async function readCatalogMergeCandidateAttentionWindow(
   db: PgQueryable,
@@ -386,6 +401,7 @@ export async function readCatalogMergeCandidateAttentionWindow(
 ): Promise<CatalogMergeCandidateAttentionPage> {
   const cohort = `FROM catalog_merge_candidates c
      WHERE c.status IN ('has-conflicts', 'stale')
+       AND NOT ${supersededCatalogMergeCandidateSql("c")}
        AND NOT ${catalogAttentionItemParkedSql("'merge-conflict:' || c.candidate_id", "$1")}`;
   const [count, page] = await Promise.all([
     db.query<{ conflict_total: number; stale_total: number }>(

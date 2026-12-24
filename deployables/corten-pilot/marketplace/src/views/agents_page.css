@@ -137,8 +137,10 @@
   color: inherit;
   text-decoration: none;
 }
-a.card:hover {
-  border-color: var(--color-border-strong);
+@media (hover: hover) {
+  a.card:hover {
+    border-color: var(--color-border-strong);
+  }
 }
 .facts,
 .details {

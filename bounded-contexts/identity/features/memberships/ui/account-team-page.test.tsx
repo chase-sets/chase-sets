@@ -164,7 +164,7 @@ describe("TeamPage pending state", () => {
     await waitFor(() => expect(transport.posts()).toHaveLength(2));
     expect(transport.posts()[1].body?.get("membershipId")).toBe("mem_2");
     transport.posts()[1].respond({ outcome: "not-recorded", code: "validation-failed" }, 400);
-    await screen.findByText("No change was recorded. Review and submit again.");
+    await screen.findByText("Nothing was changed. Check this page and try again.");
     await waitFor(() => expect(busy(change)).toEqual({ disabled: false, busy: null }));
     fireEvent.click(change);
     await waitFor(() => expect(transport.posts()).toHaveLength(3));

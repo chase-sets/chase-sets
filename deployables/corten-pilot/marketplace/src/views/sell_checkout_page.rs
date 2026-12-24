@@ -21,6 +21,7 @@ use platform::{
     theme::gap_3,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        phone_summary::PhoneSummary,
         stack::{Gap, Stack as KitStack},
     },
 };
@@ -306,19 +307,9 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
         }
         <div class={Layout}>
             <div class={Main}>
-                <details class={MobileSummary}>
-                    <summary class={MobileSummaryBar}>
-                        <span class={SummaryLabel}>
-                            <span class={Strong}>{w.mobile_summary}</span>
-                            <span class={Hint}>{&count}</span>
-                        </span>
-                        <span class={Strong}>{&total}</span>
-                        <platform::ui::icon::Icon glyph={platform::glyphs::CHEVRON_DOWN} />
-                    </summary>
-                    <div class={MobileSummaryBody}>
-                        <Summary t={t} w={w} screen={screen} total={&total} count={&count} />
-                    </div>
-                </details>
+                <PhoneSummary title={w.mobile_summary} note={Some(count.as_str())} amount={&total}>
+                    <Summary t={t} w={w} screen={screen} total={&total} count={&count} />
+                </PhoneSummary>
                 <form id={SellCheckoutFormId} class={Form} method="post" novalidate={false}>
                     <input type="hidden" name="sessionId" value={&screen.session_id}>
                     <input
