@@ -5,7 +5,7 @@
   "consumers": {
     "examples/channels_ebay_receipt_expiry_runner_parity.rs": "978742fc14d46360760ec5e1ec2b67fe0f2d44d7ae29f414647ffbfb08a50482",
     "src/lib.rs": "174363ce0a0b611efaf4a97b10b2fbb816dea19d4f0a9ac3658916860568639d",
-    "src/postgres.rs": "41d85fe2f24ea0661da190703d8b942887c16397a16b45b4a9bd7c2f2e6a671b",
+    "src/postgres.rs": "78bc4241462780d3529bfa80b3cf3019d34a05097e4bb801ceb86ca01a510d44",
     "src/tests.rs": "080c75ba83a0609653b414bc62652dded320fec87741e21c77b444a069168a95"
   }
 }

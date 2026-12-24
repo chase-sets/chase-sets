@@ -376,12 +376,18 @@ it.skipIf(!config)(
         await receipts("e_", 2, 60);
         await comeDue();
         await during("LOCK TABLE channels_ebay_account_deletion_receipts IN ACCESS EXCLUSIVE MODE", async () => {
-          note("e-table-locked", [await probe(), await schedule(control), await ts(), await schedule(otherControl)].join(" | "));
+          note(
+            "e-table-locked",
+            [await probe(), await schedule(control), await ts(), await schedule(otherControl)].join(" | "),
+          );
         });
         await parity();
         await comeDue();
         await onBoth("ALTER TABLE channels_ebay_account_deletion_receipts RENAME COLUMN expires_at TO expired_at");
-        note("e-refused", [await probe(), await schedule(control), await ts(), await schedule(otherControl)].join(" | "));
+        note(
+          "e-refused",
+          [await probe(), await schedule(control), await ts(), await schedule(otherControl)].join(" | "),
+        );
         await onBoth("ALTER TABLE channels_ebay_account_deletion_receipts RENAME COLUMN expired_at TO expires_at");
         await parity();
         await comeDue();

@@ -1,10 +1,10 @@
-use chase_sets_projection_runner::postgres::{
-    Handler,
-    drain::{Batch, Drain, run_drain_fenced},
-};
 pub use chase_sets_projection_runner::postgres::{
     Endpoint, Error,
     job::{JobPass, Schedule},
+};
+use chase_sets_projection_runner::postgres::{
+    Handler,
+    drain::{Batch, Drain, run_drain_fenced},
 };
 use std::num::NonZeroU32;
 use std::time::{Duration, SystemTime};
@@ -64,11 +64,7 @@ impl Drain for ReceiptExpiry {
         row.try_get(0).map_err(|_| Error::State)
     }
 
-    async fn batch(
-        &self,
-        handler: &mut Handler<'_>,
-        cutoff: &SystemTime,
-    ) -> Result<Batch, Error> {
+    async fn batch(&self, handler: &mut Handler<'_>, cutoff: &SystemTime) -> Result<Batch, Error> {
         let delete = handler.prepare(DELETE).await?;
         let changed = handler.execute(&delete, &[cutoff, &BATCH]).await?;
         let remaining = handler.prepare(REMAINING).await?;
