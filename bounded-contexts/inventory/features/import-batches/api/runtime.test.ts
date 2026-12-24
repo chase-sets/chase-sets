@@ -867,7 +867,7 @@ describe("inventory import batch runtime", () => {
           () => undefined,
           () => undefined,
         ),
-        importProductRollout: { normalizationEnabled: true, stockProgressionEnabled: rollout },
+        importProductRollout: { stockProgressionEnabled: rollout },
       });
       const before = db.queries.length;
       await expect(
@@ -905,13 +905,7 @@ describe("inventory import batch runtime", () => {
           () => undefined,
         ),
         catalogItems: catalogServices(),
-        importProductRollout:
-          stockProgressionEnabled === undefined
-            ? undefined
-            : {
-                normalizationEnabled: true,
-                stockProgressionEnabled,
-              },
+        importProductRollout: stockProgressionEnabled === undefined ? undefined : { stockProgressionEnabled },
       });
       expect(await services.getBatch(batch.batch_id, "acc_1", { limit: 0 })).toMatchObject({
         rows: [],
