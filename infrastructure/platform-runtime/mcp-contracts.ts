@@ -40,6 +40,7 @@ import { identityService } from "@chase-sets/platform-runtime/mcp-contracts/cata
 import { catalogService } from "@chase-sets/platform-runtime/mcp-contracts/catalog/catalog";
 import { discoveryService } from "@chase-sets/platform-runtime/mcp-contracts/catalog/discovery";
 import { inventoryService } from "@chase-sets/platform-runtime/mcp-contracts/catalog/inventory";
+import { channelsService } from "@chase-sets/platform-runtime/mcp-contracts/catalog/channels";
 import { marketplaceService } from "@chase-sets/platform-runtime/mcp-contracts/catalog/marketplace";
 import { pricingService } from "@chase-sets/platform-runtime/mcp-contracts/catalog/pricing";
 import { commercialTermsService } from "@chase-sets/platform-runtime/mcp-contracts/catalog/commercial-terms";
@@ -83,6 +84,7 @@ export const mcpServiceCatalog = [
   catalogService,
   discoveryService,
   inventoryService,
+  channelsService,
   marketplaceService,
   pricingService,
   commercialTermsService,
