@@ -533,8 +533,8 @@
     "unconfirmed": "Packing actions are paused until we can confirm whether it was saved. Check again in a moment.",
     "check": "Check again",
     "discard": "Forget this change",
-    "discard_confirmation": "Stop checking on this change? This doesn't cancel or undo it. If you're not sure what happened, contact support first.",
-    "storage_unavailable": "Your browser couldn't save this step, so nothing was sent. Try again, or use another browser.",
+    "discard_confirmation": "Stop checking on this change? This doesn’t cancel or undo it. If you’re not sure what happened, contact support first.",
+    "storage_unavailable": "Your browser couldn’t save this step, so nothing was sent. Try again, or use another browser.",
     "center_unconfirmed_title": "We could not confirm your last shipment action",
     "center_unconfirmed": "Shipment actions are paused until we can confirm whether it was saved. Check again in a moment.",
     "copied": "Copied"
@@ -1240,23 +1240,23 @@
       "delivery": "Delivery"
     },
     "said": {
-      "buyer_awaiting_package": "The seller hasn't packed it yet.",
+      "buyer_awaiting_package": "The seller hasn’t packed it yet.",
       "buyer_packing": "The seller is packing it now.",
-      "buyer_awaiting_label": "It's packed. The seller buys a label next.",
-      "buyer_label_attached": "It's packed and labeled. The seller sends it next.",
+      "buyer_awaiting_label": "It’s packed. The seller buys a label next.",
+      "buyer_label_attached": "It’s packed and labeled. The seller sends it next.",
       "awaiting_package": "Pack it next.",
       "packing": "Check each item, then finish packing.",
-      "awaiting_label": "It's packed. Buy its label next.",
+      "awaiting_label": "It’s packed. Buy its label next.",
       "label_attached": "Mark it shipped once the carrier has it.",
-      "dispatched": "It's on its way.",
+      "dispatched": "It’s on its way.",
       "delivered": "It arrived.",
       "delivered_at": "It arrived {time}.",
-      "cancelled": "This shipment was cancelled and won't be sent.",
+      "cancelled": "This shipment was cancelled and won’t be sent.",
       "returned": "It came back to the seller.",
       "seller_returned": "It came back to you.",
-      "exception": "There's a problem with this shipment. The details are below.",
+      "exception": "There’s a problem with this shipment. The details are below.",
       "order_cancelled_label": "The order was cancelled. Void the label, then cancel this shipment.",
-      "order_cancelled": "The order was cancelled. Don't send this package. Cancel the shipment to close it."
+      "order_cancelled": "The order was cancelled. Don’t send this package. Cancel the shipment to close it."
     },
     "labels": {
       "not_purchased": "Not bought yet",
@@ -1266,7 +1266,7 @@
       "void_rejected": "Void refused",
       "purchase_error": "Not bought"
     },
-    "label_failed": "We couldn't buy this label",
+    "label_failed": "We couldn’t buy this label",
     "refund_title": "Label refund",
     "refund_submitted": "We asked the carrier to refund this label.",
     "refund_refunded": "The carrier refunded this label.",
@@ -1280,7 +1280,7 @@
       "reason_hint": "Only needed if you change an address above."
     },
     "notes": {
-      "void": "You can't use this label once it's voided. We'll ask the carrier to refund it.",
+      "void": "You can’t use this label once it’s voided. We’ll ask the carrier to refund it.",
       "deliver": "Use this only when you know the package arrived.",
       "return": "Use this when the package has come back to you.",
       "problem": "The buyer can see what you report here."

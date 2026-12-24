@@ -75,7 +75,7 @@ export const shipmentsEnglishTranslations = {
   "fulfillment.features.shipments.ui.shipmentPackingPage.line.saving": "Saving",
   "fulfillment.features.shipments.ui.shipmentPackingPage.lines": "lines",
   "fulfillment.features.shipments.ui.shipmentPackingPage.locked.description":
-    "Started {timestamp}. The buyer can't change or cancel the order until you finish packing.",
+    "Started {timestamp}. The buyer can’t change or cancel the order until you finish packing.",
   "fulfillment.features.shipments.ui.shipmentPackingPage.locked.title": "Order changes locked while packing",
   "fulfillment.features.shipments.ui.shipmentPackingPage.not.recorded": "Not recorded",
   "fulfillment.features.shipments.ui.shipmentPackingPage.order.line.reference.label": "Order",
@@ -96,7 +96,7 @@ export const shipmentsEnglishTranslations = {
   "fulfillment.features.shipments.ui.shipmentPackingPage.progress": "{checked} of {total} items packed",
   "fulfillment.features.shipments.ui.shipmentPackingPage.progress.percent": "{percent}%",
   "fulfillment.features.shipments.ui.shipmentPackingPage.ready.description":
-    "Once you start, the buyer can't cancel the order themselves while you pack.",
+    "Once you start, the buyer can’t cancel the order themselves while you pack.",
   "fulfillment.features.shipments.ui.shipmentPackingPage.ready.title": "Ready to start",
   "fulfillment.features.shipments.ui.shipmentPackingPage.scan.already.complete": "{title} is already fully packed.",
   "fulfillment.features.shipments.ui.shipmentPackingPage.scan.ambiguous":
@@ -132,7 +132,7 @@ export const shipmentsEnglishTranslations = {
   "fulfillment.features.shipments.ui.shipmentPackingPage.step.pack.description": "Check each item.",
   "fulfillment.features.shipments.ui.shipmentPackingPage.step.review": "Start",
   "fulfillment.features.shipments.ui.shipmentPackingPage.step.review.description":
-    "The buyer can't cancel while you pack.",
+    "The buyer can’t cancel while you pack.",
   "fulfillment.features.shipments.ui.shipmentPackingPage.title": "Pack shipment",
   "fulfillment.routes.marketplace.accountSaleShipmentPackingSlips.no.shipments.selected": "No shipments selected.",
   "fulfillment.routes.marketplace.accountSaleShipmentPackingSlips.packing.slips.marketplace":
@@ -211,7 +211,7 @@ export const shipmentsEnglishTranslations = {
   "fulfillment.features.shipments.ui.shipmentDetailPage.letter.mailpiece.description":
     "Chase Sets buys USPS letter postage for the package planned with this order.",
   "fulfillment.features.shipments.ui.shipmentDetailPage.length.in": "Length (in)",
-  "fulfillment.features.shipments.ui.shipmentDetailPage.lines": "What's inside",
+  "fulfillment.features.shipments.ui.shipmentDetailPage.lines": "What’s inside",
   "fulfillment.features.shipments.ui.shipmentDetailPage.mark.delivered": "Mark delivered",
   "fulfillment.features.shipments.ui.shipmentDetailPage.mark.dispatched": "Mark shipped",
   "fulfillment.features.shipments.ui.shipmentDetailPage.mark.package.ready": "Mark package ready",
@@ -334,7 +334,7 @@ export const shipmentsEnglishTranslations = {
   "fulfillment.features.shipments.ui.shipmentDetailPage.refund.reference": " ({reference})",
   "fulfillment.features.shipments.ui.shipmentDetailPage.shipment.title": "Shipment {shipmentId}",
   "fulfillment.features.shipments.ui.shipmentDetailPage.override.reason": "Why the address changed",
-  "fulfillment.routes.marketplace.accountSaleShipments.action.failed": "That didn't go through.",
+  "fulfillment.routes.marketplace.accountSaleShipments.action.failed": "That didn’t go through.",
   "fulfillment.features.shipments.ui.commandCenter.eyebrow": "Seller",
   "fulfillment.features.shipments.ui.commandCenter.title": "Shipping",
   "fulfillment.features.shipments.ui.commandCenter.description":
@@ -342,7 +342,7 @@ export const shipmentsEnglishTranslations = {
   "fulfillment.features.shipments.ui.commandCenter.empty.title": "Nothing needs you right now",
   "fulfillment.features.shipments.ui.commandCenter.empty.description":
     "New shipments appear here as soon as a paid order is ready to ship.",
-  "fulfillment.features.shipments.ui.commandCenter.actionFailed": "That didn't go through",
+  "fulfillment.features.shipments.ui.commandCenter.actionFailed": "That didn’t go through",
   "fulfillment.features.shipments.ui.commandCenter.moreActions": "More actions",
   "fulfillment.features.shipments.ui.commandCenter.openShipment": "Open shipment",
   "fulfillment.features.shipments.ui.commandCenter.buyer.unknown": "Buyer",

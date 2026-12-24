@@ -149,13 +149,15 @@ fn ShipmentCardView<'a>(t: ShipmentsMsg, p: Pilot, shipment: &'a ShipmentCard) -
                 <h2 class={CardTitle}>{&title}</h2>
                 <span class={Badge { tone: tone(status), emphasis: BadgeEmphasis::Soft }}>{status_label(t, status)}</span>
             </div>
-            if let Some(seller) = &shipment.seller_display_name {
-                <p class={Muted}>{p.shipment_from(seller)}</p>
-            }
-            <p class={Muted}>{p.shipment_items(shipment.total_quantity)}</p>
-            if let Some(tracking) = &shipment.tracking_identifier {
-                <p class={Muted}>{t.list_tracking_title(tracking)}</p>
-            }
+            <div>
+                if let Some(seller) = &shipment.seller_display_name {
+                    <p class={Muted}>{p.shipment_from(seller)}</p>
+                }
+                <p class={Muted}>{p.shipment_items(shipment.total_quantity)}</p>
+                if let Some(tracking) = &shipment.tracking_identifier {
+                    <p class={Muted}>{t.list_tracking_title(tracking)}</p>
+                }
+            </div>
             <p class={Row}>
                 <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={&open}>{t.list_open_shipment()}</a>
             </p>
@@ -505,11 +507,13 @@ fn Inside<'a>(t: ShipmentsMsg, s: &'a ShipmentDetail) -> impl Render {
                         if let Some(subtitle) = &line.item_subtitle {
                             <p class={Muted}>{subtitle}</p>
                         }
-                        <ul class={Chips}>
-                            for option in &options(Some(line.product_summary.as_deref().unwrap_or(t.detail_standard()))) {
-                                <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Outline }}>{option}</li>
-                            }
-                        </ul>
+                        if line.product_summary.is_some() {
+                            <ul class={Chips}>
+                                for option in &options(line.product_summary.as_deref()) {
+                                    <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Outline }}>{option}</li>
+                                }
+                            </ul>
+                        }
                         <p class={Muted}>{t.detail_quantity()}{line.quantity}</p>
                     </li>
                 }
@@ -1030,10 +1034,12 @@ fn BuyLabel<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, screen: &'a Shipm
                         <legend>{p.shipment_buy_package()}</legend>
                         <Inputs rows={&package} />
                     </fieldset>
-                    if let Some(sender) = &sender {
-                        <AddressFields p={p} title={p.shipment_buy_from()} line={&from} rows={sender} changed={sent.is_some()} />
-                    }
-                    <AddressFields p={p} title={p.shipment_buy_to()} line={&to} rows={&recipient} changed={sent.is_some()} />
+                    <div class={Addresses}>
+                        if let Some(sender) = &sender {
+                            <AddressFields p={p} title={p.shipment_buy_from()} line={&from} rows={sender} changed={sent.is_some()} />
+                        }
+                        <AddressFields p={p} title={p.shipment_buy_to()} line={&to} rows={&recipient} changed={sent.is_some()} />
+                    </div>
                     <label class={Field}>
                         <span>{t.detail_override_reason()}</span>
                         <textarea class={Textarea {}} name={f.override_reason} rows="2" aria-describedby="address-reason">
@@ -1133,10 +1139,10 @@ mod tests {
         let packed = ShipmentDetail { status: "label-attached".into(), ..Default::default() };
         let says = |next| said(t, p, &packed, Side::Seller, next).unwrap();
         assert!(says(Some(ShipmentAction::VoidLabel)).starts_with("The order was cancelled. Void the label"));
-        assert!(says(Some(ShipmentAction::CancelShipment)).starts_with("The order was cancelled. Don't send"));
+        assert!(says(Some(ShipmentAction::CancelShipment)).starts_with("The order was cancelled. Don’t send"));
         assert_eq!(says(Some(ShipmentAction::Dispatch)), "Mark it shipped once the carrier has it.");
         assert_eq!(said(t, p, &packed, Side::Seller, None), None, "a label being voided is not one to send");
-        assert_eq!(said(t, p, &packed, Side::Buyer, None).unwrap(), "It's packed and labeled. The seller sends it next.");
+        assert_eq!(said(t, p, &packed, Side::Buyer, None).unwrap(), "It’s packed and labeled. The seller sends it next.");
     }
 
     #[test]

@@ -73,6 +73,9 @@
   gap: var(--space-2) var(--space-3);
   align-items: center;
 }
+.row:not(:has(*)) {
+  display: none;
+}
 
 /* A shipment. */
 .panel {
@@ -213,6 +216,10 @@
 .controls > button {
   justify-self: start;
 }
+/* The last fold of a panel ends with the panel. */
+.panel > div > details:last-child {
+  border-bottom: 0;
+}
 .unavailable {
   color: var(--color-danger);
   font-size: 0.875rem;
@@ -230,9 +237,9 @@
 .field > .muted {
   font-weight: 400;
 }
-.field > input,
-.field > select {
+.field > :is(input, select, textarea) {
   min-height: 2.75rem;
+  font-weight: 400;
 }
 .group {
   gap: var(--space-2);
@@ -245,13 +252,17 @@
   font-size: 0.9375rem;
   font-weight: 600;
 }
-.address-group {
+.addresses {
+  min-width: 0;
   border-top: 1px solid var(--color-border);
 }
 .address-line {
   display: grid;
   gap: var(--space-1);
   min-width: 0;
+}
+.address-line > .muted {
+  font-weight: 400;
 }
 .missing {
   display: none;

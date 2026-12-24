@@ -10403,7 +10403,7 @@ async fn a_buyers_shipment_says_where_it_is_and_only_what_helps_them_receive_it(
     assert!(shown.contains("Back to shipments Shipment shp_done Order ORD-D116ACF7 from Chase Sets"), "{shown}");
     assert!(shown.contains("Delivered It arrived Mar 22, 2026, 12:00 PM UTC."), "{shown}");
     assert!(shown.contains("Tracking number 1ZDONE Carrier UPS Shipping speed Standard Packages 1"), "{shown}");
-    assert!(shown.contains("Twilight Masquerade Elite Trainer Box Sealed Elite Trainer Box Standard Quantity: 1"), "{shown}");
+    assert!(shown.contains("Twilight Masquerade Elite Trainer Box Sealed Elite Trainer Box Quantity: 1"), "{shown}");
     assert!(shown.contains("Charizard Raw Near Mint Quantity: 1"), "{shown}");
     assert!(html.contains(r#"href="/account/shipments">Back to shipments</a>"#), "{html}");
     // The label and what the seller paid for it are the seller's.
@@ -10427,7 +10427,7 @@ async fn a_sale_shipment_folds_its_label_history_and_a_delivered_one_offers_no_a
     );
     assert!(html.contains(r#"href="/account/sales/shipments">Back to shipments</a>"#), "the command center: {html}");
     // What the seller reads: the label and its refund in words, what the order needs, the problem.
-    assert!(shown.contains("We couldn&#39;t buy this label No rate for this package."), "{shown}");
+    assert!(shown.contains("We couldn’t buy this label No rate for this package."), "{shown}");
     assert!(shown.contains("Label refund We asked the carrier to refund this label. Reference rfd_9"), "{shown}");
     assert!(shown.contains("This order needs A package, not a letter"), "{shown}");
     assert!(shown.contains("Label Not bought Postage $5.99 Packages 1"), "{shown}");
@@ -10953,7 +10953,7 @@ async fn the_command_center_draws_the_apis_buckets_in_order_each_shipments_next_
     assert!(html.contains("<details"), "{html}");
     // Each form's hidden note (the browser cannot keep the attempt) is in the text; not shown.
     let visible =
-        shown.replace("Your browser couldn&#39;t save this step, so nothing was sent. Try again, or use another browser. ", "");
+        shown.replace("Your browser couldn’t save this step, so nothing was sent. Try again, or use another browser. ", "");
     assert!(visible.contains("More actions Cancel shipment Mark returned Open shipment"), "{visible}");
     assert!(!html.contains("brand-new-action"), "{html}");
     assert!(html.contains(r#"<select"#) && html.contains(r#"name="exception_type""#), "a problem's type: {html}");
@@ -11044,7 +11044,7 @@ async fn a_refused_action_says_why_and_one_applied_before_reads_as_applied() {
     let (status, _, html) = pilot.send(post("/account/sales/shipments", "shipper", &form, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("That didn&#39;t go through A shipment with an open exception cannot be cancelled."), "{shown}");
+    assert!(shown.contains("That didn’t go through A shipment with an open exception cannot be cancelled."), "{shown}");
     assert!(shown.contains("Problems (1)"), "the command center is drawn again: {shown}");
     assert!(shipment_calls(&pilot).iter().any(|c| c.path.ends_with("/shp_ex/mutation-recovery")), "a refusal asks");
 
@@ -11098,7 +11098,7 @@ async fn a_sale_shipments_page_draws_the_actions_the_apis_plan_allows_the_next_o
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
     let visible =
-        shown.replace("Your browser couldn&#39;t save this step, so nothing was sent. Try again, or use another browser. ", "");
+        shown.replace("Your browser couldn’t save this step, so nothing was sent. Try again, or use another browser. ", "");
     // The plan's next action beside the status, then the rest, each folded, in the plan's order.
     assert!(visible.contains("Ready to send Mark it shipped once the carrier has it."), "{visible}");
     let (now, others) = html.split_once("Other actions").expect("the other actions");
@@ -11106,7 +11106,7 @@ async fn a_sale_shipments_page_draws_the_actions_the_apis_plan_allows_the_next_o
     let (void, problem) = (others.find(r#"value="void-label""#).unwrap(), others.find(r#"value="raise-exception""#).unwrap());
     assert!(void < problem && !others.contains(r#"value="dispatch""#), "the plan's order: {html}");
     assert!(!others.contains(r#"" open>"#), "nothing is open until it is wanted: {others}");
-    assert!(visible.contains("You can&#39;t use this label once it&#39;s voided."), "{visible}");
+    assert!(visible.contains("You can’t use this label once it’s voided."), "{visible}");
     assert!(visible.contains("Tracking number 9400TRACK"), "{visible}");
     assert!(html.contains(r#"action="/account/sales/shipments/shp_rtd""#), "the page's own actions: {html}");
     assert!(html.contains(ATTEMPT_INPUT), "every form carries an attempt: {html}");
@@ -11116,9 +11116,9 @@ async fn a_sale_shipments_page_draws_the_actions_the_apis_plan_allows_the_next_o
 
     // In an exception: the API's plan, with the exception's type and notes kept.
     let (_, _, html) = pilot.send(get("/account/sales/shipments/shp_ex", Some("shipper"))).await;
-    let visible = text(&html)
-        .replace("Your browser couldn&#39;t save this step, so nothing was sent. Try again, or use another browser. ", "");
-    assert!(visible.contains("Problem There&#39;s a problem with this shipment. The details are below."), "{visible}");
+    let visible =
+        text(&html).replace("Your browser couldn’t save this step, so nothing was sent. Try again, or use another browser. ", "");
+    assert!(visible.contains("Problem There’s a problem with this shipment. The details are below."), "{visible}");
     assert!(visible.contains("Other actions Cancel shipment"), "{visible}");
     assert!(visible.contains("Use this when the package has come back to you. Notes (optional) Mark returned"), "{visible}");
     assert!(!html.contains("brand-new-action"), "an action the pilot does not know is not drawn: {html}");
@@ -11191,8 +11191,8 @@ async fn a_parcels_label_form_is_filled_from_the_shipments_addresses() {
     assert!(!html.contains(r#"name="sender_name""#), "a labelled shipment has no label form: {html}");
     let (status, _, html) = pilot.send(get("/account/sales/shipments/shp_parcel", Some("shipper"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    let visible = text(&html)
-        .replace("Your browser couldn&#39;t save this step, so nothing was sent. Try again, or use another browser. ", "");
+    let visible =
+        text(&html).replace("Your browser couldn’t save this step, so nothing was sent. Try again, or use another browser. ", "");
     assert!(visible.contains("Buy a label USPS service"), "{visible}");
     assert!(visible.contains("Buy USPS label"), "{visible}");
     assert!(visible.contains("Ship from Chase Sets, Chase Sets LLC, 1 Seller Way, Austin, TX 78701, US"), "{visible}");
@@ -11221,7 +11221,7 @@ async fn a_refused_action_on_its_page_says_why_and_keeps_what_was_typed() {
     let (status, _, html) = pilot.send(post("/account/sales/shipments/shp_ex", "shipper", &form, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("That didn&#39;t go through. A shipment with an open exception cannot be cancelled."), "{shown}");
+    assert!(shown.contains("That didn’t go through. A shipment with an open exception cannot be cancelled."), "{shown}");
     assert!(html.contains(">Kept</textarea>"), "the return's reason is kept: {html}");
     let refused = html.split_once(r#"data-action="cancel-shipment""#).unwrap().1.split_once('>').unwrap().0;
     assert!(refused.contains("open"), "the refused action is open: {html}");
