@@ -50,6 +50,7 @@ export type ChannelsServices = Readonly<{
   ebayAccountDeletionReceipts: EbayAccountDeletionServices;
   ebayReceiptExpiry: ReturnType<typeof createEbayReceiptExpiryStore>;
   ebayAccountDeletionConsumer: EbayAccountDeletionConsumer;
+  closeEbayConnections: (accountId: string) => Promise<void>;
   credentials: ChannelCredentialServices;
   connections: ChannelConnectionServices;
   connectionAuthority: VersionedConnectionAuthority;
@@ -99,6 +100,7 @@ export const channelsServicesMembers = defineChannelsServicesMembers([
   "ebayAccountDeletionReceipts",
   "ebayReceiptExpiry",
   "ebayAccountDeletionConsumer",
+  "closeEbayConnections",
   "credentials",
   "connections",
   "connectionAuthority",
@@ -171,6 +173,7 @@ export function isChannelsServices(value: unknown): value is ChannelsServices {
     isObject(ebayReceiptExpiry) &&
     typeof Reflect.get(ebayReceiptExpiry, "cutoff") === "function" &&
     typeof Reflect.get(ebayReceiptExpiry, "batch") === "function" &&
+    typeof Reflect.get(value, "closeEbayConnections") === "function" &&
     isObject(Reflect.get(value, "ebayAccountDeletionConsumer")) &&
     typeof Reflect.get(Reflect.get(value, "ebayAccountDeletionConsumer"), "consume") === "function" &&
     typeof Reflect.get(Reflect.get(value, "ebayAccountDeletionConsumer"), "batch") === "function" &&

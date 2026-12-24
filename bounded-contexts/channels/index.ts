@@ -114,6 +114,9 @@ import contextManifest from "./context.json" with { type: "json" };
 import { buildChannelsApi } from "./api";
 import { createEbayAccountDeletionRuntime } from "./features/ebay-account-deletion/api/runtime";
 import { createEbayConnectionRuntime } from "./features/ebay-connection/api/runtime";
+import { createEbayAccountClosure } from "./features/ebay-connection/api/account-closure";
+import { buildEbayAccountClosureReactions } from "./features/ebay-connection/integrations/account-closure";
+import { closedEbayAccountMigrations } from "./features/ebay-connection/read-model/closed-account";
 import {
   ebayConnectionRetentionSweeps,
   ebayListingCheckRetention,
@@ -351,6 +354,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...ebaySellerSetupReconciliationMigrations,
     ...listingCheckMigrations,
     ...listingCensusBudgetMigrations,
+    ...closedEbayAccountMigrations,
     ...ebayOrderSchemaMigrations,
     ...ebayNewListingMigrations,
     ...ebayDeletionConsumerSchemaMigrations,
@@ -648,6 +652,12 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       credentials: createChannelCredentialRuntime(ports.channelCredentialKeyring, ports.channelCredentialCapabilities),
       ebayAccountDeletionReceipts,
       ebayReceiptExpiry: createEbayReceiptExpiryStore(pool),
+      closeEbayConnections: createEbayAccountClosure({
+        db: pool,
+        connectionEpochs,
+        connectorFeed,
+        context: accountScopedWorkerContext,
+      }),
       ebayAccountDeletionConsumer: createEbayAccountDeletionConsumer({
         db: pool,
         connectionEpochs,
@@ -772,6 +782,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         "inventory.channel-fulfillment-observation-retry": () =>
           buildFulfillmentObservationReactions(services.fulfillmentObservations),
         "identity.channel-seller-market-evidence-erasure": () => buildSellerMarketEvidenceErasureReactions(services.db),
+        "identity.channel-ebay-account-closure": () => buildEbayAccountClosureReactions(services.closeEbayConnections),
         "channels.channel-fulfillment-observation-retry": () =>
           buildFulfillmentObservationReactions(services.fulfillmentObservations),
         "marketplace.channel-listing-desired-state-reaction": () =>

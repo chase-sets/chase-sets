@@ -374,7 +374,7 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
     violations.push("allowedSupportDirectories");
   }
   if (candidate.eventSubscriptions?.length !== 7) violations.push("eventSubscriptions");
-  if (candidate.eventReactions?.length !== 7) violations.push("eventReactions");
+  if (candidate.eventReactions?.length !== 8) violations.push("eventReactions");
   if (candidate.deployableContributions?.[0]?.routes?.length !== 8) violations.push("deployableContributions");
   if (candidate.shellContributions?.[0]?.requiredPermissions?.[0] !== "channels.view")
     violations.push("shellContributions");
@@ -625,7 +625,7 @@ describe("channels-context-foundation", () => {
       "channels",
       "fulfillment",
     ]);
-    expect(manifest.eventReactions.map((entry) => entry.order)).toEqual([64, 65, 60, 61, 62, 63, 66]);
+    expect(manifest.eventReactions.map((entry) => entry.order)).toEqual([64, 65, 60, 61, 62, 63, 66, 67]);
     expect(manifest.deployableContributions[0].routes.map((route) => route.authorization.requiredPermissions)).toEqual([
       ["channels.manage"],
       ["channels.manage"],

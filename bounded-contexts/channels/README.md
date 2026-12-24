@@ -481,6 +481,37 @@ removal; `assertKeyringContinuity` checks retained IDs when comparing configurat
 but cannot establish historical operator facts. No automatic retirement, revocation,
 queue, production key provisioning, or deletion policy is supplied here.
 
+### When a Chase Sets account closes
+
+`channel-ebay-account-closure` reacts to `identity.account.closed`. It first
+commits the account's row in `channels_ebay_closed_accounts` and deletes its
+authorization attempts, so a start is refused and a late callback finds no
+attempt. It then ends each live connection through the same disconnect a seller
+uses, without calling eBay: the grant, refresh schedule, order reads and lines,
+sale links, order attention and new-listing requests are deleted, and queued
+outbound work fails as `connection-disconnected`. In the same transaction it
+deletes the seller's setup and listing checks and empties the seller identity,
+also for connections that were already disconnected. Workers write only against a
+current binding or a lease they still hold, so late work changes nothing.
+
+The closure runs after the transaction that delivers the event ends, because it
+commits in steps; the redelivery finds the account clear. A repeated event does
+nothing. Listings already on eBay are not ended.
+
+These records stay:
+
+| Record | Why it stays |
+| --- | --- |
+| `channels_ebay_closed_accounts` (account ID only) | Refuses any later authorization for the account |
+| The emptied `channels_ebay_seller_bindings` row | Disconnect records refer to it |
+| `channels_ebay_disconnect_records` | Shows access ended here, that eBay's side is `unconfirmed`, and that the seller must remove access on eBay |
+| `channels_ebay_credential_refresh_outcomes` and health observations | Health history by connection ID; no token |
+| `channels_ebay_setup_lifecycle` and `channels_ebay_setup_cycles` | Projected from connection events; IDs, times and results |
+| `channels_ebay_listing_census_reservations` | Counts toward the shared daily eBay limit; swept after two days |
+| `channels_ebay_shipments` | Order and tracking identifiers, so a rebuild neither sends tracking again nor reports a false failure |
+| Accepted orders, recorded sales, listing links and event history | Orders, stock and the audit trail still depend on them |
+| `channels_ebay_account_deletion_receipts` and completions | eBay's own notices, on their own 30-day expiry |
+
 ## Outgoing Integration Events
 
 - `channels.connection.connected`

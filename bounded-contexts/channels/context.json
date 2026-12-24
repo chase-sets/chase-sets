@@ -510,6 +510,15 @@
       "eventTypes": ["identity.account.closed"],
       "order": 66,
       "reactionHandlerSetNames": ["channel-seller-market-evidence-erasure"]
+    },
+    {
+      "sourceContextName": "identity",
+      "reactionName": "channel-ebay-account-closure",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["identity.account.closed"],
+      "order": 67,
+      "reactionHandlerSetNames": ["channel-ebay-account-closure"]
     }
   ],
   "projectionGroups": [
@@ -524,6 +533,15 @@
     },
     {
       "projectionName": "channel-seller-market-evidence-erasure",
+      "handlerKind": "reaction",
+      "sourceContextNames": ["identity"],
+      "ownedTables": [],
+      "sideEffectOnly": true,
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "channel-ebay-account-closure",
       "handlerKind": "reaction",
       "sourceContextNames": ["identity"],
       "ownedTables": [],

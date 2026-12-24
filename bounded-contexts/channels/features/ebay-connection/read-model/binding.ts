@@ -24,6 +24,15 @@ export async function lockEbayConnectionBinding(db: PgQueryable, connectionId: s
     ).rows[0] ?? null
   );
 }
+/** Removes who the seller is on eBay and what their last listing check read. The emptied row anchors disconnect records. */
+export async function forgetEbaySeller(db: PgQueryable, bindingId: string) {
+  await db.query("DELETE FROM channels_ebay_listing_checks WHERE binding_id=$1", [bindingId]);
+  await db.query(
+    `UPDATE channels_ebay_seller_bindings SET subject_fingerprint=NULL,subject_key_id=NULL,
+      iv=NULL,ciphertext=NULL,tag=NULL WHERE binding_id=$1`,
+    [bindingId],
+  );
+}
 export async function fenceEbayCredential(db: PgQueryable, binding: ChannelCredentialBinding) {
   if (binding.providerKey !== "ebay") return;
   const current = await lockEbayConnectionBinding(db, binding.connectionId);

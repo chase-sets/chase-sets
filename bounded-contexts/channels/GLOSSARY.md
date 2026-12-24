@@ -209,6 +209,13 @@ eBay account-deletion notification. Its root-qualified subject fingerprint is
 stable across seal-key rotation. A duplicate never extends expiry or rewrites
 the envelope. A receipt is not evidence that operator-held data was erased.
 
+## eBay Account Closure
+
+**eBay Account Closure** is what Channels does with a seller's eBay connection
+when their Chase Sets account closes. It ends the connection here and removes
+the private data behind it. It is not an eBay account deletion and not evidence
+that eBay withdrew the grant. The README lists what is removed and what stays.
+
 ## Channel Webhook
 
 A **Channel Webhook** is the inbound event subscription configured for a Sales Channel.

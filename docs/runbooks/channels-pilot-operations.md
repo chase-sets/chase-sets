@@ -446,3 +446,16 @@ references owned by #9299/#9304. Never remove referenced root or seal keys. A
 missing key makes custody unavailable; it does not authorize overwriting a
 receipt or treating a retry as a different subject. Root metadata lives in the
 fingerprint, not an additional table column or keyring.
+
+### Closed Chase Sets accounts
+
+Closing a Chase Sets account ends its eBay connections and removes their private
+data automatically. The Channels README, under "When a Chase Sets account closes",
+lists what is removed and what stays. Nothing is sent to eBay: the disconnect
+record says `unconfirmed` and tells the seller to remove access on eBay. Do not
+report it as a revocation or as an eBay account deletion. A closed account cannot
+connect eBay again.
+
+A blocked `channel-ebay-account-closure` stream means the data may still be there.
+Fix the cause and retry the stream through the normal blocked-stream procedure.
+Do not delete the rows by hand.

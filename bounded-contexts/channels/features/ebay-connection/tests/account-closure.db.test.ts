@@ -1,0 +1,185 @@
+import { describe, expect, it } from "vitest";
+import {
+  createProjectionAwarePool,
+  runInProjectionDbContext,
+  withProjectionTransaction,
+} from "@chase-sets/bounded-context-runtime";
+import { createConnectionEpochs } from "../../connections/api/owner-epochs";
+import { loadOwned } from "../../connections/api/runtime";
+import { createEbayAccountClosure } from "../api/account-closure";
+import { claimCheck, finishCheck, saveProgress } from "../read-model/listing-checks";
+import { context, owner, signal } from "./db-support";
+import { refreshFixture } from "./refresh-test-support";
+
+const other = "acc_other";
+
+describe("Chase Sets closure of eBay connections", () => {
+  const f = refreshFixture("closure");
+  function runtime() {
+    const r = f.runtime();
+    const closure = (db = f.db()) =>
+      createEbayAccountClosure({
+        db,
+        connectorFeed: r.feed,
+        context,
+        connectionEpochs: createConnectionEpochs(db),
+      });
+    return { ...r, closure, close: closure() };
+  }
+  const rows = async (sql: string, values: readonly unknown[] = []) => (await f.db().query(sql, values)).rows;
+  const startChecks = () =>
+    f.db().query(
+      `INSERT INTO channels_ebay_listing_checks (binding_id,account_id,connection_id,fence,state,request,checkpoint,skus)
+       SELECT binding_id,account_id,current_connection_id,'fence','checking',
+         '{"action":{"intent":"scan"}}','{"private":true}','{"listing":"private"}'
+       FROM channels_ebay_seller_bindings`,
+    );
+  const seller = (accountId: string) =>
+    rows(
+      `SELECT subject_fingerprint,subject_key_id,iv,ciphertext,tag,current_connection_id,credential_reference,capabilities
+       FROM channels_ebay_seller_bindings WHERE account_id=$1`,
+      [accountId],
+    );
+  const emptied = {
+    subject_fingerprint: null,
+    subject_key_id: null,
+    iv: null,
+    ciphertext: null,
+    tag: null,
+    current_connection_id: null,
+    credential_reference: null,
+    capabilities: [],
+  };
+
+  it("clears one account once, without calling eBay or touching another seller", async () => {
+    const r = runtime();
+    const { connectionId } = await f.connect(r);
+    r.provider.identity.mockResolvedValue("second-synthetic-seller");
+    const kept = await f.connect(r, other);
+    const pending = await f.authorize(r);
+    const keptPending = await f.authorize(r, other);
+    await startChecks();
+    await f.db().query(
+      `INSERT INTO channels_ebay_seller_setup (connection_id,account_id,setup_generation,selection,selected_at)
+       SELECT current_connection_id,account_id,1,
+         jsonb_build_object('connectionId',current_connection_id,'setupGeneration',1),now()
+       FROM channels_ebay_seller_bindings`,
+    );
+    const before = await seller(other);
+
+    await r.close(owner);
+    await r.close(owner);
+
+    expect(r.provider.revoke).not.toHaveBeenCalled();
+    expect(await seller(owner)).toEqual([emptied]);
+    expect(await seller(other)).toEqual(before);
+    expect(await f.envelopes()).toMatchObject([{ connection_id: kept.connectionId }]);
+    expect(await f.rows()).toMatchObject([{ connection_id: kept.connectionId }]);
+    for (const table of ["channels_ebay_listing_checks", "channels_ebay_seller_setup", "channels_ebay_oauth_attempts"])
+      expect(await rows(`SELECT DISTINCT account_id FROM ${table}`), table).toEqual([{ account_id: other }]);
+    expect(await rows("SELECT account_id FROM channels_ebay_closed_accounts")).toEqual([{ account_id: owner }]);
+    expect(await rows("SELECT connection_id,remote_revocation FROM channels_ebay_disconnect_records")).toEqual([
+      { connection_id: connectionId, remote_revocation: "unconfirmed" },
+    ]);
+    // Closing a Chase Sets account is not an eBay account deletion.
+    expect(await rows("SELECT 1 FROM channels_ebay_account_deletion_completions")).toEqual([]);
+    const closed = await loadOwned(r.eventStore, owner, connectionId);
+    expect(closed.events.filter((event) => event.type === "channels.connection.disconnected")).toHaveLength(1);
+    expect((await loadOwned(r.eventStore, other, kept.connectionId)).state.status).toBe("pending-setup");
+
+    await expect(r.service.start(owner, false)).rejects.toThrow("stale-authorization");
+    await expect(r.service.callback(owner, pending, "synthetic-code", context())).rejects.toThrow("invalid-state");
+    await expect(r.service.consume(other, keptPending)).resolves.toMatchObject({ account_id: other });
+  });
+
+  it("clears an account that already disconnected, keeping its first disconnect record", async () => {
+    const r = runtime();
+    const target = await f.connect(r);
+    await r.feed.disconnectChannelConnection({ accountId: owner, connectionId: target.connectionId }, context());
+    await r.close(owner);
+    expect(r.provider.revoke).toHaveBeenCalledTimes(1);
+    expect(await seller(owner)).toEqual([emptied]);
+    expect(await rows("SELECT remote_revocation FROM channels_ebay_disconnect_records")).toEqual([
+      { remote_revocation: "confirmed" },
+    ]);
+  });
+
+  it("refuses eBay to an account that closed before it ever connected", async () => {
+    const r = runtime();
+    await r.close(owner);
+    await expect(r.service.start(owner, false)).rejects.toThrow("stale-authorization");
+    expect(await seller(owner)).toEqual([]);
+  });
+
+  it("closes from inside the event delivery, after that delivery releases its transaction", async () => {
+    const r = runtime();
+    await f.connect(r);
+    const pool = createProjectionAwarePool(f.db());
+    const close = r.closure(pool);
+    let deliveries = 0;
+    await withProjectionTransaction(pool, undefined, (client) =>
+      runInProjectionDbContext(client, async () => {
+        deliveries++;
+        await close(owner);
+      }),
+    );
+    expect(deliveries).toBe(2);
+    expect(await seller(owner)).toEqual([emptied]);
+    expect(await f.envelopes()).toEqual([]);
+  });
+
+  it("drops an authorization that was talking to eBay when the account closed", async () => {
+    const r = runtime();
+    const arrived = signal();
+    const release = signal();
+    r.provider.identity.mockImplementationOnce(async () => {
+      arrived.resolve();
+      await release.promise;
+      return "late-subject";
+    });
+    const pending = r.service.callback(owner, await f.authorize(r), "synthetic-code", context());
+    await arrived.promise;
+    try {
+      await r.close(owner);
+    } finally {
+      release.resolve();
+    }
+    await expect(pending).rejects.toThrow("stale-authorization");
+    expect(await f.envelopes()).toEqual([]);
+    expect(await seller(owner)).toEqual([]);
+  });
+
+  it("drops a credential refresh that was in flight", async () => {
+    const r = runtime();
+    await f.connect(r);
+    f.advance(5400);
+    const arrived = signal();
+    const release = signal();
+    r.provider.refresh.mockImplementationOnce(async (tokens) => {
+      arrived.resolve();
+      await release.promise;
+      return tokens;
+    });
+    const pending = r.maintenance.process((await r.maintenance.claim())!);
+    await arrived.promise;
+    try {
+      await r.close(owner);
+    } finally {
+      release.resolve();
+    }
+    expect(await pending).toBe(false);
+    expect(await f.envelopes()).toEqual([]);
+    expect(await f.rows()).toEqual([]);
+  });
+
+  it("gives a claimed listing check nothing to write back to", async () => {
+    const r = runtime();
+    await f.connect(r);
+    await startChecks();
+    const job = (await claimCheck(f.db()))!;
+    await r.close(owner);
+    await expect(saveProgress(f.db(), job, { checked: 1, total: 1 } as never)).rejects.toThrow("generation-conflict");
+    await expect(finishCheck(f.db(), job, "fence", {} as never, null)).rejects.toThrow("generation-conflict");
+    expect(await rows("SELECT 1 FROM channels_ebay_listing_checks")).toEqual([]);
+  });
+});
