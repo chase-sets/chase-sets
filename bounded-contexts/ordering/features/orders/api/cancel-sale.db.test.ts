@@ -320,8 +320,15 @@ describeDb("seller self-service cancellation db", () => {
 
     await expect(
       services.cancelSale({ orderId: "ord_absent", sellerAccountId: order.sellerAccountId }, context),
-    ).rejects.toThrow("Sale cancellation is not ready yet because its shipment is still being set up.");
-    await expectRefusedForBoth(order, "ord_absent", "fulfillment-pending", "is not ready yet");
+    ).rejects.toThrow(
+      "Sale cancellation is not ready yet because its shipment is still being set up. Try again in a few minutes, and contact support if this does not change.",
+    );
+    await expectRefusedForBoth(
+      order,
+      "ord_absent",
+      "fulfillment-pending",
+      "is not ready yet because its shipment is still being set up. Try again in a few minutes, and contact support if this does not change.",
+    );
   });
 
   it.each([

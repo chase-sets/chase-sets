@@ -9847,8 +9847,8 @@ fn order(id: &str, status: &str, unavailable: Option<&str>) -> Value {
 
 /// The account's orders, as the stand-in answers them. Purchases: `ord_open` is pending payment,
 /// `ord_paying` is pending a payment that was started, `ord_held` waits for its items to be
-/// reserved, `ord_packed` is being packed (cancelling it
-/// is refused), `ord_lost`'s cancellation fails and `ord_gone` is not found. A read after
+/// reserved, `ord_packed` is being packed (cancelling it is refused), `ord_unshipped`'s shipment was
+/// cancelled, `ord_new` has none yet, `ord_lost`'s cancellation fails and `ord_gone` is not found. A read after
 /// a cancellation at 42 has caught up (the purchase is cancelled); one at 43 has not. The sale
 /// `ord_sold` has a held case and a refund.
 fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response> {

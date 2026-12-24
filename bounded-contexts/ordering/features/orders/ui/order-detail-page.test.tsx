@@ -374,12 +374,14 @@ describe("ordering order detail page", () => {
   );
 
   it.each([
-    ["shipment-cancelled", "Ask to cancel", "The shipment for this purchase was cancelled."],
-    ["fulfillment-pending", "Report a problem", "its shipment is still being set up"],
-  ] as const)("says why a paid purchase cannot be cancelled here (%s)", (reason, link, notice) => {
+    ["buyer", "shipment-cancelled", "Ask to cancel", "The shipment for this purchase was cancelled."],
+    ["buyer", "fulfillment-pending", "Report a problem", "This purchase can't be cancelled yet"],
+    ["seller", "shipment-cancelled", "Ask to cancel", "The shipment for this sale was cancelled."],
+    ["seller", "fulfillment-pending", "Report a problem", "This sale can't be cancelled yet"],
+  ] as const)("says why a paid order cannot be cancelled here (%s, %s)", (role, reason, link, notice) => {
     render(
       <OrderingOrderDetailPage
-        role="buyer"
+        role={role}
         backHref="/account/purchases"
         supportHref="/account/support?orderId=ord_1"
         order={{ ...packedOrder, cancellation_unavailable_reason: reason }}
@@ -388,7 +390,7 @@ describe("ordering order detail page", () => {
     expect(screen.getByText(notice, { exact: false })).toBeTruthy();
     expect(screen.queryByText("started packing", { exact: false })).toBeNull();
     expect(screen.getByRole("link", { name: link })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Cancel purchase" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Cancel (purchase|sale)$/ })).toBeNull();
   });
 
   it.each(["buyer", "seller"] as const)(
