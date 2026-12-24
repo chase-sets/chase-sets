@@ -39,4 +39,6 @@ export async function seedDryRunListings(db: PgTransactionalPool, listings: numb
        20, 'USD', 1, 'active', now(), 1 FROM generate_series(1, $1::integer) AS series(n)`,
     [listings, products],
   );
+  // Without this the page plans depend on whether background ANALYZE has reached the new rows yet.
+  await db.query("ANALYZE pricing_market_listing_inputs");
 }
