@@ -207,7 +207,12 @@ impl EasyPost {
     }
 
     /// The JSON an accepted request is answered with.
-    async fn post(&self, path: &str, body: Option<&Value>, limit: Duration) -> Result<Value, Error> {
+    async fn post(
+        &self,
+        path: &str,
+        body: Option<&Value>,
+        limit: Duration,
+    ) -> Result<Value, Error> {
         let (status, reply) = self.send(Method::POST, path, body, limit).await?;
         if !(200..=299).contains(&status) {
             return Err(Error::Refused(status));
