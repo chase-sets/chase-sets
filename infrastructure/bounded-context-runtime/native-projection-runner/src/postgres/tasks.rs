@@ -243,6 +243,7 @@ async fn claimed(
             .into_iter()
             .map(|item| Failed { item, code: None })
             .collect(),
+        amounts: Vec::new(),
     })
 }
 

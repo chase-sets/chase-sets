@@ -285,7 +285,7 @@ const projectionRunner = {
     // Runs a job in batches until nothing it looks for is left.
     "src/postgres/drain.rs": "d90f5a9ad0854ca89a0570ddedbd54e2aa39d0256ddf0b676d5b55d8d87bc5d1",
     // Runs a job of fixed tasks over several contexts, and deletes ended durable jobs.
-    "src/postgres/tasks.rs": "12fd8bbc030d6b122cdf8db4879457dc6411ee26d6178022c999cb301f2a223b",
+    "src/postgres/tasks.rs": "c654f80d7ff5f1d057c6acb212d255d14c75e284e24cea394211b66badb3f1d8",
     // Runs a group's member subscriptions under its one lease.
     "src/postgres/group.rs": "2ba89ea8d6e02896d4a696f4bd50cd20e60f807660d87eec22e1fcae26647f53",
     // Recovers and retries a group's member subscriptions under its one lease.
@@ -331,8 +331,8 @@ const categoryHost = {
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "1895ed057420045d5ee6b507390ce24d48771723480108f9d4971910d90e4f61",
-    "src/bin/discovery-projections.rs": "5b56b3ff58922b6354456550aee117f6016a8c69c0be0bba2ef2e9d4e33dced0",
-    "src/projections/config.rs": "34c8bbc08d1527b9594c2a50f0041d22b4a559d81998bbc2d96277b361e32d2c",
+    "src/bin/discovery-projections.rs": "d57b957b4073377b3a78f4cb427bd98c214a85a3f8baffbd609fe4be223db836",
+    "src/projections/config.rs": "3e9a1096a2cd8f37372aff494812e0abcd59a09a5a538e06d4060218e83a6056",
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "21070230587930c36e1f0b51b7c2f486394b7899f14be6a5bb3a6f5baa7f6e22",
     // The registry of scheduled jobs served through the shared runner's job pass.
@@ -340,7 +340,7 @@ const categoryHost = {
     // Every retention sweep, run by the one job that crosses contexts.
     "src/projections/retention.rs": "1e03a29a51181547c9b96173e7934b95c4493ff3313d3165170d97048509b10d",
     // Runs the retention job against the parity test's databases.
-    "examples/retention_sweeps_runner_parity.rs": "801f90d96a09a564f0d29d87e6cfa2078a353b63a7636c77b094abb2a8eb8c87",
+    "examples/retention_sweeps_runner_parity.rs": "1faa5144736ab1c82e08c8cab636f9f1e1d719c355402791440f671f931e5f6d",
     // Every context's ended durable jobs, deleted by the one job that crosses contexts.
     "src/projections/durable_jobs.rs": "c7531bcb71dc25c1beb18c17baf947d252f2f116dcd7d0f6b3be0831f15df94a",
     // Runs the durable job retention against the parity test's databases.

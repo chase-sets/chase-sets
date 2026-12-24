@@ -210,7 +210,7 @@ export function registerRestockRecoveryBrowserTests(
           await committed;
           await responseLoss;
           await page.goto(path);
-          const status = page.getByRole("status").filter({ hasText: "original Inventory change is confirmed" });
+          const status = page.getByRole("status").filter({ hasText: "inventory change is saved" });
           await expect(status).toBeVisible();
           await expect(status).toBeFocused();
           await expect(status).toHaveAttribute("aria-live", "polite");

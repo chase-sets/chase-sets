@@ -1,4 +1,4 @@
-/* Mobile first. Create inventory item is one column, two from 64rem; the items are a card each,
+/* Mobile first. Add stock is one column, two from 64rem; the items are a card each,
    a table from 48rem. Every control is at least --control-height tall, and nothing is wider
    than the screen. */
 .header {
@@ -62,6 +62,10 @@
   gap: var(--space-3);
   min-width: 0;
   margin-block: var(--space-6);
+}
+/* The header's Add stock goes here: clear of the shell's bar. */
+.target {
+  scroll-margin-block-start: calc(var(--shell-header-height) + var(--space-3));
 }
 .row {
   display: flex;
@@ -251,6 +255,9 @@
 .actions {
   flex-wrap: wrap;
   justify-content: flex-start;
+}
+.actions > * {
+  flex: 1 1 auto;
 }
 .number {
   font-variant-numeric: tabular-nums;
