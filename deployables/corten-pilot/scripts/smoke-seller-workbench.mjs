@@ -718,6 +718,8 @@ async function panels(width, theme) {
     ["listing-photos", "lister", "/account/listings/lst_draft", "Photos"],
     ["listing-unpriced", "lister", "/account/listings/lst_unpriced"],
     ["listing-paused", "lister", "/account/listings/lst_paused"],
+    ["listing-paused-stock", "lister", "/account/listings/lst_paused_stock"],
+    ["listing-paused-channel", "lister", "/account/listings/lst_paused_channel"],
     ["listing-withdrawn", "lister", "/account/listings/lst_withdrawn"],
     ["listing-reader", "lookout", "/account/listings/lst_active"],
   ]) {

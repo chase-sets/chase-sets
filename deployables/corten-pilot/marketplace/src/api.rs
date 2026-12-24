@@ -6350,6 +6350,13 @@ pub struct SellerListing {
     pub max_units_per_customer_account: Option<u64>,
     /// `draft`, `active`, `paused` or `withdrawn`.
     pub status: String,
+    /// `ListingPauseReason`: `seller`, `inventory-capacity`, `policy-input-missing` or
+    /// `channel-inbound-dark`. `None` when no reason was recorded.
+    pub pause_reason: Option<String>,
+    /// `InventoryCapacityRecoveryBlock`: stock is back, and this keeps the listing paused.
+    pub inventory_capacity_recovery_block: Option<String>,
+    /// The stock it sells.
+    pub inventory_item_id: Option<String>,
     #[serde(default)]
     pub evidence: Vec<ListingPhoto>,
     pub evidence_readiness: EvidenceReadiness,

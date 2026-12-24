@@ -266,6 +266,81 @@ fn Said<'a>(t: SellerListingMsg, p: Pilot, r: ListingRecoveryMsg, id: &'a str, s
     }
 }
 
+/// Why a listing is paused, which decides whether publishing it is the way back.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Paused<'a> {
+    Seller,
+    /// It ran out of stock and returns with it.
+    NoStock,
+    /// Stock is back, and the named check keeps it paused.
+    StockBack(&'a str),
+    /// Its pricing policy had no prices to work from, and it returns with them.
+    NoPrices,
+    /// Chase Sets could not see another channel's orders, so it could have sold twice.
+    ChannelUnseen,
+    Unknown,
+}
+
+impl<'a> Paused<'a> {
+    fn of(l: &'a crate::api::SellerListing) -> Option<Self> {
+        (l.status == "paused").then(|| match (l.pause_reason.as_deref(), l.inventory_capacity_recovery_block.as_deref()) {
+            (Some("seller"), _) => Self::Seller,
+            (Some("inventory-capacity"), None) => Self::NoStock,
+            (Some("inventory-capacity"), Some(block)) => Self::StockBack(block),
+            (Some("policy-input-missing"), _) => Self::NoPrices,
+            (Some("channel-inbound-dark"), _) => Self::ChannelUnseen,
+            _ => Self::Unknown,
+        })
+    }
+
+    /// Publishing is the seller's next step, not a way around a pause that ends by itself.
+    fn publish_next(self) -> bool {
+        matches!(self, Self::Seller | Self::StockBack(_))
+    }
+}
+
+/// Why it is paused, how that ends and where to go for it.
+#[component(css = SellerListingPage)]
+fn PausedBecause<'a>(p: Pilot, listing: &'a crate::api::SellerListing, why: Paused<'a>, ready: bool) -> impl Render {
+    html! {
+        <p>
+            {match why {
+                Paused::Seller => p.listing_page_paused_seller(),
+                Paused::NoStock => p.listing_page_paused_stock(),
+                Paused::StockBack(_) => p.listing_page_paused_stock_back(),
+                Paused::NoPrices => p.listing_page_paused_prices(),
+                Paused::ChannelUnseen => p.listing_page_paused_channel(),
+                Paused::Unknown => p.listing_page_paused(),
+            }}
+            if ready && why.publish_next() {
+                " "
+                {match why {
+                    Paused::StockBack("seller-away") => p.listing_page_paused_away(),
+                    Paused::StockBack("native-visibility-disabled") => p.listing_page_paused_visibility(),
+                    _ => p.listing_page_paused_publish(),
+                }}
+            }
+        </p>
+        match why {
+            Paused::NoStock => {
+                if let Some(id) = listing.inventory_item_id.as_deref() {
+                    <p><a href={url::StockItem { id, place: Default::default(), check: Default::default() }}>{p.listing_page_paused_stock_open()}</a></p>
+                }
+            }
+            Paused::StockBack("seller-away") => {
+                <p><a href={url::SellerListings::default()}>{p.listing_page_paused_away_open()}</a></p>
+            }
+            Paused::NoPrices => {
+                <p><a href={url::Repricing::default()}>{p.listing_page_paused_prices_open()}</a></p>
+            }
+            Paused::ChannelUnseen => {
+                <p><a href={url::Channels::default()}>{p.listing_page_paused_channel_open()}</a></p>
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Whether the listing is on sale, and what it needs before it can be.
 #[component(css = SellerListingPage)]
 fn Status<'a>(p: Pilot, screen: &'a ListingScreen, manage: bool) -> impl Render {
@@ -273,6 +348,7 @@ fn Status<'a>(p: Pilot, screen: &'a ListingScreen, manage: bool) -> impl Render 
     let unshippable = l.product_measure_snapshot.is_none();
     let waiting = matches!(l.status.as_str(), "draft" | "paused");
     let missing = waiting && screen.incomplete();
+    let paused = Paused::of(l);
     let (variant, title) = match l.status.as_str() {
         "active" if unshippable => (AlertVariant::Warning, p.listing_page_unshippable_title()),
         "active" if l.visible_quantity == Some(0) => (AlertVariant::Warning, p.listing_page_live_title()),
@@ -286,8 +362,11 @@ fn Status<'a>(p: Pilot, screen: &'a ListingScreen, manage: bool) -> impl Render 
     html! {
         <Alert variant={variant} emphasis={AlertEmphasis::Soft}>
             <h2 id="listing-status">{title}</h2>
+            if let Some(why) = paused {
+                <PausedBecause p={p} listing={l} why={why} ready={!missing} />
+            }
             if missing {
-                <p>{if l.status == "paused" { p.listing_page_paused_needs() } else { p.listing_page_needs() }}</p>
+                <p>{if paused.is_some() { p.listing_page_paused_needs() } else { p.listing_page_needs() }}</p>
                 <ul class={Needs}>
                     if l.price_currency_code.is_none() {
                         <li><a href={PriceFormId.fragment()}>{p.listing_page_need_price()}</a></li>
@@ -305,7 +384,7 @@ fn Status<'a>(p: Pilot, screen: &'a ListingScreen, manage: bool) -> impl Render 
                         <li>{p.listing_page_need_shipping()}</li>
                     }
                 </ul>
-            } else {
+            } else if paused.is_none() {
                 <p>
                     match l.status.as_str() {
                         "active" if unshippable => { {p.listing_page_unshippable()} }
@@ -316,7 +395,6 @@ fn Status<'a>(p: Pilot, screen: &'a ListingScreen, manage: bool) -> impl Render 
                                 None => p.listing_page_live().to_owned(),
                             }}
                         }
-                        "paused" => { {p.listing_page_paused()} }
                         "withdrawn" => { {p.listing_page_withdrawn()} }
                         "draft" => { {p.listing_page_ready()} }
                         _ => {}
@@ -342,7 +420,10 @@ fn Actions<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen) -> impl Render 
     let f = ListingForm::FIELDS;
     let l = &screen.listing;
     let off = screen.blocked();
-    let publish = matches!(l.status.as_str(), "draft" | "paused") && !screen.incomplete();
+    let paused = Paused::of(l);
+    // Out of stock, publishing cannot put anything on sale; the listing returns with its stock.
+    let publish = matches!(l.status.as_str(), "draft" | "paused") && !screen.incomplete() && paused != Some(Paused::NoStock);
+    let next = paused.is_none_or(Paused::publish_next);
     let guidelines = on_marketplace("/help/buying/community-guidelines-and-enforcement");
     html! {
         if publish {
@@ -356,7 +437,9 @@ fn Actions<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen) -> impl Render 
                     if let Some(fingerprint) = screen.listed_fingerprint() {
                         <input type="hidden" name={f.fee_quote_fingerprint} value={fingerprint}>
                     }
-                    <button class={primary()} type="submit" disabled={off}>{p.listing_page_publish()}</button>
+                    <button class={if next { primary() } else { outline() }} type="submit" disabled={off}>
+                        {p.listing_page_publish()}
+                    </button>
                 </form>
             }
             if l.status == "active" {

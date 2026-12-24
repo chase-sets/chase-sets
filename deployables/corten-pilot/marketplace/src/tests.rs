@@ -13696,7 +13696,22 @@ fn seller_listing(id: &str) -> Value {
         listing["status"] = json!("draft");
     }
     match id {
-        "lst_paused" => listing["status"] = json!("paused"),
+        "lst_paused" => {
+            listing["status"] = json!("paused");
+            listing["pause_reason"] = json!("seller");
+        }
+        _ if id.starts_with("lst_paused_") => {
+            listing["status"] = json!("paused");
+            listing["inventory_item_id"] = json!("inv_etb");
+            (listing["pause_reason"], listing["inventory_capacity_recovery_block"]) = match id {
+                "lst_paused_stock" => (json!("inventory-capacity"), Value::Null),
+                "lst_paused_away" => (json!("inventory-capacity"), json!("seller-away")),
+                "lst_paused_check" => (json!("inventory-capacity"), json!("publication-unavailable")),
+                "lst_paused_prices" => (json!("policy-input-missing"), Value::Null),
+                "lst_paused_channel" => (json!("channel-inbound-dark"), Value::Null),
+                _ => (Value::Null, Value::Null),
+            };
+        }
         "lst_withdrawn" => listing["status"] = json!("withdrawn"),
         // An older draft with an amount and no currency, of a product with no shipping size.
         "lst_unpriced" => {
@@ -14299,6 +14314,58 @@ async fn a_sellers_listing_leads_with_its_status_and_offers_only_what_applies() 
 }
 
 #[tokio::test]
+async fn a_paused_listing_says_why_and_offers_to_publish_only_when_that_is_the_way_back() {
+    let pilot = Pilot::new().await;
+    let publish = r#"name="intent" value="publish""#;
+    for (id, says, link, offers) in [
+        (
+            "lst_paused_stock",
+            "Paused It ran out of stock. It goes back on sale by itself once you have more. Open its stock",
+            r#"<a href="/account/inventory/items/inv_etb">Open its stock</a>"#,
+            false,
+        ),
+        (
+            "lst_paused_away",
+            "You have stock again, but the listing is still paused. Turn your listings back on, then publish it.",
+            r#"<a href="/account/listings">Open your listings</a>"#,
+            true,
+        ),
+        (
+            "lst_paused_check",
+            "You have stock again, but the listing is still paused. Publish it to put it back on sale.",
+            "",
+            true,
+        ),
+        (
+            "lst_paused_prices",
+            "Your repricing policy had no prices to work from. It goes back on sale by itself",
+            r#"<a href="/account/desk/repricing">Open repricing</a>"#,
+            true,
+        ),
+        (
+            "lst_paused_channel",
+            "If you publish it now, the same item could sell in both places. Open your channels",
+            r#"<a href="/account/channels">Open your channels</a>"#,
+            true,
+        ),
+        ("lst_paused_unknown", "Paused Buyers can't buy it right now.", "", true),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/listings/{id}"), Some("lister"))).await;
+        assert_eq!(status, StatusCode::OK, "{id}: {html}");
+        let page = text(&html).replace("&#39;", "'");
+        assert!(page.contains(says), "{id}: {page}");
+        assert!(html.contains(link), "{id}: {html}");
+        assert_eq!(html.contains(publish), offers, "{id}: {html}");
+        let next = matches!(id, "lst_paused_away" | "lst_paused_check");
+        assert_eq!(
+            page.contains("then publish it.") || page.contains("Publish it to put it back on sale."),
+            next,
+            "{id}: {page}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_listing_that_is_paused_withdrawn_or_incomplete_says_what_can_be_done_next() {
     let pilot = Pilot::new().await;
     let read = async |id: &str, session: &str| {
@@ -14309,7 +14376,7 @@ async fn a_listing_that_is_paused_withdrawn_or_incomplete_says_what_can_be_done_
     // Paused with nothing missing: it can be published again.
     let html = read("lst_paused", "lister").await;
     let page = text(&html);
-    assert!(page.contains("Paused Buyers can&#39;t buy it. Publish it to put it back on sale."), "{page}");
+    assert!(page.contains("Paused You paused it, so buyers can&#39;t buy it. Publish it to put it back on sale."), "{page}");
     assert!(html.contains(r#"type="submit">Publish listing</button>"#), "{html}");
     assert!(!page.contains("Pause listing"), "{page}");
     // Its photos can still be corrected before it goes back on sale.
