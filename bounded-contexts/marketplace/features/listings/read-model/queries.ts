@@ -48,6 +48,8 @@ export type MarketplaceListingListRow = Readonly<{
   fee_quote_fingerprint: string | null;
   fee_locks: readonly MarketplaceListingFeeLock[];
   quantity_cap: number;
+  /** The seller offers everything in stock, so stock added later raises the cap. */
+  follows_stock: boolean;
   /** The cap or the unheld stock, whichever is lower, whatever the status. 0 when stock is unknown. */
   visible_quantity: number;
   max_units_per_order: number | null;
@@ -239,6 +241,7 @@ type MarketplaceListingPageRow = Readonly<{
   fee_quote_fingerprint: string | null;
   fee_locks: unknown;
   quantity_cap: number;
+  follows_stock: boolean;
   visible_quantity: number;
   max_units_per_order: number | null;
   max_units_per_day: number | null;

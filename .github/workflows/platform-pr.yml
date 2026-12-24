@@ -2618,20 +2618,20 @@ jobs:
     # the real cluster preview above instead of this job.
     # `!cancelled()`, not `always()`: GitHub keeps an always() job running when a
     # newer push cancels this run, and the newer run cannot start until it ends.
+    # Unit tests run beside this job instead of before it. They rarely fail, and
+    # PR Required holds the merge on both.
     if: >
       !cancelled() &&
       needs['change-scope'].result == 'success' &&
       needs['change-scope'].outputs.compose_preview_smoke_required == 'true' &&
       (needs['change-scope'].outputs.static_required != 'true' ||
        (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&
-      (needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success') &&
-      (needs['change-scope'].outputs.unit_tests_required != 'true' || needs['unit-tests'].result == 'success')
+      (needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success')
     needs:
       - change-scope
       - static-source
       - static
       - typecheck
-      - unit-tests
     uses: ./.github/workflows/platform-compose-boot-smoke.yml
     with:
       # github.sha is the same synthetic pull-request merge commit that the

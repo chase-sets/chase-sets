@@ -36,6 +36,7 @@ type ListingPageRow = {
   fee_quote_fingerprint: string;
   fee_locks: unknown;
   quantity_cap: number;
+  follows_stock: boolean;
   max_units_per_order: number | null;
   max_units_per_day: number | null;
   max_units_per_customer_account: number | null;
@@ -114,6 +115,7 @@ class ProjectionDb implements PgQueryable {
         status: "draft",
         created_at: String(values[32]),
         updated_at: String(values[32]),
+        follows_stock: values[33] === true,
       });
 
       const existing = this.listings.get(row.listing_id);
@@ -382,6 +384,7 @@ function listingPage(overrides: Partial<ListingPageRow> = {}): ListingPageRow {
     fee_quote_fingerprint: "fee_1",
     fee_locks: [],
     quantity_cap: 1,
+    follows_stock: false,
     max_units_per_order: null,
     max_units_per_day: null,
     max_units_per_customer_account: null,
@@ -638,6 +641,43 @@ describe("marketplace listing projection", () => {
       evidence_requirements: { requirementHash: "sha256:requirements" },
       evidence: [],
     });
+  });
+
+  it("records whether a Listing offers everything in stock, and keeps it when a cap change does not say", async () => {
+    const db = new ProjectionDb();
+    const handlers = buildMarketplaceListingProjectionHandlers(db);
+    const create = (listingId: string, extra: Record<string, unknown>) =>
+      handlers["marketplace.listing.created"]!(
+        event(
+          "marketplace.listing.created",
+          listingCreatedData({ listingId, ...extra }),
+          `marketplace.listing-${listingId}`,
+        ),
+      );
+    await create("lst_all", { followsStock: true });
+    await create("lst_fixed", {});
+    expect(db.listings.get("lst_all")?.follows_stock).toBe(true);
+    expect(db.listings.get("lst_fixed")?.follows_stock).toBe(false);
+
+    const query = vi.spyOn(db, "query").mockResolvedValue({ rows: [], rowCount: 1 });
+    for (const [followsStock, expected] of [
+      [true, true],
+      [false, false],
+      [undefined, null],
+    ]) {
+      query.mockClear();
+      await handlers["marketplace.listing.quantity-cap-updated"]!(
+        event(
+          "marketplace.listing.quantity-cap-updated",
+          { quantityCap: 4, followsStock },
+          "marketplace.listing-lst_all",
+        ),
+      );
+      const [sql, values] = query.mock.calls.find(([text]) => text.includes("follows_stock = COALESCE("))!;
+      expect(sql).toContain("follows_stock = COALESCE($16::boolean, follows_stock)");
+      expect(values).toHaveLength(16);
+      expect(values?.[15]).toBe(expected);
+    }
   });
 
   it("keeps legacy currency missing until a newer complete pair and rejects lower-version regression", async () => {

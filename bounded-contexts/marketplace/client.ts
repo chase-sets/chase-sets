@@ -614,7 +614,7 @@ export function createMarketplaceApiClient({
         ...Object.fromEntries(formData),
         idempotencyKey: String(formData.get("idempotencyKey") ?? ""),
         requestHash: formData.get("requestHash") ? String(formData.get("requestHash")) : undefined,
-        quantityCap: Number(formData.get("quantityCap")),
+        quantityCap: formData.get("quantityCap") ? Number(formData.get("quantityCap")) : null,
         purchaseLimits: Object.fromEntries(
           ["maxUnitsPerOrder", "maxUnitsPerDay", "maxUnitsPerCustomerAccount"].map((key) => [
             key,

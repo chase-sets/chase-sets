@@ -151,6 +151,7 @@ pub struct Draft {
     pub inventory_item_id: String,
     pub price_amount: String,
     pub price_currency_code: String,
+    /// Empty for an inventory item: everything in stock. A catalog product's is the stock the create makes.
     pub quantity_cap: String,
     pub max_units_per_order: String,
     pub max_units_per_day: String,
@@ -229,15 +230,17 @@ impl Draft {
         let price = Some(get(f.price_amount)).filter(|p| !p.is_empty()).unwrap_or_else(|| get(f.recommended_price));
         let given =
             |name: FieldName<String>, or: &str| Some(get(name)).filter(|v| !v.is_empty()).unwrap_or_else(|| or.to_owned());
+        let inventory_item_id = get(f.inventory_item_id);
+        let quantity_cap = if inventory_item_id.is_empty() { given(f.quantity_cap, "1") } else { get(f.quantity_cap) };
         Draft {
             q: get(f.q),
             catalog_item_id,
             options,
             chosen: !chosen.is_empty() && !change,
-            inventory_item_id: get(f.inventory_item_id),
+            inventory_item_id,
             price_amount: price,
             price_currency_code: get(f.price_currency_code),
-            quantity_cap: given(f.quantity_cap, "1"),
+            quantity_cap,
             max_units_per_order: get(f.max_units_per_order),
             max_units_per_day: get(f.max_units_per_day),
             max_units_per_customer_account: get(f.max_units_per_customer_account),
@@ -872,12 +875,17 @@ mod tests {
         ]));
         assert_eq!(draft.catalog_item_id, "cat_1");
         assert_eq!(draft.options, picks(&[("form", "raw"), ("condition", "nm")]));
-        assert_eq!((draft.price_amount.as_str(), draft.quantity_cap.as_str()), ("12.50", "1"));
+        assert_eq!(
+            (draft.price_amount.as_str(), draft.quantity_cap.as_str()),
+            ("12.50", ""),
+            "inventory offers all of its stock"
+        );
         assert!(!draft.redraw && !draft.chosen);
         let json = r#"[{"dimensionId":"form","optionId":"graded"},{"dimensionId":"grade","optionId":"10"}]"#;
         let draft = Draft::read(&raw(&[("catalogItemId", "cat_1"), ("selectedOptions", json), ("priceAmount", "3")]));
         assert_eq!(draft.options, picks(&[("form", "graded"), ("grade", "10")]));
         assert_eq!(draft.price_amount, "3", "a typed price wins over the recommended one");
+        assert_eq!(draft.quantity_cap, "1", "a catalog product's stock is made with the listing");
     }
 
     #[test]

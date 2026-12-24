@@ -167,7 +167,7 @@ export function marketplaceListingCanonicalRequest(
         publicationScope: input.publicationScope ?? "native",
         priceAmount: canonicalMarketplaceMoneyAmount(input.priceAmount),
         priceCurrencyCode: input.priceCurrencyCode,
-        quantityCap: input.quantityCap,
+        quantityCap: input.quantityCap ?? null,
         purchaseLimits: canonicalPurchaseLimits(input.purchaseLimits),
       };
     case "listing.publish":
@@ -182,7 +182,7 @@ export function marketplaceListingCanonicalRequest(
     case "listing.update-quantity":
       return {
         listingId: input.listingId,
-        quantityCap: input.quantityCap,
+        quantityCap: input.quantityCap ?? null,
         purchaseLimits: input.purchaseLimits == null ? null : canonicalPurchaseLimits(input.purchaseLimits),
       };
     case "listing.update-purchase-limits":

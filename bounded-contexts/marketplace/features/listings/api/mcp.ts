@@ -236,7 +236,7 @@ export function createMarketplaceListingMcpHandlers(
         inventoryItemId: readMcpTypedIdArgument(args, "inventoryItemId", "inv"),
         priceAmount: readRequiredString(args, "priceAmount"),
         priceCurrencyCode: readRequiredPriceCurrencyCode(args),
-        quantityCap: readPositiveInteger(args, "quantityCap"),
+        quantityCap: readOptionalPositiveInteger(args.quantityCap, "quantityCap"),
         purchaseLimits: readPurchaseLimits(args),
         listingIdOverride: readOptionalMcpTypedIdArgument(args, "listingIdOverride", "lst") ?? undefined,
       },
