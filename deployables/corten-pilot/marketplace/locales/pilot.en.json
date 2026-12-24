@@ -446,6 +446,21 @@
     "line": "{count} line",
     "lines": "{count} lines"
   },
+  "channel_work": {
+    "title": "TCGplayer and eBay orders",
+    "ready_one": "{count} order ready to ship",
+    "ready_other": "{count} orders ready to ship",
+    "units_one": "{count} item to pick",
+    "units_other": "{count} items to pick",
+    "pick": "Pick orders",
+    "bought": "{bought} of {total} labels bought",
+    "blocked_one": "{count} order needs a fix before it ships",
+    "blocked_other": "{count} orders need a fix before they ship",
+    "blocked_next": "Your pick list says what each order needs.",
+    "fix": "See what to fix",
+    "unknown": "We couldn’t check your TCGplayer and eBay orders",
+    "unknown_next": "Open your pick list to see them, or reload this page in a moment."
+  },
   "packing": {
     "quantity_invalid": "Enter how many of this line are packed as a whole number.",
     "package_count_invalid": "Enter a package count of 1 or more.",
