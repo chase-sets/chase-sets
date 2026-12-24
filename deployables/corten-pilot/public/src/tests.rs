@@ -391,6 +391,7 @@ async fn appearance_posts_a_host_only_choice_and_redirects_only_to_local_pages()
     let site = Site::new(true, "https://chasesets.com").await;
     let (_, _, page) = site.get("/?game=magic", None).await;
     assert!(page.contains(r#"name="return_to" value="/?game=magic""#), "the form comes back to this page: {page}");
+    site.calls.lock().unwrap().clear();
     for value in ["light", "dark", "system"] {
         let (status, headers, _) = site.post("/appearance", &format!("choice={value}&return_to=%2F%3Fgame%3Dmagic"), None).await;
         assert_eq!(status, StatusCode::SEE_OTHER);

@@ -269,11 +269,7 @@ fn Frame<'a, H: Render, T: Render, C: Render>(
 /// The page for a failed request, in the layout (`App::error_page`), for who is asking: the staff
 /// member's nav and theme, and none for someone not signed in or when the session could not be
 /// read. Under `corten dev` it shows the error; Corten sends it with `X-Robots-Tag: noindex`.
-pub async fn error_page(
-    failure: Failure,
-    req: Req,
-    viewer: Option<Caller<Viewer>>,
-) -> HtmlResult {
+pub async fn error_page(failure: Failure, req: Req, viewer: Option<Caller<Viewer>>) -> HtmlResult {
     let p: Pilot = req.t();
     let site: SiteMsg = req.t();
     let read = platform::session::Asked::repeatable(&req);

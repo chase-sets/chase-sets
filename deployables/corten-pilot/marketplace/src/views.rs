@@ -644,11 +644,7 @@ pub fn Frame<'a, H: Render, C: Render>(
 /// `corten dev` it shows the error; Corten sends it with `X-Robots-Tag: noindex`. Corten starts the
 /// layout's reads for a failure the request is at fault for, a handler's `Refused` too, so the
 /// cart's count is drawn as on every other page.
-pub async fn error_page(
-    failure: Failure,
-    req: Req,
-    session: Option<Caller<Session>>,
-) -> HtmlResult {
+pub async fn error_page(failure: Failure, req: Req, session: Option<Caller<Session>>) -> HtmlResult {
     let p: Pilot = req.t();
     let read = platform::session::Asked::repeatable(&req);
     let server_error = failure.status().is_server_error();
