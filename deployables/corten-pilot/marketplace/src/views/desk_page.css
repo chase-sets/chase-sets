@@ -130,6 +130,10 @@
   text-decoration: none;
   overflow-wrap: anywhere;
 }
+/* The longest name has a row of its own. */
+.places > a:last-child {
+  grid-column: 1 / -1;
+}
 @media (hover: hover) {
   .places > a:hover {
     text-decoration: underline;
@@ -144,6 +148,12 @@
   }
   .action {
     margin-block-start: 0;
+  }
+}
+/* Four figures to a row, where the kit's width for one leaves the last on its own. */
+@media (48rem <= width < 64rem) {
+  .panel > dl > * {
+    flex-basis: 8rem;
   }
 }
 @media (min-width: 64rem) {

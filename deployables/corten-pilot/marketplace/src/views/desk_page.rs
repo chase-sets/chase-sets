@@ -261,11 +261,8 @@ fn Rows<'a>(t: DeskMsg, items: &'a [AttentionItem], first: usize) -> impl Render
 /// internal). Something may need the seller there, so it never reads as an empty queue.
 #[component(css = DeskPage)]
 fn Unchecked<'a>(t: DeskMsg, missing: &'a [&'a AttentionSource], all: bool) -> impl Render {
-    let (title, description) = if all {
-        (t.failed_title(), t.failed_description())
-    } else {
-        (t.degraded_title(), t.degraded_description())
-    };
+    let (title, description) =
+        if all { (t.failed_title(), t.failed_description()) } else { (t.degraded_title(), t.degraded_description()) };
     html! {
         <div data-seller-desk-degraded="true">
             <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Outline}>
@@ -295,10 +292,9 @@ fn payout(t: DeskMsg, m: MoneyMsg, next: &PayoutFigure) -> (String, String) {
     match next {
         PayoutFigure::Unavailable => (t.kpis_unavailable().to_owned(), String::new()),
         PayoutFigure::NoneScheduled => (m.page_none_scheduled().to_owned(), String::new()),
-        PayoutFigure::Next(next) => (
-            money(m, &next.amount, &next.currency_code),
-            m.page_estimated_by(&date(m, &next.estimated_arrival_at)).to_string(),
-        ),
+        PayoutFigure::Next(next) => {
+            (money(m, &next.amount, &next.currency_code), m.page_estimated_by(&date(m, &next.estimated_arrival_at)).to_string())
+        }
     }
 }
 
@@ -315,7 +311,12 @@ fn Glance<'a>(t: DeskMsg, m: MoneyMsg, kpis: &'a Kpis) -> impl Render {
         <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="desk-kpis-title">
             <h2 id="desk-kpis-title" class={PartTitle}>{t.kpis_title()}</h2>
             <dl class={Stats { surface: StatsSurface::Plain }}>
-                <Stat label={t.kpis_open_orders_to_ship()} value={count(kpis.open_orders_to_ship)} note="" tone={StatTone::Neutral} />
+                <Stat
+                    label={t.kpis_open_orders_to_ship()}
+                    value={count(kpis.open_orders_to_ship)}
+                    note=""
+                    tone={StatTone::Neutral}
+                />
                 <Stat label={t.kpis_active_listings()} value={count(kpis.active_listings)} note="" tone={StatTone::Neutral} />
                 if let Some(held) = &kpis.money {
                     let (value, note) = payout(t, m, &held.next_payout);
@@ -374,7 +375,10 @@ pub fn DeskPage<'a>(t: DeskMsg, m: MoneyMsg, screen: &'a DeskScreen) -> impl Ren
                             <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={url::NewListing}>
                                 {t.empty_create_listing()}
                             </a>
-                            <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::Inventory::default()}>
+                            <a
+                                class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
+                                href={url::Inventory::default()}
+                            >
                                 {t.empty_view_inventory()}
                             </a>
                         </p>

@@ -13604,19 +13604,54 @@ fn attention_queue(session: &str) -> Value {
             listing("lst_other", "expired"),
         ],
         _ => vec![
-            item("channel-action:conn_1", "channel-action", "critical", "channel-action-open",
+            item(
+                "channel-action:conn_1",
+                "channel-action",
+                "critical",
+                "channel-action-open",
                 json!({ "reasonCount": 1, "topReason": "drift", "affectedListingCount": 1, "hasMore": 0, "manualReason": "recovery", "connectionId": "conn_1" }),
-                "/account/channels/conn_1"),
-            item("fulfillment-channel-orders:channel-packages-to-ship", "fulfillment-channel-orders", "warning", "channel-packages-to-ship",
-                json!({ "count": 3 }), "/account/sales/shipments"),
-            item("fulfillment-channel-orders:channel-orders-ready", "fulfillment-channel-orders", "warning", "channel-orders-ready",
-                json!({ "count": 1204 }), "/account/sales/shipments"),
-            item("fulfillment-channel-orders:channel-orders-blocked", "fulfillment-channel-orders", "warning", "channel-orders-blocked",
-                json!({ "count": 2 }), "/account/sales/shipments"),
-            item("offer-response:off_1", "offer-response", "warning", "offer-awaiting-response",
-                json!({ "reference": "Pikachu" }), "/account/desk/offers"),
-            item("pricing-repricing:pol_1", "pricing-repricing", "warning", "repricing-floor-binding",
-                json!({ "count": 2341 }), "/account/desk/repricing"),
+                "/account/channels/conn_1",
+            ),
+            item(
+                "fulfillment-channel-orders:channel-packages-to-ship",
+                "fulfillment-channel-orders",
+                "warning",
+                "channel-packages-to-ship",
+                json!({ "count": 3 }),
+                "/account/sales/shipments",
+            ),
+            item(
+                "fulfillment-channel-orders:channel-orders-ready",
+                "fulfillment-channel-orders",
+                "warning",
+                "channel-orders-ready",
+                json!({ "count": 1204 }),
+                "/account/sales/shipments",
+            ),
+            item(
+                "fulfillment-channel-orders:channel-orders-blocked",
+                "fulfillment-channel-orders",
+                "warning",
+                "channel-orders-blocked",
+                json!({ "count": 2 }),
+                "/account/sales/shipments",
+            ),
+            item(
+                "offer-response:off_1",
+                "offer-response",
+                "warning",
+                "offer-awaiting-response",
+                json!({ "reference": "Pikachu" }),
+                "/account/desk/offers",
+            ),
+            item(
+                "pricing-repricing:pol_1",
+                "pricing-repricing",
+                "warning",
+                "repricing-floor-binding",
+                json!({ "count": 2341 }),
+                "/account/desk/repricing",
+            ),
             listing("lst_draft", "draft"),
         ],
     };
@@ -13628,7 +13663,9 @@ fn attention_queue(session: &str) -> Value {
             "fulfillment-ship-by" if degraded => {
                 json!({ "id": id, "status": "unavailable", "itemCount": 0, "reason": "source returned a non-conforming item" })
             }
-            _ => json!({ "id": id, "status": "available", "itemCount": items.iter().filter(|item| item["source"] == id).count() }),
+            _ => {
+                json!({ "id": id, "status": "available", "itemCount": items.iter().filter(|item| item["source"] == id).count() })
+            }
         })
         .collect();
     json!({
@@ -16690,7 +16727,8 @@ const DESK: &str = "/account/desk";
 
 /// The Desk's figures: each label with its value.
 fn desk_figures(html: &str) -> Vec<(String, String)> {
-    html.split("<dt").skip(1)
+    html.split("<dt")
+        .skip(1)
         .map(|figure| {
             let label = &figure[figure.find('>').unwrap() + 1..figure.find("</dt>").unwrap()];
             let value = &figure[figure.find("<dd").unwrap()..figure.find("</dd>").unwrap()];
@@ -16737,7 +16775,8 @@ async fn the_desk_shows_the_queue_in_its_own_words_and_the_counts_it_could_read(
     let place = |what: &str| page.find(what).unwrap_or_else(|| panic!("{what}: {page}"));
     assert!(place("Connection problems") < place("Pikachu") && place("Pikachu") < place("Charizard"), "the API's order");
     assert!(place("Needs you") < place("At a glance"), "what needs the seller comes before the figures");
-    assert!(!html.contains("<details class"), "nothing is folded: {html}");
+    let needs = &html[html.find(r#"data-surface-role="seller-queue""#).unwrap()..html.find("desk-kpis-title").unwrap()];
+    assert!(!needs.contains("<details"), "nothing is folded: {needs}");
     // Two active listings, three open orders, and no money for a seller who may not see payouts.
     assert_eq!(
         desk_figures(&html),
@@ -16786,9 +16825,10 @@ async fn a_long_queue_shows_its_most_urgent_rows_and_folds_the_rest() {
     }
     assert!(!html.contains("data-seller-desk-degraded"), "every source answered: {html}");
     assert_eq!(html.matches("data-seller-desk-item=").count(), 13, "every row is on the page: {html}");
-    let fold = html.find("<details class").expect("the rest is folded");
-    assert_eq!(html[..fold].matches("data-seller-desk-item=").count(), 10, "{html}");
-    assert!(html[fold..].contains(r#"start="11""#), "the fold's rows keep their place: {html}");
+    let needs = &html[html.find(r#"data-surface-role="seller-queue""#).unwrap()..];
+    let fold = needs.find("<details").expect("the rest is folded");
+    assert_eq!(needs[..fold].matches("data-seller-desk-item=").count(), 10, "{html}");
+    assert!(needs[fold..].contains(r#"start="11""#), "the fold's rows keep their place: {html}");
     assert!(html.contains(r#"href="/account/inventory/imports/imp_1""#), "Resolve import opens the import: {html}");
     assert!(!html.contains("resolution-drawer"), "not a drawer the Desk does not have: {html}");
     // A row's link is described by its summary, so "Open shipment" says which one.

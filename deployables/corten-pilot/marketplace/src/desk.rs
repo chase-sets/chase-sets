@@ -74,9 +74,7 @@ pub enum PayoutFigure {
 impl PayoutFigure {
     fn of(summary: Option<PayoutSummary>) -> PayoutFigure {
         match summary {
-            Some(summary) if summary.complete() => {
-                summary.next_payout.map_or(PayoutFigure::NoneScheduled, PayoutFigure::Next)
-            }
+            Some(summary) if summary.complete() => summary.next_payout.map_or(PayoutFigure::NoneScheduled, PayoutFigure::Next),
             _ => PayoutFigure::Unavailable,
         }
     }
@@ -126,7 +124,8 @@ pub(crate) async fn page(
         caller.open_order_count(),
         money,
     );
-    let (wallet, payouts) = money.as_ref().map_or((None, None), |(wallet, payouts)| (wallet.as_ref().err(), payouts.as_ref().err()));
+    let (wallet, payouts) =
+        money.as_ref().map_or((None, None), |(wallet, payouts)| (wallet.as_ref().err(), payouts.as_ref().err()));
     let failed = [queue.as_ref().err(), listings.as_ref().err(), open.as_ref().err(), wallet, payouts];
     if failed.into_iter().flatten().any(|error| error.status() == Some(StatusCode::UNAUTHORIZED)) {
         return sign_in(&req);
