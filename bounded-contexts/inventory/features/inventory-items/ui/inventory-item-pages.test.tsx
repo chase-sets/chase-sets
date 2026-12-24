@@ -511,7 +511,7 @@ describe("inventory item pages", () => {
     expect(html).toContain("Ordering commitment");
     expect(html).toContain("Shelf audit");
     expect(html).toContain("Inventory item created");
-    expect(html).not.toContain("Nothing has been put on hold");
+    expect(html).not.toContain("Nothing is held");
     expect(html).not.toContain("No stock changes");
     expect({
       headings: (html.match(/<h[1-6]\b/g) ?? []).length,
@@ -546,7 +546,7 @@ describe("inventory item pages", () => {
       created: "Added to stock",
       adjusted: "Quantity changed",
       "offline-sale": "Sold outside Chase Sets",
-      "hold-placed": "Put on hold",
+      "hold-placed": "Stock held",
       "hold-converted": "Reserved for an order",
       "hold-consumed": "Hold used for a sale",
       "hold-released": "Hold released",

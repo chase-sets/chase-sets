@@ -353,7 +353,7 @@ pub struct Adjusted {
     pub message: Option<String>,
 }
 
-/// What Put on hold sends: a manual hold.
+/// What Hold stock sends: a manual hold.
 #[derive(Clone, Debug, Serialize)]
 pub struct HoldCommand {
     pub quantity: u64,
