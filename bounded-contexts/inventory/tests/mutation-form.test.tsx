@@ -152,7 +152,7 @@ describe("issue-7169-c1-boundary-recovery: AC9/10/11/13 real form", () => {
     act(() => {
       window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
     });
-    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("confirmed"));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("change is saved"));
     expect(inventoryApi.getMutationAttempt).toHaveBeenCalledExactlyOnceWith(attempt);
     expect(submit).toHaveBeenCalledTimes(1);
     expect(sessionStorage.getItem("inventory-mutation/v1:acc_browser:item-create")).toBeNull();

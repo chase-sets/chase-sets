@@ -1,6 +1,9 @@
-//! Inventory (marketplace's `InventoryItemListPage`): the header with Manage locations, what the last
-//! write and the last sale did, Create inventory item, and the items, a table from 48rem and a
-//! card each on a phone, with Open, Create listing and Record sale.
+//! Inventory (marketplace's `InventoryItemListPage`): the header with Add stock and Manage locations,
+//! what the last write and the last sale did, the items (a table from 48rem and a card each on a
+//! phone, with Open, Create listing and Record sale) and Add stock.
+//!
+//! What the seller has comes first. Add stock comes before it only when there is nothing yet, or
+//! once the seller has started adding something (`InventoryPage`'s `adding`).
 //!
 //! Every action works without JavaScript. The catalog picker's steps are GETs of the page (Create
 //! listing's script, `listing_new.js`, asks for them as the seller types or picks an option, and
@@ -25,6 +28,9 @@ use crate::{
 /// Create inventory item's form: a refused create's patch replaces it.
 #[derive(Id, Clone, Copy)]
 pub struct CreateItemFormId;
+/// Add stock's section, which the header's link goes to when the items are above it.
+#[derive(Id, Clone, Copy)]
+pub struct AddStockId;
 /// Record sale's dialog and its form.
 #[derive(Id, Clone, Copy)]
 pub struct SaleDialogId;
@@ -73,6 +79,9 @@ pub fn InventoryPage<'a>(
     again: &'a url::Inventory,
 ) -> impl Render {
     let list = url::Inventory::default().href();
+    // Recording a sale and adding stock are the same permission.
+    let may_add = screen.can_record_sale;
+    let adding = create.started() || (screen.items.total == 0 && !screen.items_unread);
     html! {
         <header class={Header}>
             <div class={Heading}>
@@ -81,7 +90,14 @@ pub fn InventoryPage<'a>(
                 <p class={Muted}>{t.list_manage_private_seller_stock_availability_and()}</p>
             </div>
             <div class={Row}>
-                <a class={Button} href={url::AddStock::default()}>{p.stock_intake_title()}</a>
+                if may_add {
+                    <a class={Button} href={url::AddStock::default()}>{p.stock_intake_title()}</a>
+                }
+                if may_add && !adding {
+                    <a class={(Button, Secondary)} href={screen.place.at(screen.place.bounds().1).at(AddStockId)}>
+                        {t.list_create_inventory_item()}
+                    </a>
+                }
                 <a class={(Button, Secondary)} href={url::Locations::default()}>{t.list_manage_locations()}</a>
                 <a class={(Button, Secondary)} href={url::SkuReview::default()}>{p.sku_review_title()}</a>
             </div>
@@ -93,14 +109,9 @@ pub fn InventoryPage<'a>(
         if let Some(outcome) = &screen.outcome {
             <SaleOutcome t={t} outcome={outcome} verified={screen.verified} />
         }
-        <section
-            class={(Section, Surface { elevation: Elevation::Process })}
-            aria-labelledby="create-item-title"
-            data-surface-role="inventory-create"
-        >
-            <h2 id="create-item-title" class={PartTitle}>{t.list_create_inventory_item()}</h2>
-            <CreateItemForm t={t} p={p} m={m} viewer={viewer} screen={screen} create={create} />
-        </section>
+        if may_add && adding {
+            <AddStock t={t} p={p} m={m} viewer={viewer} screen={screen} create={create} />
+        }
         <section
             class={(Section, Surface { elevation: Elevation::Flush })}
             aria-labelledby="inventory-items-title"
@@ -109,9 +120,35 @@ pub fn InventoryPage<'a>(
             <h2 id="inventory-items-title" class={PartTitle}>{t.list_current_inventory_items()}</h2>
             <Items t={t} p={p} screen={screen} />
         </section>
+        if may_add && !adding {
+            <AddStock t={t} p={p} m={m} viewer={viewer} screen={screen} create={create} />
+        }
         if let (Some(item), Some(draft)) = (screen.selling(), sale) {
             <SaleDialog t={t} p={p} item={item} screen={screen} draft={draft} />
         }
+    }
+}
+
+/// Add stock: its heading and its form.
+#[component(css = InventoryPage)]
+fn AddStock<'a>(
+    t: InventoryMsg,
+    p: Pilot,
+    m: Msg,
+    viewer: &'a Viewer,
+    screen: &'a InventoryScreen,
+    create: &'a CreateItem,
+) -> impl Render {
+    html! {
+        <section
+            id={AddStockId}
+            class={(Section, Target, Surface { elevation: Elevation::Process })}
+            aria-labelledby="create-item-title"
+            data-surface-role="inventory-create"
+        >
+            <h2 id="create-item-title" class={PartTitle}>{t.list_create_inventory_item()}</h2>
+            <CreateItemForm t={t} p={p} m={m} viewer={viewer} screen={screen} create={create} />
+        </section>
     }
 }
 
@@ -217,7 +254,9 @@ pub fn CreateItemForm<'a>(
                         <button class={Button} type="submit" disabled={create.ready().is_none()}>
                             {t.list_create_inventory_item_2()}
                         </button>
-                        <a class={(Button, Ghost)} href={url::Locations::default()}>{t.list_need_a_location_first()}</a>
+                        if screen.locations.is_empty() {
+                            <a class={(Button, Ghost)} href={url::Locations::default()}>{t.list_need_a_location_first()}</a>
+                        }
                     </p>
                 </div>
             </div>
@@ -329,7 +368,7 @@ pub fn Picker<'a>(t: InventoryMsg, p: Pilot, draft: &'a Draft, catalog: &'a Cata
                     {p.listing_new_find()}
                 </button>
                 <p id="item-search-status" class={Hint} role="status">
-                    {status.unwrap_or(t.list_search_for_a_catalog_item_then())}
+                    {status.unwrap_or_default()}
                 </p>
             </div>
             if let Catalog::Matches(found) = catalog {
@@ -366,13 +405,21 @@ fn Items<'a>(t: InventoryMsg, p: Pilot, screen: &'a InventoryScreen) -> impl Ren
     let page = &screen.items;
     let (limit, offset) = screen.place.bounds();
     let (current, pages) = (offset / limit + 1, page.total.div_ceil(limit).max(1));
-    let paged = page.total > limit || offset > 0;
+    let paged = page.total > limit && !page.items.is_empty();
+    // Items that did not answer are said above the list: "Nothing in stock" would be a guess.
+    let none = page.items.is_empty();
     html! {
-        if page.items.is_empty() {
-            <EmptyState title={t.list_no_inventory_items_yet()}>
-                <p class={Muted}>{t.list_create_your_first_inventory_item_to()}</p>
+        if none && page.total > 0 {
+            <EmptyState title={t.list_empty_page()}>
+                <a class={(Button, Secondary)} href={screen.place.at(0)}>{t.list_first_page()}</a>
             </EmptyState>
-        } else {
+        } else if none && !screen.items_unread {
+            <EmptyState title={t.list_no_inventory_items_yet()}>
+                if screen.can_record_sale {
+                    <p class={Muted}>{t.list_create_your_first_inventory_item_to()}</p>
+                }
+            </EmptyState>
+        } else if !none {
             <table class={Table}>
                 <thead>
                     <tr>

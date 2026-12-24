@@ -3,7 +3,8 @@
 //!
 //! The list: the heading, the counts (orders, items, pending), each order as a card (its items, kind,
 //! date and reference, status, quantity, total and, on a sale, the seller's payout) with Open order,
-//! and the pages as links. One column, two from 80rem.
+//! and the pages as links. One column, two from 80rem. A page past the last one says so and links
+//! back to the first, so an account that has orders is never told it has none.
 //!
 //! An order: the heading and Back, the order's facts and what can be done (Pay now, support, View
 //! fulfillment, Cancel), where it ships, its outcome (status, issue and review), its money
@@ -15,8 +16,12 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    glyphs,
     theme::gap_1,
-    ui::stack::{Gap, StackStart},
+    ui::{
+        icon::Icon,
+        stack::{Gap, StackStart},
+    },
 };
 
 use super::{account_page::page_range, marketplace, product_options::options};
@@ -157,35 +162,26 @@ fn InventoryHold<'a>(hold: &'a InventorySyncHold) -> impl Render {
 #[component(css = OrderPage)]
 pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Render {
     let side = screen.side;
-    let (title, eyebrow, empty_title, empty_description) = match side {
+    let (title, eyebrow, description, all) = match side {
         Side::Buyer => (
             t.purchases_purchases(),
             t.purchases_buyer(),
-            t.purchases_no_purchases_yet(),
-            t.purchases_your_checkout_activity_and_accepted_offers(),
+            t.purchases_track_purchases_and_drill_into_each(),
+            t.list_all_purchases(),
         ),
-        Side::Seller => {
-            (t.sales_sales(), t.sales_seller(), t.sales_no_sales_yet(), t.sales_accepted_offers_and_checkout_activity_create())
-        }
+        Side::Seller => (t.sales_sales(), t.sales_seller(), t.sales_review_sales_created_by_checkout_and(), t.list_all_sales()),
     };
-    let description = t.list_review_pending_commercial_commitments_created_by();
     let orders = &screen.orders;
     let metrics = [
         (orders.total, title),
         (orders.summary.total_quantity, t.list_items()),
         (orders.summary.pending_count, t.list_pending()),
     ];
-    let home = crate::app::url::Home::default().href();
     html! {
         <div class={Page}>
             <platform::section::PageHeader eyebrow={eyebrow} title={title} description={description} />
-            <section class={(Card, Tinted)} aria-labelledby="order-counts">
-                <h2 id="order-counts" class={CardTitle}>{title}</h2>
-                if screen.may_view_history {
-                    <a href={crate::app::url::OrderHistory::default()}>{p.history_title()}</a>
-                }
-                <p class={Muted}>{description}</p>
-                <dl class={Metrics}>
+            if orders.total > 0 {
+                <dl class={(Metrics, Counts)}>
                     for (value, label) in &metrics {
                         <div class={Metric}>
                             <dt class={MetricLabel}>{*label}</dt>
@@ -193,7 +189,7 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Ren
                         </div>
                     }
                 </dl>
-            </section>
+            }
             if let Some((first, others)) = screen.sync_holds.split_first() {
                 <section class={Card} aria-labelledby="inventory-sync">
                     <h2 id="inventory-sync" class={CardTitle}>{p.orders_inventory_sync()}</h2>
@@ -224,22 +220,14 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Ren
                 </aside>
             }
             <section class={Part} aria-labelledby="order-list">
-                <h2 id="order-list" class={SectionTitle}>{title}</h2>
+                <div class={ListHead}>
+                    <h2 id="order-list" class={SectionTitle}>{all}</h2>
+                    if screen.may_view_history && orders.total > 0 {
+                        <a class={Secondary} href={crate::app::url::OrderHistory::default()}>{p.history_title()}</a>
+                    }
+                </div>
                 if orders.items.is_empty() {
-                    <div class={Empty}>
-                        <h3 class={EmptyTitle}>{empty_title}</h3>
-                        <p class={Muted}>{empty_description}</p>
-                        <div class={Cue}>
-                            <p class={Strong}>{t.list_empty_orders_protection_title()}</p>
-                            <p class={Muted}>{t.list_empty_orders_protection_description()}</p>
-                        </div>
-                        if screen.may_view_history {
-                            <p>{p.orders_elsewhere()}</p>
-                            <p><a class={Secondary} href={crate::app::url::OrderHistory::default()}>{p.history_title()}</a></p>
-                        } else {
-                            <p><a class={Secondary} href={&home}>{t.list_browse_marketplace()}</a></p>
-                        }
-                    </div>
+                    <NoOrders t={t} p={p} screen={screen} />
                 } else {
                     <ul class={Cards}>
                         for order in &orders.items {
@@ -255,12 +243,50 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Ren
     }
 }
 
+/// A page with no orders on it: past the last one, or an account that has none, with where one
+/// would come from.
+#[component(css = OrderPage)]
+fn NoOrders<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Render {
+    html! {
+        <div class={Empty}>
+            if screen.orders.total > 0 {
+                <h3 class={EmptyTitle}>{t.list_empty_page()}</h3>
+                <p><a class={Secondary} href={&screen.page_href(1)}>{t.list_first_page()}</a></p>
+            } else {
+                match screen.side {
+                    Side::Buyer => {
+                        <h3 class={EmptyTitle}>{t.purchases_no_purchases_yet()}</h3>
+                        <p class={Muted}>{t.purchases_your_checkout_activity_and_accepted_offers()}</p>
+                        <p>
+                            <a class={Secondary} href={crate::app::url::Home::default()}>{t.list_browse_marketplace()}</a>
+                        </p>
+                    }
+                    Side::Seller => {
+                        <h3 class={EmptyTitle}>{t.sales_no_sales_yet()}</h3>
+                        <p class={Muted}>{t.sales_accepted_offers_and_checkout_activity_create()}</p>
+                        if screen.may_view_history {
+                            <p>{p.orders_elsewhere()}</p>
+                            <p><a class={Secondary} href={crate::app::url::OrderHistory::default()}>{p.history_title()}</a></p>
+                        } else {
+                            <p>
+                                <a class={Secondary} href={crate::app::url::SellerListings::default()}>
+                                    {t.list_your_listings()}
+                                </a>
+                            </p>
+                        }
+                    }
+                }
+            }
+        </div>
+    }
+}
+
 /// An order in the list: its items, kind, date and reference, status, numbers and Open order.
 #[component(css = OrderPage)]
 fn OrderCardView<'a>(t: OrdersMsg, side: Side, order: &'a OrderCard) -> impl Render {
-    let kind = match side {
-        Side::Buyer => t.list_kind_purchase(),
-        Side::Seller => t.list_kind_sale(),
+    let (kind, glyph) = match side {
+        Side::Buyer => (t.list_kind_purchase(), glyphs::BAG),
+        Side::Seller => (t.list_kind_sale(), glyphs::TAG),
     };
     let caption = [kind.to_owned(), date(t, &order.created_at), order.display_reference.clone()]
         .into_iter()
@@ -271,14 +297,14 @@ fn OrderCardView<'a>(t: OrdersMsg, side: Side, order: &'a OrderCard) -> impl Ren
     html! {
         <article class={Card}>
             <div class={CardHead}>
-                <span class={Tile} aria-hidden="true">"\u{1f0cf}"</span>
+                <span class={Tile} aria-hidden="true"><Icon glyph={glyph} /></span>
                 <div class={(StackStart { gap: Gap::App }, gap_1())}>
                     <h3 class={Strong}>{&headline(t, &order.item_titles)}</h3>
                     <p class={Muted}>{&caption}</p>
                     <span class={Badge} data-tone={tone(&order.status)}>{&status_words(t, &order.status)}</span>
                 </div>
             </div>
-            <dl class={if side == Side::Seller { (Facts, Three) } else { (Facts, Two) }}>
+            <dl class={(Facts, CardFacts)}>
                 <div>
                     <dt class={Muted}>{t.list_quantity()}</dt>
                     <dd class={Strong}>{order.total_quantity}</dd>
@@ -290,7 +316,7 @@ fn OrderCardView<'a>(t: OrdersMsg, side: Side, order: &'a OrderCard) -> impl Ren
                 if side == Side::Seller {
                     <div>
                         <dt class={Muted}>{t.list_seller_payout()}</dt>
-                        <dd>{&usd(t, &order.seller_payout_amount)}</dd>
+                        <dd class={Strong}>{&usd(t, &order.seller_payout_amount)}</dd>
                     </div>
                 }
             </dl>
