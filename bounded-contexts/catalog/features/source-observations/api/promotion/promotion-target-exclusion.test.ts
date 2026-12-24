@@ -280,7 +280,7 @@ describe("promotion target retained-reference exclusion", () => {
     expect(() => foldPromotionTargetSource("legacy-source", incomplete)).toThrow("promotion-target-incomplete-source");
     await expect(
       readPromotionTargetSourcePayload(
-        { readStream: async ({ fromVersion = 1 }) => incomplete.slice(fromVersion - 1) },
+        { ...eventStore, readStream: async ({ fromVersion = 1 }) => incomplete.slice(fromVersion - 1) },
         incomplete,
         incomplete.length,
       ),

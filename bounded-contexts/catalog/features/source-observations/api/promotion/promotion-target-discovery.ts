@@ -433,7 +433,7 @@ const sourceRecordEventTypes: readonly string[] = [
 
 /** The provider payload that the revision completed at `revisionVersion` was recorded with. */
 export async function readPromotionTargetSourcePayload(
-  eventStore: Pick<EventStore, "readStream">,
+  eventStore: EventStore,
   history: readonly StoredEvent[],
   revisionVersion: number,
 ): Promise<JsonValue> {
