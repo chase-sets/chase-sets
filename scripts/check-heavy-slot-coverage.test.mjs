@@ -95,12 +95,14 @@ test("derives every heavy artifact entry point and requires a reachable guard ac
     "scripts/identity-creation-position-guard.mjs",
     "scripts/managed-postgres-authority-guard.mjs",
     "scripts/run-e2e-suite.mjs",
+    "scripts/run-script-tests.mjs",
     "scripts/run-workspaces.mjs",
     "vitest.scripts.config.mjs",
   ];
   // public-web's vitest config left with that deployable; admin-web's vitest config and its React Router build
-  // wrapper left with admin-web. The qualification probe added its Vitest config.
-  assert.equal(result.entrypoints.length, 87);
+  // wrapper left with admin-web. The qualification probe added its Vitest config, and the script tests their
+  // own launcher.
+  assert.equal(result.entrypoints.length, 88);
   assert.equal(result.entrypoints.includes("scripts/typecheck-changed.mjs"), false);
   assert.deepEqual(
     expectedEntrypoints.filter((entrypoint) => !result.entrypoints.includes(entrypoint)),
