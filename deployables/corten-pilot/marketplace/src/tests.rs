@@ -24897,6 +24897,9 @@ fn imports_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> O
                     let mut row = import_row("row_1", 1, "committed", "resolved", Some("prd_1"), &[]);
                     row["committed_inventory_item_id"] = json!("inv_done");
                     row["committed_listing_id"] = json!("lst_done");
+                    row["listing_price_amount"] = json!("12.00");
+                    row["listing_price_currency_code"] = json!("USD");
+                    row["listing_quantity_cap"] = json!(2);
                     detail["rows"] = json!([row]);
                     detail
                 }
