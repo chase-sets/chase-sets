@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   checkSemanticPaintFiles,
+  checkSharedHoverFill,
   checkSpotlightTheme,
   compareCortenPaintCounts,
   countPaintLiterals,
@@ -65,6 +66,27 @@ describe("Corten paint drift guard", () => {
     ).toEqual([
       'missing.rs:2: a Spotlight surface needs data-theme="dark" on the same element.',
       'light.rs:1: a Spotlight surface needs data-theme="dark" on the same element.',
+    ]);
+  });
+
+  it("lets a shared button hover tint a fill but not replace it", () => {
+    expect(
+      checkSharedHoverFill({
+        "tint.css":
+          "button:hover:not(:disabled) {\n  background-image: linear-gradient(var(--hover), var(--hover));\n}",
+        "own.css": ".primary:hover { background: var(--color-primary-hover); }",
+        "note.css": "/* button:hover { background: red; } */",
+      }),
+    ).toEqual([]);
+    expect(
+      checkSharedHoverFill({
+        "fill.css":
+          "button {\n  color: red;\n}\n\nbutton:hover:not(:disabled) {\n  background: var(--color-primary-hover);\n}",
+        "color.css": "a, button:hover { background-color: var(--color-primary); }",
+      }),
+    ).toEqual([
+      "fill.css:5: a shared button hover must tint with background-image, not set a fill.",
+      "color.css:1: a shared button hover must tint with background-image, not set a fill.",
     ]);
   });
 });

@@ -84,8 +84,11 @@ button {
   font: 600 1rem/1 var(--font-body);
   cursor: pointer;
 }
+/* A pointer tints whatever fill a button has. A fill set here would outweigh the quieter kinds' own
+   and leave their text on the primary color. */
 button:hover:not(:disabled) {
-  background: var(--color-primary-hover);
+  --hover: color-mix(in srgb, var(--color-text) 8%, transparent);
+  background-image: linear-gradient(var(--hover), var(--hover));
 }
 button:disabled {
   opacity: 0.5;
