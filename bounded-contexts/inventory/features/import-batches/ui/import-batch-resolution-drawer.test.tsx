@@ -104,7 +104,7 @@ describe("import-batch resolution drawer", () => {
         ])}
       />,
     );
-    expect(screen.getByText("Resolve import row 4")).toBeTruthy();
+    expect(screen.getByText("Fix row 4")).toBeTruthy();
     expect(screen.getByText("Row 2 of 2 to resolve")).toBeTruthy();
   });
 
@@ -117,7 +117,7 @@ describe("import-batch resolution drawer", () => {
         currentPath="/account/inventory/imports/imb_1?resolveRowId=imr_1"
       />,
     );
-    expect(screen.queryByText("Resolve import row 2")).toBeNull();
+    expect(screen.queryByText("Fix row 2")).toBeNull();
   });
   it("opens the resolution form in a drawer when a row is deep-linked", () => {
     render(
@@ -130,9 +130,9 @@ describe("import-batch resolution drawer", () => {
     );
 
     // The drawer opens over the batch surface with the resolution form and progress.
-    expect(screen.getByText("Resolve import row 2")).toBeTruthy();
+    expect(screen.getByText("Fix row 2")).toBeTruthy();
     expect(screen.getByText("Row 1 of 1 to resolve")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Apply row fix" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save fix" })).toBeTruthy();
     expect(screen.getByRole("combobox", { name: "Card or product" })).toBeTruthy();
     expect(document.querySelector('input[type="hidden"][name="catalogItemId"]')).not.toBeNull();
     expect(document.querySelector('select[name="storageLocationId"]')).not.toBeNull();
@@ -159,7 +159,7 @@ describe("import-batch resolution drawer", () => {
       />,
     );
 
-    expect(screen.queryByText("Resolve import row 2")).toBeNull();
+    expect(screen.queryByText("Fix row 2")).toBeNull();
     expect(document.querySelector('input[name="intent"][value="resolve-row"]')).toBeNull();
   });
 });

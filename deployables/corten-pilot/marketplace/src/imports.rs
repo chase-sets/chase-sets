@@ -21,7 +21,7 @@
 //! fails for now (no answer, a 408, 429 or 5xx) leaves its part empty with a notice and Check
 //! again, as marketplace's `secondaryRead` does. The writes wait (their buttons are disabled)
 //! while a job is followed or the batch's read is catching up, and the two that name a location
-//! (Validate import and Apply row fix) while the locations cannot be read.
+//! (Check rows and Save fix) while the locations cannot be read.
 //!
 //! | Route | Answers |
 //! |---|---|
@@ -311,11 +311,6 @@ impl ImportsScreen {
             listings_open: false,
             here,
         }
-    }
-
-    /// The batch Latest batch opens: the one shown, else the newest.
-    pub fn latest(&self) -> Option<&str> {
-        self.detail.as_ref().map(|d| d.batch.batch_id.as_str()).or_else(|| self.batches.first().map(|b| b.batch_id.as_str()))
     }
 
     /// Whether the page's writes wait (`writesDisabled`): a job the address follows, or a batch

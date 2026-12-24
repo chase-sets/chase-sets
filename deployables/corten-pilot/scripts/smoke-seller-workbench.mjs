@@ -254,7 +254,7 @@ async function sellerStateEvidence(page, account, theme, js) {
   await visit(page, imports);
   await expect(page.getByRole("main").locator("h1")).toHaveCount(1);
   await expect(
-    page.getByText("Recent imports are temporarily unavailable. Reload this page in a moment.", { exact: true }),
+    page.getByText("Recent imports are temporarily unavailable. Check again in a moment.", { exact: true }),
   ).toBeVisible();
   if (js) await capture(page, "imports-error", theme);
 
@@ -333,16 +333,16 @@ async function seller(width, theme, js, forcedColors = "none") {
     .locator('a[href="' + batch + '"]')
     .filter({ hasText: "Open" })
     .click();
-  await expect(page.getByRole("heading", { name: "Batch summary" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Import summary" })).toBeVisible();
   await expect(art).toHaveCount(0);
   await expect(page.locator("#import-file")).toBeHidden();
-  await expect(page.getByRole("link", { name: "Resolve", exact: true })).toHaveCount(1);
-  const commit = page.getByRole("button", { name: "Commit accepted rows" });
+  await expect(page.getByRole("link", { name: "Fix", exact: true })).toHaveCount(1);
+  const commit = page.getByRole("button", { name: "Import ready rows" });
   await expect(commit).toBeVisible();
   await expect(page.getByRole("link", { name: "Upload CSV" })).toHaveAttribute("href", imports);
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
   if (js) await capture(page, "batch", theme);
-  const resolve = page.getByRole("link", { name: "Resolve rows" });
+  const resolve = page.getByRole("link", { name: "Fix rows" });
   if (width < 600) {
     const box = await resolve.boundingBox();
     const dock = await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox();
@@ -351,8 +351,8 @@ async function seller(width, theme, js, forcedColors = "none") {
   } else await resolve.click();
   const drawer = page.getByRole("dialog");
   await expect(drawer).toBeVisible();
-  await expect(drawer).toContainText("fp_row_2");
-  await expect(drawer.getByRole("button", { name: "Apply row fix" })).toBeDisabled();
+  await expect(drawer).toContainText("Row from your file");
+  await expect(drawer.getByRole("button", { name: "Save fix" })).toBeDisabled();
   if (js) await expect(page.locator("dialog:modal")).toBeVisible();
   assert.ok(await drawer.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "row picker overflow");
   if (js) await capture(page, "resolve", theme);
@@ -361,7 +361,7 @@ async function seller(width, theme, js, forcedColors = "none") {
   await drawer.locator('button[name="choose"][value="cat_etb"]').click();
   const location = drawer.locator('select[name="storageLocationId"]');
   await location.selectOption("loc_main");
-  const apply = drawer.getByRole("button", { name: "Apply row fix" });
+  const apply = drawer.getByRole("button", { name: "Save fix" });
   await expect(apply).toBeEnabled();
   await apply.scrollIntoViewIfNeeded();
   await apply.click({ trial: true });
@@ -375,7 +375,7 @@ async function seller(width, theme, js, forcedColors = "none") {
     assert.deepEqual(commands, [batch + "/rows/row_2/resolve"]);
     await visit(page, batch);
   }
-  await expect(page.getByText(/ready to commit\./)).toBeVisible();
+  await expect(page.getByText(/ready to import\./)).toBeVisible();
   await expect(commit).toBeEnabled();
   if (!js) {
     await commit.click();
@@ -384,7 +384,13 @@ async function seller(width, theme, js, forcedColors = "none") {
   }
   await visit(page, imports + "/imb_held");
   await expect(page.locator('form[action$="/commit"]')).toHaveCount(0);
-  await expect(page.getByText("Ready to commit", { exact: true })).toHaveCount(0);
+  await expect(page.getByText(/ready to import\./)).toHaveCount(0);
+  await visit(page, imports + "/imb_done");
+  await expect(page.getByRole("link", { name: "See draft listings" })).toHaveAttribute(
+    "href",
+    "/account/listings?status=draft",
+  );
+  if (js) await capture(page, "imported", theme);
   await visit(page, imports + "/imb_big");
   await expect(page.locator("tbody tr")).toHaveCount(100);
   await page.getByRole("link", { name: "Next 100 rows" }).click();
