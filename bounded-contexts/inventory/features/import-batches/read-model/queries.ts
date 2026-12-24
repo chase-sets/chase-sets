@@ -53,6 +53,8 @@ export type InventoryImportBatchRow = Readonly<{
   selected_options: readonly { dimensionId: string; optionId: string }[];
   /** The matched item's name. Null when nothing matched, or Inventory has no copy of the item yet. */
   item_title: string | null;
+  /** That item's language, such as en: an English and a Japanese printing can share a title. */
+  item_language_code: string | null;
   item_subtitle: string | null;
   /** The matched item's printing, such as Reverse Foil: two printings of a card share a title. */
   card_variant: string | null;
@@ -108,12 +110,17 @@ export type InventoryImportBatchDetail = InventoryImportBatch &
     rows: readonly InventoryImportBatchRow[];
   }>;
 
+/**
+ * What a row's fix answers: the whole batch, and the next row that needs the seller. Its rows carry no item names
+ * (item_title and the fields read with it are null), so a fix never looks up the names of a whole batch. Read the
+ * batch to show them.
+ */
 export type InventoryImportBatchResolution = InventoryImportBatchDetail &
   Readonly<{ next_needs_seller_row_id: string | null }>;
 
 type ImportBatchRowItemNames = Pick<
   InventoryImportBatchRow,
-  "item_title" | "item_subtitle" | "card_variant" | "product_summary"
+  "item_title" | "item_language_code" | "item_subtitle" | "card_variant" | "product_summary"
 >;
 
 type RawImportBatchRow = Omit<
@@ -139,6 +146,7 @@ const IMPORT_COMMIT_CENSUS_PAGE_SIZE = 100;
 const IMPORT_ITEM_NAMES_PAGE_SIZE = 500;
 const UNNAMED_ITEM: ImportBatchRowItemNames = {
   item_title: null,
+  item_language_code: null,
   item_subtitle: null,
   card_variant: null,
   product_summary: null,
@@ -423,6 +431,23 @@ function normalizeRow(row: RawImportBatchRow, sourceKey: InventoryImportSourceKe
 }
 
 /**
+ * The chosen options in words. A stored product schema that is not the shape it should be leaves this row without
+ * them, rather than the whole batch without an answer.
+ */
+function chosenOptionsInWords(
+  schema: InventoryProductSchema | null,
+  selection: InventoryImportBatchRow["selected_options"],
+): string | null {
+  try {
+    return summarizeSelectedOptions(schema, selection) || null;
+  } catch (error) {
+    // The summary only reads the two stored values, so a wrong shape is the one way it raises a TypeError.
+    if (error instanceof TypeError) return null;
+    throw error;
+  }
+}
+
+/**
  * Names each row's matched item from Inventory's copy of the catalog, as the stock list does. A read of
  * a whole batch goes a page at a time, so it never holds every item's product schema at once.
  */
@@ -440,12 +465,13 @@ async function nameImportBatchRows(
     }
     const items = await db.query<{
       catalog_item_id: string;
+      language_code: string;
       title: string;
       subtitle: string | null;
       card_variant: string | null;
       product_schema: InventoryProductSchema | null;
     }>(
-      `SELECT catalog_item_id, title, subtitle, card_variant, product_schema
+      `SELECT catalog_item_id, language_code, title, subtitle, card_variant, product_schema
        FROM inventory_catalog_items
        WHERE catalog_item_id = ANY($1::text[])`,
       [itemIds],
@@ -459,9 +485,10 @@ async function nameImportBatchRows(
           ? {
               ...row,
               item_title: item.title,
+              item_language_code: item.language_code,
               item_subtitle: item.subtitle,
               card_variant: item.card_variant,
-              product_summary: summarizeSelectedOptions(item.product_schema, row.selected_options) || null,
+              product_summary: chosenOptionsInWords(item.product_schema, row.selected_options),
             }
           : row,
       );

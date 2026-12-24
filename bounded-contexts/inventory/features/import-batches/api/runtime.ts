@@ -1507,7 +1507,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       await decide();
     }
 
-    const nextDetail = await readBatch(params.batchId, params.accountId);
+    const nextDetail = await readBatch(params.batchId, params.accountId, undefined, { itemNames: false });
     if (!nextDetail) {
       throw new ImportRowResolveConflict("row_not_found");
     }
@@ -2838,7 +2838,13 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
           });
           let parentResult = claim.job.result;
           if (census.complete) {
-            const completedBatch = await getImportBatch(db, batchId, accountId, { limit: 10_000 });
+            const completedBatch = await getImportBatch(
+              db,
+              batchId,
+              accountId,
+              { limit: 10_000 },
+              { itemNames: false },
+            );
             if (!completedBatch) throw new InventoryDomainError("Import batch not found.");
             parentResult = { batch: completedBatch };
           }

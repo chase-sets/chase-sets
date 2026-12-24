@@ -3216,6 +3216,10 @@ export const mcpToolCatalog = [
                 type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
                 description: "Name of the matched item. Null until the row is matched and its item has arrived.",
               },
+              item_language_code: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Language of that item, such as en. An English and a Japanese printing can share a title.",
+              },
               item_subtitle: {
                 type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
                 description: "Set and number, or other detail, of that item.",

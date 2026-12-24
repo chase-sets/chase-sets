@@ -1234,6 +1234,13 @@
                   ],
                   "description": "Name of the matched item. Null until the row is matched and its item has arrived."
                 },
+                "item_language_code": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Language of that item, such as en. An English and a Japanese printing can share a title."
+                },
                 "item_subtitle": {
                   "type": [
                     "string",

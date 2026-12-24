@@ -319,6 +319,7 @@ function row(overrides: Partial<InventoryImportBatchRow> = {}): InventoryImportB
     product_id: "cat_1::condition:near_mint",
     selected_options: [{ dimensionId: "condition", optionId: "near_mint" }],
     item_title: null,
+    item_language_code: null,
     item_subtitle: null,
     card_variant: null,
     product_summary: null,

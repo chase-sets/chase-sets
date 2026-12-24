@@ -108,6 +108,10 @@ const importBatchRowOutputProperty: McpJsonSchemaProperty = {
       type: "string",
       description: "Name of the matched item. Null until the row is matched and its item has arrived.",
     }),
+    item_language_code: nullableProperty({
+      type: "string",
+      description: "Language of that item, such as en. An English and a Japanese printing can share a title.",
+    }),
     item_subtitle: nullableProperty({ type: "string", description: "Set and number, or other detail, of that item." }),
     card_variant: nullableProperty({
       type: "string",

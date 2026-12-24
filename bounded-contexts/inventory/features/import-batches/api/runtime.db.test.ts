@@ -357,9 +357,9 @@ describeDb("Import Product review and commit in real storage", () => {
       ],
     };
     await pools.inventory.query(
-      `INSERT INTO inventory_catalog_items (catalog_item_id, status, title, subtitle, card_variant, product_schema)
-       VALUES ('cat_abra', 'active', 'Abra', 'Twilight Masquerade #80', 'Standard Set', $1::jsonb),
-              ('cat_abra_foil', 'active', 'Abra', 'Twilight Masquerade #80', 'Parallel Set - Reverse Foil', $1::jsonb)`,
+      `INSERT INTO inventory_catalog_items (catalog_item_id, status, language_code, title, subtitle, card_variant, product_schema)
+       VALUES ('cat_abra', 'active', 'en', 'Abra', 'Twilight Masquerade #80', 'Standard Set', $1::jsonb),
+              ('cat_abra_foil', 'active', 'ja', 'Abra', 'Twilight Masquerade #80', 'Parallel Set - Reverse Foil', $1::jsonb)`,
       [JSON.stringify(schema)],
     );
     // Rows 1 and 2: the two printings. Row 3: an item Inventory does not have. Row 4: one that arrived without a
@@ -374,19 +374,20 @@ describeDb("Import Product review and commit in real storage", () => {
       (await runtime().getBatch("imb_names", accountId, page))!.rows.map((row) => [
         row.row_number,
         row.item_title,
+        row.item_language_code,
         row.item_subtitle,
         row.card_variant,
         row.product_summary,
       ]);
     expect(await named({ limit: 100 })).toEqual([
-      [1, "Abra", "Twilight Masquerade #80", "Standard Set", "Condition: Near Mint"],
-      [2, "Abra", "Twilight Masquerade #80", "Parallel Set - Reverse Foil", "Condition: Near Mint"],
-      [3, null, null, null, null],
-      [4, null, null, null, null],
-      [5, null, null, null, null],
+      [1, "Abra", "en", "Twilight Masquerade #80", "Standard Set", "Condition: Near Mint"],
+      [2, "Abra", "ja", "Twilight Masquerade #80", "Parallel Set - Reverse Foil", "Condition: Near Mint"],
+      [3, null, null, null, null, null],
+      [4, null, null, null, null, null],
+      [5, null, null, null, null, null],
     ]);
     expect(await named({ limit: 1, offset: 1 })).toEqual([
-      [2, "Abra", "Twilight Masquerade #80", "Parallel Set - Reverse Foil", "Condition: Near Mint"],
+      [2, "Abra", "ja", "Twilight Masquerade #80", "Parallel Set - Reverse Foil", "Condition: Near Mint"],
     ]);
   });
 

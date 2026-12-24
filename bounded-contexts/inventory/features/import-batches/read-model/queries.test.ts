@@ -382,6 +382,7 @@ describe("inventory import batch read model queries", () => {
     };
     const card = (overrides: Record<string, unknown> = {}) => ({
       catalog_item_id: "cat_1",
+      language_code: "ja",
       title: "Abra",
       subtitle: "Twilight Masquerade #80",
       card_variant: "Parallel Set - Reverse Foil",
@@ -390,10 +391,12 @@ describe("inventory import batch read model queries", () => {
     });
     const names = (row: Record<string, unknown> | undefined) => [
       row?.item_title,
+      row?.item_language_code,
       row?.item_subtitle,
       row?.card_variant,
       row?.product_summary,
     ];
+    const unnamed = [null, null, null, null, null];
     /** The stored rows, each changed by its position. */
     const changed = (
       stored: ImportBatchReadModelDb,
@@ -430,27 +433,67 @@ describe("inventory import batch read model queries", () => {
       );
       expect(names(detail?.rows[0])).toEqual([
         "Abra",
+        "ja",
         "Twilight Masquerade #80",
         "Parallel Set - Reverse Foil",
         "Form: Raw | Condition: Near Mint",
       ]);
       // Matched to an item Inventory does not have: the row still reads, without a name.
       expect(detail?.rows[1]).toMatchObject({ row_id: "imr_mixed_rejected", catalog_item_id: "cat_missing" });
-      expect(names(detail?.rows[1])).toEqual([null, null, null, null]);
+      expect(names(detail?.rows[1])).toEqual(unnamed);
     });
 
     it("leaves a row unnamed when its item has arrived without a title", async () => {
       const db = new ImportBatchReadModelDb();
       db.catalogItems.push(card({ title: " " }));
       const detail = await getImportBatch(db, "imb_rejected", "acc_1");
-      expect(names(detail?.rows[0])).toEqual([null, null, null, null]);
+      expect(names(detail?.rows[0])).toEqual(unnamed);
     });
 
     it("says nothing about options that were not chosen", async () => {
       const db = new ImportBatchReadModelDb();
       db.catalogItems.push(card({ subtitle: null, card_variant: null, product_schema: null }));
       const detail = await getImportBatch(db, "imb_rejected", "acc_1");
-      expect(names(detail?.rows[0])).toEqual(["Abra", null, null, null]);
+      expect(names(detail?.rows[0])).toEqual(["Abra", "ja", null, null, null]);
+    });
+
+    it.each([
+      ["no order", { dimensions: schema.dimensions }],
+      ["no dimensions", { canonicalDimensionOrder: schema.canonicalDimensionOrder }],
+      [
+        "a dimension without options",
+        {
+          canonicalDimensionOrder: schema.canonicalDimensionOrder,
+          dimensions: [{ dimensionId: "form", dimensionName: "Form" }],
+        },
+      ],
+      ["not an object", "form"],
+    ])("leaves only the options out of a row whose item has a malformed schema: %s", async (_case, malformed) => {
+      const db = new ImportBatchReadModelDb();
+      db.catalogItems.push(
+        card({ product_schema: malformed }),
+        card({ catalog_item_id: "cat_missing", title: "Kadabra" }),
+      );
+      const detail = await getImportBatch(
+        changed(db, (row) => ({ ...row, selected_options: [{ dimensionId: "form", optionId: "raw" }] })),
+        "imb_mixed",
+        "acc_1",
+      );
+      expect(detail?.rows.map(names)).toEqual([
+        ["Abra", "ja", "Twilight Masquerade #80", "Parallel Set - Reverse Foil", null],
+        ["Kadabra", "ja", "Twilight Masquerade #80", "Parallel Set - Reverse Foil", "Form: Raw"],
+      ]);
+    });
+
+    it("still fails when the names cannot be read", async () => {
+      const db = new ImportBatchReadModelDb();
+      const failing: PgQueryable = {
+        query: async <Row>(sql: string, values?: readonly unknown[]) => {
+          if (sql.includes("FROM inventory_catalog_items")) throw new TypeError("connection lost");
+          return db.query<Row>(sql, values);
+        },
+      };
+      await expect(getImportBatch(failing, "imb_mixed", "acc_1")).rejects.toThrow("connection lost");
     });
 
     it("asks for each item once a page, and not at all when no row has one", async () => {
@@ -474,10 +517,7 @@ describe("inventory import batch read model queries", () => {
         "imb_mixed",
         "acc_1",
       );
-      expect(rows?.rows.map(names)).toEqual([
-        [null, null, null, null],
-        [null, null, null, null],
-      ]);
+      expect(rows?.rows.map(names)).toEqual([unnamed, unnamed]);
       expect(unmatched.namedItemIds).toEqual([]);
     });
 
@@ -485,7 +525,7 @@ describe("inventory import batch read model queries", () => {
       const db = new ImportBatchReadModelDb();
       db.catalogItems.push(card());
       const detail = await getImportBatch(db, "imb_mixed", "acc_1", undefined, { itemNames: false });
-      expect(names(detail?.rows[0])).toEqual([null, null, null, null]);
+      expect(names(detail?.rows[0])).toEqual(unnamed);
       expect(db.namedItemIds).toEqual([]);
     });
   });

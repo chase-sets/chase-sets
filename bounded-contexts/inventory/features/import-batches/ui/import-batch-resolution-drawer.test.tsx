@@ -62,6 +62,7 @@ function row(overrides: Partial<InventoryImportBatchRow> = {}): InventoryImportB
     product_id: null,
     selected_options: [],
     item_title: null,
+    item_language_code: null,
     item_subtitle: null,
     card_variant: null,
     product_summary: null,

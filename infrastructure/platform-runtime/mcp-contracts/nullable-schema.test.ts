@@ -86,6 +86,7 @@ describe("nullable MCP input schema vocabulary", () => {
       "identity.reactivate-account.input.reference",
       "identity.suspend-account.input.reference",
       "inventory.get-import-batch.output.rows[].card_variant",
+      "inventory.get-import-batch.output.rows[].item_language_code",
       "inventory.get-import-batch.output.rows[].item_subtitle",
       "inventory.get-import-batch.output.rows[].item_title",
       "inventory.get-import-batch.output.rows[].product_summary",

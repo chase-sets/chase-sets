@@ -25862,10 +25862,11 @@ fn imports_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> O
                     detail
                 }
                 "imb_names" => {
-                    let mut detail = import_batch("imb_names", "ready-to-commit", 6, 4, 2, 0);
+                    let mut detail = import_batch("imb_names", "ready-to-commit", 8, 6, 2, 0);
                     let named = |mut row: Value, printing: &str| {
                         row["catalog_item_id"] = json!("cat_card");
                         row["item_title"] = json!("Charizard");
+                        row["item_language_code"] = json!("en");
                         row["item_subtitle"] = json!("Base Set");
                         row["card_variant"] = json!(printing);
                         row
@@ -25878,17 +25879,29 @@ fn imports_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> O
                     let accepted = |n: u64| import_row(&format!("row_{n}"), n, "accepted", "resolved", Some("prd_1"), &[]);
                     let mut noted = named(accepted(2), "Parallel Set - Reverse Foil");
                     noted["product_summary"] = json!("Form: graded | Grading Company: psa | Grade: mint-9");
-                    noted["seller_sku"] = json!("CHAR-RH");
+                    // A CSV row with the seller's own SKU, as Inventory's native source reads it.
+                    let account = |mut row: Value, sku: &str| {
+                        row["seller_sku"] = json!(sku);
+                        row["external_reference"] = json!({
+                            "providerKey": "account", "externalKey": format!("sku:{}", sku.to_lowercase()), "displayName": null,
+                            "targetIntent": "account-sku",
+                        });
+                        row
+                    };
+                    noted["item_language_code"] = json!("ja");
                     noted["row_note"] = json!("blue binder");
                     let mut plain = named(from(accepted(1), "Charizard 4/102 | Near Mint"), "Standard Set");
                     plain["product_summary"] = json!("Form: Raw | Condition: Near Mint");
                     detail["rows"] = json!([
                         plain,
-                        noted,
+                        account(noted, "CHAR-RH"),
                         from(accepted(3), "Kadabra 081/167"),
                         accepted(4),
                         from(import_row("row_5", 5, "rejected", "unresolved", None, &["No match."]), "Alakazam 082/167"),
                         named(import_row("row_6", 6, "rejected", "resolved", None, &["Choose a condition."]), "Standard Set"),
+                        account(accepted(7), "KAD-81"),
+                        // The subtitle already says the printing.
+                        named(accepted(8), "BASE set"),
                     ]);
                     detail
                 }
@@ -26341,24 +26354,31 @@ async fn an_import_row_leads_with_its_matched_item_beside_the_sellers_own_text()
     let shown = text(&html);
     for row in [
         // Two printings of one card, told apart, each beside what the seller wrote.
-        "1 Charizard Base Set \u{b7} Standard Set \u{b7} Raw \u{b7} Near Mint In your import: Charizard 4/102 | Near Mint TCGplayer sku:7001 Passed",
-        "2 Charizard Base Set \u{b7} Parallel Set - Reverse Foil \u{b7} Graded \u{b7} PSA \u{b7} Mint 9 In your import: CHAR-RH \u{b7} blue binder Passed",
+        "1 Charizard English Base Set \u{b7} Standard Set \u{b7} Raw \u{b7} Near Mint In your import: Charizard 4/102 | Near Mint TCGplayer sku:7001 Passed",
+        "2 Charizard Japanese Base Set \u{b7} Parallel Set - Reverse Foil \u{b7} Graded \u{b7} PSA \u{b7} Mint 9 In your import: CHAR-RH \u{b7} blue binder Passed",
         // Matched, but Inventory does not have the item's name yet: the seller's text, or none to show.
         "3 Kadabra 081/167 TCGplayer sku:7001 Passed",
         "4 Row from your file Passed",
         // Not matched.
         "5 Alakazam 082/167 TCGplayer sku:7001 No match yet Needs you",
         // Matched to an item, with a condition still to choose.
-        "6 Charizard Base Set \u{b7} Standard Set Needs you",
+        "6 Charizard English Base Set \u{b7} Standard Set Needs you",
+        // Not named yet, with only the seller's SKU to go by.
+        "7 KAD-81 Passed",
+        "8 Charizard English Base Set Passed",
     ] {
         assert!(shown.contains(row), "{row}: {shown}");
     }
     assert!(!shown.contains("cat_card") && !shown.contains("prd_1"), "by name, not by id: {shown}");
+    assert!(!shown.contains("account sku") && !shown.contains("sku:char-rh"), "the seller's SKU as they wrote it: {shown}");
+    // Each fix says which row, and which item once it is known.
+    assert_eq!(html.matches(r#"aria-label="Fix row 6, Charizard""#).count(), 1, "{html}");
+    assert!(!html.contains(r#"aria-label="Fix row 5"#), "{html}");
 
     // The drawer names the row's item the same way.
     let (_, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_names?resolveRowId=row_6"), Some("seller"))).await;
     let drawer = text(html.split_once(r#"id="fix-dialog""#).unwrap().1.split_once("</dialog>").unwrap().0);
-    assert!(drawer.contains("Item Charizard Base Set \u{b7} Standard Set Quantity 2"), "{drawer}");
+    assert!(drawer.contains("Item Charizard English Base Set \u{b7} Standard Set Quantity 2"), "{drawer}");
     let (_, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_names?resolveRowId=row_5"), Some("seller"))).await;
     let drawer = text(html.split_once(r#"id="fix-dialog""#).unwrap().1.split_once("</dialog>").unwrap().0);
     assert!(drawer.contains("Item Alakazam 082/167 TCGplayer sku:7001 Quantity 2"), "{drawer}");
@@ -33113,6 +33133,7 @@ fn live_check(id: &str) -> Option<Value> {
             {
                 let mut row = listing("row_4", 4, "accepted", Some("prd_4"), &[], false);
                 row["item_title"] = json!("Ember Hound, Core Set");
+                row["item_language_code"] = json!("en");
                 row["card_variant"] = json!("Standard Set");
                 row
             },
@@ -33164,7 +33185,7 @@ async fn a_connector_check_shows_what_it_would_change_and_offers_nothing_to_appl
         "Quantity must be a whole number.",
         // A match leads with its name, beside the seller's listing; one without a name keeps the listing's.
         "1 Ember Hound 1 TCGplayer 7001 ",
-        "4 Ember Hound, Core Set Standard Set On TCGplayer: Ember Hound 4 TCGplayer 7004 ",
+        "4 Ember Hound, Core Set English Standard Set On TCGplayer: Ember Hound 4 TCGplayer 7004 ",
     ] {
         assert!(shown.contains(expected), "{expected}: {shown}");
     }
