@@ -102,7 +102,7 @@ describe("ordering order list page", () => {
     expect(markup).toContain("ORD-TESTREF1");
     expect(markup).toContain("Pending payment");
     expect(markup).not.toContain("pending-payment");
-    expect(markup).not.toContain("Seller payout");
+    expect(markup).not.toContain("Your payout");
     expect(markup).not.toContain("$22.99");
   });
 
@@ -121,7 +121,7 @@ describe("ordering order list page", () => {
 
     expect(markup).toContain("Charizard");
     expect(markup).toContain("Sale");
-    expect(markup).toContain("Seller payout");
+    expect(markup).toContain("Your payout");
     expect(markup).toContain("$22.99");
   });
 
@@ -158,6 +158,6 @@ describe("ordering order list page", () => {
       />,
     );
 
-    expect(markup).not.toContain("Seller payout");
+    expect(markup).not.toContain("Your payout");
   });
 });

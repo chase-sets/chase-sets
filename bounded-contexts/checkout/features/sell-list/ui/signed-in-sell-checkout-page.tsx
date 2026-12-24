@@ -27,6 +27,7 @@ import { formatMoney as formatMoneyDisplay, t } from "@chase-sets/localization";
 import type { CheckoutSellListLineRow } from "../read-model/queries";
 import type { SellListReadinessSnapshot } from "../domain/readiness";
 import { CheckoutPolicyLinks } from "../../sessions/ui/checkout-policy-links";
+import { sellItemCount } from "./sell-list-formatting";
 import type { SellListAttemptState } from "./sell-list-attempt-boundary";
 
 export type SignedInSellCheckoutRecoveryKind =
@@ -231,9 +232,7 @@ function SummaryPanel({
   return (
     <CheckoutSummaryPanel
       title={t("checkout.features.sellList.ui.signedInSellCheckoutPage.summary.title")}
-      subtitle={t("checkout.features.sellList.ui.signedInSellCheckoutPage.summary.subtitle", {
-        count: lines.length,
-      })}
+      subtitle={sellItemCount(lines)}
       status={t("checkout.features.sellList.ui.signedInSellCheckoutPage.summary.status")}
       statusTone="success"
       items={lines.map((line) => ({
@@ -269,7 +268,7 @@ function SummaryPanel({
       totalLabel={t("checkout.features.sellList.ui.signedInSellCheckoutPage.summary.estimated.payout")}
       total={total}
       currency="USD"
-      reassurance={t("checkout.features.sellList.ui.signedInSellCheckoutPage.summary.reassurance", { quantity })}
+      reassurance={t("checkout.features.sellList.ui.signedInSellCheckoutPage.summary.reassurance")}
     />
   );
 }
@@ -377,9 +376,7 @@ export function SignedInSellCheckoutPage({
           mobileSummary={
             <CheckoutMobileSummaryDisclosure
               label={t("checkout.features.sellList.ui.signedInSellCheckoutPage.mobile.summary")}
-              collapsedSummary={t("checkout.features.sellList.ui.signedInSellCheckoutPage.mobile.summary.collapsed", {
-                count: lines.length,
-              })}
+              collapsedSummary={sellItemCount(lines)}
               total={estimatedTotal}
             >
               <SummaryPanel lines={lines} readiness={readiness} total={estimatedTotal} />
@@ -457,16 +454,6 @@ export function SignedInSellCheckoutPage({
                       t("checkout.features.sellList.ui.signedInSellCheckoutPage.edit.payout"),
                       () => setEditingSection("payout"),
                     )}
-                  />
-                ) : null}
-                {actionState?.status !== "error" ? (
-                  <CheckoutSavedInfoRow
-                    icon="shield"
-                    label={t("checkout.features.sellList.ui.signedInSellCheckoutPage.seller.readiness.title")}
-                    value={t(
-                      "checkout.features.sellList.ui.signedInSellCheckoutPage.seller.readiness.not.yet.assessed",
-                    )}
-                    supportingText={t("checkout.features.sellList.ui.signedInSellCheckoutPage.seller.readiness.detail")}
                   />
                 ) : null}
                 {labelSelected ? (
@@ -698,6 +685,9 @@ export function SignedInSellCheckoutPage({
                 />
                 <Text size="sm" tone="secondary">
                   {t("checkout.features.sellList.ui.signedInSellCheckoutPage.side.effect.boundary")}
+                </Text>
+                <Text size="sm" tone="secondary">
+                  {t("checkout.features.sellList.ui.signedInSellCheckoutPage.seller.readiness.detail")}
                 </Text>
               </CheckoutFormSection>
 

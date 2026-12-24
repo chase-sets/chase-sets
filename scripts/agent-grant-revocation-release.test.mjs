@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
@@ -8,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import {
+  ADMITTED_DIGEST_LIMIT,
   admissionResources,
   captureServingSet,
   failureCategory,
@@ -112,13 +114,15 @@ describe("revocation release CLI decisions", () => {
     logs = "",
     childDiagnostic = null,
     leftovers = [],
+    floorDigests = [minimumDigest],
+    servingDigest = imageDigest,
   } = {}) {
     let floor = absent
       ? null
       : admissionResources({
           namespace: "synthetic",
           minimumCommit,
-          imageDigests: [minimumDigest],
+          imageDigests: floorDigests,
           frozen: true,
         })[0];
     const applied = [];
@@ -129,7 +133,7 @@ describe("revocation release CLI decisions", () => {
     const pods = {
       items: ["platform-api", "platform-worker"].map((role) => ({
         metadata: { name: `synthetic-${role}`, namespace: "synthetic", uid: `synthetic-uid-${role}` },
-        spec: { containers: [{ name: role, image: `registry.example/synthetic@${imageDigest}` }] },
+        spec: { containers: [{ name: role, image: `registry.example/synthetic@${servingDigest}` }] },
         status: {
           phase: "Running",
           containerStatuses: [
@@ -137,7 +141,7 @@ describe("revocation release CLI decisions", () => {
               name: role,
               ready: true,
               state: { running: {} },
-              imageID: `registry.example/synthetic@${imageDigest}`,
+              imageID: `registry.example/synthetic@${servingDigest}`,
             },
           ],
         },
@@ -312,6 +316,28 @@ describe("revocation release CLI decisions", () => {
       }
     },
   );
+  it("prepare keeps the serving digest when a full floor drops its oldest one", async () => {
+    // A floor stored by an earlier version is in hash order, so the serving release can be the first to drop.
+    const floorDigests = Array.from(
+      { length: ADMITTED_DIGEST_LIMIT },
+      (_, index) => `sha256:${index.toString(16).padStart(64, "0")}`,
+    );
+    const f = fixture({ floorDigests, servingDigest: floorDigests[0] });
+    await main(args("prepare"), f);
+    expect(JSON.parse(policies(f)[0].metadata.annotations["chase-sets.com/revocation-image-digests"])).toEqual([
+      ...floorDigests.slice(2),
+      floorDigests[0],
+      imageDigest,
+    ]);
+  });
+  it("prepare does not admit a serving digest that the floor never listed", async () => {
+    const f = fixture({ servingDigest: `sha256:${"c".repeat(64)}` });
+    await main(args("prepare"), f);
+    expect(JSON.parse(policies(f)[0].metadata.annotations["chase-sets.com/revocation-image-digests"])).toEqual([
+      minimumDigest,
+      imageDigest,
+    ]);
+  });
   it("check-rollback allows a floor-compatible commit without writes", async () => {
     const f = fixture();
     await main(args("check-rollback"), f);
@@ -945,6 +971,53 @@ describe("revocation-floor serving membership and admission", () => {
     expect(permanent.spec.validations[0].expression).toContain(imageDigest);
     expect(permanent.spec.validations[0].expression).toContain("c.image.endsWith('@' + d)");
     expect(permanent.metadata.annotations["chase-sets.com/revocation-minimum-commit"]).toBe(input.minimumCommit);
+  });
+  it("keeps the newest digests, and a full floor fits the Kubernetes annotation limit", () => {
+    const digest = (index) => `sha256:${index.toString(16).padStart(64, "0")}`;
+    const releases = Array.from({ length: ADMITTED_DIGEST_LIMIT + 2 }, (_, index) => digest(index));
+    const floor = (imageDigests) =>
+      admissionResources({
+        namespace: "chase-sets-platform",
+        minimumCommit: "a".repeat(40),
+        imageDigests,
+        frozen: false,
+      })[0];
+    const admitted = (policy) => JSON.parse(policy.metadata.annotations["chase-sets.com/revocation-image-digests"]);
+
+    // Releasing the oldest digest again makes it the newest, so the next two oldest are dropped instead.
+    const full = floor([...releases, digest(0)]);
+    expect(admitted(full)).toEqual([...releases.slice(3), digest(0)]);
+    expect(full.spec.validations[0].expression).not.toContain(digest(2));
+    expect(full.spec.validations[0].expression).toContain(digest(3));
+    expect(admitted(floor(admitted(full)))).toEqual(admitted(full));
+
+    // `kubectl apply` adds the whole object as one more annotation.
+    const annotations = {
+      ...full.metadata.annotations,
+      "kubectl.kubernetes.io/last-applied-configuration": `${JSON.stringify(full)}\n`,
+    };
+    const bytes = Object.entries(annotations).reduce((total, [key, value]) => total + key.length + value.length, 0);
+    expect(bytes).toBeLessThan(256 * 1024 * 0.9);
+  });
+  it("drops no release appended after a floor that an earlier version stored in hash order", () => {
+    const digest = (label) => `sha256:${createHash("sha256").update(label).digest("hex")}`;
+    const admitted = (imageDigests) =>
+      JSON.parse(
+        admissionResources({ namespace: "synthetic", minimumCommit: "a".repeat(40), imageDigests, frozen: false })[0]
+          .metadata.annotations["chase-sets.com/revocation-image-digests"],
+      );
+    // Staging held 707 digests, sorted by hash, when the bound was added.
+    const legacy = Array.from({ length: 707 }, (_, index) => digest(`legacy-${index}`)).sort();
+    const appended = [];
+    let floor = legacy;
+    while (appended.length < ADMITTED_DIGEST_LIMIT) {
+      appended.push(digest(`release-${appended.length}`));
+      floor = admitted([...floor, appended.at(-1)]);
+      const keptLegacy = Math.min(legacy.length, ADMITTED_DIGEST_LIMIT - appended.length);
+      // Nothing is dropped before 293 newer releases follow, and then only from the legacy block.
+      if (floor.length !== keptLegacy + appended.length) throw new Error(`unexpected size after ${appended.length}`);
+    }
+    expect(floor).toEqual(appended);
   });
 });
 

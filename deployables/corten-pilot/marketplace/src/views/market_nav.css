@@ -425,6 +425,14 @@
   color: var(--color-background);
   box-shadow: var(--shadow-sm);
 }
+/* A section or a closed menu that holds the current page: the page canvas marks the page's own link. */
+@media (forced-colors: active) {
+  .slot[aria-current="location"] > .tab:not(:focus-visible),
+  .group:has([aria-current="page"]) > .tab:not(:focus-visible) {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
   .tab[aria-current="page"] .mark,
   .group[open] .mark {

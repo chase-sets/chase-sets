@@ -96,12 +96,11 @@ async function market(page) {
   const m = await market(page);
   const sellers = new Set(buyable.map((l) => l.account_id)).size;
   check(
-    m.label === "Lowest ask" && m.price === usd(buyable[0].price_amount),
-    `the lowest ask is the API's best listing (${m.price})`,
+    m.label === "Lowest price" && m.price === usd(buyable[0].price_amount),
+    `the lowest price is the API's best listing (${m.price})`,
   );
   check(
-    m.facts.join("|") ===
-      `${buyable.reduce((n, l) => n + available(l), 0)}|${buyable.length} listings|${sellers} sellers`,
+    m.facts.join("|") === `${buyable.reduce((n, l) => n + available(l), 0)}|${buyable.length}|${sellers}`,
     `the facts (${m.facts.join(", ")})`,
   );
   check(

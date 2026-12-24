@@ -280,6 +280,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/catalog/features/reference-data/read-model/reference-data-runner",
   "bounded-contexts/catalog/features/scope-registry/read-model/scope-registry-runner",
   "bounded-contexts/catalog/features/source-observations/read-model/source-observation-runner",
+  "bounded-contexts/channels/features/connection-health/api/connection-health-runner",
   "bounded-contexts/channels/features/connections/read-model/connection-runner",
   "bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner",
   "bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner",
@@ -413,6 +414,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/payments/features/wallet-funding/read-model/wallet-funding-runner",
   "bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-interest-runner",
   "bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner",
+  "bounded-contexts/platform-operations/features/insights-dashboards/read-model/gmv-reconciliation-runner",
   "bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner",
   "bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner",
   "bounded-contexts/platform-operations/features/platform-feedback/read-model/platform-feedback-runner",
@@ -421,6 +423,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/platform-operations/features/support-requests/read-model/cleanup-locator-runner",
   "bounded-contexts/platform-operations/features/reported-content/read-model/reported-content-runner",
   "bounded-contexts/platform-operations/features/risk-alerts/read-model/risk-alert-runner",
+  "bounded-contexts/platform-operations/features/seller-compliance-cohorts/read-model/cohort-sweep-runner",
   "bounded-contexts/platform-operations/features/seller-compliance-sales/read-model/seller-compliance-sales-runner",
   "bounded-contexts/platform-operations/features/support-requests/integrations/source/affected-line-amount-runner",
   "bounded-contexts/platform-operations/features/support-requests/integrations/source/order-source-runner",
@@ -445,6 +448,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner",
   "bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner",
   "bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner",
+  "bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner",
   "bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner",
   "bounded-contexts/settlement/features/protection-coverage/integrations/coverage-command-runner",
   "bounded-contexts/settlement/features/protection-coverage/read-model/coverage-runner",
@@ -469,6 +473,7 @@ export const categoryHostImageCrates = Object.freeze([
   "infrastructure/platform-policy/native-projection-runner",
   "infrastructure/platform-runtime/native",
   "deployables/platform-worker/native",
+  "infrastructure/stripe-connect/native",
 ]);
 // Any file in those crates except build output under a target directory.
 const categoryHostImagePatterns = categoryHostImageCrates.map(

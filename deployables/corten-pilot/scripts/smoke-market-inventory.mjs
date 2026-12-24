@@ -17,8 +17,7 @@ const [
 ] = process.argv.slice(2);
 const list = `${base}/account/inventory`;
 const text = {
-  ready: "Inventory changes are ready.",
-  confirmed: "The original Inventory change is confirmed.",
+  confirmed: "Your inventory change is saved.",
   unverified: "Inventory item update could not be verified.",
   pending: "Inventory item is still updating",
   choose: "Choose the catalog item from the visible search results.",
@@ -76,6 +75,8 @@ async function context(javaScriptEnabled, viewport) {
   return { ctx, page, problems };
 }
 
+/** What the page says about the last change: nothing when there is none. */
+const writeStatus = (page) => page.locator("#recovery [role=status]").textContent();
 /** The list as the page's data client reads it. */
 async function screen(page) {
   const answer = await page.request.get(list, { headers: { accept: "application/json" } });
@@ -146,7 +147,7 @@ async function keptLedgerScroll(page, before) {
   await page.goto(list);
   await page.waitForFunction(() => /** @type {any} */ (window).__hydratedAt > 0);
   check((await page.locator("h1").textContent()) === "Inventory", "the page renders in the shell");
-  check((await page.getByText(text.ready).count()) === 1, "nothing to confirm on a fresh page");
+  check((await writeStatus(page)) === "", "nothing to confirm on a fresh page");
   const data = await screen(page);
   const rows = page.locator("table tbody tr");
   check(data.items.items.length > 0, `the API has items (${data.items.total})`);
@@ -263,7 +264,7 @@ async function keptLedgerScroll(page, before) {
   check(reads.includes(`${stockItem}?ledgerKind=adjusted`), "filtering from the receipt reads the canonical page");
   check(
     new URL(page.url()).search === "?ledgerKind=adjusted" &&
-      (await page.getByText(text.ready).count()) === 1 &&
+      (await writeStatus(page)) === "" &&
       (await page.getByText(text.confirmed).count()) === 0,
     "filtering a receipt page clears its write status",
   );
@@ -325,7 +326,7 @@ async function keptLedgerScroll(page, before) {
   await landed(page, null, created, (i) => i.available_quantity === 1 && i.total_quantity === 1);
   const pageSaid = page
     .locator('[role="status"], [role="alert"]')
-    .filter({ hasText: /recorded as sold|could not be verified/ });
+    .filter({ hasText: /still available|confirm how many are left/ });
   await pageSaid.first().waitFor();
   check(
     (await pageSaid.count()) > 0,
@@ -350,10 +351,10 @@ async function keptLedgerScroll(page, before) {
   // The list reads the item again after the sale's receipt, so it says what the sale did.
   const said = page
     .locator('[role="status"], [role="alert"]')
-    .filter({ hasText: /recorded as sold|could not be verified/ });
+    .filter({ hasText: /still available|confirm how many are left/ });
   await said.first().waitFor();
   const message = (await said.first().textContent()) ?? "";
-  const done = "Completed: 1 units recorded as sold. Authoritative available quantity: 0.";
+  const done = "1 sold. 0 still available.";
   if (message.includes(done)) check(true, "the list says what the sale did, read again after it");
   else {
     // As marketplace's list does, a read after the sale's receipt that fails says the result could
@@ -369,7 +370,7 @@ async function keptLedgerScroll(page, before) {
         })
       : null;
     check(
-      message.includes("could not be verified") && read?.status() === 503,
+      message.includes("confirm how many are left") && read?.status() === 503,
       `the list says it could not verify the sale only while the API has not caught up (${read?.status()}): ${message}`,
     );
   }

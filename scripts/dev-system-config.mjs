@@ -152,8 +152,8 @@ const devPostgresCaName = "CHASE_SETS_DEV_POSTGRES_CA";
 
 /**
  * Points the worker at the host it built and at the sandbox's own databases over verified TLS: the
- * Catalog, Collections, Discovery, Inventory, Marketplace, Settlement and control owners, each with its
- * own role, as a deployed host binds them.
+ * control owner and those of the contexts it works on, each with its own role, as a deployed host binds
+ * them.
  */
 export function devDiscoveryHostWorkerEnv({ binary, ca, sandbox }) {
   if (!path.isAbsolute(binary) || !path.isAbsolute(ca))
@@ -170,6 +170,7 @@ export function devDiscoveryHostWorkerEnv({ binary, ca, sandbox }) {
   // The owners of the groups and jobs named below.
   const owners = [
     "catalog",
+    "channels",
     "collections",
     "customer-feedback",
     "discovery",
@@ -189,7 +190,7 @@ export function devDiscoveryHostWorkerEnv({ binary, ca, sandbox }) {
     WORKER_DISCOVERY_PICKER_HOST: "native",
     WORKER_NATIVE_PROJECTION_GROUPS: "allocation",
     WORKER_NATIVE_JOBS:
-      "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,customer-feedback.attention-digest,platform-operations.support-request-deadline-sweep,durable-jobs.retention",
+      "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,customer-feedback.attention-digest,platform-operations.support-request-deadline-sweep,platform-operations.gmv-reconciliation,platform-operations.seller-compliance-cohort-sweep,channels.connector-liveness-sweep,durable-jobs.retention",
     WORKER_DISCOVERY_HOST_BINARY: binary,
     CHASE_SETS_DEV_POSTGRES_CA: ca,
     ...Object.fromEntries(owners),

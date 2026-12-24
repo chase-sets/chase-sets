@@ -124,8 +124,8 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
-/* The heading sits beside the choices only once each choice still has room for a line of text. */
-@media (min-width: 64rem) {
+/* The heading stands beside the choices only where it leaves each of them a readable line. */
+@media (min-width: 72rem) {
   .orientation-rail {
     grid-template-columns: minmax(12rem, 0.32fr) minmax(0, 1fr);
     align-items: center;
