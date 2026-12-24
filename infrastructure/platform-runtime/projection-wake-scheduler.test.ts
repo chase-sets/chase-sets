@@ -805,6 +805,7 @@ describe("delegated projection wakes", () => {
       vi.useFakeTimers();
       try {
         const f = blockedRebuild({ dispatch: { now: () => 0 } });
+        f.port.run.mockImplementation(async () => f.applied(f.state.position));
         const onFailure = vi.fn();
         const outcomes: string[] = [];
         const pump = startProjectionDispatchPump({
