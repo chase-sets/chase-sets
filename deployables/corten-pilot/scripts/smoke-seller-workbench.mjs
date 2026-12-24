@@ -602,7 +602,7 @@ async function largeCatalog(page, width, theme, js) {
   const selection = page.locator("main input[name=listingIds]");
   await expect(selection).toHaveCount(250);
   await expect(page.getByText("Page 799 of 800", { exact: true })).toBeVisible();
-  await expect(page.getByText("160000", { exact: true })).toBeVisible();
+  await expect(page.getByText("160,000", { exact: true })).toBeVisible();
   const figures = health.locator("dd:visible");
   const clipped = await figures.evaluateAll((nodes) =>
     nodes

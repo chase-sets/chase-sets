@@ -9353,7 +9353,7 @@ async fn report_review_is_received_once_refused_in_its_open_dialog_and_a_visitor
     // Reported already: the page, saying so, with the button off.
     let (status, _, html) = pilot.send(post(report, "other", &keyed("reason=other&details="), false)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
-    assert!(text(&html).contains("This account already reported this review."), "{html}");
+    assert!(text(&html).contains("You already reported this review."), "{html}");
 
     // A reason that is not one, too many reports, and one the API refuses: the dialog drawn open
     // with what was sent.
@@ -15358,7 +15358,7 @@ async fn the_offer_matches_show_the_snapshot_and_each_match_with_its_actions() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     for words in [
-        "Offer Matches Buyers' offers on things you list or have in stock, next to your price.",
+        "Offer Matches Buyers&#39; offers on things you list or have in stock, next to your price.",
         "Offers 4 You can fill now 1 At or above your price 0 Best match 88.79% of your price",
         "Pikachu Jungle 60/64 Raw Excellent You have enough",
         "Your listing or stock From your listing $19.99 2 of 2 for sale Offer $17.75 each Collector Zero",
@@ -15468,7 +15468,7 @@ async fn an_offer_matchs_page_shows_its_terms_and_an_unknown_one_is_not_found() 
         "Open You have enough $17.75 each $2.24 below your price (88.79%)",
         "Buyer Collector Zero",
         "What you would be paid Offer price $17.75 each Sales fee $1.30 You get, each $16.45 After sales fees, before shipping and order protection. Fees checked ",
-        "You earn 5% of the offer's value toward shipping.",
+        "You earn 5% of the offer&#39;s value toward shipping.",
         "Nothing is sold until you confirm there.",
         "Add to Sell List Decline",
     ] {
@@ -17609,7 +17609,7 @@ async fn recommendations_are_for_a_seller_with_pricing_view_and_their_actions_ne
         "Japanese",
         "New",
         "Applied",
-        "Change the listing's price",
+        "Change the listing&#39;s price",
         "Based on buyer offers",
         "$12.50",
         "Lowest listing: $11.99",
@@ -22417,7 +22417,7 @@ async fn a_review_list_stands_in_for_reviews_it_cannot_show_and_filters_by_role(
     assert!(html.contains("Review by Binder Bob") && html.contains("About acc_seller"), "{html}");
     assert!(html.contains("Review withdrawn") && html.contains("Removed by Chase Sets"), "{html}");
     assert!(html.contains("This review is paused while support reviews the order."), "held: {html}");
-    assert!(html.contains("This review isn't public yet"), "{html}");
+    assert!(html.contains("This review isn&#39;t public yet"), "{html}");
     assert!(html.contains("Open review") && html.contains("/account/reviews/rev_good"), "{html}");
     assert!(!html.contains("report-review-dialog-rev_withdrawn") && !html.contains("report-review-dialog-rev_pending"));
     assert!(
