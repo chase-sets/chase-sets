@@ -2349,8 +2349,10 @@ describe("Platform Deploy staging recovery", () => {
     expect(output).toContain(`image=${repository}:pr-1-head`);
     expect(calls).toContain(`git fetch --quiet --no-tags --depth=13 origin ${"e".repeat(40)}`);
     expect(calls).toContain("git rev-list --first-parent --skip=1 --max-count=12 HEAD");
-    const cache = present ? `--cache-from type=registry,ref=${second} ` : "";
-    expect(calls).toContain(`docker buildx build --pull ${cache}--push --tag ${repository}:pr-1-head .`);
+    const cache = present ? second : `${repository}:none`;
+    expect(calls).toContain(
+      `docker buildx build --pull --cache-from type=registry,ref=${cache} --push --tag ${repository}:pr-1-head .`,
+    );
     expect(calls.includes(`inspect ${first}`)).toBe(fetchStatus === 0);
     expect(calls.includes(`inspect ${third}`)).toBe(fetchStatus === 0 && !present);
   });

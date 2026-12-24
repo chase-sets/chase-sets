@@ -187,6 +187,8 @@ jobs:
           set -euo pipefail
           docker buildx build \
             --pull \
+            --cache-from type=gha,scope=platform-image \
+            --cache-to type=gha,scope=platform-image,mode=max \
             --load \
             --tag chase-sets-platform:compose-smoke \
             .
