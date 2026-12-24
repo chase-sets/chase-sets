@@ -23,11 +23,14 @@ once its minute is over. The operation id names the work and the offer, so an of
 - An accepted offer is left alone without checking its evidence snapshot. The incumbent checks it first and throws if
   it does not read.
 - Halfway through its time a pass stops taking offers and records how far it came, so the work goes on after that
-  offer. The incumbent has no limit of its own.
+  offer. If it had taken none yet, it records nothing and the work is claimed again once its minute is over. The
+  incumbent has no limit of its own.
 - Work whose Product is not that of an offer it took is refused. The page says it is, so the two can differ only while
   the offer projection is wrong.
 - A claim, or the last record of the work, that meets another writer fails the pass. The incumbent counts a claim lost
   that way as nothing done.
-- Work available from a time that only a JavaScript engine could read is refused. A Market Price dated outside the years
-  0 to 9999 fails the pass, where the incumbent holds the offer.
+- Work whose last fact lacks its Product, offer or status, or is available from a time that only a JavaScript engine
+  could read, is refused before it is claimed. It stays first in line, so no Product's work goes on until its stream is
+  repaired. Every writer records these fields. The incumbent claims such work and closes it without taking an offer.
+- A Market Price dated outside the years 0 to 9999 fails the pass, where the incumbent holds the offer.
 - The recovery runs in one transaction, with its cursor locked.

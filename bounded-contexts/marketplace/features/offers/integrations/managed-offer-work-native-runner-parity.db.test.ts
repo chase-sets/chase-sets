@@ -921,6 +921,28 @@ it.skipIf(!config)(
         await work("wrk_j", "cat_g3");
         await both("j-handed-back", "work");
         console.info("j: handover and handback");
+
+        // Past half its time the native pass takes no more offers and records how far
+        // it came, and the next goes on from there. The incumbent has no such limit,
+        // so only the offers' own facts are the same in the end.
+        const slow = ["off_k1", "off_k2", "off_k3"];
+        await policy("bop_k", { product: "cat_k", offers: Object.fromEntries(slow.map((id) => [id, {}])) });
+        for (const id of slow) await offer("cat_k", { id, policy: "bop_k" });
+        await price("cat_k", "11.00");
+        await work("wrk_k", "cat_k");
+        await project();
+        await comeDue();
+        await native.query(`CREATE FUNCTION slow_offer() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(11); RETURN NEW; END';
+          CREATE TRIGGER slow_offer BEFORE INSERT ON event_store_events FOR EACH ROW WHEN (NEW.event_type='marketplace.offer.managed-evaluated') EXECUTE FUNCTION slow_offer()`);
+        note("k-cut-short", [await probe("work"), await news()].join(" | "));
+        await native.query("DROP TRIGGER slow_offer ON event_store_events; DROP FUNCTION slow_offer()");
+        await project();
+        await comeDue();
+        note("k-went-on", [await probe("work"), await ts("work"), await news()].join(" | "));
+        const slowFacts = async (db: PgQueryable) =>
+          (await events(db)).filter((event) => String(event.stream_id).startsWith("marketplace.offer-off_k"));
+        expect(await slowFacts(native)).toEqual(await slowFacts(inc));
+        console.info("k: a pass out of time");
       });
       console.info("receipts", JSON.stringify(receipts, null, 1));
       expect(receipts).toEqual(RECEIPTS);
@@ -995,4 +1017,6 @@ const RECEIPTS: string[] = [
   "j-incumbent=processed 0",
   "j-native-waits=not due",
   "j-handed-back=ran 3 3 1 | processed 1 | claimed; took 1 to off_g101, completed",
+  "k-cut-short=ran 5 3 2 | claimed; off_k1 11.00; off_k2 11.00; took 2 to off_k2, pending",
+  "k-went-on=ran 3 3 2 | processed 3 | claimed; off_k3 11.00; took 1 to off_k3, completed",
 ];
