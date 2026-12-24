@@ -341,6 +341,15 @@
     transparent 73%
   );
 }
+/* Forced colors put a solid block behind each line of text, so the art would show in strips between them. */
+@media (forced-colors: active) {
+  .sky {
+    display: none;
+  }
+  .window {
+    border: 1px solid CanvasText;
+  }
+}
 .pitch {
   position: relative;
   width: 57%;
