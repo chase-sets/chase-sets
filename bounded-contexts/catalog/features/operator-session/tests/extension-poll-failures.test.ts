@@ -3,6 +3,7 @@ import { createOperatorBackground, type OperatorAdapters } from "../domain/exten
 import { isStatus, operatorOrigins, type OperatorEnvironment, type OperatorStatus } from "../domain/extension/protocol";
 import { emptyOperatorRecord, operatorFailureKey, operatorRecordKey } from "../domain/extension/record";
 import { parseSealedAnswer } from "../domain/extension/sealed-products/answer-contract";
+import { detail, page, response, selection } from "./extension/sealed-products/fixture";
 
 const grants = { staging: "A".repeat(43), production: "B".repeat(42) + "E" } as const;
 const secret = "https://provider.invalid/?token=synthetic-secret";
@@ -231,6 +232,26 @@ describe("a dispatch that throws", () => {
     expect(h.answers).toHaveLength(1);
     expect(await codes(worker)).toEqual(["poll-exception"]);
     expect(await codes(h.start())).toEqual(["poll-exception"]);
+  });
+
+  it("sends nothing more once it breaks after uploading part of a sealed set", async () => {
+    const h = harness();
+    const { productLineId, setId, setName } = selection();
+    h.next.staging = () => envelope({ ...sealed, productLineId, setNameId: setId, searchName: setName });
+    // Catalog takes the one part, then asks for a pause at the manifest, which cannot be stored.
+    h.reply.answer = () =>
+      h.answers.length === 1
+        ? Response.json({ kind: "part", partIndex: 0 })
+        : new Response(null, { status: 503, headers: { "Retry-After": "600" } });
+    h.refusePairingWriteOnce();
+    const worker = h.start({
+      sealedProducts: async (request) =>
+        response(request.endpoint === "search" ? page(0, 1) : { ...detail(), productId: request.productId }),
+    });
+    await worker.pollObservations();
+    // Catalog refuses a failure after a part, so it closes the job when the attempt runs out.
+    expect(h.answers.map(({ body }) => (body as { kind?: string }).kind ?? "part")).toEqual(["part", "complete"]);
+    expect(await codes(h.start())).toEqual(["dispatch-exception"]);
   });
 
   it("is not carried over to a new pairing", async () => {
