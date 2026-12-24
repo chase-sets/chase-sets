@@ -2976,9 +2976,10 @@ describe("inventory capacity recovery", () => {
     await expect(fresh.create("lst_too_many", 2)).rejects.toThrow(over);
   });
 
-  it("refuses a draft raise that a publish overtakes, so it cannot skip the stock check", async () => {
+  it("checks stock for a draft raise that a publish overtakes", async () => {
     const f = fixture(2);
     const seller = { accountId: "acc_seller", listingId: "lst_overtaken" };
+    const over = "Active listing quantity caps cannot exceed current sellable inventory.";
     await f.services.createListing(
       listingTestCommand("listing.create", {
         accountId: "acc_seller" as never,
@@ -3003,7 +3004,7 @@ describe("inventory capacity recovery", () => {
         }),
         context,
       ),
-    ).rejects.toMatchObject({ code: "concurrency_conflict" });
+    ).rejects.toThrow(over);
     expect(await f.services.loadListingState("lst_overtaken")).toMatchObject({ status: "active", quantityCap: 2 });
   });
 

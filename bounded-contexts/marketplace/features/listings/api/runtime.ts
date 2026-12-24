@@ -1031,6 +1031,20 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     return Boolean(error && typeof error === "object" && "code" in error && error.code === "concurrency_conflict");
   }
 
+  /**
+   * Runs a command whose stream moved after it was read again, from the new state. Each pass starts from the
+   * attempt's own receipt, so a send that already committed is answered, not repeated.
+   */
+  async function decidedAgainOnConflict<Result>(decide: () => Promise<Result>): Promise<Result> {
+    for (let pass = 0; ; pass += 1) {
+      try {
+        return await decide();
+      } catch (error) {
+        if (!isConcurrencyConflict(error) || pass === 4) throw error;
+      }
+    }
+  }
+
   async function discoverInventoryListingIds(inventoryItemId: string): Promise<readonly string[]> {
     const listingIds = new Set<string>();
     let afterGlobalPosition: GlobalPosition | undefined;
@@ -2802,55 +2816,57 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         { listingId: params.listingId, quantityCap: params.quantityCap, purchaseLimits: params.purchaseLimits ?? null },
         params.listingId,
       );
-      return runListingAttempt(
-        deps.eventStore,
-        attempt,
-        (receipt) => ({ listingId: params.listingId, version: receipt.version }),
-        async () => {
-          const streamId = `marketplace.listing-${params.listingId}`;
-          const { state: listing, version: decidedVersion } = await repository.load(streamId);
-          if (listing.listingId === null || listing.accountId !== params.accountId) {
-            throw new MarketplaceListingDomainError("listing-not-found", "Listing not found.");
-          }
-          assertNativeListingCommand(listing);
-          assert(listing.priceAmount, "Listing price is missing.");
-          const addedUnitCount = Math.max(0, params.quantityCap - listing.quantityCap);
-          const quote = addedUnitCount > 0 ? await quoteListingTerms(params.accountId, listing.priceAmount) : null;
-          if (quote) {
-            assertConfirmedFeeQuote(params.feeQuoteFingerprint, quote);
-          }
-          // A paused Listing can go back on sale partly sold, so its added units, and the fee terms they lock,
-          // need stock now. A draft's whole cap is checked when it is published.
-          if (addedUnitCount > 0 && listing.status === "paused") {
-            assert(listing.inventoryItemId, "Listing inventory item is missing.");
-            const supply = await getInventoryItemSupply(deps.db, listing.inventoryItemId, params.accountId);
-            assertActiveListingCapacity(
-              [{ status: "active", quantityCap: params.quantityCap }],
-              supply?.available_quantity ?? 0,
-              true,
-            );
-          }
+      return decidedAgainOnConflict(() =>
+        runListingAttempt(
+          deps.eventStore,
+          attempt,
+          (receipt) => ({ listingId: params.listingId, version: receipt.version }),
+          async () => {
+            const streamId = `marketplace.listing-${params.listingId}`;
+            const { state: listing, version: decidedVersion } = await repository.load(streamId);
+            if (listing.listingId === null || listing.accountId !== params.accountId) {
+              throw new MarketplaceListingDomainError("listing-not-found", "Listing not found.");
+            }
+            assertNativeListingCommand(listing);
+            assert(listing.priceAmount, "Listing price is missing.");
+            const addedUnitCount = Math.max(0, params.quantityCap - listing.quantityCap);
+            const quote = addedUnitCount > 0 ? await quoteListingTerms(params.accountId, listing.priceAmount) : null;
+            if (quote) {
+              assertConfirmedFeeQuote(params.feeQuoteFingerprint, quote);
+            }
+            // A paused Listing can go back on sale partly sold, so its added units, and the fee terms they lock,
+            // need stock now. A draft's whole cap is checked when it is published.
+            if (addedUnitCount > 0 && listing.status === "paused") {
+              assert(listing.inventoryItemId, "Listing inventory item is missing.");
+              const supply = await getInventoryItemSupply(deps.db, listing.inventoryItemId, params.accountId);
+              assertActiveListingCapacity(
+                [{ status: "active", quantityCap: params.quantityCap }],
+                supply?.available_quantity ?? 0,
+                true,
+              );
+            }
 
-          const command = {
-            type: "UpdateListingQuantityCap",
-            quantityCap: params.quantityCap,
-            purchaseLimits: params.purchaseLimits,
-            addedUnitsFeeLock: quote ? feeLockFromMarketplaceTermsQuote(addedUnitCount, quote) : null,
-          } as const satisfies MarketplaceListingCommand;
-          const version =
-            listing.status === "active"
-              ? await commitCapacityBoundListingCommand(params.listingId, params.accountId, command, context, attempt)
-              : // Bound to the version read above: a publish in between must not skip the stock check.
-                (
-                  await appendAttemptCommand(
-                    listingOwner,
-                    { streamId, command, context, expectedVersion: decidedVersion },
-                    attempt,
-                  )
-                ).version;
+            const command = {
+              type: "UpdateListingQuantityCap",
+              quantityCap: params.quantityCap,
+              purchaseLimits: params.purchaseLimits,
+              addedUnitsFeeLock: quote ? feeLockFromMarketplaceTermsQuote(addedUnitCount, quote) : null,
+            } as const satisfies MarketplaceListingCommand;
+            const version =
+              listing.status === "active"
+                ? await commitCapacityBoundListingCommand(params.listingId, params.accountId, command, context, attempt)
+                : // Bound to the version read above: a publish in between must not skip the stock check.
+                  (
+                    await appendAttemptCommand(
+                      listingOwner,
+                      { streamId, command, context, expectedVersion: decidedVersion },
+                      attempt,
+                    )
+                  ).version;
 
-          return { listingId: params.listingId, version };
-        },
+            return { listingId: params.listingId, version };
+          },
+        ),
       );
     },
     updateListingPurchaseLimits: async (params, context) => {
@@ -2887,7 +2903,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         params.listingId,
       );
       const streamId = `marketplace.listing-${params.listingId}`;
-      const setOnce = () =>
+      // The formats are resolved for the Listing as read.
+      return decidedAgainOnConflict(() =>
         runListingAttempt(
           deps.eventStore,
           attempt,
@@ -2929,16 +2946,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
             );
             return { listingId: params.listingId, version: result.version };
           },
-        );
-      // The formats are resolved for the Listing as read, so a Listing that moved is read and decided again.
-      // Each pass starts from the attempt's own receipt, so a send that already committed is answered, not repeated.
-      for (let pass = 0; ; pass += 1) {
-        try {
-          return await setOnce();
-        } catch (error) {
-          if (!isConcurrencyConflict(error) || pass === 4) throw error;
-        }
-      }
+        ),
+      );
     },
     publishListing: async (params, context) => {
       // Repricing-engine keys keep their shipped already-active no-op and carry no attempt.
