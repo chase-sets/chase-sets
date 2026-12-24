@@ -51,7 +51,7 @@
   "page.list.without.managing.inventory": "List without managing inventory first",
   "page.advanced.inventory.selected": "Advanced inventory selected",
   "page.the.listing.will.use.this.inventory": "The listing will use this inventory item's product, location, and available quantity.",
-  "page.shipping.measure.missing": "Shipping measure missing",
+  "page.shipping.measure.missing": "Shipping size missing",
   "page.search.catalog": "Search catalog",
   "page.search.or.paste.catalog.item": "Search or paste a catalog item ID",
   "page.search.by.title.or.paste.catalog": "Search by title or paste a catalog item ID, then select the matching item.",
