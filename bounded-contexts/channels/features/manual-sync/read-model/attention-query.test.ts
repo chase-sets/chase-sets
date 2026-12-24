@@ -3,7 +3,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { readManualAttentionContributions } from "./attention-query";
 
 describe("manual-owned attention query", () => {
-  it("retains recovery precedence and normalizes pg Dates while accepting strings", async () => {
+  it("asks for a retry only before the download and normalizes pg Dates while accepting strings", async () => {
     const query = vi.fn<PgQueryable["query"]>().mockResolvedValue({
       rows: [
         {
@@ -15,12 +15,12 @@ describe("manual-owned attention query", () => {
         {
           connection_id: "unknown",
           run_state: "application-unknown",
-          clamp_state: null,
+          clamp_state: "recovery",
           observed_at: "2026-09-02T00:00:00Z",
         },
         {
           connection_id: "recovery",
-          run_state: "application-unknown",
+          run_state: "composed",
           clamp_state: "recovery",
           observed_at: new Date("2026-09-03T00:00:00Z"),
         },
