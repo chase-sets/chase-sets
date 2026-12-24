@@ -92,6 +92,7 @@ export interface MarketplaceListingListItem {
   fee_quote_fingerprint: string | null;
   fee_locks: readonly MarketplaceListingFeeLock[];
   quantity_cap: number;
+  visible_quantity?: number;
   max_units_per_order?: number | null;
   max_units_per_day?: number | null;
   max_units_per_customer_account?: number | null;
@@ -209,6 +210,7 @@ export interface MarketplaceListingFeeLockReportEntry {
   price_amount: string;
   price_currency_code: string | null;
   quantity_cap: number;
+  visible_quantity?: number;
   max_units_per_order?: number | null;
   max_units_per_day?: number | null;
   max_units_per_customer_account?: number | null;

@@ -6294,6 +6294,8 @@ pub struct SellerListing {
     pub terms_resolved_at: Option<String>,
     pub fee_quote_fingerprint: Option<String>,
     pub quantity_cap: u64,
+    /// What buyers can take now: less than the cap once some of the stock is sold.
+    pub visible_quantity: Option<u64>,
     pub max_units_per_order: Option<u64>,
     pub max_units_per_day: Option<u64>,
     pub max_units_per_customer_account: Option<u64>,
@@ -6305,6 +6307,11 @@ pub struct SellerListing {
 }
 
 impl SellerListing {
+    /// See [`left_in_stock`].
+    pub fn left_in_stock(&self) -> Option<u64> {
+        left_in_stock(&self.status, self.quantity_cap, self.visible_quantity)
+    }
+
     /// A graded card with no certification number yet: it cannot be published until the seller
     /// adds one (`requiresCertification`).
     pub fn requires_certification(&self) -> bool {
@@ -6763,9 +6770,23 @@ pub struct ListingRow {
     pub shipping_allowance_percentage_bps: Option<u32>,
     pub terms_resolved_at: Option<String>,
     pub quantity_cap: u64,
+    /// What buyers can take now: less than the cap once some of the stock is sold.
+    pub visible_quantity: Option<u64>,
     pub status: String,
     #[serde(default)]
     pub evidence: Vec<ListingPhoto>,
+}
+
+impl ListingRow {
+    /// See [`left_in_stock`].
+    pub fn left_in_stock(&self) -> Option<u64> {
+        left_in_stock(&self.status, self.quantity_cap, self.visible_quantity)
+    }
+}
+
+/// What is left of a listing's quantity, when that is less than the seller listed.
+fn left_in_stock(status: &str, cap: u64, visible: Option<u64>) -> Option<u64> {
+    visible.filter(|left| *left < cap && status != "withdrawn")
 }
 
 /// A row of the fee lock report (`MarketplaceListingFeeLockReportEntry`), the fields it shows.

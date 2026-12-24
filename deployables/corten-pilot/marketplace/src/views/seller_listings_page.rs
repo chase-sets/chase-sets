@@ -863,7 +863,12 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
             </div>
             <div>
                 <dt>{t.list_cap()}</dt>
-                <dd>{row.quantity_cap}</dd>
+                <dd>
+                    {row.quantity_cap}
+                    if let Some(left) = row.left_in_stock() {
+                        <span class={Hint}>{p.seller_listings_left_in_stock(left)}</span>
+                    }
+                </dd>
             </div>
             <div>
                 <dt>{t.list_inventory()}</dt>
