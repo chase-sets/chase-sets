@@ -4,7 +4,9 @@ import {
   checkSemanticPaintFiles,
   checkSharedHoverFill,
   checkSpotlightTheme,
+  collectLocalButtonCounts,
   compareCortenPaintCounts,
+  compareLocalButtonCounts,
   countPaintLiterals,
 } from "./check-corten-paint-drift.mjs";
 
@@ -109,5 +111,21 @@ describe("Corten paint drift guard", () => {
       `${views}order.css:4: draw .badge with platform::ui::badge::Badge instead of a page's own rule.`,
       `${views}item.css:1: draw .pill with platform::ui::badge::Badge instead of a page's own rule.`,
     ]);
+  });
+
+  it("lets the pages' own buttons only go down", () => {
+    const page = "deployables/corten-pilot/admin/src/views/page.css";
+    const counts = collectLocalButtonCounts({
+      [page]:
+        "/* .primary is the kit's */\n.primary,\n.secondary {\n  padding: 0;\n}\n@media (hover: hover) {\n  .primary:hover {\n    color: red;\n  }\n}\n.primary-facts { gap: 0; }",
+      "deployables/corten-pilot/platform/src/ui/button.css": ".primary { color: red; }",
+    });
+    expect(counts).toEqual({ [page]: 2 });
+    expect(compareLocalButtonCounts(counts, { [page]: 2 })).toEqual([]);
+    expect(compareLocalButtonCounts(counts, { [page]: 3 })).toEqual([]);
+    expect(compareLocalButtonCounts(counts, { [page]: 1 })).toEqual([
+      `${page}: 2 button rules, 1 allowed; use platform::ui::button::Button.`,
+    ]);
+    expect(compareLocalButtonCounts(counts, {})).toHaveLength(1);
   });
 });
