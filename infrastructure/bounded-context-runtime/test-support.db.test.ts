@@ -256,6 +256,31 @@ describeDb("test database snapshot", () => {
       await closeMultiContextTestPools({ admin });
     }
   });
+
+  it("drops the snapshot when preparing it fails", async () => {
+    let snapshotName: string | undefined;
+    await expect(
+      createTestDatabaseSnapshot(
+        adminDatabaseUrl!,
+        "catalog",
+        "snapshot_failed",
+        async (pool) => {
+          snapshotName = (await pool.query<{ name: string }>("SELECT current_database() AS name")).rows[0]?.name;
+          throw new Error("seed failed");
+        },
+        { copy: true },
+      ),
+    ).rejects.toThrow("seed failed");
+    expect(snapshotName).toContain("snapshot_failed");
+
+    const admin = createPgPool(adminDatabaseUrl!);
+    try {
+      const { rows } = await admin.query("SELECT datname FROM pg_database WHERE datname = $1", [snapshotName]);
+      expect(rows).toEqual([]);
+    } finally {
+      await closeMultiContextTestPools({ admin });
+    }
+  });
 });
 
 function observeResetQueries(

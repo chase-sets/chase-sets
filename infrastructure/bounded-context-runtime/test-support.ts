@@ -385,13 +385,6 @@ export async function createTestDatabaseSnapshot(
   const { databaseName: snapshotName, roleName, password } = parseOwnedDatabaseUrl(snapshotUrl);
   const copyName = `${snapshotName}_copy`;
   const databaseUrl = createOwnedDatabaseUrl(adminDatabaseUrl, roleName, copyName, password);
-
-  try {
-    await prepare(snapshotPool);
-  } finally {
-    await closeMultiContextTestPools({ snapshot: snapshotPool });
-  }
-
   const adminPool = createPgPool(adminDatabaseUrl);
   let copyPool: PgTransactionalPool | undefined;
 
@@ -402,6 +395,27 @@ export async function createTestDatabaseSnapshot(
     await adminPool.query(`DROP DATABASE IF EXISTS "${copyName}"`);
   }
 
+  async function close(): Promise<void> {
+    try {
+      await dropCopy();
+      await adminPool.query(`DROP DATABASE IF EXISTS "${snapshotName}"`);
+    } finally {
+      await closeMultiContextTestPools({ admin: adminPool });
+    }
+  }
+
+  try {
+    try {
+      await prepare(snapshotPool);
+    } finally {
+      await closeMultiContextTestPools({ snapshot: snapshotPool });
+    }
+  } catch (error) {
+    // The caller gets no snapshot to close, and needs to see why preparing it failed.
+    await close().catch(() => undefined);
+    throw error;
+  }
+
   return {
     databaseUrl,
     async restore() {
@@ -410,14 +424,7 @@ export async function createTestDatabaseSnapshot(
       copyPool = createPgPool(databaseUrl);
       return copyPool;
     },
-    async close() {
-      try {
-        await dropCopy();
-        await adminPool.query(`DROP DATABASE IF EXISTS "${snapshotName}"`);
-      } finally {
-        await closeMultiContextTestPools({ admin: adminPool });
-      }
-    },
+    close,
   };
 }
 
