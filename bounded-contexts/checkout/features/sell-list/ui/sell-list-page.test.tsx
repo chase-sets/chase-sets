@@ -964,7 +964,7 @@ describe("checkout sell list page", () => {
     expect(markup).toContain("Latest seller confirmation");
     expect(markup).toContain("Seller confirmation saved");
     expect(markup).toContain("CS-SL-CHK_SELL_1");
-    expect(markup).toContain("Sale review saved");
+    expect(markup).toContain("Confirmed");
     expect(markup).toContain("Next steps pending");
     expect(markup).toContain("Related sale references are available if support needs them.");
     expect(markup).not.toContain("slc_chk_sell_1");

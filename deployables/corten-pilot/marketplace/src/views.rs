@@ -164,7 +164,7 @@ pub use reviews_page::{ReviewAnchorId, ReviewPage, ReviewPreparing, ReviewsPage}
 pub use save_dialog::SaveDialog;
 pub use search_page::{LoadMore, ResultCard, ResultMarket, ResultRows, ResultsId, SearchPage};
 pub use security_page::SecurityPage;
-pub use sell_checkout_page::{SellCheckoutPage, SellConfirmationPage};
+pub use sell_checkout_page::{SellCheckoutPage, SellConfirmationPage, confirmation_words};
 pub use sell_list_page::SellListPage;
 pub(crate) use sell_list_page::status as sell_list_status;
 pub use seller_listing_page::{ListingPreparing, SellerListingPage};
@@ -356,7 +356,8 @@ pub const SELL_LIST: &[Component] = &[SellListPage, EmptyState];
 pub const SELL_CHECKOUT: &[Component] = &[SellCheckoutPage];
 
 /// The Seller Desk home (`/account/desk`).
-pub const DESK: &[Component] = &[DeskPage];
+pub const DESK: &[Component] =
+    &[DeskPage, platform::ui::alert::Alert, platform::ui::badge::Badge, platform::ui::stats::Stats, EmptyState];
 
 /// Channel sale proceeds turnaround by currency (`/account/desk/turnaround`).
 pub const TURNAROUND: &[Component] = &[TurnaroundPage];

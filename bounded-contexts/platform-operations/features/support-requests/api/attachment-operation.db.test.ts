@@ -197,7 +197,8 @@ describeDb("durable canonical Support Attachment Operation on PostgreSQL and fil
       });
       await expect(storeSupportEvidenceAttachments(f.input)).rejects.toBeDefined();
       expect(f.storage.putPrivate).not.toHaveBeenCalled();
-      expect(await readFile(path.join(root, keys[0]))).toEqual(bytes);
+      // toEqual compares a 10 MB buffer one element at a time, which took most of this file's run time.
+      expect((await readFile(path.join(root, keys[0]))).equals(bytes)).toBe(true);
       expect(await types()).toEqual(["staged", "cleanup-required"]);
     },
   );

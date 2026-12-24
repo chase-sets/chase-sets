@@ -179,7 +179,7 @@ describe("MarketplaceListingDetailPage", () => {
     };
     const { rerender } = render(<MarketplaceListingDetailPage listing={blocked} feeHistory={[]} />);
     expect(screen.getByText("Paused for inventory capacity")).toBeTruthy();
-    expect(screen.getByText(/Review the Listing evidence checklist/)).toBeTruthy();
+    expect(screen.getByText(/Finish its evidence checklist, then publish it/)).toBeTruthy();
     rerender(
       <MarketplaceListingDetailPage
         listing={{ ...listing, status: "active", pause_reason: null, inventory_capacity_recovery_block: null }}

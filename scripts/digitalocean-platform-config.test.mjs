@@ -5309,9 +5309,11 @@ describe("DigitalOcean platform configuration", () => {
     );
     expect(execution.run).toContain("--concurrency=4");
 
-    for (const jobId of ["preview-deploy-smoke", "compose-preview-smoke", "pr-required"]) {
+    for (const jobId of ["preview-deploy-smoke", "pr-required"]) {
       expect(workflowJob(platformPrWorkflow, jobId)).toContain("needs['unit-tests']");
     }
+    // Compose runs beside the unit tests; PR Required is what holds a merge on both.
+    expect(workflowJob(platformPrWorkflow, "compose-preview-smoke")).not.toContain("unit-tests");
     expect(workflowJob(platformPrWorkflow, "pr-required")).toContain(
       'require_job "Unit Tests" "${{ needs[\'unit-tests\'].result }}" "${{ needs[\'change-scope\'].outputs.unit_tests_required }}"',
     );

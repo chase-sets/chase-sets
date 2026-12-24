@@ -238,7 +238,7 @@ pub fn SellerListingsPage<'a>(
             if screen.metrics.is_none() {
                 <div class={Banner} data-tone="warning">
                     <p class={Strong}>{t.list_seller_reliability()}</p>
-                    <p>{t.degraded()}</p>
+                    <p>{t.list_seller_reliability_unavailable()}</p>
                 </div>
             }
             <Health t={t} counts={&screen.page.status_counts} filters={filters} />
@@ -864,9 +864,16 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
             <div>
                 <dt>{t.list_cap()}</dt>
                 <dd>
-                    {row.quantity_cap}
-                    if let Some(left) = row.left_in_stock() {
-                        <span class={Hint}>{p.seller_listings_left_in_stock(left)}</span>
+                    if row.offers_all_stock() {
+                        {p.seller_listings_all_in_stock()}
+                        if let Some(available) = row.visible_quantity.filter(|_| row.status == "active") {
+                            <span class={Hint}>{p.seller_listings_available(available)}</span>
+                        }
+                    } else {
+                        {row.quantity_cap}
+                        if let Some(left) = row.left_in_stock() {
+                            <span class={Hint}>{p.seller_listings_left_in_stock(left)}</span>
+                        }
                     }
                 </dd>
             </div>

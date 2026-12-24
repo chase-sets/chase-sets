@@ -318,7 +318,7 @@ export function MarketplaceListingListPage({
         <MarketplaceNotice
           tone="warning"
           title={t("marketplace.features.listings.ui.listingListPage.seller.reliability")}
-          description={t("marketplace.features.sellerDesk.degraded.title")}
+          description={t("marketplace.features.listings.ui.listingListPage.seller.reliability.unavailable")}
         />
       )}
 

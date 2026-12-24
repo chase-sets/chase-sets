@@ -1718,9 +1718,10 @@ fn wallet_of(session: &str, path: &str) -> Option<Response> {
 /// no email, and `ord_gone` is not the account's. Payments quotes the card and a bank account, and
 /// refuses a wallet credit of $999.00 and withholds any credit until the terms are accepted, and
 /// `wallet_frozen`'s for a reason other than the terms. The
-/// credit it applies is what was asked, at most the $638.83 total ($500.00 for `held_rich`), and
-/// each method's charge is its total less that credit; a quote's fingerprint names the credit it
-/// applied. Starting a payment (Continue to payment) starts `pay_new`.
+/// credit it applies is what was asked, at most the orders' $620.00 ($500.00 for `held_rich`), and
+/// each method's fee is on what that leaves, as Payments' own policy has it: nothing left has no fee
+/// and is paid by the wallet alone. A quote's fingerprint names the credit it applied. Starting a
+/// payment (Continue to payment) starts `pay_new`.
 fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Option<Response> {
     if *method == Method::POST && uri.path() == "/api/marketplace/account/payments" {
         let sent: Value = serde_json::from_str(body).unwrap_or_default();
@@ -1775,23 +1776,28 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
         let applied = if withheld || frozen {
             0
         } else {
-            requested.min(63_883).min(if session == "held_rich" { 50_000 } else { i64::MAX })
+            requested.min(62_000).min(if session == "held_rich" { 50_000 } else { i64::MAX })
         };
         let money = crate::payment_start::amount;
-        let quote = |category: &str, fee: &str, reduction: &str, total: i64, print: &str| {
+        // What the wallet leaves, and the card's fee on it: 2.9% and $0.30, grossed up.
+        let external = 62_000 - applied;
+        let card_fee = if external == 0 { 0 } else { ((external + 30) * 10_000 + 9_709) / 9_710 - external };
+        let quote = |category: &str, fee: i64, print: &str| {
             json!({
-                "payment_method_category": category, "marketplace_checkout_fee_amount": fee,
-                "marketplace_checkout_fee_reduction_amount": reduction, "total_amount": money(total),
-                "processor_amount": money(total - applied),
+                "payment_method_category": if external == 0 { "platform-credit" } else { category },
+                "marketplace_checkout_fee_amount": money(fee),
+                "marketplace_checkout_fee_reduction_amount": money(card_fee - fee),
+                "total_amount": money(62_000 + fee), "processor_amount": money(external + fee),
                 "quote_fingerprint": if applied == 0 { print.to_owned() } else { format!("{print}+{}", money(applied)) },
             })
         };
-        let quote_card = quote("card", "18.83", "0.00", 63_883, "fp-retry");
-        let bank = quote("bank-account", "6.20", "12.63", 62_620, "fp-bank");
+        let quote_card = quote("card", card_fee, "fp-retry");
+        let bank = quote("bank-account", external / 100, "fp-bank");
+        let credit_only = quote("platform-credit", 0, "fp-credit");
         let wallet_credit = if session == "wallet_garbled" {
             json!({ "requested_amount": money(requested), "applied_amount": "20.00junk", "external_amount": "0.00" })
         } else {
-            json!({ "requested_amount": money(requested), "applied_amount": money(applied), "external_amount": money(63_883 - applied) })
+            json!({ "requested_amount": money(requested), "applied_amount": money(applied), "external_amount": money(external) })
         };
         if waits_for_source(headers, "identity") && waits_for(headers).as_deref() == Some("52") {
             return Some(refusal(
@@ -1812,7 +1818,7 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
         };
         return Some(
             Json(json!({
-                "marketplace_checkout_fee": quote_card, "payment_method_quotes": [quote_card, bank],
+                "marketplace_checkout_fee": quote_card, "payment_method_quotes": [quote_card, bank, credit_only],
                 "wallet_credit": wallet_credit, "unavailable_reason_details": reasons,
             }))
             .into_response(),
@@ -1830,7 +1836,7 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
                     "name": "Demo Collector", "line1": "42 Binder Lane", "line2": null, "city": "Evanston",
                     "state": "IL", "postalCode": "60201", "country": "US", "email": null,
                 },
-                "total_amount": "638.83", "marketplace_sales_fee_amount": "31.00",
+                "total_amount": "620.00", "marketplace_sales_fee_amount": "31.00",
                 "seller_payout_amount": "589.00", "sales_tax_amount": "0.00", "status": "pending-payment",
                 "payment_deadline_at": "2026-10-29T17:00:00.000Z",
                 "listing_evidence": if email.is_some() { json!([{
@@ -1881,6 +1887,30 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
                 "provider_event_id": "evt_1", "provider_name": "stripe", "event_kind": "payment-captured",
                 "provider_object_reference": "pi_1", "received_at": "2026-10-28T17:05:00.000Z",
             }]);
+        }
+        // Paid, then the money went back or the buyer's bank opened a dispute.
+        "pay_refunded" | "pay_part_refunded" | "pay_disputed" => {
+            payment["processor_client_secret"] = json!(null);
+            payment["captured_at"] = json!("2026-10-28T17:05:00.000Z");
+            let mut events = vec![
+                ("payment-authorized", "2026-10-28T17:04:00.000Z"),
+                ("payment-fraud-review-opened", "2026-10-28T17:04:30.000Z"),
+                ("payment-captured", "2026-10-28T17:05:00.000Z"),
+            ];
+            if id == "pay_disputed" {
+                payment["status"] = json!("disputed");
+                payment["disputed_at"] = json!("2026-11-02T17:00:00.000Z");
+            } else {
+                let full = id == "pay_refunded";
+                payment["status"] = json!(if full { "refunded" } else { "partially-refunded" });
+                payment["refunded_amount"] = json!(if full { "638.83" } else { "20.00" });
+                payment["refunded_at"] = json!("2026-11-01T17:00:00.000Z");
+                events.push(("payment-refunded", "2026-11-01T17:00:00.000Z"));
+            }
+            payment["provider_events"] = events
+                .into_iter()
+                .map(|(kind, at)| json!({ "provider_event_id": kind, "event_kind": kind, "received_at": at }))
+                .collect();
         }
         "pay_failed" => {
             payment["status"] = json!("failed");
@@ -2446,7 +2476,7 @@ fn sell_confirmations(stand: &Stand, method: &Method, path: &str, headers: &Head
         }
         let interrupted = |message: &str, second: &str, recovery: Value| {
             let lines = json!([
-                { "lineId": "sll_offer", "status": "completed", "detail": "Pikachu: sale review recorded." },
+                { "lineId": "sll_offer", "status": "completed", "detail": "Pikachu: confirmed." },
                 { "lineId": "sll_product", "status": second, "detail": message },
             ]);
             let error =
@@ -2485,9 +2515,9 @@ fn sell_confirmations(stand: &Stand, method: &Method, path: &str, headers: &Head
             "acceptedOfferCount": 2, "publishedListingCount": 1, "skippedLineCount": 0,
             "lineOutcomes": [
                 { "lineId": "sll_offer", "itemTitle": "Pikachu", "status": "completed", "action": "accepted-offer",
-                  "quantity": 2, "remainingQuantity": 0, "detail": "Pikachu: sale review recorded.", "references": { "offerIds": ["off_ready"] } },
+                  "quantity": 2, "remainingQuantity": 0, "detail": "Pikachu: confirmed.", "references": { "offerIds": ["off_ready"] } },
                 { "lineId": "sll_product", "itemTitle": "Pikachu", "status": "completed", "action": "mixed",
-                  "quantity": 3, "remainingQuantity": 0, "detail": "Pikachu: sale review recorded.",
+                  "quantity": 3, "remainingQuantity": 0, "detail": "Pikachu: confirmed.",
                   "references": { "offerIds": ["off_short"], "listingId": "lst_slc_chk_one_sll_product" } },
             ],
             "sideEffects": { "sale": "handoff-recorded" },
@@ -2495,8 +2525,14 @@ fn sell_confirmations(stand: &Stand, method: &Method, path: &str, headers: &Head
         (None, "slc_chk_done") => json!({
             "acceptedOfferCount": 1, "publishedListingCount": 0, "skippedLineCount": 0,
             "lineOutcomes": [{ "lineId": "sll_offer", "itemTitle": "Pikachu", "status": "completed", "action": "accepted-offer",
-                "quantity": 2, "remainingQuantity": 0, "detail": "Pikachu: sale review recorded.", "references": { "offerIds": ["off_ready"] } }],
+                "quantity": 2, "remainingQuantity": 0, "detail": "Pikachu: confirmed.", "references": { "offerIds": ["off_ready"] } }],
             "sideEffects": { "sale": "handoff-recorded" },
+        }),
+        (None, "slc_chk_listed") => json!({
+            "acceptedOfferCount": 0, "publishedListingCount": 1, "skippedLineCount": 0,
+            "lineOutcomes": [{ "lineId": "sll_product", "itemTitle": "Pikachu", "status": "completed", "action": "published-listing",
+                "quantity": 3, "remainingQuantity": 0, "detail": "Pikachu: confirmed.", "references": { "listingId": "lst_listed" } }],
+            "sideEffects": { "sale": "not-applicable" },
         }),
         (None, _) if waits_for(headers).as_deref() == Some("75") => {
             return Some(refusal(
@@ -8411,7 +8447,7 @@ async fn search_counts_agree_in_the_results_and_filter_sheet() {
         let summary = format!("{label} in All Categories");
         assert_eq!(html.matches(&summary).count(), 2, "{summary}");
         if words == "related-prints" {
-            assert!(html.contains("1 text match appears first, followed by related items"));
+            assert!(html.contains("1 item matches your words, followed by related items"));
         }
     }
 }
@@ -8438,7 +8474,7 @@ async fn search_sends_its_terms_and_draws_results_filters_and_load_more() {
     }
     assert!(!read.contains_key("priceMax"), "a price with a leading zero is no price: {read:?}");
     assert_eq!(html.matches(r#"<li id="result-"#).count(), 24);
-    assert_eq!(html.matches(r#"class="search-page__no-image" role="img" aria-label="Default product image""#).count(), 24);
+    assert_eq!(html.matches(r#"class="search-page__no-image" role="img" aria-label="No image yet""#).count(), 24);
     assert!(html.contains("Showing 24 of 30 results in All Categories"), "{html}");
     // A result links to its item with the dimension filter, Buy first when it has listings.
     assert!(html.contains(r#"href="/items/card-1?dimension.dim_grade=chc_10""#), "{html}");
@@ -8732,25 +8768,18 @@ async fn a_category_page_searches_in_it_and_the_landing_offers_categories() {
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Find trading cards worth "), "{html}");
     assert!(html.contains(r#"id="marketplace-orientation-rail-title""#), "discovery uses the shared orientation rail: {html}");
-    assert!(html.contains("Browse categories"), "discovery orientation has a clear title: {html}");
-    assert!(html.contains(r#"data-cta="discovery_orientation_browse""#), "discovery orientation keeps the browse path: {html}");
-    assert!(
-        html.contains(r#"href="/search" data-cta="discovery_orientation_browse""#),
-        "the typed public browse route is present: {html}"
-    );
-    assert!(
-        !html.contains(r#"href="/search" data-no-prefetch data-cta="discovery_orientation_browse""#),
-        "the typed public browse route keeps Corten prefetch enabled: {html}"
-    );
-    assert!(
-        html.contains(r#"data-cta="discovery_orientation_categories""#),
-        "discovery orientation keeps the category path: {html}"
-    );
-    assert!(html.contains(r#"data-cta="discovery_orientation_save""#), "discovery orientation keeps the save path: {html}");
-    assert!(
-        html.contains("href=\"#discovery-categories\" data-cta=\"discovery_orientation_categories\""),
-        "category orientation lands on a real anchor: {html}"
-    );
+    assert!(html.contains("What brings you here?"), "discovery orientation has a clear title: {html}");
+    // Buy and Sell open what is listed and what buyers want, as typed routes Corten prefetches.
+    for (activity, cta) in [("listings", "discovery_orientation_buy"), ("offers", "discovery_orientation_sell")] {
+        let link = format!(r#"href="/search?marketActivity={activity}" data-cta="{cta}""#);
+        assert!(html.contains(&link), "{link}: {html}");
+    }
+    // Watch is what alerts a shopper; no page promises to save a search.
+    assert!(html.contains(r#"data-cta="discovery_orientation_watch""#) && html.contains("Choose Watch on an item"), "{html}");
+    for path in ["/search", "/search?q=pika", "/search?q=absent-print"] {
+        let (_, _, html) = pilot.send(get(path, None)).await;
+        assert!(!html.contains("Save search") && !html.contains("Save this search"), "{path}: {html}");
+    }
     let chip = html
         .split_once(r#"<a class="search-page__chip" href="/categories/singles-x1">"#)
         .and_then(|(_, rest)| rest.split_once("</a>"))
@@ -8786,7 +8815,7 @@ async fn the_home_page_shows_the_featured_categories_and_the_newest_items_until_
         "home shelf links keep Corten prefetch enabled: {html}"
     );
     assert_eq!(html.matches(">View item</a>").count(), 3, "{html}");
-    assert_eq!(html.matches("Default product image").count(), 6, "missing catalog art has an intentional label: {html}");
+    assert_eq!(html.matches("No image yet").count(), 6, "missing catalog art has an intentional label: {html}");
     assert!(html.contains(r#"href="/items/card-1">View item</a>"#), "{html}");
     assert!(!html.contains(r#"href="/items/card-1" data-no-prefetch"#), "home item cards keep Corten prefetch enabled: {html}");
     // The shelf is in place of the results, and the address it stands for is the search's.
@@ -9127,9 +9156,11 @@ async fn a_failed_search_says_so_with_a_502_and_keeps_the_filters() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/search?q=broken", None)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
-    // Marketplace's words for a failed search (chase-sets/chase-sets#10610).
-    assert!(html.contains("Search results could not load. Try again in a moment."), "{html}");
+    // It says what failed, names the results region, and offers the same search again.
+    assert!(html.contains(r#"<h2 id="search-results-heading""#) && html.contains("Search results didn&#39;t load"), "{html}");
+    assert!(html.contains(r#"href="/search?q=broken">Try again</a>"#), "{html}");
     assert!(html.contains(r#"<form id="search-form""#), "{html}");
+    assert!(!html.contains("Singles (0)"), "a failed read counted nothing: {html}");
     assert!(!html.contains("No items found"), "a failed read is not an empty one: {html}");
 }
 
@@ -13511,7 +13542,7 @@ const SELLER_LISTINGS: &str = "/api/marketplace/account/listings/";
 /// A seller's listing as the API reads it: `lst_draft` is a draft with two photos and its front
 /// view missing, `lst_active` is active and ready. `lst_graded` is a draft graded PSA 10, ready
 /// but without its certification number; `lst_graded_saved` is a graded draft with its number
-/// saved; `lst_graded_active` is published with its number.
+/// saved; `lst_graded_active` is published with its number. `lst_all` offers everything in stock.
 fn seller_listing(id: &str) -> Value {
     let draft = id == "lst_draft";
     let photo = |id: &str, order: i64, slot: Value| json!({ "photoId": id, "altText": null, "slotId": slot, "viewKind": slot, "status": "active", "sortOrder": order });
@@ -13534,6 +13565,12 @@ fn seller_listing(id: &str) -> Value {
     if id == "lst_graded" || id == "lst_graded_saved" {
         listing["status"] = json!("draft");
     }
+    // It offers everything in stock: of the five units it has offered, one is sold.
+    if id == "lst_all" {
+        listing["follows_stock"] = json!(true);
+        listing["quantity_cap"] = json!(5);
+        listing["visible_quantity"] = json!(4);
+    }
     if id.starts_with("lst_graded") {
         let number = if id == "lst_graded" { Value::Null } else { json!("87654321") };
         listing["graded_card"] = json!({
@@ -13555,9 +13592,10 @@ fn seller_listing(id: &str) -> Value {
 }
 
 /// The Seller Desk's queue as the API sorts it: a channel connection's open attention, the
-/// TCGplayer and eBay orders to ship, an offer
-/// awaiting a response, repricing held at the floor and a draft listing; Shipments unavailable.
-fn attention_queue() -> Value {
+/// TCGplayer and eBay orders to ship, an offer awaiting a response, repricing held at the floor and
+/// a draft listing; Shipments unavailable. `banker`'s is longer than the page shows and every source
+/// answered; `empty_shop`'s is clear; `busy_banker`'s is empty with Shipments unavailable.
+fn attention_queue(session: &str) -> Value {
     let item = |id: &str, source: &str, severity: &str, code: &str, params: Value, href: &str| {
         json!({
             "id": id, "source": source, "entity": "x", "severity": severity,
@@ -13565,30 +13603,121 @@ fn attention_queue() -> Value {
             "deepLink": { "surface": "x", "href": href }, "dueAt": null, "observedAt": "2026-10-24T04:11:35.387Z",
         })
     };
-    json!({
-        "items": [
-            item("channel-action:conn_1", "channel-action", "critical", "channel-action-open",
+    let shipment = |id: &str, severity: &str, code: &str| {
+        item(
+            &format!("fulfillment-ship-by:{id}"),
+            "fulfillment-ship-by",
+            severity,
+            code,
+            json!({ "reference": id }),
+            &format!("/account/sales/shipments/{id}"),
+        )
+    };
+    let listing = |id: &str, action: &str| {
+        item(
+            &format!("listing-action:{id}"),
+            "listing-action",
+            "info",
+            "listing-needs-action",
+            json!({ "reference": "Charizard", "action": action }),
+            &format!("/account/listings/{id}"),
+        )
+    };
+    let items = match session {
+        "empty_shop" | "busy_banker" => vec![],
+        "banker" => vec![
+            shipment("SHP-1", "critical", "ship-by-overdue"),
+            shipment("SHP-2", "critical", "fulfillment.command-center.exceptions"),
+            shipment("SHP-3", "warning", "fulfillment.command-center.needs-packing"),
+            shipment("SHP-4", "warning", "fulfillment.command-center.needs-label"),
+            shipment("SHP-5", "warning", "fulfillment.command-center.ready-to-dispatch"),
+            item(
+                "inventory-resolution:imp_1",
+                "inventory-resolution",
+                "warning",
+                "import-rows-unresolved",
+                json!({ "reference": "imp_1", "count": 1204 }),
+                "/account/desk?drawer=resolution-drawer&entity=imp_1",
+            ),
+            listing("lst_draft", "draft"),
+            listing("lst_paused", "paused"),
+            listing("lst_evidence", "inventory-capacity:evidence-incomplete"),
+            listing("lst_away", "inventory-capacity:seller-away"),
+            listing("lst_price", "inventory-capacity:price-incomplete"),
+            listing("lst_unknown", "inventory-capacity:checks-unavailable"),
+            listing("lst_other", "expired"),
+        ],
+        _ => vec![
+            item(
+                "channel-action:conn_1",
+                "channel-action",
+                "critical",
+                "channel-action-open",
                 json!({ "reasonCount": 1, "topReason": "drift", "affectedListingCount": 1, "hasMore": 0, "manualReason": "recovery", "connectionId": "conn_1" }),
-                "/account/channels/conn_1"),
-            item("fulfillment-channel-orders:channel-packages-to-ship", "fulfillment-channel-orders", "warning", "channel-packages-to-ship",
-                json!({ "count": 3 }), "/account/sales/shipments"),
-            item("fulfillment-channel-orders:channel-orders-ready", "fulfillment-channel-orders", "warning", "channel-orders-ready",
-                json!({ "count": 1204 }), "/account/sales/shipments"),
-            item("fulfillment-channel-orders:channel-orders-blocked", "fulfillment-channel-orders", "warning", "channel-orders-blocked",
-                json!({ "count": 2 }), "/account/sales/shipments"),
-            item("offer-response:off_1", "offer-response", "warning", "offer-awaiting-response",
-                json!({ "reference": "Pikachu" }), "/account/desk/offers"),
-            item("pricing-repricing:pol_1", "pricing-repricing", "warning", "repricing-floor-binding",
-                json!({ "count": 2341 }), "/account/desk/repricing"),
-            item("listing-action:lst_draft", "listing-action", "info", "listing-needs-action",
-                json!({ "reference": "Charizard", "action": "draft" }), "/account/listings/lst_draft"),
+                "/account/channels/conn_1",
+            ),
+            item(
+                "fulfillment-channel-orders:channel-packages-to-ship",
+                "fulfillment-channel-orders",
+                "warning",
+                "channel-packages-to-ship",
+                json!({ "count": 3 }),
+                "/account/sales/shipments",
+            ),
+            item(
+                "fulfillment-channel-orders:channel-orders-ready",
+                "fulfillment-channel-orders",
+                "warning",
+                "channel-orders-ready",
+                json!({ "count": 1204 }),
+                "/account/sales/shipments",
+            ),
+            item(
+                "fulfillment-channel-orders:channel-orders-blocked",
+                "fulfillment-channel-orders",
+                "warning",
+                "channel-orders-blocked",
+                json!({ "count": 2 }),
+                "/account/sales/shipments",
+            ),
+            item(
+                "offer-response:off_1",
+                "offer-response",
+                "warning",
+                "offer-awaiting-response",
+                json!({ "reference": "Pikachu" }),
+                "/account/desk/offers",
+            ),
+            item(
+                "pricing-repricing:pol_1",
+                "pricing-repricing",
+                "warning",
+                "repricing-floor-binding",
+                json!({ "count": 2341 }),
+                "/account/desk/repricing",
+            ),
+            listing("lst_draft", "draft"),
         ],
-        "rollup": { "total": 7, "bySeverity": { "critical": 1, "warning": 5, "info": 1 }, "bySource": {} },
-        "sources": [
-            { "id": "fulfillment-ship-by", "status": "unavailable", "itemCount": 0, "reason": "source returned a non-conforming item" },
-            { "id": "channel-action", "status": "available", "itemCount": 1 },
-        ],
-        "degraded": true,
+    };
+    let of = |severity: &str| items.iter().filter(|item| item["severity"] == severity).count();
+    let degraded = !matches!(session, "banker" | "empty_shop");
+    let sources: Vec<_> = crate::desk::SOURCES
+        .into_iter()
+        .map(|id| match id {
+            "fulfillment-ship-by" if degraded => {
+                json!({ "id": id, "status": "unavailable", "itemCount": 0, "reason": "source returned a non-conforming item" })
+            }
+            _ => {
+                json!({ "id": id, "status": "available", "itemCount": items.iter().filter(|item| item["source"] == id).count() })
+            }
+        })
+        .collect();
+    json!({
+        "rollup": {
+            "total": items.len(), "bySource": {},
+            "bySeverity": { "critical": of("critical"), "warning": of("warning"), "info": of("info") },
+        },
+        "items": items, "sources": sources, "degraded": degraded,
     })
 }
 
@@ -13660,7 +13789,11 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
             .into_response()
         }
         ("GET", "/listings") => Json(json!({
-            "items": [row("lst_active", "active", true), row("lst_draft", "draft", false)],
+            "items": [row("lst_active", "active", true), ({
+                let mut draft = row("lst_draft", "draft", false);
+                draft["follows_stock"] = json!(true);
+                draft
+            })],
             "total": 250, "count": 2, "limit": 100, "offset": 0,
             "statusCounts": { "active": 2, "draft": 1, "paused": 1, "withdrawn": 0 },
         }))
@@ -13699,7 +13832,7 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
         ("GET", "/sales/order-capacity") if session == "lookout" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         ("GET", "/sales/order-capacity") => Json(json!({ "open_order_count": 3 })).into_response(),
         ("GET", "/seller-attention-queue") if session == "lookout" => StatusCode::SERVICE_UNAVAILABLE.into_response(),
-        ("GET", "/seller-attention-queue") => Json(attention_queue()).into_response(),
+        ("GET", "/seller-attention-queue") => Json(attention_queue(session)).into_response(),
         ("POST", "/listing-availability/disable") if sent["reasonCategory"] == "bogus" => refusal(
             StatusCode::BAD_REQUEST,
             "listing_availability_reason_invalid",
@@ -14156,7 +14289,7 @@ async fn a_sellers_listing_needs_listings_view_to_read_and_listings_manage_to_wr
 async fn a_listing_write_goes_back_to_the_page_after_its_receipt_and_sends_what_marketplace_does() {
     let pilot = Pilot::new().await;
     let at = |headers: &HeaderMap| headers[header::LOCATION].to_str().unwrap().to_owned();
-    let cases: [(&str, &str, &str, Value, Option<&str>); 8] = [
+    let cases: [(&str, &str, &str, Value, Option<&str>); 9] = [
         (
             "update-price",
             "priceAmount=12.00&priceCurrencyCode=usd&feeQuoteFingerprint=fq_preview",
@@ -14169,6 +14302,14 @@ async fn a_listing_write_goes_back_to_the_page_after_its_receipt_and_sends_what_
             "quantityCap=3&feeQuoteFingerprint=fq_listing",
             "quantity-cap",
             json!({ "quantityCap": 3, "feeQuoteFingerprint": "fq_listing" }),
+            None,
+        ),
+        // Emptied, it offers everything in stock.
+        (
+            "update-quantity-cap",
+            "quantityCap=&feeQuoteFingerprint=fq_listing",
+            "quantity-cap",
+            json!({ "quantityCap": null, "feeQuoteFingerprint": "fq_listing" }),
             None,
         ),
         (
@@ -14236,6 +14377,40 @@ async fn a_listing_write_goes_back_to_the_page_after_its_receipt_and_sends_what_
     let (status, _, html) =
         pilot.send(get(&format!("/account/listings/lst_draft?afterWrite={}", receipt_at("50")), Some("lister"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
+}
+
+#[tokio::test]
+async fn a_listing_that_offers_everything_in_stock_says_so_and_keeps_its_quantity_empty() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/listings/lst_all", Some("lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(page.contains("Quantity cap All in stock \u{b7} 4 available"), "{page}");
+    assert!(page.contains("including stock you add later"), "{page}");
+    assert!(html.contains(r#"name="quantityCap" value="""#), "saving the form again changes nothing: {html}");
+    let (_, _, html) = pilot.send(get("/account/listings/lst_active", Some("lister"))).await;
+    assert!(html.contains(r#"name="quantityCap" value="2""#), "{html}");
+}
+
+#[tokio::test]
+async fn a_listing_from_inventory_offers_everything_in_stock_unless_given_a_quantity() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get(&format!("{LISTING_NEW}?inventoryItemId=inv_etb"), Some("lister"))).await;
+    assert!(html.contains(r#"name="quantityCap" value="""#), "{html}");
+    assert!(html.contains(r#"placeholder="All in stock""#), "{html}");
+    assert!(text(&html).contains("including stock you add later"), "{html}");
+    let attempt = drawn_attempt(&html);
+    let mut fields = inventory_create(&attempt, "create-listing", "inv_etb", "45.00");
+    fields.retain(|(name, _)| *name != "quantityCap");
+    fields.push(("quantityCap", ""));
+    let (status, _, html) = pilot.send(post_multipart(LISTING_NEW, "lister", &fields, &[])).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let id = crate::listing::listing_id(&attempt).unwrap();
+    assert_eq!(created(&pilot, &id)["quantityCap"], json!(""));
+    // A catalog product's stock is made with the listing, so it needs a number.
+    let (_, _, html) = pilot.send(get(LISTING_NEW, Some("lister"))).await;
+    assert!(html.contains(r#"name="quantityCap" value="1""#), "{html}");
+    assert!(!text(&html).contains("including stock you add later"), "{html}");
 }
 
 #[tokio::test]
@@ -14610,6 +14785,8 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
     // Only the listing with less in stock than it offers says how many are left.
     assert_eq!(page.matches("left in stock").count(), 1, "{page}");
     assert!(page.contains("1 left in stock"), "{page}");
+    // The draft offers everything in stock, so its number would only go stale.
+    assert_eq!(page.matches("All in stock").count(), 1, "{page}");
     // Each listing opens the pilot's page, and its box is in the bulk form.
     assert_eq!(hrefs(&html, "Open"), ["/account/listings/lst_active", "/account/listings/lst_draft"]);
     assert_eq!(hrefs(&html, "Create Listing"), ["/account/listings/new"]);
@@ -14863,7 +15040,7 @@ async fn while_a_setting_catches_up_the_list_shows_what_was_set() {
     let (status, _, html) = pilot.send(get(LISTINGS, Some("lookout"))).await;
     assert_eq!(status, StatusCode::OK);
     let page = text(&html);
-    assert!(page.contains("Seller reliability Some signals are temporarily unavailable"), "{page}");
+    assert!(page.contains("Seller reliability We couldn&#39;t load these figures. Reload the page to try again."), "{page}");
     assert!(page.contains("Open order count is temporarily unavailable."), "{page}");
 }
 
@@ -16640,53 +16817,70 @@ async fn a_sale_from_the_item_page_says_what_it_did_there() {
 
 const DESK: &str = "/account/desk";
 
+/// The Desk's figures: each label with its value.
+fn desk_figures(html: &str) -> Vec<(String, String)> {
+    html.split("<dt")
+        .skip(1)
+        .map(|figure| {
+            let label = &figure[figure.find('>').unwrap() + 1..figure.find("</dt>").unwrap()];
+            let value = &figure[figure.find("<dd").unwrap()..figure.find("</dd>").unwrap()];
+            (text(label).trim().to_owned(), text(value).trim().to_owned())
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn the_desk_shows_the_queue_in_its_own_words_and_the_counts_it_could_read() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(DESK, Some("seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(r#"data-surface-role="seller-queue""#), "the seller queue uses the process surface: {html}");
-    let page = text(&html);
+    let page = text(&html).replace("&#39;", "'");
     for shown in [
         "Seller Desk",
         "7 to handle",
+        "Urgent",
         "Labeled packages to mark shipped: 3",
         "TCGplayer and eBay orders ready to ship: 1,204",
         "TCGplayer and eBay orders to fix before they can ship: 2",
         "Open shipping",
         "Chase Sets orders to ship",
-        "Health reasons needing attention: 1. First: Inventory check. Listings that differ from Chase Sets: 1. Inbound clamp recovery needs review for connection conn_1.",
+        "Connection problems to check: 1. First: Inventory check. Listings that don't match Chase Sets: 1. Some listings may still be paused after a manual sync.",
         "Open manual sync",
-        "Offer on Pikachu is awaiting your response",
-        "2,341 listings have been held at their price floor past your alert threshold",
-        "Listing Charizard needs attention (draft)",
-        "Some signals are temporarily unavailable",
-        "Shipments: temporarily unavailable",
+        "A buyer's offer on Pikachu is waiting for your answer",
+        "Listings held at their lowest price longer than your alert limit: 2,341",
+        "Your draft listing for Charizard isn't for sale yet",
+        "Some of your queue couldn't be checked",
+        "Try again",
     ] {
         assert!(page.contains(shown), "{shown}: {page}");
     }
     assert!(!page.contains("non-conforming"), "the API's reason is internal (chase-sets/chase-sets#8766): {page}");
-    assert!(
-        html.contains(r#"href="/account/listings/lst_draft""#),
-        "the draft opens on the pilot (chase-sets/chase-sets#10676): {html}"
+    assert!(!page.contains("conn_1"), "a connection is not named by its id: {page}");
+    let unchecked = &html[html.find(r#"data-seller-desk-degraded="true""#).unwrap()..];
+    let unchecked = &unchecked[..unchecked.find("</ul>").unwrap()];
+    assert_eq!(unchecked.matches("<li").count(), 1, "the one source that did not answer: {unchecked}");
+    assert!(text(unchecked).contains("Shipments"), "{unchecked}");
+    for own in ["/account/listings/lst_draft", "/account/channels/conn_1", "/account/desk/offers", "/account/sales/shipments"] {
+        assert!(html.contains(&format!(r#"href="{own}""#)), "{own} is this app's page: {html}");
+    }
+    let place = |what: &str| page.find(what).unwrap_or_else(|| panic!("{what}: {page}"));
+    assert!(place("Connection problems") < place("Pikachu") && place("Pikachu") < place("Charizard"), "the API's order");
+    assert!(place("Needs you") < place("At a glance"), "what needs the seller comes before the figures");
+    let needs = &html[html.find(r#"data-surface-role="seller-queue""#).unwrap()..html.find("desk-kpis-title").unwrap()];
+    assert!(!needs.contains("<details"), "nothing is folded: {needs}");
+    // Two active listings, three open orders, and no money for a seller who may not see payouts.
+    assert_eq!(
+        desk_figures(&html),
+        [("Chase Sets orders to ship", "3"), ("Active listings", "2")].map(|(l, v)| (l.to_owned(), v.to_owned())),
+        "{html}"
     );
-    assert!(html.contains(r#"href="http://localhost:7753/account/channels/conn_1""#), "{html}");
-    assert!(html.contains(r#"href="http://localhost:7753/account/desk/offers""#), "{html}");
-    assert!(html.contains(r#"href="/account/sales/shipments">Open shipping"#), "{html}");
-    let critical = html.find("Health reasons").unwrap();
-    assert!(
-        critical < html.find("Pikachu").unwrap() && html.find("Pikachu").unwrap() < html.find("Charizard needs").unwrap(),
-        "the API's order"
-    );
-    // The counts: two active listings, three open orders; payout and wallet are not wired.
-    let kpis: Vec<_> =
-        html.match_indices("<dd>").map(|(at, _)| text(&html[at..html[at..].find("</dd>").unwrap() + at])).collect();
-    assert_eq!(kpis, ["2", "3", "Unavailable", "Unavailable"], "{html}");
     let calls = pilot.stand.calls.lock().unwrap().clone();
     let listings: Vec<_> = calls.iter().filter(|c| c.path.starts_with("/api/marketplace/account/listings")).collect();
     assert_eq!(listings.len(), 1);
     assert_eq!(listings[0].path, "/api/marketplace/account/listings?limit=1&offset=0", "only the counts");
     assert!(!calls.iter().any(|c| c.path.contains("offer-matches")), "marketplace's unused offers read is not made");
+    assert!(!calls.iter().any(|c| c.path.starts_with("/api/settlement/")), "nor the money this seller may not see");
     let (status, _, body) = pilot.send(get_json(DESK)).await;
     assert_eq!(status, StatusCode::OK);
     let data: Value = serde_json::from_str(&body).unwrap();
@@ -16695,29 +16889,88 @@ async fn the_desk_shows_the_queue_in_its_own_words_and_the_counts_it_could_read(
 }
 
 #[tokio::test]
+async fn a_long_queue_shows_its_most_urgent_rows_and_folds_the_rest() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(DESK, Some("banker"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html).replace("&#39;", "'");
+    for shown in [
+        "13 to handle",
+        "Shipment SHP-1 is past its ship-by deadline",
+        "Shipment SHP-2 has a problem to fix",
+        "Shipment SHP-3 is ready to pack",
+        "Shipment SHP-4 needs a shipping label",
+        "Shipment SHP-5 is labeled and ready to send",
+        "Import rows to resolve: 1,204",
+        "Your listing for Charizard is paused",
+        "Charizard is back in stock, but its listing is still paused. Finish its evidence checklist, then publish it.",
+        "Turn your listings back on, then publish it.",
+        "Set its price and currency, then publish it.",
+        "We couldn't check whether it can be published. Open it and try again.",
+        "Your listing for Charizard needs attention",
+        "3 more",
+    ] {
+        assert!(page.contains(shown), "{shown}: {page}");
+    }
+    for code in ["inventory-capacity", "command-center", "expired", "An item needs your attention"] {
+        assert!(!page.contains(code), "{code}: {page}");
+    }
+    assert!(!html.contains("data-seller-desk-degraded"), "every source answered: {html}");
+    assert_eq!(html.matches("data-seller-desk-item=").count(), 13, "every row is on the page: {html}");
+    let needs = &html[html.find(r#"data-surface-role="seller-queue""#).unwrap()..];
+    let fold = needs.find("<details").expect("the rest is folded");
+    assert_eq!(needs[..fold].matches("data-seller-desk-item=").count(), 10, "{html}");
+    assert!(needs[fold..].contains(r#"start="11""#), "the fold's rows keep their place: {html}");
+    assert!(html.contains(r#"href="/account/inventory/imports/imp_1""#), "Resolve import opens the import: {html}");
+    assert!(!html.contains("resolution-drawer"), "not a drawer the Desk does not have: {html}");
+    // A row's link is described by its summary, so "Open shipment" says which one.
+    let row = &html[html.find("SHP-3 is ready").unwrap()..];
+    let row = &html[html[..html.len() - row.len()].rfind("<li").unwrap()..];
+    let row = &row[..row.find("</li>").unwrap()];
+    let id = row.split(r#"<p id=""#).nth(1).and_then(|p| p.split('"').next()).expect("the summary's id");
+    assert!(row.contains(&format!(r#"aria-describedby="{id}""#)), "{row}");
+    assert_eq!(
+        desk_figures(&html)[2..],
+        [("Wallet balance", "$26.83"), ("Next payout", "$9.73")].map(|(l, v)| (l.to_owned(), v.to_owned())),
+        "{html}"
+    );
+    assert!(page.contains("Oct 29, 2026"), "when the payout should arrive: {page}");
+}
+
+#[tokio::test]
+async fn the_desk_says_nothing_needs_you_only_when_every_source_answered() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get(DESK, Some("empty_shop"))).await;
+    let page = text(&html).replace("&#39;", "'");
+    assert!(page.contains("Nothing needs you") && page.contains("Your queue is clear"), "{page}");
+    assert!(!page.contains("to handle") && !page.contains("Try again"), "{page}");
+    assert!(html.contains(r#"href="/account/listings/new""#) && html.contains(r#"href="/account/inventory""#), "{html}");
+
+    let (_, _, html) = pilot.send(get(DESK, Some("busy_banker"))).await;
+    let page = text(&html).replace("&#39;", "'");
+    assert!(page.contains("Some of your queue couldn't be checked") && page.contains("Shipments"), "{page}");
+    assert!(page.contains("Nothing needs you in what we could check"), "{page}");
+    assert!(!page.contains("Your queue is clear"), "{page}");
+    assert_eq!(
+        desk_figures(&html)[3],
+        ("Next payout".to_owned(), "Unavailable".to_owned()),
+        "a summary that did not cover every payout does not say when the next one is: {html}"
+    );
+}
+
+#[tokio::test]
 async fn a_desk_whose_reads_fail_says_so_and_never_blanks() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(DESK, Some("lookout"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    let page = text(&html);
-    for source in [
-        "Shipments",
-        "TCGplayer and eBay orders",
-        "Blocked payouts",
-        "Import resolution",
-        "Channel action",
-        "Offers",
-        "Repricing",
-        "Listings",
-        "Disputes",
-    ] {
-        assert!(page.contains(&format!("{source}: temporarily unavailable")), "{source}: {page}");
-    }
-    assert!(page.contains("0 to handle") && page.contains("Nothing needs you"), "{page}");
-    assert!(html.contains(r#"href="/account/listings/new""#) && html.contains(r#"href="/account/inventory""#), "{html}");
-    let kpis: Vec<_> =
-        html.match_indices("<dd>").map(|(at, _)| text(&html[at..html[at..].find("</dd>").unwrap() + at])).collect();
-    assert_eq!(kpis, ["2", "Unavailable", "Unavailable", "Unavailable"], "a failed count is its tile only: {html}");
+    let page = text(&html).replace("&#39;", "'");
+    assert!(page.contains("We couldn't load your queue") && page.contains("Try again"), "{page}");
+    assert!(!page.contains("Nothing needs you") && !page.contains("to handle"), "an unread queue is not a clear one: {page}");
+    assert!(html.contains("data-reload"), "Try again reads the page again: {html}");
+    let figures = desk_figures(&html);
+    assert_eq!(figures[0].1, "Unavailable", "a failed count is its figure only: {html}");
+    assert_eq!(figures[1].1, "2", "{html}");
+    assert!(page.contains("Jump to") && page.contains("Sales"), "the rest of the page still works: {page}");
 }
 
 #[tokio::test]
@@ -19034,7 +19287,7 @@ async fn a_new_card_is_entered_in_the_payment_step_and_pay_now_waits_for_it() {
     assert!(html.contains(r#"name="confirmationTokenId" value="""#), "{html}");
     // Pay now is off until the fields are ready, in the form and in the bar.
     assert_eq!(html.matches(r#"data-commit="pay" disabled"#).count(), 2, "{html}");
-    assert!(text(&html).contains("Stripe can only load in the browser"), "the noscript note: {html}");
+    assert!(text(&html).contains("Entering payment details needs JavaScript."), "the noscript note: {html}");
 
     // Another method, or no Stripe key: no card entry, and Pay now is on.
     let (_, _, html) = pilot.send(get(&format!("{CHECKOUT_SCREEN}?paymentMethodCategory=bank-account"), Some("payer"))).await;
@@ -19135,11 +19388,15 @@ async fn orders_waiting_for_payment_go_to_the_payment_payments_recorded_or_hold_
 }
 
 #[tokio::test]
-async fn a_payment_confirmed_with_the_checkouts_card_says_the_provider_is_updating_it() {
+async fn a_payment_confirmed_with_the_checkouts_card_says_it_is_in_progress() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/account/payments/pay_deferred", Some("payer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Payment in progress The payment is being updated by the secure processor."), "{html}");
+    let page = text(&html);
+    assert!(page.contains("Payment in progress We are confirming this with Stripe. It can take a moment."), "{page}");
+    // The buyer has paid, so nothing asks them to: no step, no deadline, and a history that says so.
+    assert!(!html.contains("data-payment-entry") && !page.contains("Waiting for payment"), "{html}");
+    assert!(!page.contains("to keep this order"), "{page}");
     // The page reads the payment after Payments asked the provider for its status.
     let read = pilot
         .stand
@@ -19182,14 +19439,18 @@ async fn a_payment_waiting_for_the_buyer_mounts_stripe_and_watches_its_status() 
     assert!(elsewhere.contains("trusted-types corten;") || elsewhere.ends_with("trusted-types corten"), "{elsewhere}");
     assert!(headers["permissions-policy"].to_str().unwrap().contains("payment=()"), "elsewhere payment is denied");
     let page = text(&html);
-    assert!(page.contains("Secure Checkout Payment pay_1"), "{page}");
-    assert!(page.contains("Complete payment by deadline"), "the order's deadline: {page}");
+    assert!(page.contains("Secure Checkout Complete your payment Your order is waiting for payment. Payment pay_1"), "{page}");
+    assert!(page.contains("Pay by ") && page.contains(" to keep this order."), "the order's deadline: {page}");
+    // The total and the fee in it, then how it is paid.
     assert!(
-        page.contains("Wallet balance used $25.00 External payment $613.83 Marketplace Checkout Fee $18.83 Payment method card Processor stripe Payment Summary $638.83"),
+        page.contains(
+            "Total $638.83 Includes Marketplace Checkout Fee $18.83 Wallet balance $25.00 Card $613.83 Covers 1 purchase."
+        ),
         "{page}"
     );
-    assert!(page.contains("Payment Status Ready for payment Your checkout is ready."), "{page}");
-    assert!(page.contains("Covers 1 purchase."), "{page}");
+    assert!(page.contains("Payment history Payment started") && page.contains("Waiting for payment"), "{page}");
+    // The provider's own codes are for staff.
+    assert!(!page.contains("requires_payment_method") && !page.contains("Processor"), "{page}");
     assert!(page.contains("Purchase ord_pay"), "{page}");
     assert!(html.contains(r#"href="/account/purchases/ord_pay""#), "the pilot's purchase: {html}");
     assert!(!page.contains("Support Details"), "a buyer is not staff: {page}");
@@ -19198,7 +19459,7 @@ async fn a_payment_waiting_for_the_buyer_mounts_stripe_and_watches_its_status() 
     assert!(html.contains("pk_stand_in_1") && html.contains("pi_1_secret_abc"), "{html}");
     assert!(html.contains("collector@chasesets.test") && html.contains("60201"), "the billing details: {html}");
     assert_eq!(html.matches("data-payment-confirm").count(), 2, "{html}");
-    assert!(page.contains("Stripe can only load in the browser."), "{page}");
+    assert!(page.contains("Entering payment details needs JavaScript."), "{page}");
     // The watch over its status, and the step's status form, which Confirm sends for the runtime
     // to read the part (a script's markup string would be refused under Trusted Types).
     assert!(html.contains("/account/payments/pay_1/status?since=pending-confirmation&amp;until="), "{html}");
@@ -19237,7 +19498,8 @@ async fn the_status_part_waits_while_the_status_holds_and_redraws_the_page_once_
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(r#"id="payment-content""#), "{html}");
     let page = text(&html);
-    assert!(page.contains("Payment Status Paid") && page.contains("Provider captured payment"), "{page}");
+    assert!(page.contains("Payment complete We received your payment."), "{page}");
+    assert_eq!(page.matches("Payment received").count(), 1, "the provider's report is the history's last step: {page}");
     assert!(!html.contains("data-payment-confirm") && !html.contains("payment-watch"), "{html}");
     // Without a script, the page.
     let (status, headers, _) =
@@ -19259,11 +19521,15 @@ async fn a_closed_or_paid_payment_has_no_secure_step_and_staff_see_the_providers
     let (status, _, html) = pilot.send(get("/account/payments/pay_failed", Some("payer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Payment issue Your card was declined."), "the provider's words: {page}");
+    assert!(
+        page.contains("Your card was declined. Try again or use another payment method."),
+        "the provider's words, then what to do: {page}"
+    );
+    assert!(page.contains("Your payment did not go through Payment pay_failed"), "{page}");
     assert!(html.contains(r#"href="/account/payments/new?orderIds=ord_pay""#), "Retry payment: {html}");
     assert!(!html.contains("data-payment-confirm") && !html.contains("payment-watch"), "{html}");
-    assert!(!page.contains("Complete payment by deadline"), "{page}");
-    assert!(page.contains("Payment failed"), "the timeline's last step: {page}");
+    assert!(!page.contains("to keep this order"), "{page}");
+    assert!(page.contains("Payment did not go through"), "the timeline's last step: {page}");
     // Staff see the provider's side, open for a failed payment.
     let (_, _, html) = pilot.send(get("/account/payments/pay_failed", Some("payment_staff"))).await;
     let page = text(&html);
@@ -19272,11 +19538,48 @@ async fn a_closed_or_paid_payment_has_no_secure_step_and_staff_see_the_providers
     // Paid: the timeline's capture.
     let (_, _, html) = pilot.send(get("/account/payments/pay_paid", Some("payer"))).await;
     let page = text(&html);
-    assert!(page.contains("Payment captured") && !html.contains("data-payment-confirm"), "{page}");
+    assert!(page.contains("Payment received") && !html.contains("data-payment-confirm"), "{page}");
     // An order with no email: Stripe needs one, so the step says so and mounts nothing.
     let (_, _, html) = pilot.send(get("/account/payments/pay_noemail", Some("payer"))).await;
     assert!(text(&html).contains("A buyer email address is required to confirm this payment."), "{html}");
     assert!(!html.contains("data-payment-confirm"), "{html}");
+}
+
+#[tokio::test]
+async fn a_payment_refunded_or_disputed_after_it_was_paid_says_so() {
+    let pilot = Pilot::new().await;
+    for (id, heading, refunded, last) in [
+        ("pay_refunded", "Payment refunded The full payment was refunded.", Some("Refunded $638.83"), "Refund issued"),
+        (
+            "pay_part_refunded",
+            "Payment partially refunded Part of this payment was refunded.",
+            Some("Refunded $20.00"),
+            "Refund issued",
+        ),
+        (
+            "pay_disputed",
+            "Payment disputed A dispute was opened with the bank or card issuer for this payment.",
+            None,
+            "Payment disputed",
+        ),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/payments/{id}"), Some("payer"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let page = text(&html);
+        assert!(page.contains(heading), "{id}: {page}");
+        assert!(!page.contains("Payment in progress") && !page.contains("Stripe"), "{id}: {page}");
+        assert!(!html.contains("data-payment-entry") && !html.contains("payment-watch"), "{id}: {html}");
+        assert_eq!(page.contains("Refunded $"), refunded.is_some(), "{id}: {page}");
+        assert!(refunded.is_none_or(|line| page.contains(line)), "{id}: {page}");
+        // The history runs in order and ends with what happened after the payment, each step once.
+        let history = &page[page.find("Payment history").unwrap()..page.find("Purchase ord_pay").unwrap()];
+        let at = ["Payment started", "Payment approved", "Payment received", last].map(|step| {
+            assert_eq!(history.matches(step).count(), 1, "{id}: {step}: {history}");
+            history.find(step).unwrap()
+        });
+        assert!(at.is_sorted(), "{id}: {history}");
+        assert!(!page.contains("fraud"), "a fraud review is not the buyer's to read: {id}: {page}");
+    }
 }
 
 #[tokio::test]
@@ -19311,40 +19614,37 @@ async fn starting_a_payment_shows_the_orders_quote_and_wallet_and_continue_start
     let (status, _, html) = pilot.send(get("/account/payments/new?orderIds=ord_pay", Some("payer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Secure Checkout Start payment"), "{page}");
-    assert!(page.contains("Payment covers 1 purchase created by checkout."), "{page}");
-    // The summary: the orders' fees and payout, Payments' card quote, and the wallet.
+    assert!(page.contains("Secure Checkout Choose how to pay"), "{page}");
+    assert!(page.contains("This payment covers 1 purchase."), "{page}");
+    // The summary: what the total due is made of, and what of it the wallet pays.
     for shown in [
-        "Purchases 1",
-        "Marketplace Sales Fee $31.00",
-        "Seller payout $589.00",
-        "Sales tax $0.00",
-        "Marketplace Checkout Fee $18.83",
-        "Available balance 25.00 USD",
-        "Wallet credit applied $0.00",
-        "Card charge $638.83",
-        "Total due $638.83",
-        "Seller evidence at acceptance Charizard Base Set",
+        "Purchases $620.00 Marketplace Checkout Fee $18.83 Total due $638.83",
+        "Total due $638.83 Wallet credit applied $0.00 Card charge $638.83",
+        "Available balance $25.00.",
+        "Photos from the seller Charizard Base Set",
     ] {
         assert!(page.contains(shown), "{shown}: {page}");
+    }
+    // What the seller pays and earns is the seller's, and no tax is no row.
+    for absent in ["Seller payout", "Marketplace Sales Fee", "sales tax"] {
+        assert!(!page.contains(absent), "{absent}: {page}");
     }
     assert!(
         html.contains(r#"src="https://img.test/ph_1-d.webp""#) && html.contains(r#"alt="Charizard Base Set evidence""#),
         "{html}"
     );
     // Every method's quote.
-    assert!(
-        page.contains("Bank account $6.20 Marketplace Checkout Fee $12.63 reduction from card Final payment: $626.20"),
-        "{page}"
-    );
-    assert!(page.contains("Card $18.83 Marketplace Checkout Fee Base card checkout fee Final payment: $638.83"), "{page}");
+    assert!(page.contains("Bank account $6.20 Marketplace Checkout Fee $12.63 less than card Total: $626.20"), "{page}");
+    assert!(page.contains("Card $18.83 Marketplace Checkout Fee Total: $638.83"), "{page}");
+    // Payments quotes the wallet alone too, which a buyer it cannot pay for is not shown.
+    assert!(!page.contains("Wallet balance only $0.00"), "{page}");
     // The form. Payments withholds the wallet until the terms are accepted, so the page says so
     // and offers no wallet balance (the terms' part is `a_buyer_whose_wallet_awaits_the_terms_..`).
     assert!(html.contains(r#"<form id="#) && html.contains(r#"method="post" action="/account/payments/new""#), "{html}");
     assert!(page.contains("Accept the current Terms of Service to use wallet balance as payment."), "{page}");
     assert!(html.contains(r#"<option value="max" disabled>Use up to $0.00</option>"#), "{html}");
-    assert!(html.contains(r#"<option value="platform-credit" disabled>Platform credit only</option>"#), "{html}");
-    assert!(page.contains("Continue without wallet balance to pay the quoted external charge."), "{page}");
+    assert!(html.contains(r#"<option value="platform-credit" disabled>Wallet balance only</option>"#), "{html}");
+    assert!(page.contains("You can continue without your wallet and pay the full amount by card or bank account."), "{page}");
     // The phone's bar submits the same form.
     assert!(
         html.contains(r#"<button type="submit" class="#) && html.matches("Continue to payment</button>").count() == 2,
@@ -19490,7 +19790,9 @@ async fn a_buyer_who_has_accepted_the_terms_is_offered_no_terms_action() {
     }
     assert!(!html.contains(r#"name="intent""#), "{html}");
     assert!(html.contains(r#"<option value="max" selected>Use up to $25.00</option>"#), "{html}");
-    assert!(page.contains("Using the maximum leaves $613.83 for secure external payment."), "{page}");
+    // What the wallet leaves, without the fee, which depends on the method; the summary has the card's.
+    let leaves = "Using the most you can leaves $595.00, plus the Marketplace Checkout Fee, to pay by card or bank account.";
+    assert!(page.contains(leaves) && page.contains("Card charge $613.08"), "{page}");
     assert_eq!(terms_accepts(&pilot), 0);
 }
 
@@ -19499,7 +19801,8 @@ async fn a_buyer_who_has_accepted_the_terms_is_offered_no_terms_action() {
 fn wallet_choices(html: &str) -> (bool, bool, bool, bool) {
     let max_off = html.contains(r#"<option value="max" disabled>"#);
     let custom_off = html.contains(r#"<option value="custom" disabled>"#);
-    let input_off = html.contains(r#"inputmode="decimal" disabled aria-describedby="start-custom-says""#);
+    // The amount's field is drawn only for a wallet that may pay.
+    let input_off = !html.contains(r#"name="requested_balance_credit_amount""#);
     let credit_only_off = html.contains(r#"<option value="platform-credit" disabled>"#);
     (max_off, custom_off, input_off, credit_only_off)
 }
@@ -19507,26 +19810,26 @@ fn wallet_choices(html: &str) -> (bool, bool, bool, bool) {
 #[tokio::test]
 async fn shows_withheld_wallet_credit_and_the_authoritative_charge_before_payment() {
     let pilot = Pilot::new().await;
-    // Balances below, at a tenth of and far above the $638.83 total: Payments applies none of any
+    // Balances below, at a tenth of and far above the orders' $620.00: Payments applies none of any
     // while it withholds the wallet, so the page says so and quotes the whole charge.
     for (session, balance, asked) in
-        [("withheld_small", "26.83", "26.83"), ("withheld_ten", "10.00", "10.00"), ("withheld_rich", "99999.00", "638.83")]
+        [("withheld_small", "26.83", "26.83"), ("withheld_ten", "10.00", "10.00"), ("withheld_rich", "99,999.00", "620.00")]
     {
         let (status, _, html) = pilot.send(get("/account/payments/new?orderIds=ord_pay", Some(session))).await;
         assert_eq!(status, StatusCode::OK, "{session}: {html}");
         let page = text(&html);
         for shown in [
-            format!("Available balance {balance} USD"),
+            format!("Available balance ${balance}."),
             "Wallet credit applied $0.00".to_owned(),
             "Card charge $638.83".to_owned(),
             "Total due $638.83".to_owned(),
             "Accept the current Terms of Service to use wallet balance as payment.".to_owned(),
-            "Continue without wallet balance to pay the quoted external charge.".to_owned(),
+            "You can continue without your wallet and pay the full amount by card or bank account.".to_owned(),
         ] {
             assert!(page.contains(&shown), "{session}: {shown}: {page}");
         }
         // No remainder is promised from a balance Payments will not apply.
-        assert!(!page.contains("Using the maximum leaves"), "{session}: {page}");
+        assert!(!page.contains("Using the most you can"), "{session}: {page}");
         assert!(!page.contains(&format!("Use up to ${balance}")), "{session}: {page}");
         assert_eq!(wallet_choices(&html), (true, true, true, true), "{session}: {html}");
         assert!(html.contains(r#"<option value="none" selected>"#), "{session}: {html}");
@@ -19599,7 +19902,10 @@ async fn a_wallet_request_payments_withholds_for_another_reason_starts_nothing_u
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{form}: {html}");
         let page = text(&html);
         assert!(page.contains("Wallet credit is on hold while a review completes."), "{form}: {page}");
-        assert!(page.contains("Continue without wallet balance to pay the quoted external charge."), "{form}: {page}");
+        assert!(
+            page.contains("You can continue without your wallet and pay the full amount by card or bank account."),
+            "{form}: {page}"
+        );
         assert!(page.contains("Wallet credit applied $0.00") && page.contains("Card charge $638.83"), "{form}: {page}");
         assert!(!page.contains("Accept the current Terms of Service"), "{form}: {page}");
         assert_eq!(wallet_choices(&html), (true, true, true, true), "{form}: {html}");
@@ -19626,15 +19932,15 @@ async fn preserves_eligible_and_no_wallet_payment_paths() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     for shown in [
-        "Available balance 99999.00 USD",
-        "Wallet credit applied $638.83",
-        "Card charge $0.00",
-        "Total due $638.83",
-        "Using the maximum leaves $0.00 for secure external payment.",
+        "Available balance $99,999.00.",
+        "Marketplace Checkout Fee $0.00 Total due $620.00 Wallet credit applied $620.00",
+        "Your wallet covers the full amount.",
     ] {
         assert!(page.contains(shown), "{shown}: {page}");
     }
-    assert!(html.contains(r#"<option value="max" selected>Use up to $638.83</option>"#), "{html}");
+    // Nothing is left to charge, so there is no charge and no method to compare.
+    assert!(!page.contains(" charge $") && !page.contains("Compare payment methods"), "{page}");
+    assert!(html.contains(r#"<option value="max" selected>Use up to $620.00</option>"#), "{html}");
     assert_eq!(wallet_choices(&html), (false, false, false, false), "{html}");
     assert!(!page.contains("Accept the current Terms of Service") && !page.contains("Wallet balance is not available"), "{page}");
     let form = "order_ids=ord_pay&payment_method_category=card&balance_credit_mode=max&requested_balance_credit_amount=";
@@ -19643,8 +19949,8 @@ async fn preserves_eligible_and_no_wallet_payment_paths() {
     let calls = pilot.stand.calls.lock().unwrap().clone();
     let started = calls.iter().rev().find(|c| c.method == Method::POST && c.path == "/api/marketplace/account/payments").unwrap();
     let sent: Value = serde_json::from_str(&started.body).unwrap();
-    assert_eq!(sent["requestedBalanceCreditAmount"], "638.83");
-    assert_eq!(sent["marketplaceCheckoutFeeQuoteFingerprint"], "fp-retry+638.83");
+    assert_eq!(sent["requestedBalanceCreditAmount"], "620.00");
+    assert_eq!(sent["marketplaceCheckoutFeeQuoteFingerprint"], "fp-retry+620.00");
 
     // A hold on all but $500.00 of the same balance: Payments applies $500.00, the rest is charged,
     // and platform credit only is not offered.
@@ -19652,31 +19958,31 @@ async fn preserves_eligible_and_no_wallet_payment_paths() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     for shown in [
-        "Available balance 99999.00 USD",
+        "Available balance $99,999.00.",
         "Wallet credit applied $500.00",
-        "Card charge $138.83",
-        "Using the maximum leaves $138.83 for secure external payment.",
+        "Card charge $123.90",
+        "Using the most you can leaves $120.00, plus the Marketplace Checkout Fee, to pay by card or bank account.",
     ] {
         assert!(page.contains(shown), "{shown}: {page}");
     }
     assert!(html.contains(r#"<option value="max" selected>Use up to $500.00</option>"#), "{html}");
     assert_eq!(wallet_choices(&html), (false, false, false, true), "{html}");
 
-    // Nothing in the wallet, and a wallet that cannot be read: no wallet to use and no Terms
-    // reason Payments did not give.
-    for (session, balance) in [("wallet_empty", Some("Available balance 0.00 USD")), ("wallet_unread", None)] {
+    // Nothing in the wallet, and a wallet that cannot be read: one line says there is no wallet to
+    // use, with no choices the buyer cannot make and no Terms reason Payments did not give.
+    for session in ["wallet_empty", "wallet_unread"] {
         let (status, _, html) = pilot.send(get("/account/payments/new?orderIds=ord_pay", Some(session))).await;
         assert_eq!(status, StatusCode::OK, "{session}: {html}");
         let page = text(&html);
         assert!(page.contains("No wallet balance is available for this checkout."), "{session}: {page}");
-        assert!(page.contains("Wallet credit applied $0.00") && page.contains("Card charge $638.83"), "{session}: {page}");
-        assert_eq!(balance.is_some_and(|b| page.contains(b)), balance.is_some(), "{session}: {page}");
-        assert!(!page.contains("Available balance") || balance.is_some(), "{session}: {page}");
-        for absent in ["Accept the current Terms of Service", "Wallet balance is not available", "Using the maximum leaves"] {
+        assert!(page.contains("Total due $638.83"), "{session}: {page}");
+        assert!(!page.contains("Wallet credit applied") && !page.contains("Available balance"), "{session}: {page}");
+        for absent in ["Accept the current Terms of Service", "Wallet balance is not available", "Using the most you can"] {
             assert!(!page.contains(absent), "{session}: {absent}: {page}");
         }
-        assert!(html.contains(r#"<option value="none" selected>"#), "{session}: {html}");
-        assert_eq!(wallet_choices(&html), (true, true, true, true), "{session}: {html}");
+        for absent in ["balance_credit_mode", "requested_balance_credit_amount", "platform-credit\""] {
+            assert!(!html.contains(absent), "{session}: {absent}: {html}");
+        }
     }
 
     // A quote whose wallet credit is not money is not drawn and starts nothing.
@@ -19783,7 +20089,8 @@ async fn starting_a_payment_needs_orders_and_orders_manage() {
     // Orders the account does not have.
     let (status, _, html) = pilot.send(get("/account/payments/new?orderIds=ord_gone", Some("payer"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{html}");
-    assert!(text(&html).contains("Purchase not found."), "{html}");
+    assert!(text(&html).contains("Purchase not found. "), "{html}");
+    assert!(text(&html).contains("It may belong to another account."), "{html}");
     // Seeing payments is not enough to start one. Rather than a bare Forbidden, the buyer goes back
     // to the purchase, which says this account cannot pay.
     let location = |headers: &HeaderMap| headers[header::LOCATION].to_str().unwrap().to_owned();
@@ -23755,7 +24062,7 @@ async fn seller_checkout_shows_the_reviewed_lines_the_payout_and_one_form_from_t
     // The Sell List's own payout: 2 offered and 2 matched, each 16.86 after fees. The third is a new
     // listing at 21.00, which is said beside its line and never added to the payout.
     for words in [
-        "Review sale checkout",
+        "Review and confirm your sale",
         "Pikachu",
         "$67.44",
         "$33.72",
@@ -23772,7 +24079,10 @@ async fn seller_checkout_shows_the_reviewed_lines_the_payout_and_one_form_from_t
     // Seller readiness is not assessed on entry: checkout's confirm tells it, so the row has no
     // verdict and no status.
     assert!(page.contains("Not yet assessed"), "{page}");
-    assert!(page.contains("check your account and shipping choices when you review the sale details."), "{page}");
+    assert!(page.contains("We check your account and shipping choices when you confirm, before anything is sold."), "{page}");
+    // This form's button is the sale itself, so the page says so and never calls it only a review.
+    assert!(page.contains("Confirm sale") && page.contains("This is the last step."), "{page}");
+    assert!(!page.contains("Review sale details") && !page.contains("only reviewing"), "{page}");
     for verdict in ["Seller account ready", "Seller account needs review", "Review required"] {
         assert!(!page.contains(verdict), "{verdict}: {page}");
     }
@@ -23983,7 +24293,7 @@ async fn confirming_sends_the_kept_review_to_checkout_which_hands_it_off_and_the
     let (status, _, html) = pilot.send(get(&to, Some("trader"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Sale review saved") && page.contains("Pikachu: sale review recorded."), "{page}");
+    assert!(page.contains("Sale confirmed") && page.contains("Pikachu: confirmed."), "{page}");
     assert!(html.contains(r#"<meta name="robots" content="noindex""#), "{html}");
 
     // The same form again goes to the saved confirmation and hands nothing off twice.
@@ -24075,7 +24385,14 @@ async fn the_confirmation_waits_for_its_write_and_says_when_it_was_not_saved() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/checkout/sell/session/chk_done/confirmation", Some("trader"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Sale review saved"), "{html}");
+    assert!(text(&html).contains("Sale confirmed"), "{html}");
+
+    // No offer was accepted, so nothing is called sold.
+    let (status, _, html) = pilot.send(get("/checkout/sell/session/chk_listed/confirmation", Some("trader"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(page.contains("Listings published") && page.contains("No offers were accepted."), "{page}");
+    assert!(!page.contains("Sale confirmed"), "{page}");
 
     let (status, headers, _) = pilot.send(get("/checkout/sell/session/chk_none/confirmation", Some("trader"))).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
@@ -25171,7 +25488,7 @@ fn pricing_health(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
             "missingReasons": { "no-curve": 2 }, "boundStatusCount": 1 },
         "curveAge": { "newestAgeDays": 1, "oldestAgeDays": 6.5, "staleCount": 1 },
         "expectedWait": { "medianDays": 4.25, "p90Days": 21 },
-        "expectedSales": { "listingCount": 3, "valueAmount": "210.00" },
+        "expectedSales": { "listingCount": 2.4142, "valueAmount": "210.00" },
         "valueAtRisk": { "hopeless": { "listingCount": 1, "unitCount": 1, "valueAmount": "40.00" },
             "slow": { "listingCount": 2, "unitCount": 3, "valueAmount": "95.00" }, "unknownPolicyListingCount": 0 },
         "profitPerDay": { "value": null, "cycleDays": null, "economicsListingCount": 0, "unavailableReason": "no-economics",
@@ -25269,7 +25586,7 @@ async fn pricing_health_shows_a_policys_verdict_its_goals_compared_and_the_platf
         "No Curve",
         "Newest 1 days; oldest 6.5 days; stale 1 listings",
         "Median 4.25 days; P90 21 days",
-        "3 listings; $210.00",
+        "2.41 listings; $210.00",
         "1 listings; 1 units; $40.00",
         "Unavailable USD/day; cycle Unavailable days",
         "No Economics",

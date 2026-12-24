@@ -30,6 +30,7 @@ import {
   buildMarketplaceCatalogProjectionHandlers,
   buildMarketplaceInventoryProjectionHandlers,
 } from "./features/listings/integrations/supply/supply-projection";
+import { buildListingStockReactionHandlers } from "./features/listings/integrations/supply/listing-stock-reaction";
 import { buildMarketplaceSettlementNegativeBalanceProjectionHandlers } from "./features/listings/integrations/settlement/negative-balance-projection";
 import { buildMarketplaceListingProjectionHandlers } from "./features/listings/read-model/projection";
 import { createMarketplaceListingMcpHandlers } from "./features/listings/api/mcp";
@@ -154,6 +155,7 @@ const baseModule = defineBoundedContextModule<MarketplaceServices, PgTransaction
     const accountProjectionHandlers = buildMarketplaceAccountProjectionHandlers(services.db, {
       onAccountStatusChanged: (db, event, accountId) => emitBuyerAccountOfferMatchPatches(db, event, accountId),
     });
+    const listingStockReactionHandlers = buildListingStockReactionHandlers(services.db, services.listings);
 
     return [
       ...buildEventSubscriptionsFromManifest({
@@ -204,6 +206,8 @@ const baseModule = defineBoundedContextModule<MarketplaceServices, PgTransaction
         handlers: {
           "marketplace.marketplace.offer-payment-authorization-reconcile": () =>
             buildBuyerInstrumentReconciliation(services.offerPaymentAuthorization.reconcile),
+          "inventory.marketplace-listing-stock-reaction": () => listingStockReactionHandlers,
+          "marketplace.marketplace-listing-stock-reaction": () => listingStockReactionHandlers,
           "pricing.marketplace-managed-offer-reaction": () =>
             buildManagedOfferMarketPriceReactions(services.managedOfferWork),
           "platform-operations.marketplace-listing-moderation-reaction": () =>
