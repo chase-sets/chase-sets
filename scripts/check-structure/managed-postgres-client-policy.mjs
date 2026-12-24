@@ -327,7 +327,7 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "15e994c62c7fcd36d9b8ba7eb2f88fe33388ccc2cd8f96f5f8ae721f3e75179b",
+  manifest: "0c8d2ca5aa054088fcd9f6466dfc4a7cb54f03f551e519ced8a397b23e44ba5c",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "1895ed057420045d5ee6b507390ce24d48771723480108f9d4971910d90e4f61",
@@ -336,7 +336,7 @@ const categoryHost = {
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "21070230587930c36e1f0b51b7c2f486394b7899f14be6a5bb3a6f5baa7f6e22",
     // The registry of scheduled jobs served through the shared runner's job pass.
-    "src/projections/jobs.rs": "bbd6bd7ae00953949a65e21e7c0437b7a3f515a0decf280752564f87dbbe595b",
+    "src/projections/jobs.rs": "2a452e3d5098ce988f4f6433fbd41ead825d80e1fb5f34f9c4e4aacecb92aa4a",
     // Every retention sweep, run by the one job that crosses contexts.
     "src/projections/retention.rs": "1e03a29a51181547c9b96173e7934b95c4493ff3313d3165170d97048509b10d",
     // Runs the retention job against the parity test's databases.
@@ -346,7 +346,7 @@ const categoryHost = {
     // Runs the durable job retention against the parity test's databases.
     "examples/durable_job_retention_runner_parity.rs":
       "d2142c8fa056a6e5d2c1221d7db3de46424145d0fc050aadb7866b2d68503b2a",
-    "src/projections/tests.rs": "798a05a6cde5a6a18d4fbf38a0e2b772a39ae74395173405ab45db068f6d5caa",
+    "src/projections/tests.rs": "0c8da4bcfd8f67c74f36ff0b3891f5a3601678b4f1b17ae4f6a1d8f3fda926f4",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "6fab1d8225f485f758d0daef5189b008a65c90fe3f34715c2df18d28cd92b9f9",
   },
