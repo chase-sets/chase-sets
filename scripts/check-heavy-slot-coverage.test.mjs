@@ -506,6 +506,8 @@ const inheritedOwnerWaivers = Object.freeze({
   "scripts/identity-creation-position-guard.test.mjs": "position fixture does not spawn the guard",
   "scripts/ordering-test-profile.test.mjs": "workspace fixture does not spawn the guard",
   "scripts/process.test.mjs": "process helper does not spawn a guarded child",
+  "scripts/provider-browser-boundary-scope.test.mjs":
+    "scope test reads the boundary sources as text and spawns only the selector, never a guarded entrypoint",
   "scripts/provider-browser-install-timeout.test.mjs":
     "installer fixtures inject spawn and signals; hosted-controls is inspected, never executed",
   "scripts/provider-object-disposition/browser-boundary/install-ci.test.mjs":
@@ -574,7 +576,7 @@ test("every script test that reaches a real heavy-slot acquisition is a declared
   const candidates = deriveInheritedOwnerCandidates();
   const classification = classifyInheritedOwnerCandidates(candidates);
   // Discovery's parity scope test names the managed Postgres guard as a path.
-  assert.equal(candidates.length, 33);
+  assert.equal(candidates.length, 34);
   assert.equal(inheritedOwnerScriptTests.length, 6);
   assert.deepEqual(classification, {
     unclassified: [],

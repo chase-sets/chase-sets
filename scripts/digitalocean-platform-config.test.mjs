@@ -5258,6 +5258,12 @@ describe("DigitalOcean platform configuration", () => {
     );
     expect(dbProfileJob).toContain("TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres");
     expect(dbProfileJob).toContain("target_max_locks_per_transaction=512");
+    const relaxed = dbProfileJob.indexOf(
+      `for setting in "fsync = off" "full_page_writes = off" "max_wal_size = '4GB'"; do`,
+    );
+    expect(relaxed).toBeGreaterThan(-1);
+    expect(relaxed).toBeLessThan(dbProfileJob.indexOf('docker restart "$POSTGRES_CONTAINER_ID"'));
+    expect(dbProfileJob).toContain('if [ "$effective" != "off,off,4GB" ]; then');
     expect(dbProfileJob).toContain("id: platform-api-selected");
     const idIdx = dbProfileJob.indexOf("id: platform-api-selected");
     const runIdx = dbProfileJob.indexOf("- name: Run DB-profile tests");

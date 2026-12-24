@@ -16,7 +16,14 @@ use crate::{
     text::{Msg, Pilot, SiteMsg},
 };
 use corten_ui::{Toast, Toaster};
-use platform::{theme, ui::toasts::Toasts};
+use platform::{
+    theme,
+    ui::{
+        button::{Button, ButtonSize, ButtonVariant},
+        recovery_state::RecoveryState,
+        toasts::Toasts,
+    },
+};
 
 mod admin_nav;
 mod index_page;
@@ -48,7 +55,8 @@ pub use status_badge::StatusBadge;
 /// in an `InputGroup` a search field's glyph (`platform::search`), its `Sheet` the Sections sheet and
 /// every area's side sheets, and corten-ui's `MenuButton` the account menu. The layout's
 /// toaster is the kit's `Toasts` around corten-ui's `Toaster`. The home's (`IndexPage`) is here
-/// because no area can be at `/`.
+/// because no area can be at `/`, and the error page's (`RecoveryState`, its `Button` and mark)
+/// because any address can fail.
 pub const COMPONENTS: &[Component] = &[
     theme::TOKENS,
     platform::ui::motion::Motion,
@@ -65,6 +73,9 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::icon::Icon,
     platform::ui::input_group::InputGroup,
     platform::ui::sheet::Sheet,
+    platform::brand_mark::BrandMark,
+    Button,
+    RecoveryState,
     platform::search::SearchBox,
     corten_ui::MenuButton,
     Frame,
@@ -266,10 +277,12 @@ pub async fn error_page(
 ) -> HtmlResult {
     let p: Pilot = req.t();
     let site: SiteMsg = req.t();
+    let read = platform::session::Asked::repeatable(&req);
+    let server_error = failure.status().is_server_error();
     // Each case is named, so a case Corten adds stops this compiling.
     let (title, text) = match &failure {
-        // admin-web's root error page for a 404, an unknown address or a record the API does not have.
-        Failure::NotFound => (site.root_not_found_title(), site.root_admin_error_description()),
+        // An unknown address, or a record the API does not have.
+        Failure::NotFound => (site.root_not_found_title(), p.error_not_found()),
         Failure::Refused { .. } | Failure::CrossSite => (p.error_forbidden_title(), p.error_forbidden()),
         // A read that has not caught up with the write before it (`read_failed`).
         Failure::Failed { status, .. } if *status == StatusCode::SERVICE_UNAVAILABLE => {
@@ -283,24 +296,34 @@ pub async fn error_page(
         }
         // The platform API could not say whose the session is (`Refused::unavailable`).
         Failure::Unidentified { .. } => (p.error_unidentified_title(), p.error_unidentified()),
+        // A write that got no answer may have gone through: say so, and do not invite another.
+        _ if server_error && !read => (p.error_failed_title(), p.error_unconfirmed()),
         Failure::WrongMethod
         | Failure::UnknownMethod
         | Failure::Rejected { .. }
         | Failure::Failed { .. }
         | Failure::Panicked { .. }
         | Failure::TimedOut
-        | Failure::Offline => (p.error_failed_title(), p.error_failed()),
+        | Failure::Offline => (p.error_failed_title(), if server_error { p.error_failed() } else { p.error_not_completed() }),
     };
     let detail = failure.detail().map(str::to_owned);
     let viewer = viewer.map(|Caller(viewer)| viewer);
+    // Without a viewer there is no shell to name the product.
+    let brand = viewer.is_none().then(|| p.error_brand());
+    let identified = !matches!(failure, Failure::Unidentified { .. });
+    let retry = (read && server_error).then(|| p.error_retry());
+    // Home is the second choice beside Try again, and the only one without it.
+    let variant = if retry.is_some() { ButtonVariant::Secondary } else { ButtonVariant::Primary };
     platform::session::Appearance::error_page(&headers, || {
         req.page(html! {
             <Layout req={&req} viewer={viewer.as_ref()} title={title} head="">
-                <h1>{title}</h1>
-                <p>{text}</p>
-                if matches!(failure, Failure::NotFound) {
-                    <p><a href={crate::site::files::Home}>{site.root_go_to_admin_home()}</a></p>
-                }
+                <RecoveryState title={title} text={text} brand={brand} retry={retry}>
+                    if identified {
+                        <a class={Button { variant, size: ButtonSize::Md }} href={crate::site::files::Home}>
+                            {site.root_go_to_admin_home()}
+                        </a>
+                    }
+                </RecoveryState>
                 if let Some(detail) = &detail {
                     <pre>{detail}</pre>
                 }

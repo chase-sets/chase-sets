@@ -187,7 +187,7 @@ describe("SupportRequestDetailPage", () => {
     expect(screen.getByText("Due in 20 hours")).toBeTruthy();
     expect(
       screen.getByText(
-        "Damage evidence and carrier claim data allow support to resolve without parties negotiating packaging details. If the seller does not respond by the deadline, the buyer is eligible for a return-for-refund without additional buyer-seller messages.",
+        "Support can decide from the damage photos and any carrier claim. If the seller does not respond by the deadline, the buyer is eligible for a return for refund.",
       ),
     ).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Buyer provides item and package photos." })).toBeTruthy();
