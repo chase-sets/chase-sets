@@ -49,7 +49,7 @@ export type SellListScreenReview = Readonly<{
   expectedSellerPayout: string | null;
 }>;
 
-function storedPriceCents(value: string): bigint | null {
+export function storedPriceCents(value: string): bigint | null {
   const decimal = /^(\d+)(?:\.(\d+))?$/.exec(value.trim());
   if (!decimal) return null;
   const fraction = decimal[2] ?? "";
@@ -57,7 +57,7 @@ function storedPriceCents(value: string): bigint | null {
   return tryMoneyToCents(`${decimal[1]}.${fraction.slice(0, 2).padEnd(2, "0")}`);
 }
 
-function aggregateAmount(cents: bigint): string {
+export function aggregateAmount(cents: bigint): string {
   return `${cents / 100n}.${(cents % 100n).toString().padStart(2, "0")}`;
 }
 

@@ -996,6 +996,13 @@ export const checkoutEnglishTranslations = {
   "checkout.routes.sellCheckoutSession.meta.title": "Seller Checkout | Chase Sets",
   "checkout.routes.sellCheckoutSession.meta.description":
     "Review guest seller contact, ship-from, payout setup, label preference, and sale readiness.",
+  "checkout.routes.sellCheckoutSession.estimate.not.quoted": "Not quoted yet",
+  "checkout.routes.sellCheckoutSession.estimate.basis":
+    "After sales fees, before shipping and order protection, for the offers you accept in this sale.",
+  "checkout.routes.sellCheckoutSession.estimate.basis.listings":
+    "After sales fees, before shipping and order protection, for the offers you accept in this sale. New listings pay when they sell.",
+  "checkout.routes.sellCheckoutSession.estimate.line.listing": "New listing: {quantity} at {price} each",
+  "checkout.routes.sellCheckoutSession.estimate.line.pays.later": "Pays when it sells",
   "checkout.routes.sellCheckoutSession.readiness.unavailable":
     "Sell List readiness could not be refreshed. Return to the Sell List and try again.",
   "checkout.routes.sellCheckoutSession.validation.seller.name.required": "Enter the seller name.",
