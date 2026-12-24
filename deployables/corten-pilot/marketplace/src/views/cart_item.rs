@@ -4,6 +4,7 @@
 use corten::{prelude::*, view::AttrValue};
 use corten_ui::{Number, NumberField};
 use platform::{
+    buttons::{ghost, outline},
     ink_foil::{AmountConclusion, AmountList},
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
@@ -11,6 +12,7 @@ use platform::{
     ui::motion::{Effect, Motion},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        button::{Button, ButtonSize, ButtonVariant},
         empty_state::EmptyState,
         missing_picture::MissingPicture,
         stack::{Gap, Stack as KitStack},
@@ -120,7 +122,7 @@ pub fn ChangedSummary(t: CartMsg) -> impl Patch {
     html! {
         <div id={OrderSummaryId} class={(Summary, Motion { effect: Effect::Controls })}>
             <p class={Muted} role="status">{t.page_delivery_changed()}</p>
-            <a class={Button} href={url::DeliveredCart::default().at(CartCostsId)} data-reload rel="nofollow">
+            <a class={outline()} href={url::DeliveredCart::default().at(CartCostsId)} data-reload rel="nofollow">
                 {t.page_delivery_compare()}
             </a>
         </div>
@@ -158,19 +160,19 @@ pub fn OrderSummary<'a>(t: CartMsg, screen: &'a CartScreen, document: bool) -> i
             if let (Delivery::Deferred, Some(r)) = (&screen.delivery, readiness) {
                 <p class={Finding} role="status">{t.page_delivery_finding()}</p>
                 <p class={Unavailable} role="status">{t.page_delivery_unknown()}</p>
-                <a class={(Button, Compare)} href={url::DeliveredCart::default().at(CartCostsId)} data-reload rel="nofollow">
+                <a class={(outline(), Compare)} href={url::DeliveredCart::default().at(CartCostsId)} data-reload rel="nofollow">
                     {t.page_delivery_compare()}
                 </a>
                 {ReadAgain::now(url::DeliveredCart { comparison: CartComparison {
                     snapshot: Some(r.loaded.snapshot_id.clone()), revision: Some(r.loaded.source_revision.clone()),
                 } })}
             } else if matches!(screen.delivery, Delivery::CompareAgain) {
-                <a class={Button} href={url::DeliveredCart::default().at(CartCostsId)} data-reload rel="nofollow">
+                <a class={outline()} href={url::DeliveredCart::default().at(CartCostsId)} data-reload rel="nofollow">
                     {t.page_delivery_compare()}
                 </a>
             } else if matches!(screen.delivery, Delivery::Failed) {
                 <p class={Muted} role="status">{t.page_delivery_unknown()}</p>
-                <a class={Button} href={url::DeliveredCart::default()} data-reload rel="nofollow">
+                <a class={outline()} href={url::DeliveredCart::default()} data-reload rel="nofollow">
                     {t.page_delivery_update()}
                 </a>
             }
@@ -186,7 +188,7 @@ pub fn OrderSummary<'a>(t: CartMsg, screen: &'a CartScreen, document: bool) -> i
                             label={t.page_check_out()} primary quoted={quote.is_some()}
                         />
                     } else if let Some(line) = screen.first_unready() {
-                        <a class={(Button, Primary)} href={CartLineId(&line.line.line_id).fragment()}>{t.page_review_items()}</a>
+                        <a class={action(true)} href={CartLineId(&line.line.line_id).fragment()}>{t.page_review_items()}</a>
                     } else {
                         <CheckoutLink href={&url::CheckoutStart.href()} label={t.page_resolve_fulfillment()} primary />
                     }
@@ -350,7 +352,7 @@ pub fn CartItem<'a>(t: CartMsg, p: Pilot, line: &'a Line, paused: bool) -> impl 
                     }
                 </div>
                 <LineForm action={url::CartRemove} line={line} paused={paused}>
-                    <button type="submit" class={Button} data-write="remove">{t.page_remove()}</button>
+                    <button type="submit" class={ghost()} data-write="remove">{t.page_remove()}</button>
                 </LineForm>
             </div>
             <div class={Body}>
@@ -425,7 +427,7 @@ pub fn CartItem<'a>(t: CartMsg, p: Pilot, line: &'a Line, paused: bool) -> impl 
                     <label class={Label} for={quantity_id}>{t.page_quantity()}</label>
                     <fieldset class={Controls} disabled={paused}>
                         <Stepper><NumberField field={&quantity} /></Stepper>
-                        <button type="submit" class={(Button, Update)}>{p.cart_update()}</button>
+                        <button type="submit" class={(outline(), Update)}>{p.cart_update()}</button>
                     </fieldset>
                 </form>
                 if preferred.is_some() || !fulfillable {
@@ -433,11 +435,11 @@ pub fn CartItem<'a>(t: CartMsg, p: Pilot, line: &'a Line, paused: bool) -> impl 
                         if let Some(preference) = preferred {
                             <LineForm action={url::CartLock} line={line} paused={paused}>
                                 <input type="hidden" name={LineInput::FIELDS.preference} value={preference}>
-                                <button type="submit" class={Button} data-write="lock">{t.page_lock_this_listing()}</button>
+                                <button type="submit" class={outline()} data-write="lock">{t.page_lock_this_listing()}</button>
                             </LineForm>
                         }
                         if !fulfillable {
-                            <a class={Button} href={alternatives}>{t.page_find_alternatives()}</a>
+                            <a class={outline()} href={alternatives}>{t.page_find_alternatives()}</a>
                         }
                     </div>
                 }
@@ -499,9 +501,9 @@ pub fn AttemptBanner<'a>(t: CartMsg, notice: &'a AttemptNotice) -> impl Render {
                         }
                         <input type="hidden" name={f.quantity} value={&input.quantity}>
                         <input type="hidden" name={f.preference} value={&input.preference}>
-                        <button type="submit" class={Button}>{t.page_attempt_resend()}</button>
+                        <button type="submit" class={outline()}>{t.page_attempt_resend()}</button>
                     </form>
-                    <a class={Button} href={&refresh}>{t.page_refresh_cart()}</a>
+                    <a class={outline()} href={&refresh}>{t.page_refresh_cart()}</a>
                 </div>
             }
         </section>
@@ -651,11 +653,16 @@ pub fn CheckoutBar<'a, A: Render>(
     }
 }
 
+/// The cart's one way on is the large button; every other action is an outline.
+fn action(primary: bool) -> Button {
+    if primary { Button { variant: ButtonVariant::Primary, size: ButtonSize::Lg } } else { outline() }
+}
+
 /// A link styled as a button, to a marketplace page: Keep shopping, and Continue to checkout for a
 /// cart that is not ready (marketplace's `LinkButton`s).
 #[component(css = CartItem)]
 pub fn CheckoutLink<'a>(href: &'a str, label: &'a str, primary: bool) -> impl Render {
-    html! { <a class={(Button, primary.then_some(Primary))} href={href}>{label}</a> }
+    html! { <a class={action(primary)} href={href}>{label}</a> }
 }
 
 /// Check out, or Use lower price (marketplace's `CheckoutForm`): posts the offer's decision as
@@ -674,7 +681,7 @@ pub fn CheckoutForm<'a>(snapshot: Option<&'a Snapshot>, label: &'a str, primary:
             <input type="hidden" name={f.offer} value={&input.offer}>
             <input type="hidden" name={f.line} value={&input.line}>
             <input type="hidden" name={f.listing} value={&input.listing}>
-            <button type="submit" class={(Button, primary.then_some(Primary))}>{label}</button>
+            <button type="submit" class={action(primary)}>{label}</button>
         </form>
     }
 }
