@@ -21,7 +21,7 @@ import { channelFulfillmentRecordId } from "../domain/record";
 import { recordDispatchedEvent } from "../integrations/package-events";
 import { accepted, largeObservation, ports, unlinkedLine } from "./fixtures";
 import { readChannelRecordSnapshot } from "../integrations/snapshot";
-import { unfinishedPostageBatches } from "../read-model/pick-orders";
+import { countUnshippedChannelPackages, unfinishedPostageBatches } from "../read-model/pick-orders";
 
 describe("Channel Fulfillment Record committed authority", () => {
   let pool: PgTransactionalPool;
@@ -410,16 +410,23 @@ describe("Channel Fulfillment Record committed authority", () => {
       );
     const list = () =>
       unfinishedPostageBatches(pool, { tenantId: seller.tenantId, accountId: accepted.accountId, limit: 5 });
+    const count = () => countUnshippedChannelPackages(pool, accepted.accountId);
     await purchase("test", "1 hour");
     expect(await list()).toEqual([]);
+    expect(await count()).toBe(0);
     await purchase("production", "15 days");
     expect(await list()).toEqual([]);
+    expect(await count()).toBe(0);
     await purchase("production", "13 days");
     expect(await list()).toEqual([{ id: "real", toShipCount: 1 }]);
+    expect(await count()).toBe(1);
+    expect(await countUnshippedChannelPackages(pool, "acc_another_seller")).toBe(0);
     await append(`fulfillment.channel-package-${recordId}`, "fulfillment.channel-package.packed", {}, "no_stream");
     expect(await list()).toEqual([{ id: "real", toShipCount: 1 }]);
+    expect(await count()).toBe(1);
     await append(`fulfillment.channel-package-${recordId}`, "fulfillment.channel-package.dispatched", {}, 1);
     expect(await list()).toEqual([]);
+    expect(await count()).toBe(0);
   });
 
   it("keeps a package on its batch's documents after it ships", async () => {

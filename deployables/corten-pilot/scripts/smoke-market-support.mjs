@@ -139,7 +139,14 @@ for (const javaScriptEnabled of [true, false]) {
     check(answer?.status() === 200, `${label}: ${id}: the page answers 200 (${answer?.status()})`);
     if (javaScriptEnabled) await page.waitForFunction(() => /** @type {any} */ (window).__hydratedAt > 0);
     const reference = request.display_reference || request.support_request_id;
-    check((await page.locator("h1").textContent())?.trim() === reference, `${label}: ${id}: titled ${reference}`);
+    check(
+      (await page.locator("h1").textContent())?.trim() === request.flow.title,
+      `${label}: ${id}: titled ${request.flow.title}`,
+    );
+    check(
+      await page.locator("header").getByText(reference, { exact: true }).isVisible(),
+      `${label}: ${id}: names ${reference}`,
+    );
     const next = nextActor(request);
     const title = (await page.locator("#support-next-title").textContent())?.trim();
     const expected = terminal(request.status)

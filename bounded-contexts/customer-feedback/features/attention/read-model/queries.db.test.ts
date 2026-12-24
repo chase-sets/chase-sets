@@ -10,6 +10,7 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as customerFeedbackModule } from "../../../index";
+import { createFeedbackAttentionDigestRunner } from "../api/digest-runner";
 import { buildCustomerFeedbackAttentionApi, type CustomerFeedbackApiEnv } from "../api/route";
 import { listFeedbackAttention, type FeedbackAttentionQueueItem } from "./queries";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
@@ -210,6 +211,53 @@ describeDb("feedback attention queries", () => {
       { attentionId: "sla:case_sla_high", caseId: "case_sla_high" },
     ]);
     await expect(listFeedbackAttention(pool, { now, caseId: "case_missing" })).resolves.toEqual([]);
+  });
+
+  it("orders one team's equally urgent cases by their due dates in the attention digest", async () => {
+    await insertCase(pool, "case_later", "high", "2026-07-14T11:00:00.000Z");
+    await insertCase(pool, "case_sooner", "high", "2026-07-14T11:00:00.000Z");
+    await insertCase(pool, "case_undated", "high", "2026-07-14T11:00:00.000Z");
+    await insertAttention(pool, "attention_later", "case_later", "high", "2026-07-14T15:00:00.000Z");
+    await insertAttention(pool, "attention_sooner", "case_sooner", "high", "2026-07-14T13:00:00.000Z");
+    await insertAttention(pool, "attention_undated", "case_undated", "high", null);
+    const store = createInMemoryEventStore();
+    const run = createFeedbackAttentionDigestRunner({ db: pool, eventStore: store.eventStore });
+
+    await expect(
+      run(
+        { now: "2026-07-14T12:07:00.000Z", windowMinutes: 15, teamRecipientUserIds: ["usr_team"] },
+        {
+          tenantId: "tnt_test" as never,
+          audit: { performedByUserId: "usr_system" as never, forAccountId: "acc_platform" as never },
+        },
+      ),
+    ).resolves.toMatchObject({ groupsRequested: 1, itemCount: 3 });
+
+    const events = await store.eventStore.readAll();
+    expect(events.map((event) => event.payload.items)).toMatchObject([
+      [{ caseId: "case_sooner" }, { caseId: "case_later" }, { caseId: "case_undated" }],
+    ]);
+  });
+
+  it("returns every timestamp as an ISO string", async () => {
+    await insertCase(pool, "case_dated", "normal", "2026-07-14T11:00:00.250Z");
+    await insertAttention(pool, "attention_dated", "case_dated", "normal", "2026-07-14T13:00:00.000Z");
+    await pool.query(
+      `UPDATE customer_feedback_case_attention
+       SET opened_at = $1, triaged_at = $2, triage_due_at = $3, delivery_reported_at = $4`,
+      ["2026-07-14T11:00:00.250Z", "2026-07-14T11:10:00Z", "2026-07-15T11:00:00.250Z", "2026-07-14T11:05:00Z"],
+    );
+
+    await expect(listFeedbackAttention(pool, { now: "2026-07-14T12:00:00.000Z" })).resolves.toMatchObject([
+      {
+        openedAt: "2026-07-14T11:00:00.250Z",
+        triagedAt: "2026-07-14T11:10:00.000Z",
+        dueAt: "2026-07-14T13:00:00.000Z",
+        triageDueAt: "2026-07-15T11:00:00.250Z",
+        closedAt: null,
+        deliveryReportedAt: "2026-07-14T11:05:00.000Z",
+      },
+    ]);
   });
 
   it("returns API-owned SLA state for the attention lifecycle and deadline boundaries", async () => {

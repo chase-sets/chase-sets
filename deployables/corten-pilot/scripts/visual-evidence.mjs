@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 /**
  * Runs in the page. The computed color scheme is what was painted, so an attribute that
@@ -23,7 +24,29 @@ function renderedVisualState() {
   };
 }
 
-export function createVisualEvidenceRecorder({ output, producer, commit = process.env.GITHUB_SHA ?? "local" }) {
+/**
+ * Chromium refuses a capture until the page's first frame is drawn, which closing another page just
+ * before can hold up. Such a refusal writes no picture, so ask again until `within` ms have passed;
+ * any other failure is the caller's at once.
+ */
+async function screenshotOnceDrawn(page, options, within) {
+  const deadline = Date.now() + within;
+  for (;;) {
+    try {
+      return await page.screenshot(options);
+    } catch (error) {
+      if (!/Unable to capture screenshot/.test(error?.message) || Date.now() >= deadline) throw error;
+    }
+    await delay(100);
+  }
+}
+
+export function createVisualEvidenceRecorder({
+  output,
+  producer,
+  commit = process.env.GITHUB_SHA ?? "local",
+  firstFrameWithin = 10_000,
+}) {
   const entries = [];
 
   async function capture(page, screenshot, metadata = {}) {
@@ -49,7 +72,11 @@ export function createVisualEvidenceRecorder({ output, producer, commit = proces
       );
     }
     // Written only once the capture is accepted, so a refusal never replaces an earlier picture.
-    await page.screenshot({ path: screenshot, animations: "disabled", fullPage: metadata.fullPage ?? false });
+    await screenshotOnceDrawn(
+      page,
+      { path: screenshot, animations: "disabled", fullPage: metadata.fullPage ?? false },
+      firstFrameWithin,
+    );
     const bytes = await readFile(screenshot);
     entries.push({
       route: new URL(page.url()).pathname,

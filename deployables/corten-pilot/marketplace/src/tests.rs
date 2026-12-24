@@ -569,6 +569,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "case_seller" => return party("usr_cs", "acc_case_seller", &["support.view", "support.manage"]),
             "case_reader" => return party("usr_cr", "acc_case_buyer", &["support.view"]),
             "case_stranger" => return party("usr_cx", "acc_case_other", &["support.view", "support.manage"]),
+            // The buyer, while the case lists cannot be read.
+            "case_unread" => return party("usr_cb", "acc_case_buyer", &["support.view", "support.manage"]),
             _ => {}
         }
     }
@@ -634,6 +636,10 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "label_owner" => actor(&["fulfillment.view", "fulfillment.manage", "payouts.view"]),
             // A seller who may see the shipments but not pack them.
             "tracker" => actor(&["fulfillment.view"]),
+            // Sellers whose sales-channel orders have batches to finish and one to fix, cannot be read
+            // for now, may only be looked at, or need nothing.
+            "to_finish" | "channel_dark" => actor(&["fulfillment.view", "fulfillment.manage"]),
+            "to_look" | "channel_quiet" => actor(&["fulfillment.view"]),
             // An account that may change its shipping addresses (`watcher` may only read them).
             "addresser" => actor(&["accounts.view", "accounts.manage"]),
             // A user on its security page: its names and API keys.
@@ -879,7 +885,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if let Some(action) = uri.path().strip_prefix("/api/marketplace/account/sales/channel-postage/")
         && method == Method::POST
     {
-        return postage_api(action, &body);
+        return channel_work(session, action).unwrap_or_else(|| postage_api(action, &body));
     }
     if let Some(answer) = notification_center(session, &method, uri.path(), &headers, &body) {
         return answer;
@@ -3555,6 +3561,24 @@ async fn seller_workbench() {
     assert!(status.success(), "seller workbench: {status}");
 }
 
+/// Support as a buyer, a seller and an account without cases see it, against the loopback cases.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for Support changes"]
+async fn support_cases() {
+    let (_stand, config) = Pilot::fixture(Stand::default()).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(corten::serve_on(vec![listener], app(config)));
+    let status = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("node").args(["../scripts/smoke-support-cases.mjs", &origin]).status()
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    server.abort();
+    assert!(status.success(), "support cases: {status}");
+}
+
 /// Exercise the real shell, handlers and styles against the same loopback API as the router tests.
 #[tokio::test]
 #[ignore = "requires Playwright Chromium; run explicitly for mobile interaction changes"]
@@ -4248,6 +4272,32 @@ async fn an_error_page_is_drawn_for_who_is_asking() {
     let (status, _, html) = pilot.send(get(SCREEN, Some("down"))).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert!(html.contains("We could not check who you are.") && !html.contains("<nav"), "{html}");
+}
+
+/// Try again loads the same address, so it is offered only where that repeats nothing.
+#[tokio::test]
+async fn an_error_page_offers_the_way_on_that_is_safe() {
+    let pilot = Pilot::new().await;
+    let (retry, browse) = (">Try again</a>", ">Browse items</a>");
+    let (status, _, html) = pilot.send(get("/account/sales", Some("orders_down"))).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(html.contains("Chase Sets did not respond.") && html.contains(retry) && html.contains(browse), "{html}");
+    // A write that got no answer may have gone through.
+    let (status, _, html) = pilot.send(post("/account/purchases/ord_lost/cancel", "shopper", "", false)).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(html.contains("Your last action may not have been saved.") && !html.contains(retry), "{html}");
+    assert!(html.contains(browse), "{html}");
+    // The same address would answer the same.
+    for (path, who, expected) in [("/account/nowhere", "seller", StatusCode::NOT_FOUND), (SCREEN, "other", StatusCode::FORBIDDEN)]
+    {
+        let (status, _, html) = pilot.send(get(path, Some(who))).await;
+        assert_eq!(status, expected, "{path}");
+        assert!(!html.contains(retry) && html.contains(browse), "{path}: {html}");
+    }
+    // No shell and no Browse while who is asking is unknown.
+    let (status, _, html) = pilot.send(get(SCREEN, Some("down"))).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(html.contains(retry) && !html.contains(browse), "{html}");
 }
 
 #[tokio::test]
@@ -6084,7 +6134,11 @@ async fn an_unknown_item_is_not_found_and_a_failed_read_a_bad_gateway() {
     // The error page is in the layout, and Corten keeps it out of search engines.
     assert_eq!((status, &headers["x-robots-tag"]), (StatusCode::NOT_FOUND, &"noindex".parse().unwrap()));
     assert!(html.starts_with(r#"<!DOCTYPE html><html lang="en" data-theme="dark" data-color-mode="dark">"#), "{html}");
-    assert!(main_content_of(&html).starts_with("<h1>"), "{html}");
+    let main = main_content_of(&html);
+    assert!(
+        main.starts_with(r#"<div class="recovery-state__recovery-state" data-state="error"><h1>Page not found</h1>"#),
+        "{html}"
+    );
     let mut light = get("/items/nope", None);
     light.headers_mut().insert(header::COOKIE, "chase_sets_color_mode=light".parse().unwrap());
     let (status, _, html) = pilot.send(light).await;
@@ -10368,7 +10422,7 @@ async fn an_unknown_shipment_is_not_found_a_failed_read_a_bad_gateway_and_the_co
     let (status, _, html) = pilot.send(get("/account/sales/shipments", Some("shipper"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        order_calls(&pilot).iter().all(|c| c.path.starts_with(SELLER_SHIPMENTS)),
+        order_calls(&pilot).iter().all(|c| c.path.starts_with(SELLER_SHIPMENTS) || c.path.starts_with(crate::postage::ROOT)),
         "Ordering is not asked for a sale called shipments"
     );
 }
@@ -10862,9 +10916,58 @@ async fn the_command_center_draws_the_apis_buckets_in_order_each_shipments_next_
     assert!(html.contains(r#"href="/account/sales/shipments/shp_rtd">Open shipment</a>"#), "{html}");
     assert!(center_writes(&pilot).is_empty(), "drawing the page sends nothing");
 
-    let (status, _, html) = pilot.send(get("/account/sales/shipments", Some("tracker"))).await;
+    let (status, _, html) = pilot.send(get("/account/sales/shipments", Some("channel_quiet"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(text(&html).contains("Nothing needs you right now"), "{}", text(&html));
+}
+
+#[tokio::test]
+async fn the_shipping_home_says_what_the_sales_channel_orders_need_first() {
+    let pilot = Pilot::new().await;
+    let home = async |session: &str| {
+        let (status, _, html) = pilot.send(get("/account/sales/shipments", Some(session))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let shown = text(&html);
+        (html, shown)
+    };
+    let link = |html: &str, href: &str, words: &str| html.contains(&format!(r#"href="{href}">{words}</a>"#));
+    let (list, labels) = ("/account/sales/shipments/pick-list", "/account/sales/shipments/postage");
+
+    // Ready orders and a batch to finish come before the marketplace's own shipments.
+    let (html, shown) = home("shipper").await;
+    let work = shown.find("TCGplayer and eBay orders").expect("the channel orders");
+    assert!(work < shown.find("Exceptions (1)").unwrap(), "{shown}");
+    assert!(shown.contains("Orders SHOP-41, SHOP-42 and 3 more 3 of 5 labels bought 1 label being checked"), "{shown}");
+    assert!(shown.contains("3 orders ready to ship 3 items to pick Pick orders Buy labels"), "{shown}");
+    let batch = "123e4567-e89b-42d3-a456-426614174000";
+    assert!(html.contains(&format!("batch={batch}#")) && shown.contains("Mark 2 packages shipped"), "{html}");
+    assert!(link(&html, &format!("{labels}?batch={batch}"), "Open batch"), "{html}");
+    assert!(link(&html, list, "Pick orders") && link(&html, labels, "Buy labels"), "{html}");
+    assert!(!link(&html, list, "Pick list"), "the ready orders already lead there: {html}");
+
+    // Packages to mark shipped come first, then labels to buy, then what needs a fix.
+    let (html, shown) = home("to_finish").await;
+    let at = |words: &str| shown.find(words).unwrap_or_else(|| panic!("{words}: {shown}"));
+    assert!(at("Orders SHOP-73, SHOP-74") < at("Orders SHOP-71, SHOP-72"), "{shown}");
+    assert!(at("1 of 2 labels bought") < at("1 order needs a fix before it ships"), "{shown}");
+    assert!(link(&html, list, "See what to fix") && link(&html, list, "Pick list"), "{html}");
+    assert!(!shown.contains("Nothing needs you right now") && !shown.contains("ready to ship"), "{shown}");
+
+    // Someone who may only look is offered nothing they cannot do.
+    let (html, shown) = home("to_look").await;
+    assert!(shown.contains("1 order ready to ship 1 item to pick Pick orders"), "{shown}");
+    assert!(!shown.contains("Mark 2 packages shipped") && !shown.contains("Buy labels"), "{shown}");
+    assert!(link(&html, &format!("{labels}?batch={CHECK_DOWN}"), "Open batch"), "{html}");
+
+    // An unanswered read is said, and never reads as nothing to do.
+    let (html, shown) = home("channel_dark").await;
+    assert!(shown.contains("We couldn’t check your TCGplayer and eBay orders"), "{shown}");
+    assert!(!shown.contains("Nothing needs you right now"), "{shown}");
+    assert!(link(&html, list, "Pick list") && link(&html, labels, "Buy labels"), "{html}");
+
+    // With nothing on any channel the page says so.
+    let (_, shown) = home("channel_quiet").await;
+    assert!(shown.contains("Nothing needs you right now") && !shown.contains("TCGplayer and eBay orders"), "{shown}");
 }
 
 #[tokio::test]
@@ -13402,7 +13505,8 @@ fn seller_listing(id: &str) -> Value {
         "price_amount": "399.99", "price_currency_code": "USD", "marketplace_sales_fee_unit_amount": "40.00",
         "seller_net_unit_amount": "359.99", "shipping_allowance_percentage_bps": 250, "terms_schedule_id": "fs_1",
         "terms_agreement_id": null, "terms_resolved_at": "2026-10-20T12:00:00.000Z", "fee_quote_fingerprint": "fq_listing",
-        "quantity_cap": 2, "max_units_per_order": 1, "max_units_per_day": null, "max_units_per_customer_account": null,
+        "quantity_cap": 2, "visible_quantity": if draft { 2 } else { 1 },
+        "max_units_per_order": 1, "max_units_per_day": null, "max_units_per_customer_account": null,
         "status": if draft { "draft" } else { "active" },
         "evidence": evidence,
     });
@@ -13429,7 +13533,8 @@ fn seller_listing(id: &str) -> Value {
     listing
 }
 
-/// The Seller Desk's queue as the API sorts it: a channel connection's open attention, an offer
+/// The Seller Desk's queue as the API sorts it: a channel connection's open attention, the
+/// TCGplayer and eBay orders to ship, an offer
 /// awaiting a response, repricing held at the floor and a draft listing; Shipments unavailable.
 fn attention_queue() -> Value {
     let item = |id: &str, source: &str, severity: &str, code: &str, params: Value, href: &str| {
@@ -13444,6 +13549,12 @@ fn attention_queue() -> Value {
             item("channel-action:conn_1", "channel-action", "critical", "channel-action-open",
                 json!({ "reasonCount": 1, "topReason": "drift", "affectedListingCount": 1, "hasMore": 0, "manualReason": "recovery", "connectionId": "conn_1" }),
                 "/account/channels/conn_1"),
+            item("fulfillment-channel-orders:channel-packages-to-ship", "fulfillment-channel-orders", "warning", "channel-packages-to-ship",
+                json!({ "count": 3 }), "/account/sales/shipments"),
+            item("fulfillment-channel-orders:channel-orders-ready", "fulfillment-channel-orders", "warning", "channel-orders-ready",
+                json!({ "count": 1204 }), "/account/sales/shipments"),
+            item("fulfillment-channel-orders:channel-orders-blocked", "fulfillment-channel-orders", "warning", "channel-orders-blocked",
+                json!({ "count": 2 }), "/account/sales/shipments"),
             item("offer-response:off_1", "offer-response", "warning", "offer-awaiting-response",
                 json!({ "reference": "Pikachu" }), "/account/desk/offers"),
             item("pricing-repricing:pol_1", "pricing-repricing", "warning", "repricing-floor-binding",
@@ -13451,7 +13562,7 @@ fn attention_queue() -> Value {
             item("listing-action:lst_draft", "listing-action", "info", "listing-needs-action",
                 json!({ "reference": "Charizard", "action": "draft" }), "/account/listings/lst_draft"),
         ],
-        "rollup": { "total": 4, "bySeverity": { "critical": 1, "warning": 2, "info": 1 }, "bySource": {} },
+        "rollup": { "total": 7, "bySeverity": { "critical": 1, "warning": 5, "info": 1 }, "bySource": {} },
         "sources": [
             { "id": "fulfillment-ship-by", "status": "unavailable", "itemCount": 0, "reason": "source returned a non-conforming item" },
             { "id": "channel-action", "status": "available", "itemCount": 1 },
@@ -13487,7 +13598,7 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
             "storage_location_name": "Main shelf", "price_amount": "399.99", "price_currency_code": "USD",
             "marketplace_sales_fee_unit_amount": "40.00", "seller_net_unit_amount": "359.99",
             "shipping_allowance_percentage_bps": 250, "terms_resolved_at": "2026-10-20T12:00:00.000Z",
-            "quantity_cap": 2, "status": status,
+            "quantity_cap": 2, "visible_quantity": if status == "active" { 1 } else { 2 }, "status": status,
             "evidence": [{ "photoId": "ph_1", "status": "active", "sortOrder": 0 }, { "photoId": "ph_0", "status": "removed", "sortOrder": 1 }],
         })
     };
@@ -13855,6 +13966,8 @@ async fn a_sellers_listing_shows_its_overview_fees_readiness_and_forms_and_only_
         "Evidence ready",
         "Active limits: order 1",
         "Seller-supplied evidence",
+        // One of the two is sold, so the page says what buyers can still take.
+        "Quantity cap 2 \u{b7} 1 left in stock",
     ] {
         assert!(page.contains(words), "{words}: {page}");
     }
@@ -14473,6 +14586,9 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
     ] {
         assert!(reads.iter().any(|r| r == read), "{read}: {reads:?}");
     }
+    // Only the listing with less in stock than it offers says how many are left.
+    assert_eq!(page.matches("left in stock").count(), 1, "{page}");
+    assert!(page.contains("1 left in stock"), "{page}");
     // Each listing opens the pilot's page, and its box is in the bulk form.
     assert_eq!(hrefs(&html, "Open"), ["/account/listings/lst_active", "/account/listings/lst_draft"]);
     assert_eq!(hrefs(&html, "Create Listing"), ["/account/listings/new"]);
@@ -16512,7 +16628,12 @@ async fn the_desk_shows_the_queue_in_its_own_words_and_the_counts_it_could_read(
     let page = text(&html);
     for shown in [
         "Seller Desk",
-        "4 to handle",
+        "7 to handle",
+        "Labeled packages to mark shipped: 3",
+        "TCGplayer and eBay orders ready to ship: 1,204",
+        "TCGplayer and eBay orders to fix before they can ship: 2",
+        "Open shipping",
+        "Chase Sets orders to ship",
         "Health reasons needing attention: 1. First: Inventory check. Listings that differ from Chase Sets: 1. Inbound clamp recovery needs review for connection conn_1.",
         "Open manual sync",
         "Offer on Pikachu is awaiting your response",
@@ -16530,6 +16651,7 @@ async fn the_desk_shows_the_queue_in_its_own_words_and_the_counts_it_could_read(
     );
     assert!(html.contains(r#"href="http://localhost:7753/account/channels/conn_1""#), "{html}");
     assert!(html.contains(r#"href="http://localhost:7753/account/desk/offers""#), "{html}");
+    assert!(html.contains(r#"href="/account/sales/shipments">Open shipping"#), "{html}");
     let critical = html.find("Health reasons").unwrap();
     assert!(
         critical < html.find("Pikachu").unwrap() && html.find("Pikachu").unwrap() < html.find("Charizard needs").unwrap(),
@@ -16547,7 +16669,7 @@ async fn the_desk_shows_the_queue_in_its_own_words_and_the_counts_it_could_read(
     let (status, _, body) = pilot.send(get_json(DESK)).await;
     assert_eq!(status, StatusCode::OK);
     let data: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(data["data"]["queue"]["rollup"]["total"], 4, "{body}");
+    assert_eq!(data["data"]["queue"]["rollup"]["total"], 7, "{body}");
     assert_eq!(data["data"]["kpis"]["activeListings"], 2, "{body}");
 }
 
@@ -16557,9 +16679,17 @@ async fn a_desk_whose_reads_fail_says_so_and_never_blanks() {
     let (status, _, html) = pilot.send(get(DESK, Some("lookout"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    for source in
-        ["Shipments", "Blocked payouts", "Import resolution", "Channel action", "Offers", "Repricing", "Listings", "Disputes"]
-    {
+    for source in [
+        "Shipments",
+        "TCGplayer and eBay orders",
+        "Blocked payouts",
+        "Import resolution",
+        "Channel action",
+        "Offers",
+        "Repricing",
+        "Listings",
+        "Disputes",
+    ] {
         assert!(page.contains(&format!("{source}: temporarily unavailable")), "{source}: {page}");
     }
     assert!(page.contains("0 to handle") && page.contains("Nothing needs you"), "{page}");
@@ -22475,7 +22605,8 @@ async fn a_support_case_shows_who_acts_next_and_only_the_viewers_part() {
     let (status, _, html) = pilot.send(get(SUPPORT_CASE, Some("case_seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("<title>SUP-1001 | Support"), "marketplace's title: {html}");
-    assert!(html.contains("You need to act") && html.contains("Current status: Waiting on seller"), "{html}");
+    assert!(html.contains("You need to act") && html.contains("Waiting on you"), "{html}");
+    assert!(!html.contains("Waiting on seller"), "the seller is not told about the seller: {html}");
     assert!(html.contains("Due in ") && html.contains(" days"), "the seller's deadline counts down: {html}");
     assert!(html.contains("The seller has 48 hours to respond."), "{html}");
     assert!(html.contains(r#"<option value="provide-tracking" selected>Provide tracking</option>"#), "{html}");
@@ -22733,6 +22864,7 @@ fn support_list_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
               "sellerResponseHours": null, "checklist": [], "defaultResolution": "cancel-order", "automationSummary": "Cancels the order." },
         ] }))
         .into_response(),
+        ("GET", "purchases" | "sales") if session == "case_unread" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         ("GET", "purchases") if session == "case_buyer" => Json(json!({ "items": [support_row("buyer")], "total": 1, "count": 1 })).into_response(),
         ("GET", "sales") if session == "case_seller" => Json(json!({ "items": [support_row("seller")], "total": 1, "count": 1 })).into_response(),
         ("GET", "purchases" | "sales") => Json(json!({ "items": [], "total": 0, "count": 0 })).into_response(),
@@ -22843,8 +22975,12 @@ async fn the_support_page_lists_each_sides_cases_with_their_remedy_and_the_flows
     for text in [
         r#"href="/account/support/sup_2""#,
         "SUP-2001",
-        "urgent",
-        "1/1 required",
+        "Cases on your purchases",
+        "Order ord_case",
+        "Waiting on seller",
+        "Urgent",
+        "1 of 1 required items done",
+        "Jan 1, 2099",
         "Return label ready",
         "Full refund of $25.00 approved.",
         "Chase Sets is covering this resolution.",
@@ -22853,25 +22989,35 @@ async fn the_support_page_lists_each_sides_cases_with_their_remedy_and_the_flows
         "Open return label",
         "Tracking: 9400TEST",
         "Return postage will be deducted from the seller balance.",
-        "No support requests",
         "Product arrived damaged",
         "48 hours",
-        "Support owned",
+        "Handled by support",
         "Cancel order",
         r#"href="/account/purchases""#,
     ] {
         assert!(html.contains(text), "{text}: {html}");
     }
+    for code in ["product-damaged<", "waiting-on-seller<", ">urgent<", "Cases on your sales", "No support cases"] {
+        assert!(!html.contains(code), "a code, or a side without cases: {code}: {html}");
+    }
     let (status, _, html) = pilot.send(get(SUPPORT_LIST, Some("case_seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Waiting on you") && !html.contains("Waiting on seller"), "the seller has to act: {html}");
     assert!(html.contains("Seller allocation: $0.00. Chase Sets is covering $25.00."), "{html}");
     assert!(html.contains("Platform coverage does not by itself establish seller fault."), "{html}");
     assert!(
         html.contains("No action is needed right now.") && !html.contains("Open return label"),
         "the label is the buyer's: {html}"
     );
-    let (status, _, _) = pilot.send(get(SUPPORT_LIST, Some("case_stranger"))).await;
+    let (status, _, html) = pilot.send(get(SUPPORT_LIST, Some("case_stranger"))).await;
     assert_eq!(status, StatusCode::OK, "anyone with support.view has a page, if no cases");
+    assert_eq!(html.matches(">No support cases<").count(), 1, "said once, not for each side: {html}");
+    // A list that could not be read after a post is not an empty one.
+    let form = [("intent", "new-batch"), ("account", "acc_case_buyer")];
+    let (status, _, html) = pilot.send(post_multipart(SUPPORT_REVIEW, "case_unread", &form, &[])).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Some of your cases could not load.") && html.contains(">Load support again</a>"), "{html}");
+    assert!(!html.contains("No support cases"), "{html}");
 }
 
 #[tokio::test]
@@ -25572,6 +25718,9 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         sales["toCheck"]["orders"].as_array_mut().unwrap().remove(0);
         return Some(Json(json!({ "authorizationAvailable": true, "sales": sales })).into_response());
     }
+    if let Some(id) = rest.strip_prefix("connections/").and_then(|r| r.strip_suffix("/new-listings")) {
+        return Some(ebay_new_listings(id, body));
+    }
     if rest == "connections/ebay_checking/listing-matches" {
         return Some(Json(json!({"state":"checking","checked":128,"total":245})).into_response());
     }
@@ -27524,6 +27673,138 @@ async fn ebays_return_commits_consent_or_says_it_was_declined_or_failed() {
     }
 }
 
+/// What a connection could still list on eBay. A body asking for `gone` finds nothing to list, and
+/// one asking for `lost` gets no answer.
+fn ebay_new_listings(id: &str, body: &str) -> Response {
+    if body.contains("gone") {
+        return (StatusCode::CONFLICT, Json(json!({"error":{"code":"generation-conflict"}}))).into_response();
+    }
+    if body.contains("lost") || id == "ebay_down" {
+        return StatusCode::BAD_GATEWAY.into_response();
+    }
+    let none = json!({"count":0,"items":[]});
+    let item = |id: &str, title: &str, price: Value, quantity: i64| json!({"listingId":id,"inventoryItemId":"inv_1","title":title,"subtitle":"Fossil","priceMinor":price,"quantity":quantity});
+    let mut view = json!({
+        "needs":null,"ready":none,"waiting":none,"refused":none,"problems":[],"withoutPhoto":0,
+    });
+    if let Some(needs @ ("access" | "checking" | "matches" | "settings")) = id.strip_prefix("ebay_needs_") {
+        view["needs"] = json!(needs);
+        return Json(view).into_response();
+    }
+    if id == "ebay_nothing" {
+        return Json(view).into_response();
+    }
+    let ready = [item("lst_1", "Dragonite 4/62", json!(6800), 1), item("lst_2", "Gengar 5/62", json!(1250), 3)];
+    if body.is_empty() {
+        view["ready"] = json!({"count":140,"items":ready});
+    } else {
+        view["waiting"] = json!({"count":140,"items":ready});
+    }
+    let refused = |id: &str, title: &str, reason: &str, message: Value| {
+        let mut refused = item(id, title, json!(900), 1);
+        refused["reason"] = json!(reason);
+        refused["message"] = message;
+        refused
+    };
+    view["refused"] = json!({"count":3,"items":[
+        refused("lst_3", "Haunter 6/62", "refused", json!("The <b>Set</b> item specific is missing.")),
+        refused("lst_4", "Muk 13/62", "already-listed", Value::Null),
+        refused("lst_5", "Zapdos 15/62", "unanswered", Value::Null),
+    ]});
+    view["problems"] = json!([
+        {"problem":"location","count":2,"items":[item("lst_6", "Lapras 10/62", Value::Null, 0), item("lst_7", "Hitmonlee 7/62", Value::Null, 0)]},
+        {"problem":"sealed","count":1,"items":[item("lst_8", "Fossil Booster Box", Value::Null, 0)]},
+    ]);
+    view["withoutPhoto"] = json!(12);
+    Json(view).into_response()
+}
+
+#[tokio::test]
+async fn new_ebay_listings_are_one_button_away_and_say_what_holds_the_rest_back() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/conn_active/new-listings";
+    let (status, _, html) = pilot.send(get(path, Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for expected in [
+        "List all 140 cards on eBay",
+        "eBay’s usual fees apply",
+        "Dragonite 4/62",
+        "$68.00",
+        "Quantity 3",
+        "Showing the first 2.",
+        "3 cards weren’t listed",
+        "eBay said: The &lt;b&gt;Set&lt;/b&gt; item specific is missing.",
+        "eBay already has a listing for this card that Chase Sets doesn’t manage.",
+        "eBay didn’t answer, so nothing was listed.",
+        "12 listings have no photo yet",
+        "3 more cards can’t be listed yet",
+        "Stored somewhere eBay doesn’t know about: 2",
+        "Sealed products: 1",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert!(!html.contains("The <b>Set</b>"), "eBay's words are text: {html}");
+    assert!(html.contains(r#"name="listings" value="ready""#) && html.contains(r#"name="listings" value="lst_2""#), "{html}");
+    assert!(html.contains(r#"aria-label="List Gengar 5/62 on eBay""#), "{html}");
+    assert!(html.contains(r#"href="/account/channels/ebay/conn_active/listings""#), "{html}");
+    // A page that only looks sends nothing to eBay.
+    assert!(!pilot.stand.calls.lock().unwrap().iter().any(|c| c.method == Method::POST && c.path.ends_with("/new-listings")));
+}
+
+#[tokio::test]
+async fn listing_on_ebay_sends_what_the_seller_chose_once_with_or_without_scripts() {
+    let pilot = Pilot::new().await;
+    let path = "/account/channels/ebay/conn_active/new-listings";
+    // Without scripts the answer is the page's address, so Back does not list again.
+    let (status, headers, _) = pilot.send(post(path, "channeler", "listings=ready", false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], path);
+    let (status, headers, patch) = pilot.send(post(path, "channeler", "listings=lst_2", true)).await;
+    assert_eq!(status, StatusCode::OK, "{patch}");
+    assert!(headers.contains_key("corten-patch"), "{patch}");
+    assert!(patch.contains("Listing 140 cards on eBay") && patch.contains(r#"method="get""#), "{patch}");
+    assert!(!patch.contains(r#"value="ready""#), "{patch}");
+    let sent = || -> Vec<String> {
+        let calls = pilot.stand.calls.lock().unwrap();
+        calls.iter().filter(|c| c.method == Method::POST && c.path.ends_with("/new-listings")).map(|c| c.body.clone()).collect()
+    };
+    assert_eq!(sent(), [r#"{"listings":"ready"}"#, r#"{"listings":["lst_2"]}"#]);
+
+    // Something changed first: nothing was listed. No answer: the page does not claim either way.
+    for (choice, expected) in [("gone", "Nothing was listed"), ("lost", "We couldn’t confirm that")] {
+        let (status, _, html) = pilot.send(post(path, "channeler", &format!("listings={choice}"), false)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        let words = text(&html);
+        assert!(words.contains(expected) && words.contains("List all 140 cards on eBay"), "{words}");
+    }
+}
+
+#[tokio::test]
+async fn new_ebay_listings_name_the_one_thing_to_do_first() {
+    let pilot = Pilot::new().await;
+    for (id, words, link) in [
+        ("ebay_needs_access", "can only read your eBay account", "publication=true"),
+        ("ebay_needs_checking", "Checking what you already have on eBay", ""),
+        (
+            "ebay_needs_matches",
+            "First, check what you already have on eBay",
+            "/account/channels/ebay/ebay_needs_matches/listings",
+        ),
+        ("ebay_needs_settings", "First, start syncing this connection", "/account/channels/publication/ebay_needs_settings"),
+        ("ebay_nothing", "Nothing to list right now", ""),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/ebay/{id}/new-listings"), Some("channeler"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(text(&html).contains(words) && html.contains(link), "{id}: {html}");
+        assert!(!html.contains(r#"name="listings""#), "{id}: {html}");
+        assert_eq!(text(&html).contains("Nothing to list right now"), id == "ebay_nothing", "{id}");
+    }
+    let (status, _, html) = pilot.send(get("/account/channels/ebay/ebay_down/new-listings", Some("channeler"))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(text(&html).contains("We couldn’t read your listings. Try again."), "{html}");
+}
+
 #[tokio::test]
 async fn ebay_listing_matches_show_background_progress_and_only_poll_with_get() {
     let pilot = Pilot::new().await;
@@ -27619,7 +27900,7 @@ async fn ebay_listing_matches_show_listings_made_outside_chase_sets_and_move_onl
         "Not found in your inventory",
         "This item is already on another live eBay listing",
         "This exact card isn’t in your inventory",
-        "Your inventory doesn’t have this copy in the listed quantity and grade",
+        "Your inventory doesn’t have this copy in the listed quantity, condition and grade",
     ] {
         assert!(words.contains(expected), "{expected}: {words}");
     }
@@ -29768,6 +30049,37 @@ async fn a_write_without_sec_fetch_site_is_held_to_the_requested_authority() {
     assert_eq!(puts(&pilot), 3);
 }
 
+/// The ready read of sellers whose channel orders differ from `shipper`'s: `channel_quiet` has none, and
+/// `channel_dark`'s are not summed up yet.
+fn channel_work(session: &str, action: &str) -> Option<Response> {
+    let batch = |attempt: &str, bought: u64, to_ship: u64, orders: Value| json!({"attempt":attempt,"packageCount":2,"boughtCount":bought,"checkingCount":0,"toShipCount":to_ship,"orders":orders});
+    let answer = |orders: u64, blocked: u64, unfinished: Value| {
+        Json(json!({
+            "blockedCount":blocked,"orderCount":orders + blocked,"quantity":orders + blocked,
+            "readyCount":orders,"readyQuantity":orders,"blocked":[],"items":[],"nextCursor":null,
+            "unfinished":unfinished
+        }))
+        .into_response()
+    };
+    if action != "ready" {
+        return None;
+    }
+    Some(match session {
+        "channel_quiet" => answer(0, 0, json!([])),
+        "to_finish" => answer(
+            0,
+            1,
+            json!([
+                batch(NO_RECORD, 1, 0, json!(["SHOP-71", "SHOP-72"])),
+                batch(CHECK_DOWN, 2, 2, json!(["SHOP-73", "SHOP-74"]))
+            ]),
+        ),
+        "to_look" => answer(1, 0, json!([batch(CHECK_DOWN, 2, 2, json!(["SHOP-73", "SHOP-74"]))])),
+        "channel_dark" => refusal(StatusCode::SERVICE_UNAVAILABLE, "sources_unavailable", "Try again."),
+        _ => return None,
+    })
+}
+
 /// Fulfillment's channel postage, as the stand-in plays it. Orders are named by their hex digit:
 /// `a` a letter, `b` a parcel, `e` one that cannot get a label, `d` while rates are down, `7` a
 /// selection the wallet covers only one label of. A weight sent for a package comes back as
@@ -29905,7 +30217,7 @@ fn postage_api(action: &str, body: &str) -> Response {
             let later = sent["cursor"].is_string();
             let order = |digit: char, reference: &str| json!({"recordId":id(digit),"externalOrderReference":reference,"quantity":1});
             Json(json!({
-                "blockedCount":0,"orderCount":3,"quantity":3,"blocked":[],
+                "blockedCount":0,"orderCount":3,"quantity":3,"readyCount":3,"readyQuantity":3,"blocked":[],
                 "items":if later { json!([order('c', "SHOP-62")]) } else { json!([order('a', "SHOP-51"), order('b', "SHOP-52")]) },
                 "nextCursor":if later { Value::Null } else { json!("0".repeat(128)) },
                 "unfinished":if later { json!([]) } else { json!([{

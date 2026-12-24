@@ -49,10 +49,9 @@ const reviewedSites = {
   ".github/workflows/platform-production-cluster-addons.yml": 2,
   ".github/workflows/platform-production-marker-recovery-receipt.yml": 1,
   ".github/workflows/platform-production-stale-helm-recovery.yml": 1,
-  ".github/workflows/platform-production.yml": 10,
+  ".github/workflows/platform-production.yml": 3,
   ".github/workflows/platform-registry-cleanup.yml": 1,
   ".github/workflows/platform-seed-packs-apply.yml": 2,
-  ".github/workflows/platform-staging-advisory-evidence.yml": 2,
   ".github/workflows/platform-staging-reset.yml": 1,
   ".github/workflows/platform-staging-route-matrix-evidence.yml": 3,
   "scripts/catalog-staging-count-lifecycle.mjs": 1,
@@ -60,6 +59,7 @@ const reviewedSites = {
   "scripts/catalog-staging-scrydex-coordinate-preview.mjs": 1,
   "scripts/connector-pairing-drill-deploy-binding.mjs": 4,
   "scripts/easypost-refund-event-replay.mjs": 1,
+  "scripts/file-incident.sh": 2,
   "scripts/guest-buy-now-freshness-probe.mjs": 4,
   "scripts/issue-form-labels.mjs": 1,
   "scripts/label-registry.mjs": 4,
@@ -110,11 +110,9 @@ const reviewedSiteContexts = {
     "1a3218a5b45409f579f8e3e419b97974ff3bd0f5427693d777faf11d5a254f03",
   ".github/workflows/platform-production-stale-helm-recovery.yml":
     "874cc16209c22390554079f4f5232158e578673c4d387afa04fadcac8d0c6e3d",
-  ".github/workflows/platform-production.yml": "ee0eef3db4c3cf9929c28c3adbde8db10909f6f927b1801420438899b3695d40",
+  ".github/workflows/platform-production.yml": "d40d01011a7dbf17a393b5681a7d1edf783aaeb9d737da0851dc971846ec4762",
   ".github/workflows/platform-registry-cleanup.yml": "c500979160961b98da3ecc8db439bba5370f5e3914f8ab784bebb2c88f562e71",
   ".github/workflows/platform-seed-packs-apply.yml": "c7d398976c70d96686f0197e193ca25328c6b2fb93efba73b189de5aa0b0c082",
-  ".github/workflows/platform-staging-advisory-evidence.yml":
-    "ca7b3b2b0c547dc6c86e8228f5d50199c3e74427b923fbbbe82773cc991e71ab",
   ".github/workflows/platform-staging-reset.yml": "faba2302a5172c8c9b901b226c759a64cc28c51f54fb9d429be81565e877d6fe",
   ".github/workflows/platform-staging-route-matrix-evidence.yml":
     "1fba522423d44818b04cbf723508822fdd9bc4dfca9324fa48f22f0b459cf58b",
@@ -125,6 +123,7 @@ const reviewedSiteContexts = {
   "scripts/connector-pairing-drill-deploy-binding.mjs":
     "6d3785ad8bc20505e7c58f78b51be268755920eef80a3ba888a7a54c72acaa60",
   "scripts/easypost-refund-event-replay.mjs": "0a1980a7006e3c58b1df5f799bb0092c322c9a41659314ebbd50679de83a6cfd",
+  "scripts/file-incident.sh": "609a3340e0eccaf79f83906f2139768ec7cd6f8e5e46325966fda34150c33ac5",
   "scripts/guest-buy-now-freshness-probe.mjs": "2faa364ba0e4b78dee01b4002df76145288c0ff4441d70bdf8a5c4ce4733ea38",
   "scripts/issue-form-labels.mjs": "685730538343e74f740e9a91d792adc0bf59597da76d723371afc6650066f7c9",
   "scripts/label-registry.mjs": "360cfce61b3c98e79c1c20e867d22b8aa1a758a311866a4afd348dd1ed183248",
@@ -179,7 +178,9 @@ const sharedCallers = [
   "public-docs-stale-review.yml",
   "review-cadence-digest.yml",
 ];
-const shellCreators = [
+// These steps build an incident's title and body; the script creates, updates or closes it.
+const incidentScript = "scripts/file-incident.sh";
+const incidentSteps = [
   [".github/workflows/platform-production.yml", "Create or update advisory evidence incident"],
   [".github/workflows/platform-production.yml", "Create, update, or resolve incident issue"],
   [".github/workflows/platform-production.yml", "Create or update rollback incident issue"],
@@ -190,20 +191,23 @@ const bash =
     ? resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
     : "bash";
 
-function shellProbe(path, name, type, milestone, source = read(path)) {
-  const workflow = parse(source);
+function shellProbe(path, name, type, { script = read(incidentScript), openIssue = "", env = {} } = {}) {
+  const workflow = parse(read(path));
   const step = Object.values(workflow.jobs)
     .flatMap((job) => job.steps ?? [])
     .find((candidate) => candidate.name === name);
   if (!step?.run) throw new Error(`Missing shell creator ${path}::${name}`);
   const root = mkdtempSync(join(tmpdir(), "issue-creation-type-contract-"));
+  mkdirSync(join(root, "scripts"));
+  writeFileSync(join(root, incidentScript), script.replaceAll("\r\n", "\n"));
   const stubs = `
     gh() {
       printf '%s\\n' "$@" >> trace
-      if [[ "$1" == api && "$2" == --paginate ]]; then printf '%s' "$SYNTHETIC_MILESTONE";
+      if [[ "$1 $2" == "issue list" ]]; then printf '%s' "$SYNTHETIC_OPEN_ISSUE";
       elif [[ "$1" == api ]]; then printf '%s' "$SYNTHETIC_RETURNED_TYPE"; fi
     }
     node() { printf '%s' 'synthetic incident body'; }
+    export -f gh
   `;
   try {
     const result = spawnSync(bash, ["-c", `${stubs}\n${step.run}`], {
@@ -218,7 +222,8 @@ function shellProbe(path, name, type, milestone, source = read(path)) {
         DEPLOY_INCIDENT_ACTION: "create",
         ROOT_CAUSE_SIGNATURE: "synthetic",
         SYNTHETIC_RETURNED_TYPE: type?.is_enabled === true ? type.name : "",
-        SYNTHETIC_MILESTONE: milestone,
+        SYNTHETIC_OPEN_ISSUE: openIssue,
+        ...env,
       },
     });
     if (result.error) throw result.error;
@@ -296,7 +301,7 @@ function assertCreatorCallers(workflow, path, readSource = read) {
   const aliases = Object.entries(SUBCOMMANDS)
     .filter(([, command]) => scriptCreators.some(([file]) => file === `scripts/${command.script}`))
     .map(([alias]) => alias);
-  const creatorFiles = scriptCreators.map(([file]) => file);
+  const creatorFiles = [...scriptCreators.map(([file]) => file), incidentScript];
   function unresolved(location) {
     throw new Error(`Unresolved or ambiguous creator forwarding: ${location}`);
   }
@@ -363,10 +368,13 @@ function assertCreatorCallers(workflow, path, readSource = read) {
       count += 1;
       expect(job["continue-on-error"], boundary).toBeUndefined();
       expect(step["continue-on-error"], boundary).toBeUndefined();
-      // Shell creators' close-only branches may return 0 before creation; the
-      // actual create probes above exercise the other branch. Command callers
-      // have no such branch and may not normalize the command's error.
-      if (scriptCall) expect(run, boundary).not.toMatch(/\|\|\s*(?:true|:|exit\s+0)|set\s+\+e|exit\s+0/);
+      if (!scriptCall) continue;
+      // No caller may normalize the command's error.
+      expect(run, boundary).not.toMatch(/\|\|\s*(?:true|:|exit\s+0)|set\s+\+e/);
+      // An incident step's close-only branch may return 0 before it files, so filing must be its last command.
+      if (run.includes(incidentScript))
+        expect(run.trimEnd().split("\n").at(-1), boundary).toBe(`bash ./${incidentScript} file "$title" "$body"`);
+      else expect(run, boundary).not.toMatch(/exit\s+0/);
     }
     return count;
   }
@@ -619,37 +627,70 @@ describe("issue creation type contract", () => {
     expect(result.error?.cause?.message).toContain("422");
     expect(await scriptFailureExit(path, name, result.error)).toBe(2);
   });
-  it.each(shellCreators)(
-    "executes typed %s::%s with and without a milestone and rejects bad receipts",
-    (path, name) => {
-      for (const milestone of ["", "146"]) {
-        for (const type of [
-          { name: "Bug", is_enabled: true },
-          null,
-          { name: "Slice", is_enabled: true },
-          { name: "Bug", is_enabled: false },
-        ]) {
-          const result = shellProbe(path, name, type, milestone);
-          expect(result.trace).toContain("type=Bug\n");
-          expect(result.trace).toContain(".type | select(.is_enabled == true) | .name\n");
-          if (type?.name === "Bug" && type.is_enabled === true) expect(result.status, result.stderr).toBe(0);
-          else {
-            expect(result.status).toBe(1);
-            expect(result.stderr).toContain("ISSUE_CREATION_TYPE_MISMATCH");
-          }
-          if (name.includes("rollback") || name === "Create, update, or resolve incident issue") {
-            expect(result.trace.includes("milestone=146\n")).toBe(Boolean(milestone));
-          }
-        }
+  it.each(incidentSteps)("executes typed %s::%s and rejects bad receipts", (path, name) => {
+    for (const type of [
+      { name: "Bug", is_enabled: true },
+      null,
+      { name: "Slice", is_enabled: true },
+      { name: "Bug", is_enabled: false },
+    ]) {
+      const result = shellProbe(path, name, type);
+      expect(result.trace).toContain("repos/synthetic/synthetic/issues\n");
+      expect(result.trace).toContain("type=Bug\n");
+      expect(result.trace).toContain("title=Incident: ");
+      expect(result.trace).toContain("labels[]=kind:ops\n");
+      expect(result.trace).toContain("labels[]=area:infrastructure\n");
+      expect(result.trace).toContain(".type | select(.is_enabled == true) | .name\n");
+      if (type?.name === "Bug" && type.is_enabled === true) expect(result.status, result.stderr).toBe(0);
+      else {
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain("ISSUE_CREATION_TYPE_MISMATCH");
       }
-      const original = read(path);
-      const before = hash(original);
-      const mutant = original.replaceAll("-f type=Bug", "-f omitted=Bug");
-      expect(
-        shellProbe(path, name, { name: "Bug", is_enabled: true }, "", mutant).trace,
-        "REMOVE_SHELL_TYPE mutant is red",
-      ).not.toContain("type=Bug\n");
-      expect(hash(read(path))).toBe(before);
+    }
+    const updated = shellProbe(path, name, null, { openIssue: "123" });
+    expect(updated.status, updated.stderr).toBe(0);
+    expect(updated.trace).toContain("issue\ncomment\n123\n");
+    expect(updated.trace).not.toContain("type=Bug\n");
+    const script = read(incidentScript).replace("-f type=Bug", "-f omitted=Bug");
+    expect(
+      shellProbe(path, name, { name: "Bug", is_enabled: true }, { script }).trace,
+      "REMOVE_SHELL_TYPE mutant is red",
+    ).not.toContain("type=Bug\n");
+  });
+
+  it("checks the repository out before every incident step that runs the script", () => {
+    for (const [path, name] of incidentSteps) {
+      const { steps } = Object.values(parse(read(path)).jobs).find((job) =>
+        job.steps?.some((step) => step.name === name),
+      );
+      expect(steps[0].uses, `${path}::${name}`).toMatch(/^actions\/checkout@[0-9a-f]{40}$/);
+      expect(steps[0].if, `${path}::${name}`).toBeUndefined();
+    }
+  });
+
+  it("resolves the advisory incident only when one is open", () => {
+    const [path, name] = incidentSteps.at(-1);
+    const env = { ADVISORY_RESULT: "success" };
+    const closed = shellProbe(path, name, null, { openIssue: "123", env });
+    expect(closed.status, closed.stderr).toBe(0);
+    expect(closed.trace).toContain("issue\nclose\n123\n");
+    expect(closed.trace).toContain(`Advisory staging evidence recovered for ${"a".repeat(40)}: `);
+    const absent = shellProbe(path, name, null, { env });
+    expect(absent.status, absent.stderr).toBe(0);
+    expect(absent.trace).not.toMatch(/issue\n(?:close|comment)\n|type=Bug/);
+  });
+
+  it.each([[], ["file"], ["file", "title"], ["file", "", "body"], ["close", "title", "body"]])(
+    "refuses incident script arguments %j before reading GitHub",
+    (...args) => {
+      const result = spawnSync(
+        bash,
+        ["-c", `gh() { echo called; }; export -f gh; bash ./${incidentScript} "$@"`, "probe", ...args],
+        { encoding: "utf8", env: { ...process.env, GITHUB_REPOSITORY: "synthetic/synthetic" } },
+      );
+      expect(result.status).toBe(2);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toContain("Usage: file-incident.sh");
     },
   );
 

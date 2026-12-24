@@ -35,14 +35,19 @@
     "evidence_too_large": "The photos are too large together. Send up to 10 photos of 10 MB each."
   },
   "error": {
-    "forbidden_title": "Not allowed",
+    "brand": "Chase Sets Admin",
+    "forbidden_title": "You don't have access",
     "forbidden": "Your role cannot open this page.",
+    "not_found": "There is nothing at this address. The page may have moved, or the link may be incomplete.",
     "failed_title": "Something went wrong",
-    "failed": "The platform API did not answer. Try again in a moment.",
+    "failed": "Chase Sets did not respond. Try again in a moment.",
+    "unconfirmed": "Your last action may not have been saved. Go back and check before you send it again.",
+    "not_completed": "This request could not be completed. Go back and start again.",
+    "retry": "Try again",
     "pending": "We are preparing your change. Refresh in a moment and it should appear.",
-    "not_received_title": "Not received",
+    "not_received_title": "Your request did not arrive",
     "not_received": "Check your connection and try again.",
-    "unidentified_title": "Not available",
+    "unidentified_title": "Your account could not load",
     "unidentified": "We could not check who you are. Try again in a moment."
   },
   "catalog": {

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { ebayHosts, type EbayGrant } from "../domain/configuration";
+import { ebayCardConditionKey, ebayCertificate, identifyingCertificate } from "../domain/condition";
 import { EbaySetupError } from "../domain/setup-material";
 import {
   adoptionBatch,
@@ -153,7 +154,8 @@ function hash(value: string) {
   return createHash("sha256").update(value).digest("hex");
 }
 
-// Trading card condition descriptors: grader 27501, grade 27502, certificate 27503.
+// Trading card condition descriptors: grader 27501, grade 27502, certificate
+// 27503, and 40001 for the condition of an ungraded card.
 function grading(entries: unknown) {
   if (entries === null) unreadable();
   if (!Array.isArray(entries) || entries.length > 32) unreadable();
@@ -182,15 +184,17 @@ function grading(entries: unknown) {
           : null;
     found.set(id, value);
   }
-  const certificate =
-    found.get("27503")?.normalize("NFKC").toUpperCase().replace(/\s/gu, "").replace(/^#/u, "") ?? null;
+  const certificate = ebayCertificate(found.get("27503"));
   const parts = [found.get("27501"), found.get("27502"), certificate];
   const graded = parts.every((part) => !part)
     ? ("none" as const)
-    : parts.every(Boolean) && /[1-9]/u.test(certificate!)
+    : parts.every(Boolean) && identifyingCertificate(certificate)
       ? ("complete" as const)
       : ("partial" as const);
-  return { certificate: certificate || null, graded };
+  found.delete("27503");
+  // A descriptor without one readable value stays in the key, so it equals no stock.
+  const condition = ebayCardConditionKey([...found].map(([id, value]) => [id, value ?? ""]));
+  return { condition, certificate, graded };
 }
 
 // eBay's Decimal may serialize as a string or a number; anything else is unread.
@@ -233,7 +237,9 @@ function parseListing(value: unknown): EbayLegacyListing {
   const terms = fields(listing.listingTerms, ["listingFormat", "lotSize"]);
   const product = fields(listing.sellerProduct, ["title", "itemCondition"]);
   const condition = nullable(product.itemCondition, ["conditionDescriptors"]);
-  const graded = condition ? grading(condition.conditionDescriptors) : { certificate: null, graded: "none" as const };
+  const graded = condition
+    ? grading(condition.conditionDescriptors)
+    : { condition: null, certificate: null, graded: "none" as const };
   const title = product.title;
   if (title !== null && typeof title !== "string") unreadable();
   const single = listing.items.length === 1;
@@ -254,6 +260,7 @@ function parseListing(value: unknown): EbayLegacyListing {
       quantity: available as number | null,
       priceUsd: price(itemTerms.pricingTerms),
       // A slab's descriptors describe one card, never every variation.
+      condition: single ? graded.condition : null,
       certificate: single ? graded.certificate : null,
       graded: single ? graded.graded : "none",
     };

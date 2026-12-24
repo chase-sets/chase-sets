@@ -22,6 +22,7 @@ const RESTORES = "marketplace.seller-availability-restore-sweep";
 const STARTS = "marketplace.seller-away-window-start-sweep";
 const PUBLICATION = "marketplace.review-opportunity-publication";
 const BACKFILL = "marketplace.review-opportunity-backfill";
+const DIGEST = "customer-feedback.attention-digest";
 const url = (name: string) =>
   `postgresql://cs_production_${name}:s3cret-value@private-db.example.ondigitalocean.com:25060/chase_sets_production_${name}?sslmode=verify-full&sslrootcert=/var/run/ca.crt`;
 const urls = { catalog: url("catalog"), discovery: url("discovery"), control: url("control") };
@@ -107,6 +108,10 @@ describe("native scheduled jobs", () => {
       spendHoldSweepIntervalMs: null,
       sellerFundsReleaseIntervalMs: null,
       settlementAccountLinkageCloserIntervalMs: null,
+      marketRollupsCloserIntervalMs: null,
+      customerFeedbackAttentionDigestIntervalMs: 900_000,
+      customerFeedbackAttentionTeamRecipientUserIds: ["usr_a", "usr_b"],
+      supportRequestDeadlineSweepIntervalMs: null,
     };
     expect(nativeJobSchedules([RESTORES, STARTS], intervals)).toEqual([{ name: RESTORES, intervalMs: 60_000 }]);
     const at = (interval: number) =>
@@ -120,6 +125,47 @@ describe("native scheduled jobs", () => {
       { name: PUBLICATION, intervalMs: 1_000 },
       { name: BACKFILL, intervalMs: 60_000 },
     ]);
+    expect(nativeJobSchedules([DIGEST], intervals)).toEqual([
+      { name: DIGEST, intervalMs: 900_000, recipients: ["usr_a", "usr_b"] },
+    ]);
+  });
+
+  it("tells the host whom the job that addresses people is for, and no other job", () => {
+    const environment = (job: Readonly<{ name: string; recipients?: readonly string[] }>) => {
+      const listed = [{ intervalMs: 60_000, ...job }] as Parameters<typeof categoryHostTargets>[4];
+      const targets = categoryHostTargets(
+        { ...urls, marketplace, "customer-feedback": url("customer_feedback") },
+        false,
+        [],
+        {},
+        listed,
+      );
+      const served = listed!.map((entry) => ({ ...entry, socket: "/tmp/x/job-0.sock" }));
+      return categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        targets,
+        {},
+        undefined,
+        undefined,
+        undefined,
+        {},
+        undefined,
+        () => true,
+        served,
+      );
+    };
+    const variable = nativeJobVariable(DIGEST, "RECIPIENTS");
+    expect(environment({ name: DIGEST, recipients: ["usr_b", "usr_a"] })).toHaveProperty(variable, "usr_b,usr_a");
+    // Nobody is an answer: the digest is recorded without a recipient.
+    expect(environment({ name: DIGEST, recipients: [] })).toHaveProperty(variable, "");
+    expect(Object.keys(environment({ name: RESTORES })).filter((name) => name.endsWith("_RECIPIENTS"))).toEqual([]);
+    for (const refused of [
+      { name: DIGEST },
+      { name: DIGEST, recipients: [""] },
+      { name: DIGEST, recipients: ["usr_a,usr_b"] },
+      { name: RESTORES, recipients: ["usr_a"] },
+    ])
+      expect(() => environment(refused), JSON.stringify(refused)).toThrow("refused");
   });
 
   it("takes each job's interval from where its context's own schedule does", () => {

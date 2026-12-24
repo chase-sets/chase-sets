@@ -259,6 +259,8 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.home.collection.seller": "Seller access",
   "publicPresence.home.collection.browse": "What’s coming at launch",
   "publicPresence.home.collection.invited": "Already invited?",
+  "publicPresence.home.collection.startDetail": "Use your invitation to go straight in, or ask for one.",
+  "publicPresence.home.collection.notInvited": "Not invited yet?",
   "publicPresence.home.collection.pick": "Explore three sets",
   "publicPresence.home.collection.catalog": "From the catalog",
   "publicPresence.home.collection.examplePrints": "Featured print",

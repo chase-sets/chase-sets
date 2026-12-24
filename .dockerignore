@@ -553,6 +553,9 @@ infrastructure/**/target
 !bounded-contexts/pricing/features/market-estimates/read-model/market-estimate-runner/**/*.rs
 !bounded-contexts/pricing/features/market-estimates/read-model/market-estimate-runner/**/Cargo.toml
 !bounded-contexts/pricing/features/market-estimates/read-model/market-estimate-runner/**/Cargo.lock
+!bounded-contexts/pricing/features/market-rollups/read-model/market-rollups-runner/**/*.rs
+!bounded-contexts/pricing/features/market-rollups/read-model/market-rollups-runner/**/Cargo.toml
+!bounded-contexts/pricing/features/market-rollups/read-model/market-rollups-runner/**/Cargo.lock
 !bounded-contexts/pricing/features/market-trades/integrations/source/market-trades-runner/**/*.rs
 !bounded-contexts/pricing/features/market-trades/integrations/source/market-trades-runner/**/Cargo.toml
 !bounded-contexts/pricing/features/market-trades/integrations/source/market-trades-runner/**/Cargo.lock
@@ -840,6 +843,7 @@ bounded-contexts/platform-operations/features/support-requests/read-model/suppor
 bounded-contexts/pricing/features/economics/read-model/economics-override-runner/**/target
 bounded-contexts/pricing/features/forecast-ledger/read-model/forecast-ledger-runner/**/target
 bounded-contexts/pricing/features/market-estimates/read-model/market-estimate-runner/**/target
+bounded-contexts/pricing/features/market-rollups/read-model/market-rollups-runner/**/target
 bounded-contexts/pricing/features/market-trades/integrations/source/market-trades-runner/**/target
 bounded-contexts/pricing/features/market-trades/integrations/source/shipping-evidence-runner/**/target
 bounded-contexts/pricing/features/recommendations/integrations/source/catalog-input-runner/**/target

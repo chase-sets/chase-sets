@@ -30,13 +30,34 @@ async fn pricing(State(calls): State<Calls>, uri: Uri, headers: HeaderMap, body:
     if uri.path() == "/api/marketplace/items" {
         assert_eq!(uri.query(), Some("sort=newest&limit=24"));
         if headers.get("x-forwarded-host").is_some_and(|host| host == "catalog.example.test") {
-            return Json(json!({"items":[{
-                "catalog_item_id":"cat_001","slug":"bulbasaur","title":"Bulbasaur","subtitle":"Base Set 44/102",
-                "blueprint_name":"Pokemon Card Single",
-                "product_asset_sets":[{"sourcePolicy":{"approval":"catalog-owned-rehost-approved"},
-                    "variants":[{"role":"search-card","width":160,"height":224,
-                    "publicUrl":"https://assets.chasesets.com/catalog/items/cat_001/product-image/front.webp"}]}]
-            }]}))
+            // The long name and the wide box are the shapes that stretch a phone's gallery.
+            let item = |id: &str, slug: &str, title: &str, subtitle: &str, blueprint: &str, size: (u32, u32)| {
+                json!({
+                    "catalog_item_id":id,"slug":slug,"title":title,"subtitle":subtitle,"blueprint_name":blueprint,
+                    "product_asset_sets":[{"sourcePolicy":{"approval":"catalog-owned-rehost-approved"},
+                        "variants":[{"role":"search-card","width":size.0,"height":size.1,
+                        "publicUrl":format!("https://assets.chasesets.com/catalog/items/{id}/product-image/front.webp")}]}]
+                })
+            };
+            return Json(json!({"items":[
+                item("cat_001", "bulbasaur", "Bulbasaur", "Base Set 44/102", "Pokemon Card Single", (160, 224)),
+                item(
+                    "cat_002",
+                    "gantu",
+                    "Gantu - Galactic Federation Captain",
+                    "The First Chapter #178",
+                    "Disney Lorcana Card Single",
+                    (160, 224),
+                ),
+                item(
+                    "cat_003",
+                    "twilight-box",
+                    "Twilight Masquerade Booster Box",
+                    "Twilight Masquerade",
+                    "Pokemon Sealed Product",
+                    (224, 160),
+                ),
+            ]}))
             .into_response();
         }
         return Json(json!({"items":[]})).into_response();
@@ -195,13 +216,20 @@ async fn collector_landing() {
     let (mut config, _calls) = Site::fixture(false, &origin, false).await;
     config.discord = Some(format!("{origin}/community"));
     let server = tokio::spawn(corten::serve_on(vec![listener], app(config)));
+    // The same page once Catalog has promoted art, as staging and production draw it.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let catalog = format!("http://{}", listener.local_addr().unwrap());
+    let (mut config, _calls) = Site::fixture(false, "http://catalog.example.test", false).await;
+    config.discord = Some(format!("{catalog}/community"));
+    let populated = tokio::spawn(corten::serve_on(vec![listener], app(config)));
     let status = tokio::task::spawn_blocking(move || {
-        std::process::Command::new("node").args(["../scripts/smoke-collector-home.mjs", &origin]).status()
+        std::process::Command::new("node").args(["../scripts/smoke-collector-home.mjs", &origin, &catalog]).status()
     })
     .await
     .unwrap()
     .unwrap();
     server.abort();
+    populated.abort();
     assert!(status.success(), "collector landing smoke: {status}");
 }
 
@@ -646,6 +674,7 @@ async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     assert!(page.contains(r#"href="https://marketplace.chasesets.com/account/sales""#));
     assert!(page.contains(r#"id="home-orientation-rail-title""#), "home uses the shared orientation rail: {page}");
     assert!(page.contains("What comes first for you?"), "home orientation has a clear title: {page}");
+    assert!(page.contains("<h3>Not invited yet?</h3>"), "the request path is not offered to the invited: {page}");
     assert!(page.contains(r#"href="https://marketplace.chasesets.com/search""#));
     assert!(page.contains(r#"href="https://marketplace.chasesets.com/account/sales""#));
     assert!(page.contains("href=\"#waitlist-form\""));
