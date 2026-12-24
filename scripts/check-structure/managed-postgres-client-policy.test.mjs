@@ -650,6 +650,7 @@ describe("managed Postgres Rust client recognition", () => {
   const hostRetention = hostDir + "/src/projections/retention.rs";
   const hostRetentionExample = hostDir + "/examples/retention_sweeps_runner_parity.rs";
   const hostDurableJobs = hostDir + "/src/projections/durable_jobs.rs";
+  const hostDispatchers = hostDir + "/src/projections/dispatchers.rs";
   const hostDurableJobsExample = hostDir + "/examples/durable_job_retention_runner_parity.rs";
   // The host library that compiles the registry for both binaries.
   const hostLib = hostDir + "/src/lib.rs";
@@ -669,6 +670,7 @@ describe("managed Postgres Rust client recognition", () => {
     hostRetention,
     hostRetentionExample,
     hostDurableJobs,
+    hostDispatchers,
     hostDurableJobsExample,
     hostCensus,
     hostLib,
