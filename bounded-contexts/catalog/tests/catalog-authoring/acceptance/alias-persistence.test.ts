@@ -894,15 +894,16 @@ describe("Catalog Alias persistence (DB-backed)", () => {
        SET display_identity_hash = 'before', last_published_display_identity_hash = 'before'
        WHERE catalog_item_id = 'cat_display_same'`,
     );
-    await pool.query(
+    const queued = await pool.query<{ queued_at: string }>(
       `UPDATE catalog_item_display_identity_recompute_work
        SET status = 'pending', available_at = now(), updated_at = now(), created_at = now() - interval '1 day'
-       WHERE catalog_item_id = 'cat_display_same'`,
+       WHERE catalog_item_id = 'cat_display_same'
+       RETURNING updated_at::text AS queued_at`,
     );
 
     const health = await services.items.getDisplayIdentityRecomputeHealth();
     expect(health.pending).toBe(1);
-    expect(Date.now() - Date.parse(health.oldestPendingAt!)).toBeLessThan(60 * 60_000);
+    expect(health.oldestPendingAt).toBe(queued.rows[0]!.queued_at);
 
     await expect(processItemDisplayIdentityRecompute()).resolves.toMatchObject({ changed: 0, unchanged: 1 });
     expect(await countPublishedDisplayIdentities("cat_display_same")).toBe(1);
