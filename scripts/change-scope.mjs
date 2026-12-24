@@ -226,6 +226,8 @@ const cortenPilotCheckPatterns = [
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
   /^\.github\/actions\/corten-pilot-check\//,
+  // The marketplace and public tests draw every state this contract lists.
+  /^packages\/design-system\/ROUTE_VISUAL_CONTRACT\.json$/,
   boundedContextManifest,
   /^bounded-contexts\/discovery\/features\/item-detail\/domain\/rail-analytics-vocabulary\.json$/,
 ];
