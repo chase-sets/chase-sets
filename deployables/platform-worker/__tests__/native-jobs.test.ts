@@ -9,6 +9,7 @@ import {
   DEFAULT_RETENTION_SWEEP_RUNNER_INTERVAL_MS,
   RETENTION_SWEEP_RUNNER_NAME,
 } from "@chase-sets/platform-runtime/retention-sweep";
+import { WORK_SIGNAL_CLEANUP_RUNNER_NAME } from "@chase-sets/platform-runtime/projection-wake-scheduler";
 import { jobHostFingerprint } from "@chase-sets/platform-runtime/worker";
 import {
   admitDiscoveryCategoryStartup,
@@ -132,6 +133,7 @@ describe("native scheduled jobs", () => {
       supportRequestDeadlineSweepIntervalMs: null,
       channelsConnectorLivenessSweepIntervalMs: null,
       gmvReconciliationIntervalMs: null,
+      workSignalCleanupIntervalMs: 60_000,
     };
     expect(nativeJobSchedules([RESTORES, STARTS], intervals)).toEqual([{ name: RESTORES, intervalMs: 60_000 }]);
     const at = (interval: number) =>
@@ -191,9 +193,18 @@ describe("native scheduled jobs", () => {
   it("takes each job's interval from where its context's own schedule does", () => {
     const contexts = new URL("../../../bounded-contexts/", import.meta.url);
     // The worker's own, which no context schedules.
-    const { [RETENTION_SWEEP_RUNNER_NAME]: retention, "durable-jobs.retention": durableJobs, ...owned } = NATIVE_JOBS;
+    const {
+      [RETENTION_SWEEP_RUNNER_NAME]: retention,
+      "durable-jobs.retention": durableJobs,
+      [WORK_SIGNAL_CLEANUP_RUNNER_NAME]: workSignals,
+      ...owned
+    } = NATIVE_JOBS;
     expect(retention.intervalMs).toBe(DEFAULT_RETENTION_SWEEP_RUNNER_INTERVAL_MS);
     expect(durableJobs.intervalMs).toBe(60 * 60 * 1000);
+    expect(workSignals.intervalKey).toBe("workSignalCleanupIntervalMs");
+    expect(readFileSync(new URL("../src/main.ts", import.meta.url), "utf8")).toContain(
+      `intervalMs: config.${workSignals.intervalKey},`,
+    );
     for (const [name, job] of Object.entries(owned)) {
       const context = JSON.parse(
         readFileSync(new URL(`${job.targetContextName}/context.json`, contexts), "utf8"),

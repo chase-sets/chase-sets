@@ -1,6 +1,6 @@
 use super::*;
-use chase_sets_platform_worker::{durable_jobs, retention};
-use chase_sets_projection_runner::postgres::sweeps::Failed;
+use chase_sets_platform_worker::{durable_jobs, retention, work_signals};
+use chase_sets_projection_runner::postgres::sweeps::{CONTROL, Failed};
 use std::cell::Cell;
 use std::path::PathBuf;
 use tokio::sync::Notify;
@@ -2939,6 +2939,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 durable_jobs::DurableJobs::SCHEDULE.name,
                 "durable-jobs.retention.run"
             ),
+            (
+                work_signals::WorkSignals::SCHEDULE.name,
+                "work-signals.cleanup.run"
+            ),
         ]
     );
     // The host's limit covers every job's own.
@@ -3095,6 +3099,23 @@ fn the_durable_job_retention_works_on_the_contexts_it_binds() {
     worked.sort_unstable();
     assert_eq!(worked, bound);
     let items: Vec<_> = tasks.iter().map(|task| task.item()).collect();
+    named_apart(&items);
+}
+
+/// The control plane every job has is all this one works on, so it binds no
+/// context for it beyond its schedule's.
+#[test]
+fn the_work_signal_cleanup_works_on_the_control_plane_alone() {
+    let job = jobs::JOBS
+        .iter()
+        .find(|job| job.name() == "work-signals.cleanup")
+        .unwrap();
+    assert_eq!(job.contexts().collect::<Vec<_>>(), ["catalog"]);
+    assert!(work_signals::TASKS.iter().all(|t| t.context == CONTROL));
+    named_apart(&work_signals::TASKS.map(|task| task.item()));
+}
+
+fn named_apart(items: &[String]) {
     for (i, item) in items.iter().enumerate() {
         assert!(!items[..i].contains(item), "{item}");
         let named = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || ".-".contains(c);
