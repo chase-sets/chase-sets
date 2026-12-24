@@ -21,4 +21,19 @@
   .canvas {
     background-image: none;
   }
+  /* Forced colors drop the fill or shadow that marks the current choice, so it is outlined inside
+     its box. The rule has no weight, so a part that draws its own mark keeps it, and it leaves a
+     focused control alone, because it would otherwise beat the browser's own focus ring. A choice
+     that hides its radio button marks itself in its own stylesheet. */
+  :where(.canvas)
+    :where(
+      :is(a, button, [role="option"]):is(
+          [aria-current]:not([aria-current="false"]),
+          [aria-selected="true"],
+          [aria-pressed="true"]
+        ):not(:focus-visible)
+    ) {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
 }
