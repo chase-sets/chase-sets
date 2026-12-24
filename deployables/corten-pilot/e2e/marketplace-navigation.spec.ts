@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { captureResponsiveEvidence } from "@chase-sets/playwright-evidence";
 import { signInWithPassword } from "./support/auth";
-import { marketplaceBrowserE2eSellerCredentials } from "./support/seed-contract";
+import { marketplaceBrowserE2eSeedContract, marketplaceBrowserE2eSellerCredentials } from "./support/seed-contract";
 import { onCortenMarketplace } from "./support/system";
 
 // #9551: owner-manifest navigation for the seeded owner seller, whose permissions cover every
@@ -136,6 +136,43 @@ async function expectBottomNavInteractions(page: Page) {
   await page.keyboard.press("Enter");
   await expectNotificationsRoute(page);
 }
+
+test.describe("marketplace page wait", () => {
+  test("says the next page is on its way while it is slow @marketplace-browse", async ({ page }) => {
+    test.skip(!onCortenMarketplace, "the line is the Corten layouts' own, drawn while their <main> is busy");
+    const wait = () =>
+      page.locator("main").evaluate((main) => {
+        const line = getComputedStyle(main, "::before");
+        return line.content === "none" ? "none" : line.opacity === "1" ? "shown" : "waiting";
+      });
+    let arrive: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+    const { routePath } = marketplaceBrowserE2eSeedContract.itemDetail;
+    await page.goto(`/search?q=${encodeURIComponent("charizard 4/102")}`);
+    const detail = page.locator(`#results a[href="${routePath}"]`).filter({ visible: true }).first();
+    await expect(detail).toBeVisible();
+    expect(await wait()).toBe("none");
+    await page.route(
+      (url) => url.pathname === routePath,
+      async (route) => {
+        await held;
+        await route.continue();
+      },
+    );
+    try {
+      await detail.click();
+      await expect.poll(wait).toBe("shown");
+      await expect(detail, "the page that was left stays up meanwhile").toBeVisible();
+    } finally {
+      arrive();
+    }
+    await expect(page).toHaveURL(new URL(routePath, page.url()).href);
+    await expect(detail).toHaveCount(0);
+    await expect.poll(wait).toBe("none");
+  });
+});
 
 test.describe("marketplace owner navigation", () => {
   test("records Marketplace owner navigation at 1280x900 @marketplace-account @browser-e2e-seed", async ({
