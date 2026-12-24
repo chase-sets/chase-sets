@@ -10,7 +10,12 @@ use platform::{
     section::{PageHeader, Section},
     surface::Surface,
     theme,
-    ui::{empty_state::EmptyState, toasts::Toasts},
+    ui::{
+        button::{Button, ButtonSize, ButtonVariant},
+        empty_state::EmptyState,
+        recovery_state::RecoveryState,
+        toasts::Toasts,
+    },
 };
 
 use crate::{
@@ -177,6 +182,7 @@ pub use turnaround_page::TurnaroundPage;
 
 /// Every component with a stylesheet or a script that pages in both areas render, tokens first.
 /// The kit's `Stack` is most screens' columns, so it is here rather than in each area's list.
+/// Any address can fail, so the error page's `RecoveryState` and its `Button` are here too.
 pub const COMPONENTS: &[Component] = &[
     theme::TOKENS,
     theme::PageCanvas,
@@ -190,6 +196,8 @@ pub const COMPONENTS: &[Component] = &[
     platform::brand_mark::BrandMark,
     platform::ui::stack::Stack,
     platform::ui::icon::Icon,
+    Button,
+    RecoveryState,
     platform::ui::orientation::OrientationRail,
     platform::ui::input::Input,
     platform::ui::input_group::InputGroup,
@@ -220,7 +228,6 @@ pub const INVENTORY: &[Component] = &[
     SkuReviewPage,
     platform::ui::badge::Badge,
     crate::ledger::LedgerPage,
-    platform::ui::button::Button,
     listing_new_page::handlers::COMPONENT,
     corten_ui::dialog::COMPONENT,
 ];
@@ -335,7 +342,6 @@ pub const SELLER_LISTING: &[Component] = &[
     SellerListingPage,
     ListingRecoveryNotice,
     platform::ui::alert::Alert,
-    platform::ui::button::Button,
     NewListingPage,
 ];
 
@@ -361,13 +367,8 @@ pub const PAYOUT: &[Component] = &[MoneyPage, platform::ui::steps::Steps];
 /// Payout setup (`/account/desk/settings`), with Stripe's Connect components and the Stripe.js
 /// module their script's URL comes from.
 /// Seller shipping setup's (`/sell/shipping-setup`): its page and the kit's form parts.
-pub const SHIPPING_SETUP: &[Component] = &[
-    ShippingSetupPage,
-    platform::ui::alert::Alert,
-    platform::ui::button::Button,
-    platform::ui::field::Field,
-    platform::ui::select::Select,
-];
+pub const SHIPPING_SETUP: &[Component] =
+    &[ShippingSetupPage, platform::ui::alert::Alert, platform::ui::field::Field, platform::ui::select::Select];
 
 pub const PAYOUT_SETUP: &[Component] = &[PayoutSetupPage, payout_setup_page::ConnectSurface, payment_page::stripe::COMPONENT];
 /// A buyer's payment, with Stripe's step and the Stripe.js loader it imports, and starting a payment
@@ -404,7 +405,7 @@ pub const REPRICING: &[Component] = &[RepricingPage, repricing_page::handlers::C
 pub const RECOMMENDATIONS: &[Component] = &[RecommendationsPage, platform::ui::stats::Stats, EmptyState];
 /// Pricing health (`/account/desk/pricing-health`).
 pub const PRICING_HEALTH: &[Component] = &[PricingHealthPage];
-pub const CHANNELS: &[Component] = &[ChannelsPage, ListingDifferencesPage, platform::ui::button::Button, EmptyState];
+pub const CHANNELS: &[Component] = &[ChannelsPage, ListingDifferencesPage, EmptyState];
 /// Bulk reprice (`/account/bulk-reprice`) and the kit's Stats for its job's counts.
 pub const BULK_REPRICE: &[Component] = &[BulkRepricePage, platform::ui::stats::Stats];
 
@@ -416,13 +417,8 @@ pub const SUBMITTED_OFFERS: &[Component] =
     &[SubmittedOffersPage, submitted_offers_page::handlers::COMPONENT, MarketFollowing, platform::ui::checkbox::Checkbox];
 
 /// The account's orders (`/account/purchases` and `/account/sales`).
-pub const ORDERS: &[Component] = &[
-    OrderPage,
-    OrderReviewPage,
-    order_review_page::draft::COMPONENT,
-    crate::order_history::HistoryPage,
-    platform::ui::button::Button,
-];
+pub const ORDERS: &[Component] =
+    &[OrderPage, OrderReviewPage, order_review_page::draft::COMPONENT, crate::order_history::HistoryPage];
 /// The buyer's shipment pages (Fulfillment's).
 pub const SHIPMENTS: &[Component] = &[ShipmentPage];
 /// The seller's: the command center, a shipment's page, the packing page with its script, which
@@ -433,7 +429,6 @@ pub const SALE_SHIPMENTS: &[Component] = &[
     PickPage,
     PostagePage,
     BatchDocumentsPage,
-    platform::ui::button::Button,
     platform::ui::table::Table,
     ShipmentPage,
     PackingPage,
@@ -447,13 +442,8 @@ pub const SALE_SHIPMENTS: &[Component] = &[
 
 /// A listing's public page (`/listings`), and checkout start's page, which a guest's Buy now draws
 /// when it cannot start (`checkout_start::buy_as_guest`).
-pub const LISTING: &[Component] = &[
-    ListingPage,
-    listing_evidence::ListingEvidence,
-    platform::ui::button::Button,
-    platform::ui::motion::gesture::COMPONENT,
-    CheckoutStartPage,
-];
+pub const LISTING: &[Component] =
+    &[ListingPage, listing_evidence::ListingEvidence, platform::ui::motion::gesture::COMPONENT, CheckoutStartPage];
 
 /// Signing in's pages (`/sign-in`, `/account/select`): the sign-in page's stylesheet and the
 /// passkey step's script.
@@ -660,6 +650,8 @@ pub async fn error_page(
     headers: corten::http::HeaderMap,
 ) -> HtmlResult {
     let p: Pilot = req.t();
+    let read = platform::session::Asked::repeatable(&req);
+    let server_error = failure.status().is_server_error();
     // Each case is named, so a case Corten adds stops this compiling.
     let (title, text) = match &failure {
         Failure::NotFound => (p.error_not_found_title(), p.error_not_found()),
@@ -677,13 +669,15 @@ pub async fn error_page(
         Failure::Rejected { status, .. } if *status == StatusCode::UNPROCESSABLE_ENTITY => {
             (p.error_failed_title(), p.check_attempt())
         }
+        // A write that got no answer may have gone through: say so, and do not invite another.
+        _ if server_error && !read => (p.error_failed_title(), p.error_unconfirmed()),
         Failure::WrongMethod
         | Failure::UnknownMethod
         | Failure::Rejected { .. }
         | Failure::Failed { .. }
         | Failure::Panicked { .. }
         | Failure::TimedOut
-        | Failure::Offline => (p.error_failed_title(), p.error_failed()),
+        | Failure::Offline => (p.error_failed_title(), if server_error { p.error_failed() } else { p.error_not_completed() }),
     };
     let detail = failure.detail().map(str::to_owned);
     let viewer = session.as_ref().and_then(|Caller(session)| session.viewer());
@@ -702,11 +696,18 @@ pub async fn error_page(
     }
     // Who is asking is unknown when the session could not be read: no shell, not a visitor's.
     let shell = !matches!(failure, Failure::Unidentified { .. });
+    let retry = (read && server_error).then(|| p.error_retry());
+    // Browse is the second choice beside Try again, and the only one without it.
+    let variant = if retry.is_some() { ButtonVariant::Secondary } else { ButtonVariant::Primary };
+    let browse = url::Search { terms: Default::default() };
     platform::session::Appearance::error_page(&headers, || {
         req.page(html! {
             <Frame req={&req} viewer={viewer} shell={shell} title={title} head="">
-                <h1>{title}</h1>
-                <p>{text}</p>
+                <RecoveryState title={title} text={text} brand={(!shell).then(|| p.shell_brand())} retry={retry}>
+                    if shell {
+                        <a class={Button { variant, size: ButtonSize::Md }} href={browse}>{p.error_browse()}</a>
+                    }
+                </RecoveryState>
                 if let Some(detail) = &detail {
                     <pre>{detail}</pre>
                 }
@@ -718,8 +719,7 @@ pub async fn error_page(
 /// A page that could not be drawn: its title and what to do.
 pub fn failed<'a>(title: &'a str, text: &'a str) -> impl Render + 'a {
     html! {
-        <h1>{title}</h1>
-        <p>{text}</p>
+        <RecoveryState title={title} text={text} brand={None} retry={None}>{""}</RecoveryState>
     }
 }
 

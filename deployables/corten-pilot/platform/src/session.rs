@@ -1,6 +1,7 @@
 //! The session both web hosts sign in (the `chase_sets_session` cookie, resolved by
 //! `GET /api/auth/session`) and the color mode the user chose (`chase_sets_color_mode`).
 use corten::{
+    Req, Signal,
     http::{HeaderMap, HeaderValue, Request, Response, header, uri::PathAndQuery},
     middleware::{Middleware, Next},
     security::cookie,
@@ -80,6 +81,21 @@ tokio::task_local! {
     static FRESH_ZONE: std::cell::OnceCell<String>;
 }
 
+/// Whether the request read or wrote. An error page asks here, not a `Method` argument: Corten draws
+/// it for a rebuilt request, which says `GET` for a failed write too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asked {
+    Read,
+    Write,
+}
+
+impl Asked {
+    /// Loading the address again repeats nothing. Not known is not safe.
+    pub fn repeatable(req: &Req) -> bool {
+        req.provided() == Some(Asked::Read)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Appearance;
 
@@ -108,6 +124,9 @@ impl Middleware for Appearance {
     async fn call(&self, req: Request, next: impl Next) -> Response {
         let choice = ColorMode::visitor(req.headers());
         let path = req.uri().path_and_query().cloned();
+        if let Some(signal) = req.extensions().get::<Signal>() {
+            signal.provide(if req.method().is_safe() { Asked::Read } else { Asked::Write });
+        }
         let mut response = APPEARANCE.scope((choice, path), FRESH_ZONE.scope(Default::default(), next.run(req))).await;
         if response.headers().get(header::CONTENT_TYPE).is_some_and(|value| value.as_bytes().starts_with(b"text/html")) {
             response.headers_mut().append(header::VARY, HeaderValue::from_static("cookie"));
