@@ -122,6 +122,7 @@ mod reference;
 mod retry;
 pub mod row;
 pub(crate) mod source;
+pub mod steps;
 pub mod sweeps;
 pub(crate) mod target;
 pub mod tasks;

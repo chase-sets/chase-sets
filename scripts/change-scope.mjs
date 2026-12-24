@@ -473,6 +473,7 @@ export const categoryHostImageCrates = Object.freeze([
   "infrastructure/platform-policy/native-projection-runner",
   "infrastructure/platform-runtime/native",
   "deployables/platform-worker/native",
+  "infrastructure/ses-email/native",
   "infrastructure/stripe-connect/native",
 ]);
 // Any file in those crates except build output under a target directory.
