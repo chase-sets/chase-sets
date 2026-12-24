@@ -263,7 +263,7 @@ The Channels and Public Presence rows each need another binding, `BOOTSTRAP_DATA
 1. Open an order's money timeline, a payment page and the seller's payouts, without paying or paying out.
 2. Open a shipment, a return and the channel fulfillment list.
 3. Open the admin support queue and one case, the risk alert, reported content and appeal queues, and Catalog's scope records.
-4. Open a seller's channel connections and one sync run. Pause a test seller's connection and see the page say so, then resume it: every channel feed and outbound sync reads that state.
+4. Open a seller's channel connections and one sync run. In staging only, pause a test seller's connection that has no listings on the channel and see the page say so, then resume it: channel feeds and outbound sync read that state. Pausing a connection takes its listings off the channel, and resuming lists them again, so do not use one that has any.
 
 No deployed worker hands the host scheduled jobs (`WORKER_NATIVE_JOBS`) now. Staging handed it ten together with the batch above: Marketplace's seller availability, review window, review reminder and review opportunity jobs, Settlement's spend hold, seller funds and account linkage jobs, and Pricing's market rollups closer. On 2026-12-23 their listing statements took under 50 ms each in staging and production, and on staging the host's bindings had the same role, time zone and date style as the worker's. After handing them over again, verify:
 
