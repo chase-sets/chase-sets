@@ -6748,12 +6748,7 @@ async fn make_offer_is_checked_then_checkout_start_for_the_offer() {
     assert!(html.contains(r#"action="/items/charizard/offer""#), "{html}");
     assert!(text(&html).contains("Make an offer Name your price. A seller with a matching item can accept it."), "{html}");
     assert!(text(&html).contains("Current lowest listing is $389.00."), "{html}");
-    assert!(
-        html.contains(
-            r#"name="currency" minlength="3" maxlength="3" autocapitalize="characters" placeholder="USD" required value="USD""#
-        ),
-        "{html}"
-    );
+    assert!(html.contains(r#"<input type="hidden" name="currency" value="USD">"#), "{html}");
 
     let body = format!("product={}&price=24.5&currency=usd&quantity=2", crate::api::segment(VAULT));
     let (status, headers, html) = pilot.send(post("/items/charizard/offer", "buyer", &body, false)).await;
@@ -7095,20 +7090,20 @@ async fn the_watch_tab_is_the_pilots_with_a_form_for_listings_and_one_for_offers
     assert_eq!(html.matches(r#"action="/items/charizard/watch""#).count(), 2, "{html}");
     assert!(html.contains(r#"name="side" value="listing""#) && html.contains(r#"name="side" value="offer""#), "{html}");
     assert!(
-        html.contains(r#"<label class="item-detail__label" for="watch-listing-price">Maximum listing price</label>"#),
+        html.contains(r#"<label class="item-detail__label" for="watch-listing-price">Highest price, in US dollars</label>"#),
         "{html}"
     );
-    assert!(html.contains(r#"<label class="item-detail__label" for="watch-offer-price">Minimum offer price</label>"#), "{html}");
+    assert!(
+        html.contains(r#"<label class="item-detail__label" for="watch-offer-price">Lowest offer, in US dollars</label>"#),
+        "{html}"
+    );
     assert!(html.contains(r#"id="watch-listing-price" type="number" name="threshold" min="0" step="0.01""#), "{html}");
-    // Listings are open, offers folded; the currency starts as the listings'.
+    // Listings are open, offers folded; the price is in dollars, the only currency there is to ask for.
     assert!(
         plain(&html).contains(&format!("{OPEN_PRODUCT_FOLD}<summary><span class=\"item-detail__strong\">Watch listings")),
         "{html}"
     );
-    assert!(
-        html.contains(r#"name="currency" minlength="3" maxlength="3" autocapitalize="characters" placeholder="USD" value="USD""#),
-        "{html}"
-    );
+    assert!(html.contains(r#"<input type="hidden" name="currency" value="USD">"#), "{html}");
     // The rail is the Watch card, not a listing to buy: no price, no buy forms.
     assert!(html.contains(r#"id="rail-title">Watch</h2>"#), "{html}");
     assert!(!html.contains(r#"action="/items/charizard/cart""#) && !text(&html).contains("Best available listing"), "{html}");
@@ -13160,7 +13155,8 @@ fn multipart_fields(headers: &HeaderMap, body: &str) -> Option<Vec<(String, Opti
 /// Create listing's reads and its multipart create, as the stand-in answers them. The seller has
 /// two inventory items in its first page and `inv_late` and `inv_missing` past it; `inv_missing`
 /// is ahead in Marketplace's read, so Inventory does not know it. Only `lister` has its Listing
-/// stock. A fee preview at 1.00 is refused. `inv_etb`'s evidence is complete, the others' is not.
+/// stock. A fee preview at 1.00 is refused. `inv_etb`'s evidence is complete, the others' is not
+/// and `inv_unread`'s cannot be read.
 /// The search finds `cat_etb` for "twilight", nothing for "zzz", and fails for "broken";
 /// `cat_card` is a card with options (Inventory's read has no `valueKind`). A guest's draft
 /// `ldi_1` is claimed with an `anon_` owner. The create refuses `purchaseLimits`, as the multipart
@@ -13191,6 +13187,9 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
             }))
             .into_response(),
         ),
+        ("POST", READINESS_PREVIEW) if sent["inventoryItemId"] == "inv_unread" => {
+            Some(StatusCode::SERVICE_UNAVAILABLE.into_response())
+        }
         ("POST", READINESS_PREVIEW) => {
             let complete = sent["inventoryItemId"] == "inv_etb";
             let slot = |id: &str, view: &str| json!({ "slotId": id, "viewKind": view, "satisfied": complete, "unmetCode": if complete { Value::Null } else { json!("slot-missing") } });
@@ -13454,7 +13453,39 @@ async fn a_listing_redraw_patches_the_status_message_without_patching_the_live_r
     assert_eq!(status, StatusCode::OK);
     assert!(patch.contains(r#"id="notice-message""#) && patch.contains("Selling from your stock"), "{patch}");
     assert!(!patch.contains(r#"role="status""#), "{patch}");
+
+    // What the price pays is drawn inside a region the page already has, too.
+    assert!(page.contains(r#"role="status"><div id="fees""#), "{page}");
+    let mut req = get(&format!("{LISTING_NEW}?inventoryItemId=inv_etb&priceAmount=45.00&preview=1"), Some("lister"));
+    req.headers_mut().insert("corten", "action".parse().unwrap());
+    let (_, _, patch) = pilot.send(req).await;
+    assert!(patch.contains("At $45.00 you get $40.50") && !patch.contains(r#"role="status""#), "{patch}");
     assert_eq!(create_calls(&pilot), 0);
+}
+
+#[tokio::test]
+async fn the_stock_choices_stay_open_for_whoever_is_using_them() {
+    let pilot = Pilot::new().await;
+    for (asked, open) in [("", false), ("?redraw=1", false), ("?inventoryItemId=inv_etb", true), ("?redraw=stock", true)] {
+        let (_, _, html) = pilot.send(get(&format!("{LISTING_NEW}{asked}"), Some("lister"))).await;
+        let fold = html.split(r#"id="stock""#).nth(1).and_then(|rest| rest.split("<details").nth(1)).expect("the fold");
+        assert_eq!(fold.split('>').next().unwrap().contains(" open"), open, "{asked}: {fold}");
+    }
+    // Stock was chosen, but its check could not be read: not "choose stock".
+    let (_, _, html) = pilot.send(get(&format!("{LISTING_NEW}?inventoryItemId=inv_unread"), Some("lister"))).await;
+    let page = text(&html).replace("&#39;", "'");
+    assert!(page.contains("We can't tell which photos this needs just now."), "{page}");
+    assert!(!page.contains("Choose stock to see what this item needs"), "{page}");
+}
+
+#[tokio::test]
+async fn a_new_listing_is_priced_in_dollars_without_asking() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot
+        .send(get(&format!("{LISTING_NEW}?inventoryItemId=inv_etb&priceAmount=45.00&priceCurrencyCode=CAD"), Some("lister")))
+        .await;
+    assert!(text(&html).contains("Price in US dollars") && !html.contains("priceCurrencyCode"), "{html}");
+    assert!(!html.contains(r#"value="45.00""#), "another currency's price is not a price in dollars: {html}");
 }
 
 #[tokio::test]
@@ -13553,7 +13584,6 @@ async fn a_catalog_product_ensures_its_listing_stock_and_creates_from_its_snapsh
         ("option.dim_condition", "chc_lp"),
         ("option.dim_form", "chc_raw"),
         ("priceAmount", "30.00"),
-        ("priceCurrencyCode", "USD"),
         ("quantityCap", "3"),
     ];
     let (status, _, html) = pilot.send(post_multipart(LISTING_NEW, "lister", &fields, &[])).await;
@@ -13568,7 +13598,7 @@ async fn a_catalog_product_ensures_its_listing_stock_and_creates_from_its_snapsh
         ] })
     );
     let sent = created(&pilot, LISTED);
-    assert_eq!(sent["inventoryItemId"], "", "{sent}");
+    assert_eq!((&sent["inventoryItemId"], &sent["priceCurrencyCode"]), (&json!(""), &json!("USD")), "{sent}");
     assert_eq!(sent["inventorySnapshot"]["inventoryItemId"], "inv_stock", "{sent}");
     // A graded card without its grade writes nothing.
     let graded = [
@@ -13622,12 +13652,8 @@ async fn a_guests_draft_is_claimed_into_the_form_and_one_it_cannot_claim_says_so
 #[tokio::test]
 async fn the_fee_preview_draws_the_terms_or_the_apis_refusal() {
     let pilot = Pilot::new().await;
-    let (_, _, html) = pilot
-        .send(get(
-            &format!("{LISTING_NEW}?inventoryItemId=inv_etb&priceAmount=45.00&priceCurrencyCode=USD&preview=1"),
-            Some("lister"),
-        ))
-        .await;
+    let (_, _, html) =
+        pilot.send(get(&format!("{LISTING_NEW}?inventoryItemId=inv_etb&priceAmount=45.00&preview=1"), Some("lister"))).await;
     let page = text(&html);
     assert!(
         page.contains(
@@ -17164,7 +17190,7 @@ async fn a_long_queue_shows_its_most_urgent_rows_and_folds_the_rest() {
         "Shipment SHP-5 is labeled and ready to send",
         "Import rows to resolve: 1,204",
         "Your listing for Charizard is paused",
-        "Charizard is back in stock, but its listing is still paused. Add the photos it still needs, then publish it.",
+        "Charizard is back in stock, but its listing is still paused. It isn't ready to publish yet. Open it to see what it still needs.",
         "Turn your listings back on, then publish it.",
         "Set its price and currency, then publish it.",
         "We couldn't check whether it can be published. Open it and try again.",
@@ -24619,7 +24645,7 @@ async fn confirming_sends_the_kept_review_to_checkout_which_hands_it_off_and_the
 #[tokio::test]
 async fn a_handoff_checkout_reports_stopped_shows_each_lines_result_and_holds_the_form() {
     let pilot = Pilot::new().await;
-    // An offer whose terms changed: the way back to the Sell List, with why.
+    // An offer whose terms are out of date: the way back to the Sell List, with why.
     let (status, _, html) = pilot.send(post("/checkout/sell/session/chk_off_stale", "trader", &sell_form(&[]), false)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
     let page = text(&html);

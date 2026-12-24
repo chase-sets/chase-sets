@@ -712,12 +712,7 @@ async function panels(width, theme) {
     ["sell-list-photos", "lister", "/account/sell-list", "A photo of the front"],
     ["create", "lister", "/account/listings/new"],
     ["create-photos", "lister", create + "inv_bare", "Photos needed"],
-    [
-      "create-price",
-      "lister",
-      create + "inv_etb&priceAmount=45.00&priceCurrencyCode=USD&preview=1",
-      "Create and publish",
-    ],
+    ["create-price", "lister", create + "inv_etb&priceAmount=45.00&preview=1", "Create and publish"],
     ["listing", "lister", "/account/listings/lst_active"],
     ["listing-draft", "lister", "/account/listings/lst_draft"],
     ["listing-photos", "lister", "/account/listings/lst_draft", "Photos"],
@@ -758,6 +753,7 @@ async function panels(width, theme) {
     if (name === "shipment-ready") await foldedAction(page);
     if (name === "shipment-label") await foldedAddress(page);
     if (name === "listing") await foldedChange(page);
+    if (name === "create") await stockChoices(page);
     if (name === "sell-list-photos") await openAround(page.locator('input[name="listingPhoto"]').first());
     await audit(page, page.locator("main"), theme);
     if (heading) {
@@ -844,6 +840,22 @@ async function foldedChange(page) {
   await expect(save).toBeHidden();
   await change.locator("summary").click();
   await expect(save).toBeVisible();
+}
+
+// Choosing stock, then going back to none, redraws the form around the select without hiding it.
+async function stockChoices(page) {
+  const stock = page.locator('select[name="inventoryItemId"]');
+  await openAround(stock);
+  for (const [value, says] of [
+    ["inv_etb", "Selling from your stock"],
+    ["", null],
+  ]) {
+    await stock.selectOption(value);
+    if (says) await expect(page.getByText(says, { exact: true })).toBeVisible();
+    else await expect(page.locator("#notice-message")).toBeEmpty();
+    await expect(stock).toBeVisible();
+    await expect(stock).toHaveValue(value);
+  }
 }
 
 // A complete address is one line. One that loses a required field cannot fold out of sight.

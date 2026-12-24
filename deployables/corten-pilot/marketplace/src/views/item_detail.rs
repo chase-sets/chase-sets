@@ -34,6 +34,7 @@ use crate::{
         normalize, option_label, ordered_options,
     },
     listing::{self, ListFields},
+    listing_new::USD,
     saving::{self, SaveState},
     selling::{self, SellForm, SellIntent},
     text::{ItemMsg, Pilot},
@@ -1341,8 +1342,6 @@ fn Rail<'a>(
     let typed = move |form: RailForm| from(form).map_or("1", |(_, i)| i.quantity.as_str());
     let error = move |form: RailForm| from(form).map(|(m, _)| m);
     let offered = from(RailForm::Offer).map(|(_, i)| i);
-    // An offer's currency starts as the listings' (marketplace's field starts empty).
-    let currency = offered.map(|i| i.currency.as_str()).or(screen.summary.lowest_price_currency_code.as_deref()).unwrap_or("USD");
     let lowest = screen.listings.first().map(|l| listing_price(t, l));
     let at_capacity = listing.is_some_and(|l| l.seller_at_capacity);
     let page = address.pairs();
@@ -1550,20 +1549,7 @@ fn Rail<'a>(
                                     value={offered.map(|i| i.price.as_str())}
                                 >
                             </div>
-                            <div class={QuantityField}>
-                                <label class={Label} for="offer-currency">{t.route_listing_price_currency_code()}</label>
-                                <input
-                                    id="offer-currency"
-                                    type="text"
-                                    name={field::CURRENCY}
-                                    minlength="3"
-                                    maxlength="3"
-                                    autocapitalize="characters"
-                                    placeholder={t.route_listing_price_currency_code_placeholder()}
-                                    required
-                                    value={currency}
-                                >
-                            </div>
+                            <input type="hidden" name={field::CURRENCY} value={USD}>
                         </div>
                         <Quantity t={t} id="offer-quantity" value={typed(RailForm::Offer)} />
                         <button type="submit" class={Button}>{t.route_make_offer_action()}</button>
@@ -1794,7 +1780,7 @@ fn SellForms<'a>(
 /// others and open when the address chose the seller's own listing or a listing form was refused.
 ///
 /// A seller who may list sees their own listing of the product and Manage listing, or the form:
-/// the price (the best listing's to start), the currency and the quantity. Without a Listing
+/// the price (the best listing's to start) in dollars and the quantity. Without a Listing
 /// stock location the form says the ship-from setup comes first, its button is disabled, and the
 /// setup's form follows. A guest drafts the listing without a ship-from and registers to publish
 /// it. Any other account is sent to marketplace's registration, as marketplace sends it. Plain
@@ -1830,8 +1816,6 @@ fn ListForms<'a>(
     let p = Pilot::default();
     let best = screen.listings.first();
     let price = typed.map(|i| i.price.as_str()).or(best.map(|l| l.price_amount.as_str()));
-    // A listing's currency starts as the listings' (marketplace's field starts empty).
-    let currency = typed.map(|i| i.currency.as_str()).or(screen.summary.lowest_price_currency_code.as_deref()).unwrap_or("USD");
     let quantity = typed.map_or("1", |i| i.quantity.as_str());
     let manage = |id: &str| crate::seller_listing::at(id, None, None).href();
     let register = crate::register::href(here);
@@ -1929,20 +1913,7 @@ fn ListForms<'a>(
                                 value={price}
                             >
                         </div>
-                        <div class={QuantityField}>
-                            <label class={Label} for="list-currency">{t.route_listing_price_currency_code()}</label>
-                            <input
-                                id="list-currency"
-                                type="text"
-                                name={listing::field::CURRENCY}
-                                minlength="3"
-                                maxlength="3"
-                                autocapitalize="characters"
-                                placeholder={t.route_listing_price_currency_code_placeholder()}
-                                required
-                                value={currency}
-                            >
-                        </div>
+                        <input type="hidden" name={listing::field::CURRENCY} value={USD}>
                     </div>
                     <Quantity t={t} id="list-quantity" value={quantity} />
                     if needs_setup {
@@ -2052,7 +2023,6 @@ fn WatchForms<'a>(
         _ => None,
     };
     let from = move |side: Side| refused.filter(|(_, i)| i.side == side);
-    let currency = screen.summary.lowest_price_currency_code.as_deref().unwrap_or("USD");
     let action = url::ItemWatch { slug }.href();
     let open_offers = from(Side::Offer).is_some();
     // The rail analytics' labels (marketplace's `ProductAlertSection`).
@@ -2133,21 +2103,7 @@ fn WatchForms<'a>(
                                     value={from(side).map(|(_, i)| i.threshold.as_str())}
                                 >
                             </div>
-                            <div class={QuantityField}>
-                                <label class={Label} for={&format!("watch-{}-currency", side.as_str())}>
-                                    {t.route_listing_price_currency_code()}
-                                </label>
-                                <input
-                                    id={&format!("watch-{}-currency", side.as_str())}
-                                    type="text"
-                                    name={watching::field::CURRENCY}
-                                    minlength="3"
-                                    maxlength="3"
-                                    autocapitalize="characters"
-                                    placeholder={t.route_listing_price_currency_code_placeholder()}
-                                    value={from(side).map_or(currency, |(_, i)| i.currency.as_str())}
-                                >
-                            </div>
+                            <input type="hidden" name={watching::field::CURRENCY} value={USD}>
                         </div>
                         <button type="submit" class={(Button, (side == Side::Listing).then_some(Primary))}>{set}</button>
                     </form>

@@ -1,5 +1,5 @@
 {
-  "route.managed.offer.refresh.detail": "{itemTitle}: this offer's terms changed. Refresh the match, then check its price, fees and photos. Your Sell List choice is kept.",
+  "route.managed.offer.refresh.detail": "{itemTitle}: this offer's terms are out of date. Refresh the match, then check its price, fees and photos. Your Sell List choice is kept.",
   "page.add.selected.offers.or.products": "Add selected offers or products from an item's page, then review and confirm the sale here.",
   "page.browse.products": "Browse products",
   "page.buyer": "Buyer",
@@ -130,7 +130,7 @@
   "page.offer.terms.need.refresh": "This offer's terms are out of date. Refresh the page before you continue.",
   "page.no.change": "No change",
   "page.payout.change": "Payout change",
-  "page.registered.terms.line1": "We check the sales fee again before you confirm the sale.",
+  "page.registered.terms.line1": "We check the sales fee again before the sale goes through.",
   "page.refresh.needed": "Refresh needed",
   "page.refresh.sell.list": "Refresh Sell List",
   "page.ready": "Ready",

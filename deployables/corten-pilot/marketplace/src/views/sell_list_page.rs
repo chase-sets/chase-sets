@@ -30,6 +30,7 @@ use crate::{
     api::{ListingEvidence, OfferReview, SellListConfirmation, SellTerms},
     app::url,
     cart_attempt::State as Attempted,
+    listing_new::USD,
     sell_list::{
         AttemptNotice, Declined, Line, LineForm, LineReadiness, Merged, Pick, ReadinessDetail, ReadinessLabel, Recovery,
         RecoveryLabel, SellListScreen, Surface, support_reference,
@@ -1092,9 +1093,9 @@ fn EvidenceReview<'a>(t: SellListMsg, p: Pilot, e: &'a ListingEvidence, surface:
 }
 
 /// A product line's pre-checkout action: its Smart Match offers, each one's evidence, and what the
-/// rest of the quantity does, with a listing's inventory, price and currency. The listing's price
-/// and currency are required while a listing is the default, as marketplace's page requires them
-/// whenever there is inventory; Keep in Sell List then needs them too until a script or the
+/// rest of the quantity does, with a listing's inventory and its price in dollars. The price is
+/// required while a listing is the default, as marketplace's page requires it whenever there is
+/// inventory; Keep in Sell List then needs it too until a script or the
 /// browser can make a field required for one choice (todd-skelton/corten#269).
 #[component(css = SellListPage)]
 fn ProductAction<'a>(t: SellListMsg, p: Pilot, line: &'a Line, surface: Surface, held: bool) -> impl Render {
@@ -1150,7 +1151,7 @@ fn ProductAction<'a>(t: SellListMsg, p: Pilot, line: &'a Line, surface: Surface,
                     </select>
                 </label>
                 <label class={Field}>
-                    <span class={Hint}>{t.page_listing_price()}</span>
+                    <span class={Hint}>{p.listing_new_price()}</span>
                     <input
                         form={SellListFormId}
                         name={format!("priceAmount:{id}")}
@@ -1159,19 +1160,7 @@ fn ProductAction<'a>(t: SellListMsg, p: Pilot, line: &'a Line, surface: Surface,
                         required={required}
                     >
                 </label>
-                <label class={Field}>
-                    <span class={Hint}>{t.page_listing_price_currency_code()}</span>
-                    <input
-                        form={SellListFormId}
-                        name={format!("priceCurrencyCode:{id}")}
-                        placeholder={t.page_listing_price_currency_code_placeholder()}
-                        minlength="3"
-                        maxlength="3"
-                        pattern="[A-Za-z]{3}"
-                        autocapitalize="characters"
-                        required={required}
-                    >
-                </label>
+                <input type="hidden" form={SellListFormId} name={format!("priceCurrencyCode:{id}")} value={USD}>
                 <input
                     type="hidden"
                     form={SellListFormId}

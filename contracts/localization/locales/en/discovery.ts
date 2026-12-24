@@ -410,8 +410,8 @@ export const discoveryEnglishTranslations = {
   "discovery.routes.itemDetail.advanced.inventory": "Advanced inventory",
   "discovery.routes.itemDetail.automatic.listing.stock": "Automatic listing stock",
   "discovery.routes.itemDetail.alert.criteria": "Alert criteria",
-  "discovery.routes.itemDetail.alert.maximum.listing.price": "Maximum listing price",
-  "discovery.routes.itemDetail.alert.minimum.offer.price": "Minimum offer price",
+  "discovery.routes.itemDetail.alert.maximum.listing.price": "Highest price, in US dollars",
+  "discovery.routes.itemDetail.alert.minimum.offer.price": "Lowest offer, in US dollars",
   "discovery.routes.itemDetail.alert.matching.supply.at.target.price":
     "Get notified when matching supply appears at or below your target.",
   "discovery.routes.itemDetail.in.sell.list": "In Sell List",
@@ -428,7 +428,7 @@ export const discoveryEnglishTranslations = {
   "discovery.routes.itemDetail.list.for.sale": "Create listing",
   "discovery.routes.itemDetail.list.for.sale.action.description": "Set price and quantity to create a listing.",
   "discovery.routes.itemDetail.listing.is": "listing is $",
-  "discovery.routes.itemDetail.listing.price": "Listing price",
+  "discovery.routes.itemDetail.listing.price": "Price in US dollars",
   "discovery.routes.itemDetail.listing.price.currency.code": "Currency",
   "discovery.routes.itemDetail.listing.price.currency.code.placeholder": "USD",
   "discovery.routes.itemDetail.listing.stock.created.automatically": "Listing stock is created automatically.",
@@ -446,7 +446,7 @@ export const discoveryEnglishTranslations = {
   "discovery.routes.itemDetail.offer.applies.to.matching.product.criteria":
     "Sellers can review this offer for the selected product.",
   "discovery.routes.itemDetail.offer.details": "Offer details",
-  "discovery.routes.itemDetail.offer.price": "Offer price",
+  "discovery.routes.itemDetail.offer.price": "Your offer in US dollars",
   "discovery.routes.itemDetail.offer.shipping.destination": "Shipping destination",
   "discovery.routes.itemDetail.offer.total": "{amount} offer",
   "discovery.routes.itemDetail.same.buyer.shipping.allowance": "Estimated payout is shown before acceptance.",

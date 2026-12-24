@@ -55,7 +55,8 @@ export const marketplaceEnglishTranslations = {
     "This system pause protects held stock. The Listing will resume when enough inventory is available and publication checks pass.",
   "marketplace.features.listings.capacityRecovery.summary":
     "{reference} is back in stock, but its listing is still paused. {action}",
-  "marketplace.features.listings.capacityRecovery.evidence": "Add the photos it still needs, then publish it.",
+  "marketplace.features.listings.capacityRecovery.evidence":
+    "It isn't ready to publish yet. Open it to see what it still needs.",
   "marketplace.features.listings.capacityRecovery.away": "Turn your listings back on, then publish it.",
   "marketplace.features.listings.capacityRecovery.visibility":
     "Check that it's set to sell on Chase Sets, then publish it.",
@@ -120,7 +121,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.marketFollowing.seller.held":
     "This Offer is held and cannot currently be accepted. Check again for current terms.",
   "marketplace.marketFollowing.seller.refresh_required":
-    "This offer's terms changed. Check the price, fees and photos in your Sell List before you accept.",
+    "This offer's terms are out of date. Check the price, fees and photos in your Sell List before you accept.",
   "marketplace.features.listings.api.route.error.unknownField": "Remove unrecognized fields and try again.",
   "marketplace.features.listings.api.route.error.priceCurrencyInvalid": "Choose a valid three-letter currency code.",
   "marketplace.features.listings.api.route.error.availabilityReasonInvalid": "Choose a valid availability reason.",
@@ -154,11 +155,11 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.api.listingGatePolicyRoute.error.invalid":
     "Check the listing policy settings and try again.",
   "marketplace.features.listings.api.route.error.evidenceIncomplete":
-    "This listing still needs photos. Add them, then publish it.",
+    "This listing isn't ready to publish yet. Open it to see what it still needs.",
   "marketplace.features.listings.api.route.error.feeQuoteStale":
     "Fee quote is stale. Refresh the fee preview before continuing.",
   "marketplace.features.listings.api.route.evidence.incomplete":
-    "This listing still needs photos. Add them, then publish it.",
+    "This listing isn't ready to publish yet. Open it to see what it still needs.",
   "marketplace.shell.listings.label": "Listings",
   "marketplace.shell.offerMatches.label": "Offer Matches",
   "marketplace.shell.reviews.label": "Reviews",
@@ -318,8 +319,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.evidence.readiness.refreshing": "Checking which photos this item needs.",
   "marketplace.features.listings.ui.evidence.readiness.select.inventory":
     "Choose stock to see what this item needs now, or save a draft and add photos next.",
-  "marketplace.features.listings.ui.evidence.ready.description": "This item has every photo it needs to go on sale.",
-  "marketplace.features.listings.ui.evidence.ready.title": "No more photos needed",
+  "marketplace.features.listings.ui.evidence.ready.description": "This item can go on sale without photos.",
+  "marketplace.features.listings.ui.evidence.ready.title": "No photos needed",
   "marketplace.features.listings.ui.evidence.remove": "Remove",
   "marketplace.features.listings.ui.evidence.replace": "Replace",
   "marketplace.features.listings.ui.evidence.replace.photo": "Replace this photo",
@@ -634,7 +635,7 @@ export const marketplaceEnglishTranslations = {
     "You don't need to add stock first.",
   "marketplace.features.listings.ui.listingCreatePage.advanced.inventory.selected": "Selling from your stock",
   "marketplace.features.listings.ui.listingCreatePage.the.listing.will.use.this.inventory":
-    "The listing uses this stock's item, location and quantity.",
+    "The listing uses this stock's item and location. Leave the quantity empty to sell all of it.",
   "marketplace.features.listings.ui.listingCreatePage.shipping.measure.missing": "Shipping size missing",
   "marketplace.features.listings.ui.listingCreatePage.search.catalog": "What are you selling?",
   "marketplace.features.listings.ui.listingCreatePage.search.or.paste.catalog.item": "Card, set or product name",

@@ -20,7 +20,7 @@
   "error.command_rejected": "This listing change is not available. Check the listing details and try again.",
   "error.bulk_price_update_invalid": "Bulk price updates are not available with the current settings.",
   "error.evidence_invalid": "Check the listing photos and try again.",
-  "error.evidence_incomplete": "This listing still needs photos. Add them, then publish it.",
+  "error.evidence_incomplete": "This listing isn't ready to publish yet. Open it to see what it still needs.",
   "error.fee_quote_stale": "Fee quote is stale. Refresh the fee preview before continuing.",
   "list.account.type": "Account type: ",
   "list.account.wide.listing.control": "Account-wide listing control",
