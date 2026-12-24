@@ -271,6 +271,12 @@
   margin: 0;
   font-variant-numeric: tabular-nums;
 }
+/* Where the bar is drawn, its Confirm payment is the only one, so the page has a single button for it. */
+@media not (--md) {
+  .in-card {
+    display: none;
+  }
+}
 
 /* The payment's history: a dot per event in its tone. */
 .timeline {

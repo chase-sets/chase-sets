@@ -315,10 +315,15 @@
   flex: 1 1 auto;
   min-width: 0;
 }
-/* Keep the plain submit usable even when the browser supports scripting but the module fails. */
+/* Keep the plain submit usable even when the browser supports scripting but the module fails:
+   it goes only once the script has marked the form as sending itself, and comes back when the
+   script takes the mark off after a write that got no answer. */
 .controls .update {
   flex: 1 1 7.25rem;
   padding-inline: var(--space-2);
+}
+.quantity[data-sends-itself] .update {
+  display: none;
 }
 /* Where the controls have a narrow column of their own, the stepper fills it like the button below. */
 @media (48rem <= width < 64rem), (width >= 70rem) {

@@ -223,7 +223,12 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                         </p>
                     }
                 </div>
-                <a class={outline()} href={url::Cart::default()}>{t.page_back_to_cart()}</a>
+                // Once a payment has started, the way back is to the account's purchases, not the cart.
+                if screen.session.payment_id.is_none() {
+                    <a class={outline()} href={url::Cart::default()}>{t.page_back_to_cart()}</a>
+                } else if !screen.guest {
+                    <a class={outline()} href={url::Purchases::default()}>{p.recorded_payment_purchases()}</a>
+                }
             </header>
             if empty {
                 <section class={(Panel, Lost)}>
@@ -1036,15 +1041,12 @@ fn StickyBar<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
             <div class={BarTotal}>
                 <p class={Label}>{total_label(t, screen)}</p>
                 <p class={Amount}>{shown_total(t, screen)}</p>
-                <p class={StepDescription}>
-                    {if screen.offer {
-                        t.page_shipping_saved_for_seller_acceptance()
-                    } else {
-                        t.page_secure_checkout_context()
-                    }}
-                </p>
             </div>
             <Commit t={t} screen={screen} in_form={false} />
+            // An offer pays nothing yet, so its bar says what sending it keeps.
+            if screen.offer {
+                <p class={StepDescription}>{t.page_shipping_saved_for_seller_acceptance()}</p>
+            }
         </section>
     }
 }
@@ -1204,6 +1206,8 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen, in_disclosure: bool) -> impl 
     let started = screen.session.payment_id.is_some();
     let pending = !screen.offer && screen.quoted_total().is_none() && screen.recorded_payment.is_none();
     let intent = screen.offer;
+    // The fee and the wallet's part have the names the cart and the payment give them.
+    let names = Pilot::default();
     html! {
         <section class={(Panel, SummaryPanel)} aria-label={t.page_order_summary()}>
             if in_disclosure {
@@ -1255,7 +1259,7 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen, in_disclosure: bool) -> impl 
                 }
                 if !intent && !started {
                     <div class={(payment.is_none()).then_some(Quiet)}>
-                        <dt>{t.page_marketplace_checkout_fee()}</dt>
+                        <dt>{names.cart_fee()}</dt>
                         <dd data-fee>
                             match payment {
                                 Some(p) => { {money(t, &p.marketplace_checkout_fee.marketplace_checkout_fee_amount)} }
@@ -1277,7 +1281,7 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen, in_disclosure: bool) -> impl 
                 // The total is before wallet credit, so what the wallet pays comes after it.
                 if let (Some(_), Some(p)) = (&screen.wallet, payment) {
                     <div>
-                        <dt>{t.page_wallet_credit()}</dt>
+                        <dt>{names.cart_wallet_used()}</dt>
                         <dd>{money(t, &format!("-{}", p.wallet_credit.applied_amount))}</dd>
                     </div>
                 }

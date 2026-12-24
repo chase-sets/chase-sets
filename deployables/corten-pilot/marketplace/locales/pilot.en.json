@@ -1,6 +1,7 @@
 {
   "recorded_payment": {
     "view": "View payment",
+    "purchases": "Go to purchases",
     "refunded": "Refunded",
     "partial_refund": "Partially refunded",
     "disputed": "Payment disputed",
@@ -609,6 +610,8 @@
     "any_seller": "Buy from any seller",
     "no_listings": "No listings",
     "no_offers": "No offers",
+    "choose_options_unlisted": "Choose every option first. Then you can make an offer, or add it to your Buy Cart and check out once someone lists it.",
+    "save": "Save",
     "listing_published": "Listing published",
     "listing_published_description": "It shows here in a moment, as soon as the marketplace has caught up.",
     "sales_again": "Show sales history",
@@ -637,7 +640,9 @@
   },
   "cart": {
     "quantity": "Enter a whole number of 1 or more.",
-    "update": "Update quantity"
+    "update": "Update quantity",
+    "fee": "Marketplace Checkout Fee",
+    "wallet_used": "Wallet balance used"
   },
   "listing": {
     "price": "Price",
@@ -647,6 +652,7 @@
     "protection": "Protection",
     "completed": "Completed",
     "buy_refused": "This listing could not be bought. Reload the page and try again.",
+    "report_open": "Report this listing",
     "report_reason_required": "Choose a reason for the report.",
     "report_details_too_long": "Keep the details to 1,000 characters or fewer.",
     "report_refused": "The report could not be sent. Check it and try again."
@@ -805,6 +811,8 @@
     "quantity": "Quantity {count}",
     "each": "{quantity} at {price} each",
     "sales_tax": "Sales tax",
+    "total_without_fee": "This total leaves out the Marketplace Checkout Fee. That fee is charged only on the part of a payment made by card or bank account, and each payment shows it before you confirm.",
+    "list_pay": "View and pay",
     "sales_fee": "Sales fee",
     "payout_shipping": "Shipping paid to you",
     "payout_allowance": "Your shipping allowance took {amount} off the buyer’s shipping.",
@@ -1861,6 +1869,7 @@
     "price_unknown": "Shown at checkout",
     "quantity": "Quantity",
     "seller": "Seller",
+    "subtotal": "Item subtotal",
     "items_one": "{count} item",
     "items_other": "{count} items",
     "totals": "Shipping, tax and fees are added at checkout, before you pay.",
