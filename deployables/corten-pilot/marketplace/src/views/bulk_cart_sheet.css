@@ -180,8 +180,10 @@
   width: 1.125rem;
   flex: none;
 }
-.choice:hover strong {
-  text-decoration: underline;
+@media (hover: hover) {
+  .choice:hover strong {
+    text-decoration: underline;
+  }
 }
 .products li {
   display: grid;
@@ -273,6 +275,8 @@
   background: var(--color-primary);
   color: var(--color-primary-foreground);
 }
-.primary:hover:not(:disabled) {
-  background: var(--color-primary-hover);
+@media (hover: hover) {
+  .primary:hover:not(:disabled) {
+    background: var(--color-primary-hover);
+  }
 }

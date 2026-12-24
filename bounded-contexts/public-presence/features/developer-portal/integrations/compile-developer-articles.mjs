@@ -55,8 +55,8 @@ async function renderDeveloperArticles(articles) {
 
 async function renderMcpToolCatalog(tools) {
   const serializedTools = JSON.stringify(tools, null, 2).replace(
-    /\[\n([ \t]*)"object",\n\1"null"\n([ \t]*)\]/g,
-    '["object", "null"] as unknown as McpNullableJsonSchemaType',
+    /"type": \[\n([ \t]*)("(?:string|number|integer|boolean|object|array)"),\n\1"null"\n[ \t]*\]/g,
+    '"type": [$2, "null"] as unknown as McpNullableJsonSchemaType',
   );
 
   return format(

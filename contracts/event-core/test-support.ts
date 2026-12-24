@@ -339,7 +339,10 @@ export function createInMemoryEventStore(options: InMemoryEventStoreOptions = {}
     readStream: async (input) => {
       const fromVersion = assertPositiveInteger(input.fromVersion ?? 1, "fromVersion");
       const limit = assertEventStoreReadPageSize(input.limit ?? EVENT_STORE_READ_PAGE_SIZE_MAX);
-      return (streams.get(input.streamId) ?? []).filter((event) => event.streamVersion >= fromVersion).slice(0, limit);
+      return (streams.get(input.streamId) ?? [])
+        .filter((event) => event.streamVersion >= fromVersion)
+        .slice(0, limit)
+        .map((event) => (input.omitPayloadOf?.includes(event.eventType) ? { ...event, payload: {} } : event));
     },
     readAll: async (input?: ReadAllInput) => {
       const atOrBeforeGlobalPosition =

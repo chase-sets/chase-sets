@@ -104,7 +104,6 @@ export function ReviewListPage({
                           {t("reputation.features.reviews.ui.reviewListPage.reviewed.account")}
                           {review.subject_display_name ?? review.subject_account_id}
                         </Text>
-                        <Badge tone="success">{review.status}</Badge>
                         {isPending(review) ? (
                           <Badge tone="warning">
                             {t("reputation.features.reviews.ui.reviewListPage.pending.reveal")}

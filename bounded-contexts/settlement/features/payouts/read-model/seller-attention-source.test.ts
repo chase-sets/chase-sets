@@ -303,7 +303,10 @@ describe("selectBlockedPayoutAttentionRows", () => {
       id: "settlement-blocked-payout:failed",
       summary: {
         code: "payout-blocked",
-        params: { reference: "PYO-FAILED", reason: "Review the recent payout failure before requesting more funds." },
+        params: {
+          reference: "PYO-FAILED",
+          reason: "A payout failed recently. You can't request another for a week after one fails.",
+        },
       },
     });
   });
@@ -349,11 +352,11 @@ describe("selectBlockedPayoutAttentionRows", () => {
       { status: "failed", failure_reason: null, provider_failure_code: null, provider_failure_message: null },
       "Payout failed",
     ],
-    ["a stale request", { status: "requested" }, "A previous payout request needs reconciliation."],
+    ["a stale request", { status: "requested" }, "We're still confirming an earlier payout."],
     [
       "a missing provider reference",
       { status: "in-transit", updated_at: "2026-07-14T11:50:00.000Z" },
-      "A previous payout request needs reconciliation.",
+      "We're still confirming an earlier payout.",
     ],
   ] as const)("shows the seller-facing reason for %s", (_name, overrides, reason) => {
     const rows = selectBlockedPayoutAttentionRows(

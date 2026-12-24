@@ -384,7 +384,7 @@
           "address": "/account/inventory",
           "session": "stock_empty",
           "heading": "Inventory",
-          "shows": "No inventory items yet",
+          "shows": "Nothing in stock yet",
           "action": "Manage locations"
         },
         "error": {
@@ -411,21 +411,21 @@
           "session": "seller",
           "heading": "Inventory import",
           "shows": "Latest batch",
-          "action": "Validate import"
+          "action": "Check rows"
         },
         "empty": {
           "address": "/account/inventory/imports",
           "session": "batches_empty",
           "heading": "Inventory import",
           "shows": "No imports yet",
-          "action": "Validate import"
+          "action": "Check rows"
         },
         "error": {
           "address": "/account/inventory/imports",
           "session": "batches_dark",
           "heading": "Inventory import",
           "shows": "Recent imports are temporarily unavailable",
-          "action": "Validate import"
+          "action": "Check rows"
         }
       }
     },
@@ -443,14 +443,14 @@
           "session": "lister",
           "heading": "Listings",
           "shows": "Charizard",
-          "action": "Create Listing"
+          "action": "Create listing"
         },
         "empty": {
           "address": "/account/listings",
           "session": "empty_shop",
           "heading": "Listings",
           "shows": "No listings yet",
-          "action": "Create Listing"
+          "action": "Create listing"
         },
         "error": {
           "address": "/account/listings",

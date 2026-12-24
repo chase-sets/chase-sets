@@ -1372,8 +1372,6 @@ jobs:
           set -euo pipefail
           docker buildx build \
             --pull \
-            --cache-from type=gha,scope=platform-image \
-            --cache-to type=gha,scope=platform-image,mode=max \
             --load \
             --tag chase-sets-platform:pr-validation \
             .
@@ -2231,13 +2229,26 @@ jobs:
 
           doctl registry login --expiry-seconds 3600
           image="registry.digitalocean.com/${registry_name}/${PLATFORM_IMAGE_REPOSITORY}:${TF_VAR_platform_image_tag}"
+
+          # Reuse the native host from the nearest main release, as Platform Deploy does. The checkout
+          # is one commit deep, so fetch the few main commits before it. When no image is found, the
+          # missing tag only makes the build warn and start from cold.
+          git fetch --quiet --no-tags --depth=13 origin "$GITHUB_SHA" || true
+          cache_image="${image%:*}:none"
+          for commit in $(git rev-list --first-parent --skip=1 --max-count=12 HEAD); do
+            if docker buildx imagetools inspect "${image%:*}:${commit}" >/dev/null 2>&1; then
+              cache_image="${image%:*}:${commit}"
+              break
+            fi
+          done
+          echo "Build cache source: ${cache_image}"
+
           node ./scripts/digitalocean-registry-gc-gate.mjs assert-writable \
             --registry="$registry_name" \
             --out="${RUNNER_TEMP}/preview-registry-gc-gate.json"
           docker buildx build \
             --pull \
-            --cache-from type=gha,scope=platform-image \
-            --cache-to type=gha,scope=platform-image,mode=max \
+            --cache-from "type=registry,ref=${cache_image}" \
             --push \
             --tag "$image" \
             .
@@ -2618,20 +2629,20 @@ jobs:
     # the real cluster preview above instead of this job.
     # `!cancelled()`, not `always()`: GitHub keeps an always() job running when a
     # newer push cancels this run, and the newer run cannot start until it ends.
+    # Unit tests run beside this job instead of before it. They rarely fail, and
+    # PR Required holds the merge on both.
     if: >
       !cancelled() &&
       needs['change-scope'].result == 'success' &&
       needs['change-scope'].outputs.compose_preview_smoke_required == 'true' &&
       (needs['change-scope'].outputs.static_required != 'true' ||
        (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&
-      (needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success') &&
-      (needs['change-scope'].outputs.unit_tests_required != 'true' || needs['unit-tests'].result == 'success')
+      (needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success')
     needs:
       - change-scope
       - static-source
       - static
       - typecheck
-      - unit-tests
     uses: ./.github/workflows/platform-compose-boot-smoke.yml
     with:
       # github.sha is the same synthetic pull-request merge commit that the

@@ -161,7 +161,7 @@ Notes:
 - In v1, offers are not tied to a specific seller, listing, or inventory item until accepted.
 - Any signed-in account may submit product-scoped offers; offer submission does not require listing, inventory, or seller-management permissions.
 - Submitted offers are public marketplace-wide demand on product detail surfaces. Public offer rows expose the same account-level attribution style as public listings and must not expose shipping destinations or private contact details.
-- Accounts see their submitted demand as Submitted Offers.
+- Accounts see their submitted demand as **Your offers**.
 - Offers may be captured through Checkout Offer Intent, but Marketplace remains the owner of validation, lifecycle, visibility, matching, and acceptance.
 - An Offer Match is a visible Offer on a Product the account could fill: from an active Listing in the Offer's currency, or from an inventory item with available quantity. A Match suggests a fill; it does not tie the Offer to a Listing, and an account never matches its own Offers. When both sources qualify, the Listing wins.
 - Accepting or declining an Offer Match needs a Listing. An inventory Match links to the new-Listing form prefilled with the item and the Offer's price; once listed, the Offer becomes a Listing Match.
@@ -212,6 +212,14 @@ Examples:
 - Withdrawn
 - Sold Out
 
+## Offering Everything in Stock
+
+A Listing **offers everything in stock** (`followsStock`) when its seller sets no quantity. Its quantity cap rises on its own as stock is added or freed, or another Listing for the item gives units back, so the seller never edits the Listing to sell new copies. A Listing with a quantity keeps that limit.
+
+## Unlisted Stock Review
+
+An **Unlisted Stock Review** is a seller's one pass over stock that has units left to sell and no Listing, not even a draft or a paused one. Pricing works out an opening price for each item from the seller's own rules. The seller can type a price or leave an item out, then confirms the revision they read. Confirming puts every item with a price on sale, offering everything in stock. Prices older than a day must be worked out again first, and repeating a confirmation lists nothing twice.
+
 ## Inventory-Capacity Pause
 
 An **Inventory-Capacity Pause** is a system pause of a previously active Listing when Inventory has nothing left for it to sell: no stock at all, or none beside the other active Listings on the same item. A lone Listing with some of its quantity left stays active. Its `inventory-capacity` provenance is distinct from seller, policy and channel pauses. Reconciliation restores only still-capacity-paused native Listings that fit beside the active ones and pass current publication checks, preserving identity, price, quantity cap and Fee Locks. Blocked recovery stays actionable in Listing attention and detail until recovery or a superseding seller action. Historical missing reasons are never inferred to be capacity pauses.
@@ -244,7 +252,7 @@ Notes:
 
 - Seller Listing Availability is owned by Marketplace.
 - Turning it off does not mutate individual Listing Status values.
-- Offers away hides submitted Offers from sellers and prevents acceptance of those Offers, without changing Offer Status. The buyer still sees them on Submitted Offers.
+- Offers away hides submitted Offers from sellers and prevents acceptance of those Offers, without changing Offer Status. The buyer still sees them on Your offers.
 - Offers-only away does not hide the account's Listings or prevent the account from accepting other buyers' Offers.
 - While off, active listings are hidden from buyer browse and purchase flows, direct listing URLs remain reachable as unavailable, and Offer Acceptance is disabled.
 - Existing carts, checkout sessions, orders, payments, fulfillment, and account buying ability are not changed by this overlay.

@@ -19,7 +19,7 @@ use tokio_postgres::Client;
 
 // `claimScheduledRunner` and `recordScheduledRunnerCompleted` of
 // platform-runtime/control-plane.ts.
-const ENROL: &str = "INSERT INTO platform_scheduled_runners (runner_name, interval_ms, next_run_at, updated_at) VALUES ($1, $2, now(), now()) ON CONFLICT (runner_name) DO NOTHING";
+pub(super) const ENROL: &str = "INSERT INTO platform_scheduled_runners (runner_name, interval_ms, next_run_at, updated_at) VALUES ($1, $2, now(), now()) ON CONFLICT (runner_name) DO NOTHING";
 const CLAIM: &str = "UPDATE platform_scheduled_runners SET interval_ms = $2::integer, last_started_at = now(), next_run_at = now() + ($2::integer::text || ' milliseconds')::interval, updated_at = now() WHERE runner_name = $1 AND next_run_at <= now()";
 const COMPLETE: &str = "UPDATE platform_scheduled_runners SET last_completed_at = now(), updated_at = now() WHERE runner_name = $1";
 
@@ -153,6 +153,29 @@ impl Handler<'_> {
     }
 }
 
+/// Takes the scheduled runner's row for one interval, if it is due, and
+/// creates it when there is none.
+pub(super) async fn claim(control: &Client, name: &str, interval_ms: i32) -> Result<bool, Error> {
+    control
+        .execute(ENROL, &[&name, &interval_ms])
+        .await
+        .map_err(|_| Error::Lease)?;
+    let claimed = control
+        .execute(CLAIM, &[&name, &interval_ms])
+        .await
+        .map_err(|_| Error::Lease)?;
+    Ok(claimed != 0)
+}
+
+/// Records that the claimed run finished.
+pub(super) async fn complete(control: &Client, name: &str) -> Result<(), Error> {
+    control
+        .execute(COMPLETE, &[&name])
+        .await
+        .map(|_| ())
+        .map_err(|_| Error::Lease)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobPass {
     /// Another worker holds the job's lease.
@@ -199,12 +222,7 @@ pub async fn run_job_fenced<J: Job>(
         control,
         owner,
         async move |control, active, _, _| {
-            let target = Transactions {
-                client: session.db.client(),
-                begin: schedule.begin_sql(),
-                target: schedule.target,
-                active,
-            };
+            let target = Transactions::new(&schedule, session.db.client(), schedule.target, active);
             let work = claimed(job, &schedule, interval_ms, control.db.client(), &target);
             match tokio::time::timeout(schedule.pass_timeout, work).await {
                 Ok(result) if result != Err(Error::Drain) => WorkerLeaseWork::Drained(result),
@@ -224,15 +242,7 @@ async fn claimed<J: Job>(
     target: &Transactions<'_>,
 ) -> Result<JobPass, Error> {
     let started = Instant::now();
-    control
-        .execute(ENROL, &[&schedule.name, &interval_ms])
-        .await
-        .map_err(|_| Error::Lease)?;
-    let claimed = control
-        .execute(CLAIM, &[&schedule.name, &interval_ms])
-        .await
-        .map_err(|_| Error::Lease)?;
-    if claimed == 0 {
+    if !claim(control, schedule.name, interval_ms).await? {
         return Ok(JobPass::NotDue);
     }
     let items = target
@@ -256,10 +266,7 @@ async fn claimed<J: Job>(
         ran += 1;
         acted += u64::from(changed);
     }
-    control
-        .execute(COMPLETE, &[&schedule.name])
-        .await
-        .map_err(|_| Error::Lease)?;
+    complete(control, schedule.name).await?;
     Ok(JobPass::Ran {
         due: items.len() as u64,
         ran,
@@ -267,17 +274,32 @@ async fn claimed<J: Job>(
     })
 }
 
-struct Transactions<'a> {
+/// The transactions of a job's pass on one context's session.
+pub(super) struct Transactions<'a> {
     client: &'a Client,
     begin: String,
     target: &'static str,
     active: &'a dyn Fn() -> bool,
 }
 
-impl Transactions<'_> {
+impl<'a> Transactions<'a> {
+    pub(super) fn new(
+        schedule: &Schedule,
+        client: &'a Client,
+        target: &'static str,
+        active: &'a dyn Fn() -> bool,
+    ) -> Self {
+        Self {
+            client,
+            begin: schedule.begin_sql(),
+            target,
+            active,
+        }
+    }
+
     /// One transaction, committed only when its work succeeds under the lease.
     /// `Error::Drain` means its end is not confirmed.
-    async fn run<T>(
+    pub(super) async fn run<T>(
         &self,
         work: impl AsyncFnOnce(&mut Handler<'_>) -> Result<T, Error>,
     ) -> Result<T, Error> {

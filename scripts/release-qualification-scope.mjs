@@ -236,6 +236,7 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     /^bounded-contexts\/settlement\/features\/wallets\/read-model\/wallet-adjustment-reconciliation\.ts$/,
     /^bounded-contexts\/settlement\/features\/liability-allocation\/read-model\/reconciliation-signals\.ts$/,
     /^bounded-contexts\/platform-operations\/features\/insights-dashboards\/read-model\/reconciliation-policy\.ts$/,
+    /^bounded-contexts\/platform-operations\/features\/insights-dashboards\/read-model\/gmv-reconciliation-runner\//,
     /^bounded-contexts\/channels\/features\/listing-composition\/domain\/reconciliation\.ts$/,
     /^bounded-contexts\/channels\/features\/reconciliation\//,
     /^bounded-contexts\/channels\/features\/ebay-connection\/(?:api|domain|read-model)\/setup-reconciliation(?:-[a-z]+)?\.ts$/,

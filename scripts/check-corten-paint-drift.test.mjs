@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  checkLocalBadges,
+  checkLocalPhoneSummaries,
   checkSemanticPaintFiles,
+  checkSharedHoverFill,
   checkSpotlightTheme,
+  checkTouchHover,
+  collectLocalButtonCounts,
   compareCortenPaintCounts,
+  compareLocalButtonCounts,
   countPaintLiterals,
 } from "./check-corten-paint-drift.mjs";
 
@@ -66,5 +72,102 @@ describe("Corten paint drift guard", () => {
       'missing.rs:2: a Spotlight surface needs data-theme="dark" on the same element.',
       'light.rs:1: a Spotlight surface needs data-theme="dark" on the same element.',
     ]);
+  });
+
+  it("lets a shared button hover tint a fill but not replace it", () => {
+    expect(
+      checkSharedHoverFill({
+        "tint.css":
+          "button:hover:not(:disabled) {\n  background-image: linear-gradient(var(--hover), var(--hover));\n}",
+        "own.css": ".primary:hover { background: var(--color-primary-hover); }",
+        "note.css": "/* button:hover { background: red; } */",
+      }),
+    ).toEqual([]);
+    expect(
+      checkSharedHoverFill({
+        "fill.css":
+          "button {\n  color: red;\n}\n\nbutton:hover:not(:disabled) {\n  background: var(--color-primary-hover);\n}",
+        "color.css": "a, button:hover { background-color: var(--color-primary); }",
+      }),
+    ).toEqual([
+      "fill.css:5: a shared button hover must tint with background-image, not set a fill.",
+      "color.css:1: a shared button hover must tint with background-image, not set a fill.",
+    ]);
+  });
+
+  it("keeps hover styles off a screen that is only touched", () => {
+    expect(
+      checkTouchHover({
+        "wrapped.css": "@media (hover: hover) {\n  .go:hover {\n    color: red;\n  }\n}",
+        "nested.css":
+          "@supports (appearance: base-select) {\n  @media (hover: hover) { .option:hover { color: red; } }\n}",
+        "resting.css": "/* .go:hover { color: red; } */\n.go:not(:hover) { color: red; }",
+        "easing.css": ".go:is(:hover, :focus-visible) {\n  transition: color 1s;\n}",
+      }),
+    ).toEqual([]);
+    expect(
+      checkTouchHover({
+        "page.css":
+          "@media (hover: hover) { .a:hover { color: red; } }\n.b { gap: 0; }\n.b:hover,\n.b:focus { color: red; }",
+        "wide.css": "@media (min-width: 64rem) {\n  .row:hover { background: red; }\n}",
+        "both.css": ".go:hover { transition: color 1s; color: red; }",
+      }),
+    ).toEqual([
+      "page.css:3: put a :hover style inside @media (hover: hover); a tap leaves it on.",
+      "wide.css:2: put a :hover style inside @media (hover: hover); a tap leaves it on.",
+      "both.css:1: put a :hover style inside @media (hover: hover); a tap leaves it on.",
+    ]);
+  });
+
+  it("holds the marketplace's statuses and tags to the kit's badge", () => {
+    const views = "deployables/corten-pilot/marketplace/src/views/";
+    expect(
+      checkLocalBadges({
+        [`${views}cart.css`]: ".badges {\n  display: flex;\n}\n/* .badge is the kit's */",
+        [`${views}market_nav.css`]: ".badge {\n  position: absolute;\n}",
+        "deployables/corten-pilot/platform/src/ui/badge.css": ".badge { display: inline-block; }",
+      }),
+    ).toEqual([]);
+    expect(
+      checkLocalBadges({
+        [`${views}order.css`]: '.row {\n  gap: 0;\n}\n.badge[data-tone="success"] {\n  color: green;\n}',
+        [`${views}item.css`]: ".chips > .pill { color: red; }",
+      }),
+    ).toEqual([
+      `${views}order.css:4: draw .badge with platform::ui::badge::Badge instead of a page's own rule.`,
+      `${views}item.css:1: draw .pill with platform::ui::badge::Badge instead of a page's own rule.`,
+    ]);
+  });
+
+  it("holds the folded summary on a phone to the kit's", () => {
+    const page = "deployables/corten-pilot/marketplace/src/views/payment_page.css";
+    expect(
+      checkLocalPhoneSummaries({
+        [page]: "/* .mobile-summary is the kit's */\n.summary-card {\n  gap: 0;\n}",
+        "deployables/corten-pilot/platform/src/ui/phone_summary.css": ".phone-summary { display: block; }",
+      }),
+    ).toEqual([]);
+    expect(checkLocalPhoneSummaries({ [page]: ".mobile-summary-bar { display: flex; }" })).toEqual([
+      `${page}: draw the folded summary with platform::ui::phone_summary::PhoneSummary instead of a page's own rule.`,
+    ]);
+  });
+
+  it("lets the pages' own buttons only go down", () => {
+    const page = "deployables/corten-pilot/admin/src/views/page.css";
+    const counts = collectLocalButtonCounts({
+      [page]:
+        "/* .primary is the kit's */\n.primary,\n.secondary {\n  padding: 0;\n}\n@media (hover: hover) {\n  .primary:hover {\n    color: red;\n  }\n}\n.primary-facts { gap: 0; }",
+      "deployables/corten-pilot/platform/src/ui/button.css": ".primary { color: red; }",
+    });
+    expect(counts).toEqual({ [page]: 2 });
+    expect(compareLocalButtonCounts(counts, { [page]: 2 })).toEqual([]);
+    expect(compareLocalButtonCounts(counts, { [page]: 3 })).toEqual([
+      `${page}: 2 button rules, 3 budgeted; run node scripts/check-corten-paint-drift.mjs --write.`,
+    ]);
+    expect(compareLocalButtonCounts({}, { [page]: 1 })).toHaveLength(1);
+    expect(compareLocalButtonCounts(counts, { [page]: 1 })).toEqual([
+      `${page}: 2 button rules, 1 allowed; use platform::ui::button::Button.`,
+    ]);
+    expect(compareLocalButtonCounts(counts, {})).toHaveLength(1);
   });
 });

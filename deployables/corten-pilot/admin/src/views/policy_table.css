@@ -65,9 +65,11 @@
   font-weight: 600;
   text-decoration: none;
 }
-.open:hover {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
+@media (hover: hover) {
+  .open:hover {
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+  }
 }
 .empty {
   display: grid;

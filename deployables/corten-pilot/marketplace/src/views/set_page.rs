@@ -3,6 +3,7 @@
 //! cards, with a link to all of them in search when the API sent only the first; or, with none
 //! yet, an empty state that offers the marketplace.
 use corten::prelude::*;
+use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
 
 use super::search_page::ItemCards;
 use crate::{
@@ -22,7 +23,7 @@ pub fn SetPage<'a>(t: SearchMsg, set: &'a Set) -> impl Render {
         <div class={Page}>
             <header class={Head}>
                 if let Some(game) = set.game.as_deref().filter(|g| !g.trim().is_empty()) {
-                    <span class={Badge}>{game}</span>
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{game}</span>
                 }
                 <h1 class={Title}>{&set.name}</h1>
                 <p class={Facts}>{&facts}</p>
@@ -74,6 +75,12 @@ pub fn long_date(value: &str) -> Option<String> {
     (1..=31).contains(&date).then(|| format!("{name} {date}, {year}"))
 }
 
+/// The same date without its year, for a day close enough not to need one: `November 4`.
+pub fn month_day(value: &str) -> Option<String> {
+    let (_, name, date) = date_parts(value)?;
+    (1..=31).contains(&date).then(|| format!("{name} {date}"))
+}
+
 /// A date's year, month name and day, from the first ten characters (`2026-10-24`).
 fn date_parts(value: &str) -> Option<(u32, &'static str, u32)> {
     const MONTHS: [&str; 12] = [
@@ -102,7 +109,7 @@ fn date_parts(value: &str) -> Option<(u32, &'static str, u32)> {
 
 #[cfg(test)]
 mod tests {
-    use super::long_date;
+    use super::{long_date, month_day};
 
     #[test]
     fn a_release_date_is_written_long() {
@@ -110,5 +117,7 @@ mod tests {
         assert_eq!(long_date("2024-11-08T00:00:00.000Z").as_deref(), Some("November 8, 2024"));
         assert_eq!(long_date("1999-13-01"), None);
         assert_eq!(long_date("soon"), None);
+        assert_eq!(month_day("2026-11-04").as_deref(), Some("November 4"));
+        assert_eq!(month_day("2026-11-40"), None);
     }
 }

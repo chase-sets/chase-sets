@@ -916,6 +916,7 @@ export function createIntegrationJobClaimHandoffHarness(
     acceptedScopeRecordId?: string;
     acceptedUnitKey?: string;
     renewSucceeds?: boolean;
+    onRenew?: () => void;
   } = {},
 ) {
   const referenceHistories = new Map<string, ReturnType<typeof storedEvent>[]>();
@@ -991,6 +992,7 @@ export function createIntegrationJobClaimHandoffHarness(
           !sql.includes("RETURNING")
         ) {
           renewAttempts += 1;
+          input.onRenew?.();
           return { rowCount: input.renewSucceeds ? 1 : 0, rows: [] as T[] };
         }
 
@@ -998,7 +1000,16 @@ export function createIntegrationJobClaimHandoffHarness(
           if (String(values[1]) !== job.claim_owner_id) {
             return { rowCount: 0, rows: [] as T[] };
           }
-          if (sql.includes("status = 'completed'")) {
+          if (sql.includes("attempt_count = GREATEST(attempt_count - 1, 0)")) {
+            // A claim that no longer renews is not this worker's to hand back.
+            if (!input.renewSucceeds) {
+              return { rowCount: 0, rows: [] as T[] };
+            }
+            job.status = "queued";
+            job.attempt_count = Math.max(job.attempt_count - 1, 0);
+            job.claim_owner_id = null;
+            job.claimed_until = null;
+          } else if (sql.includes("status = 'completed'")) {
             job.status = "completed";
             job.progress = JSON.parse(String(values[2]));
             job.result = JSON.parse(String(values[3]));

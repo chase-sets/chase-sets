@@ -1,12 +1,12 @@
 /* Mobile first: one column, the summary folded above the page and Continue to payment in a bar at
    the bottom with the total; every control at least --control-height tall and nothing wider than
-   the screen. From 48rem the bar goes, the quotes sit three across and a purchase's facts beside
+   the screen. From 48rem the bar goes, the quotes sit two across and a purchase's facts beside
    its link; from 64rem the summary is beside the page. */
 .page {
   display: grid;
   gap: var(--space-4);
   min-width: 0;
-  padding-block-end: 12rem;
+  padding-block-end: 9rem;
 }
 .header {
   display: flex;
@@ -103,21 +103,6 @@
   border-color: var(--color-danger);
   background: var(--color-danger-soft);
 }
-.badge {
-  display: inline-block;
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-full);
-  background: var(--color-surface-2);
-  font: 600 0.75rem/1.5 var(--font-body);
-}
-.badge[data-tone="success"] {
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.badge[data-tone="accent"] {
-  background: var(--color-info-soft, var(--color-surface-2));
-  color: var(--color-primary);
-}
 .button {
   display: inline-flex;
   align-items: center;
@@ -211,15 +196,10 @@
   padding-block-start: var(--space-2);
   border-block-start: 1px solid var(--color-border);
 }
-.protections {
-  display: grid;
-  gap: var(--space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.protections p {
-  margin: 0;
+.breakdown > .total > * {
+  color: inherit;
+  font-size: 1.125rem;
+  font-weight: 600;
 }
 .evidence {
   display: grid;
@@ -245,31 +225,6 @@
 .aside {
   display: none;
 }
-.mobile-summary {
-  min-width: 0;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-}
-.mobile-summary > .card {
-  border: 0;
-  border-block-start: 1px solid var(--color-border);
-  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
-}
-.mobile-summary-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
-  align-items: center;
-  min-height: var(--control-height);
-  padding: var(--space-2) var(--space-4);
-  cursor: pointer;
-}
-.amount {
-  margin-inline-start: auto;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
 
 /* Every method's quote, and the purchases. */
 .quotes,
@@ -280,11 +235,14 @@
   padding: 0;
   list-style: none;
 }
+.quotes > .card {
+  align-content: start;
+}
 .line > p {
   margin: 0;
 }
 
-/* The phone's bar: the total, Continue to payment and Back to purchases, over the bottom of the page. */
+/* The phone's bar: the total and Continue to payment, over the bottom of the page. */
 .bar {
   position: fixed;
   inset-inline: 0;
@@ -317,10 +275,10 @@
     display: none;
   }
   .quotes {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .line {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
     align-items: center;
   }
 }
@@ -333,8 +291,5 @@
     display: block;
     position: sticky;
     top: var(--space-4);
-  }
-  .mobile-summary {
-    display: none;
   }
 }

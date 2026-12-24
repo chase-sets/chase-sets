@@ -68,6 +68,9 @@
   align-items: end;
   gap: var(--space-3);
 }
+.header > nav {
+  margin-block-start: var(--space-2);
+}
 .row {
   display: flex;
   flex-wrap: wrap;
@@ -104,6 +107,7 @@
   background: var(--color-danger-soft);
 }
 .halt {
+  justify-items: start;
   gap: var(--space-3);
   margin-block-end: var(--space-5);
 }
@@ -121,58 +125,6 @@
 }
 .empty {
   justify-items: start;
-}
-.badge {
-  display: inline-block;
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-full);
-  background: var(--color-surface-2);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-.badge[data-tone="success"] {
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.badge[data-tone="warning"] {
-  background: var(--color-warning-soft);
-}
-.badge[data-tone="danger"] {
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-}
-.badge[data-tone="info"] {
-  background: var(--color-info-soft, var(--color-surface-2));
-}
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--control-height);
-  padding: var(--control-py) var(--control-px);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font: inherit;
-  font-weight: 600;
-  text-decoration: none;
-  text-align: center;
-  cursor: pointer;
-}
-.button:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-.secondary {
-  border-color: var(--color-border);
-  background: var(--color-surface);
-  color: var(--color-text);
-}
-.caution {
-  border-color: var(--color-danger);
-  background: var(--color-danger);
-  color: var(--color-danger-contrast);
 }
 .actions {
   display: flex;
@@ -318,6 +270,11 @@
   margin: 0;
   padding: 0;
   border: 0;
+}
+/* A legend takes no part in the grid's gaps. */
+.fieldset > legend {
+  margin-block-end: var(--space-3);
+  padding: 0;
 }
 /* A rule's condition or anchor, inside its rule's card. */
 .group {

@@ -72,7 +72,7 @@ describe("inventory item stock ledger page", () => {
         }),
       );
 
-      expect(html).toContain("Stock Ledger");
+      expect(html).toContain("Stock history");
       expect(html).toContain("Sale recorded");
       expect(html).toContain("order-cancelled");
       expect(html).toContain("Shelf count correction");

@@ -1,282 +1,228 @@
-//! The user's sessions (Auth's `SessionListPage` and `SessionDetailPage`). The list: the title,
-//! the status filter (a plain GET form) with its chip and Clear, then one card per session (its
-//! user, account, method and status) linking to its page, and the pages. A session's page: the
-//! breadcrumb back to the list, the title with the status, what the last write did, Switch Account
-//! (only the other accounts) and Revoke (a dialog that asks first) while it is active, and its
-//! details. One column on a phone, every control at least 2.75rem tall; from 48rem a card's four
-//! facts sit side by side.
-use corten::{
-    i18n::{DateStyle, TimeStyle, parse_timestamp},
-    prelude::*,
+//! Where the user is signed in (Auth's `SessionListPage` and `SessionDetailPage`). The list: a card per
+//! sign-in, this browser's first, each with how and until when, and Sign out (a dialog that asks
+//! first) for the others; then the way to past ones, and the pages. A sign-in's page: what the last
+//! write did, its facts, Sign out, and Switch account while it has another account to switch to.
+use corten::prelude::*;
+use platform::{
+    buttons::outline,
+    section::Section,
+    ui::{
+        alert::AlertVariant,
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        empty_state::EmptyState,
+        field::Field,
+        select::Select,
+        stack::{Gap, Stack},
+    },
 };
 
-use super::account_home_page::humanized;
+use super::{
+    account_frame::{
+        AccountHeader, AskFirst, ConfirmDialog, Fact, FactList, LastWrite, RecordActions, day, moment, sign_in_method, to_account,
+    },
+    account_home_page::humanized,
+    pager::Pager,
+    record_card::{RecordCard, RecordList},
+};
 use crate::{
+    api::SessionRecord,
     app::url,
-    sessions::{Filters, ListScreen, Place, STATUSES, Said, SessionScreen, SwitchInput},
-    text::{Pilot, SessionsMsg},
+    auth::Viewer,
+    sessions::{ListScreen, Place, Said, SessionScreen, SwitchInput},
+    text::Pilot,
 };
 
-/// The dialog a session's Revoke opens.
+/// Switch account's choice.
 #[derive(Id, Clone, Copy)]
-pub struct RevokeSessionDialogId;
+pub struct SwitchToId;
 
-fn machine(
-    known: Option<&'static str>,
-    family: &str,
-    value: &str,
-    with_value: impl Fn(&str, &str) -> String,
-    plain: impl Fn(&str) -> String,
-) -> String {
-    match (known, humanized(value)) {
-        (Some(word), _) => word.to_owned(),
-        (None, Some(human)) => with_value(family, &human),
-        (None, None) => plain(family),
+/// A sign-in's name: the day it started.
+fn started(p: Pilot, session: &SessionRecord) -> String {
+    match &session.started_at {
+        Some(at) => p.account_pages_sessions_started(&day(p, at)).to_string(),
+        None => p.account_pages_sessions_unknown_start().to_owned(),
     }
 }
 
-/// A session's status's words (`sessionStatusLabel`).
-pub fn status(t: SessionsMsg, value: &str) -> String {
-    let known = match value {
-        "active" => Some(t.list_status_filter_active()),
-        "revoked" => Some(t.list_status_filter_revoked()),
-        "expired" => Some(t.list_status_filter_expired()),
-        _ => None,
-    };
-    machine(
-        known,
-        t.value_family_session_status(),
-        value,
-        |f, v| {
-            t.value_unrecognized_with_value(crate::text::sessions_msg::ValueUnrecognizedWithValue { family: f, value: v })
-                .to_string()
-        },
-        |f| t.value_unrecognized(f).to_string(),
-    )
+fn is_this_one(viewer: &Viewer, session: &SessionRecord) -> bool {
+    !session.session_id.is_empty() && session.session_id == viewer.actor.session_id
 }
 
-/// A sign-in method's words (`authenticationMethodLabel`).
-pub fn method(t: SessionsMsg, value: &str) -> String {
-    let known = match value {
-        "password" => Some(t.method_password()),
-        "magic-link" => Some(t.method_magic_link()),
-        "passkey" => Some(t.method_passkey()),
-        "sms-code" => Some(t.method_sms_code()),
-        "social-login" => Some(t.method_social_login()),
-        "google" => Some(t.method_google()),
-        "facebook" => Some(t.method_facebook()),
+/// That it is the browser being used, else what became of it. One that is only signed in says so
+/// where `every` sign-in is listed.
+#[component(css = SessionsPage)]
+fn StatusBadge<'a>(p: Pilot, session: &'a SessionRecord, this: bool, every: bool) -> impl Render {
+    let status = session.effective_status();
+    let shown = match status {
+        _ if this => Some((BadgeTone::Info, p.account_pages_sessions_this().to_owned())),
+        "active" => every.then(|| (BadgeTone::Success, p.account_pages_sessions_status_active().to_owned())),
+        "revoked" => Some((BadgeTone::Neutral, p.account_pages_sessions_status_revoked().to_owned())),
+        "expired" => Some((BadgeTone::Neutral, p.account_pages_sessions_status_expired().to_owned())),
+        other => humanized(other).map(|word| (BadgeTone::Neutral, word)),
+    };
+    html! {
+        if let Some((tone, word)) = shown {
+            <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{word}</span>
+        }
+    }
+}
+
+/// How, for which account and until when, and whose it is when it is not the reader's own (Auth lists
+/// everyone's to an administrator).
+#[component(css = SessionsPage)]
+fn SessionFacts<'a>(p: Pilot, viewer: &'a Viewer, session: &'a SessionRecord) -> impl Render {
+    let until = match session.effective_status() {
+        "active" => Some((p.account_pages_sessions_until(), moment(p, &session.expires_at))),
+        "expired" => Some((p.account_pages_sessions_ended(), moment(p, &session.expires_at))),
         _ => None,
     };
-    machine(
-        known,
-        t.method_family(),
-        value,
-        |f, v| {
-            t.method_unrecognized_with_value(crate::text::sessions_msg::MethodUnrecognizedWithValue { family: f, value: v })
-                .to_string()
-        },
-        |f| t.method_unrecognized(f).to_string(),
-    )
+    html! {
+        <FactList>
+            if session.user_id != viewer.actor.user_id {
+                <Fact name={p.account_pages_sessions_person()} value={session.user()} />
+            }
+            <Fact name={p.account_pages_sessions_method()} value={&sign_in_method(p, &session.authentication_method)} />
+            <Fact name={p.account_pages_sessions_account()} value={session.account()} />
+            if let Some((name, at)) = &until {
+                <Fact name={name} value={at} />
+            }
+        </FactList>
+    }
+}
+
+/// Sign out and the dialog that asks first.
+#[component(css = SessionsPage)]
+fn SignOutDialog<'a>(p: Pilot, dialog: &'a str, session: &'a str) -> impl Render {
+    html! {
+        <ConfirmDialog
+            p={p}
+            id={dialog}
+            title={p.account_pages_sessions_sign_out_title()}
+            text={p.account_pages_sessions_sign_out_text()}
+            action={url::SessionRevoke { id: session }}
+            confirm={p.account_pages_sessions_sign_out()}
+            held={false}
+        >
+            {()}
+        </ConfirmDialog>
+    }
 }
 
 /// The list.
 #[component(css)]
-pub fn SessionsPage<'a>(t: SessionsMsg, p: Pilot, screen: &'a ListScreen) -> impl Render {
-    let f = Filters::FIELDS;
-    let chosen = screen.status.as_deref().unwrap_or("all");
+pub fn SessionsPage<'a>(p: Pilot, viewer: &'a Viewer, screen: &'a ListScreen) -> impl Render {
+    let (title, other) = if screen.now() {
+        (p.account_pages_sessions_now(), p.account_pages_sessions_show_all())
+    } else {
+        (p.account_pages_sessions_all(), p.account_pages_sessions_show_now())
+    };
     html! {
-        <header class={Header}>
-            <h1 class={Title}>{t.list_sessions()}</h1>
-        </header>
-        <form class={Filter} method="get" action={url::Sessions::default()}>
-            <label class={Field}>
-                <span class={Label}>{t.list_status()}</span>
-                <select name={f.status}>
-                    <option value="all" selected={chosen == "all"}>{t.list_status_filter_all()}</option>
-                    for value in STATUSES {
-                        <option value={value} selected={chosen == value}>{status(t, value)}</option>
-                    }
-                </select>
-            </label>
-            <button type="submit" class={Secondary}>{t.list_apply_filters()}</button>
-            if screen.status.is_some() {
-                <a class={(Button, Secondary)} href={url::Sessions::default()}>{t.list_clear_filters()}</a>
-            }
-        </form>
-        if let Some(chip) = screen.status.as_deref() {
-            <p class={Chip}>{t.list_status_filter_chip(&status(t, chip))}</p>
-        }
+        <AccountHeader
+            p={p}
+            title={p.account_pages_sessions_title()}
+            description={p.account_pages_sessions_about()}
+            back={to_account(viewer, p)}
+        />
         if screen.sessions.is_empty() {
-            <p class={Muted}>{t.list_no_sessions_yet()}</p>
+            // The API counts the lapsed sessions this page leaves out, so others may be on another page.
+            <EmptyState title={if screen.paged() { p.account_pages_sessions_none_here() } else { p.account_pages_sessions_none() }}>
+                <a class={outline()} href={&screen.other_href()}>{other}</a>
+            </EmptyState>
         } else {
-            <ul class={Cards}>
+            <RecordList id="sign-ins" title={title} about={None}>
                 for session in &screen.sessions {
-                    <li>
-                        <a class={Card} href={url::SessionPage { id: &session.session_id, place: Place::default() }}>
-                            <dl class={Facts}>
-                                <div>
-                                    <dt>{t.list_user()}</dt>
-                                    <dd>{session.user()}</dd>
-                                </div>
-                                <div>
-                                    <dt>{t.list_account()}</dt>
-                                    <dd>{session.account()}</dd>
-                                </div>
-                                <div>
-                                    <dt>{t.list_method()}</dt>
-                                    <dd>{method(t, &session.authentication_method)}</dd>
-                                </div>
-                                <div>
-                                    <dt>{t.list_status()}</dt>
-                                    <dd><span class={Badge} data-status={&session.status}>{status(t, &session.status)}</span></dd>
-                                </div>
-                            </dl>
-                        </a>
-                    </li>
+                    <SessionCard p={p} viewer={viewer} session={session} every={!screen.now()} />
                 }
-            </ul>
+            </RecordList>
+            <p><a class={outline()} href={&screen.other_href()}>{other}</a></p>
         }
         if screen.paged() {
-            <Pager p={p} screen={screen} />
+            <Pager p={p} page={screen.page().0} pages={screen.page().1} href={|page| screen.page_href(page)} />
         }
     }
 }
 
-/// The list's pages, as links: Previous, the numbers, Next.
+/// A sign-in in the list.
 #[component(css = SessionsPage)]
-fn Pager<'a>(p: Pilot, screen: &'a ListScreen) -> impl Render {
-    let (page, pages) = screen.page();
+fn SessionCard<'a>(p: Pilot, viewer: &'a Viewer, session: &'a SessionRecord, every: bool) -> impl Render {
+    let id = session.session_id.as_str();
+    let this = is_this_one(viewer, session);
+    let active = session.effective_status() == "active";
+    let dialog = format!("sign-out-dialog-{id}");
     html! {
-        <nav class={Pages} aria-label={p.account_pagination()}>
-            if page > 1 {
-                <a class={(Button, Secondary)} href={&screen.page_href(page - 1)}>{p.account_previous_page()}</a>
-            }
-            <ul class={Numbers}>
-                for number in &super::account_page::page_range(page, pages) {
-                    <li>
-                        match number {
-                            Some(n) => {
-                                <a
-                                    class={(Button, Secondary)}
-                                    href={&screen.page_href(*n)}
-                                    aria-current={(*n == page).then_some("page")}
-                                    aria-label={&p.account_page_number(*n).to_string()}
-                                >
-                                    {*n}
-                                </a>
-                            }
-                            None => { <span class={Muted} aria-hidden="true">"\u{2026}"</span> }
-                        }
-                    </li>
+        <RecordCard
+            name={started(p, session)}
+            retired={!active}
+            badges={html! { <StatusBadge p={p} session={session} this={this} every={every} /> }}
+        >
+            <SessionFacts p={p} viewer={viewer} session={session} />
+            <RecordActions>
+                if active && !this {
+                    <AskFirst id={&dialog} label={p.account_pages_sessions_sign_out()} />
                 }
-            </ul>
-            if page < pages {
-                <a class={(Button, Secondary)} href={&screen.page_href(page + 1)}>{p.account_next_page()}</a>
+                <a class={outline()} href={url::SessionPage { id, place: Place::default() }}>{p.account_pages_details()}</a>
+            </RecordActions>
+            if active && !this {
+                <SignOutDialog p={p} dialog={&dialog} session={id} />
             }
-        </nav>
+        </RecordCard>
     }
 }
 
-/// A session's page.
+/// A sign-in's page.
 #[component(css = SessionsPage)]
-pub fn SessionPage<'a>(t: SessionsMsg, p: Pilot, screen: &'a SessionScreen) -> impl Render {
+pub fn SessionPage<'a>(p: Pilot, viewer: &'a Viewer, screen: &'a SessionScreen) -> impl Render {
     let s = &screen.session;
-    let user = s.user();
-    let account = s.account();
-    let active = s.status == "active";
-    let others: Vec<&str> = s.others().collect();
-    let expires = parse_timestamp(&s.expires_at).map_or_else(
-        || t.value_date_unavailable().to_owned(),
-        |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string(),
-    );
-    let banner = screen.said.map(|said| match said {
-        Said::Revoked => ("info", p.sessions_revoked()),
-        Said::Switched => ("info", p.sessions_switched()),
-        Said::NotActive => ("warning", p.sessions_not_active()),
-        Said::SwitchRefused => ("danger", p.sessions_switch_refused()),
-        Said::Failed => ("warning", p.sessions_failed()),
-    });
-    let f = SwitchInput::FIELDS;
     let id = s.session_id.as_str();
+    let this = is_this_one(viewer, s);
+    let active = s.effective_status() == "active";
+    let others: Vec<&str> = s.others().collect();
+    let outcome = screen.said.map(|said| match said {
+        Said::Revoked => (AlertVariant::Success, p.sessions_revoked()),
+        Said::Switched => (AlertVariant::Success, p.sessions_switched()),
+        Said::NotActive => (AlertVariant::Warning, p.sessions_not_active()),
+        Said::SwitchRefused => (AlertVariant::Destructive, p.sessions_switch_refused()),
+        Said::Failed => (AlertVariant::Warning, p.sessions_failed()),
+    });
+    let about = if this { p.account_pages_sessions_this_about() } else { p.account_pages_sessions_detail_about() };
+    let f = SwitchInput::FIELDS;
+    let dialog = "sign-out-dialog";
     html! {
-        <nav class={Crumbs} aria-label={t.list_sessions()}>
-            <a href={url::Sessions::default()}>{t.list_sessions()}</a>
-            <span aria-hidden="true">"/"</span>
-            <span aria-current="page">{user}</span>
-        </nav>
-        <header class={Header}>
-            <h1 class={Title}>{t.detail_title(user)}</h1>
-            <span class={Badge} data-status={&s.status}>{status(t, &s.status)}</span>
-        </header>
-        <div class={Status} role="status" aria-live="polite">
-            if let Some((tone, text)) = banner {
-                <div class={Banner} data-tone={tone} tabindex="-1" autofocus>
-                    <p>{text}</p>
-                </div>
-            }
-            if screen.pending {
-                <div class={Banner} data-tone="warning">
-                    <p>{p.sessions_pending()}</p>
-                </div>
-            }
-        </div>
-        if active {
-            <div class={Actions}>
-                if !others.is_empty() {
-                    <form class={Switch} method="post" action={url::SessionSwitch { id }}>
-                        <label class={Field}>
-                            <span class={Label}>{t.detail_switch_to()}</span>
-                            <select name={f.account_id} required>
-                                for other in &others {
-                                    <option value={*other}>{*other}</option>
-                                }
-                            </select>
-                        </label>
-                        <button type="submit" class={Secondary}>{t.detail_switch_account()}</button>
-                    </form>
+        <AccountHeader
+            p={p}
+            title={p.account_pages_sessions_detail()}
+            description={about}
+            back={Some((url::Sessions::default().href(), p.account_pages_sessions_back()))}
+        />
+        <LastWrite p={p} outcome={outcome} again={None} pending={screen.pending.then(|| p.sessions_pending())} />
+        <Section title={&started(p, s)}>
+            <div class={Stack { gap: Gap::Md }}>
+                <p><StatusBadge p={p} session={s} this={this} every={true} /></p>
+                <SessionFacts p={p} viewer={viewer} session={s} />
+                if active && !this {
+                    <RecordActions>
+                        <AskFirst id={dialog} label={p.account_pages_sessions_sign_out()} />
+                    </RecordActions>
+                    <SignOutDialog p={p} dialog={dialog} session={id} />
                 }
-                <button type="button" class={Danger} command="show-modal" commandfor={RevokeSessionDialogId}>
-                    {t.detail_revoke()}
-                </button>
-                <dialog id={RevokeSessionDialogId} class={Dialog} aria-labelledby="revoke-title" aria-describedby="revoke-text">
-                    <h2 id="revoke-title" class={PartTitle}>{t.detail_revoke_confirm_title(user)}</h2>
-                    <p id="revoke-text" class={Muted}>
-                        {t.detail_revoke_confirm_description(crate::text::sessions_msg::DetailRevokeConfirmDescription { user, account })}
-                    </p>
-                    <form class={Buttons} method="post" action={url::SessionRevoke { id }}>
-                        <button type="button" class={Secondary} command="close" commandfor={RevokeSessionDialogId}>
-                            {p.addresses_cancel()}
-                        </button>
-                        <button type="submit" class={Danger}>{t.detail_revoke_confirm_action()}</button>
-                    </form>
-                </dialog>
             </div>
+        </Section>
+        if active && !others.is_empty() {
+            <Section title={p.account_pages_sessions_switch()}>
+                <form class={(Stack { gap: Gap::Md }, Switch)} method="post" action={url::SessionSwitch { id }}>
+                    <p>{p.account_pages_sessions_switch_about()}</p>
+                    <Field id={SwitchToId} label={p.account_pages_sessions_switch_to()} hint="" error="">
+                        <select id={SwitchToId} class={Select {}} name={f.account_id} required>
+                            for other in &others {
+                                <option value={*other}>{*other}</option>
+                            }
+                        </select>
+                    </Field>
+                    <RecordActions>
+                        <button class={outline()} type="submit">{p.account_pages_sessions_switch()}</button>
+                    </RecordActions>
+                </form>
+            </Section>
         }
-        <dl class={Details}>
-            <div>
-                <dt>{t.detail_session_id()}</dt>
-                <dd class={Code}>{id}</dd>
-            </div>
-            <div>
-                <dt>{t.detail_user()}</dt>
-                <dd>{user}</dd>
-            </div>
-            <div>
-                <dt>{t.detail_active_account()}</dt>
-                <dd>{account}</dd>
-            </div>
-            <div>
-                <dt>{t.detail_available_accounts()}</dt>
-                <dd>{s.available_account_ids.join(", ")}</dd>
-            </div>
-            <div>
-                <dt>{t.detail_authentication_method()}</dt>
-                <dd>{method(t, &s.authentication_method)}</dd>
-            </div>
-            <div>
-                <dt>{t.detail_expires_at()}</dt>
-                <dd>{&expires}</dd>
-            </div>
-        </dl>
     }
 }

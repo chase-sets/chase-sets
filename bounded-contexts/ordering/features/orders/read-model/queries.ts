@@ -120,7 +120,9 @@ export type OrderingOrderListRow = Readonly<{
   cancellation_unavailable_reason:
     | "payment-pending"
     | "payment-unresolved"
+    | "fulfillment-pending"
     | "fulfillment-started"
+    | "shipment-cancelled"
     | "already-cancelled"
     | null;
   line_count: number;
@@ -186,7 +188,9 @@ type BaseOrderPageRow = Readonly<{
   cancellation_unavailable_reason:
     | "payment-pending"
     | "payment-unresolved"
+    | "fulfillment-pending"
     | "fulfillment-started"
+    | "shipment-cancelled"
     | "already-cancelled"
     | null;
   line_count: number;
@@ -292,6 +296,8 @@ const baseOrderSelect = `
         AND fulfillment.package_prepared_at IS NULL
         AND fulfillment.cancelled_at IS NULL
       THEN NULL
+      WHEN page.status = 'ready-for-fulfillment' AND fulfillment.order_id IS NULL THEN 'fulfillment-pending'
+      WHEN page.status = 'ready-for-fulfillment' AND fulfillment.cancelled_at IS NOT NULL THEN 'shipment-cancelled'
       WHEN page.status = 'ready-for-fulfillment' THEN 'fulfillment-started'
       ELSE 'payment-pending'
     END AS cancellation_unavailable_reason,

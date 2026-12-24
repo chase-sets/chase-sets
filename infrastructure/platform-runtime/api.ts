@@ -3,6 +3,7 @@ import {
   bootstrapContextDatabase,
   countEventsWithPrefix,
   createProjectionAwarePool,
+  createProjectionDrainMemory,
   drainProjectionGroups,
   syncLocalProjectionGroups,
   resolveModuleApiMounts,
@@ -680,6 +681,9 @@ async function seedApiHostIfEmptyWithHeldBootstrapLock(
   const mountedContextsByName = new Map(runtime.mountedContexts.map((entry) => [entry.contextName, entry]));
   const runBootstrapDrain = shouldRunBootstrapDrain(options);
   const seedContextDrain = options.seedContextDrain === true;
+  // Every seeded context is followed by runtime-wide drains; each one passes over the groups an earlier
+  // one left with nothing to apply. The final settle below still visits every group once.
+  const drainMemory = createProjectionDrainMemory(runtime.mountedContexts);
   const substepTimeoutMs = options.substepTimeoutMs;
   const catalogRecoveryTimeoutMs = options.catalogRecoveryTimeoutMs ?? substepTimeoutMs;
   const schemaBootstrap: SchemaBootstrapOptions = {
@@ -766,10 +770,10 @@ async function seedApiHostIfEmptyWithHeldBootstrapLock(
     if (runBootstrapDrain) {
       await runSeedSubstep(`projection-drain:${contextName}`, contextSeedTimeoutMs, async (signal) => {
         await syncContextProjectionGroups(runtime, contextName, { context: { signal }, runWithLease });
-        if (!seedContextDrain) await drainProjectionGroups(runtime, { signal }, runWithLease);
+        if (!seedContextDrain) await drainProjectionGroups(runtime, { signal }, runWithLease, drainMemory);
         await seedApiModuleForHostBootstrap(context, options, lockAcquisition, runWithLease, signal);
         await syncContextProjectionGroups(runtime, contextName, { context: { signal }, runWithLease });
-        if (!seedContextDrain) await drainProjectionGroups(runtime, { signal }, runWithLease);
+        if (!seedContextDrain) await drainProjectionGroups(runtime, { signal }, runWithLease, drainMemory);
       });
     }
   }
@@ -777,7 +781,7 @@ async function seedApiHostIfEmptyWithHeldBootstrapLock(
   if (runBootstrapDrain) {
     if (!seedContextDrain) {
       await runSeedSubstep("projection-drain:all", substepTimeoutMs, (signal) =>
-        drainProjectionGroups(runtime, { signal }, runWithLease),
+        drainProjectionGroups(runtime, { signal }, runWithLease, drainMemory),
       );
     }
 
@@ -794,7 +798,7 @@ async function seedApiHostIfEmptyWithHeldBootstrapLock(
       await runSeedSubstep(`seed-reconcile:${contextName}`, contextSeedTimeoutMs, async (signal) => {
         await seedApiModuleForHostBootstrap(context, options, lockAcquisition, runWithLease, signal);
         await syncContextProjectionGroups(runtime, contextName, { context: { signal }, runWithLease });
-        if (!seedContextDrain) await drainProjectionGroups(runtime, { signal }, runWithLease);
+        if (!seedContextDrain) await drainProjectionGroups(runtime, { signal }, runWithLease, drainMemory);
       });
     }
 
@@ -805,7 +809,7 @@ async function seedApiHostIfEmptyWithHeldBootstrapLock(
     // trailing non-subscribed events.
     if (!seedContextDrain) {
       await runSeedSubstep("projection-settle:all", substepTimeoutMs, (signal) =>
-        drainProjectionGroups(runtime, { signal, settleIdleCheckpoints: true }, runWithLease),
+        drainProjectionGroups(runtime, { signal, settleIdleCheckpoints: true }, runWithLease, drainMemory),
       );
     }
   }

@@ -230,7 +230,7 @@ Values:
 - `lost`: an operator removed stock that could not be found.
 - `found`: an operator added stock that was found.
 - `correction`: an operator, seed, or import reconciled recorded stock with known truth.
-- `intake`: stock entered Inventory through listing-stock setup or an additive import.
+- `intake`: stock entered Inventory by being counted in, through listing-stock setup or an additive import.
 - `return-restocked`: a seller restocked units from a returned order after reviewing the item.
 
 `written-off` is a Restock Decision Outcome, not an Inventory Adjustment Reason. A written-off decision changes no quantity and emits no adjustment.

@@ -431,6 +431,46 @@ describe("marketplace listing no-op suppression", () => {
       ).toThrow("Quantity increases require current fee terms");
     });
 
+    it("records following stock only when it starts or stops", () => {
+      const limits = { maxUnitsPerOrder: 1, maxUnitsPerDay: null, maxUnitsPerCustomerAccount: null };
+      const [created] = decideMarketplaceListing(initialMarketplaceListingState, {
+        ...createListingCommand,
+        followsStock: true,
+        purchaseLimits: limits,
+      });
+      expect(created?.data).toHaveProperty("followsStock", true);
+      expect(createdListing().followsStock).toBe(false);
+      const following = evolveMarketplaceListing(initialMarketplaceListingState, created!);
+      const raise = {
+        type: "UpdateListingQuantityCap",
+        quantityCap: 4,
+        addedUnitsFeeLock: feeLock({ unitCount: 1, feeQuoteFingerprint: "fee_restock" }),
+      } as const;
+      const [raised] = decideMarketplaceListing(following, raise);
+      expect(raised?.data).not.toHaveProperty("followsStock");
+      const after = evolveMarketplaceListing(following, raised!);
+      expect(after).toMatchObject({ quantityCap: 4, followsStock: true, purchaseLimits: limits });
+      const [stopped] = decideMarketplaceListing(after, {
+        type: "UpdateListingQuantityCap",
+        quantityCap: 4,
+        followsStock: false,
+        addedUnitsFeeLock: null,
+      });
+      expect(stopped?.data).toHaveProperty("followsStock", false);
+      expect(evolveMarketplaceListing(after, stopped!).followsStock).toBe(false);
+    });
+
+    it("keeps new purchase limits set with the quantity", () => {
+      const listing = createdListing();
+      const [event] = decideMarketplaceListing(listing, {
+        type: "UpdateListingQuantityCap",
+        quantityCap: 3,
+        purchaseLimits: { maxUnitsPerOrder: 1 },
+        addedUnitsFeeLock: null,
+      });
+      expect(evolveMarketplaceListing(listing, event!).purchaseLimits.maxUnitsPerOrder).toBe(1);
+    });
+
     it("allows purchase-limit changes without changing fee locks", () => {
       const listing = createdListing();
       const [event] = decideMarketplaceListing(listing, {

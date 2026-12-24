@@ -602,6 +602,8 @@ function itemServices(
       return { itemId: params.itemId, version: 2 };
     },
     ensureListingStock: vi.fn(async () => undefined) as never,
+    readIntakeCards: async () => [],
+    intakeStock: vi.fn(async () => undefined) as never,
     listItems: async () => ({ items: [], total: 0 }),
     getItem: async () => null,
     projectors: [],
@@ -867,7 +869,7 @@ describe("inventory import batch runtime", () => {
           () => undefined,
           () => undefined,
         ),
-        importProductRollout: { normalizationEnabled: true, stockProgressionEnabled: rollout },
+        importProductRollout: { stockProgressionEnabled: rollout },
       });
       const before = db.queries.length;
       await expect(
@@ -905,13 +907,7 @@ describe("inventory import batch runtime", () => {
           () => undefined,
         ),
         catalogItems: catalogServices(),
-        importProductRollout:
-          stockProgressionEnabled === undefined
-            ? undefined
-            : {
-                normalizationEnabled: true,
-                stockProgressionEnabled,
-              },
+        importProductRollout: stockProgressionEnabled === undefined ? undefined : { stockProgressionEnabled },
       });
       expect(await services.getBatch(batch.batch_id, "acc_1", { limit: 0 })).toMatchObject({
         rows: [],

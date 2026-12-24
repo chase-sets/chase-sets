@@ -59,7 +59,9 @@ describe("Corten marketplace staging, first slice", () => {
       // Then for Inventory's other single-source groups: the production worker lists all ten.
       // Then for the native Identity, Catalog and feed row groups: the production worker lists them and binds Identity.
       // Then for giving the worker production's tax-provider requirement (#13447).
-      "values.production.yaml": "af5838587cfab592f3cc7f15485198f88b54592ac14ae46878e248eac1758e44",
+      // Then for the read models left in Catalog, Ordering, Payments, Settlement, Fulfillment and Platform Operations.
+      // Then for handing the payment page back: a blocked stream keeps production's rebuild of it from finishing (#13317).
+      "values.production.yaml": "85232f73991bdbc31431316b447298c6dbd5849235541f310dbb5f8a4eba74bc",
     })) {
       expect(
         createHash("sha256")
@@ -215,7 +217,7 @@ describe("Corten marketplace staging, first slice", () => {
     expect(gate.run).toContain("digitalocean-registry-gc-gate.mjs assert-writable");
     expect(gate.run).toContain("/chase-sets-corten-${PILOT}:");
     expect(push.if).toBe("steps.corten_pilot_gate.outcome == 'success'");
-    expect(push.run).toContain('--cache-to "type=gha,scope=corten-${PILOT}-image,mode=max"');
+    expect(push.run).toContain("--cache-to type=inline");
     expect(build.steps.find(({ id }) => id === "corten_pilot_image").run).toContain(
       'echo "corten_${PILOT}_image=${IMAGE_REF}"',
     );

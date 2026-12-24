@@ -25,6 +25,7 @@ import { createMountedRuntime, createProjectionGroupRuntime } from "./index-test
 
 import {
   cleanupRuntimeProjectionGenerations,
+  createProjectionDrainMemory,
   createProjectionDependencyWaitError,
   createSubscriptionRunner,
   loadProjectionGroupGeneration,
@@ -270,6 +271,131 @@ describe("bounded context projection groups", () => {
 
       await refreshProjectionGroupStatuses(catalog.runtime);
       expect(catalog.runtime.projectionGroups[1]!.getStatus().revisionStale).toBe(true);
+    });
+  });
+
+  describe("repeated runtime-wide drains that share a memory", () => {
+    const upstreamKey = "upstream-items:upstream:v1";
+    const viewKey = "downstream-view:upstream:v1";
+
+    function repeatedDrains() {
+      const pools = { upstream: createMockPool(), downstream: createMockPool() };
+      const append = (context: keyof typeof pools, position: string) => {
+        const events = sourceEventsByPool.get(pools[context]) ?? [];
+        events.push(createStoredEvent(position, `${context}.item.created`, {}));
+        sourceEventsByPool.set(pools[context], events);
+      };
+      const applied: string[] = [];
+      const reactions: { onUpstreamItem?: () => void } = {};
+      const runner = (target: keyof typeof pools, source: keyof typeof pools, projectionName: string, order: number) =>
+        createSubscriptionRunner(target, pools[target] as never, pools[source] as never, {
+          subscriptionName: `${target}.${projectionName}`,
+          sourceContextName: source,
+          projectionName,
+          subscriptionVersion: 1,
+          handlers: {
+            [`${source}.item.created`]: async (event) => {
+              applied.push(`${projectionName}:${event.globalPosition}`);
+              if (projectionName === "downstream-view") reactions.onUpstreamItem?.();
+            },
+          },
+          eventTypes: [`${source}.item.created`],
+          order,
+        });
+      const groups = [
+        ["downstream", "downstream", "downstream-items", 1],
+        ["upstream", "upstream", "upstream-items", 2],
+        ["downstream", "upstream", "downstream-view", 3],
+      ] as const;
+      const projectionGroups = groups.map(([target, source, projectionName, order]) => ({
+        targetContextName: target,
+        projectionName,
+        subscriptionRunners: [runner(target, source, projectionName, order)],
+      })) as never;
+      const memory = createProjectionDrainMemory(
+        Object.entries(pools).map(([contextName, pool]) => ({ contextName, pool: pool as never })),
+      );
+      /** The groups a drain took a lease for, in order. */
+      const drain = async (context?: { settleIdleCheckpoints: true }) => {
+        const visited: string[] = [];
+        const runWithLease: ProjectionGroupLeaseRunner = async (group, _signal, work) => {
+          visited.push(group.projectionName);
+          return work({});
+        };
+        await drainProjectionGroups({ projectionGroups }, context, runWithLease, memory);
+        return visited;
+      };
+      append("upstream", "1");
+      append("downstream", "1");
+      return { append, applied, drain, pools, reactions };
+    }
+
+    it("visits only the groups whose source changed", async () => {
+      const f = repeatedDrains();
+      expect(new Set(await f.drain())).toEqual(new Set(["downstream-items", "upstream-items", "downstream-view"]));
+      expect(await f.drain()).toEqual([]);
+
+      f.append("downstream", "2");
+      expect(new Set(await f.drain())).toEqual(new Set(["downstream-items"]));
+      expect(f.applied.filter((entry) => entry === "downstream-items:2")).toHaveLength(1);
+      expect(await f.drain()).toEqual([]);
+    });
+
+    it("returns to a group that another group's handler gives work within the same drain", async () => {
+      const f = repeatedDrains();
+      await f.drain();
+      f.reactions.onUpstreamItem = () => {
+        f.reactions.onUpstreamItem = undefined;
+        f.append("downstream", "2");
+      };
+      f.append("upstream", "2");
+
+      await f.drain();
+
+      expect(f.applied).toContain("downstream-items:2");
+    });
+
+    it.each(["deleted", "rewound"] as const)("visits a group whose checkpoint was %s", async (change) => {
+      const f = repeatedDrains();
+      f.append("upstream", "2");
+      await f.drain();
+      if (change === "deleted") getCheckpointStore(f.pools.downstream).delete(viewKey);
+      else getCheckpointStore(f.pools.downstream).set(viewKey, "1");
+
+      expect(new Set(await f.drain())).toEqual(new Set(["downstream-view"]));
+      expect(getCheckpointStore(f.pools.downstream).get(viewKey)).toBe("2");
+    });
+
+    it("visits every group when it settles idle checkpoints", async () => {
+      const f = repeatedDrains();
+      await f.drain();
+
+      expect(await f.drain({ settleIdleCheckpoints: true })).toEqual([
+        "downstream-items",
+        "upstream-items",
+        "downstream-view",
+      ]);
+      expect(getCheckpointStore(f.pools.upstream).get(upstreamKey)).toBe("1");
+    });
+
+    it("settles every group once, then only the groups whose source grew", async () => {
+      const f = repeatedDrains();
+      await f.drain();
+      f.reactions.onUpstreamItem = () => {
+        f.reactions.onUpstreamItem = undefined;
+        f.append("downstream", "2");
+      };
+      f.append("upstream", "2");
+
+      expect(await f.drain({ settleIdleCheckpoints: true })).toEqual([
+        "downstream-items",
+        "upstream-items",
+        "downstream-view",
+        "downstream-items",
+      ]);
+      expect(getCheckpointStore(f.pools.downstream).get("downstream-items:downstream:v1")).toBe("2");
+      expect(getCheckpointStore(f.pools.upstream).get(upstreamKey)).toBe("2");
+      expect(getCheckpointStore(f.pools.downstream).get(viewKey)).toBe("2");
     });
   });
 

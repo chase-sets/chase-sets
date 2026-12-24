@@ -2769,7 +2769,7 @@ describe("inventory capacity recovery", () => {
         beforeAppend = callback;
       },
       reconcile: () => services.reconcileInventoryCapacity("inv_shared"),
-      create: async (listingId: string, quantityCap = 1) => {
+      create: async (listingId: string, quantityCap: number | null = 1) => {
         await services.createListing(
           listingTestCommand("listing.create", {
             accountId: "acc_seller" as never,
@@ -3006,6 +3006,275 @@ describe("inventory capacity recovery", () => {
       ),
     ).rejects.toThrow(over);
     expect(await f.services.loadListingState("lst_overtaken")).toMatchObject({ status: "active", quantityCap: 2 });
+  });
+
+  it("keeps a listing that follows stock offering all of it as stock is added", async () => {
+    const f = fixture(3);
+    await f.create("lst_all", null);
+    expect(await f.services.loadListingState("lst_all")).toMatchObject({
+      status: "active",
+      quantityCap: 3,
+      followsStock: true,
+    });
+    // One sells, then two more arrive.
+    f.setAvailable(2);
+    await f.services.raiseListingsFollowingStock("inv_shared");
+    expect((await f.services.loadListingState("lst_all")).quantityCap).toBe(3);
+    f.setAvailable(4);
+    await Promise.all([
+      f.services.raiseListingsFollowingStock("inv_shared"),
+      f.services.raiseListingFollowingStock("lst_all"),
+    ]);
+    const raised = await f.services.loadListingState("lst_all");
+    expect(raised).toMatchObject({ quantityCap: 4, followsStock: true });
+    expect(raised.feeLocks.map((lock) => lock.unitCount)).toEqual([3, 1]);
+    const settled = f.allEvents.length;
+    await f.services.raiseListingsFollowingStock("inv_shared");
+    expect(f.allEvents).toHaveLength(settled);
+  });
+
+  it("leaves a listing with its own quantity, or off sale, alone when stock is added", async () => {
+    const f = fixture(2);
+    const seller = { accountId: "acc_seller", listingId: "lst_paused" };
+    await f.create("lst_paused", null);
+    await f.services.pauseListing(listingTestCommand("listing.pause", seller), context);
+    await f.create("lst_two", 2);
+    f.setAvailable(9);
+    const settled = f.allEvents.length;
+    await f.services.raiseListingsFollowingStock("inv_shared");
+    expect(f.allEvents).toHaveLength(settled);
+    // Back on sale, it takes what the other listing leaves.
+    await f.services.publishListing(listingTestCommand("listing.publish", seller), context);
+    await f.services.raiseListingFollowingStock("lst_paused");
+    expect((await f.services.loadListingState("lst_paused")).quantityCap).toBe(7);
+    expect((await f.services.loadListingState("lst_two")).quantityCap).toBe(2);
+  });
+
+  it("offers one unit of stock through one listing when two follow the same item", async () => {
+    const f = fixture(2);
+    await f.create("lst_first", null);
+    await expect(f.create("lst_second", null)).rejects.toThrow(
+      "Active listing quantity caps cannot exceed current sellable inventory.",
+    );
+    f.setAvailable(5);
+    await f.services.raiseListingsFollowingStock("inv_shared");
+    const caps = await Promise.all(
+      ["lst_first", "lst_second"].map(async (id) => (await f.services.loadListingState(id)).quantityCap),
+    );
+    expect(caps).toEqual([5, 1]);
+  });
+
+  it("takes the units another listing gives back when it is lowered or withdrawn, not when it is paused", async () => {
+    const f = fixture(6);
+    const fixed = { accountId: "acc_seller", listingId: "lst_fixed" };
+    await f.create("lst_fixed", 4);
+    await f.create("lst_follows", null);
+    const caps = async () =>
+      Promise.all(["lst_fixed", "lst_follows"].map(async (id) => (await f.services.loadListingState(id)).quantityCap));
+    // The reaction runs for each change, its own raises included, until one adds nothing.
+    let handled = f.allEvents.length;
+    const settle = async () => {
+      for (; handled < f.allEvents.length; handled += 1) {
+        const { eventType, streamId } = f.allEvents[handled]!;
+        if (["marketplace.listing.quantity-cap-updated", "marketplace.listing.withdrawn"].includes(eventType))
+          await f.services.raiseListingsBesideListing(streamId.replace("marketplace.listing-", ""));
+      }
+    };
+    expect(await caps()).toEqual([4, 2]);
+
+    await f.services.updateListingQuantityCap(
+      listingTestCommand("listing.update-quantity", { ...fixed, quantityCap: 1 }),
+      context,
+    );
+    await settle();
+    expect(await caps()).toEqual([1, 5]);
+
+    await f.services.pauseListing(listingTestCommand("listing.pause", fixed), context);
+    await settle();
+    expect(await caps()).toEqual([1, 5]);
+
+    await f.services.withdrawListing(listingTestCommand("listing.withdraw", fixed), context);
+    await settle();
+    expect((await caps())[1]).toBe(6);
+  });
+
+  it("puts a draft that follows stock on sale with what is left of it", async () => {
+    const f = fixture(4);
+    const seller = { accountId: "acc_seller", listingId: "lst_draft" };
+    await f.services.createListing(
+      listingTestCommand("listing.create", {
+        accountId: "acc_seller" as never,
+        inventoryItemId: "inv_shared",
+        priceAmount: "10.00",
+        priceCurrencyCode: "USD",
+        quantityCap: null,
+        listingIdOverride: "lst_draft" as never,
+      }),
+      context,
+    );
+    f.setAvailable(0);
+    await expect(f.services.publishListing(listingTestCommand("listing.publish", seller), context)).rejects.toThrow(
+      "Active listing quantity caps cannot exceed current sellable inventory.",
+    );
+    f.setAvailable(1);
+    await f.services.publishListing(listingTestCommand("listing.publish", seller), context);
+    expect(await f.services.loadListingState("lst_draft")).toMatchObject({ status: "active", quantityCap: 4 });
+  });
+
+  it("lists unlisted stock once, however often it is asked for and whatever became of the first try", async () => {
+    const f = fixture(3);
+    const list = (idempotencyKey: string) =>
+      f.services.createListingForUnlistedStock(
+        {
+          accountId: "acc_seller" as never,
+          inventoryItemId: "inv_shared",
+          priceAmount: "10.00",
+          priceCurrencyCode: "USD",
+          idempotencyKey,
+          earlierListingIds: [],
+        },
+        context,
+      );
+    const made = await Promise.allSettled([list("unlisted_stock_attempt_one"), list("unlisted_stock_attempt_two")]);
+    const listed = made.filter((result) => result.status === "fulfilled");
+    expect(listed).toHaveLength(1);
+    expect(made.find((result) => result.status === "rejected")).toMatchObject({ reason: { code: "already-listed" } });
+    const { listingId } = listed[0]!.value;
+    expect(await f.services.loadListingState(listingId)).toMatchObject({
+      status: "draft",
+      quantityCap: 3,
+      followsStock: true,
+    });
+
+    const settled = f.allEvents.length;
+    const repeated = await Promise.allSettled([list("unlisted_stock_attempt_one"), list("unlisted_stock_attempt_two")]);
+    expect(repeated.filter((result) => result.status === "fulfilled").map((result) => result.value.listingId)).toEqual([
+      listingId,
+    ]);
+    expect(f.allEvents).toHaveLength(settled);
+  });
+
+  it("answers one listing to two workers that list the same unlisted stock at once", async () => {
+    const f = fixture(3);
+    const list = () =>
+      f.services.createListingForUnlistedStock(
+        {
+          accountId: "acc_seller" as never,
+          inventoryItemId: "inv_shared",
+          priceAmount: "10.00",
+          priceCurrencyCode: "USD",
+          idempotencyKey: "unlisted_stock_attempt_same",
+          earlierListingIds: [],
+        },
+        context,
+      );
+    const [first, second] = await Promise.all([list(), list()]);
+    expect(second.listingId).toBe(first.listingId);
+    const publish = () =>
+      f.services.publishListing(
+        { accountId: "acc_seller", listingId: first.listingId, idempotencyKey: "unlisted_stock_attempt_same" },
+        context,
+      );
+    await publish();
+    await publish();
+    expect(f.allEvents.filter((event) => event.eventType === "marketplace.listing.created")).toHaveLength(1);
+    expect(f.allEvents.filter((event) => event.eventType === "marketplace.listing.published")).toHaveLength(1);
+  });
+
+  it("refuses stock that has a listing or nothing left, and lists it again after a withdrawal", async () => {
+    const f = fixture(2);
+    const list = (idempotencyKey: string) =>
+      f.services.createListingForUnlistedStock(
+        {
+          accountId: "acc_seller" as never,
+          inventoryItemId: "inv_shared",
+          priceAmount: "10.00",
+          priceCurrencyCode: "USD",
+          idempotencyKey,
+          earlierListingIds: [],
+        },
+        context,
+      );
+    f.setAvailable(0);
+    await expect(list("unlisted_stock_attempt_empty")).rejects.toMatchObject({ code: "out-of-stock" });
+    f.setAvailable(2);
+    await f.create("lst_paused", 1);
+    const seller = { accountId: "acc_seller", listingId: "lst_paused" };
+    await f.services.pauseListing(listingTestCommand("listing.pause", seller), context);
+    await expect(list("unlisted_stock_attempt_paused")).rejects.toMatchObject({ code: "already-listed" });
+    await f.services.withdrawListing(listingTestCommand("listing.withdraw", seller), context);
+    const { listingId } = await list("unlisted_stock_attempt_withdrawn");
+    expect(await f.services.loadListingState(listingId)).toMatchObject({ quantityCap: 2, followsStock: true });
+  });
+
+  it("finds the listings of many items in one read, and refuses stock with one made before the registry", async () => {
+    const f = fixture(2);
+    await f.create("lst_b", 1);
+    await f.create("lst_a", 1);
+    const found = await f.services.findListingIdsByInventoryItem(["inv_shared", "inv_never_listed"]);
+    expect([...found]).toEqual([
+      ["inv_shared", ["lst_a", "lst_b"]],
+      ["inv_never_listed", []],
+    ]);
+
+    // Before the registry existed, only the creation events knew of a Listing.
+    f.streams.delete("marketplace.inventory-listing-capacity-inv_shared");
+    await expect(
+      f.services.createListingForUnlistedStock(
+        {
+          accountId: "acc_seller" as never,
+          inventoryItemId: "inv_shared",
+          priceAmount: "10.00",
+          priceCurrencyCode: "USD",
+          idempotencyKey: "unlisted_stock_attempt_unregistered",
+          earlierListingIds: found.get("inv_shared")!,
+        },
+        context,
+      ),
+    ).rejects.toMatchObject({ code: "already-listed" });
+  });
+
+  it("starts and stops following stock when the seller clears or enters a quantity", async () => {
+    const f = fixture(6);
+    const seller = { accountId: "acc_seller", listingId: "lst_switch" };
+    await f.create("lst_switch", 2);
+    const terms = await f.services.previewListingTerms({ accountId: "acc_seller", priceAmount: "10.00" });
+    const offer = (quantityCap: number | null) =>
+      f.services.updateListingQuantityCap(
+        listingTestCommand("listing.update-quantity", {
+          ...seller,
+          quantityCap,
+          feeQuoteFingerprint: terms.fee_quote_fingerprint,
+        }),
+        context,
+      );
+    await offer(null);
+    expect(await f.services.loadListingState("lst_switch")).toMatchObject({ quantityCap: 6, followsStock: true });
+    // A number is a limit, even the same one: nothing raises it afterwards.
+    await offer(6);
+    expect(await f.services.loadListingState("lst_switch")).toMatchObject({ quantityCap: 6, followsStock: false });
+    f.setAvailable(9);
+    await f.services.raiseListingsFollowingStock("inv_shared");
+    expect((await f.services.loadListingState("lst_switch")).quantityCap).toBe(6);
+    // Partly sold, it keeps the units it already offers.
+    f.setAvailable(1);
+    await offer(null);
+    expect(await f.services.loadListingState("lst_switch")).toMatchObject({ quantityCap: 6, followsStock: true });
+  });
+
+  it("decides a raise again when the seller sets a quantity first", async () => {
+    const f = fixture(2);
+    const seller = { accountId: "acc_seller", listingId: "lst_raced" };
+    await f.create("lst_raced", null);
+    f.setAvailable(5);
+    f.raceTerms(async () => {
+      await f.services.updateListingQuantityCap(
+        listingTestCommand("listing.update-quantity", { ...seller, quantityCap: 1 }),
+        context,
+      );
+    });
+    await f.services.raiseListingFollowingStock("lst_raced");
+    expect(await f.services.loadListingState("lst_raced")).toMatchObject({ quantityCap: 1, followsStock: false });
   });
 
   it("decides an active raise again when a pause or a new price overtakes it", async () => {

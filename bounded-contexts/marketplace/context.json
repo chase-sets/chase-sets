@@ -61,6 +61,21 @@
       "lockScope": "job:marketplace.managed-offer-recovery"
     },
     {
+      "id": "marketplace.unlisted-stock-work",
+      "schedule": {
+        "kind": "interval",
+        "intervalMs": 1000
+      },
+      "runnerExport": "createMarketplaceUnlistedStockWorkRunners",
+      "group": "scheduled",
+      "order": 103,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:marketplace.unlisted-stock-work"
+    },
+    {
       "id": "marketplace.review-window-sweep",
       "schedule": {
         "kind": "configured-interval",
@@ -142,7 +157,8 @@
     "report",
     "review",
     "review-summary",
-    "seller-reliability"
+    "seller-reliability",
+    "unlisted-stock-review"
   ],
   "streamPrefix": "marketplace.",
   "apiBasePath": "/api/marketplace",
@@ -158,7 +174,8 @@
     "reports",
     "reviews",
     "seller-desk",
-    "seller-metrics"
+    "seller-metrics",
+    "unlisted-stock"
   ],
   "allowedSupportDirectories": [
     "request-support",
@@ -475,6 +492,29 @@
       "reactionHandlerSetNames": ["marketplace-listing-moderation-reaction"]
     },
     {
+      "sourceContextName": "inventory",
+      "reactionName": "marketplace-listing-stock-reaction",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["inventory.item.adjusted", "inventory.hold.released", "inventory.hold.expired"],
+      "order": 96,
+      "reactionHandlerSetNames": ["marketplace-listing-stock-reaction"]
+    },
+    {
+      "sourceContextName": "marketplace",
+      "subscriptionName": "marketplace.self-listing-stock-reaction",
+      "reactionName": "marketplace-listing-stock-reaction",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": [
+        "marketplace.listing.published",
+        "marketplace.listing.quantity-cap-updated",
+        "marketplace.listing.withdrawn"
+      ],
+      "order": 96,
+      "reactionHandlerSetNames": ["marketplace-listing-stock-reaction"]
+    },
+    {
       "sourceContextName": "pricing",
       "reactionName": "marketplace-managed-offer-reaction",
       "subscriptionVersion": 1,
@@ -546,6 +586,14 @@
       "projectionName": "marketplace-listing-moderation-reaction",
       "handlerKind": "reaction",
       "sourceContextNames": ["platform-operations"],
+      "ownedTables": [],
+      "includeInBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "marketplace-listing-stock-reaction",
+      "handlerKind": "reaction",
+      "sourceContextNames": ["inventory", "marketplace"],
       "ownedTables": [],
       "includeInBootstrap": false,
       "resetStrategy": "replay-only"
@@ -768,6 +816,11 @@
       "purpose": "Evaluate current buyer Offer targets through Pricing's public boundary without Marketplace querying Pricing storage."
     },
     {
+      "portName": "openingPrices",
+      "providedBy": "pricing",
+      "purpose": "Ask Pricing what a seller's own rules, or the market, would list their unlisted stock at. Absent, as on the API, reviews of unlisted stock wait for the worker."
+    },
+    {
       "portName": "sellerAttentionSources",
       "providedBy": "platform-api",
       "purpose": "Compose Seller Desk attention sources published by Inventory, Fulfillment, and Settlement without querying their storage from Marketplace."
@@ -967,6 +1020,22 @@
       {
         "name": "marketplace.get-seller-attention-queue",
         "ownerSlice": "seller-desk"
+      },
+      {
+        "name": "marketplace.get-unlisted-stock-review",
+        "ownerSlice": "unlisted-stock"
+      },
+      {
+        "name": "marketplace.start-unlisted-stock-review",
+        "ownerSlice": "unlisted-stock"
+      },
+      {
+        "name": "marketplace.set-unlisted-stock-prices",
+        "ownerSlice": "unlisted-stock"
+      },
+      {
+        "name": "marketplace.confirm-unlisted-stock-listings",
+        "ownerSlice": "unlisted-stock"
       },
       {
         "name": "marketplace.create-listing",
@@ -1497,6 +1566,24 @@
     }
   ],
   "mutationConsistencyInventory": [
+    {
+      "id": "marketplace.unlisted-stock-review-snapshots",
+      "owner": "marketplace",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/marketplace/features/unlisted-stock/api/route.ts:POST /",
+        "api-route:bounded-contexts/marketplace/features/unlisted-stock/api/route.ts:POST /prices",
+        "api-route:bounded-contexts/marketplace/features/unlisted-stock/api/route.ts:POST /confirm"
+      ],
+      "visibleDestination": {
+        "description": "The seller sees the review as the command left it: its status, revision, counts and total. Listings appear in the seller's Listings as the worker creates them."
+      },
+      "proof": {
+        "authoritativeResponse": "Each command writes the review's own rows and returns the review read back from the same tables after the write. No projection stands between the write and the response.",
+        "tests": ["bounded-contexts/marketplace/features/unlisted-stock/api/route.test.ts"]
+      }
+    },
     {
       "id": "marketplace.offer-payment-authorization-command-snapshots",
       "owner": "marketplace",
@@ -2548,7 +2635,7 @@
       "deployable": "marketplace-web",
       "slot": "account-menu",
       "key": "submitted-offers",
-      "label": "Submitted Offers",
+      "label": "Your offers",
       "labelKey": "marketplace.shell.submittedOffers.label",
       "icon": "message",
       "href": "/account/offers/submitted",
@@ -2561,7 +2648,7 @@
       "deployable": "marketplace-web",
       "slot": "bottom-nav",
       "key": "submitted-offers",
-      "label": "Submitted Offers",
+      "label": "Your offers",
       "labelKey": "marketplace.shell.submittedOffers.label",
       "icon": "message",
       "href": "/account/offers/submitted",
@@ -2641,6 +2728,11 @@
         "Internal marketplace module composition",
         "Discovery public-profile and item-detail chip/badge display"
       ]
+    },
+    "unlisted-stock": {
+      "classification": "slice",
+      "purpose": "Own a seller's review of the stock they have not listed: opening prices asked of Pricing, the prices the seller set, one confirmation, and what became of each item.",
+      "expectedConsumers": ["Marketplace account API", "Marketplace worker", "Native MCP clients"]
     },
     "route-support": {
       "classification": "support",

@@ -1,11 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import {
   createPgPool,
@@ -77,21 +74,19 @@ describe("snapshot-read-cap-boundary input", () => {
 });
 
 describeDb("tcgplayer-run-order-and-lease", () => {
+  let snapshots: MultiContextTestSnapshots<"channels"> | undefined;
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["channels"], "tcgplayer_run_order");
-    channelsUrl = urls.channels;
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
-    pools = createMultiContextTestPools(urls);
+    snapshots = await createMultiContextTestSnapshots(databaseBaseUrl!, "tcgplayer_run_order", {
+      channels: (pool) => bootstrapContextDatabase(channelsModule, pool),
+    });
+    channelsUrl = snapshots.databaseUrls.channels;
   });
 
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await bootstrapContextDatabase(channelsModule, pools.channels);
+    pools = await snapshots!.restore();
   });
 
-  afterAll(async () => {
-    if (pools) await closeMultiContextTestPools(pools);
-  });
+  afterAll(async () => snapshots?.close());
 
   it("tcgplayer-compose-link-identity writes only the row each Channel Listing is linked to", async () => {
     const services = createOwnedRuntime();

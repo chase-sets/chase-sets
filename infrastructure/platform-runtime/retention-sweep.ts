@@ -289,7 +289,7 @@ function admittedCode(code: unknown, admitted: ReadonlySet<string>): string | nu
   return typeof code === "string" && admitted.has(code) ? code : null;
 }
 
-function isLoggableFailureCode(code: string | null): code is string {
+export function isLoggableFailureCode(code: string | null): code is string {
   return code !== null && (LOGGABLE_SQLSTATE_CODES.has(code) || LOGGABLE_ERRNO_CODES.has(code));
 }
 

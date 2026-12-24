@@ -16,8 +16,7 @@
 //   (platformOperations.policyConsole.* as policy.*) and Listing Evidence Policy's
 //   (marketplace.features.listingEvidencePolicy.ui.* as lep.*).
 // - admin/locales/sign_in.en.json: admin-web's sign-in, magic-link landing and account selection
-//   (the same Auth catalog marketplace/locales/sign_in.en.json takes, without registration and
-//   invitations), its account menu (adminWeb.app.adminSectionLayout.* as menu.*), and its titles
+//   (Auth's sign-in catalog), its account menu (adminWeb.app.adminSectionLayout.* as menu.*), and its titles
 //   from adminAuthHostConfig as route.sign_in and route.account_selection.
 // - admin/locales/access.en.json: the access section's English catalog: Access's home, the
 //   accounts, users, memberships, invitations and API keys lists, an account's workspace (its
@@ -62,15 +61,6 @@
 // - marketplace/locales/cart.en.json: the cart page's English catalog (checkout.features.cart.ui.cartPage.*
 //   and checkout.routes.accountCart.*, the route's title, description and messages, and the
 //   language labels a line's badge uses).
-// - marketplace/locales/sign_in.en.json: marketplace's sign-in, registration, magic-link landing and
-//   account selection (auth.features.signIn.ui.signInPage.* as page.*,
-//   auth.features.registration.ui.registerPage.* as register.*, the invitation's page
-//   (auth.features.invitationAcceptance.ui.invitationAcceptancePage.* as invite.*,
-//   auth.invitationAttempt.* as invite_attempt.*, and its title as invite_title), the auth host's and API's refusals as
-//   host.*, password.*, phone.*, magic_api.* and gate.*, the magic-link landing as magic.*, the
-//   account gate's context as context.*, account selection's refusals as selection_api.*, social
-//   sign-in's refusals as social.*, and auth.features.accountSelection.ui.accountSelectionPage.*
-//   as select.*).
 // - marketplace/locales/sell_list.en.json: the Sell List page's English catalog
 //   (checkout.features.sellList.ui.sellListPage.* as page.*, checkout.routes.accountSellList.* as route.*,
 //   checkout.sellList.attempt.* as attempt.*, marketplace.features.listings.evidenceCoverage.* as coverage.*).
@@ -142,10 +132,6 @@
 //   (identity.features.memberships.ui.accountTeamPage.* as page.*, the membership roles as role.*, the
 //   membership and invitation statuses' words, their families and the unrecognized words as value.*,
 //   identity.accountManagement.* as manage.*, the action errors, and the route's title).
-// - marketplace/locales/sessions.en.json: the sessions pages' English catalog
-//   (auth.features.sessions.ui.sessionListPage.* as list.*, .sessionDetailPage.* as detail.*, Auth's
-//   session status family and unrecognized words as value.*, and Identity's authentication methods
-//   with their family as method.*, which `authenticationMethodLabel` reads).
 // - marketplace/locales/agents.en.json: the connected agents pages' English catalog
 //   (auth.features.agentGrants.ui.agentGrantListPage.* as list.*, .agentGrantDetailPage.* as detail.*,
 //   .agentConsentPage.* as consent.*, .agentGrantPresentation.* as presentation.*, and Auth's grant status
@@ -1409,33 +1395,6 @@ const outputs = [
     }),
   ],
   [
-    "marketplace/locales/sign_in.en.json",
-    json({
-      ...(await catalog("auth.ts", "authEnglishTranslations", [
-        ["auth.features.signIn.ui.signInPage.", "page"],
-        ["auth.features.registration.ui.registerPage.", "register"],
-        ["auth.features.invitationAcceptance.ui.invitationAcceptancePage.", "invite"],
-        ["auth.invitationAttempt.", "invite_attempt"],
-        ["auth.routes.marketplace.invite.meta.title", "invite_title"],
-        ["auth.support.routeSupport.authHost.", "host"],
-        ["auth.support.routeSupport.magicLinkLanding.", "magic"],
-        ["auth.support.apiSupport.passwordRoutes.", "password"],
-        ["auth.support.apiSupport.phoneCodeRoutes.", "phone"],
-        ["auth.support.apiSupport.magicLinkRoutes.", "magic_api"],
-        ["auth.support.apiSupport.registrationGates.", "gate"],
-        ["auth.support.apiSupport.accountSelectionRoutes.", "selection_api"],
-        ["auth.support.apiSupport.socialLoginRoutes.", "social"],
-        ["auth.support.apiSupport.support.authentication.required", "social.authentication.required"],
-        ["auth.routes.marketplace.accountGate.", "context"],
-        ["auth.features.accountSelection.ui.accountSelectionPage.", "select"],
-      ])),
-      // A social sign-in that found the display name taken (`socialLoginErrorMessage`'s identity_conflict).
-      ...(await catalog("identity.ts", "identityEnglishTranslations", [
-        ["identity.api.display.name.already.taken", "social.identity.conflict"],
-      ])),
-    }),
-  ],
-  [
     "marketplace/locales/checkout.en.json",
     json(
       await catalog("checkout.ts", "checkoutEnglishTranslations", [
@@ -1768,25 +1727,6 @@ const outputs = [
     ),
   ],
   [
-    "marketplace/locales/sessions.en.json",
-    json({
-      ...(await catalog("auth.ts", "authEnglishTranslations", [
-        ["auth.features.sessions.ui.sessionListPage.", "list"],
-        ["auth.features.sessions.ui.sessionDetailPage.", "detail"],
-        ["auth.values.family.sessionStatus", "value.family_session_status"],
-        ["auth.values.unrecognized.withValue", "value.unrecognized_with_value"],
-        ["auth.values.unrecognized", "value.unrecognized"],
-        ["auth.values.date.unavailable", "value.date_unavailable"],
-      ])),
-      ...(await catalog("identity.ts", "identityEnglishTranslations", [
-        ["identity.values.authenticationMethod.", "method"],
-        ["identity.values.family.authenticationMethod", "method.family"],
-        ["identity.values.unrecognized.withValue", "method.unrecognized_with_value"],
-        ["identity.values.unrecognized", "method.unrecognized"],
-      ])),
-    }),
-  ],
-  [
     "marketplace/locales/agents.en.json",
     json(
       await catalog("auth.ts", "authEnglishTranslations", [
@@ -2003,6 +1943,7 @@ const outputs = [
         ["marketplace.features.offers.ui.offerMatchDetailPage.", "detail"],
         ["marketplace.features.offers.ui.priceGap.", "gap"],
         ["marketplace.features.offers.ui.matchSource.", "source"],
+        ["marketplace.features.offers.ui.submittedOfferLifecycle.status.", "status"],
         ["marketplace.routes.accountOfferMatch.", "route"],
         ["marketplace.routes.accountOfferMatches.", "routes"],
         ["marketplace.marketFollowing.seller.", "managed"],

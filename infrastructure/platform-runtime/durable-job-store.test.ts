@@ -363,6 +363,65 @@ describe("durable job store", () => {
     expect(calls[0].sql).toContain("claimed_until > now()");
   });
 
+  it("hands an interrupted claim back without touching its progress or counting the attempt", async () => {
+    const calls: Array<{ sql: string; values: readonly unknown[] }> = [];
+    let claimHeld = true;
+    const store = createPostgresDurableJobStore<{ batchId: string }, { phase: string }, { committed: number }>(
+      {
+        query: async (sql: string, values: readonly unknown[] = []) => {
+          calls.push({ sql, values });
+          if (sql.includes("INSERT INTO inventory_import_batch_job_events")) {
+            return { rows: [{ sequence: 4 }], rowCount: 1 };
+          }
+          if (sql.includes("UPDATE inventory_import_batch_jobs") && claimHeld) {
+            return {
+              rows: [
+                {
+                  job_id: "job_1",
+                  job_kind: "commit",
+                  status: "queued",
+                  payload: { batchId: "imb_1" },
+                  progress: { phase: "processing" },
+                  result: null,
+                  error_message: null,
+                  event_context: { tenantId: "tnt_1" },
+                  claim_owner_id: null,
+                  claimed_until: null,
+                  attempt_count: 0,
+                  created_at: "2026-05-28T00:00:00.000Z",
+                  started_at: "2026-05-28T00:00:00.000Z",
+                  completed_at: null,
+                  updated_at: "2026-05-28T00:00:10.000Z",
+                },
+              ],
+              rowCount: 1,
+            };
+          }
+          return { rows: [], rowCount: 0 };
+        },
+      },
+      { jobsTable: "inventory_import_batch_jobs", eventsTable: "inventory_import_batch_job_events" },
+    );
+
+    await expect(store.handOffClaim({ jobId: "job_1", claimOwnerId: "worker-a" })).resolves.toBe(true);
+
+    const [update, event] = calls;
+    expect(update!.values).toEqual(["job_1", "worker-a", 10_000]);
+    expect(update!.sql).toContain("status = 'queued'");
+    expect(update!.sql).toContain("attempt_count = GREATEST(attempt_count - 1, 0)");
+    expect(update!.sql).toContain("claim_owner_id = $2");
+    expect(update!.sql).toContain("status = 'running'");
+    expect(update!.sql).toContain("claimed_until > now()");
+    expect(update!.sql).not.toMatch(/\b(progress|result) = /);
+    expect(event!.sql).toContain("INSERT INTO inventory_import_batch_job_events");
+
+    // Another worker, or an operator, already owns what happens next.
+    claimHeld = false;
+    calls.length = 0;
+    await expect(store.handOffClaim({ jobId: "job_1", claimOwnerId: "worker-a" })).resolves.toBe(false);
+    expect(calls).toHaveLength(1);
+  });
+
   it("requeues terminal jobs without changing payload or job identity", async () => {
     const calls: Array<{ sql: string; values: readonly unknown[] }> = [];
     const store = createPostgresDurableJobStore<{ batchId: string }, { phase: string }, { committed: number }>(

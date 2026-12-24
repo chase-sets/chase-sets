@@ -22,6 +22,7 @@ use chase_sets_projection_runner::{
     postgres::{
         GroupApplied, GroupRecovered, GroupRecovery, MemberPass,
         job::{JobPass, Schedule},
+        sweeps::Done,
     },
 };
 #[cfg(unix)]
@@ -195,6 +196,28 @@ impl Line for JobPass {
             JobPass::NotDue => "not-due\n".into(),
             JobPass::Ran { due, ran, acted } => format!("ran {due} {ran} {acted}\n"),
         }
+    }
+}
+
+/// The most failed items one reply names. `due` less `ran` counts them all.
+const FAILED_NAMED: usize = 8;
+
+/// A job's pass, then each item that failed without ending it as
+/// ` <item>=<SQLSTATE>`, or ` <item>=-` when the server gave no code, then each
+/// amount it measured as ` <name>:<amount>`.
+impl Line for Done {
+    fn line(self) -> String {
+        let mut line = self.pass.line();
+        line.pop();
+        for failed in self.failed.iter().take(FAILED_NAMED) {
+            let code = failed.code.as_deref().unwrap_or("-");
+            line.push_str(&format!(" {}={code}", failed.item));
+        }
+        for (name, amount) in &self.amounts {
+            line.push_str(&format!(" {name}:{amount}"));
+        }
+        line.push('\n');
+        line
     }
 }
 
@@ -413,9 +436,9 @@ fn group_fingerprint(
     (line.len() <= FINGERPRINT_LIMIT).then_some(line)
 }
 
-/// A job's fingerprint: the build, the job, the context it works on, its lease,
-/// the interval it claims its schedule for, and the bindings of that context and
-/// the control plane.
+/// A job's fingerprint: the build, the job, the context its schedule names, its
+/// lease, the interval it claims its schedule for, and the bindings of every
+/// context it works on and the control plane.
 fn job_fingerprint(
     build: &str,
     schedule: &Schedule,
@@ -1001,7 +1024,7 @@ fn job_service<'a, L, F>(
 ) -> Service<'a>
 where
     L: Accept + 'a,
-    F: Future<Output = Result<Option<JobPass>, Error>> + 'a,
+    F: Future<Output = Result<Option<Done>, Error>> + 'a,
 {
     Box::new(move |stopping, stop| {
         Box::pin(async move {
@@ -1161,7 +1184,8 @@ impl Termination {
 
 async fn host() -> Result<(), ()> {
     let mut term = Termination::new()?;
-    let config = config::Config::load(|name| std::env::var(name).ok()).ok_or(())?;
+    let mut config = config::Config::load(|name| std::env::var(name).ok()).ok_or(())?;
+    let stripe = config.stripe.take();
     let path = Path::new(&config.socket);
     private_endpoint(path)?;
     let binding = config.binding();
@@ -1290,6 +1314,9 @@ async fn host() -> Result<(), ()> {
     }
     let team = config.jobs.iter().find_map(|job| job.recipients.clone());
     if team.is_some_and(|team| !jobs::address_team(team)) {
+        return Err(());
+    }
+    if stripe.is_some_and(|stripe| !chase_sets_stripe::keep(stripe)) {
         return Err(());
     }
     let mut paths = vec![path];

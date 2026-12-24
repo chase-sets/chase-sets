@@ -112,8 +112,10 @@
   background: var(--color-primary);
   color: var(--color-primary-foreground);
 }
-.primary:hover {
-  background: var(--color-primary-hover);
+@media (hover: hover) {
+  .primary:hover {
+    background: var(--color-primary-hover);
+  }
 }
 .secondary {
   border-color: var(--color-border);
@@ -121,8 +123,10 @@
   color: var(--color-text);
   box-shadow: var(--shadow-sm);
 }
-.secondary:hover {
-  border-color: var(--color-border-strong);
+@media (hover: hover) {
+  .secondary:hover {
+    border-color: var(--color-border-strong);
+  }
 }
 .small {
   min-height: 2.25rem;
@@ -147,8 +151,10 @@
   color: inherit;
   cursor: pointer;
 }
-.icon-button:hover {
-  background: var(--color-surface-3);
+@media (hover: hover) {
+  .icon-button:hover {
+    background: var(--color-surface-3);
+  }
 }
 
 .badge {
@@ -249,8 +255,10 @@
   font: inherit;
   cursor: pointer;
 }
-.choices button:hover {
-  background: var(--color-surface-2);
+@media (hover: hover) {
+  .choices button:hover {
+    background: var(--color-surface-2);
+  }
 }
 .choices button[aria-pressed="true"] {
   color: var(--color-primary);
@@ -328,8 +336,10 @@
   font-weight: 600;
   text-decoration: none;
 }
-.brand:hover {
-  color: var(--color-primary);
+@media (hover: hover) {
+  .brand:hover {
+    color: var(--color-primary);
+  }
 }
 @media not (--md) {
   /* The shell supplies the nav gutter; flush furniture needs no extra inset. */
@@ -364,8 +374,10 @@
   min-height: 2.75rem;
   text-decoration: none;
 }
-.footer-links a:hover {
-  text-decoration: underline;
+@media (hover: hover) {
+  .footer-links a:hover {
+    text-decoration: underline;
+  }
 }
 
 /* The promo bar: a tinted band, one message at a time. */
@@ -561,6 +573,11 @@
   background: var(--color-surface-elevated);
   box-shadow: var(--shadow-md);
   overflow: clip;
+}
+@media (forced-colors: active) {
+  .collection {
+    border: 1px solid CanvasText;
+  }
 }
 .scene,
 .gallery {
@@ -773,8 +790,10 @@
   color: color-mix(in srgb, var(--color-spotlight-foreground) 82%, var(--color-info));
   font-size: 0.75rem;
 }
-.catalog-print-link:hover strong {
-  text-decoration: underline;
+@media (hover: hover) {
+  .catalog-print-link:hover strong {
+    text-decoration: underline;
+  }
 }
 @media (prefers-reduced-motion: no-preference) {
   .serial {
@@ -1168,6 +1187,11 @@
   border-radius: 2rem;
   content: "";
   rotate: 20deg;
+}
+@media (forced-colors: active) {
+  .section[data-section="open_offers"] .card::after {
+    display: none;
+  }
 }
 .section[data-section="open_offers"] .card-title {
   max-width: 18ch;

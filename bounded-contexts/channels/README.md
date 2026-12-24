@@ -216,14 +216,25 @@ snapshots and the staged header pin are left out of `tcgplayer-csv-projection`'s
 ## Connector Transport
 
 Manual Sync panels derive Channel Inbound Coverage from the connector feed's
-fenced `readAuthority` on every read, composition and clamp retry. A live pairing
+fenced `readAuthority` on every read, composition, download and clamp retry. A live pairing
 on an active or paused connection stays live after the grantor loses membership;
 seller panel permission is resolved separately. Such a pairing still admits
 inbound facts but is refused claims and reports, so the seller's pairing detail
 reports it as `grantorActive: false` and a current member's kept pairing request
 (`keepPaired`) replaces it instead of being refused. Missing authority is dark, and
 known pairing removal is dark with the revoked reason. Coverage does not infer
-health from claim heartbeats, release listing clamps, or change manual actions.
+health from claim heartbeats.
+
+Downloading a manual sync file pauses its listings on Chase Sets only while
+coverage is dark, so the same card cannot sell twice; with live coverage TCGplayer's
+sales arrive on their own and nothing is paused. `channels_manual_sync_clamp_status`
+records the pause before Marketplace is asked for it. Listings go back on sale when
+the run ends without an upload (release, cancellation, or a claim that loses its
+run), when the seller asks (`POST .../manual-sync/resume-listings`, which also works
+on a disconnected channel), or within about a minute of the run ending while a
+paired connector is checking in on time (`resumeEndedRuns`, in the
+`channels-live-export-snapshots` job). A run that ended while coverage is dark keeps
+its listings paused until one of those happens.
 
 The existing sessionless `/channel-connector/oauth` mount also serves POST
 `/connections/:connectionId/claim`, `/report`, and `/ingest`. Each operation uses

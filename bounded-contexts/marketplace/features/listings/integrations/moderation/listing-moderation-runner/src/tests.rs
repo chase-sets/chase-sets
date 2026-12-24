@@ -252,7 +252,7 @@ fn the_rules_are_the_incumbent_text() {
             domain,
             "export const evolveMarketplaceListing",
             "function rejectInvalidListingEnforcement",
-            0xf319_607c_df6a_5b18,
+            0x0d9b_8ad5_fc07_3e34,
         ),
         (
             domain,

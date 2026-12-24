@@ -25,7 +25,9 @@ use platform::receipt::Receipt;
 use serde::Serialize;
 
 use crate::{
-    api::{AccountAction, AccountAnswer, AddressCommand, Addresses as _, ApiError, ShippingAddress, SuggestedAddress},
+    api::{
+        AccountAction, AccountAnswer, AddressCommand, Addresses as _, ApiError, ShippingAddress, SuggestedAddress, UNRECORDED,
+    },
     app::{Shared, read_failed, sign_in, url},
     auth::{AddressOwner, Viewer},
     recovery::valid_attempt,
@@ -54,8 +56,11 @@ pub enum Said {
     Editing,
     /// Saved (`succeeded`).
     Saved,
-    /// Nothing was recorded (`failed-safe`).
+    /// The API refused the write: nothing was recorded (`failed-safe`).
     NotSaved,
+    /// Asked about an earlier write, the API has no record of it. That is not proof it was refused:
+    /// it may still be on its way, or belong to an account the reader may no longer see.
+    NotFound,
     /// The address book changed (`conflict`).
     Conflict,
     /// Whether it was saved is not known yet (`ambiguous`): that write's form is off.
@@ -192,7 +197,7 @@ pub(crate) async fn page(
             let caller = config.platform.caller(&headers, config.proto, None);
             check(&caller, action, place.target.as_deref(), attempt).await
         }
-        (Some(_), None) => Said::NotSaved,
+        (Some(_), None) => Said::NotFound,
         (None, _) if place.saved.is_some() => Said::Saved,
         (None, _) => Said::Editing,
     };
@@ -203,11 +208,11 @@ pub(crate) async fn page(
 async fn check(caller: &crate::api::Caller<'_>, action: AccountAction, target: Option<&str>, attempt: &str) -> Said {
     let unconfirmed = || Said::Unconfirmed { attempt: attempt.to_owned(), action, target: target.map(str::to_owned) };
     if !valid_attempt(attempt) {
-        return Said::NotSaved;
+        return Said::NotFound;
     }
     match caller.account_attempt(action, target, attempt).await {
         Ok(AccountAnswer::Committed(_)) => Said::Saved,
-        Ok(AccountAnswer::NotRecorded { .. }) => Said::NotSaved,
+        Ok(AccountAnswer::NotRecorded { .. }) => Said::NotFound,
         Ok(AccountAnswer::Conflict) => Said::Conflict,
         Ok(AccountAnswer::Indeterminate) => unconfirmed(),
         Err(error) => {
@@ -379,9 +384,13 @@ async fn write(
             let place = Place { after_write, saved: Some(attempt), ..Place::default() };
             req.redirect(&url::ShippingAddresses { place })
         }
+        AccountAnswer::NotRecorded { code, .. } if code == UNRECORDED && which.is_none() => {
+            render(req, viewer, config, headers, None, Said::NotFound, None, StatusCode::UNPROCESSABLE_ENTITY).await
+        }
         AccountAnswer::NotRecorded { code, field, suggested } => {
             let mut errors = Errors::new();
             match (code.as_str(), field.as_deref()) {
+                (UNRECORDED, _) => errors.add_form(t.manage_state_not_found()),
                 ("validation-failed", Some(api)) if field_of(api).is_some() => {
                     errors.add(field_of(api).expect("checked"), required(t, api));
                 }

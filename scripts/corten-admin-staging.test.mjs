@@ -96,7 +96,9 @@ describe("Corten admin staging deployment", () => {
       // Then for Inventory's other single-source groups: the production worker lists all ten.
       // Then for the native Identity, Catalog and feed row groups: the production worker lists them and binds Identity.
       // Then for giving the worker production's tax-provider requirement (#13447).
-      "values.production.yaml": "af5838587cfab592f3cc7f15485198f88b54592ac14ae46878e248eac1758e44",
+      // Then for the read models left in Catalog, Ordering, Payments, Settlement, Fulfillment and Platform Operations.
+      // Then for handing the payment page back: a blocked stream keeps production's rebuild of it from finishing (#13317).
+      "values.production.yaml": "85232f73991bdbc31431316b447298c6dbd5849235541f310dbb5f8a4eba74bc",
     })) {
       expect(
         createHash("sha256")
@@ -381,7 +383,7 @@ describe("Corten admin staging deployment", () => {
     expect(build.steps.indexOf(gate)).toBeLessThan(build.steps.indexOf(push));
     expect(push.if).toBe("steps.corten_pilot_gate.outcome == 'success'");
     expect(push.env.IMAGE).toBe("${{ steps.corten_pilot_gate.outputs.image }}");
-    expect(push.run).toContain('--cache-from "type=gha,scope=corten-${PILOT}-image"');
+    expect(push.run).toContain("--cache-to type=inline");
     expect(push.run).toContain('echo "image=${IMAGE}@${digest}"');
     // The reference reaches the job output only after a successful push.
     expect(publish.if).toBe("steps.corten_pilot_push.outcome == 'success'");
@@ -452,9 +454,11 @@ describe("Corten admin staging deployment", () => {
       "docker() {",
       '  echo "docker $*" >> "$CALLS"',
       '  if [ "$2" = "build" ]; then [ "$BUILD_EXIT" = 0 ] && touch "$PUSHED"; return "$BUILD_EXIT"; fi',
+      '  if [ -n "$EARLIER_IMAGE" ] && [ "$4" = "$EARLIER_IMAGE" ]; then return 0; fi',
       '  if [ "$REGISTRY_HAS_IMAGE" != true ] && [ ! -e "$PUSHED" ]; then return 1; fi',
       '  case "$*" in *--format*) echo "$DIGEST_VALUE" ;; esac',
       "}",
+      'git() { echo "git $*" >> "$CALLS"; printf "%s\\n" "$EARLIER_COMMITS"; }',
       "node() {",
       '  echo "node $*" >> "$CALLS"',
       '  case "$1 $2" in',
@@ -517,6 +521,7 @@ describe("Corten admin staging deployment", () => {
       buildExit = 0,
       digest,
       imageRef,
+      earlierImage = "",
     }) => {
       const scratch = mkdtempSync(join(tmpdir(), "corten-pilot-image-"));
       try {
@@ -538,6 +543,8 @@ describe("Corten admin staging deployment", () => {
           GATE_RECORD: gateRecord === undefined ? "" : JSON.stringify(gateRecord),
           BUILD_EXIT: String(buildExit),
           DIGEST_VALUE: digest ?? digestValue,
+          EARLIER_COMMITS: earlierCommits.join("\n"),
+          EARLIER_IMAGE: earlierImage,
           PILOT: pilot,
           RELEASE_COMMIT: "a".repeat(40),
           STAGING_RECOVERY_ONLY: "false",
@@ -592,7 +599,9 @@ describe("Corten admin staging deployment", () => {
         rmSync(scratch, { recursive: true, force: true });
       }
     };
-    const image = (pilot) => `registry.digitalocean.com/${registry}/chase-sets-corten-${pilot}:${"a".repeat(40)}`;
+    const image = (pilot, commit = "a".repeat(40)) =>
+      `registry.digitalocean.com/${registry}/chase-sets-corten-${pilot}:${commit}`;
+    const earlierCommits = ["b", "c", "d"].map((digit) => digit.repeat(40));
 
     it("reuses an existing exact image without checking write admission or pushing", () => {
       const { conclusion, published, calls } = runLeg({ pilot: "public", registryHasImage: true, gateExit: 1 });
@@ -619,6 +628,26 @@ describe("Corten admin staging deployment", () => {
       expect(conclusion).toBe("success");
       expect(calls).toContain("--file Dockerfile.corten-marketplace ");
       expect(calls).not.toContain("--target");
+      expect(calls).not.toContain("--no-cache-filter");
+    });
+
+    it("reuses the nearest earlier release's image as the build cache and always rebuilds the runtime stage", () => {
+      const earlier = image("marketplace", earlierCommits[1]);
+      const { conclusion, calls } = runLeg({ pilot: "marketplace", earlierImage: earlier });
+      expect(conclusion).toBe("success");
+      expect(calls).toContain("git rev-list --first-parent --skip=1 --max-count=12 HEAD");
+      expect(calls).toContain(`--cache-from type=registry,ref=${earlier} --cache-to type=inline `);
+      expect(calls).toContain("--no-cache-filter runtime ");
+      // The search stops at the first image it finds.
+      expect(calls).toContain(image("marketplace", earlierCommits[0]));
+      expect(calls).not.toContain(image("marketplace", earlierCommits[2]));
+    });
+
+    it("builds from cold when no earlier release image exists", () => {
+      const { conclusion, calls } = runLeg({ pilot: "marketplace" });
+      expect(conclusion).toBe("success");
+      expect(calls).toContain(image("marketplace", earlierCommits[2]));
+      expect(calls).not.toContain("--cache-from");
     });
 
     it.each(["admin", "marketplace", "public"])(

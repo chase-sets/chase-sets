@@ -12,6 +12,7 @@ import {
   type CatalogItemEvent,
   type CatalogItemState,
 } from "../../../catalog-items/domain/domain";
+import { SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES } from "../../domain/domain";
 import type { SourceObservationDetailRow } from "../../read-model/queries";
 import type { CatalogProviderIntegrationProfileVersionReader } from "../source-observation-runtime-contracts";
 import {
@@ -73,6 +74,7 @@ export async function acquireSourceObservationTarget(input: {
 }): Promise<PromotionTargetSession> {
   const sourceHistory = await readCompleteStream(input.deps.eventStore, {
     streamId: `catalog.source-observation-${input.observation.observation_id}`,
+    omitPayloadOf: SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
   });
   const source = foldPromotionTargetSource(input.observation.observation_id, sourceHistory).state;
   if (

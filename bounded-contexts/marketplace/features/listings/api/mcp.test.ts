@@ -233,6 +233,36 @@ describe("marketplace listing MCP handlers", () => {
     );
   });
 
+  it("offers everything in stock when a new listing leaves the quantity out, and refuses a quantity below one", async () => {
+    const fakeServices = services();
+    const create = createMarketplaceListingMcpHandlers(fakeServices).toolHandlers["marketplace.create-listing"]!;
+    const call = (extra: Record<string, unknown>) =>
+      create({
+        actor,
+        tool: null as never,
+        arguments: {
+          idempotencyKey: "listing_mcp_attempt_0001",
+          requestHash: "a".repeat(64),
+          accountId: "acc_1",
+          inventoryItemId: "inv_1",
+          priceAmount: "20.00",
+          priceCurrencyCode: "USD",
+          ...extra,
+        },
+        request: new Request("https://api.test/mcp"),
+        protocol: legacyMcpProtocol,
+      });
+
+    await call({});
+    expect(fakeServices.createListing).toHaveBeenCalledWith(
+      expect.objectContaining({ quantityCap: null }),
+      expect.any(Object),
+    );
+    await expect(call({ quantityCap: 0 })).rejects.toThrow();
+    await expect(call({ quantityCap: 1.5 })).rejects.toThrow();
+    expect(fakeServices.createListing).toHaveBeenCalledTimes(1);
+  });
+
   it("updates listing prices with actor-scoped command context", async () => {
     const fakeServices = services();
     const handlers = createMarketplaceListingMcpHandlers(fakeServices);

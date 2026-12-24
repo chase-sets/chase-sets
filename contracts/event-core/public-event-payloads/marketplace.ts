@@ -202,6 +202,8 @@ export type MarketplaceListingCreatedPayload = Readonly<{
   feeQuoteFingerprint?: string | null;
   feeLocks: readonly MarketplaceListingFeeLockPayload[];
   quantityCap: number;
+  /** Present only when the seller offers everything in stock, including stock added later. */
+  followsStock?: true;
   purchaseLimits?: MarketplacePurchaseLimitsPayload;
   evidenceRequirements?: JsonValue | null;
   evidence?: readonly JsonValue[];
@@ -519,6 +521,8 @@ function assertListingCreationSafeNumbers(value: unknown): void {
 export type MarketplaceListingQuantityCapUpdatedPayload = MarketplaceListingPriceUpdatedPayload &
   Readonly<{
     quantityCap: number;
+    /** Present only when this update starts or stops following stock. */
+    followsStock?: boolean;
     purchaseLimits?: MarketplacePurchaseLimitsPayload;
   }>;
 

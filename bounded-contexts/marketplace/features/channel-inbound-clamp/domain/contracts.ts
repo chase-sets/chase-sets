@@ -24,6 +24,8 @@ export type MarketplaceChannelInboundClampRecoveryResult = Readonly<{
   releasedListingCount: number;
   retainedListingCount: number;
   recoveryListingCount: number;
+  /** Pauses this run still owns, so a later recovery can finish them. Zero once nothing is left to put back. */
+  heldListingCount: number;
 }>;
 
 export interface MarketplaceChannelInboundClampPort {

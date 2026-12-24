@@ -29,6 +29,7 @@ import {
 import { createPublicMarketPagesRuntime } from "../../features/public-market-pages/api/runtime";
 import { createBulkRepriceIngestionRuntime } from "../../features/bulk-reprice-ingestion/api/runtime";
 import { createRepricingEngineRuntime } from "../../features/repricing-engine/api/runtime";
+import type { OpeningPriceServices } from "../../features/repricing-engine/api/opening-prices";
 import { repricingEnginePolicy } from "../../features/repricing-engine/domain/policy";
 import type { OwnMarketNamesReader } from "../../features/repricing-engine/read-model/seller-market-names";
 import { createRepricingActivityDigestRunner } from "../../features/repricing-engine/api/activity-digest";
@@ -87,6 +88,21 @@ export type PricingServices = Readonly<{
   pool: PgTransactionalPool;
   db: PgQueryable;
 }>;
+
+/** Opening prices for stock another context is about to list, bound lazily to the mounted Pricing services. */
+export function createOpeningPriceReader(
+  getPricingServices: () => unknown,
+): OpeningPriceServices["priceUnlistedStock"] {
+  return async (input) => {
+    const services = getPricingServices();
+    const engine =
+      services && typeof services === "object" && "repricingEngine" in services
+        ? (services.repricingEngine as Partial<OpeningPriceServices>)
+        : undefined;
+    if (typeof engine?.priceUnlistedStock !== "function") throw new Error("Pricing is not mounted to price stock.");
+    return engine.priceUnlistedStock(input);
+  };
+}
 
 type ListingPricingAuthority = Pick<NonNullable<PricingServices["evaluationAuthority"]>, "prepare" | "settle">;
 

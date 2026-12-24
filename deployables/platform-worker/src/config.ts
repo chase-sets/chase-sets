@@ -111,6 +111,7 @@ export type PlatformWorkerConfig = Readonly<{
   leaseRenewIntervalMs: number;
   projectionOperations: PlatformWorkerProjectionOperationsConfig;
   projectionWakeScheduler: PlatformWorkerProjectionWakeSchedulerConfig;
+  workSignalCleanupIntervalMs: number;
   projectionWakeRelay: PlatformWorkerProjectionWakeRelayConfig;
   projectionWakeDisabledProjections: readonly string[];
   /**
@@ -223,7 +224,6 @@ export type PlatformWorkerProjectionWakeSchedulerConfig = Readonly<{
   retryBackoffBaseMs: number;
   retryBackoffMaxMs: number;
   maxAttempts: number;
-  cleanupIntervalMs: number;
 }>;
 
 export type PlatformWorkerProjectionWakeRelayConfig = Readonly<{
@@ -517,8 +517,9 @@ export function loadConfig(): PlatformWorkerConfig {
       retryBackoffBaseMs: getPositiveNumberEnv("WORKER_WAKE_RETRY_BACKOFF_BASE_MS", 1_000),
       retryBackoffMaxMs: getPositiveNumberEnv("WORKER_WAKE_RETRY_BACKOFF_MAX_MS", 60_000),
       maxAttempts: getPositiveNumberEnv("WORKER_WAKE_MAX_ATTEMPTS", 10),
-      cleanupIntervalMs: getPositiveNumberEnv("WORK_SIGNAL_CLEANUP_INTERVAL_MS", 60_000),
     },
+    // At least the second createWorkSignalCleanupRunner allows, which a native host claims too.
+    workSignalCleanupIntervalMs: Math.max(1_000, getPositiveNumberEnv("WORK_SIGNAL_CLEANUP_INTERVAL_MS", 60_000)),
     projectionWakeRelay: {
       enabled: getBooleanEnv("WORKER_PROJECTION_WAKE_RELAY_ENABLED", true),
       listenerDatabaseUrls: Object.fromEntries(

@@ -28,6 +28,7 @@ export function createAggregateCommandHandler<State, Command, Event extends Doma
     evolve: config.evolve,
     maxEvents: config.maxEvents,
     snapshots: config.snapshots,
+    omitPayloadOf: config.omitPayloadOf,
   });
   const commandHandler = createCommandHandler({
     repository,

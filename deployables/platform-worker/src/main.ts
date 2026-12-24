@@ -18,7 +18,7 @@ import {
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { createChannelsWorkerExternalChannelSaleRecorder, isChannelsServices } from "@chase-sets/channels/server";
-import { createBuyerOfferPricing, createPricingHostPorts } from "@chase-sets/pricing/server";
+import { createBuyerOfferPricing, createOpeningPriceReader, createPricingHostPorts } from "@chase-sets/pricing/server";
 import {
   collectNotificationOutboxContextNames,
   createMobileMessageAdapters,
@@ -66,19 +66,25 @@ import {
 import {
   collectProjectionOperationRunners,
   collectWorkerRunners,
+  createProjectionGroupRunnerLeaseName,
   createProjectionGroupRunnerName,
+  createProjectionReceiptPublisher,
   createWorkerHost,
   createWorkerRunnerLoop,
   createNativeProjectionDispatchRecovery,
   createNativeProjectionDispatchRetry,
   startProjectionDispatchPump,
+  tryRunWithRenewedLease,
   type ProjectionDispatch,
   type WorkerHostRuntime,
   type WorkerRunner,
   type WorkerRunnerLoop,
 } from "@chase-sets/platform-runtime/worker";
 import { createWorkerObserver } from "@chase-sets/platform-runtime/worker-observer";
-import { createNativeProjectionRecoveryHealth } from "@chase-sets/platform-runtime/native-recovery-health";
+import {
+  createNativeProjectionRecoveryHealth,
+  type NativeRecoveryOutcome,
+} from "@chase-sets/platform-runtime/native-recovery-health";
 import {
   createProjectionWakeSchedulerRunners,
   startPostgresProjectionWakePushDispatcher,
@@ -362,7 +368,12 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
           }
         : {}),
       ...supportEvidenceCleanupHostPort,
-      ...(pools.pricing ? { managedOfferPricing: createBuyerOfferPricing(pools.pricing) } : {}),
+      ...(pools.pricing
+        ? {
+            managedOfferPricing: createBuyerOfferPricing(pools.pricing),
+            openingPrices: createOpeningPriceReader(() => runtime?.services.pricing),
+          }
+        : {}),
       processorGateway: paymentProcessorGateway,
       moneyMovementGateway,
       operationsRecorder: settlementOperationsRecorder,
@@ -524,6 +535,11 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // the host of a reaction or a job appends to that context by the same rule.
   commitWakes: (sourceContextName) =>
     createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName }).enabled === true,
+  // The account this worker moves money on; the host is given it only with a job
+  // that asks Stripe. Without one such a job stays here, on the stand-in gateway.
+  ...(config.moneyMovement.kind === "stripe"
+    ? { stripe: { secretKey: config.moneyMovement.secretKey, apiBaseUrl: config.moneyMovement.apiBaseUrl } }
+    : {}),
   // While this worker refuses the zero-tax quote, so must whoever turns accepted
   // offers into orders: a group whose runner knows only that quote stays here.
   zeroTaxOrders: taxQuoteHostPort.taxQuoteResolver === undefined,
@@ -602,7 +618,7 @@ const jobComposition = createPlatformWorkerJobComposition(
   {
     workSignalCleanup: () => ({
       workSignalStore,
-      intervalMs: config.projectionWakeScheduler.cleanupIntervalMs,
+      intervalMs: config.workSignalCleanupIntervalMs,
       observer: createProjectionWakeSchedulerLogObserver(),
     }),
     retentionSweep: () => ({
@@ -697,9 +713,34 @@ function nativeHostName(dispatch: ProjectionDispatch) {
   if (shared) return shared.host;
   return "discovery-category-host";
 }
-// The host's own recovery of its group.
+// The host's own recovery of its group. While a blocked stream holds its rebuild open no
+// pass publishes the group's status, so the recovery does, under the group's lease.
+const publishProjectionReceipt = createProjectionReceiptPublisher(pools.control);
 function nativeDispatchRecovery(dispatch: ProjectionDispatch) {
-  return createNativeProjectionDispatchRecovery(dispatch, { workSignalStore });
+  return createNativeProjectionDispatchRecovery(dispatch, {
+    workSignalStore,
+    publishBlocked: async (status, signal) => {
+      await tryRunWithRenewedLease(
+        controlPlane,
+        {
+          leaseName: createProjectionGroupRunnerLeaseName(dispatch.group),
+          ownerId: config.workerId,
+          ttlMs: config.leaseTtlMs,
+          renewIntervalMs: config.leaseRenewIntervalMs,
+          signal,
+          metadata: { origin: "native-blocked-rebuild" },
+        },
+        ({ fencingToken }) =>
+          publishProjectionReceipt({
+            runnerName: createProjectionGroupRunnerName(dispatch.group),
+            ownerId: config.workerId,
+            fencingToken: BigInt(fencingToken!),
+            processed: 0,
+            status,
+          }),
+      );
+    },
+  });
 }
 // An operator's retry of a blocked stream of a group its host recovers.
 function nativeDispatchRetry(dispatch: ProjectionDispatch) {
@@ -720,11 +761,16 @@ const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch
   const reason = recoveryFailureReason;
   return {
     recover: nativeDispatchRecovery(dispatch),
-    onRecovery: (outcome: "recovered" | "contended" | "failed", cause?: unknown) => {
+    onRecovery: (outcome: NativeRecoveryOutcome, cause?: unknown) => {
       nativeRecoveryHealth.recordRecovery(host, outcome);
       const fields = { type: `${host}.recovery_${outcome}` };
       if (outcome === "failed")
         logger.error("Native projection group recovery did not finish; it retries with backoff.", {
+          ...fields,
+          reason: reason(cause),
+        });
+      else if (outcome === "blocked")
+        logger.warn("Native projection group rebuild waits for a blocked stream; its other streams stay current.", {
           ...fields,
           reason: reason(cause),
         });

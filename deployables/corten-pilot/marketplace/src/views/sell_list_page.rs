@@ -16,17 +16,22 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    numeric_value::MoneyDisplay,
     theme::gap_3,
     ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
         empty_state::EmptyState,
+        phone_summary::PhoneSummary,
         stack::{Gap, Stack as KitStack},
     },
 };
 
+use super::{photo_checks::PhotoChecks, product_options::options_text};
 use crate::{
     api::{ListingEvidence, OfferReview, SellListConfirmation, SellTerms},
     app::url,
     cart_attempt::State as Attempted,
+    listing_new::USD,
     sell_list::{
         AttemptNotice, Declined, Line, LineForm, LineReadiness, Merged, Pick, ReadinessDetail, ReadinessLabel, Recovery,
         RecoveryLabel, SellListScreen, Surface, support_reference,
@@ -51,22 +56,23 @@ fn dollars(t: SellListMsg, cents: i64) -> String {
 }
 
 /// A total in cents, or not quoted yet when it is not known.
-fn gross(t: SellListMsg, cents: Option<i64>) -> String {
-    cents.map_or_else(|| t.page_not_quoted_yet().to_owned(), |c| dollars(t, c))
+fn total(t: SellListMsg, cents: Option<i64>) -> MoneyDisplay {
+    cents.map_or_else(|| MoneyDisplay::Fallback(t.page_not_quoted_yet().to_owned()), |c| MoneyDisplay::Formatted(dollars(t, c)))
 }
 
 /// An amount the API sent (`formatMoney`): none is "-", one that is not money as it was sent.
-fn amount(t: SellListMsg, amount: Option<&str>) -> String {
+fn amount(t: SellListMsg, amount: Option<&str>) -> MoneyDisplay {
     match amount {
-        None => "-".to_owned(),
-        Some(text) => platform::money::cents(text).map_or_else(|| text.to_owned(), |c| dollars(t, c)),
+        None => MoneyDisplay::Fallback("-".to_owned()),
+        Some(text) => platform::money::cents(text)
+            .map_or_else(|| MoneyDisplay::Fallback(text.to_owned()), |c| MoneyDisplay::Formatted(dollars(t, c))),
     }
 }
 
 /// An amount from an offer's terms: none is not quoted yet.
-fn quoted(t: SellListMsg, amount: Option<&str>) -> String {
+fn quoted(t: SellListMsg, amount: Option<&str>) -> MoneyDisplay {
     match amount {
-        None => t.page_not_quoted_yet().to_owned(),
+        None => MoneyDisplay::Fallback(t.page_not_quoted_yet().to_owned()),
         some => self::amount(t, some),
     }
 }
@@ -95,19 +101,23 @@ fn percent(t: SellListMsg, bps: i64) -> String {
 }
 
 /// A shipping allowance: its amount on `basis` cents and its share.
-fn allowance(t: SellListMsg, basis: i64, bps: Option<i64>) -> String {
+fn allowance(t: SellListMsg, basis: i64, bps: Option<i64>) -> MoneyDisplay {
     match bps {
-        None => "-".to_owned(),
-        Some(bps) => format!("{} ({})", dollars(t, (basis.saturating_mul(bps) + 5_000).div_euclid(10_000)), percent(t, bps)),
+        None => MoneyDisplay::Fallback("-".to_owned()),
+        Some(bps) => MoneyDisplay::Formatted(format!(
+            "{} ({})",
+            dollars(t, (basis.saturating_mul(bps) + 5_000).div_euclid(10_000)),
+            percent(t, bps)
+        )),
     }
 }
 
 /// A change in cents (`formatMoneyDelta`).
-fn delta(t: SellListMsg, cents: i64) -> String {
+fn delta(t: SellListMsg, cents: i64) -> MoneyDisplay {
     match cents.signum() {
-        0 => t.page_no_change().to_owned(),
-        1 => format!("+{}", dollars(t, cents)),
-        _ => format!("-{}", dollars(t, -cents)),
+        0 => MoneyDisplay::Fallback(t.page_no_change().to_owned()),
+        1 => MoneyDisplay::Formatted(format!("+{}", dollars(t, cents))),
+        _ => MoneyDisplay::Formatted(format!("-{}", dollars(t, -cents))),
     }
 }
 
@@ -192,16 +202,6 @@ pub(crate) fn status(t: SellListMsg, status: &str) -> String {
         .join(" ")
 }
 
-/// `sideEffectTone`.
-fn tone(status: &str) -> &'static str {
-    match status {
-        "handoff-recorded" => "success",
-        "pending-downstream" => "warning",
-        "failed" => "danger",
-        _ => "accent",
-    }
-}
-
 fn date_time(t: SellListMsg, at: &str) -> String {
     parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
 }
@@ -217,7 +217,9 @@ pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen) ->
     html! {
         <header class={Header}>
             <div class={Heading}>
-                <p class={Eyebrow}>{if desk { t.page_seller_desk() } else { t.page_checkout() }}</p>
+                if desk {
+                    <p class={Eyebrow}>{t.page_seller_desk()}</p>
+                }
                 <h1 class={Title}>{if desk { t.page_offers_and_sell_list() } else { t.page_sell_list() }}</h1>
                 <p class={Muted}>{t.page_simple_review_description()}</p>
             </div>
@@ -261,12 +263,13 @@ pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen) ->
                 <AttemptBanner t={t} p={p} screen={screen} attempt={attempt} />
             }
         </div>
-        if let Some(confirmation) = &screen.confirmation {
-            <ConfirmationPanel t={t} confirmation={confirmation} />
-        }
         if matches!(screen.recovery, Some(Recovery::Pending | Recovery::ConfirmationPending)) {
             <div class={(Card, Tinted)} role="status">
-                <p class={Badges}><span class={Badge}>{t.page_sell_list_update_pending()}</span></p>
+                <p class={Badges}>
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                        {t.page_sell_list_update_pending()}
+                    </span>
+                </p>
                 <p class={Strong}>{t.page_sell_list_update_pending_title()}</p>
                 <p class={Muted}>
                     {if screen.recovery == Some(Recovery::ConfirmationPending) {
@@ -296,7 +299,10 @@ pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen) ->
                 <p class={Row}><a class={Button} href={url::Search::PATH}>{t.page_browse_products()}</a></p>
             </EmptyState>
         } else {
-            <Review t={t} screen={screen} continue_label={continue_label} />
+            <Review t={t} p={p} screen={screen} continue_label={continue_label} />
+        }
+        if let Some(confirmation) = &screen.confirmation {
+            <ConfirmationPanel t={t} confirmation={confirmation} />
         }
     }
 }
@@ -347,7 +353,7 @@ fn AttemptBanner<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, attem
 
 /// The lines, the readiness and the summary.
 #[component(css = SellListPage)]
-fn Review<'a>(t: SellListMsg, screen: &'a SellListScreen, continue_label: &'a str) -> impl Render {
+fn Review<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, continue_label: &'a str) -> impl Render {
     let totals = screen.totals();
     let blocked = screen.blocked();
     let (recovery_href, recovery) = screen.recovery();
@@ -370,7 +376,7 @@ fn Review<'a>(t: SellListMsg, screen: &'a SellListScreen, continue_label: &'a st
         Some(_) => t.page_setup_required(),
         None => t.page_unavailable(),
     };
-    let payout_amount = totals.payout.map_or_else(|| t.page_not_quoted_yet().to_owned(), |c| dollars(t, c));
+    let payout_amount = total(t, totals.payout);
     let payout_label =
         if totals.all_offers { t.page_expected_seller_payout_all_offers() } else { t.page_expected_seller_payout() };
     let payout_ready = screen.payout_ready();
@@ -382,46 +388,36 @@ fn Review<'a>(t: SellListMsg, screen: &'a SellListScreen, continue_label: &'a st
             requirements.push(label);
         }
     }
-    let readiness_summary = if blocked > 0 {
-        t.page_readiness_needs_action(blocked as u64).to_string()
-    } else {
-        t.page_readiness_ready(screen.ready() as u64).to_string()
-    };
+    let held_back = blocked > 0 || !payout_ready;
     html! {
         <form id={SellListFormId} class={Hidden} method="post" action={here}>
             {SubmitKey::field(LineForm::FIELDS.attempt_id)}
         </form>
         <div class={Layout}>
             <div class={Main}>
-                <details class={(Card, Folded)}>
-                    <summary class={Strong}>
-                        {t.page_sale_checkout_summary()} " · " {&payout_amount}
-                    </summary>
+                <PhoneSummary title={t.page_sale_checkout_summary()} note={None} amount={&payout_amount}>
                     <Summary
                         t={t}
                         totals={&totals}
-                        lines={screen.lines.len()}
-                        payout={payout_value}
+                        payout={(!payout_ready).then_some(payout_value)}
                         payout_label={payout_label}
                         payout_amount={&payout_amount}
-                        readiness={&readiness_summary}
                     />
-                </details>
-                <div class={Banner} data-tone={if blocked > 0 || !payout_ready { "warning" } else { "success" }}>
-                    if blocked == 1 {
-                        <p class={Strong}>{t.page_some_items_need_action()}</p>
-                        <p>{t.page_resolve_one_before_seller_checkout(1u64)}</p>
-                    } else if blocked > 0 {
-                        <p class={Strong}>{t.page_some_items_need_action()}</p>
-                        <p>{t.page_resolve_before_seller_checkout(blocked as u64)}</p>
-                    } else if !payout_ready {
-                        <p class={Strong}>{t.page_offer_acceptance_unavailable()}</p>
-                        <p>{t.page_payout_blocks_acceptance()}</p>
-                    } else {
-                        <p class={Strong}>{t.page_ready_for_seller_checkout()}</p>
-                        <p>{t.page_ready_for_seller_checkout_description()}</p>
-                    }
-                </div>
+                </PhoneSummary>
+                if held_back {
+                    <div class={Banner} data-tone="warning">
+                        if blocked == 1 {
+                            <p class={Strong}>{t.page_some_items_need_action()}</p>
+                            <p>{t.page_resolve_one_before_seller_checkout(1u64)}</p>
+                        } else if blocked > 0 {
+                            <p class={Strong}>{t.page_some_items_need_action()}</p>
+                            <p>{t.page_resolve_before_seller_checkout(blocked as u64)}</p>
+                        } else {
+                            <p class={Strong}>{t.page_offer_acceptance_unavailable()}</p>
+                            <p>{t.page_payout_blocks_acceptance()}</p>
+                        }
+                    </div>
+                }
                 if screen.account && !payout_ready {
                     <div class={(Banner, Spread)} data-tone="warning">
                         <div class={Tight}>
@@ -448,27 +444,10 @@ fn Review<'a>(t: SellListMsg, screen: &'a SellListScreen, continue_label: &'a st
                     <h2 id="sell-list-items-title" class={PartTitle}>{t.page_review_items()}</h2>
                     <ul class={Cards}>
                         for line in &screen.lines {
-                            <LineCard t={t} line={line} surface={screen.surface} selectable={screen.account} held={held} />
+                            <LineCard t={t} p={p} line={line} surface={screen.surface} selectable={screen.account} held={held} />
                         }
                     </ul>
                 </section>
-                <div class={(Card, Tinted)}>
-                    <p class={Strong}>{t.page_seller_checkout_readiness()}</p>
-                    <p class={Hint}>{t.page_seller_checkout_readiness_description()}</p>
-                    <p class={Row}>
-                        <button
-                            class={Button}
-                            type="submit"
-                            form={SellListFormId}
-                            name="intent"
-                            value="review-sell-list-checkout"
-                            disabled={!can}
-                        >
-                            {continue_label}
-                        </button>
-                        <a class={(Button, Secondary)} href={&recovery_href}>{recovery_label}</a>
-                    </p>
-                </div>
                 <div class={Dock}>
                     if any_offer && screen.account {
                         <div class={Bulk}>
@@ -498,7 +477,8 @@ fn Review<'a>(t: SellListMsg, screen: &'a SellListScreen, continue_label: &'a st
                                 </button>
                             </p>
                             <dialog id={DeclineDialogId} class={Dialog} aria-labelledby="decline-title">
-                                <h2 id="decline-title" class={PartTitle}>{t.page_decline_selected()}</h2>
+                                <h2 id="decline-title" class={PartTitle}>{t.page_decline_selected_title()}</h2>
+                                <p class={Muted}>{t.page_decline_selected_description()}</p>
                                 <p class={Row}>
                                     <button
                                         class={(Button, Secondary)}
@@ -506,7 +486,7 @@ fn Review<'a>(t: SellListMsg, screen: &'a SellListScreen, continue_label: &'a st
                                         command="close"
                                         commandfor={DeclineDialogId}
                                     >
-                                        {t.page_clear_selection()}
+                                        {t.page_decline_selected_cancel()}
                                     </button>
                                     <button
                                         class={Button}
@@ -533,19 +513,16 @@ fn Review<'a>(t: SellListMsg, screen: &'a SellListScreen, continue_label: &'a st
                                 }}
                             </span>
                         </p>
-                        <p class={Row}>
-                            <button
-                                class={Button}
-                                type="submit"
-                                form={SellListFormId}
-                                name="intent"
-                                value="review-sell-list-checkout"
-                                disabled={!can}
-                            >
-                                {continue_label}
-                            </button>
-                            <a class={(Button, Secondary)} href={&recovery_href}>{recovery_label}</a>
-                        </p>
+                        <button
+                            class={Button}
+                            type="submit"
+                            form={SellListFormId}
+                            name="intent"
+                            value="review-sell-list-checkout"
+                            disabled={!can}
+                        >
+                            {continue_label}
+                        </button>
                     </div>
                 </div>
             </div>
@@ -555,12 +532,21 @@ fn Review<'a>(t: SellListMsg, screen: &'a SellListScreen, continue_label: &'a st
                     <Summary
                         t={t}
                         totals={&totals}
-                        lines={screen.lines.len()}
-                        payout={payout_value}
+                        payout={(!payout_ready).then_some(payout_value)}
                         payout_label={payout_label}
                         payout_amount={&payout_amount}
-                        readiness={&readiness_summary}
                     />
+                    <button
+                        class={Button}
+                        type="submit"
+                        form={SellListFormId}
+                        name="intent"
+                        value="review-sell-list-checkout"
+                        disabled={!can}
+                    >
+                        {continue_label}
+                    </button>
+                    <a class={(Button, Secondary)} href={&recovery_href}>{recovery_label}</a>
                 </div>
             </aside>
         </div>
@@ -572,74 +558,55 @@ fn Review<'a>(t: SellListMsg, screen: &'a SellListScreen, continue_label: &'a st
 fn Summary<'a>(
     t: SellListMsg,
     totals: &'a crate::sell_list::Totals,
-    lines: usize,
-    payout: &'a str,
+    payout: Option<&'a str>,
     payout_label: &'a str,
-    payout_amount: &'a str,
-    readiness: &'a str,
+    payout_amount: &'a MoneyDisplay,
 ) -> impl Render {
-    let fees = totals.fees.map_or_else(|| t.page_not_quoted_yet().to_owned(), |c| dollars(t, c));
     html! {
         <dl class={Facts}>
             <div>
                 <dt>{t.page_items()}</dt>
                 <dd>{totals.quantity}</dd>
             </div>
-            <div>
-                <dt>{t.page_sell_list_lines()}</dt>
-                <dd>{lines}</dd>
-            </div>
-            <div>
-                <dt>{t.page_selected_offer_gross()}</dt>
-                <dd>{gross(t, totals.offer_gross)}</dd>
-            </div>
-            <div>
-                <dt>{payout_label}</dt>
-                <dd>{payout_amount}</dd>
-            </div>
-            <div>
-                <dt>{t.page_future_listing_gross()}</dt>
-                <dd>{gross(t, totals.future_listing_gross)}</dd>
-            </div>
+            if totals.future_listing_gross != Some(0) {
+                <div>
+                    <dt>{t.page_future_listing_gross()}</dt>
+                    <dd>{total(t, totals.future_listing_gross)}</dd>
+                </div>
+            }
             <div>
                 <dt>{t.page_estimated_sales_fees()}</dt>
-                <dd>{&fees}</dd>
+                <dd>{total(t, totals.fees)}</dd>
             </div>
-            <div>
-                <dt>{t.page_payout_readiness()}</dt>
-                <dd>{payout}</dd>
-            </div>
-            <div>
-                <dt>{t.page_line_readiness()}</dt>
-                <dd>{readiness}</dd>
-            </div>
+            if let Some(payout) = payout {
+                <div>
+                    <dt>{t.page_payout_readiness()}</dt>
+                    <dd>{payout}</dd>
+                </div>
+            }
             <div class={Sum}>
                 <dt>{payout_label}</dt>
                 <dd>{payout_amount}</dd>
             </div>
         </dl>
+        <p class={Hint}>{t.page_payout_basis()}</p>
         <p class={Hint}>{t.page_no_commitment_until_review()}</p>
     }
 }
 
-/// A line's card: what it is, what it needs, Remove, and its offers and terms folded.
+/// A line's card: what it is, what it needs, and its actions: its offers and terms folded, then Remove.
 #[component(css = SellListPage)]
-fn LineCard<'a>(t: SellListMsg, line: &'a Line, surface: Surface, selectable: bool, held: bool) -> impl Render {
+fn LineCard<'a>(t: SellListMsg, p: Pilot, line: &'a Line, surface: Surface, selectable: bool, held: bool) -> impl Render {
     let row = &line.row;
     let ready = &line.readiness;
     let best = line.best();
     let offers = line.picks.len();
-    let offer_count = match offers {
-        0 => t.page_no_ready_matching_offers().to_owned(),
-        1 => t.page_offer_count_one(1u64).to_string(),
-        n => t.page_offer_count_many(n as u64).to_string(),
-    };
-    let subtitle = row.item_subtitle.clone().or_else(|| row.product_summary.clone());
+    let subtitle = row.item_subtitle.clone().or_else(|| options_text(row.product_summary.as_deref()));
     let net = match best {
         Some((_, Some(net))) => dollars(t, net),
         _ => t.page_not_quoted_yet().to_owned(),
     };
-    let best_offer = best.map_or_else(|| "-".to_owned(), |(pick, _)| amount(t, pick.price.as_deref()));
+    let best_offer = best.map(|(pick, _)| amount(t, pick.price.as_deref()));
     let terms = line.offer_review.as_ref().and_then(|r| r.terms.as_ref());
     let comparison = line.offer_review.as_ref().and_then(|r| r.comparison.as_ref()).and_then(|c| match c.status.as_str() {
         "changed" => Some(t.page_terms_comparison_changed_inline()),
@@ -655,13 +622,16 @@ fn LineCard<'a>(t: SellListMsg, line: &'a Line, surface: Surface, selectable: bo
                 }
                 <div class={Tight}>
                     <p class={Badges}>
-                        <span class={Badge} data-tone={if row.is_offer() { "success" } else { "info" }}>
+                        <span
+                            class={Badge { tone: if row.is_offer() { BadgeTone::Success } else { BadgeTone::Info }, emphasis: BadgeEmphasis::Soft }}
+                        >
                             {if row.is_offer() { t.page_selected_offer() } else { t.page_product_line() }}
                         </span>
-                        <span class={Badge} data-tone={if ready.ready { "success" } else { "warning" }}>
+                        <span
+                            class={Badge { tone: if ready.ready { BadgeTone::Success } else { BadgeTone::Warning }, emphasis: BadgeEmphasis::Soft }}
+                        >
                             {label(t, ready.label)}
                         </span>
-                        <span class={Badge} data-tone={if offers > 0 { "success" } else { "warning" }}>{offer_count}</span>
                     </p>
                     <h3 class={Strong}>{&row.item_title}</h3>
                     if let Some(subtitle) = &subtitle {
@@ -672,10 +642,10 @@ fn LineCard<'a>(t: SellListMsg, line: &'a Line, surface: Surface, selectable: bo
             <p class={Big}>
                 {if offers > 1 { t.page_best_offer_net(&net).to_string() } else { t.page_estimated_net(&net).to_string() }}
             </p>
-            <p class={Hint}>
-                {t.page_card_summary(crate::text::sell_list_msg::PageCardSummary { quantity: row.quantity, offer: &best_offer })}
-            </p>
-            <p class={Muted}>{detail(t, ready)}</p>
+            // A line whose offers are ready says so in its badge; the rest say what they need.
+            if !matches!(ready.detail, ReadinessDetail::SelectedOffer | ReadinessDetail::SmartMatch(_)) {
+                <p class={Muted}>{detail(t, ready)}</p>
+            }
             if let Some(comparison) = comparison {
                 <p class={Muted}>{comparison}</p>
             }
@@ -714,10 +684,18 @@ fn LineCard<'a>(t: SellListMsg, line: &'a Line, surface: Surface, selectable: bo
                             }}
                         </dd>
                     </div>
-                    <div>
-                        <dt>{t.page_minimum_listing_price()}</dt>
-                        <dd>{amount(t, row.minimum_listing_price_amount.as_deref())}</dd>
-                    </div>
+                    if let Some(best_offer) = &best_offer {
+                        <div>
+                            <dt>{t.page_best_offer()}</dt>
+                            <dd>{best_offer}</dd>
+                        </div>
+                    }
+                    if row.minimum_listing_price_amount.is_some() {
+                        <div>
+                            <dt>{t.page_minimum_listing_price()}</dt>
+                            <dd>{amount(t, row.minimum_listing_price_amount.as_deref())}</dd>
+                        </div>
+                    }
                     <div>
                         <dt>{t.page_inventory()}</dt>
                         <dd>
@@ -729,27 +707,6 @@ fn LineCard<'a>(t: SellListMsg, line: &'a Line, surface: Surface, selectable: bo
                     </div>
                 </dl>
             }
-            <div class={Row}>
-                <form method="post" action={surface.path()}>
-                    <input type="hidden" name="intent" value="remove-sell-list-line">
-                    <input type="hidden" name="lineId" value={&row.line_id}>
-                    {SubmitKey::field(LineForm::FIELDS.attempt_id)}
-                    <button class={(Button, Secondary)} type="submit" disabled={held}>{t.page_remove()}</button>
-                </form>
-                if !ready.ready && row.is_offer() {
-                    if let Some(setup) = line.setup_href() {
-                        <a class={(Button, Secondary)} href={setup}>{t.page_create_matching_listing()}</a>
-                    }
-                }
-                if !ready.ready && !row.is_offer() && offers == 0 {
-                    if let Some(setup) = line.setup_href() {
-                        <a class={(Button, Secondary)} href={setup}>{t.page_create_listing()}</a>
-                    }
-                    if let Some(inventory) = line.inventory_href() {
-                        <a class={(Button, Ghost)} href={inventory}>{t.page_add_inventory()}</a>
-                    }
-                }
-            </div>
             if let Some(fingerprint) = terms.and_then(|t| t.fee_quote_fingerprint.as_deref()) {
                 <input
                     type="hidden"
@@ -772,28 +729,51 @@ fn LineCard<'a>(t: SellListMsg, line: &'a Line, surface: Surface, selectable: bo
                     value={o.terms.fee_quote_fingerprint.as_deref().unwrap_or_default()}
                 >
             }
-            <details class={More}>
-                <summary class={(Button, Secondary)} aria-label={&review_label}>{t.page_review_offers_and_terms()}</summary>
-                <div class={(KitStack { gap: Gap::App }, gap_3(), Stack)}>
-                    <p class={Hint}>{t.page_drawer_description()}</p>
-                    if !line.picks.is_empty() {
-                        <ul class={Picks}>
-                            for pick in &line.picks {
-                                <PickOption t={t} pick={pick} selectable={selectable} />
-                            }
-                        </ul>
+            <div class={Actions}>
+                if !ready.ready && row.is_offer() {
+                    if let Some(setup) = line.setup_href() {
+                        <a class={(Button, Secondary)} href={setup}>{t.page_create_matching_listing()}</a>
                     }
-                    if let Some(review) = &line.offer_review {
-                        <OfferTerms t={t} review={review} quantity={row.quantity} />
-                        if let Some(evidence) = &review.evidence {
-                            <Evidence t={t} evidence={evidence.as_ref()} surface={surface} held={held} />
+                }
+                if !ready.ready && !row.is_offer() && offers == 0 {
+                    if let Some(setup) = line.setup_href() {
+                        <a class={(Button, Secondary)} href={setup}>{t.page_create_listing()}</a>
+                    }
+                    if let Some(inventory) = line.inventory_href() {
+                        <a class={(Button, Ghost)} href={inventory}>{t.page_add_inventory()}</a>
+                    }
+                }
+                <details class={More}>
+                    <summary class={(Button, Secondary)} aria-label={&review_label}>
+                        {t.page_review_offers_and_terms()}
+                    </summary>
+                    <div class={(KitStack { gap: Gap::App }, gap_3(), Stack)}>
+                        <p class={Hint}>{t.page_drawer_description()}</p>
+                        if !line.picks.is_empty() {
+                            <ul class={Picks}>
+                                for pick in &line.picks {
+                                    <PickOption t={t} pick={pick} selectable={selectable} />
+                                }
+                            </ul>
                         }
-                    }
-                    if !row.is_offer() {
-                        <ProductAction t={t} line={line} surface={surface} held={held} />
-                    }
-                </div>
-            </details>
+                        if let Some(review) = &line.offer_review {
+                            <OfferTerms t={t} review={review} quantity={row.quantity} />
+                            if let Some(evidence) = &review.evidence {
+                                <Evidence t={t} p={p} evidence={evidence.as_ref()} surface={surface} held={held} />
+                            }
+                        }
+                        if !row.is_offer() {
+                            <ProductAction t={t} p={p} line={line} surface={surface} held={held} />
+                        }
+                    </div>
+                </details>
+                <form method="post" action={surface.path()}>
+                    <input type="hidden" name="intent" value="remove-sell-list-line">
+                    <input type="hidden" name="lineId" value={&row.line_id}>
+                    {SubmitKey::field(LineForm::FIELDS.attempt_id)}
+                    <button class={(Button, Ghost)} type="submit" disabled={held}>{t.page_remove()}</button>
+                </form>
+            </div>
         </li>
     }
 }
@@ -836,7 +816,7 @@ fn PickOption<'a>(t: SellListMsg, pick: &'a Pick, selectable: bool) -> impl Rend
                     <dt>{t.page_shipping_allowance()}</dt>
                     <dd>
                         {if pick.net.is_none() {
-                            t.page_not_quoted_yet().to_owned()
+                            MoneyDisplay::Fallback(t.page_not_quoted_yet().to_owned())
                         } else {
                             allowance(t, cents(pick.basis.as_deref()), pick.allowance_bps)
                         }}
@@ -939,7 +919,7 @@ fn Payout<'a>(t: SellListMsg, review: &'a OfferReview, terms: &'a SellTerms, qua
             <dl class={Facts}>
                 <div>
                     <dt>{t.page_sales_fee()}</dt>
-                    <dd>{dollars(t, times(Some(&terms.marketplace_sales_fee_unit_amount), quantity))}</dd>
+                    <dd>{total(t, Some(times(Some(&terms.marketplace_sales_fee_unit_amount), quantity)))}</dd>
                 </div>
                 if terms.shipping_allowance_percentage_bps.is_some() {
                     <div>
@@ -963,8 +943,8 @@ fn Payout<'a>(t: SellListMsg, review: &'a OfferReview, terms: &'a SellTerms, qua
                         <dt>{t.page_standard_estimate()}</dt>
                         <dd>
                             {standard.map_or_else(
-                                || t.page_unavailable().to_owned(),
-                                |s| dollars(t, times(Some(&s.seller_net_unit_amount), quantity)),
+                                || MoneyDisplay::Fallback(t.page_unavailable().to_owned()),
+                                |s| total(t, Some(times(Some(&s.seller_net_unit_amount), quantity))),
                             )}
                         </dd>
                     </div>
@@ -972,8 +952,8 @@ fn Payout<'a>(t: SellListMsg, review: &'a OfferReview, terms: &'a SellTerms, qua
                         <dt>{t.page_final_registered_payout()}</dt>
                         <dd>
                             {final_terms.map_or_else(
-                                || t.page_refresh_needed().to_owned(),
-                                |f| dollars(t, times(Some(&f.seller_net_unit_amount), quantity)),
+                                || MoneyDisplay::Fallback(t.page_refresh_needed().to_owned()),
+                                |f| total(t, Some(times(Some(&f.seller_net_unit_amount), quantity))),
                             )}
                         </dd>
                     </div>
@@ -1020,14 +1000,14 @@ fn Payout<'a>(t: SellListMsg, review: &'a OfferReview, terms: &'a SellTerms, qua
     }
 }
 
-/// A listing's required evidence: what it misses, its photos (each unmatched one with Classify),
+/// The photos a listing needs: which are still missing, its photos (each unmatched one with Classify),
 /// and Add photo while it is not complete (`SellListOfferEvidenceReview`). Classify and Add photo
 /// wait, as the page's other writes do, while a write is held.
 #[component(css = SellListPage)]
-fn Evidence<'a>(t: SellListMsg, evidence: Option<&'a ListingEvidence>, surface: Surface, held: bool) -> impl Render {
+fn Evidence<'a>(t: SellListMsg, p: Pilot, evidence: Option<&'a ListingEvidence>, surface: Surface, held: bool) -> impl Render {
     html! {
         if let Some(e) = evidence {
-            <EvidenceReview t={t} e={e} surface={surface} held={held} />
+            <EvidenceReview t={t} p={p} e={e} surface={surface} held={held} />
         } else {
             <p class={Hint}>{t.page_evidence_unavailable()}</p>
         }
@@ -1035,21 +1015,23 @@ fn Evidence<'a>(t: SellListMsg, evidence: Option<&'a ListingEvidence>, surface: 
 }
 
 #[component(css = SellListPage)]
-fn EvidenceReview<'a>(t: SellListMsg, e: &'a ListingEvidence, surface: Surface, held: bool) -> impl Render {
+fn EvidenceReview<'a>(t: SellListMsg, p: Pilot, e: &'a ListingEvidence, surface: Surface, held: bool) -> impl Render {
     let matched: Vec<&str> = e.coverage.slots.iter().filter_map(|s| s.matched_photo_id.as_deref()).collect();
     let slots = &e.requirements.required_slots;
     html! {
         <section class={(Card, Tinted)} aria-label={t.page_evidence_required()}>
             <p class={Row}>
                 <span class={Strong}>{t.page_evidence_required()}</span>
-                <span class={Badge} data-tone={if e.coverage.complete { "success" } else { "warning" }}>
+                <span
+                    class={Badge { tone: if e.coverage.complete { BadgeTone::Success } else { BadgeTone::Warning }, emphasis: BadgeEmphasis::Soft }}
+                >
                     {if e.coverage.complete { t.page_evidence_complete() } else { t.page_evidence_needs_action() }}
                 </span>
             </p>
-            <p class={Hint}>{t.page_evidence_listing()} ": " {&e.listing_id}</p>
-            for code in &e.coverage.unmet_codes {
-                <p class={Hint}>{coverage(t, code)}</p>
-            }
+            <PhotoChecks p={p} coverage={&e.coverage} requirements={&e.requirements} />
+            <p class={Hint}>
+                <a href={crate::seller_listing::at(&e.listing_id, None, None).href()}>{t.page_evidence_listing()}</a>
+            </p>
             <ul class={Photos}>
                 for photo in e.evidence.iter().filter(|p| p.status == "active") {
                     <li class={Tight}>
@@ -1105,12 +1087,12 @@ fn EvidenceReview<'a>(t: SellListMsg, e: &'a ListingEvidence, surface: Surface, 
 }
 
 /// A product line's pre-checkout action: its Smart Match offers, each one's evidence, and what the
-/// rest of the quantity does, with a listing's inventory, price and currency. The listing's price
-/// and currency are required while a listing is the default, as marketplace's page requires them
-/// whenever there is inventory; Keep in Sell List then needs them too until a script or the
+/// rest of the quantity does, with a listing's inventory and its price in dollars. The price is
+/// required while a listing is the default, as marketplace's page requires it whenever there is
+/// inventory; Keep in Sell List then needs it too until a script or the
 /// browser can make a field required for one choice (todd-skelton/corten#269).
 #[component(css = SellListPage)]
-fn ProductAction<'a>(t: SellListMsg, line: &'a Line, surface: Surface, held: bool) -> impl Render {
+fn ProductAction<'a>(t: SellListMsg, p: Pilot, line: &'a Line, surface: Surface, held: bool) -> impl Render {
     let row = &line.row;
     let inventory = line.default_inventory();
     let fallback = line.fallback_default();
@@ -1122,15 +1104,15 @@ fn ProductAction<'a>(t: SellListMsg, line: &'a Line, surface: Surface, held: boo
             for o in line.product_review.iter().flat_map(|r| &r.offers) {
                 <div class={Tight}>
                     <p class={Row}>
-                        <span class={Badge} data-tone="success">
+                        <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
                             {t.page_use_smart_match_offer(&buyer(t, o.offer.buyer_display_name.as_deref()))}
                         </span>
                         <span class={Hint}>
-                            {t.page_use_smart_match_offer_description(crate::text::sell_list_msg::PageUseSmartMatchOfferDescription { quantity: o.offer.quantity_requested, seller_net: &amount(t, Some(&o.terms.seller_net_unit_amount)) })}
+                            {t.page_use_smart_match_offer_description(crate::text::sell_list_msg::PageUseSmartMatchOfferDescription { quantity: o.offer.quantity_requested, seller_net: amount(t, Some(&o.terms.seller_net_unit_amount)).text() })}
                         </span>
                     </p>
                     if let Some(evidence) = &o.evidence {
-                        <Evidence t={t} evidence={evidence.as_ref()} surface={surface} held={held} />
+                        <Evidence t={t} p={p} evidence={evidence.as_ref()} surface={surface} held={held} />
                     }
                 </div>
             }
@@ -1163,7 +1145,7 @@ fn ProductAction<'a>(t: SellListMsg, line: &'a Line, surface: Surface, held: boo
                     </select>
                 </label>
                 <label class={Field}>
-                    <span class={Hint}>{t.page_listing_price()}</span>
+                    <span class={Hint}>{p.listing_new_price()}</span>
                     <input
                         form={SellListFormId}
                         name={format!("priceAmount:{id}")}
@@ -1172,19 +1154,7 @@ fn ProductAction<'a>(t: SellListMsg, line: &'a Line, surface: Surface, held: boo
                         required={required}
                     >
                 </label>
-                <label class={Field}>
-                    <span class={Hint}>{t.page_listing_price_currency_code()}</span>
-                    <input
-                        form={SellListFormId}
-                        name={format!("priceCurrencyCode:{id}")}
-                        placeholder={t.page_listing_price_currency_code_placeholder()}
-                        minlength="3"
-                        maxlength="3"
-                        pattern="[A-Za-z]{3}"
-                        autocapitalize="characters"
-                        required={required}
-                    >
-                </label>
+                <input type="hidden" form={SellListFormId} name={format!("priceCurrencyCode:{id}")} value={USD}>
                 <input
                     type="hidden"
                     form={SellListFormId}
@@ -1196,114 +1166,54 @@ fn ProductAction<'a>(t: SellListMsg, line: &'a Line, surface: Surface, held: boo
     }
 }
 
-/// The latest seller confirmation (`LatestSellListConfirmationPanel`).
+/// The latest seller confirmation, under the list: its reference and time, what it came to, any line it
+/// did not finish, and where to follow the sale. What happens after it (labels, payout) is the
+/// sale's own page's to say: the statuses recorded with it are never updated.
 #[component(css = SellListPage)]
 fn ConfirmationPanel<'a>(t: SellListMsg, confirmation: &'a SellListConfirmation) -> impl Render {
     let summary = &confirmation.handoff_summary;
-    let effects = [
-        ("sale", t.page_latest_confirmation_side_effect_sale()),
-        ("accountHistory", t.page_latest_confirmation_side_effect_account_history()),
-        ("label", t.page_latest_confirmation_side_effect_label()),
-        ("payout", t.page_latest_confirmation_side_effect_payout()),
-        ("settlement", t.page_latest_confirmation_side_effect_settlement()),
-        ("notification", t.page_latest_confirmation_side_effect_notification()),
+    let counts = [
+        (t.page_latest_confirmation_accepted_offers(), summary.accepted_offer_count),
+        (t.page_latest_confirmation_listings_published(), summary.published_listing_count),
     ];
-    let pending = summary.side_effects.values().any(|s| s == "pending-downstream");
+    let unfinished = || summary.line_outcomes.iter().filter(|o| o.status != "completed");
     html! {
-        <section class={Section} aria-labelledby="sell-list-confirmation-title">
-            <h2 id="sell-list-confirmation-title" class={PartTitle}>{t.page_latest_confirmation_title()}</h2>
-            <div class={(Card, Tinted)}>
-                <div class={Banner} data-tone="info">
-                    <p class={Strong}>{t.page_latest_confirmation_notice_title()}</p>
-                    <p>{t.page_latest_confirmation_notice_description()}</p>
-                </div>
-                <dl class={Metrics}>
+        <section class={(Card, Latest)} aria-labelledby="sell-list-confirmation-title">
+            <div class={Tight}>
+                <h2 id="sell-list-confirmation-title" class={PartTitle}>{t.page_latest_confirmation_title()}</h2>
+                <p class={Hint}>
+                    {support_reference(&confirmation.confirmation_id)} " · " {date_time(t, &confirmation.confirmed_at)}
+                </p>
+            </div>
+            <dl class={Facts}>
+                for (name, count) in counts.into_iter().filter(|(_, count)| *count > 0) {
                     <div>
-                        <dt>{t.page_latest_confirmation_reference()}</dt>
-                        <dd class={Strong}>{support_reference(&confirmation.confirmation_id)}</dd>
+                        <dt>{name}</dt>
+                        <dd>{count}</dd>
                     </div>
-                    <div>
-                        <dt>{t.page_latest_confirmation_recorded()}</dt>
-                        <dd>{date_time(t, &confirmation.confirmed_at)}</dd>
-                    </div>
-                    <div>
-                        <dt>{t.page_latest_confirmation_accepted_offers()}</dt>
-                        <dd class={Strong}>{summary.accepted_offer_count}</dd>
-                    </div>
-                    <div>
-                        <dt>{t.page_latest_confirmation_listings_published()}</dt>
-                        <dd class={Strong}>{summary.published_listing_count}</dd>
-                    </div>
-                </dl>
-                <ul class={Effects}>
-                    for (key, name) in effects {
-                        <li class={Row}>
-                            <span class={Strong}>{name}</span>
-                            <span
-                                class={Badge}
-                                data-tone={tone(summary.side_effects.get(key).map_or("not-attempted", String::as_str))}
-                            >
-                                {status(t, summary.side_effects.get(key).map_or("not-attempted", String::as_str))}
-                            </span>
+                }
+            </dl>
+            if unfinished().next().is_some() {
+                <ul class={Outcomes}>
+                    for outcome in unfinished() {
+                        <li>
+                            <p class={Strong}>{&outcome.item_title}</p>
+                            <p class={Hint}>{&outcome.detail}</p>
                         </li>
                     }
                 </ul>
-                if !summary.line_outcomes.is_empty() {
-                    <p class={Strong}>{t.page_latest_confirmation_line_outcomes()}</p>
-                    <ul class={Cards}>
-                        for outcome in &summary.line_outcomes {
-                            <li class={Card}>
-                                <p class={Row}>
-                                    <span
-                                        class={Badge}
-                                        data-tone={tone(if outcome.status == "completed" && pending { "handoff-recorded" } else { &outcome.status })}
-                                    >
-                                        {status(t, if outcome.status == "completed" && pending { "handoff-recorded" } else { &outcome.status })}
-                                    </span>
-                                    <span class={Strong}>{&outcome.item_title}</span>
-                                </p>
-                                <p class={Hint}>{&outcome.detail}</p>
-                                <dl class={Facts}>
-                                    <div>
-                                        <dt>{t.page_latest_confirmation_action()}</dt>
-                                        <dd>{status(t, &outcome.action)}</dd>
-                                    </div>
-                                    <div>
-                                        <dt>{t.page_latest_confirmation_quantity()}</dt>
-                                        <dd>{outcome.quantity}</dd>
-                                    </div>
-                                    <div>
-                                        <dt>{t.page_latest_confirmation_remaining()}</dt>
-                                        <dd>{outcome.remaining_quantity}</dd>
-                                    </div>
-                                    <div>
-                                        <dt>{t.page_latest_confirmation_support_references()}</dt>
-                                        <dd>
-                                            {if outcome.references.is_some() {
-                                                t.page_latest_confirmation_reference_downstream()
-                                            } else {
-                                                t.page_latest_confirmation_reference_pending()
-                                            }}
-                                        </dd>
-                                    </div>
-                                </dl>
-                            </li>
-                        }
-                    </ul>
-                }
-                <p class={Row}>
-                    <a class={Button} href={url::SellList::PATH}>{t.page_latest_confirmation_view_seller_activity()}</a>
-                    <a class={(Button, Secondary)} href={url::Sales::default()}>
-                        {t.page_latest_confirmation_view_committed_sales()}
-                    </a>
-                    <a class={(Button, Secondary)} href={url::SaleShipments::default()}>
-                        {t.page_latest_confirmation_view_sale_shipments()}
-                    </a>
-                    <a class={(Button, Secondary)} href={url::SupportList::default()}>
-                        {t.page_latest_confirmation_open_support()}
-                    </a>
-                </p>
-            </div>
+            }
+            <p class={Row}>
+                <a class={(Button, Secondary)} href={url::Sales::default()}>
+                    {t.page_latest_confirmation_view_committed_sales()}
+                </a>
+                <a class={(Button, Secondary)} href={url::SaleShipments::default()}>
+                    {t.page_latest_confirmation_view_sale_shipments()}
+                </a>
+                <a class={(Button, Ghost)} href={url::SupportList::default()}>
+                    {t.page_latest_confirmation_open_support()}
+                </a>
+            </p>
         </section>
     }
 }

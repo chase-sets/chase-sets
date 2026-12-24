@@ -8,6 +8,7 @@ use platform::{
     ink_foil::{Density, FoilAction, FoilPanel},
     numeric_value::MoneyDisplay,
     ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
         button::ButtonVariant,
         icon::Icon,
         motion::{Effect, Motion},
@@ -15,7 +16,7 @@ use platform::{
 };
 use serde_json::{Map, Value, json};
 
-use super::{item_detail::production, purchase_limit, set_page::long_date};
+use super::{item_detail::production, product_options::options, purchase_limit, set_page::long_date};
 use crate::{
     api::PublicListing,
     app::url,
@@ -168,20 +169,6 @@ pub fn bps_percent(bps: u64) -> String {
     }
 }
 
-/// A product's options from its summary (`productOptionsFromSummary`): each part's value.
-pub fn options(summary: Option<&str>) -> Vec<String> {
-    summary
-        .unwrap_or("")
-        .split(['|', '/', ',', '\u{2022}'])
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|part| match part.split_once(':') {
-            Some((_, value)) if !value.trim().is_empty() => value.trim().to_owned(),
-            _ => part.to_owned(),
-        })
-        .collect()
-}
-
 /// The page's header, which `<corten-live>` draws again with the listing.
 #[derive(Id)]
 pub struct ListingHeadId;
@@ -204,8 +191,8 @@ struct Shown<'a> {
     availability_copy: String,
     limit: Option<String>,
     fulfillment: String,
-    tone: &'static str,
-    chips: Vec<String>,
+    tone: BadgeTone,
+    chips: Vec<&'a str>,
     account: Option<String>,
 }
 
@@ -227,7 +214,7 @@ impl<'a> Shown<'a> {
             availability_copy,
             limit: purchase_limit(l),
             fulfillment: fulfillment(t, listing.ship_from_code.as_deref()),
-            tone: if active { "success" } else { "neutral" },
+            tone: if active { BadgeTone::Success } else { BadgeTone::Neutral },
             chips: options(l.product_summary.as_deref()),
             account: l.seller_slug.as_deref().filter(|s| !s.is_empty()).map(crate::accounts::feedback),
         }
@@ -294,7 +281,9 @@ fn Head<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render 
         <header id={ListingHeadId} class={Head}>
             <div class={Identity}>
                 <h1 class={Title}>{title}</h1>
-                <span class={Badge} data-tone={s.tone}>{if s.can { l.status.as_str() } else { t.page_unavailable() }}</span>
+                <span class={Badge { tone: s.tone, emphasis: BadgeEmphasis::Soft }}>
+                    {if s.can { l.status.as_str() } else { t.page_unavailable() }}
+                </span>
             </div>
             <p class={Subtitle}>{subtitle}</p>
             <Options t={t} chips={&s.chips} />
@@ -382,7 +371,7 @@ fn Buy<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render {
                 </div>
             </section>
             if let Some(limit) = &s.limit {
-                <span class={Badge}>{limit}</span>
+                <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{limit}</span>
             }
         </div>
     }
@@ -443,14 +432,14 @@ fn Seller<'a>(t: ListingMsg, listing: &'a PublicListing) -> impl Render {
 
 /// The product's options as chips (`ProductOptions`), or Standard without any.
 #[component(css = ListingPage)]
-fn Options<'a>(t: ListingMsg, chips: &'a [String]) -> impl Render {
+fn Options<'a>(t: ListingMsg, chips: &'a [&'a str]) -> impl Render {
     html! {
         if chips.is_empty() {
-            <span class={Chip}>{t.page_standard()}</span>
+            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{t.page_standard()}</span>
         } else {
             <span class={Chips}>
                 for chip in chips {
-                    <span class={Chip}>{chip}</span>
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{chip}</span>
                 }
             </span>
         }
@@ -561,16 +550,14 @@ fn ReportForm<'a>(t: ListingMsg, action: &'a str, notice: Option<&'a ListingNoti
 
 #[cfg(test)]
 mod tests {
-    use super::{bps_percent, grouped, options};
+    use super::{bps_percent, grouped};
 
     #[test]
-    fn numbers_and_options_are_written_as_marketplace_writes_them() {
+    fn numbers_are_written_as_marketplace_writes_them() {
         assert_eq!((grouped(1), grouped(1234), grouped(1_000_000)), ("1".into(), "1,234".into(), "1,000,000".into()));
         assert_eq!(
             (bps_percent(500), bps_percent(250), bps_percent(1), bps_percent(10_000)),
             ("5%".into(), "2.5%".into(), "0.01%".into(), "100%".into())
         );
-        assert_eq!(options(Some("Form: graded | Grading Company: psa | Grade: nm-mt-8")), ["graded", "psa", "nm-mt-8"]);
-        assert!(options(None).is_empty());
     }
 }

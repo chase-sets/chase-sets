@@ -92,6 +92,7 @@ export interface MarketplaceListingListItem {
   fee_quote_fingerprint: string | null;
   fee_locks: readonly MarketplaceListingFeeLock[];
   quantity_cap: number;
+  follows_stock?: boolean;
   visible_quantity?: number;
   max_units_per_order?: number | null;
   max_units_per_day?: number | null;
@@ -311,7 +312,8 @@ export interface MarketplaceListingAttemptInput {
 
 export interface MarketplaceCreateListingInput extends MarketplaceListingPriceInput, MarketplaceListingAttemptInput {
   inventoryItemId: string;
-  quantityCap: number;
+  /** Null offers everything in stock, including stock added later. */
+  quantityCap: number | null;
   purchaseLimits?: Readonly<{
     maxUnitsPerOrder?: number | null;
     maxUnitsPerDay?: number | null;

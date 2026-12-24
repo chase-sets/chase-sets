@@ -244,6 +244,7 @@ const cortenPilotCheckPaths = [
   /^packages\/design-system\/ROUTE_VISUAL_CONTRACT\.json$/,
   /^bounded-contexts\/[^/]+\/context\.json$/,
   /^bounded-contexts\/discovery\/features\/item-detail\/domain\/rail-analytics-vocabulary\.json$/,
+  /^bounded-contexts\/catalog\/features\/dimensions\/api\/seed\.ts$/,
 ];
 
 function expectedCortenPilotCheck(changedFiles) {
@@ -5201,6 +5202,14 @@ describe("change-scope", () => {
     expect(select("infrastructure/event-core-postgres/native/src/lib.rs")).toBe(true);
     expect(select("deployables/corten-pilot/discovery-api/src/lib.rs")).toBe(true);
     expect(select("deployables/corten-pilot/discovery-api/README.md")).toBe(false);
+  });
+
+  it("requires the Corten pilot check when Catalog's option list changes, whose labels it tests", () => {
+    const dimensions = "bounded-contexts/catalog/features/dimensions/api/";
+    const select = (file) => classifyChanges({ changedFiles: [file], workspaces: [] }).cortenPilotCheckRequired;
+
+    expect(select(dimensions + "seed.ts")).toBe(true);
+    expect(select(dimensions + "route.ts")).toBe(false);
   });
 
   it("routes Helm chart changes through ordinary staged deployment without a docker image", () => {

@@ -1,238 +1,275 @@
-//! The account's saved payment methods (Payments' `AccountPaymentMethodsRoute`): the heading
-//! with Refresh and Add; what the last attempt did and what a setup saved; Add's secure step
-//! (marketplace's `StripeSetupCard`) when Add has started a setup; then each payment method, a
-//! card with its readiness, whether it is the default, its label, kind and when it changed, and
-//! Set default and Remove; or, with none that is not removed, the empty state with Add; and Back to
-//! Buy Cart. Each write is its own form with its attempt: an unconfirmed one holds the same attempt
-//! and says Check again, one that needs a fresh page offers only Reload.
+//! The account's saved payment methods (Payments' `AccountPaymentMethodsRoute`): what the last change
+//! did or what a setup saved, read first; Add, or its secure step once it has started a setup; then
+//! each method, a card each, with what kind it is, since when, Make default and Remove (a dialog that
+//! asks first); and last, asking the provider about them again. A removed one is not shown. With none,
+//! the empty state has Add.
 //!
-//! One column on a phone, every control at least --control-height tall and the secure step's Save
-//! as wide as the screen; from 40rem the cards are as many across as fit 18rem each, and the
-//! heading's buttons sit beside its words from 48rem.
-use corten::{
-    i18n::{DateStyle, TimeStyle, parse_timestamp},
-    prelude::*,
+//! An unconfirmed change is asked about from the message about it, whose form holds the same attempt,
+//! and the same change is off until then. A method the provider cannot charge says so and what to do
+//! instead of being offered as the default.
+use corten::prelude::*;
+use platform::{
+    buttons::{ghost, outline, primary},
+    section::Section,
+    ui::{
+        alert::{Alert, AlertEmphasis, AlertVariant},
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        empty_state::EmptyState,
+    },
 };
 
-use super::{account_home_page::humanized, stripe_paper::StripePaper};
+use super::{
+    account_frame::{AccountHeader, AskFirst, ConfirmDialog, Fact, FactList, RecordActions, day, to_account},
+    record_card::{RecordCard, RecordList},
+    stripe_paper::StripePaper,
+};
 use crate::{
     api::{PaymentMethod, SetupSession},
     app::url,
-    payment_methods::{AttemptState, FormKey, MethodInput, MethodsScreen, after_setup},
-    text::PaymentMethodsMsg,
+    auth::Viewer,
+    payment_methods::{AttemptState, FormKey, MethodInput, MethodsScreen, Outcome, SetupResult, after_setup},
+    text::{PaymentMethodsMsg, Pilot},
 };
 
-/// A payment method's kind (`paymentMethodCategoryLabel`): anything else is a card.
-fn category(t: PaymentMethodsMsg, value: &str) -> &'static str {
+/// A payment method's kind: anything Payments may add later is a card.
+fn category(p: Pilot, value: &str) -> &'static str {
     match value {
-        "bank-account" => t.bank_account(),
-        "platform-credit" => t.platform_credit(),
-        _ => t.card(),
+        "bank-account" => p.payment_methods_bank_account(),
+        "platform-credit" => p.payment_methods_credit(),
+        _ => p.payment_methods_card(),
     }
 }
 
-/// A readiness's tone (`readinessTone`).
-fn tone(value: &str) -> &'static str {
-    match value {
-        "ready" => "success",
-        "removed" => "danger",
-        "setup-required" => "warning",
-        _ => "neutral",
-    }
-}
-
-/// What an attempt's state says (`AttemptStatus`).
-fn said(t: PaymentMethodsMsg, state: AttemptState) -> &'static str {
-    match state {
-        AttemptState::Succeeded => t.attempt_succeeded(),
-        AttemptState::Refused => t.attempt_refused(),
-        AttemptState::Unconfirmed => t.attempt_unconfirmed(),
-        AttemptState::Conflict => t.attempt_conflict(),
-        AttemptState::AccountChanged => t.attempt_account_changed(),
-        AttemptState::ReauthRequired => t.attempt_reauth_required(),
+/// What came of the last change, in a tone and words. A change that was applied is said as done only
+/// once the page shows it.
+fn said(t: PaymentMethodsMsg, p: Pilot, screen: &MethodsScreen, outcome: &Outcome) -> (AlertVariant, &'static str) {
+    let shown = |id: &str| screen.active().find(|method| method.instrument_id == id);
+    match outcome.state {
+        AttemptState::Succeeded => {
+            let words = match outcome.form.split_once(':') {
+                Some(("default", id)) if shown(id).is_some_and(|m| m.is_default) => p.payment_methods_defaulted(),
+                Some(("remove", id)) if shown(id).is_none() => p.payment_methods_removed(),
+                _ => p.payment_methods_saved_soon(),
+            };
+            (AlertVariant::Success, words)
+        }
+        AttemptState::Refused => (AlertVariant::Destructive, p.payment_methods_refused()),
+        AttemptState::Unconfirmed => (AlertVariant::Warning, p.payment_methods_unconfirmed()),
+        AttemptState::Conflict => (AlertVariant::Warning, p.payment_methods_conflict()),
+        AttemptState::AccountChanged => (AlertVariant::Warning, p.payment_methods_other_account()),
+        AttemptState::ReauthRequired => (AlertVariant::Warning, t.attempt_reauth_required()),
     }
 }
 
 /// The page.
 #[component(css)]
-pub fn PaymentMethodsPage<'a>(t: PaymentMethodsMsg, screen: &'a MethodsScreen) -> impl Render {
-    let empty = screen.active().next().is_none();
-    let add = screen.outcome_of(&FormKey::Add);
+pub fn PaymentMethodsPage<'a>(t: PaymentMethodsMsg, p: Pilot, viewer: &'a Viewer, screen: &'a MethodsScreen) -> impl Render {
+    let none = screen.active().next().is_none();
+    let adds = screen.may_manage && screen.setup.is_none();
     html! {
-        <div class={Page}>
-            <header class={Header}>
-                <div class={Tight}>
-                    <p class={Eyebrow}>{t.payments()}</p>
-                    <h1 class={Title}>{t.saved_payment_methods()}</h1>
-                    <p class={Muted}>{t.manage_payment_methods()}</p>
-                </div>
-                if screen.may_manage {
-                    <div class={Actions}>
-                        <form method="post" action={url::PaymentMethods::default()}>
-                            <input type="hidden" name={MethodInput::FIELDS.intent} value="reconcile">
-                            <button type="submit" class={Button} data-tone="secondary">{t.refresh()}</button>
-                        </form>
-                        <AttemptForm t={t} screen={screen} form={FormKey::Add} label={t.add()} tone="primary" />
-                    </div>
+        <AccountHeader
+            p={p}
+            title={p.payment_methods_title()}
+            description={p.payment_methods_about()}
+            back={to_account(viewer, p)}
+        />
+        <LastChange t={t} p={p} screen={screen} />
+        if let Some(setup) = &screen.setup {
+            <Section title={p.payment_methods_add()}>
+                <PaymentSetup t={t} p={p} setup={setup} />
+            </Section>
+        }
+        if none && screen.setup.is_none() {
+            <EmptyState title={p.payment_methods_none()}>
+                <p>{p.payment_methods_none_about()}</p>
+                if adds {
+                    <AddForm p={p} screen={screen} />
                 }
-            </header>
-            <div class={Status} role="status" aria-live="polite">
-                if let Some(outcome) = add {
-                    <p class={Said} data-tone={if outcome.state == AttemptState::Succeeded { "neutral" } else { "danger" }}>
-                        {said(t, outcome.state)}
-                    </p>
-                }
-                if let Some(failed) = screen.failed {
-                    <div class={Banner} data-tone="danger" tabindex="-1" autofocus>
-                        <p class={Strong}>{t.payment_method_update_failed()}</p>
-                        if failed != t.payment_method_update_failed() {
-                            <p>{failed}</p>
-                        }
-                    </div>
-                }
-                match screen.setup_result {
-                    Some(crate::payment_methods::SetupResult::Saved) => {
-                        <div class={Banner} data-tone="success" tabindex="-1" autofocus>
-                            <p class={Strong}>{t.payment_method_saved()}</p>
-                            <p>{t.payment_method_saved_description()}</p>
-                        </div>
-                    }
-                    Some(crate::payment_methods::SetupResult::Pending) => {
-                        <div class={Banner} data-tone="warning">
-                            <p class={Strong}>{t.setup_pending()}</p>
-                            <p>{t.setup_pending_description()}</p>
-                        </div>
-                    }
-                    None => {}
-                }
-            </div>
-            if let Some(setup) = &screen.setup {
-                <PaymentSetup t={t} setup={setup} />
+            </EmptyState>
+        }
+        if !none {
+            if adds {
+                <AddForm p={p} screen={screen} />
             }
-            if empty {
-                <section class={(Card, Empty)} aria-labelledby="payment-methods-empty">
-                    <h2 id="payment-methods-empty" class={PartTitle}>{t.no_saved_payment_methods()}</h2>
-                    <p class={Muted}>{t.no_saved_payment_methods_description()}</p>
-                    if screen.may_manage {
-                        <AttemptForm t={t} screen={screen} form={FormKey::Add} label={t.add_payment_method()} tone="primary" />
-                    }
-                </section>
-            } else {
-                <ul class={Grid}>
-                    for method in &screen.methods {
-                        <MethodCard t={t} screen={screen} method={method} />
-                    }
-                </ul>
-            }
-            <section class={Section} aria-labelledby="payment-methods-checkout">
-                <h2 id="payment-methods-checkout" class={PartTitle}>{t.checkout()}</h2>
-                <p><a class={Button} data-tone="secondary" href={url::Cart::default()}>{t.back_to_buy_cart()}</a></p>
-            </section>
-        </div>
+            <RecordList id="payment-methods" title={p.payment_methods_list()} about={None}>
+                for method in screen.active() {
+                    <MethodCard p={p} screen={screen} method={method} />
+                }
+            </RecordList>
+        }
+        if !none && adds {
+            <form class={Recheck} method="post" action={url::PaymentMethods::default()}>
+                <input type="hidden" name={MethodInput::FIELDS.intent} value="reconcile">
+                <p>{p.payment_methods_recheck_about()}</p>
+                <button class={ghost()} type="submit">{p.payment_methods_recheck()}</button>
+            </form>
+        }
     }
 }
 
-/// A payment method: its readiness and the default badge, its label, kind and when it changed,
-/// and, unless it is removed, Set default (when it is not) and Remove, each with what its last
-/// attempt did.
+/// What the last change did, what a setup saved, or why neither happened. An unconfirmed change has the
+/// form that asks about it, with the same attempt, so Payments applies it once.
 #[component(css = PaymentMethodsPage)]
-fn MethodCard<'a>(t: PaymentMethodsMsg, screen: &'a MethodsScreen, method: &'a PaymentMethod) -> impl Render {
-    let readiness = humanized(&method.readiness).unwrap_or_else(|| method.readiness.clone());
-    let updated = parse_timestamp(&method.updated_at)
-        .map_or_else(|| method.updated_at.clone(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string());
-    let id = method.instrument_id.as_str();
-    let (default, remove) = (FormKey::Default(id.to_owned()), FormKey::Remove(id.to_owned()));
-    let statuses = [&default, &remove].into_iter().filter_map(|form| screen.outcome_of(form)).collect::<Vec<_>>();
-    html! {
-        <li class={Card} data-instrument={id}>
-            <p class={Badges}>
-                <span class={Badge} data-tone={tone(&method.readiness)}>{&readiness}</span>
-                if method.is_default {
-                    <span class={Badge} data-tone="accent">{t.default()}</span>
-                }
-            </p>
-            <div class={Tight}>
-                <h2 class={(PartTitle, Label)}>{&method.display_label}</h2>
-                <p class={Muted}>{category(t, &method.payment_method_category)}</p>
-                <p class={Muted}>{t.updated(&updated)}</p>
-            </div>
-            if method.readiness != "removed" && screen.may_manage {
-                <div class={Controls}>
-                    if !method.is_default {
-                        <AttemptForm t={t} screen={screen} form={default.clone()} label={t.set_default()} tone="secondary" />
-                    }
-                    <AttemptForm t={t} screen={screen} form={remove.clone()} label={t.remove()} tone="danger" />
-                </div>
-                for outcome in &statuses {
-                    <p
-                        class={Said}
-                        role="status"
-                        data-tone={if outcome.state == AttemptState::Succeeded { "neutral" } else { "danger" }}
-                    >
-                        {said(t, outcome.state)}
-                    </p>
-                }
-            }
-        </li>
-    }
-}
-
-/// One attempt's form (`AttemptForm`): a new attempt; the same one, saying Check again, after an
-/// unconfirmed answer; only Reload after a conflict or a changed account, which draws new ones.
-#[component(css = PaymentMethodsPage)]
-fn AttemptForm<'a>(t: PaymentMethodsMsg, screen: &'a MethodsScreen, form: FormKey, label: &'a str, tone: &'a str) -> impl Render {
+fn LastChange<'a>(t: PaymentMethodsMsg, p: Pilot, screen: &'a MethodsScreen) -> impl Render {
+    let asked = screen.outcome.as_ref().filter(|outcome| outcome.state == AttemptState::Unconfirmed);
+    let (intent, instrument) = asked.map_or(("add", None), |outcome| match outcome.form.split_once(':') {
+        Some((intent, id)) => (intent, Some(id)),
+        None => ("add", None),
+    });
     let f = MethodInput::FIELDS;
-    let outcome = screen.outcome_of(form);
-    let state = outcome.map(|o| o.state);
-    let (intent, instrument) = match &form {
+    html! {
+        if let Some(outcome) = &screen.outcome {
+            let (variant, words) = said(t, p, screen, outcome);
+            <div class={Said} tabindex="-1" autofocus>
+                <Alert variant={variant} emphasis={AlertEmphasis::Soft}>
+                    <strong>{words}</strong>
+                    if let Some(asked) = asked {
+                        <form method="post" action={url::PaymentMethods::default()}>
+                            <input type="hidden" name={f.intent} value={intent}>
+                            <input type="hidden" name={f.account_id} value={&screen.account_id}>
+                            if let Some(id) = instrument {
+                                <input type="hidden" name={f.instrument_id} value={id}>
+                            }
+                            <input type="hidden" name={f.attempt} value={&asked.attempt}>
+                            <button class={outline()} type="submit">{p.payment_methods_check_again()}</button>
+                        </form>
+                    }
+                </Alert>
+            </div>
+        }
+        if let Some(failed) = screen.failed {
+            <div class={Said} tabindex="-1" autofocus>
+                <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}><strong>{failed}</strong></Alert>
+            </div>
+        }
+        match screen.setup_result {
+            Some(SetupResult::Saved) => {
+                <div class={Said} tabindex="-1" autofocus>
+                    <Alert variant={AlertVariant::Success} emphasis={AlertEmphasis::Soft}>
+                        <strong>{p.payment_methods_added()}</strong>
+                    </Alert>
+                </div>
+            }
+            Some(SetupResult::Pending) => {
+                <div class={Said} role="status">
+                    <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}>
+                        if screen.watching {
+                            <strong>{p.payment_methods_adding()}</strong>
+                            <p>{p.payment_methods_adding_about()}</p>
+                        } else {
+                            <strong>{p.payment_methods_not_added_yet()}</strong>
+                            <p>{p.payment_methods_not_added_yet_about()}</p>
+                        }
+                    </Alert>
+                </div>
+            }
+            None => {}
+        }
+    }
+}
+
+/// Add, which answers with its secure step. Off while an earlier Add is not confirmed.
+#[component(css = PaymentMethodsPage)]
+fn AddForm<'a>(p: Pilot, screen: &'a MethodsScreen) -> impl Render {
+    html! {
+        <form method="post" action={url::PaymentMethods::default()}>
+            <Change screen={screen} form={&FormKey::Add} />
+            <button class={primary()} type="submit" disabled={screen.held(&FormKey::Add)}>{p.payment_methods_add()}</button>
+        </form>
+    }
+}
+
+/// A change's hidden fields: which one, the account the page was drawn for, the payment method and a
+/// new attempt.
+#[component(css = PaymentMethodsPage)]
+fn Change<'a>(screen: &'a MethodsScreen, form: &'a FormKey) -> impl Render {
+    let f = MethodInput::FIELDS;
+    let (intent, instrument) = match form {
         FormKey::Add => ("add", None),
         FormKey::Default(id) => ("default", Some(id.as_str())),
         FormKey::Remove(id) => ("remove", Some(id.as_str())),
     };
     html! {
-        match state {
-            Some(AttemptState::Conflict | AttemptState::AccountChanged | AttemptState::ReauthRequired) => {
-                <a class={Button} data-tone="secondary" href={url::PaymentMethods::default()}>{t.reload()}</a>
-            }
-            _ => {
-                <form class={Inline} method="post" action={url::PaymentMethods::default()}>
-                    <input type="hidden" name={f.intent} value={intent}>
-                    <input type="hidden" name={f.account_id} value={&screen.account_id}>
-                    if let Some(id) = instrument {
-                        <input type="hidden" name={f.instrument_id} value={id}>
-                    }
-                    match outcome.filter(|o| o.state == AttemptState::Unconfirmed) {
-                        Some(unconfirmed) => {
-                            <input type="hidden" name={f.attempt} value={&unconfirmed.attempt}>
-                            <button type="submit" class={Button} data-tone={tone}>{t.check_again()}</button>
-                        }
-                        None => {
-                            {SubmitKey::field(f.attempt)}
-                            <button type="submit" class={Button} data-tone={tone}>{label}</button>
-                        }
-                    }
-                </form>
-            }
+        <input type="hidden" name={f.intent} value={intent}>
+        <input type="hidden" name={f.account_id} value={&screen.account_id}>
+        if let Some(id) = instrument {
+            <input type="hidden" name={f.instrument_id} value={id}>
         }
+        {SubmitKey::field(f.attempt)}
+    }
+}
+
+/// A payment method: what it is, since when, and what can be done with it.
+#[component(css = PaymentMethodsPage)]
+fn MethodCard<'a>(p: Pilot, screen: &'a MethodsScreen, method: &'a PaymentMethod) -> impl Render {
+    let id = method.instrument_id.as_str();
+    let name = method.display_label.as_str();
+    let ready = method.readiness == "ready";
+    let (default, remove) = (FormKey::Default(id.to_owned()), FormKey::Remove(id.to_owned()));
+    let dialog = format!("remove-payment-method-{id}");
+    let title = p.payment_methods_remove_title(name).to_string();
+    let badges = html! {
+        if method.is_default {
+            <span class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Soft }}>{p.payment_methods_default()}</span>
+        }
+        if !ready {
+            <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>{p.payment_methods_unusable()}</span>
+        }
+    };
+    html! {
+        <RecordCard name={name} retired={false} badges={badges}>
+            <FactList>
+                <Fact name={p.payment_methods_kind()} value={category(p, &method.payment_method_category)} />
+                <Fact name={p.payment_methods_added_on()} value={&day(p, &method.created_at)} />
+            </FactList>
+            if !ready {
+                <p>{p.payment_methods_unusable_about()}</p>
+            }
+            if screen.may_manage {
+                <RecordActions>
+                    if ready && !method.is_default {
+                        <form method="post" action={url::PaymentMethods::default()}>
+                            <Change screen={screen} form={&default} />
+                            <button class={outline()} type="submit" disabled={screen.held(&default)}>
+                                {p.payment_methods_make_default()}
+                            </button>
+                        </form>
+                    }
+                    <AskFirst id={&dialog} label={p.payment_methods_remove()} />
+                </RecordActions>
+                <ConfirmDialog
+                    p={p}
+                    id={&dialog}
+                    title={&title}
+                    text={p.payment_methods_remove_about()}
+                    action={url::PaymentMethods::default()}
+                    confirm={p.payment_methods_remove()}
+                    held={screen.held(&remove)}
+                >
+                    <Change screen={screen} form={&remove} />
+                </ConfirmDialog>
+            }
+        </RecordCard>
     }
 }
 
 /// Add's secure step (`StripeSetupCard`): Stripe's fields, mounted by the script with the setup's
-/// secret, and Save payment method (off until they are ready); a provider's own page is a link.
+/// secret, and Save payment method (off until they are ready); a provider's own page is a link. Cancel
+/// goes back to the page without saving anything.
 #[component(css = PaymentMethodsPage, js)]
-pub fn PaymentSetup<'a>(t: PaymentMethodsMsg, setup: &'a SetupSession) -> impl Render {
+pub fn PaymentSetup<'a>(t: PaymentMethodsMsg, p: Pilot, setup: &'a SetupSession) -> impl Render {
     let stripe = setup.processor_client_secret.as_deref().zip(setup.processor_publishable_key.as_deref());
     let (fields, skeleton, error, error_text, processing, save) = refs();
     let parts = js::Parts { fields, skeleton, error, error_text, processing, save };
     let after = after_setup(setup);
+    let cancel = move || {
+        html! { <a class={ghost()} href={url::PaymentMethods::default()}>{p.payment_methods_cancel()}</a> }
+    };
     html! {
-        <section class={Section} aria-labelledby="payment-setup-title">
-            <h2 id="payment-setup-title" class={PartTitle}>{t.add_payment_method()}</h2>
-            <div class={Card}>
-                <p><span class={Badge} data-tone="accent">{t.step_secure_payment()}</span></p>
-                <p>{t.manage_payment_methods()}</p>
+            <div class={Setup}>
                 match stripe {
                     Some((secret, key)) => {
+                        <p>{p.payment_methods_secure()}</p>
                         <div class={(Provider, StripePaper {})} data-theme="light" aria-busy="true">
                             <div ref={skeleton} class={Skeleton} aria-hidden="true"></div>
                             <div
@@ -241,37 +278,47 @@ pub fn PaymentSetup<'a>(t: PaymentMethodsMsg, setup: &'a SetupSession) -> impl R
                                 on:connect={js::mount(target, parts, key, secret, t.step_stripe_could_not_load(), signal)}
                             ></div>
                         </div>
-                        <noscript><p class={Muted}>{t.step_stripe_can_only_load_in_the()}</p></noscript>
-                        <div ref={error} class={Banner} data-tone="danger" role="alert" hidden>
-                            <p class={Strong}>{t.step_payment_issue()}</p>
-                            <p ref={error_text}></p>
+                        <noscript><p>{t.step_stripe_can_only_load_in_the()}</p></noscript>
+                        <div ref={error} hidden>
+                            <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
+                                <strong>{p.payment_methods_not_added()}</strong>
+                                <p ref={error_text}></p>
+                            </Alert>
                         </div>
-                        <div ref={processing} class={Banner} data-tone="info" role="status" hidden>
-                            <p class={Strong}>{t.step_payment_in_progress()}</p>
-                            <p>{t.step_the_payment_is_being_updated_by()}</p>
+                        <div ref={processing} role="status" hidden>
+                            <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}>
+                                <strong>{p.payment_methods_adding()}</strong>
+                            </Alert>
                         </div>
-                        <button
-                            ref={save}
-                            type="button"
-                            class={(Button, Wide)}
-                            disabled
-                            on:click={js::save(parts, &after, t.step_the_secure_processor_could_not_complete(), t.step_stripe_is_still_loading(), t.step_confirming_payment(), t.step_processing_payment())}
-                        >
-                            {t.save()}
-                        </button>
+                        <RecordActions>
+                            <button
+                                ref={save}
+                                type="button"
+                                class={primary()}
+                                disabled
+                                on:click={js::save(parts, &after, t.step_the_secure_processor_could_not_complete(), t.step_stripe_is_still_loading(), p.payment_methods_saving(), p.payment_methods_saving())}
+                            >
+                                {t.save()}
+                            </button>
+                            {cancel()}
+                        </RecordActions>
                     }
                     None => {
                         if let Some(redirect) = &setup.processor_redirect_url {
-                            <p><a class={(Button, Wide)} href={redirect.as_str()}>{t.step_continue_to_secure_checkout()}</a></p>
+                            <p>{p.payment_methods_secure_elsewhere()}</p>
+                            <RecordActions>
+                                <a class={primary()} href={redirect.as_str()}>{p.payment_methods_secure_continue()}</a>
+                                {cancel()}
+                            </RecordActions>
                         } else {
-                            <div class={Banner} data-tone="danger" role="alert">
-                                <p class={Strong}>{t.step_payment_issue()}</p>
+                            <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
+                                <strong>{p.payment_methods_not_added()}</strong>
                                 <p>{t.step_stripe_could_not_load()}</p>
-                            </div>
+                            </Alert>
+                            <RecordActions>{cancel()}</RecordActions>
                         }
                     }
                 }
             </div>
-        </section>
     }
 }

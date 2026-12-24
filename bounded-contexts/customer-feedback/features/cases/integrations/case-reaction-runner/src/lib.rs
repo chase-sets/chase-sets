@@ -195,12 +195,13 @@ impl FollowUp {
     }
 }
 
-/// What the two reactions read of `FeedbackCase`. A member that may have been
+/// What the two reactions and `Delivery` read of `FeedbackCase`. A member that may have been
 /// stored undefined is an `Option`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Case {
     id: String,
     invitation: Option<Value>,
+    subject: Option<Value>,
     consent: Map<String, Value>,
     /// `disposition === "redacted"`
     redacted: bool,
@@ -231,14 +232,18 @@ pub fn fold(history: &[Fact]) -> Result<Option<Case>, Stop> {
 fn evolve(case: Option<Case>, event: &Fact) -> Result<Case, Stop> {
     let data = &event.payload;
     if event.kind == OPENED {
-        let source = data.get("sourceResponse").and_then(Value::as_object);
+        let source = data
+            .get("sourceResponse")
+            .and_then(Value::as_object)
+            .ok_or(Stop::Shape)?;
         return Ok(Case {
             id: data
                 .get("caseId")
                 .and_then(Value::as_str)
                 .ok_or(Stop::Shape)?
                 .to_owned(),
-            invitation: source.ok_or(Stop::Shape)?.get("invitationId").cloned(),
+            invitation: source.get("invitationId").cloned(),
+            subject: source.get("subjectAccountId").cloned(),
             consent: data
                 .get("consent")
                 .and_then(Value::as_object)
@@ -642,6 +647,31 @@ fn usable(consent: &Map<String, Value>) -> bool {
         && !falsy(consent.get("subjectAccountId"))
         && is(consent.get("purpose"), CASE_FOLLOW_UP)
         && is(consent.get("applicability"), THIS_RESPONSE)
+}
+
+/// A follow-up's notification, about to be sent.
+#[derive(Clone, Copy, Debug)]
+pub struct Delivery<'a> {
+    pub recipient: Option<&'a Value>,
+    pub channel: Option<&'a Value>,
+    pub template: Option<&'a Value>,
+    pub consent_version: &'a str,
+}
+
+impl Delivery<'_> {
+    /// `createFeedbackNotificationDeliveryGuard` for the case as it is now. It
+    /// also asks for a disposition that allows a follow-up, which one that is
+    /// still requested has: setting any other cancels it, and none is requested
+    /// under one.
+    pub fn allowed(&self, case: &Case) -> Result<bool, Stop> {
+        Ok(is(case.consent.get("status"), "granted")
+            && is(case.consent.get("version"), self.consent_version)
+            && case.consent.get("grantedAt") != Some(&Value::Null)
+            && case.follow_up == FollowUp::Requested
+            && same(self.recipient, case.subject.as_ref())?
+            && same(self.channel, case.channel.as_ref())?
+            && same(self.template, case.template.as_ref())?)
+    }
 }
 
 fn follow_up(data: &Value, case: &Case, at: &str) -> Result<Vec<Decision>, Stop> {

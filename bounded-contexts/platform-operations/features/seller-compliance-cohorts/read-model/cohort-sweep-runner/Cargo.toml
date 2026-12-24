@@ -1,0 +1,27 @@
+[package]
+name = "chase-sets-platform-operations-cohort-sweep-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-projection-runner/native-postgres",
+  "dep:chase-sets-event-core-postgres-read-model",
+  "dep:tokio",
+  "dep:tokio-postgres",
+  "dep:url",
+]
+
+[dependencies]
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+chase-sets-event-core-postgres-read-model = { path = "../../../../../../infrastructure/event-core-postgres/native-read-model", optional = true }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tokio = { version = "1", features = ["rt", "macros", "time"], optional = true }
+tokio-postgres = { version = "0.7", optional = true }
+url = { version = "2", optional = true }
+
+[[example]]
+name = "platform_operations_cohort_sweep_runner_parity"
+required-features = ["native-postgres"]

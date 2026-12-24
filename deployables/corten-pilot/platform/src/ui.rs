@@ -26,10 +26,12 @@ pub mod icon;
 pub mod input;
 pub mod input_group;
 pub mod meter;
+pub mod missing_picture;
 pub mod motion;
 pub mod nav_bar;
 pub mod orientation;
 pub mod pagination;
+pub mod phone_summary;
 pub mod popover;
 pub mod progress;
 pub mod radio_group;
@@ -72,12 +74,14 @@ pub const COMPONENTS: &[Component] = &[
     input::Input,
     input_group::InputGroup,
     meter::Meter,
+    missing_picture::MissingPicture,
     motion::Motion,
     motion::gesture::COMPONENT,
     motion::page::COMPONENT,
     nav_bar::NavBar,
     orientation::OrientationRail,
     pagination::Pagination,
+    phone_summary::PhoneSummary,
     popover::Popover,
     progress::Progress,
     radio_group::RadioGroup,

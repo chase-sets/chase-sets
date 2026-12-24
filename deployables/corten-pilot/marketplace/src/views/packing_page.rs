@@ -13,7 +13,7 @@ use corten::{
 };
 use corten_ui::CopyButton;
 
-use super::{listing_page::options, order_page::display_reference};
+use super::{order_page::display_reference, product_options::options, shipment_page::speed};
 use crate::{
     api::{AddressSnapshot, ShipmentDetail, ShipmentLine},
     app::url,
@@ -25,6 +25,7 @@ use platform::{
     search::{SearchBox, SearchGlyph},
     theme::gap_1,
     ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
         progress::{Progress as KitProgress, ProgressSize, ProgressTone},
         stack::{Gap, StackStart},
         steps::{Step as KitStep, StepState, Steps as KitSteps, StepsLayout},
@@ -77,22 +78,14 @@ pub(super) fn status_label(t: ShipmentsMsg, status: &str) -> String {
 }
 
 /// A status's badge tone (`statusTone`).
-fn status_tone(status: &str) -> &'static str {
+fn status_tone(status: &str) -> BadgeTone {
     match status {
-        "packing" | "awaiting-label" | "label-attached" | "dispatched" => "accent",
-        "delivered" => "success",
-        "cancelled" => "danger",
-        "returned" | "exception" => "warning",
-        _ => "neutral",
+        "packing" | "awaiting-label" | "label-attached" | "dispatched" => BadgeTone::Primary,
+        "delivered" => BadgeTone::Success,
+        "cancelled" => BadgeTone::Destructive,
+        "returned" | "exception" => BadgeTone::Warning,
+        _ => BadgeTone::Neutral,
     }
-}
-
-/// "{quantity} items across {lines} lines" (`itemCountLabel`).
-fn item_count(t: ShipmentsMsg, quantity: u64, lines: u64) -> String {
-    let item = if quantity == 1 { t.packing_item() } else { t.packing_items_label() };
-    let line = if lines == 1 { t.packing_line() } else { t.packing_lines() };
-    t.packing_item_count(crate::text::shipments_msg::PackingItemCount { quantity, item_label: item, lines, line_label: line })
-        .to_string()
 }
 
 /// Where it goes, a line each (`addressLines`). The API's snapshot may be empty (`{}`), so each
@@ -277,7 +270,7 @@ fn PackingView<'a>(
                 <aside class={Rail} aria-labelledby="packing-details">
                     <div class={(StackStart { gap: Gap::App }, gap_1())}>
                         <h2 id="packing-details" class={SectionTitle}>{t.packing_shipment_details()}</h2>
-                        <p class={Muted}>{item_count(t, s.total_quantity, s.line_count)}</p>
+                        <p class={Muted}>{p.shipment_items(s.total_quantity)}</p>
                     </div>
                     <Details t={t} p={p} s={s} />
                 </aside>
@@ -516,7 +509,7 @@ fn LineItem<'a>(
                     }
                     <ul class={Chips}>
                         for option in options(summary) {
-                            <li class={Chip}>{option}</li>
+                            <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</li>
                         }
                     </ul>
                 </div>
@@ -670,7 +663,11 @@ fn Details<'a>(t: ShipmentsMsg, p: Pilot, s: &'a ShipmentDetail) -> impl Render 
                     </div>
                     <div>
                         <dt>{t.packing_status()}</dt>
-                        <dd><span class={Badge} data-tone={status_tone(&s.status)}>{status_label(t, &s.status)}</span></dd>
+                        <dd>
+                            <span class={Badge { tone: status_tone(&s.status), emphasis: BadgeEmphasis::Soft }}>
+                                {status_label(t, &s.status)}
+                            </span>
+                        </dd>
                     </div>
                     <div>
                         <dt>{t.packing_buyer()}</dt>
@@ -678,11 +675,11 @@ fn Details<'a>(t: ShipmentsMsg, p: Pilot, s: &'a ShipmentDetail) -> impl Render 
                     </div>
                     <div>
                         <dt>{t.packing_shipping_option()}</dt>
-                        <dd>{&s.shipping_option}</dd>
+                        <dd>{speed(p, &s.shipping_option)}</dd>
                     </div>
                     <div>
                         <dt>{t.packing_items()}</dt>
-                        <dd>{item_count(t, s.total_quantity, s.line_count)}</dd>
+                        <dd>{p.shipment_items(s.total_quantity)}</dd>
                     </div>
                 </dl>
             </div>
@@ -732,7 +729,7 @@ pub fn ShipmentPending(t: ShipmentsMsg) -> impl Render {
 
 #[cfg(test)]
 mod tests {
-    use super::{address_lines, status_tone};
+    use super::{BadgeTone, address_lines, status_tone};
     use crate::api::AddressSnapshot;
 
     #[test]
@@ -753,8 +750,8 @@ mod tests {
 
     #[test]
     fn a_status_reads_as_marketplace_tones_it() {
-        assert_eq!(status_tone("packing"), "accent");
-        assert_eq!(status_tone("cancelled"), "danger");
-        assert_eq!(status_tone("awaiting-package"), "neutral");
+        assert_eq!(status_tone("packing"), BadgeTone::Primary);
+        assert_eq!(status_tone("cancelled"), BadgeTone::Destructive);
+        assert_eq!(status_tone("awaiting-package"), BadgeTone::Neutral);
     }
 }

@@ -148,6 +148,33 @@ describe("settlement payout domain", () => {
     ).toEqual([]);
   });
 
+  it.each([null, "in-transit", "completed"] as const)(
+    "is not failed by a report that names another provider payout (%s)",
+    (status) => {
+      const at = "2026-04-02T00:01:00.000Z";
+      const step = (state: typeof initialPayoutState, command: Parameters<typeof decidePayout>[1]) =>
+        decidePayout(state, command).reduce(evolvePayout, state);
+      let state = step(initialPayoutState, {
+        type: "RequestPayout",
+        payoutId: "pyo_1" as never,
+        accountId: "acc_seller" as never,
+        requestedAmount: "25.00",
+        feeAmount: "1.00",
+        netAmount: "24.00",
+        currencyCode: "usd",
+        requestedAt: "2026-04-02T00:00:00.000Z",
+      });
+      state = step(state, { type: "RecordPayoutProviderReferences", providerPayoutReference: "po_1", recordedAt: at });
+      if (status) state = step(state, { type: "MarkPayoutInTransit", sentAt: at });
+      if (status === "completed") state = step(state, { type: "CompletePayout", completedAt: at });
+
+      const fail = (providerPayoutReference: string) =>
+        decidePayout(state, { type: "FailPayout", providerPayoutReference, failedAt: "2026-04-05T00:00:00.000Z" });
+      expect(() => fail("po_other")).toThrow("names another provider payout");
+      expect(fail("po_1")).toMatchObject([{ type: "settlement.payout.failed" }]);
+    },
+  );
+
   it("rejects completion after failure", () => {
     const failedState = [
       {

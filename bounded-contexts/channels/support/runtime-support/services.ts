@@ -214,6 +214,7 @@ export function isChannelsServices(value: unknown): value is ChannelsServices {
     isObject(Reflect.get(value, "fulfillmentObservations")) &&
     typeof Reflect.get(Reflect.get(value, "fulfillmentObservations"), "shippingAddresses") === "function" &&
     isObject(manualSync) &&
+    typeof Reflect.get(manualSync, "resumeEndedRuns") === "function" &&
     isObject(connectorFeed) &&
     typeof Reflect.get(connectorFeed, "readConnectorLivenessAuthority") === "function" &&
     typeof Reflect.get(connectorFeed, "readConnectorLivenessAuthorityInTransaction") === "function" &&

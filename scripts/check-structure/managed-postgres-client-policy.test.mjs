@@ -511,6 +511,12 @@ describe("managed Postgres Rust client recognition", () => {
     "src/postgres/realtime.rs",
     "src/postgres/measures.rs",
     "src/postgres/job.rs",
+    "src/postgres/sweeps.rs",
+    "src/postgres/drain.rs",
+    "src/postgres/tasks.rs",
+    "src/postgres/handoffs.rs",
+    "src/postgres/terminal_recovery.rs",
+    "src/postgres/steps.rs",
     "src/postgres/group.rs",
     "src/postgres/group_recovery.rs",
   ];
@@ -643,6 +649,12 @@ describe("managed Postgres Rust client recognition", () => {
   const hostTests = hostDir + "/src/projections/tests.rs";
   const hostShared = hostDir + "/src/projections/shared.rs";
   const hostJobs = hostDir + "/src/projections/jobs.rs";
+  const hostRetention = hostDir + "/src/projections/retention.rs";
+  const hostRetentionExample = hostDir + "/examples/retention_sweeps_runner_parity.rs";
+  const hostDurableJobs = hostDir + "/src/projections/durable_jobs.rs";
+  const hostDurableJobsExample = hostDir + "/examples/durable_job_retention_runner_parity.rs";
+  const hostWorkSignals = hostDir + "/src/projections/work_signals.rs";
+  const hostWorkSignalsExample = hostDir + "/examples/work_signal_cleanup_runner_parity.rs";
   // The host library that compiles the registry for both binaries.
   const hostLib = hostDir + "/src/lib.rs";
   // The census binary that includes the registry to rebuild groups into a disposable target.
@@ -652,10 +664,25 @@ describe("managed Postgres Rust client recognition", () => {
     const manifest = readFileSync(new URL("../../" + hostManifest, import.meta.url), "utf8");
     return registered.filter(({ crate }) => new RegExp(String.raw`^${crate} = `, "mu").test(manifest));
   };
+  const hostSources = [
+    hostMain,
+    hostConfig,
+    hostTests,
+    hostShared,
+    hostJobs,
+    hostRetention,
+    hostRetentionExample,
+    hostDurableJobs,
+    hostDurableJobsExample,
+    hostWorkSignals,
+    hostWorkSignalsExample,
+    hostCensus,
+    hostLib,
+  ];
   function hostFiles() {
     const files = { ...searchWriterFiles(), ...pickerWriterFiles(), ...allocationWriterFiles() };
     for (const writer of hostRegistered()) Object.assign(files, registeredFiles(writer));
-    for (const path of [hostManifest, hostMain, hostConfig, hostTests, hostShared, hostJobs, hostCensus, hostLib])
+    for (const path of [hostManifest, ...hostSources])
       files[path] = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
     return files;
   }
@@ -667,8 +694,7 @@ describe("managed Postgres Rust client recognition", () => {
     const ok = scanNativeFixture(files);
     expect(managedPostgresClientPolicyFailures(ok)).toEqual([]);
     expect(member(ok, hostManifest)?.class).toBe("rust-bound-writer-manifest");
-    for (const path of [hostMain, hostConfig, hostTests, hostShared, hostJobs, hostCensus, hostLib])
-      expect(member(ok, path)?.class).toBe("rust-validated-seam-writer");
+    for (const path of hostSources) expect(member(ok, path)?.class).toBe("rust-validated-seam-writer");
     const other = hostDir + "/src/bin/other.rs";
     const extra = scanNativeFixture({ ...files, [other]: files[hostMain] });
     expect(managedPostgresClientPolicyFailures(extra)).toEqual(["indeterminate-members"]);

@@ -1,5 +1,5 @@
 //! The seller's list of listings (marketplace's `MarketplaceListingListPage` and
-//! `TimeAwayCapacityCard`): the header with Create Listing and Advanced import, what a write was
+//! `TimeAwayCapacityCard`): the header with Create listing and Import inventory, what a write was
 //! refused for, the time away and order capacity card, the listings' counts, the seller's
 //! reliability, the filters as a GET form with the applied ones as chips, the listings (each with
 //! a box for Pause selected and Withdraw selected), a page at a time as links, and the fee lock
@@ -22,12 +22,13 @@ use platform::{
     theme::gap_3,
     ui::stack::{Gap, Stack as KitStack},
     ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
         icon::Icon,
         motion::{Effect, Motion},
     },
 };
 
-use super::listing_page::options;
+use super::product_options::options;
 use crate::{
     api::{FeeLockRow, ListingPage, ListingRow, SellerMetrics, StatusCounts},
     app::url,
@@ -78,19 +79,25 @@ fn when(t: SellerListingsMsg, at: Option<&str>) -> String {
     }
 }
 
-/// The fee, net and credit in one line (`renderFeeSummary`).
-fn fee_summary(t: SellerListingsMsg, row: &ListingRow) -> String {
+/// What a sale pays after its fee, and how much of the price the seller puts toward the buyer's
+/// shipping and order protection, each on its own line.
+fn fee_lines(t: SellerListingsMsg, p: Pilot, row: &ListingRow) -> Vec<String> {
     if row.marketplace_sales_fee_unit_amount.is_none() && row.seller_net_unit_amount.is_none() {
-        return t.list_fee_quote_unavailable().to_owned();
+        return vec![t.list_fee_quote_unavailable().to_owned()];
     }
     let currency = row.price_currency_code.as_deref();
     let bps = row.shipping_allowance_percentage_bps.unwrap_or_default();
-    [
-        t.list_marketplace_fee_summary(&money(t, row.marketplace_sales_fee_unit_amount.as_deref(), currency)).to_string(),
-        t.list_net_summary(&money(t, row.seller_net_unit_amount.as_deref(), currency)).to_string(),
-        t.list_buyer_shipping_credit_summary(&t.percent(Decimal::new(i128::from(bps), 4), 2).to_string()).to_string(),
-    ]
-    .join(". ")
+    let mut lines = vec![
+        p.seller_listings_net_after_fee(crate::text::pilot::SellerListingsNetAfterFee {
+            net: &money(t, row.seller_net_unit_amount.as_deref(), currency),
+            fee: &money(t, row.marketplace_sales_fee_unit_amount.as_deref(), currency),
+        })
+        .to_string(),
+    ];
+    if bps > 0 {
+        lines.push(t.list_buyer_shipping_credit_summary(&t.percent(Decimal::new(i128::from(bps), 4), 2).to_string()).to_string());
+    }
+    lines
 }
 
 /// Which terms priced the listing (`termsSource`).
@@ -112,12 +119,12 @@ fn status(p: Pilot, status: &str) -> &str {
     }
 }
 
-fn tone(status: &str) -> &'static str {
+fn tone(status: &str) -> BadgeTone {
     match status {
-        "active" => "accent",
-        "paused" => "warning",
-        "withdrawn" => "danger",
-        _ => "neutral",
+        "active" => BadgeTone::Primary,
+        "paused" => BadgeTone::Warning,
+        "withdrawn" => BadgeTone::Destructive,
+        _ => BadgeTone::Neutral,
     }
 }
 
@@ -151,12 +158,21 @@ fn language(t: SellerListingsMsg, code: &str) -> &str {
     }
 }
 
-/// A rate from 0 to 1 as a percentage with at most one decimal (`formatBehavioralMetricRate`), or
-/// "Not enough orders yet" while there is nothing to divide by.
-fn rate(t: SellerListingsMsg, rate: Option<&str>) -> String {
-    match rate.and_then(Decimal::parse) {
-        Some(rate) => t.percent(rate, 1).to_string(),
-        None => t.list_not_enough_orders_yet().to_owned(),
+/// One measure: a rate from 0 to 1 as a percentage with at most one decimal
+/// (`formatBehavioralMetricRate`) over what it counts, or "Not enough orders yet" alone while
+/// there is nothing to divide by.
+#[component(css = SellerListingsPage)]
+fn Rate<'a>(t: SellerListingsMsg, label: &'a str, value: Option<&'a str>, counted: &'a str) -> impl Render {
+    html! {
+        <div>
+            <dt>{label}</dt>
+            if let Some(value) = value.and_then(Decimal::parse) {
+                <dd class={Big}>{t.percent(value, 1)}</dd>
+                <dd class={Hint}>{counted}</dd>
+            } else {
+                <dd class={Muted}>{t.list_not_enough_orders_yet()}</dd>
+            }
+        </div>
     }
 }
 
@@ -193,10 +209,18 @@ pub fn SellerListingsPage<'a>(
         || matches!((screen.open_orders, screen.capacity.max_open_orders), (Some(open), Some(cap)) if open >= cap);
     let live = url::SellerListingsLive { place: filters.here().place };
     let (here, clear) = (screen.action.href(), filters.here().href());
+    let names: Vec<(&str, &str)> =
+        screen.page.items.iter().filter_map(|l| Some((l.listing_id.as_str(), l.item_title.as_deref()?))).collect();
     html! {
         <div class={Motion {effect: Effect::Controls}}>
             if let Some(recovery) = &screen.recovery {
-                <ListingRecoveryNotice t={r} recovery={recovery} here={&here} clear={&clear} />
+                <ListingRecoveryNotice t={r} recovery={recovery} names={&names} here={&here} clear={&clear} />
+            }
+            if screen.unsent {
+                <div class={Banner} data-tone="warning" role="status">
+                    <p class={Strong}>{p.listing_page_unsent_title()}</p>
+                    <p>{p.listing_page_unsent()}</p>
+                </div>
             }
             <header class={Header}>
                 <div class={Heading}>
@@ -224,7 +248,9 @@ pub fn SellerListingsPage<'a>(
                 <summary>
                     <Icon glyph={glyphs::SETTINGS} />
                     <span id="time-away-title">{t.list_time_away_and_order_capacity()}</span>
-                    <span class={Badge} data-tone={if available { "success" } else { "warning" }}>
+                    <span
+                        class={Badge { tone: if available { BadgeTone::Success } else { BadgeTone::Warning }, emphasis: BadgeEmphasis::Soft }}
+                    >
                         {if available {t.list_listings_available()} else {t.list_listings_unavailable()}}
                     </span>
                     <Icon glyph={glyphs::CHEVRON_DOWN} />
@@ -257,9 +283,8 @@ pub fn SellerListingsPage<'a>(
             <section
                 class={(Section, Surface { elevation: Elevation::Flush })}
                 data-surface-role="seller-fee-report"
-                aria-labelledby="fee-report-title"
+                aria-label={t.list_fee_lock_report()}
             >
-                <h2 id="fee-report-title" class={PartTitle}>{t.list_fee_lock_report()}</h2>
                 <FeeReport t={t} p={p} fees={&screen.fees} />
             </section>
             // The counts, the rows and the report again on each change to the account's listings
@@ -298,7 +323,9 @@ fn AvailabilityPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> imp
     html! {
         <div class={(KitStack { gap: Gap::App }, gap_3(), Stack)}>
             <p class={Badges}>
-                <span class={Badge} data-tone={if available { "success" } else { "warning" }}>
+                <span
+                    class={Badge { tone: if available { BadgeTone::Success } else { BadgeTone::Warning }, emphasis: BadgeEmphasis::Soft }}
+                >
                     if available {
                         {t.list_listings_available()}
                     } else {
@@ -614,7 +641,7 @@ fn Health<'a>(t: SellerListingsMsg, counts: &'a StatusCounts, filters: &'a Filte
                                 <Icon glyph={glyphs::CHEVRON_RIGHT} />
                             </a>
                         </dt>
-                        <dd class={Big}>{count}</dd>
+                        <dd class={Big}>{t.number(count)}</dd>
                         <dd class={Hint} id={format!("listing-status-{status}")}>{hint}</dd>
                     </div>
                 }
@@ -633,21 +660,24 @@ fn Reliability<'a>(t: SellerListingsMsg, metrics: &'a SellerMetrics) -> impl Ren
                 <p class={Muted}>{t.list_seller_reliability_description(metrics.window_days)}</p>
             </div>
             <dl class={Metrics}>
-                <div>
-                    <dt>{t.list_on_time_shipment_rate()}</dt>
-                    <dd class={Big}>{rate(t, metrics.on_time_shipment_rate.as_deref())}</dd>
-                    <dd class={Hint}>{t.list_on_time_shipment_rate_detail(metrics.shipments_dispatched_count)}</dd>
-                </div>
-                <div>
-                    <dt>{t.list_cancellation_rate()}</dt>
-                    <dd class={Big}>{rate(t, metrics.cancellation_rate.as_deref())}</dd>
-                    <dd class={Hint}>{t.list_cancellation_rate_detail(metrics.orders_created_count)}</dd>
-                </div>
-                <div>
-                    <dt>{t.list_dispute_rate()}</dt>
-                    <dd class={Big}>{rate(t, metrics.dispute_rate.as_deref())}</dd>
-                    <dd class={Hint}>{t.list_dispute_rate_detail(metrics.orders_created_count)}</dd>
-                </div>
+                <Rate
+                    t={t}
+                    label={t.list_on_time_shipment_rate()}
+                    value={metrics.on_time_shipment_rate.as_deref()}
+                    counted={&t.list_on_time_shipment_rate_detail(metrics.shipments_dispatched_count).to_string()}
+                />
+                <Rate
+                    t={t}
+                    label={t.list_cancellation_rate()}
+                    value={metrics.cancellation_rate.as_deref()}
+                    counted={&t.list_cancellation_rate_detail(metrics.orders_created_count).to_string()}
+                />
+                <Rate
+                    t={t}
+                    label={t.list_dispute_rate()}
+                    value={metrics.dispute_rate.as_deref()}
+                    counted={&t.list_dispute_rate_detail(metrics.orders_created_count).to_string()}
+                />
             </dl>
         </section>
     }
@@ -823,12 +853,14 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
         <div class={Main}>
             <p class={Strong}>{title}</p>
             <p class={Badges}>
-                <span class={Badge} data-tone={tone(&row.status)}>{status(p, &row.status)}</span>
+                <span class={Badge { tone: tone(&row.status), emphasis: BadgeEmphasis::Soft }}>{status(p, &row.status)}</span>
                 if let Some(code) = &row.item_language_code {
-                    <span class={Badge}>{language(t, code)}</span>
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{language(t, code)}</span>
                 }
                 if row.product_measure_snapshot.is_none() {
-                    <span class={Badge} data-tone="warning">{t.list_shipping_measure_missing()}</span>
+                    <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                        {t.list_shipping_measure_missing()}
+                    </span>
                 }
             </p>
             if let Some(subtitle) = &row.item_subtitle {
@@ -837,7 +869,7 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
             if row.product_summary.is_some() {
                 <p class={Tags}>
                     for option in options(row.product_summary.as_deref()) {
-                        <span class={Tag}>{option}</span>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</span>
                     }
                 </p>
             }
@@ -858,26 +890,30 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
                             {t.list_price_incomplete()}
                         }
                     </span>
-                    <span class={Hint}>{fee_summary(t, row)}</span>
+                    for line in fee_lines(t, p, row) {
+                        <span class={Hint}>{&line}</span>
+                    }
                 </dd>
             </div>
             <div>
                 <dt>{t.list_cap()}</dt>
                 <dd>
-                    {row.quantity_cap}
-                    if let Some(left) = row.left_in_stock() {
-                        <span class={Hint}>{p.seller_listings_left_in_stock(left)}</span>
+                    if row.offers_all_stock() {
+                        {p.seller_listings_all_in_stock()}
+                        if let Some(available) = row.visible_quantity.filter(|_| row.status == "active") {
+                            <span class={Hint}>{p.seller_listings_available(available)}</span>
+                        }
+                    } else {
+                        {p.seller_listings_up_to(row.quantity_cap)}
+                        if let Some(left) = row.left_in_stock() {
+                            <span class={Hint}>{p.seller_listings_left_in_stock(left)}</span>
+                        }
                     }
                 </dd>
             </div>
             <div>
                 <dt>{t.list_inventory()}</dt>
-                <dd>
-                    <span>{row.storage_location_name.as_deref().unwrap_or(t.list_location_unavailable())}</span>
-                    if row.terms_resolved_at.is_some() {
-                        <span class={Hint}>{t.list_terms_resolved()} {when(t, row.terms_resolved_at.as_deref())}</span>
-                    }
-                </dd>
+                <dd>{row.storage_location_name.as_deref().unwrap_or(t.list_location_unavailable())}</dd>
             </div>
         </dl>
         <a class={(Button, Secondary, Open)} href={open}>{t.list_open()}</a>
@@ -890,7 +926,7 @@ fn FeeReport<'a>(t: SellerListingsMsg, p: Pilot, fees: &'a [FeeLockRow]) -> impl
     html! {
         <details id={FeeReportId} class={Disclosure} data-tone={if fees.is_empty() { "neutral" } else { "info" }}>
             <summary>
-                <span class={Strong}>{t.list_fee_lock_report()}</span>
+                <h2 class={PartTitle}>{t.list_fee_lock_report()}</h2>
                 <span class={Hint}>
                     if fees.len() == 1 {
                         {p.seller_listings_one_fee_lock()}
@@ -910,7 +946,9 @@ fn FeeReport<'a>(t: SellerListingsMsg, p: Pilot, fees: &'a [FeeLockRow]) -> impl
                             if row.product_summary.is_some() {
                                 <p class={Tags}>
                                     for option in options(row.product_summary.as_deref()) {
-                                        <span class={Tag}>{option}</span>
+                                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                            {option}
+                                        </span>
                                     }
                                 </p>
                             }
@@ -935,11 +973,15 @@ fn FeeReport<'a>(t: SellerListingsMsg, p: Pilot, fees: &'a [FeeLockRow]) -> impl
                                 </div>
                                 <div>
                                     <dt>{t.list_status()}</dt>
-                                    <dd><span class={Badge} data-tone={tone(&row.status)}>{status(p, &row.status)}</span></dd>
+                                    <dd>
+                                        <span class={Badge { tone: tone(&row.status), emphasis: BadgeEmphasis::Soft }}>
+                                            {status(p, &row.status)}
+                                        </span>
+                                    </dd>
                                 </div>
                                 <div>
                                     <dt>{t.list_cap()}</dt>
-                                    <dd>{row.quantity_cap}</dd>
+                                    <dd>{p.seller_listings_up_to(row.quantity_cap)}</dd>
                                 </div>
                                 <div>
                                     <dt>{t.list_updated()}</dt>

@@ -4,6 +4,7 @@ use chase_sets_discovery_category_runner::postgres::{Endpoint, Endpoints, Error}
 use chase_sets_discovery_saved_list_picker_runner::postgres::Endpoints as PickerEndpoints;
 use chase_sets_discovery_search_runner::postgres::Endpoints as SearchEndpoints;
 use chase_sets_projection_runner::postgres::Endpoints as SharedEndpoints;
+use chase_sets_stripe::Stripe;
 #[cfg(unix)]
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
@@ -88,6 +89,8 @@ pub struct Config {
     pub shared: Vec<Shared>,
     pub multi: Vec<Multi>,
     pub jobs: Vec<Scheduled>,
+    /// The account the jobs that ask Stripe use: present exactly with one of them.
+    pub stripe: Option<Stripe>,
     targets: [Target; 3],
     /// The bindings beyond Catalog, Discovery and control, by context name.
     contexts: Vec<(&'static str, Target)>,
@@ -110,7 +113,7 @@ fn optional_contexts() -> Option<Vec<&'static str>> {
         .chain(multi)
         .flat_map(|replay| [replay.source, replay.target])
         .chain(GROUPS.iter().flat_map(|group| group.further()))
-        .chain(JOBS.iter().map(|job| job.schedule.target));
+        .chain(JOBS.iter().flat_map(HostedJob::contexts));
     for context in named {
         if context == "control" {
             return None;
@@ -313,6 +316,12 @@ impl Config {
                 _ => return None,
             }
         }
+        let paid = jobs.iter().any(|j| jobs::PAID.contains(&j.job.name()));
+        let stripe = match (get(jobs::STRIPE_KEY), get(jobs::STRIPE_BASE)) {
+            (Some(key), base) if paid => Some(Stripe::new(&key, base.as_deref())?),
+            (None, None) if !paid => None,
+            _ => return None,
+        };
         // Every further socket is a private endpoint of its own.
         let sockets: Vec<&str> = search
             .iter()
@@ -344,7 +353,7 @@ impl Config {
                     .flat_map(|m| m.group.members)
                     .flat_map(|member| [member.replay.source, member.replay.target]),
             )
-            .chain(jobs.iter().map(|j| j.job.schedule.target))
+            .chain(jobs.iter().flat_map(|j| j.job.contexts()))
             .collect();
         let mut contexts = Vec::new();
         for context in optional_contexts()? {
@@ -385,6 +394,7 @@ impl Config {
             shared,
             multi,
             jobs,
+            stripe,
             targets,
             contexts,
             comment,
@@ -418,11 +428,13 @@ impl Config {
         }
     }
 
-    /// The database of each further context the selected groups open a session
-    /// on, once. None: one of them is not bound.
+    /// The database of each further context the selected groups and jobs open a
+    /// session on, once. None: one of them is not bound.
     pub fn further(&self) -> Option<Vec<(&'static str, Endpoint<'_>)>> {
         let mut further: Vec<(&str, Endpoint<'_>)> = Vec::new();
-        for context in self.shared.iter().flat_map(|s| s.group.further()) {
+        let groups = self.shared.iter().flat_map(|s| s.group.further());
+        let jobs = self.jobs.iter().flat_map(|j| j.job.further.iter().copied());
+        for context in groups.chain(jobs) {
             if !further.iter().any(|(named, _)| *named == context) {
                 let target = self.bound(context)?;
                 further.push((context, target.endpoint(self.comment.as_deref())));
@@ -559,9 +571,9 @@ impl Config {
         })
     }
 
-    /// A job's attested binding: its context, then the control plane.
+    /// A job's attested binding: its contexts, then the control plane.
     pub fn job_binding(&self, job: &HostedJob) -> Option<String> {
-        self.attest_all(&[job.schedule.target])
+        self.attest_all(&job.contexts().collect::<Vec<_>>())
     }
 
     /// The context a job works on and the control plane that holds its lease and

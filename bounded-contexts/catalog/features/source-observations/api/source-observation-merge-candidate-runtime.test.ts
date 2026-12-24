@@ -1,6 +1,7 @@
-import { EVENT_STORE_READ_PAGE_SIZE_MAX, type EventStoreContext } from "@chase-sets/event-core/storage";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { assertBoundedStreamReadContract, createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import type { JsonObject } from "@chase-sets/primitives/json";
 import { describe, expect, it, vi } from "vitest";
 import { normalizedObservation } from "../../../support/test-support/source-observation-fixtures";
 import type { SourceObservationListRow } from "../read-model/queries";
@@ -48,10 +49,8 @@ const context = {
   trace: {},
 } as EventStoreContext;
 
-const siteIds = [
-  "bounded-contexts/catalog/features/source-observations/api/source-observation-merge-candidate-runtime.ts#readStream#1",
-  "bounded-contexts/catalog/features/source-observations/api/source-observation-merge-candidate-runtime.ts#readStream#2",
-] as const;
+const splitReadSiteId =
+  "bounded-contexts/catalog/features/source-observations/api/source-observation-merge-candidate-runtime.ts#readStream#1";
 
 describe("source observation merge candidate bounded stream contracts", () => {
   it.each(["promoted", "rejected"] as const)(
@@ -135,7 +134,7 @@ describe("source observation merge candidate bounded stream contracts", () => {
     );
     expect(harness.streams.size).toBe(first.candidates.length);
   });
-  it(`${siteIds[0]} refreshes rather than recreates a candidate with history beyond the bound`, async () => {
+  it("refreshes rather than recreates a candidate, reading its stream once", async () => {
     const harness = createHarness();
     const first = await harness.generate();
     expect(first.exclusions).toEqual([]);
@@ -154,17 +153,60 @@ describe("source observation merge candidate bounded stream contracts", () => {
       "catalog.merge-candidate.refreshed",
       "catalog.merge-candidate.refreshed",
     ]);
-    assertBoundedStreamReadContract({
-      streamId,
-      bound: 1,
-      historyLength: 2,
-      requests: readStream.mock.calls
-        .map(([request]) => request)
-        .filter((request) => request.streamId === streamId && request.limit !== EVENT_STORE_READ_PAGE_SIZE_MAX),
-    });
+    expect(readStream.mock.calls.filter(([request]) => request.streamId === streamId)).toHaveLength(1);
   });
 
-  it(`${siteIds[1]} rejects an existing split candidate with history beyond the bound`, async () => {
+  it("reads and writes a set's candidates a few at a time, and starts no write after one fails", async () => {
+    const rows = Array.from({ length: 12 }, (_, index) => {
+      const row = observationRow(`obs_${index}`, `sv2-${index}`);
+      return { ...row, normalized: { ...pokemonFacts(row), name: `Card ${index}`, cardNumber: String(index + 1) } };
+    });
+    const harness = createPersistenceHarness(rows);
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    const { eventStore } = harness.deps;
+    const running = { reads: 0, appends: 0 };
+    const most = { reads: 0, appends: 0 };
+    const counted = async <T>(kind: keyof typeof running, call: () => Promise<T>) => {
+      most[kind] = Math.max(most[kind], ++running[kind]);
+      try {
+        await new Promise((resolve) => setImmediate(resolve));
+        return await call();
+      } finally {
+        running[kind] -= 1;
+      }
+    };
+    const read = eventStore.readStream.bind(eventStore);
+    vi.spyOn(eventStore, "readStream").mockImplementation((input) => counted("reads", () => read(input)));
+    const append = eventStore.appendToStream.bind(eventStore);
+    let refuseAppend = 5;
+    const appends = vi.spyOn(eventStore, "appendToStream").mockImplementation((input) =>
+      counted("appends", async () => {
+        if (--refuseAppend === 0) throw new Error("connection lost");
+        return append(input);
+      }),
+    );
+
+    await expect(runtime.persistCatalogMergeCandidatesFromObservations(rows, context)).rejects.toThrow(
+      "connection lost",
+    );
+    expect(running).toEqual({ reads: 0, appends: 0 });
+    // The two writes beside the failed one finish; the other candidates wait for the next attempt.
+    expect(appends.mock.calls.length).toBeLessThanOrEqual(7);
+    expect(harness.streams.size).toBe(appends.mock.calls.length - 1);
+
+    appends.mockClear();
+    const saved = harness.streams.size;
+    const result = await runtime.persistCatalogMergeCandidatesFromObservations(rows, context);
+    expect(appends).toHaveBeenCalledTimes(rows.length - saved);
+    expect(harness.streams.size).toBe(rows.length);
+    expectPersistedOracle(harness, result);
+    expect(most).toEqual({ reads: 3, appends: 3 });
+  });
+
+  it(`${splitReadSiteId} rejects an existing split candidate with history beyond the bound`, async () => {
     const harness = createHarness();
     const generated = await harness.generate();
     expect(generated.exclusions).toEqual([]);
@@ -924,10 +966,9 @@ describe("source observation merge candidate reconciliation regressions", () => 
         profileVersions: staticCatalogProviderIntegrationProfileVersions,
       });
       const append = harness.deps.eventStore.appendToStream.bind(harness.deps.eventStore);
-      const read = harness.deps.eventStore.readStream.bind(harness.deps.eventStore);
       let raced = false;
-      vi.spyOn(harness.deps.eventStore, "readStream").mockImplementation(async (input) => {
-        if (!raced && input.limit === 1) {
+      vi.spyOn(harness.deps.eventStore, "appendToStream").mockImplementation(async (input) => {
+        if (!raced) {
           raced = true;
           const snapshot = buildCatalogMergeCandidatesFromObservations([a, concurrent], {
             addedAt: a.observed_at,
@@ -951,7 +992,7 @@ describe("source observation merge candidate reconciliation regressions", () => 
             ],
           });
         }
-        return read(input);
+        return append(input);
       });
       await expect(writer.persistCatalogMergeCandidatesFromObservations([b], context)).rejects.toMatchObject({
         code: "concurrency_conflict",
@@ -2128,6 +2169,108 @@ describe("sealed products recorded before their name was part of the merge ident
   });
 });
 
+describe("large sets with old provider payloads", () => {
+  // MTGJSON cards imported before 2026-12-19 carry their whole set in every revision.
+  const wholeSet = {
+    cards: Array.from({ length: 3_000 }, (_, index) => ({ number: String(index), text: "x".repeat(60) })),
+  };
+
+  async function reviewedTimeSpiral() {
+    const { mtgjson, scryfall } = await timeSpiralRows();
+    const harness = createPersistenceHarness([mtgjson, scryfall], timeSpiralMappings());
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    await recordSourceObservation(harness, { ...mtgjson, source_record_hash: "older" }, wholeSet);
+    await recordSourceObservation(harness, mtgjson, wholeSet);
+    await recordSourceObservation(harness, scryfall);
+    const created = await runtime.persistCatalogMergeCandidatesFromObservations([mtgjson, scryfall], context);
+    const { candidateId, snapshot } = created.candidates[0]!;
+    await appendCandidateDecision(harness, catalogMergeCandidateStreamId(candidateId), {
+      type: "PromoteCatalogMergeCandidate",
+      reason: "Reviewed print.",
+      conflictResolutions: snapshot.conflicts.map((conflict) => ({
+        conflictCode: conflict.code,
+        fieldPath: conflict.fieldPath,
+        observationIds: conflict.observationIds,
+        chosenValue: conflict.proposedValue,
+        reason: "Checked against the card.",
+      })),
+      actor: { userId: "usr_reviewer", accountId: "acc_catalog" },
+      promotedAt: "2026-12-16T00:00:00.000Z",
+    });
+    harness.project();
+    return { harness, runtime, mtgjson, scryfall, candidateId };
+  }
+
+  it("compares a reviewed candidate without loading its members' payloads, reading each member once", async () => {
+    const { harness, runtime, mtgjson, scryfall, candidateId } = await reviewedTimeSpiral();
+    const next = {
+      ...scryfall,
+      sync_run_id: "job_time_spiral_run_2",
+      normalized: {
+        ...scryfall.normalized,
+        externalCatalogItemReferences: [{ providerKey: "tcgplayer", externalKey: "product:14900" }],
+      },
+    } as SourceObservationListRow;
+    const magic = scryfall.normalized as SourceObservationMagicCardPrintNormalized;
+    const unreviewed = {
+      ...next,
+      observation_id: "obs_scryfall_tsp_158",
+      external_key: "card:scryfall-158",
+      normalized: {
+        ...magic,
+        name: "Gemhide Sliver",
+        cardNumber: "158",
+        mergeIdentity: { ...magic.mergeIdentity, printedProductName: "Gemhide Sliver", collectorNumber: "158" },
+      },
+    } as SourceObservationListRow;
+    await recordSourceObservation(harness, next);
+    await recordSourceObservation(harness, unreviewed);
+    harness.rows.splice(0, harness.rows.length, mtgjson, next, unreviewed);
+
+    const { eventStore } = harness.deps;
+    const read = eventStore.readStream.bind(eventStore);
+    const loaded = new Map<string, number>();
+    const calls = vi.spyOn(eventStore, "readStream").mockImplementation(async (input) => {
+      const events = await read(input);
+      loaded.set(input.streamId, (loaded.get(input.streamId) ?? 0) + JSON.stringify(events).length);
+      return events;
+    });
+    const progress: unknown[] = [];
+    const result = await runtime.persistCatalogMergeCandidatesFromObservations([next, unreviewed], context, {
+      preserveTerminalProviderReplays: true,
+      onProgress: (step) => void progress.push(step),
+    });
+
+    // The references of both members were read, so the decision is the one the full histories give.
+    expect(result.reviewedEvidenceChangedCandidateIds).toEqual([candidateId]);
+    expect(result.reviewedCatalogItemReferenceRefreshesPendingApplication).toBe(1);
+    // The new card has no review to compare, so it is not part of the progress.
+    expect(result.candidates).toHaveLength(2);
+    expect(progress).toEqual([{ stage: "comparing-reviewed-candidates", completed: 1, total: 1 }]);
+    const mtgjsonStream = sourceObservationStreamId(mtgjson.observation_id);
+    const stored = JSON.stringify(harness.streams.get(mtgjsonStream)).length;
+    expect(stored).toBeGreaterThan(500_000);
+    expect(loaded.get(mtgjsonStream)).toBeLessThan(stored / 10);
+    for (const member of [mtgjson, next]) {
+      const memberStream = sourceObservationStreamId(member.observation_id);
+      expect(calls.mock.calls.filter(([input]) => input.streamId === memberStream)).toHaveLength(1);
+    }
+  });
+
+  it("does not treat a member with an incomplete payload as reviewed evidence", async () => {
+    const { harness, runtime, mtgjson, scryfall } = await reviewedTimeSpiral();
+    harness.streams.get(sourceObservationStreamId(mtgjson.observation_id))!.pop();
+    await expect(
+      runtime.persistCatalogMergeCandidatesFromObservations([mtgjson, scryfall], context, {
+        preserveTerminalProviderReplays: true,
+      }),
+    ).rejects.toThrow("Terminal Catalog Merge Candidates cannot be changed.");
+  });
+});
+
 describe("YGOPRODeck per-print re-key against reviewed whole-set candidates (#12660)", () => {
   it("keeps a reviewed single-print set's candidate ID and snapshot when its print gains a collector number", async () => {
     const [old] = ygoprodeckRows(["Victorious Card"], { perPrint: false });
@@ -2469,6 +2612,7 @@ async function appendCandidateDecision(
 async function recordSourceObservation(
   harness: ReturnType<typeof createPersistenceHarness>,
   row: SourceObservationListRow,
+  sourcePayload: JsonObject = { fixture: row.external_key },
 ) {
   const streamId = sourceObservationStreamId(row.observation_id);
   const history = harness.streams.get(streamId) ?? [];
@@ -2490,7 +2634,7 @@ async function recordSourceObservation(
     sourceProfileVersion: row.source_profile_version,
     sourceMappingFingerprint: row.source_mapping_fingerprint,
     normalized: row.normalized,
-    sourcePayload: { fixture: row.external_key },
+    sourcePayload,
   });
   await harness.deps.eventStore.appendToStream({
     streamId,

@@ -149,8 +149,9 @@ pub struct Draft {
     /// The item was just chosen: its options start at their defaults.
     pub chosen: bool,
     pub inventory_item_id: String,
+    /// In US dollars, the only currency a sale can be paid in.
     pub price_amount: String,
-    pub price_currency_code: String,
+    /// Empty for an inventory item: everything in stock. A catalog product's is the stock the create makes.
     pub quantity_cap: String,
     pub max_units_per_order: String,
     pub max_units_per_day: String,
@@ -160,6 +161,8 @@ pub struct Draft {
     pub preview: bool,
     /// The form asked for its parts again (a patch, with JavaScript).
     pub redraw: bool,
+    /// The stock choices asked, so their fold stays open whatever was chosen in it.
+    pub stock_open: bool,
 }
 
 impl Default for Draft {
@@ -171,7 +174,6 @@ impl Default for Draft {
             chosen: false,
             inventory_item_id: String::new(),
             price_amount: String::new(),
-            price_currency_code: String::new(),
             quantity_cap: "1".into(),
             max_units_per_order: String::new(),
             max_units_per_day: String::new(),
@@ -180,6 +182,7 @@ impl Default for Draft {
             claim: String::new(),
             preview: false,
             redraw: false,
+            stock_open: false,
         }
     }
 }
@@ -199,6 +202,18 @@ fn selected_options(text: &str) -> Picks {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The currency every listing made here is priced in: payments and payouts take no other.
+pub const USD: &str = "USD";
+
+/// The `redraw` value of the button beside the stock choices.
+pub const STOCK: &str = "stock";
+
+/// An amount an address or a guest's draft gives, unless it is another currency's: its number would
+/// be a different price in dollars.
+fn in_dollars(amount: String, currency: &str) -> String {
+    if currency.is_empty() || currency.eq_ignore_ascii_case(USD) { amount } else { String::new() }
 }
 
 impl Draft {
@@ -227,17 +242,19 @@ impl Draft {
             options.clear();
         }
         let price = Some(get(f.price_amount)).filter(|p| !p.is_empty()).unwrap_or_else(|| get(f.recommended_price));
+        let price = in_dollars(price, &get(f.price_currency_code));
         let given =
             |name: FieldName<String>, or: &str| Some(get(name)).filter(|v| !v.is_empty()).unwrap_or_else(|| or.to_owned());
+        let inventory_item_id = get(f.inventory_item_id);
+        let quantity_cap = if inventory_item_id.is_empty() { given(f.quantity_cap, "1") } else { get(f.quantity_cap) };
         Draft {
             q: get(f.q),
             catalog_item_id,
             options,
             chosen: !chosen.is_empty() && !change,
-            inventory_item_id: get(f.inventory_item_id),
+            inventory_item_id,
             price_amount: price,
-            price_currency_code: get(f.price_currency_code),
-            quantity_cap: given(f.quantity_cap, "1"),
+            quantity_cap,
             max_units_per_order: get(f.max_units_per_order),
             max_units_per_day: get(f.max_units_per_day),
             max_units_per_customer_account: get(f.max_units_per_customer_account),
@@ -252,6 +269,7 @@ impl Draft {
             claim: get(f.claim_listing_intent),
             preview: !get(f.preview).is_empty(),
             redraw: !get(f.redraw).is_empty() || !get(f.choose).is_empty() || change || !get(f.preview).is_empty(),
+            stock_open: get(f.redraw) == STOCK,
         }
     }
 
@@ -261,8 +279,7 @@ impl Draft {
         Draft {
             catalog_item_id: claim.catalog_item_id,
             options: claim.selected_options.into_iter().map(|s| (s.dimension_id, s.option_id)).collect(),
-            price_amount: claim.price_amount,
-            price_currency_code: claim.price_currency_code.unwrap_or_default(),
+            price_amount: in_dollars(claim.price_amount, claim.price_currency_code.as_deref().unwrap_or_default()),
             quantity_cap: claim.quantity_cap.to_string(),
             max_units_per_order: limit(claim.max_units_per_order),
             max_units_per_day: limit(claim.max_units_per_day),
@@ -611,7 +628,7 @@ fn create_fields(draft: &Draft, snapshot: Option<&serde_json::Value>, id: &str) 
         // Empty for a catalog product: the create takes its Listing stock's snapshot instead.
         ("inventoryItemId", draft.inventory_item_id.clone()),
         ("priceAmount", draft.price_amount.clone()),
-        ("priceCurrencyCode", draft.price_currency_code.clone()),
+        ("priceCurrencyCode", USD.to_owned()),
         ("quantityCap", draft.quantity_cap.clone()),
         ("listingIdOverride", id.to_owned()),
     ];
@@ -872,12 +889,21 @@ mod tests {
         ]));
         assert_eq!(draft.catalog_item_id, "cat_1");
         assert_eq!(draft.options, picks(&[("form", "raw"), ("condition", "nm")]));
-        assert_eq!((draft.price_amount.as_str(), draft.quantity_cap.as_str()), ("12.50", "1"));
-        assert!(!draft.redraw && !draft.chosen);
+        assert_eq!(
+            (draft.price_amount.as_str(), draft.quantity_cap.as_str()),
+            ("12.50", ""),
+            "inventory offers all of its stock"
+        );
+        assert!(!draft.redraw && !draft.chosen && !draft.stock_open);
+        let draft = Draft::read(&raw(&[("priceAmount", "10"), ("priceCurrencyCode", "usd"), ("redraw", "stock")]));
+        assert_eq!((draft.price_amount.as_str(), draft.redraw, draft.stock_open), ("10", true, true));
+        let draft = Draft::read(&raw(&[("priceAmount", "10"), ("priceCurrencyCode", "CAD")]));
+        assert_eq!(draft.price_amount, "", "ten Canadian dollars are not ten US dollars");
         let json = r#"[{"dimensionId":"form","optionId":"graded"},{"dimensionId":"grade","optionId":"10"}]"#;
         let draft = Draft::read(&raw(&[("catalogItemId", "cat_1"), ("selectedOptions", json), ("priceAmount", "3")]));
         assert_eq!(draft.options, picks(&[("form", "graded"), ("grade", "10")]));
         assert_eq!(draft.price_amount, "3", "a typed price wins over the recommended one");
+        assert_eq!(draft.quantity_cap, "1", "a catalog product's stock is made with the listing");
     }
 
     #[test]
