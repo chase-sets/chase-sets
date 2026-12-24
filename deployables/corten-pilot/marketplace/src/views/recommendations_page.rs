@@ -166,7 +166,7 @@ fn Part<'a>(t: RepricingMsg, p: Pilot, screen: &'a RecommendationsScreen) -> imp
                     if screen.bulk_reprice {
                         <a class={outline()} href={url::BulkReprice::default()}>{t.recs_bulk_reprice()}</a>
                     }
-                    <a class={ghost()} href={url::Imports::default()}>{t.recs_import()}</a>
+                    <a class={outline()} href={url::Imports::default()}>{t.recs_import()}</a>
                 </nav>
             </header>
             <section class={(Card, Section)} aria-labelledby="recs-signals-title">

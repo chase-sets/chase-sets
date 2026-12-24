@@ -31,7 +31,7 @@ pub fn BulkRepricePage<'a>(t: RepricingMsg, p: Pilot, screen: &'a BulkScreen) ->
                 <p class={Eyebrow}>{t.bulk_seller()}</p>
                 <h1 class={Title}>{t.bulk_bulk_reprice()}</h1>
                 <nav class={Row} aria-label={p.bulk_reprice_pages()}>
-                    <a class={ghost()} href={url::Recommendations::default()}>{t.bulk_recommendations()}</a>
+                    <a class={outline()} href={url::Recommendations::default()}>{t.bulk_recommendations()}</a>
                 </nav>
             </header>
             <div class={Banner} data-tone="info" role="status">
@@ -45,7 +45,7 @@ pub fn BulkRepricePage<'a>(t: RepricingMsg, p: Pilot, screen: &'a BulkScreen) ->
                 <p class={Muted}>{t.bulk_upload_a_csv()}</p>
                 <nav class={Row} aria-label={p.bulk_reprice_pages()}>
                     <a class={outline()} href={url::BulkRepriceTemplate} download>{t.bulk_download_template()}</a>
-                    <a class={ghost()} href={url::Recommendations::default()}>{t.bulk_recommendations()}</a>
+                    <a class={outline()} href={url::Recommendations::default()}>{t.bulk_recommendations()}</a>
                 </nav>
             </header>
             if let Some(error) = &screen.error {
