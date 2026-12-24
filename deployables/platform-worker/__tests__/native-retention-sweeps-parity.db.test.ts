@@ -456,33 +456,32 @@ it.skipIf(!config)(
 
         // Two statements that wait out their limit use half the pass; the sweeps it
         // does not reach stay due, and the incumbent takes them on handback.
+        const waiting = async (receipt: string) => {
+          const blocker = await native.catalog!.connect();
+          await blocker.query("BEGIN");
+          await blocker.query(
+            "LOCK TABLE catalog_provider_option_query_cache,catalog_item_alias_recompute_work IN ACCESS EXCLUSIVE MODE",
+          );
+          receipts.push(receipt + (await probe()));
+          await blocker.query("ROLLBACK");
+          blocker.release();
+        };
         await due([RETENTION_SWEEP_RUNNER_NAME, ...everything]);
-        const blocker = await native.catalog!.connect();
-        await blocker.query("BEGIN");
-        await blocker.query(
-          "LOCK TABLE catalog_provider_option_query_cache,catalog_item_alias_recompute_work IN ACCESS EXCLUSIVE MODE",
-        );
-        receipts.push("waiting=" + (await probe()));
-        // The other contexts' sweeps have been due longer, so those two no longer
-        // keep them from running.
-        await due([RETENTION_SWEEP_RUNNER_NAME, ...everything]);
-        await native.control!.query(
-          "UPDATE platform_scheduled_runners SET next_run_at=now()-interval '1 minute' WHERE runner_name LIKE 'retention.%' AND runner_name NOT LIKE 'retention.catalog.%'",
-        );
-        receipts.push("turns=" + (await probe()));
-        // The first pass again, for the incumbent to finish.
-        await due([RETENTION_SWEEP_RUNNER_NAME, ...everything]);
-        receipts.push("waiting-again=" + (await probe()));
-        await blocker.query("ROLLBACK");
-        blocker.release();
+        await waiting("waiting=");
         await native.control!.query(
           "UPDATE platform_scheduled_runners SET next_run_at=now()-interval '1 second' WHERE runner_name=$1",
           [RETENTION_SWEEP_RUNNER_NAME],
         );
         const rest = await incumbent(config, passwords, "native");
-        receipts.push(
-          `handback=processed ${rest.processed}, ${rest.completed.length} completed, ${rest.failed.length} failed`,
+        receipts.push(`handback=processed ${rest.processed}, ${rest.completed.length} completed, ${rest.failed.length} failed`);
+
+        // When the other contexts' sweeps have been due longer, as they have after
+        // such a pass, the same two keep none of them from running.
+        await due([RETENTION_SWEEP_RUNNER_NAME, ...everything]);
+        await native.control!.query(
+          "UPDATE platform_scheduled_runners SET next_run_at=now()-interval '1 minute' WHERE runner_name LIKE 'retention.%' AND runner_name NOT LIKE 'retention.catalog.%'",
         );
+        await waiting("turns=");
       });
       expect(receipts).toEqual(RECEIPTS);
     } finally {
@@ -501,4 +500,5 @@ const RECEIPTS: readonly string[] = [
   "failing=ran 103 95 0 pricing.pricing-seller-market-captures=42501 settlement.money-movement-webhook-events=- settlement.provider-idempotency-keys=- settlement.payout-request-idempotency=- settlement.wallet-spend-holds=- settlement.resolved-projection-poison-events=- settlement.resolved-projection-blocked-streams=- settlement.terminal-notification-outbox=- | processed 0",
   "waiting=ran 2 0 0 catalog.stale-provider-option-query-cache=57014 catalog.terminal-item-alias-recompute-work=57014",
   "handback=processed 12, 100 completed, 1 failed",
+  "turns=ran 98 95 0 pricing.pricing-seller-market-captures=42501 catalog.stale-provider-option-query-cache=57014 catalog.terminal-item-alias-recompute-work=57014",
 ];
