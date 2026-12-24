@@ -952,6 +952,10 @@ it.skipIf(!config)(
             .join(" ");
         await alone("m-left");
         note("m-left-purchase", await became(native));
+        // The incumbent never ran for the two before it, whose work is not the question here.
+        await inc.query(
+          "UPDATE fulfillment_support_return_label_work SET due_at=NULL WHERE support_request_id IN ('sup_slow','sup_after')",
+        );
         running = theirs;
         note("m-incumbent", await incumbent("support", theirs), abouts(easypost.asked()), await became(inc));
         console.info("m: cancelled while the label is bought");
