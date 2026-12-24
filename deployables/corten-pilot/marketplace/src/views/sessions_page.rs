@@ -51,7 +51,7 @@ fn is_this_one(viewer: &Viewer, session: &SessionRecord) -> bool {
 /// where `every` sign-in is listed.
 #[component(css = SessionsPage)]
 fn StatusBadge<'a>(p: Pilot, session: &'a SessionRecord, this: bool, every: bool) -> impl Render {
-    let status = session.effective_status();
+    let status = session.status.as_str();
     let shown = match status {
         _ if this => Some((BadgeTone::Info, p.account_pages_sessions_this().to_owned())),
         "active" => every.then(|| (BadgeTone::Success, p.account_pages_sessions_status_active().to_owned())),
@@ -70,7 +70,7 @@ fn StatusBadge<'a>(p: Pilot, session: &'a SessionRecord, this: bool, every: bool
 /// everyone's to an administrator).
 #[component(css = SessionsPage)]
 fn SessionFacts<'a>(p: Pilot, viewer: &'a Viewer, session: &'a SessionRecord) -> impl Render {
-    let until = match session.effective_status() {
+    let until = match session.status.as_str() {
         "active" => Some((p.account_pages_sessions_until(), moment(p, &session.expires_at))),
         "expired" => Some((p.account_pages_sessions_ended(), moment(p, &session.expires_at))),
         _ => None,
@@ -123,7 +123,7 @@ pub fn SessionsPage<'a>(p: Pilot, viewer: &'a Viewer, screen: &'a ListScreen) ->
             back={to_account(viewer, p)}
         />
         if screen.sessions.is_empty() {
-            // The API counts the lapsed sessions this page leaves out, so others may be on another page.
+            // A page past the end is empty while others are not.
             <EmptyState
                 title={if screen.paged() { p.account_pages_sessions_none_here() } else { p.account_pages_sessions_none() }}
             >
@@ -148,7 +148,7 @@ pub fn SessionsPage<'a>(p: Pilot, viewer: &'a Viewer, screen: &'a ListScreen) ->
 fn SessionCard<'a>(p: Pilot, viewer: &'a Viewer, session: &'a SessionRecord, every: bool) -> impl Render {
     let id = session.session_id.as_str();
     let this = is_this_one(viewer, session);
-    let active = session.effective_status() == "active";
+    let active = session.status == "active";
     let dialog = format!("sign-out-dialog-{id}");
     html! {
         <RecordCard
@@ -211,7 +211,7 @@ pub fn SessionPage<'a>(p: Pilot, viewer: &'a Viewer, screen: &'a SessionScreen) 
     let s = &screen.session;
     let id = s.session_id.as_str();
     let this = is_this_one(viewer, s);
-    let active = s.effective_status() == "active";
+    let active = s.status == "active";
     let others: Vec<&str> = s.others().collect();
     let outcome = screen.said.map(|said| match said {
         Said::Revoked => (AlertVariant::Success, p.sessions_revoked()),

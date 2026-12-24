@@ -12723,8 +12723,7 @@ fn session_row(id: &str, user: &str, status: &str, method: &str, available: &[&s
 }
 
 /// The stand-in Auth sessions: `ses_one` (active, two accounts), `ses_old` (revoked, by magic
-/// link), `ses_down` (active, one account, whose revoke fails), `ses_lapsed` (past its expiry, still
-/// recorded active), `ses_here` (the one `guard` is using), and `ses_else`, another user's,
+/// link), `ses_down` (active, one account, whose revoke fails), `ses_expired` (past its expiry), `ses_here` (the one `guard` is using), and `ses_else`, another user's,
 /// which Auth's list leaves out as it lists only the caller's. A read that waits for 45
 /// is still catching up; `ses_gone` is not found and `ses_else` forbidden. A revoke of `ses_one`
 /// or a switch of it to `acc_two` is done (a receipt at 42), and a revoke of the revoked `ses_old`
@@ -12733,13 +12732,13 @@ fn session_row(id: &str, user: &str, status: &str, method: &str, available: &[&s
 fn auth_sessions(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Option<Response> {
     let rest = uri.path().strip_prefix(SESSIONS_API)?;
     let failed = || refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Internal server error.");
-    let mut lapsed = session_row("ses_lapsed", "usr_seller", "active", "sms-code", &["acc_seller", "acc_two"]);
-    lapsed["expires_at"] = json!("2026-11-11T05:54:48.508Z");
+    let mut expired = session_row("ses_expired", "usr_seller", "expired", "sms-code", &["acc_seller", "acc_two"]);
+    expired["expires_at"] = json!("2026-11-11T05:54:48.508Z");
     let rows = [
         session_row("ses_one", "usr_seller", "active", "password", &["acc_seller", "acc_two"]),
         session_row("ses_old", "usr_seller", "revoked", "magic-link", &["acc_seller"]),
         session_row("ses_down", "usr_seller", "active", "passkey", &["acc_seller"]),
-        lapsed,
+        expired,
         session_row("ses_here", "usr_seller", "active", "password", &["acc_seller"]),
         session_row("ses_else", "usr_other", "active", "password", &["acc_seller"]),
     ];
@@ -12838,7 +12837,7 @@ async fn the_list_is_where_the_user_is_signed_in_now_and_every_sign_in_is_a_link
     );
     assert!(html.contains(r#"command="show-modal" commandfor="sign-out-dialog-ses_one""#), "signing out asks first: {html}");
     assert!(!html.contains("sign-out-dialog-ses_here"), "this browser signs out from its account menu: {html}");
-    assert!(!html.contains("ses_lapsed") && !html.contains("ses_old"), "neither signs anyone in: {html}");
+    assert!(!html.contains("ses_expired") && !html.contains("ses_old"), "neither signs anyone in: {html}");
     assert!(!html.contains(r#"name="search""#), "no Search: Auth replaces it with the user's id");
     assert!(html.contains(r#"href="/account/sessions?status=all">Show past sign-ins too</a>"#), "{html}");
 
@@ -12847,16 +12846,16 @@ async fn the_list_is_where_the_user_is_signed_in_now_and_every_sign_in_is_a_link
     assert_eq!(read(&pilot), "/api/auth/sessions?limit=50&offset=0");
     let shown = text(&html);
     assert!(shown.contains("Signed out Signed in with Email link"), "{shown}");
-    assert!(shown.contains("Expired Signed in with Text message code"), "past its expiry, before Auth records it: {shown}");
-    assert!(!html.contains("sign-out-dialog-ses_lapsed") && !html.contains("sign-out-dialog-ses_old"), "{html}");
+    assert!(shown.contains("Expired Signed in with Text message code"), "{shown}");
+    assert!(!html.contains("sign-out-dialog-ses_expired") && !html.contains("sign-out-dialog-ses_old"), "{html}");
     assert!(html.contains(r#"href="/account/sessions">Show only where"#), "{html}");
 
     let (status, _, html) = pilot.send(get(&format!("{SESSIONS}?status=all&limit=1&offset=0"), Some("guard"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert_eq!(read(&pilot), "/api/auth/sessions?limit=1&offset=0", "the page reaches Auth");
     assert!(html.contains("offset=1") && html.contains("status=all"), "the pages keep the status: {html}");
-    // Auth pages before this page leaves out the lapsed ones, so a page can be empty while others are not.
-    let (_, _, html) = pilot.send(get(&format!("{SESSIONS}?limit=1&offset=2"), Some("guard"))).await;
+    // A page past the end, from an address kept while sign-ins ended.
+    let (_, _, html) = pilot.send(get(&format!("{SESSIONS}?limit=1&offset=9"), Some("guard"))).await;
     assert!(text(&html).contains("No sign-ins on this page."), "{html}");
     pilot.send(get(&format!("{SESSIONS}?status=pending"), Some("guard"))).await;
     assert!(read(&pilot).ends_with("&status=active"), "a status Auth does not know is the usual list");
@@ -12889,7 +12888,7 @@ async fn a_session_shows_its_details_and_offers_only_what_auth_would_do() {
     let (_, _, html) = pilot.send(get(&format!("{SESSIONS}/ses_here"), Some("guard"))).await;
     assert!(!html.contains("/revoke"), "the browser being used signs out from its account menu: {html}");
     assert!(text(&html).contains("This is the browser you&#39;re using now."), "{}", text(&html));
-    for (id, method) in [("ses_old", "Email link"), ("ses_lapsed", "Text message code")] {
+    for (id, method) in [("ses_old", "Email link"), ("ses_expired", "Text message code")] {
         let (_, _, html) = pilot.send(get(&format!("{SESSIONS}/{id}"), Some("guard"))).await;
         assert!(!html.contains("/switch") && !html.contains("/revoke"), "one that has ended has no writes: {html}");
         assert!(text(&html).contains(method), "{}", text(&html));
