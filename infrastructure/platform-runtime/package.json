@@ -68,6 +68,7 @@
     "./web": "./web.ts",
     "./web-assets": "./web-assets.ts",
     "./web-entry-server": "./web-entry-server.ts",
+    "./worker-stop": "./worker-stop.ts",
     "./web-server": "./web-server.ts",
     "./work-signal-store": "./work-signal-store.ts",
     "./worker-jobs": "./worker-jobs.ts",

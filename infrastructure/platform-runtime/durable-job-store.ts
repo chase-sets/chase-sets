@@ -99,9 +99,10 @@ export type DurableJobStore<
     result?: TResult | null;
   }) => Promise<boolean>;
   /**
-   * Gives an interrupted claim back: the worker was stopped, so the job did not fail. Its saved progress stays, and
-   * the attempt does not count, so deploys and scale-downs cannot use up a job's attempts. A claim whose worker
-   * crashed is never handed back and still counts. False when the claim is no longer this owner's.
+   * Gives a claim back because its worker is stopping (`stoppedByWorker`), so the job did not fail. Its saved progress
+   * stays, and the attempt does not count, so deploys and scale-downs cannot use up a job's attempts. Do not call it
+   * for a crash, a lost lease or a failed renewal: those must count, or a job that keeps causing them never ends.
+   * False when the claim is no longer this owner's.
    */
   handOffClaim: (input: { jobId: string; claimOwnerId: string }) => Promise<boolean>;
   requeue: (input: {

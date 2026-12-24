@@ -916,6 +916,7 @@ export function createIntegrationJobClaimHandoffHarness(
     acceptedScopeRecordId?: string;
     acceptedUnitKey?: string;
     renewSucceeds?: boolean;
+    onRenew?: () => void;
   } = {},
 ) {
   const referenceHistories = new Map<string, ReturnType<typeof storedEvent>[]>();
@@ -991,6 +992,7 @@ export function createIntegrationJobClaimHandoffHarness(
           !sql.includes("RETURNING")
         ) {
           renewAttempts += 1;
+          input.onRenew?.();
           return { rowCount: input.renewSucceeds ? 1 : 0, rows: [] as T[] };
         }
 
