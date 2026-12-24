@@ -12993,6 +12993,21 @@ const ACTIVITY_REASONS: [(&str, &str, &str, &str); 11] = [
     ("a-later-code", "denied", "tool_later", "The exact reason isn\u{2019}t available."),
 ];
 
+/// A reason Auth can send and the page has no sentence for would read as one that is not available.
+#[test]
+fn every_agent_activity_reason_has_its_own_sentence() {
+    let source = include_str!("../../../../infrastructure/platform-runtime/mcp-activity-reasons.ts");
+    let (_, list) = source.split_once("export const AGENT_ACTIVITY_REASONS = [").expect("the list of reasons");
+    let (list, _) = list.split_once("] as const").expect("the end of the list");
+    let sent: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+    let (later, worded) = ACTIVITY_REASONS.split_last().unwrap();
+    assert_eq!(sent, worded.iter().map(|(code, ..)| *code).collect::<Vec<_>>());
+    let mut words = std::collections::HashSet::from([later.3]);
+    for (code, _, _, sentence) in worded.iter().filter(|(code, ..)| *code != "other") {
+        assert!(words.insert(*sentence), "{code} has no sentence of its own");
+    }
+}
+
 /// The stand-in UCP OAuth routes. Grants: `lpa_one` (active, with a mandate, a webhook and
 /// activity; revocation is an attempt), `lpa_old` (revoked, named by its address, cleanup done),
 /// `lpa_plain` (active; revocation is not an attempt, no activity or mandates are configured) and
