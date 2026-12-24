@@ -132,27 +132,12 @@ export async function visibleChannelRecords(
 }
 
 /**
- * The ids of a seller's confirmed postage batches in one tenant that still have a package whose
- * purchase is not closed, newest first: never started, waiting, being bought, being checked, or
- * bought but not yet recorded. Batches whose every purchase is closed are left out before the
- * limit, so any number of finished batches never hides an unfinished one. A confirmation is one
- * `confirmed` event or, when larger, a `confirmed-in-parts` event and the parts recorded with it, so
- * every part's packages are looked at.
- *
- * A batch with real labels bought in the last two weeks for packages not yet marked shipped is
- * listed too, with how many. A package whose order was cancelled or changed since is not counted,
- * and an older one is taken to have been shipped some other way.
+ * A seller's real channel labels bought in the last two weeks for packages not yet marked shipped. A
+ * package whose order was cancelled or changed since is left out, and an older one is taken to have
+ * been shipped some other way.
  */
-export async function unfinishedPostageBatches(
-  db: PgQueryable,
-  input: Readonly<{ tenantId: string; accountId: string; limit: number }>,
-): Promise<{ id: string; toShipCount: number }[]> {
-  const prefix = "fulfillment.channel-postage-batch-";
-  const { rows } = await db.query<{ stream_id: string; to_ship: number }>(
-    `WITH unshipped AS (
-       SELECT o.request_json->>'batch' AS batch, count(*)::int AS packages
-         FROM fulfillment_postage_label_operations o
-        WHERE o.seller_account_id=$2 AND o.subject_kind='channel-fulfillment-record'
+const unshippedLabels = (account: "$1" | "$2") => `fulfillment_postage_label_operations o
+        WHERE o.seller_account_id=${account} AND o.subject_kind='channel-fulfillment-record'
           AND o.operation_kind='purchase-usps-label' AND o.provider_mode='production'
           AND o.status='effect-applied' AND o.updated_at > now() - interval '14 days'
           AND o.request_json->>'combinedInto' IS NULL
@@ -165,7 +150,36 @@ export async function unfinishedPostageBatches(
              WHERE e.stream_id='fulfillment.channel-fulfillment-record-' || o.subject_id
                AND e.event_type NOT IN ('fulfillment.channel-fulfillment-record.created',
                                         'fulfillment.channel-fulfillment-record.snapshot-part',
-                                        'fulfillment.channel-fulfillment-record.label-attached'))
+                                        'fulfillment.channel-fulfillment-record.label-attached'))`;
+
+/** How many of a seller's channel packages have a real label and are not marked shipped yet. */
+export async function countUnshippedChannelPackages(db: PgQueryable, accountId: string): Promise<number> {
+  const { rows } = await db.query<{ packages: number }>(
+    `SELECT count(*)::int AS packages FROM ${unshippedLabels("$1")}`,
+    [accountId],
+  );
+  return rows[0]?.packages ?? 0;
+}
+
+/**
+ * The ids of a seller's confirmed postage batches in one tenant that still have a package whose
+ * purchase is not closed, newest first: never started, waiting, being bought, being checked, or
+ * bought but not yet recorded. Batches whose every purchase is closed are left out before the
+ * limit, so any number of finished batches never hides an unfinished one. A confirmation is one
+ * `confirmed` event or, when larger, a `confirmed-in-parts` event and the parts recorded with it, so
+ * every part's packages are looked at.
+ *
+ * A batch with real labels for packages not yet marked shipped is listed too, with how many.
+ */
+export async function unfinishedPostageBatches(
+  db: PgQueryable,
+  input: Readonly<{ tenantId: string; accountId: string; limit: number }>,
+): Promise<{ id: string; toShipCount: number }[]> {
+  const prefix = "fulfillment.channel-postage-batch-";
+  const { rows } = await db.query<{ stream_id: string; to_ship: number }>(
+    `WITH unshipped AS (
+       SELECT o.request_json->>'batch' AS batch, count(*)::int AS packages
+         FROM ${unshippedLabels("$2")}
         GROUP BY 1)
      SELECT c.stream_id, COALESCE(u.packages, 0) AS to_ship FROM event_store_events c
      LEFT JOIN unshipped u ON u.batch=c.payload->>'batch'

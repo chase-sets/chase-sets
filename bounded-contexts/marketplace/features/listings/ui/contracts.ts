@@ -210,7 +210,6 @@ export interface MarketplaceListingFeeLockReportEntry {
   price_amount: string;
   price_currency_code: string | null;
   quantity_cap: number;
-  visible_quantity?: number;
   max_units_per_order?: number | null;
   max_units_per_day?: number | null;
   max_units_per_customer_account?: number | null;
