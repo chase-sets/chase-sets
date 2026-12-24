@@ -887,7 +887,7 @@ async function mixedCart(page, js, theme) {
   await page.setViewportSize({ width: 320, height: 640 });
   await page.context().addCookies([{ name: "chase_sets_session", value: "blocked", url: origin }]);
   await visit(page, "/account/cart");
-  await expect(page.getByText("Some items need attention")).toBeVisible();
+  await expect(page.getByText("Some items need attention", { exact: true })).toBeVisible();
   await expect(page.locator("[data-total]")).toHaveText("Priced at checkout");
   await expect(page.locator("[data-price]").filter({ hasText: "from $53.85" })).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Check out" })).toHaveCount(0);
