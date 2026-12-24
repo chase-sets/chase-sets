@@ -10027,10 +10027,12 @@ async fn sales_shows_only_current_inventory_holds_to_channel_viewers_without_hid
     assert!(!main_content_of(&html).contains("Browse marketplace"), "{html}");
     let (_, _, html) = pilot.send(get("/account/purchases", Some("first_sale"))).await;
     assert!(text(&html).contains("No purchases yet") && text(&html).contains("Browse marketplace"), "{html}");
+    assert!(!html.contains("order-page__counts"), "nothing to count yet: {html}");
     // Past the last page there are sales, only not here.
     let (_, _, html) = pilot.send(get("/account/sales?offset=50", Some("merchant"))).await;
     let page = text(&html);
     assert!(page.contains("There are no more orders on this page.") && !page.contains("No sales yet"), "{page}");
+    assert!(html.contains("order-page__counts"), "{html}");
     assert_eq!(hrefs(&html, "Back to first page"), ["/account/sales?limit=100&amp;offset=0"], "{html}");
     assert!(!html.contains("Previous page") && !html.contains("Next page"), "{html}");
     let (_, _, html) = pilot.send(get("/account/sales", Some("sync_slow"))).await;

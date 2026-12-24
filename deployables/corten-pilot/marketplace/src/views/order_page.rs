@@ -180,14 +180,16 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Ren
     html! {
         <div class={Page}>
             <platform::section::PageHeader eyebrow={eyebrow} title={title} description={description} />
-            <dl class={(Metrics, Counts)}>
-                for (value, label) in &metrics {
-                    <div class={Metric}>
-                        <dt class={MetricLabel}>{*label}</dt>
-                        <dd class={MetricValue}>{*value}</dd>
-                    </div>
-                }
-            </dl>
+            if orders.total > 0 {
+                <dl class={(Metrics, Counts)}>
+                    for (value, label) in &metrics {
+                        <div class={Metric}>
+                            <dt class={MetricLabel}>{*label}</dt>
+                            <dd class={MetricValue}>{*value}</dd>
+                        </div>
+                    }
+                </dl>
+            }
             if let Some((first, others)) = screen.sync_holds.split_first() {
                 <section class={Card} aria-labelledby="inventory-sync">
                     <h2 id="inventory-sync" class={CardTitle}>{p.orders_inventory_sync()}</h2>
