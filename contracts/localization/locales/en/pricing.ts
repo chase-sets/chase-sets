@@ -536,7 +536,6 @@ export const pricingEnglishTranslations = {
   "pricing.features.recommendations.ui.recommendationListPage.listings": "Listings",
   "pricing.features.recommendations.ui.recommendationListPage.lowest.active": "Lowest listing: {amount}",
   "pricing.features.recommendations.ui.recommendationListPage.market": "Market",
-  "pricing.features.recommendations.ui.recommendationListPage.market.anchor": "Based on the market price estimate",
   "pricing.features.recommendations.ui.recommendationListPage.market.competition": "For these items",
   "pricing.features.recommendations.ui.recommendationListPage.market.signals": "What the prices are based on",
   "pricing.features.recommendations.ui.recommendationListPage.no.reason": "No reason given",
