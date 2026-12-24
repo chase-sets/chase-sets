@@ -274,7 +274,7 @@ async function events(db: PgQueryable) {
         recorded_at BETWEEN now()-interval '10 minutes' AND now()+interval '1 minute' AS recent
         FROM event_store_events ORDER BY global_position`,
   )) as StoredEvent[];
-  return rows.map((row) => ({
+  return rows.map((row): StoredEvent => ({
     ...row,
     payload: row.payload.replace(resolved, (text, time: string) =>
       Math.abs(Date.now() - Date.parse(time)) < 600_000 ? '"termsResolvedAt": "made"' : text,
