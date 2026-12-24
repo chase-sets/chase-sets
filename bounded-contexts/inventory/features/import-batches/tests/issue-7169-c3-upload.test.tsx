@@ -62,7 +62,7 @@ describe("issue-7169-c3-upload-recovery: real upload form", () => {
       completedAt: "2026-10-16T00:00:00.000Z",
     } as Awaited<ReturnType<typeof inventoryApi.getMutationAttempt>>);
     const rendered = view();
-    await waitFor(() => expect(statusContaining("confirmed").textContent).toContain("confirmed"));
+    await waitFor(() => expect(statusContaining("change is saved").textContent).toContain("change is saved"));
     expect(
       rendered.container.querySelector('a[href="/account/inventory/imports?jobId=job_c3_synthetic"]'),
     ).not.toBeNull();

@@ -5,6 +5,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { parseDocument } from "yaml";
 import { acquireHeavySlot } from "./lib/heavy-slot.mjs";
+import { buildsOwnServiceBundle, productionLauncherFiles } from "./lib/service-bundle.mjs";
 import { AUTHORITY_ROOT, validateManagedPostgresAuthoritySources } from "./managed-postgres-authority-sources.mjs";
 
 const MANIFEST_PATH = "scripts/managed-postgres-authority-manifest.json";
@@ -727,7 +728,7 @@ async function enqueuePackageScripts(scan, facts, surface) {
 }
 
 async function enqueuePackageScript(scan, packageRecord, scriptName, parent) {
-  const source = packageRecord?.scripts?.[scriptName];
+  const source = scannedScriptSource(packageRecord, scriptName);
   if (typeof source !== "string") {
     return;
   }
@@ -748,6 +749,20 @@ async function enqueuePackageScript(scan, packageRecord, scriptName, parent) {
     }
     await enqueueFileSurface(scan, path, surface, false);
   }
+}
+
+// A production launcher runs a bundle that exists only after a build, so scan the source it is built from.
+function scannedScriptSource(packageRecord, scriptName) {
+  const command = packageRecord?.scripts?.[scriptName];
+  const launcher = productionLauncherFiles(scriptName);
+  if (
+    !launcher ||
+    command !== `node --enable-source-maps ${launcher.generated}` ||
+    !buildsOwnServiceBundle(packageRecord.scripts.build, dirname(packageRecord.file))
+  ) {
+    return command;
+  }
+  return `node ./${launcher.source}`;
 }
 
 async function loadPackageIndex(repositoryRoot) {

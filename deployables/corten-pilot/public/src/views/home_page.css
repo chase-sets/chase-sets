@@ -735,6 +735,12 @@
     color-mix(in srgb, var(--color-primary) 34%, var(--color-spotlight-foreground))
   );
 }
+@media (forced-colors: active) {
+  .print:has(:checked) .serial {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+}
 .print:has(:focus-visible) .serial,
 .catalog-print-link:focus-visible {
   outline: 3px solid var(--color-spotlight-foreground);

@@ -13,6 +13,7 @@ use platform::{
     ui::{
         icon::Icon,
         input::Input,
+        missing_picture::MissingPicture,
         orientation::{OrientationDestination, OrientationPath, OrientationRail},
         visually_hidden::VisuallyHidden,
     },
@@ -1270,12 +1271,7 @@ fn CatalogArt<'a>(t: SearchMsg, image: Option<&'a super::item_detail::Image>, pr
                     alt=""
                 >
             }
-            None => {
-                <span class={NoImage} role="img" aria-label={t.page_default_product_image()}>
-                    <Icon glyph={platform::glyphs::IMAGE} />
-                    <span class={NoImageLabel}>{t.page_default_product_image()}</span>
-                </span>
-            }
+            None => { <MissingPicture caption={Some(t.page_default_product_image())} /> }
         }
     }
 }

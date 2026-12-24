@@ -506,6 +506,9 @@ infrastructure/**/target
 !bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner/**/*.rs
 !bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner/**/Cargo.toml
 !bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner/**/Cargo.lock
+!bounded-contexts/platform-operations/features/insights-dashboards/read-model/gmv-reconciliation-runner/**/*.rs
+!bounded-contexts/platform-operations/features/insights-dashboards/read-model/gmv-reconciliation-runner/**/Cargo.toml
+!bounded-contexts/platform-operations/features/insights-dashboards/read-model/gmv-reconciliation-runner/**/Cargo.lock
 !bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner/**/*.rs
 !bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner/**/Cargo.toml
 !bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner/**/Cargo.lock
@@ -532,6 +535,9 @@ infrastructure/**/target
 !bounded-contexts/platform-operations/features/risk-alerts/read-model/risk-alert-runner/**/*.rs
 !bounded-contexts/platform-operations/features/risk-alerts/read-model/risk-alert-runner/**/Cargo.toml
 !bounded-contexts/platform-operations/features/risk-alerts/read-model/risk-alert-runner/**/Cargo.lock
+!bounded-contexts/platform-operations/features/seller-compliance-cohorts/read-model/cohort-sweep-runner/**/*.rs
+!bounded-contexts/platform-operations/features/seller-compliance-cohorts/read-model/cohort-sweep-runner/**/Cargo.toml
+!bounded-contexts/platform-operations/features/seller-compliance-cohorts/read-model/cohort-sweep-runner/**/Cargo.lock
 !bounded-contexts/platform-operations/features/seller-compliance-sales/read-model/seller-compliance-sales-runner/**/*.rs
 !bounded-contexts/platform-operations/features/seller-compliance-sales/read-model/seller-compliance-sales-runner/**/Cargo.toml
 !bounded-contexts/platform-operations/features/seller-compliance-sales/read-model/seller-compliance-sales-runner/**/Cargo.lock
@@ -604,6 +610,9 @@ infrastructure/**/target
 !bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner/**/*.rs
 !bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner/**/Cargo.toml
 !bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner/**/Cargo.lock
+!bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner/**/*.rs
+!bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner/**/Cargo.toml
+!bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner/**/Cargo.lock
 !bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner/**/*.rs
 !bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner/**/Cargo.toml
 !bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner/**/Cargo.lock
@@ -673,6 +682,9 @@ infrastructure/**/target
 !infrastructure/platform-runtime/native/**/*.rs
 !infrastructure/platform-runtime/native/**/Cargo.toml
 !infrastructure/platform-runtime/native/**/Cargo.lock
+!infrastructure/stripe-connect/native/**/*.rs
+!infrastructure/stripe-connect/native/**/Cargo.toml
+!infrastructure/stripe-connect/native/**/Cargo.lock
 bounded-contexts/auth/features/sessions/read-model/session-runner/**/target
 bounded-contexts/auth/support/auth-support/identity-account-capability-runner/**/target
 bounded-contexts/auth/support/auth-support/identity-account-runner/**/target
@@ -834,6 +846,7 @@ bounded-contexts/payments/features/refunds/read-model/refund-runner/**/target
 bounded-contexts/payments/features/wallet-funding/read-model/wallet-funding-runner/**/target
 bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-interest-runner/**/target
 bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner/**/target
+bounded-contexts/platform-operations/features/insights-dashboards/read-model/gmv-reconciliation-runner/**/target
 bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner/**/target
 bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner/**/target
 bounded-contexts/platform-operations/features/platform-feedback/read-model/platform-feedback-runner/**/target
@@ -842,6 +855,7 @@ bounded-contexts/platform-operations/features/support-requests/integrations/sour
 bounded-contexts/platform-operations/features/support-requests/read-model/cleanup-locator-runner/**/target
 bounded-contexts/platform-operations/features/reported-content/read-model/reported-content-runner/**/target
 bounded-contexts/platform-operations/features/risk-alerts/read-model/risk-alert-runner/**/target
+bounded-contexts/platform-operations/features/seller-compliance-cohorts/read-model/cohort-sweep-runner/**/target
 bounded-contexts/platform-operations/features/seller-compliance-sales/read-model/seller-compliance-sales-runner/**/target
 bounded-contexts/platform-operations/features/support-requests/integrations/source/affected-line-amount-runner/**/target
 bounded-contexts/platform-operations/features/support-requests/integrations/source/order-source-runner/**/target
@@ -866,6 +880,7 @@ bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-r
 bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner/**/target
 bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner/**/target
 bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner/**/target
+bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner/**/target
 bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner/**/target
 bounded-contexts/settlement/features/protection-coverage/integrations/coverage-command-runner/**/target
 bounded-contexts/settlement/features/protection-coverage/read-model/coverage-runner/**/target
@@ -889,6 +904,7 @@ infrastructure/event-core-postgres/native-review-scoring/**/target
 infrastructure/platform-policy/native-fresh-window/**/target
 infrastructure/platform-policy/native-projection-runner/**/target
 infrastructure/platform-runtime/native/**/target
+infrastructure/stripe-connect/native/**/target
 deployables/platform-worker/native/**/target
 # The Corten pilot is built into its own images (Dockerfile.corten-*), not this one. The Privacy
 # policy compile in the build stage still reads the pilot sources its facts cite, so exactly those

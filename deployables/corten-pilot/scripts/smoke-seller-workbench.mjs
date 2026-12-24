@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { checkSectionPanel } from "./check-section-panel.mjs";
-import { axeRules, paintedContrast } from "./forced-colors.mjs";
+import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
 const origin = process.argv[2];
@@ -68,7 +68,11 @@ async function recordLoadingEvidence(page, path) {
 async function audit(page, region, theme) {
   if (!(await page.evaluate(() => Boolean(window.axe)))) await page.evaluate(axe.source);
   const forced = await page.evaluate(() => matchMedia("(forced-colors: active)").matches);
-  if (forced) assert.deepEqual(await paintedContrast(region), [], "forced colors keep text readable");
+  if (forced) {
+    assert.deepEqual(await paintedContrast(region), [], "forced colors keep text readable");
+    const unmarked = await unmarkedChoices(page.locator("body"));
+    assert.deepEqual(unmarked, [], page.url() + " marks each current choice in forced colors");
+  }
   const findings = await region.evaluate(async (element, rules) => {
     const result = await window.axe.run(element, {
       runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] },
@@ -652,6 +656,10 @@ async function panels(width, theme) {
     ["unlisted", "unlisted_ready", unlisted],
     ["unlisted-done", "unlisted_done", unlisted],
     ["unlisted-banner", "unlisted_new", "/account/inventory"],
+    ["inventory-empty", "stock_empty", "/account/inventory"],
+    ["sales", "merchant", "/account/sales"],
+    ["sales-empty", "first_sale_channels", "/account/sales"],
+    ["purchases", "shopper", "/account/purchases"],
     ["desk", "banker", "/account/desk"],
     ["desk-empty", "empty_shop", "/account/desk"],
     ["desk-error", "lookout", "/account/desk"],

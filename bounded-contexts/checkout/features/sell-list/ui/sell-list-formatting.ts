@@ -145,6 +145,17 @@ export function productOptionsFromSelectedOptions(selections: readonly { dimensi
   }));
 }
 
+/** How many items a sale covers, counting each line's quantity. */
+export function sellItemCount(lines: readonly { quantity: number }[]) {
+  const count = lines.reduce((sum, line) => sum + line.quantity, 0);
+  return t(
+    count === 1
+      ? "checkout.features.sellList.ui.signedInSellCheckoutPage.summary.countOne"
+      : "checkout.features.sellList.ui.signedInSellCheckoutPage.summary.countOther",
+    { count },
+  );
+}
+
 export function buyerLabel(offer: { buyer_display_name: string | null; buyer_account_id: string | null }) {
   const displayName = offer.buyer_display_name?.trim();
   return displayName || t("checkout.features.sellList.ui.sellListPage.buyer");

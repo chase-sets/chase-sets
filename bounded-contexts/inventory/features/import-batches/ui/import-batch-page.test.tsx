@@ -816,7 +816,7 @@ function renderResolveRow(
       />
     </InventoryMutationProvider>,
   );
-  const input = screen.getByRole("combobox", { name: "Catalog item" }) as HTMLInputElement;
+  const input = screen.getByRole("combobox", { name: "Card or product" }) as HTMLInputElement;
   return { input, form: input.closest("form")! };
 }
 
@@ -830,7 +830,7 @@ function applyButton() {
 }
 
 function optionLabels() {
-  return within(screen.getByRole("listbox", { name: "Catalog item" }))
+  return within(screen.getByRole("listbox", { name: "Card or product" }))
     .queryAllByRole("option")
     .map((option) => option.textContent?.trim());
 }

@@ -5,7 +5,9 @@
  * interval itself. The host's registry is native/src/projections/jobs.rs. A job
  * due every second also has the query that finds a row while anything waits for
  * it: the worker asks it before it takes the host. A job that addresses people
- * also names the worker setting that lists them.
+ * also names the worker setting that lists them. One that asks Stripe is served
+ * only beside the account the worker itself moves money on. One that looks for
+ * something wrong acts only when it finds it, so its pass is then a warning.
  *
  * Both runtimes take the same lease and claim the same schedule row, so while a
  * job moves between them only one runs it for each interval.
@@ -60,6 +62,13 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "settlement",
     intervalKey: "settlementAccountLinkageCloserIntervalMs",
   }),
+  // Settlement: records whether what Stripe holds available covers what the platform owes its sellers.
+  "settlement.liability-reconciliation": Object.freeze({
+    targetContextName: "settlement",
+    intervalKey: "liabilityReconciliationIntervalMs",
+    asksStripe: true,
+    alarms: true,
+  }),
   // Pricing: derives daily rollups, market states and product aggregates from the Trades Tape.
   "pricing.market-rollups-closer": Object.freeze({
     targetContextName: "pricing",
@@ -100,6 +109,17 @@ export const NATIVE_JOBS = Object.freeze({
   "platform-operations.support-request-deadline-sweep": Object.freeze({
     targetContextName: "platform-operations",
     intervalKey: "supportRequestDeadlineSweepIntervalMs",
+  }),
+  // Platform Operations: records whether last month's sales in Settlement's ledger fit its trades in Pricing.
+  "platform-operations.gmv-reconciliation": Object.freeze({
+    targetContextName: "platform-operations",
+    furtherContextNames: Object.freeze(["pricing", "settlement"] as const),
+    intervalKey: "gmvReconciliationIntervalMs",
+  }),
+  // Platform Operations: evaluates each seller whose sales, policy or due time moved for the seller compliance cohort.
+  "platform-operations.seller-compliance-cohort-sweep": Object.freeze({
+    targetContextName: "platform-operations",
+    intervalMs: 60_000,
   }),
   // Channels: pauses a connection whose connector has stopped polling and lets it go on once it polls again.
   "channels.connector-liveness-sweep": Object.freeze({
@@ -149,6 +169,9 @@ type RecipientsKey = Extract<(typeof NATIVE_JOBS)[NativeJobName], { recipientsKe
 /** A job the host is to serve, at the interval it claims its schedule for and, if it addresses people, to whom. */
 export type NativeJobSchedule = Readonly<{ name: NativeJobName; intervalMs: number; recipients?: readonly string[] }>;
 
+/** The Stripe account a job that asks Stripe uses: its secret key and, for another address than Stripe's own, that. */
+export type NativeStripeAccount = Readonly<{ secretKey: string; apiBaseUrl?: string | undefined }>;
+
 // The schedule row's interval is a Postgres integer.
 const MAX_INTERVAL_MS = 2_147_483_647;
 
@@ -165,6 +188,31 @@ export function validNativeJobRecipients({ name, recipients }: NativeJobSchedule
   return "recipientsKey" in NATIVE_JOBS[name]
     ? recipients !== undefined && recipients.every((id) => id.length > 0 && !id.includes(","))
     : recipients === undefined;
+}
+
+export function nativeJobAsksStripe(name: NativeJobName) {
+  return "asksStripe" in NATIVE_JOBS[name];
+}
+
+/** Whether a pass of this job that acted found something wrong. */
+export function nativeJobAlarms(name: NativeJobName) {
+  return "alarms" in NATIVE_JOBS[name];
+}
+
+/**
+ * Whether the host takes this account (chase_sets_stripe's `Stripe::new`): a key a
+ * basic authorization can carry, and an HTTPS origin, or an HTTP one on this machine
+ * for a stand-in. It refuses its whole configuration over any other.
+ */
+export function validNativeStripeAccount({ secretKey, apiBaseUrl }: NativeStripeAccount) {
+  if (!/^[!-9;-~]+$/u.test(secretKey)) return false;
+  if (apiBaseUrl === undefined) return true;
+  const url = URL.parse(apiBaseUrl);
+  if (!url || url.href !== `${url.origin}/`) return false;
+  return (
+    url.protocol === "https:" ||
+    (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
+  );
 }
 
 /** The contexts a job works on beyond its target and the control plane, in the order the host attests them. */
