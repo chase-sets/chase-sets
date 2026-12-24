@@ -619,7 +619,8 @@ async fn start_at(
     let anonymous = anonymous_cart(headers);
     let said = |who: Who, said: Said, status: StatusCode| {
         let source = source.clone();
-        async move { draw(req, viewer, uri, who, source, None, 1, Some(said), status).await }
+        // A refused start of a cart does not read it, so its count is left out.
+        async move { draw(req, viewer, uri, who, source, None, 0, Some(said), status).await }
     };
     let refuse = |who: Who, error: ApiError| async move {
         match Recovery::of(&error, who) {
