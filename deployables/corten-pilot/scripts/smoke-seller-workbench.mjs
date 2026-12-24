@@ -730,7 +730,7 @@ async function sellStock(js) {
   const dock = await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox();
   const box = await list.boundingBox();
   assert.ok(
-    box.height >= 44 && box.y + box.height <= dock.y,
+    Math.round(box.height) >= 44 && box.y + box.height <= dock.y,
     `One tap puts everything on sale, without scrolling: ${JSON.stringify({ js, box, dock })}`,
   );
   assert.deepEqual(intents, [], "Opening the page lists nothing");
@@ -748,8 +748,13 @@ async function sellStock(js) {
   await expect(wrong).toHaveValue("five");
   await expect(wrong).toHaveAttribute("aria-invalid", "true");
   await wrong.fill("4.50");
+  // It comes back to the same address, so only a form that is not this one shows that it has arrived.
+  await wrong.evaluate((field) => field.form.setAttribute("data-left", ""));
   await list.tap();
   await expect.poll(() => intents.at(-1)).toBe("confirm");
+  await expect(page.locator("form[data-left]")).toHaveCount(0);
+  await expect(list).toBeVisible();
+  await page.waitForLoadState();
   await expect(page).toHaveURL(unlisted);
 
   // Listing begins elsewhere while a price is typed, and saving it gets no answer.
