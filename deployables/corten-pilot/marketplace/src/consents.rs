@@ -23,7 +23,7 @@ use serde::Serialize;
 
 use crate::{
     addresses::Said,
-    api::{AccountAction, AccountAnswer, Addresses as _, ApiError, Consent, ConsentCalls as _},
+    api::{AccountAction, AccountAnswer, Addresses as _, ApiError, Consent, ConsentCalls as _, UNRECORDED},
     app::{Shared, read_failed, sign_in, url},
     auth::{ConsentHolder, Viewer},
     recovery::valid_attempt,
@@ -88,11 +88,11 @@ async fn check(caller: &crate::api::Caller<'_>, target: Option<&str>, attempt: &
     let action = AccountAction::Withdraw;
     let unconfirmed = || Said::Unconfirmed { attempt: attempt.to_owned(), action, target: target.map(str::to_owned) };
     if !valid_attempt(attempt) {
-        return Said::NotSaved;
+        return Said::NotFound;
     }
     match caller.account_attempt(action, target, attempt).await {
         Ok(AccountAnswer::Committed(_)) => Said::Saved,
-        Ok(AccountAnswer::NotRecorded { .. }) => Said::NotSaved,
+        Ok(AccountAnswer::NotRecorded { .. }) => Said::NotFound,
         Ok(AccountAnswer::Conflict) => Said::Conflict,
         Ok(AccountAnswer::Indeterminate) => unconfirmed(),
         Err(error) => {
@@ -193,6 +193,7 @@ pub(crate) async fn write(
             req.redirect(&url::Consents { place })
         }
         AccountAnswer::NotRecorded { code, .. } if code == "validation-failed" => refuse(t.action_validation()).await,
+        AccountAnswer::NotRecorded { code, .. } if code == UNRECORDED => refuse(t.manage_state_not_found()).await,
         AccountAnswer::NotRecorded { .. } => refuse(t.manage_state_failed_safe()).await,
         AccountAnswer::Conflict => render(req, viewer, config, headers, None, Said::Conflict, None, StatusCode::CONFLICT).await,
         AccountAnswer::Indeterminate => unreachable!("asked about above"),

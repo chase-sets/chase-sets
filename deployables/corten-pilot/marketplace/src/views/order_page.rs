@@ -223,6 +223,9 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Ren
             <section class={Part} aria-labelledby="order-list">
                 <div class={ListHead}>
                     <h2 id="order-list" class={SectionTitle}>{all}</h2>
+                    if screen.may_view_earnings && orders.total > 0 {
+                        <a class={Secondary} href={crate::app::url::SaleEarnings::default()}>{p.earnings_title()}</a>
+                    }
                     if screen.may_view_history && orders.total > 0 {
                         <a class={Secondary} href={crate::app::url::OrderHistory::default()}>{p.history_title()}</a>
                     }
@@ -268,6 +271,11 @@ fn NoOrders<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Render {
                         if screen.may_view_history {
                             <p>{p.orders_elsewhere()}</p>
                             <p><a class={Secondary} href={crate::app::url::OrderHistory::default()}>{p.history_title()}</a></p>
+                            if screen.may_view_earnings {
+                                <p>
+                                    <a class={Secondary} href={crate::app::url::SaleEarnings::default()}>{p.earnings_title()}</a>
+                                </p>
+                            }
                         } else {
                             <p>
                                 <a class={Secondary} href={crate::app::url::SellerListings::default()}>

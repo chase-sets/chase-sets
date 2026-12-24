@@ -25,7 +25,10 @@ use serde::Serialize;
 
 use crate::{
     addresses::Said,
-    api::{AccountAction, AccountAnswer, AccountCalls, AccountProfile, ActorDisplay, Addresses as _, ApiError, ProfileCommand},
+    api::{
+        AccountAction, AccountAnswer, AccountCalls, AccountProfile, ActorDisplay, Addresses as _, ApiError, ProfileCommand,
+        UNRECORDED,
+    },
     app::{Shared, read_failed, sign_in, url},
     auth::{AccountOwner, Viewer},
     recovery::valid_attempt,
@@ -146,11 +149,11 @@ async fn check(caller: &crate::api::Caller<'_>, account: &str, attempt: &str) ->
         target: Some(account.to_owned()),
     };
     if !valid_attempt(attempt) {
-        return Said::NotSaved;
+        return Said::NotFound;
     }
     match caller.account_attempt(AccountAction::UpdateProfile, Some(account), attempt).await {
         Ok(AccountAnswer::Committed(_)) => Said::Saved,
-        Ok(AccountAnswer::NotRecorded { .. }) => Said::NotSaved,
+        Ok(AccountAnswer::NotRecorded { .. }) => Said::NotFound,
         Ok(AccountAnswer::Conflict) => Said::Conflict,
         Ok(AccountAnswer::Indeterminate) => unconfirmed(),
         Err(error) => {
@@ -257,6 +260,7 @@ pub(crate) async fn update(
             }
             refuse(errors, false).await
         }
+        AccountAnswer::NotRecorded { code, .. } if code == UNRECORDED => refuse(form(t.manage_state_not_found()), false).await,
         AccountAnswer::NotRecorded { code, .. } => match name_fix(t, &code) {
             // Identity refused the marketplace name for what it contains: how to fix it, on its field.
             Some(fix) => {
