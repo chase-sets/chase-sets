@@ -12530,12 +12530,16 @@ fn auth_sessions(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) ->
     let sent: Value = serde_json::from_str(body).unwrap_or_default();
     Some(match (method.as_str(), rest) {
         ("GET", "") => {
-            let status = uri.query().unwrap_or_default().split('&').find_map(|p| p.strip_prefix("status=")).map(str::to_owned);
-            let items: Vec<&Value> = rows
+            let asked =
+                |name: &str| uri.query().unwrap_or_default().split('&').find_map(|p| p.strip_prefix(name)).map(str::to_owned);
+            let number = |name: &str, or: usize| asked(name).and_then(|n| n.parse().ok()).unwrap_or(or);
+            let status = asked("status=");
+            let all: Vec<&Value> = rows
                 .iter()
                 .filter(|r| r["user_id"] == "usr_seller" && status.as_deref().is_none_or(|s| r["status"] == s))
                 .collect();
-            Json(json!({ "items": items, "total": items.len(), "count": items.len() })).into_response()
+            let items: Vec<&&Value> = all.iter().skip(number("offset=", 0)).take(number("limit=", 50)).collect();
+            Json(json!({ "items": items, "total": all.len(), "count": items.len() })).into_response()
         }
         ("GET", _) if waits_for(headers).as_deref() == Some("45") => refusal(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -12635,6 +12639,9 @@ async fn the_list_is_where_the_user_is_signed_in_now_and_every_sign_in_is_a_link
     assert_eq!(status, StatusCode::OK, "{html}");
     assert_eq!(read(&pilot), "/api/auth/sessions?limit=1&offset=0", "the page reaches Auth");
     assert!(html.contains("offset=1") && html.contains("status=all"), "the pages keep the status: {html}");
+    // Auth pages before this page leaves out the lapsed ones, so a page can be empty while others are not.
+    let (_, _, html) = pilot.send(get(&format!("{SESSIONS}?limit=1&offset=2"), Some("guard"))).await;
+    assert!(text(&html).contains("No sign-ins on this page."), "{html}");
     pilot.send(get(&format!("{SESSIONS}?status=pending"), Some("guard"))).await;
     assert!(read(&pilot).ends_with("&status=active"), "a status Auth does not know is the usual list");
 }
@@ -23356,9 +23363,13 @@ async fn the_team_page_shows_the_people_their_roles_and_the_invitations() {
     assert!(shown.contains("packer@chasesets.test Fulfillment Add back"), "removed, with no name: the email: {shown}");
     assert!(shown.contains("new@chasesets.test Viewer Invited The link works until Nov 4, 2099."), "{shown}");
     assert!(shown.contains("old@chasesets.test Cancelled"), "{shown}");
-    // Recorded pending but past its expiry: shown as expired, not sent again, and still cancellable.
-    assert!(shown.contains("late@chasesets.test Viewer Expired The link stopped working."), "{shown}");
-    assert!(html.contains(r#"commandfor="cancel-invitation-dialog-ivt_lapsed""#), "{html}");
+    // Recorded pending but past its expiry: shown as expired. Identity refuses to send
+    // it again or cancel it, so neither is offered.
+    assert!(
+        shown.contains("late@chasesets.test Viewer Expired The link stopped working. Invite them again to send a new one."),
+        "{shown}"
+    );
+    assert!(!html.contains("cancel-invitation-dialog-ivt_lapsed"), "{html}");
     // The one owner stays as they are, the manager may be removed (behind a dialog) and the packer added
     // back; only a pending invitation is sent again or cancelled.
     assert!(shown.contains("An account needs at least one owner."), "{shown}");

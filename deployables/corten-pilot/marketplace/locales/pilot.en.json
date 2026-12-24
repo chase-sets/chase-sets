@@ -2001,6 +2001,7 @@
     "sessions_now": "Signed in now",
     "sessions_all": "Every sign-in",
     "sessions_none": "No sign-ins to show.",
+    "sessions_none_here": "No sign-ins on this page.",
     "sessions_show_all": "Show past sign-ins too",
     "sessions_show_now": "Show only where you're signed in now",
     "sessions_started": "Signed in {date}",
@@ -2046,7 +2047,7 @@
     "team_invited": "Invited",
     "team_expired": "Expired",
     "team_expires": "The link works until {date}.",
-    "team_expired_about": "The link stopped working. Cancel this invitation, then invite them again.",
+    "team_expired_about": "The link stopped working. Invite them again to send a new one.",
     "team_send_again": "Send again",
     "team_cancel": "Cancel invitation",
     "team_cancel_title": "Cancel the invitation to {email}?",
@@ -2075,6 +2076,6 @@
     "agreements_read": "Read the current policy",
     "agreements_withdraw": "Withdraw",
     "agreements_withdraw_title": "Withdraw from the {policy}?",
-    "agreements_withdraw_text": "This ends your agreement to it. We keep the record, and you can agree again later."
+    "agreements_withdraw_text": "This ends your agreement to it. We keep the record. It doesn't close your account or cancel your orders."
   }
 }
