@@ -41,7 +41,7 @@ export const inventoryEnglishTranslations = {
   "inventory.features.holds.readModel.schema.create.table.if.not.exists.inventory":
     "\nCREATE TABLE IF NOT EXISTS inventory_holds (\n  hold_id text PRIMARY KEY,\n  account_id text NOT NULL,\n  item_id text NOT NULL REFERENCES inventory_items(item_id),\n  quantity integer NOT NULL CHECK (quantity > 0),\n  reason text NOT NULL,\n  notes text NULL,\n  status text NOT NULL DEFAULT 'active',\n  created_at timestamptz NOT NULL DEFAULT now(),\n  updated_at timestamptz NOT NULL DEFAULT now(),\n  released_at timestamptz NULL,\n  last_stream_version bigint NOT NULL DEFAULT 0\n);\n\nCREATE INDEX IF NOT EXISTS inventory_holds_account_idx\n  ON inventory_holds (account_id, status, created_at DESC);\n\nCREATE INDEX IF NOT EXISTS inventory_holds_item_idx\n  ON inventory_holds (item_id, status);\n",
   "inventory.features.holds.api.route.only.manual.holds.can.be.released.by.sellers":
-    "You can only release a hold you placed yourself.",
+    "You can only release holds that were added by hand. Holds for orders and checkouts end on their own.",
   "inventory.features.inventoryItems.api.route.inventory.item.not.found": "Inventory item not found.",
   "inventory.features.inventoryItems.api.route.request.failed": "Request failed.",
   "inventory.features.importBatches.api.route.import.source.not.accepted":

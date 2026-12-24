@@ -697,6 +697,26 @@ describe("last recorded quote", () => {
     }
   });
 
+  it("keeps an offer intent on standard shipping, which accepted offers ship with", () => {
+    const faster = { ...start("offer-intent"), shippingOption: "priority" } as CheckoutSessionCommand;
+    const refusal = expect.objectContaining({ code: "shipping_option_unavailable" });
+    expect(() => decideCheckoutSession(initialCheckoutSessionState, faster)).toThrow(refusal);
+
+    const [offer, buyNow] = (["offer-intent", "buy-now"] as const).map((sourceType) =>
+      decideCheckoutSession(initialCheckoutSessionState, start(sourceType)).reduce(
+        evolveCheckoutSession,
+        initialCheckoutSessionState,
+      ),
+    );
+    const select = (shippingOption: string) =>
+      ({ type: "SelectShippingOption", shippingOption, selectedAt: at(1) }) as CheckoutSessionCommand;
+    for (const option of ["expedited", "priority"]) {
+      expect(() => decideCheckoutSession(offer!, select(option))).toThrow(refusal);
+      expect(decideCheckoutSession(buyNow!, select(option))).toHaveLength(1);
+    }
+    expect(decideCheckoutSession(offer!, select("standard"))).toHaveLength(1);
+  });
+
   it("retains the last recorded quote through invalidation", () => {
     buyNowThroughInvalidationCancelAndOrders(new Set());
   });

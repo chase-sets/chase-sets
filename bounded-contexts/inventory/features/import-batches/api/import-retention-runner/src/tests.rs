@@ -129,7 +129,6 @@ mod statements {
     const LEDGER_TS: &str = include_str!("../../../read-model/ledger.ts");
     const SHADOWS_TS: &str = include_str!("../../../read-model/connector-shadows.ts");
     const KINDS_TS: &str = include_str!("../../../domain/job-kinds.ts");
-    const MAINTENANCE_TS: &str = include_str!("../../product-resolution-maintenance.ts");
     const WORKER_TS: &str = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
 
     fn expanded(sql: &str) -> String {
@@ -242,25 +241,27 @@ mod statements {
         assert_eq!(
             named,
             [
-                "INVENTORY_IMPORT_PRODUCT_RESOLUTION_MAINTENANCE_JOB_KIND,",
+                "IMPORT_BATCH_JOB_KIND_PRODUCT_RESOLUTION,",
                 "IMPORT_BATCH_JOB_KIND_CREATE,",
                 "IMPORT_BATCH_JOB_KIND_SNAPSHOT,",
                 "IMPORT_BATCH_JOB_KIND_CONNECTOR_SHADOW,",
                 "IMPORT_BATCH_JOB_KIND_COMMIT,",
             ]
         );
-        let [maintenance, create, snapshot, shadow, commit] = EXEMPT_JOB_KINDS;
+        let [repair, create, snapshot, shadow, commit] = EXEMPT_JOB_KINDS;
         assert_eq!(commit, COMMIT_JOB_KIND);
         for part in [
             "IMPORT_BATCH_JOB_KIND_CREATE = INVENTORY_IMPORT_CREATE_JOB_KINDS[0];",
             "IMPORT_BATCH_JOB_KIND_SNAPSHOT = INVENTORY_IMPORT_SNAPSHOT_JOB_KIND;",
             "IMPORT_BATCH_JOB_KIND_CONNECTOR_SHADOW = INVENTORY_IMPORT_CONNECTOR_SHADOW_JOB_KIND;",
             "IMPORT_BATCH_JOB_KIND_COMMIT = INVENTORY_IMPORT_COMMIT_JOB_KIND;",
-            "INVENTORY_IMPORT_PRODUCT_RESOLUTION_MAINTENANCE_JOB_KIND = PRODUCT_RESOLUTION_JOB_ID;",
+            "IMPORT_BATCH_JOB_KIND_PRODUCT_RESOLUTION = INVENTORY_IMPORT_PRODUCT_RESOLUTION_JOB_KIND;",
         ] {
             assert!(RUNTIME_TS.contains(part), "{part}");
         }
-        assert!(MAINTENANCE_TS.contains(&format!("PRODUCT_RESOLUTION_JOB_ID = \"{maintenance}\"")));
+        assert!(KINDS_TS.contains(&format!(
+            "INVENTORY_IMPORT_PRODUCT_RESOLUTION_JOB_KIND = \"{repair}\""
+        )));
         assert!(KINDS_TS.contains(&format!("INVENTORY_IMPORT_COMMIT_JOB_KIND = \"{commit}\"")));
         let kinds: Vec<&str> = KINDS_TS
             .split_once("INVENTORY_IMPORT_CREATE_JOB_KINDS = [")
