@@ -78,7 +78,7 @@ export const ebayOrderSchemaMigrations: readonly BcSchemaMigration[] = [
     description:
       "Keep what each eBay order came to and what eBay took for it, so the seller sees what the sale earned.",
     statements: [
-      // The same on every line of an order. The daily re-read of the last 30 days fills it for older lines.
+      // The same on every line of an order. The daily re-read of the last 30 days fills it for older lines, and later changes fill it for 90.
       `ALTER TABLE channels_ebay_order_lines ADD COLUMN IF NOT EXISTS order_totals jsonb`,
     ],
   },
