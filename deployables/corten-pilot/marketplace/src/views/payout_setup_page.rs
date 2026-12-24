@@ -22,7 +22,6 @@ use crate::{
     text::{MoneyMsg, Pilot},
 };
 
-
 fn date_time(t: MoneyMsg, at: &str) -> String {
     parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
 }
