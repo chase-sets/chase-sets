@@ -310,6 +310,8 @@ export type MarketplaceListingState = Readonly<{
   feeQuoteFingerprint: string | null;
   feeLocks: readonly MarketplaceListingFeeLock[];
   quantityCap: number;
+  /** The seller offers everything in stock, so stock added later raises the quantity cap. */
+  followsStock: boolean;
   purchaseLimits: MarketplaceListingPurchaseLimits;
   evidenceRequirements: ListingEvidenceRequirementSnapshot | null;
   evidence: readonly MarketplaceListingPhoto[];
@@ -360,6 +362,7 @@ export const initialMarketplaceListingState: MarketplaceListingState = {
   feeQuoteFingerprint: null,
   feeLocks: [],
   quantityCap: 0,
+  followsStock: false,
   purchaseLimits: {
     maxUnitsPerOrder: null,
     maxUnitsPerDay: null,
@@ -398,6 +401,7 @@ export type CreateListingCommand = Readonly<{
   priceCurrencyCode: string;
   feeLock: MarketplaceListingFeeLock | null;
   quantityCap: number;
+  followsStock?: boolean;
   purchaseLimits?: Partial<MarketplaceListingPurchaseLimits> | null;
   evidenceRequirements: ListingEvidenceRequirementSnapshot | null;
   evidence?: readonly MarketplaceListingPhotoDraft[] | null;
@@ -415,6 +419,8 @@ export type UpdateListingPriceCommand = Readonly<{
 export type UpdateListingQuantityCapCommand = Readonly<{
   type: "UpdateListingQuantityCap";
   quantityCap: number;
+  /** Left out, the Listing keeps following stock or keeps its limit, as it was. */
+  followsStock?: boolean;
   purchaseLimits?: Partial<MarketplaceListingPurchaseLimits> | null;
   addedUnitsFeeLock: MarketplaceListingFeeLock | null;
 }>;
@@ -603,6 +609,8 @@ export type ListingCreatedEvent = DomainEvent<
     feeLocks: MarketplaceListingFeeLock[];
     changeSource?: "repricing-engine";
     quantityCap: number;
+    /** Present only when the seller offers everything in stock. */
+    followsStock?: true;
     purchaseLimits: MarketplaceListingPurchaseLimits;
     evidenceRequirements: ListingEvidenceRequirementSnapshot | null;
     evidence: MarketplaceListingPhoto[];
@@ -628,6 +636,8 @@ export type ListingQuantityCapUpdatedEvent = DomainEvent<
   "marketplace.listing.quantity-cap-updated",
   Readonly<{
     quantityCap: number;
+    /** Present only when this update starts or stops following stock. */
+    followsStock?: boolean;
     purchaseLimits: MarketplaceListingPurchaseLimits;
     marketplaceSalesFeeUnitAmount: string;
     sellerNetUnitAmount: string;
@@ -772,6 +782,7 @@ export function decideMarketplaceListing(
         assert(command.evidenceRequirements, "Native listing evidence requirements are unavailable.");
       } else {
         assert(feeLock === null, "Channel-only listings cannot enroll native fee terms.");
+        assert(!command.followsStock, "Channel-only listings need a quantity.");
         assert(
           Intl.supportedValuesOf("currency").includes(normalizeListingPriceCurrencyCode(command.priceCurrencyCode)),
           "Channel-only reference currency must be an ISO-4217 currency.",
@@ -829,6 +840,7 @@ export function decideMarketplaceListing(
                 feeLocks: [],
               }),
           quantityCap,
+          ...(command.followsStock ? { followsStock: true as const } : {}),
           purchaseLimits: normalizePurchaseLimits(command.purchaseLimits, quantityCap),
           evidenceRequirements: command.evidenceRequirements,
           evidence: assertSafeNewPhotoAltTexts(normalizeListingPhotos(command.evidence ?? [])),
@@ -952,13 +964,19 @@ export function decideMarketplaceListing(
       );
       const purchaseLimits = normalizePurchaseLimits(command.purchaseLimits ?? state.purchaseLimits, quantityCap);
       const feeLocks = resizeMarketplaceListingFeeLocks(state.feeLocks, quantityCap, command.addedUnitsFeeLock);
+      const followsStock = command.followsStock ?? state.followsStock;
       const data = {
         quantityCap,
+        ...(followsStock === state.followsStock ? {} : { followsStock }),
         purchaseLimits,
         ...feeLockProjectionFields(feeLocks),
       };
 
-      if (state.quantityCap === quantityCap && isPurchaseLimitsUnchanged(state.purchaseLimits, purchaseLimits)) {
+      if (
+        state.quantityCap === quantityCap &&
+        state.followsStock === followsStock &&
+        isPurchaseLimitsUnchanged(state.purchaseLimits, purchaseLimits)
+      ) {
         return [];
       }
 
@@ -1217,6 +1235,7 @@ export const evolveMarketplaceListing: AggregateEvolver<MarketplaceListingState,
         feeQuoteFingerprint: event.data.feeQuoteFingerprint,
         feeLocks: event.data.feeLocks,
         quantityCap: event.data.quantityCap,
+        followsStock: event.data.followsStock ?? false,
         purchaseLimits: event.data.purchaseLimits ?? initialMarketplaceListingState.purchaseLimits,
         evidenceRequirements: event.data.evidenceRequirements ?? null,
         evidence: hydrateStoredListingPhotos(event.data.evidence),
@@ -1325,6 +1344,8 @@ export const evolveMarketplaceListing: AggregateEvolver<MarketplaceListingState,
       return {
         ...state,
         quantityCap: event.data.quantityCap,
+        followsStock: event.data.followsStock ?? state.followsStock,
+        purchaseLimits: event.data.purchaseLimits ?? state.purchaseLimits,
         marketplaceSalesFeeUnitAmount: event.data.marketplaceSalesFeeUnitAmount,
         sellerNetUnitAmount: event.data.sellerNetUnitAmount,
         shippingAllowancePercentageBps: event.data.shippingAllowancePercentageBps,

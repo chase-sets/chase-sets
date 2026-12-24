@@ -1,6 +1,6 @@
 import { listingTestCommand } from "./listing-attempt-test-support";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
+import { bootstrapContextDatabase, eventSubscriptionSchemaSql } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -23,6 +23,10 @@ import {
   initialMarketplaceListingState,
   type MarketplaceListingEvent,
 } from "../domain/domain";
+import {
+  buildListingStockReactionHandlers,
+  marketplaceSupplyCheckpointKey,
+} from "../integrations/supply/listing-stock-reaction";
 import { buildMarketplaceInventoryProjectionHandlers } from "../integrations/supply/supply-projection";
 import { buildMarketplaceListingProjectionHandlers } from "../read-model/projection";
 import { createListingActionAttentionSourceFromReadModel } from "../read-model/seller-attention-source";
@@ -71,6 +75,7 @@ describeDb("inventory capacity recovery through stored events and projections", 
   beforeEach(async () => {
     await resetMultiContextTestSchemas(pools);
     await pools.marketplace.query(marketplaceModule.schemaSql);
+    await pools.marketplace.query(eventSubscriptionSchemaSql);
   });
   afterAll(async () => closeMultiContextTestPools(pools));
 
@@ -193,6 +198,42 @@ describeDb("inventory capacity recovery through stored events and projections", 
     expect(await seen()).toEqual(["paused", 4, 0]);
     await f.release("hold_sold", "released");
     expect(await seen()).toEqual(["active", 4, 1]);
+  });
+
+  it("offers stock added or freed later on a Listing without a quantity, until its seller sets one", async () => {
+    const f = await fixture(pools.marketplace, 2);
+    const offered = async () => {
+      const listing = await f.listings.getSellerListing("lst_all", "acc_seller");
+      const { quantityCap, followsStock, feeLocks } = await f.listings.loadListingState("lst_all");
+      expect([listing?.quantity_cap, listing?.follows_stock]).toEqual([quantityCap, followsStock]);
+      expect(feeLocks.reduce((units, lock) => units + lock.unitCount, 0)).toBe(quantityCap);
+      return [quantityCap, listing?.visible_quantity, followsStock];
+    };
+    await f.create("lst_all", null);
+    expect(await offered()).toEqual([2, 2, true]);
+    await f.hold("hold_sold", 1);
+    expect(await offered()).toEqual([2, 1, true]);
+    await f.adjust(5);
+    expect(await offered()).toEqual([4, 4, true]);
+    await f.release("hold_sold", "released");
+    expect(await offered()).toEqual([5, 5, true]);
+
+    const raised = await f.count();
+    await f.listings.raiseListingsFollowingStock("inv_shared");
+    expect(await f.count()).toBe(raised);
+    await f.replay();
+    expect(await offered()).toEqual([5, 5, true]);
+
+    await f.listings.updateListingQuantityCap(
+      listingTestCommand("listing.update-quantity", {
+        accountId: "acc_seller",
+        listingId: "lst_all",
+        quantityCap: 5,
+      }),
+      context,
+    );
+    await f.adjust(9);
+    expect(await offered()).toEqual([5, 5, false]);
   });
 
   it("allocates fitting candidates deterministically after active commitments despite stale projections and concurrent callbacks", async () => {
@@ -361,7 +402,24 @@ async function fixture(pool: PgTransactionalPool, total: number) {
     const supply = buildMarketplaceInventoryProjectionHandlers(pool, {
       onInventoryItemChanged: runtime.reconcileInventoryCapacity,
     });
-    await supply[type]!(toTransportEvent(appended[0]!));
+    const event = toTransportEvent(appended[0]!);
+    const reaction = buildListingStockReactionHandlers(pool, runtime)[type];
+    if (reaction) await expect(reaction(event)).rejects.toThrow("has not applied");
+    await supply[type]!(event);
+    await pool.query(
+      `WITH reached AS (
+         INSERT INTO event_subscription_checkpoints
+           (checkpoint_key, projection_name, source_context_name, subscription_version, last_global_position, updated_at)
+         VALUES ($1, 'marketplace-inventory-supply-projection', 'inventory', 1, $2::bigint, now())
+         ON CONFLICT (checkpoint_key) DO UPDATE SET last_global_position = EXCLUDED.last_global_position
+         RETURNING checkpoint_key, last_global_position
+       )
+       INSERT INTO event_projection_recovery_markers (projection_kind, projection_key, last_global_position, updated_at)
+       SELECT 'subscription', checkpoint_key, last_global_position, now() FROM reached
+       ON CONFLICT (projection_kind, projection_key) DO UPDATE SET last_global_position = EXCLUDED.last_global_position`,
+      [marketplaceSupplyCheckpointKey, String(event.globalPosition)],
+    );
+    await reaction?.(event);
     await project();
   }
   await pool.query(
@@ -415,7 +473,7 @@ async function fixture(pool: PgTransactionalPool, total: number) {
           [id],
         )
       ).rows[0],
-    create: async (id: string, quantityCap: number) => {
+    create: async (id: string, quantityCap: number | null) => {
       await listings.createListing(
         listingTestCommand("listing.create", {
           accountId: "acc_seller" as never,

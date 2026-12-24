@@ -6319,6 +6319,9 @@ pub struct SellerListing {
     pub terms_resolved_at: Option<String>,
     pub fee_quote_fingerprint: Option<String>,
     pub quantity_cap: u64,
+    /// The seller offers everything in stock, so stock added later raises the cap.
+    #[serde(default)]
+    pub follows_stock: bool,
     /// What buyers can take now: less than the cap once some of the stock is sold.
     pub visible_quantity: Option<u64>,
     pub max_units_per_order: Option<u64>,
@@ -6335,6 +6338,11 @@ impl SellerListing {
     /// See [`left_in_stock`].
     pub fn left_in_stock(&self) -> Option<u64> {
         left_in_stock(&self.status, self.quantity_cap, self.visible_quantity)
+    }
+
+    /// See [`offers_all_stock`].
+    pub fn offers_all_stock(&self) -> bool {
+        offers_all_stock(&self.status, self.follows_stock)
     }
 
     /// A graded card with no certification number yet: it cannot be published until the seller
@@ -6405,7 +6413,8 @@ pub enum ListingCommand {
         fee_quote_fingerprint: Option<String>,
     },
     QuantityCap {
-        cap: u64,
+        /// None offers everything in stock.
+        cap: Option<u64>,
         fee_quote_fingerprint: Option<String>,
     },
     PurchaseLimits {
@@ -6795,6 +6804,9 @@ pub struct ListingRow {
     pub shipping_allowance_percentage_bps: Option<u32>,
     pub terms_resolved_at: Option<String>,
     pub quantity_cap: u64,
+    /// The seller offers everything in stock, so stock added later raises the cap.
+    #[serde(default)]
+    pub follows_stock: bool,
     /// What buyers can take now: less than the cap once some of the stock is sold.
     pub visible_quantity: Option<u64>,
     pub status: String,
@@ -6807,11 +6819,21 @@ impl ListingRow {
     pub fn left_in_stock(&self) -> Option<u64> {
         left_in_stock(&self.status, self.quantity_cap, self.visible_quantity)
     }
+
+    /// See [`offers_all_stock`].
+    pub fn offers_all_stock(&self) -> bool {
+        offers_all_stock(&self.status, self.follows_stock)
+    }
 }
 
 /// What is left of a listing's quantity, when that is less than the seller listed.
 fn left_in_stock(status: &str, cap: u64, visible: Option<u64>) -> Option<u64> {
     visible.filter(|left| *left < cap && status != "withdrawn")
+}
+
+/// Whether a listing's quantity is everything in stock. A withdrawn listing keeps the number it ended with.
+fn offers_all_stock(status: &str, follows_stock: bool) -> bool {
+    follows_stock && status != "withdrawn"
 }
 
 /// A row of the fee lock report (`MarketplaceListingFeeLockReportEntry`), the fields it shows.

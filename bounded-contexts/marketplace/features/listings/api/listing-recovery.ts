@@ -35,7 +35,7 @@ export function listingRecoveryForCommand(input: ListingRecoveryPreparation, acc
   const request = {
     priceAmount: text("priceAmount"),
     priceCurrencyCode: text("priceCurrencyCode"),
-    quantityCap: Number(text("quantityCap")),
+    quantityCap: limit("quantityCap"),
     purchaseLimits:
       mutationKind === "listing.update-purchase-limits"
         ? {
