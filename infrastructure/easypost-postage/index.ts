@@ -482,6 +482,9 @@ export function createEasyPostPostageLabelProvider(
   /** A refund is asked for under a one-minute claim, so its calls end well inside it. */
   const refundTimeout = () => AbortSignal.timeout(15_000);
 
+  /** One lookup that never answers must not hold up the job that settles the other labels. */
+  const recoveryTimeout = () => AbortSignal.timeout(15_000);
+
   function liveModeError() {
     return new PostageLiveModeError({
       message: "Only test-mode labels can be bought here.",
@@ -585,6 +588,7 @@ export function createEasyPostPostageLabelProvider(
     async recoverPurchasedUspsLabel(request) {
       const response = await fetchImpl(`${apiBaseUrl}/shipments/${encodeURIComponent(request.idempotencyKey)}`, {
         method: "GET",
+        signal: recoveryTimeout(),
         headers: {
           Authorization: authorization,
           "Content-Type": "application/json",
@@ -596,6 +600,7 @@ export function createEasyPostPostageLabelProvider(
         // and must not hold it either.
         const recent = await easyPostRequest<{ shipments: readonly EasyPostShipment[] }>("/shipments?page_size=100", {
           method: "GET",
+          signal: recoveryTimeout(),
         });
         shipment = recent.shipments.find((candidate) => candidate.reference === request.idempotencyKey);
       } else {

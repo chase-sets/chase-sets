@@ -615,13 +615,16 @@ describe("EasyPost postage adapter", () => {
     await expect(failing(true).purchaseUspsLabel(sampleRequest)).rejects.not.toHaveProperty("nothingBought", true);
   });
 
-  it("never waits for a purchase without an end", async () => {
+  it("never waits for a purchase or its lookup without an end", async () => {
     const waits: [string, boolean][] = [];
     const provider = createEasyPostPostageLabelProvider({
       apiKey: "EZTK_test",
       fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
-        waits.push([String(input).split("/").at(-1)!, init?.signal instanceof AbortSignal]);
+        const path = String(input).split("/").at(-1)!;
+        waits.push([path, init?.signal instanceof AbortSignal]);
+        if (path === "cs_ful_1") return new Response("{}", { status: 404 });
         return Response.json({
+          shipments: [],
           id: "shp_provider_1",
           mode: "test",
           rates: [{ id: "rate_1", carrier: "USPS", service: "USPS_GROUND_ADVANTAGE", rate: "4.99", currency: "USD" }],
@@ -631,9 +634,12 @@ describe("EasyPost postage adapter", () => {
       }) as typeof globalThis.fetch,
     });
     await provider.purchaseUspsLabel(sampleRequest);
+    await provider.recoverPurchasedUspsLabel!({ idempotencyKey: "cs_ful_1" });
     expect(waits).toEqual([
       ["shipments", true],
       ["buy", true],
+      ["cs_ful_1", true],
+      ["shipments?page_size=100", true],
     ]);
   });
 
