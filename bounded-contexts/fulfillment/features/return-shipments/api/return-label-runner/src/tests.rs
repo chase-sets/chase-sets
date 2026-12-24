@@ -220,7 +220,7 @@ fn the_facts_and_words_are_the_incumbent_s() {
         .skip(1)
         .map(|rest| rest.split('"').next().unwrap())
         .collect();
-    assert_eq!(kinds.len(), 13);
+    assert_eq!(kinds.len(), 14);
     for kind in kinds {
         let mut fact = requested(json!("p"));
         fact.kind = kind.into();
