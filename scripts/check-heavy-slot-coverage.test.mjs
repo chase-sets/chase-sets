@@ -170,7 +170,7 @@ test("derives only the proof entrypoint delta and rejects omission of its actual
   assert.deepEqual(checkHeavySlotCoverage(root), { entrypoints: [], unresolved: [], violations: [] });
 });
 
-test("admits only a production start of the generated service bundle without a tracked hook", () => {
+test("admits only production launchers of their own generated bundle without a tracked hook", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "heavy-slot-service-bundle-fixture-"));
   temporaryRoots.push(root);
   const bundler = "scripts/bundle-node-service.mjs";
@@ -180,6 +180,7 @@ test("admits only a production start of the generated service bundle without a t
     "deployables/service/package.json": manifest({
       build: `node ../../${bundler} service`,
       "start:production": "node --enable-source-maps dist/main.js",
+      "bootstrap:production": "node --enable-source-maps dist/bootstrap.js",
     }),
     [bundler]: bundlerSource,
     "scripts/lib/heavy-slot.mjs": "export function acquireHeavySlot() {}\n",
@@ -188,12 +189,39 @@ test("admits only a production start of the generated service bundle without a t
 
   writeFileSync(
     path.join(root, "deployables/service/package.json"),
-    manifest({ start: "node dist/main.js", "start:production": "node --enable-source-maps dist/other.js" }),
+    manifest({
+      build: `node ../../${bundler} service`,
+      start: "node dist/main.js",
+      "start:production": "node --enable-source-maps dist/other.js",
+      "bootstrap:production": "node --enable-source-maps dist/start.js",
+      "bootstrap:prod": "node --enable-source-maps dist/bootstrap.js",
+    }),
   );
   assert.deepEqual(checkHeavySlotCoverage(root).unresolved, [
+    "deployables/service: node --enable-source-maps dist/bootstrap.js",
     "deployables/service: node --enable-source-maps dist/other.js",
+    "deployables/service: node --enable-source-maps dist/start.js",
     "deployables/service: node dist/main.js",
   ]);
+
+  // Without the service bundler building this very package, nothing shows where the dist files come from.
+  for (const build of [
+    undefined,
+    "node ./own-build.mjs",
+    `node ../../${bundler}`,
+    `node ../../${bundler} another-service`,
+    `node ../../${bundler} service && node ./own-build.mjs`,
+  ]) {
+    writeFileSync(
+      path.join(root, "deployables/service/package.json"),
+      manifest({ build, "bootstrap:production": "node --enable-source-maps dist/bootstrap.js" }),
+    );
+    assert.ok(
+      checkHeavySlotCoverage(root).unresolved.includes(
+        "deployables/service: node --enable-source-maps dist/bootstrap.js",
+      ),
+    );
+  }
 
   writeFileSync(
     path.join(root, "deployables/service/package.json"),

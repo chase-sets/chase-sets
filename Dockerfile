@@ -143,8 +143,10 @@ COPY --chown=node:node deployables ./deployables
 COPY --chown=node:node --from=build /app/deployables/agent-apps/build ./deployables/agent-apps/build
 COPY --chown=node:node --from=build /app/deployables/platform-api/dist ./deployables/platform-api/dist
 COPY --chown=node:node --from=build /app/deployables/platform-worker/dist ./deployables/platform-worker/dist
-COPY --from=category-host /out/discovery-projections /usr/local/bin/chase-sets-discovery-projections
-COPY --from=category-host /out/discovery-projections.build /usr/local/share/chase-sets/discovery-projections.build
+# --link keeps these layers independent of the source layers above, so a release can reuse the
+# host from the previous release's image instead of compiling and testing it again.
+COPY --link --from=category-host /out/discovery-projections /usr/local/bin/chase-sets-discovery-projections
+COPY --link --from=category-host /out/discovery-projections.build /usr/local/share/chase-sets/discovery-projections.build
 COPY --chown=node:node scripts/discovery-search-identity-terms-populate.mjs ./scripts/discovery-search-identity-terms-populate.mjs
 COPY --chown=node:node scripts/typescript-resolver-caller-manifests/discovery-search-identity-terms-populate.manifest ./scripts/typescript-resolver-caller-manifests/discovery-search-identity-terms-populate.manifest
 

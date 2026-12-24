@@ -758,6 +758,8 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           ref: ${{ needs.resolve-release.outputs.release_commit }}
+          # Enough history to find the previous release's image, whose layers this build reuses.
+          fetch-depth: 13
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
         with:
@@ -828,10 +830,21 @@ jobs:
             exit 0
           fi
 
+          # Reuse the native host from the nearest earlier release: its image carries inline cache
+          # metadata, so this needs no cache storage. Without one, everything builds from cold.
+          cache_from=()
+          for commit in $(git rev-list --first-parent --skip=1 --max-count=12 HEAD); do
+            previous_image="${image%:*}:${commit}"
+            if docker buildx imagetools inspect "$previous_image" >/dev/null 2>&1; then
+              cache_from=(--cache-from "type=registry,ref=${previous_image}")
+              break
+            fi
+          done
+          echo "Build cache source: ${cache_from[*]:-none}"
           docker buildx build \
             --pull \
-            --cache-from type=gha,scope=platform-image \
-            --cache-to type=gha,scope=platform-image,mode=max \
+            "${cache_from[@]}" \
+            --cache-to type=inline \
             --load \
             --tag "$image" \
             .
@@ -981,6 +994,8 @@ jobs:
         timeout-minutes: 3
         with:
           ref: ${{ needs.resolve-release.outputs.release_commit }}
+          # Enough history to find the previous release's image, whose layers this build reuses.
+          fetch-depth: 13
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
         with:
@@ -1061,13 +1076,24 @@ jobs:
             # Historical release commits have one recipe per app.
             recipe=(--file "Dockerfile.corten-${PILOT}")
             if [[ -f Dockerfile.corten-app ]]; then
-              recipe=(--file Dockerfile.corten-app --target "$PILOT")
+              # The runtime stage installs OS packages, so it is never taken from an earlier image.
+              recipe=(--file Dockerfile.corten-app --target "$PILOT" --no-cache-filter runtime)
             fi
+            # Reuse the compiled app from the nearest earlier release, as Build release image does.
+            cache_from=()
+            for commit in $(git rev-list --first-parent --skip=1 --max-count=12 HEAD); do
+              previous_image="${IMAGE%:*}:${commit}"
+              if docker buildx imagetools inspect "$previous_image" >/dev/null 2>&1; then
+                cache_from=(--cache-from "type=registry,ref=${previous_image}")
+                break
+              fi
+            done
+            echo "Build cache source: ${cache_from[*]:-none}"
             docker buildx build \
               --pull \
               "${recipe[@]}" \
-              --cache-from "type=gha,scope=corten-${PILOT}-image" \
-              --cache-to "type=gha,scope=corten-${PILOT}-image,mode=max" \
+              "${cache_from[@]}" \
+              --cache-to type=inline \
               --push --tag "$IMAGE" .
           fi
           digest="$(docker buildx imagetools inspect "$IMAGE" --format '{{.Manifest.Digest}}')"
