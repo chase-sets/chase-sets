@@ -16,6 +16,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    buttons::{outline, primary},
     glyphs,
     ink_foil::{Density, FoilPanel},
     surface::{Elevation, Surface},
@@ -232,8 +233,8 @@ pub fn SellerListingsPage<'a>(
                     <p class={Muted}>{t.list_create_publish_and_manage_seller_listings()}</p>
                 </div>
                 <p class={Actions}>
-                    <a class={Button} href={url::NewListing}>{t.list_create_listing()}</a>
-                    <a class={(Button, Secondary)} href={url::Imports::default()}>{t.list_advanced_import()}</a>
+                    <a class={primary()} href={url::NewListing}>{t.list_create_listing()}</a>
+                    <a class={outline()} href={url::Imports::default()}>{t.list_advanced_import()}</a>
                 </p>
             </header>
             <div class={Notes} role="status" aria-live="polite">
@@ -357,7 +358,7 @@ fn AvailabilityPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> imp
                     <form method="post" action={screen.action.clone()}>
                         {SubmitKey::field(f.attempt)}
                         <button
-                            class={Button}
+                            class={primary()}
                             type="submit"
                             name={f.intent}
                             value="enable-listing-availability"
@@ -396,7 +397,7 @@ fn AvailabilityPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> imp
                     {e.message(f.reason_category)}
                     <p class={Row}>
                         <button
-                            class={(Button, Secondary)}
+                            class={outline()}
                             type="submit"
                             name={f.intent}
                             value={intent}
@@ -458,7 +459,7 @@ fn AwayWindowPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> impl 
                 <form method="post" action={screen.action.clone()}>
                     {SubmitKey::field(f.attempt)}
                     <button
-                        class={(Button, Secondary)}
+                        class={outline()}
                         type="submit"
                         name={f.intent}
                         value="cancel-away-window"
@@ -521,7 +522,7 @@ fn AwayWindowPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> impl 
                     </div>
                     <p class={Row}>
                         <button
-                            class={(Button, Secondary)}
+                            class={outline()}
                             type="submit"
                             name={f.intent}
                             value={intent}
@@ -588,7 +589,7 @@ fn CapacityPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> impl Re
                 </div>
                 <p class={Row}>
                     <button
-                        class={(Button, Secondary)}
+                        class={outline()}
                         type="submit"
                         name={f.intent}
                         value="set-order-capacity"
@@ -598,7 +599,7 @@ fn CapacityPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> impl Re
                     </button>
                     if cap.is_some() {
                         <button
-                            class={(Button, Secondary)}
+                            class={outline()}
                             type="submit"
                             name={f.intent}
                             value="clear-order-capacity"
@@ -721,8 +722,8 @@ fn FilterForm<'a>(t: SellerListingsMsg, filters: &'a Filters) -> impl Render {
                 </label>
             </div>
             <p class={Row}>
-                <button class={Button} type="submit">{t.list_apply_filters()}</button>
-                <a class={(Button, Secondary)} href={all}>{t.list_clear_filters()}</a>
+                <button class={primary()} type="submit">{t.list_apply_filters()}</button>
+                <a class={outline()} href={all}>{t.list_clear_filters()}</a>
             </p>
         </form>
         if applied {
@@ -762,11 +763,11 @@ fn BulkForm<'a>(t: SellerListingsMsg, p: Pilot, screen: &'a ListingsScreen) -> i
             <div class={Bar}>
                 <output ref={count} class={Strong}></output>
                 <p class={Row}>
-                    <button class={Button} type="submit" name={f.intent} value="bulk-pause-listings" disabled={screen.blocked()}>
+                    <button class={primary()} type="submit" name={f.intent} value="bulk-pause-listings" disabled={screen.blocked()}>
                         {t.list_pause_selected()}
                     </button>
                     <button
-                        class={(Button, Secondary)}
+                        class={outline()}
                         type="submit"
                         name={f.intent}
                         value="bulk-withdraw-listings"
@@ -774,7 +775,7 @@ fn BulkForm<'a>(t: SellerListingsMsg, p: Pilot, screen: &'a ListingsScreen) -> i
                     >
                         {t.list_withdraw_selected()}
                     </button>
-                    <button class={(Button, Secondary)} type="reset">{t.list_clear_selection()}</button>
+                    <button class={outline()} type="reset">{t.list_clear_selection()}</button>
                 </p>
             </div>
         </form>
@@ -800,7 +801,7 @@ fn Rows<'a>(t: SellerListingsMsg, p: Pilot, page: &'a ListingPage, filters: &'a 
                 <div class={Card}>
                     if filters.offset > 0 && page.total > 0 {
                         <p class={Strong}>{t.list_empty_page()}</p>
-                        <a class={(Button, Secondary)} href={filters.at(0)}>{t.list_first_page()}</a>
+                        <a class={outline()} href={filters.at(0)}>{t.list_first_page()}</a>
                     } else if filters.status.is_some() || !filters.search.is_empty() {
                         <p class={Strong}>{t.list_no_filter_matches()}</p>
                         <p class={Muted}>{t.list_filter_help()}</p>
@@ -829,13 +830,13 @@ fn Rows<'a>(t: SellerListingsMsg, p: Pilot, page: &'a ListingPage, filters: &'a 
             if paged {
                 <nav class={Pages} aria-label={p.seller_listings_pages()}>
                     if filters.offset > 0 {
-                        <a class={(Button, Secondary)} href={filters.at(filters.offset.saturating_sub(limit))} rel="prev">
+                        <a class={outline()} href={filters.at(filters.offset.saturating_sub(limit))} rel="prev">
                             {p.seller_listings_previous()}
                         </a>
                     }
                     <span>{p.seller_listings_page_of(crate::text::pilot::SellerListingsPageOf { page: current, pages })}</span>
                     if next < page.total {
-                        <a class={(Button, Secondary)} href={filters.at(next)} rel="next">{p.seller_listings_next()}</a>
+                        <a class={outline()} href={filters.at(next)} rel="next">{p.seller_listings_next()}</a>
                     }
                 </nav>
             }
@@ -916,7 +917,7 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
                 <dd>{row.storage_location_name.as_deref().unwrap_or(t.list_location_unavailable())}</dd>
             </div>
         </dl>
-        <a class={(Button, Secondary, Open)} href={open}>{t.list_open()}</a>
+        <a class={(outline(), Open)} href={open}>{t.list_open()}</a>
     }
 }
 
