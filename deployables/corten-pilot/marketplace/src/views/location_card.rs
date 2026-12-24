@@ -270,7 +270,7 @@ fn lines(location: &Location) -> Vec<String> {
         a.company.clone(),
         Some(a.line1.clone()),
         a.line2.clone(),
-        Some(format!("{}, {} {}", a.city, a.state, a.postal_code)),
+        (!a.city.trim().is_empty()).then(|| format!("{}, {} {}", a.city, a.state, a.postal_code)),
         Some(a.country.clone()),
     ]
     .into_iter()
@@ -307,11 +307,16 @@ pub fn LocationCard<'a>(
             }
             <div class={Address}>
                 <p class={Label}>{p.locations_ships_from()}</p>
-                <address class={Lines}>
-                    for line in lines(location) {
-                        <span>{line}</span>
-                    }
-                </address>
+                let written = lines(location);
+                if written.is_empty() {
+                    <p class={Muted}>{p.locations_no_address()}</p>
+                } else {
+                    <address class={Lines}>
+                        for line in written {
+                            <span>{line}</span>
+                        }
+                    </address>
+                }
             </div>
             if !location.is_archived {
                 <Fold title={p.locations_edit()} open={refused}>

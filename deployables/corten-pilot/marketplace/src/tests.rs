@@ -1228,8 +1228,12 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             _ if session == "channel_solo" => {
                 Json(json!({ "items": [location("loc_main", "Main shelf", false)] })).into_response()
             }
-            _ => Json(json!({ "items": [location("loc_main", "Main shelf", false), location("loc_old", "Old bin", true)] }))
-                .into_response(),
+            // The archived one is from before a location needed an address.
+            _ => {
+                let mut old = location("loc_old", "Old bin", true);
+                old["ship_from_address"] = json!({});
+                Json(json!({ "items": [location("loc_main", "Main shelf", false), old] })).into_response()
+            }
         };
     }
     let attempt = headers.get("inventory-mutation-attempt").and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
@@ -4382,6 +4386,7 @@ async fn the_list_shows_archived_locations_and_data_clients_get_the_screen() {
     // Each place reads as an address; the forms are folded until they are wanted.
     let page = text(&html);
     assert!(page.contains("Main shelf MAIN") && page.contains("Ships from"), "{page}");
+    assert_eq!(page.matches("Ships from No address saved").count(), 1, "only the old one has no address: {page}");
     assert_eq!(html.matches(r#"<details class="location-card__fold">"#).count(), 2, "Add and one Edit, both closed: {html}");
 
     let (status, _, body) = pilot.send(get_json(SCREEN)).await;
@@ -21225,8 +21230,9 @@ fn turnaround_fees(known: u64, not_reported: u64, not_allocated: u64, sale_to_li
 /// Settlement's summary of them: the one in transit arrives first, the other two are blocked, and
 /// only an account that may request can. `busy_banker`'s summary is past Settlement's cap, so it
 /// leaves the next payout and the blocked ones out. The wallet's activity, which adds up to the
-/// balance: a sale, its three payouts with the failed one's money returned, a purchase, and,
-/// pending, the adjustment `WADJ-1`, which is the only one the account has. A preview of 1.00 is refused below the
+/// balance: a sale, a dispute of its payment that was won, its three payouts with the failed one's
+/// money returned, a purchase, and, pending, the adjustment `WADJ-1`; `WADJ-2` to `WADJ-4` are
+/// under review, not applied and reversed. A preview of 1.00 is refused below the
 /// minimum; Request a payout of 13.00 is refused for the policy's hold, and any other is `pyo_new`,
 /// at position 42.
 fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Response> {
@@ -21262,10 +21268,12 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
                 entry("led_paid", "payout", "debit", "10.00", json!({ "payout_id": "pyo_paid" })),
                 entry("led_back", "payout-reversal", "credit", "10.00", json!({ "payout_id": "pyo_failed" })),
                 entry("led_failed", "payout", "debit", "10.00", json!({ "payout_id": "pyo_failed" })),
+                entry("led_won", "adjustment", "credit", "12.00", json!({ "order_id": "ord_sold", "payment_id": "pay_2" })),
+                entry("led_disputed", "adjustment", "debit", "12.00", json!({ "order_id": "ord_sold", "payment_id": "pay_2" })),
                 entry("led_adj", "adjustment", "credit", "30.00",
                     json!({ "funds_status": "pending", "adjustment_display_reference": "WADJ-1", "posted_at": "2026-10-21T15:00:00.000Z" })),
                 entry("led_sale", "sale", "credit", "56.83", json!({ "order_id": "ord_sold", "posted_at": "2026-10-20T15:00:00.000Z" })),
-            ], "total": 7, "count": 7 }))
+            ], "total": 9, "count": 9 }))
             .into_response()
         }
         ("GET", "/api/settlement/payouts") => {
@@ -21323,12 +21331,18 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
                 one["last_reconciled_at"] = json!("2026-10-24T15:30:00.000Z");
             }
             if one["status"] == "requested" {
+                // The money is in the seller's Stripe account; the payout to their bank is not made.
+                one["provider_transfer_reference"] = json!("tr_2");
                 one["note"] = json!("Rent for November");
             }
             Json(one).into_response()
         }
-        ("GET", "/api/settlement/wallet/adjustments/WADJ-1") => Json(json!({
-            "status": "posted", "display_reference": "WADJ-1", "direction": "credit", "amount": "30.00", "currency_code": "usd",
+        ("GET", path @ ("/api/settlement/wallet/adjustments/WADJ-1"
+            | "/api/settlement/wallet/adjustments/WADJ-2"
+            | "/api/settlement/wallet/adjustments/WADJ-3"
+            | "/api/settlement/wallet/adjustments/WADJ-4")) => Json(json!({
+            "status": match &path[path.len() - 1..] { "1" => "posted", "2" => "requested", "3" => "rejected", _ => "reversed" },
+            "display_reference": &path[path.len() - 6..], "direction": "credit", "amount": "30.00", "currency_code": "usd",
             "reason_code": "goodwill-cash-credit", "requested_at": "2026-10-21T15:00:00.000Z", "posted_at": "2026-10-21T15:05:00.000Z",
             "available_balance_before": "0.00", "available_balance_after": "30.00", "reversed_at": null,
             "reversal_of_display_reference": null, "reversed_by_display_reference": null,
@@ -21654,6 +21668,8 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
         "Purchase paid from your balance Oct 23, 2026 −$10.00",
         "Payout Oct 23, 2026 −$10.00 See payout",
         "Payout returned Oct 23, 2026 +$10.00 See payout",
+        "Payment dispute Oct 23, 2026 −$12.00",
+        "Payment dispute money returned Oct 23, 2026 +$12.00",
         "Balance correction Pending Oct 21, 2026 +$30.00 See details",
         "Sale Oct 20, 2026 +$56.83",
     ] {
@@ -21696,6 +21712,7 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
     let shown = text(&html);
     assert!(shown.contains("Your next payout isn’t shown here You have 251 payouts,"), "{shown}");
     assert!(shown.contains("Sale Oct 20, 2026 +$56.83 See sale"), "one who may open sales can open this one: {shown}");
+    assert!(shown.contains("Payment dispute Oct 23, 2026 −$12.00 See sale"), "a dispute names the sale it is about: {shown}");
     assert!(html.contains(r#"href="/account/sales/ord_sold""#), "{html}");
     assert!(!shown.contains("Estimated by") && !shown.contains("Next payout") && !html.contains("data-blocked-payout"), "{html}");
 
@@ -21826,6 +21843,19 @@ async fn a_wallet_adjustment_the_address_names_opens_its_breakdown() {
     );
     let shown = text(&html);
     assert!(shown.contains("Balance correction WADJ-1") && shown.contains("Goodwill credit"), "{shown}");
+    assert!(shown.contains("We corrected your balance."), "{shown}");
+    for (reference, says) in [
+        ("WADJ-2", "We’re reviewing this correction."),
+        ("WADJ-3", "We didn’t make this correction, so it didn’t change your balance."),
+        ("WADJ-4", "We made this correction, then took it back."),
+    ] {
+        let page = format!("{MONEY}?drawer=wallet-adjustment&entity={reference}");
+        let (_, _, html) = pilot.send(get(&page, Some("banker"))).await;
+        let shown = text(&html);
+        assert!(shown.contains(says) && !shown.contains("We corrected your balance."), "{reference}: {shown}");
+    }
+    let (_, _, html) = pilot.send(get(&format!("{MONEY}?drawer=wallet-adjustment&entity=WADJ-1"), Some("banker"))).await;
+    let shown = text(&html);
     assert!(shown.contains("Amount +$30.00") && shown.contains("Available balance after $30.00"), "{shown}");
     let (status, _, html) = pilot.send(get(&format!("{MONEY}?drawer=wallet-adjustment&entity=WADJ-9"), Some("banker"))).await;
     assert_eq!(status, StatusCode::OK, "one the account has not is the page without it");

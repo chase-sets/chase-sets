@@ -543,6 +543,7 @@
   },
   "locations": {
     "ships_from": "Ships from",
+    "no_address": "No address saved",
     "code_hint": "Shown after the name, like Main shelf (MAIN).",
     "edit": "Edit",
     "archive_help": "You can’t add stock to an archived location or bring it back."
@@ -1443,6 +1444,8 @@
       "fee": "Fee",
       "fee_back": "Fee returned",
       "authenticity": "Authenticity check fee",
+      "dispute": "Payment dispute",
+      "dispute_back": "Payment dispute money returned",
       "adjustment": "Balance correction",
       "other": "Other",
       "see_sale": "See sale",
@@ -1451,7 +1454,10 @@
     },
     "correction": {
       "title": "Balance correction {reference}",
-      "description": "We corrected your balance. Contact support if it doesn’t look right.",
+      "reviewing": "We’re reviewing this correction. Contact support if you have a question about it.",
+      "not_applied": "We didn’t make this correction, so it didn’t change your balance.",
+      "applied": "We corrected your balance. Contact support if it doesn’t look right.",
+      "reversed": "We made this correction, then took it back. Contact support if that doesn’t look right.",
       "amount": "Amount",
       "reason": "Reason",
       "requested": "Requested",

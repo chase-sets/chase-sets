@@ -88,6 +88,16 @@ fn adjustment_status(t: MoneyMsg, status: &str) -> (&'static str, BadgeTone) {
     }
 }
 
+/// What an adjustment in this status did to the balance.
+fn correction_says(p: Pilot, status: &str) -> &'static str {
+    match status {
+        "requested" | "approved" => p.money_correction_reviewing(),
+        "rejected" => p.money_correction_not_applied(),
+        "posted" => p.money_correction_applied(),
+        _ => p.money_correction_reversed(),
+    }
+}
+
 /// An adjustment's reason, in the account-facing words (`walletAdjustmentCustomerReasonCategoryLabel`).
 fn reason(t: MoneyMsg, code: &str) -> String {
     let key = match code {
@@ -149,10 +159,11 @@ pub fn PayoutPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a PayoutScreen) -> impl R
         _ => (AlertVariant::Info, p.money_payout_requested_title(), p.money_payout_requested(&net).to_string()),
     };
     let why = if failed { failure(payout.failure_reason.as_deref()) } else { None };
+    // A transfer reference alone is not sent: it is the money reaching the seller's Stripe account,
+    // before the payout to their bank exists.
     let sent = payout.status == "completed"
         || payout.status == "in-transit"
         || present(&payout.sent_at)
-        || present(&payout.provider_transfer_reference)
         || present(&payout.provider_payout_reference);
     let moment = |at: &Option<String>| at.as_deref().map(|at| date_time(t, at)).unwrap_or_default();
     let done = || StepState::Done(p.steps_done());
@@ -649,6 +660,14 @@ fn PayoutRow<'a>(t: MoneyMsg, p: Pilot, payout: &'a Payout) -> impl Render {
     }
 }
 
+/// Whether an adjustment is a buyer's payment dispute: Settlement posts those with the order and
+/// payment they are about, and an operator's correction with its own reference.
+fn disputed(entry: &WalletEntry) -> bool {
+    entry.kind == "adjustment"
+        && !present(&entry.adjustment_display_reference)
+        && (present(&entry.order_id) || present(&entry.payment_id))
+}
+
 /// What moved the balance, from its kind and direction. An entry's own description is not shown: it
 /// can hold internal ids and an operator's explanation.
 fn activity(p: Pilot, entry: &WalletEntry) -> &'static str {
@@ -671,6 +690,8 @@ fn activity(p: Pilot, entry: &WalletEntry) -> &'static str {
         ("fee", false) => p.money_activity_fee(),
         ("fee", true) => p.money_activity_fee_back(),
         ("authenticity-fee", _) => p.money_activity_authenticity(),
+        ("adjustment", false) if disputed(entry) => p.money_activity_dispute(),
+        ("adjustment", true) if disputed(entry) => p.money_activity_dispute_back(),
         ("adjustment", _) => p.money_activity_adjustment(),
         _ => p.money_activity_other(),
     }
@@ -681,7 +702,7 @@ fn activity(p: Pilot, entry: &WalletEntry) -> &'static str {
 #[component(css = MoneyPage)]
 fn EntryRow<'a>(t: MoneyMsg, p: Pilot, entry: &'a WalletEntry, sales: bool) -> impl Render {
     let correction = entry.adjustment_display_reference.as_deref().filter(|r| entry.kind == "adjustment" && !r.is_empty());
-    let sold = matches!(entry.kind.as_str(), "sale" | "rebate" | "refund");
+    let sold = matches!(entry.kind.as_str(), "sale" | "rebate" | "refund") || disputed(entry);
     let order = entry.order_id.as_deref().filter(|id| sales && sold && !id.is_empty());
     let payout = entry.payout_id.as_deref().filter(|id| !id.is_empty());
     html! {
@@ -728,7 +749,7 @@ fn AdjustmentDialog<'a>(t: MoneyMsg, p: Pilot, adjustment: &'a WalletAdjustment)
                 <h2 id="adjustment-title">{p.money_correction_title(&adjustment.display_reference)}</h2>
             </div>
             <p class={Lead}><span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{status}</span></p>
-            <p id="adjustment-description">{p.money_correction_description()}</p>
+            <p id="adjustment-description">{correction_says(p, &adjustment.status)}</p>
             <dl class={Breakdown}>
                 <div>
                     <dt>{p.money_correction_amount()}</dt>
