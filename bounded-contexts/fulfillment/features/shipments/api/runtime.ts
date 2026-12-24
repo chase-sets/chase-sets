@@ -1506,6 +1506,41 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
     return operation.request_json as Record<string, unknown>;
   }
 
+  /** The request keeps the addresses the label was bought with, and the shipment the ones they replaced. */
+  function addressOverrideAuditForOperation(
+    operation: PostageOperationAuthority,
+    state: FulfillmentShipmentState,
+  ): ShipmentLabelAddressOverrideAudit | null {
+    const request = postageOperationRequestRecord(operation);
+    const override = request.addressOverride;
+    if (!override || typeof override !== "object" || Array.isArray(override)) return null;
+    const { changedSide, reason, actor, timestamp } = override as Pick<
+      ShipmentLabelAddressOverrideAudit,
+      "changedSide" | "reason" | "actor" | "timestamp"
+    >;
+    const originalSenderSnapshot = normalizeAddressSnapshot(state.shippingOriginSnapshot, "Shipping origin");
+    const originalRecipientSnapshot = normalizeAddressSnapshot(
+      state.shippingDestinationSnapshot,
+      "Shipping destination",
+    );
+    return {
+      originalSenderSnapshot,
+      submittedSenderAddress:
+        changedSide === "recipient"
+          ? originalSenderSnapshot
+          : addressSnapshotFromPostage(request.sender as PostageAddress),
+      originalRecipientSnapshot,
+      submittedRecipientAddress:
+        changedSide === "sender"
+          ? originalRecipientSnapshot
+          : addressSnapshotFromPostage(request.recipient as PostageAddress),
+      changedSide,
+      reason,
+      actor,
+      timestamp,
+    };
+  }
+
   function postageProviderLabelIdForOperation(operation: PostageOperationAuthority) {
     const request = postageOperationRequestRecord(operation);
     const postageProviderLabelId = operation.provider_label_id ?? request.providerLabelId;
@@ -1547,12 +1582,6 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         loaded.state.postageProviderLabelId !== label.providerLabelId &&
         loaded.state.trackingIdentifier !== label.trackingIdentifier
       ) {
-        const request = postageOperationRequestRecord(operation);
-        const addressOverride = request.addressOverride;
-        const addressOverrideAudit =
-          addressOverride && typeof addressOverride === "object" && !Array.isArray(addressOverride)
-            ? (addressOverride as ShipmentLabelAddressOverrideAudit)
-            : null;
         await commandHandler({
           streamId: `fulfillment.shipment-${operation.subject_id}`,
           command: {
@@ -1570,7 +1599,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
             postageServiceLevel: label.serviceLevel,
             postageAmountCents: label.postageAmountCents,
             postageCurrency: label.postageCurrency,
-            addressOverrideAudit,
+            addressOverrideAudit: addressOverrideAuditForOperation(operation, loaded.state),
             attachedAt: label.purchasedAt,
           },
           context,
@@ -2314,7 +2343,17 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
           sellerAccountId: params.sellerAccountId,
           shipmentId: params.shipmentId,
           target: targetKey,
-          request: authoritativeRequest,
+          // The override's time is this attempt's. The same purchase asked again is not another one.
+          request: {
+            ...authoritativeRequest,
+            addressOverride: addressOverrideAudit
+              ? {
+                  changedSide: addressOverrideAudit.changedSide,
+                  reason: addressOverrideAudit.reason,
+                  actor: addressOverrideAudit.actor,
+                }
+              : null,
+          },
         });
         const priorOperation = await findPostageOperationByDigest(deps.db, {
           tenantId,
@@ -2374,7 +2413,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
                   postageServiceLevel: label.serviceLevel,
                   postageAmountCents: label.postageAmountCents,
                   postageCurrency: label.postageCurrency,
-                  addressOverrideAudit,
+                  addressOverrideAudit: addressOverrideAuditForOperation(operation, loaded.state),
                   attachedAt: label.purchasedAt,
                 },
                 context,
