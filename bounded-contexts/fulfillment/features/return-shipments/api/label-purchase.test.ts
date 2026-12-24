@@ -447,7 +447,12 @@ describe("return-shipment label purchase", () => {
       outcome: "in-progress",
       returnShipmentId: "rsh_1",
     });
-    expect(await service.reconcileStaleReturnLabelPurchases()).toEqual({ checked: 1, attached: 0, failed: 1 });
+    expect(await service.reconcileStaleReturnLabelPurchases()).toEqual({
+      checked: 1,
+      attached: 0,
+      failed: 1,
+      problems: [],
+    });
 
     for (let again = 0; again < 2; again += 1) {
       expect(await service.issueReturnLabel(directive(), context)).toMatchObject({
@@ -473,5 +478,63 @@ describe("return-shipment label purchase", () => {
     const again = await service.voidReturnLabel({ returnShipmentId: "rsh_1" }, context);
     expect(again).toMatchObject({ outcome: "noop", reason: "already-voided" });
     expect(provider.voidLabel).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads how an earlier refund stands instead of asking for it blindly", async () => {
+    const provider = createRecordingProvider({
+      refundUspsShipment: vi.fn(async () => ({ status: "refunded" as const, refundReference: "refund_earlier" })),
+    });
+    const { service, db, readAllEvents } = buildService({ provider });
+    await service.issueReturnLabel(directive(), context);
+
+    expect(await service.voidReturnLabel({ returnShipmentId: "rsh_1" }, context)).toMatchObject({
+      outcome: "voided",
+      refundStatus: "refunded",
+    });
+    expect(provider.refundUspsShipment).toHaveBeenCalledExactlyOnceWith({
+      providerShipmentId: db.peek("return-shipment:rsh_1:purchase-label")?.provider_shipment_id,
+    });
+    expect(provider.voidLabel).not.toHaveBeenCalled();
+    const voided = readAllEvents().find((event) => event.eventType === "fulfillment.return-shipment.label-voided.v1");
+    expect(voided?.payload).toMatchObject({
+      refundStatus: "refunded",
+      refundReference: "refund_earlier",
+      voidedAt: "2026-06-02T00:00:00.000Z",
+    });
+  });
+
+  it("keeps reconciling the other purchases when one cannot be read, always as the system", async () => {
+    let failing = true;
+    const provider = createRecordingProvider({
+      purchaseUspsLabel: vi.fn(async () => {
+        throw new Error("connection lost");
+      }),
+      recoverPurchasedUspsLabel: vi.fn(async (request) => {
+        if (failing || request.idempotencyKey.includes("rsh_1:")) throw new Error("12 Buyer Street");
+        return purchasedLabel(request.idempotencyKey);
+      }),
+    });
+    const { service, db, readAllEvents } = buildService({ provider });
+    for (const returnShipmentId of ["rsh_1", "rsh_2"]) {
+      await expect(
+        service.issueReturnLabel(directive({ returnShipmentId: returnShipmentId as never }), context),
+      ).rejects.toThrow();
+    }
+    failing = false;
+
+    expect(await service.reconcileStaleReturnLabelPurchases()).toEqual({
+      checked: 2,
+      attached: 1,
+      failed: 0,
+      problems: [{ returnShipmentId: "rsh_1", detail: "Error" }],
+    });
+    expect(db.peek("return-shipment:rsh_1:purchase-label")?.status).toBe("pending");
+    expect(db.peek("return-shipment:rsh_2:purchase-label")?.status).toBe("succeeded");
+    const ready = readAllEvents().filter((event) => event.eventType === "fulfillment.return-shipment.label-ready.v1");
+    expect(ready).toHaveLength(1);
+    expect(ready[0]).toMatchObject({
+      tenantId: "tnt_fulfillment",
+      audit: { performedByUserId: "usr_fulfillment_system", forAccountId: "acc_fulfillment_system" },
+    });
   });
 });
