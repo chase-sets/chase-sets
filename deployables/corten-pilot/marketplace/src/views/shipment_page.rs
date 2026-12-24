@@ -159,7 +159,9 @@ fn ShipmentCardView<'a>(t: ShipmentsMsg, p: Pilot, shipment: &'a ShipmentCard) -
                 }
             </div>
             <p class={Row}>
-                <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={&open}>{t.list_open_shipment()}</a>
+                <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={&open}>
+                    {t.list_open_shipment()}
+                </a>
             </p>
         </article>
     }
@@ -410,7 +412,8 @@ fn Now<'a>(
                             </a>
                         }
                         // Buy label has fields of its own, under the status.
-                        None | Some(ShipmentAction::BuyLabel | ShipmentAction::Other) => {}
+                        None | Some(ShipmentAction::BuyLabel | ShipmentAction::Other) => {
+                        }
                         Some(action) => {
                             <ActionForm p={p} viewer={viewer} id={&s.shipment_id} writes={writes}>
                                 <ActionButton
@@ -773,7 +776,9 @@ fn ShipmentStatus<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str
                         <p class={Strong}>{p.packing_center_unconfirmed_title()}</p>
                         <p>{p.packing_center_unconfirmed()}</p>
                         <p class={Row}>
-                            <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={&again}>{p.packing_check()}</a>
+                            <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={&again}>
+                                {p.packing_check()}
+                            </a>
                             <button
                                 type="button"
                                 class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }}
@@ -1036,7 +1041,13 @@ fn BuyLabel<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, screen: &'a Shipm
                     </fieldset>
                     <div class={Addresses}>
                         if let Some(sender) = &sender {
-                            <AddressFields p={p} title={p.shipment_buy_from()} line={&from} rows={sender} changed={sent.is_some()} />
+                            <AddressFields
+                                p={p}
+                                title={p.shipment_buy_from()}
+                                line={&from}
+                                rows={sender}
+                                changed={sent.is_some()}
+                            />
                         }
                         <AddressFields p={p} title={p.shipment_buy_to()} line={&to} rows={&recipient} changed={sent.is_some()} />
                     </div>
