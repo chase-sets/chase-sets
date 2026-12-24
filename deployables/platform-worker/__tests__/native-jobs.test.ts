@@ -465,13 +465,7 @@ describe("native scheduled jobs", () => {
 
   it("runs exactly the jobs that wait on another service beside the host's other passes", () => {
     const waiting = (Object.keys(NATIVE_JOBS) as NativeJobName[]).filter(nativeJobWaits);
-    expect(waiting.filter((name) => !nativeJobSends(name))).toEqual([
-      SWEEP,
-      PURCHASES,
-      SUPPORT,
-      VOIDS,
-      OPERATIONS,
-    ]);
+    expect(waiting.filter((name) => !nativeJobSends(name))).toEqual([SWEEP, PURCHASES, SUPPORT, VOIDS, OPERATIONS]);
     expect(waiting.filter(nativeJobSends)).toHaveLength(10);
   });
 
