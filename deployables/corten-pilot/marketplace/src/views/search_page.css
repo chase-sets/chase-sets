@@ -233,7 +233,8 @@
   .controls .bulk button {
     flex: 1.2;
     font-size: 0.8125rem;
-    padding-inline: var(--space-2);
+    /* Its label takes two lines here. */
+    padding: var(--space-1) var(--space-2);
   }
 }
 .hero {
