@@ -16,6 +16,7 @@ import { marketplaceSellerMetricsSummarySchemaSql } from "../../features/seller-
 import { marketplaceChannelInboundClampSchemaSql } from "../../features/channel-inbound-clamp/read-model/schema";
 import { marketplaceBuyerOfferPolicySchemaSql } from "../../features/offer-policy/read-model/schema";
 import { offerPaymentAuthorizationSchemaSql } from "../../features/offer-payment-authorization/read-model/schema";
+import { marketplaceUnlistedStockSchemaSql } from "../../features/unlisted-stock/read-model/schema";
 import { marketplaceManagedOfferSchemaSql } from "../../features/offers/read-model/managed-schema";
 
 export const marketplaceSchemaSql = [
@@ -26,6 +27,7 @@ export const marketplaceSchemaSql = [
   notificationOutboxSchemaSql,
   marketplaceSupplyProjectionSchemaSql,
   marketplaceListingSchemaSql,
+  marketplaceUnlistedStockSchemaSql,
   marketplaceOfferSchemaSql,
   marketplaceBuyerOfferPolicySchemaSql,
   offerPaymentAuthorizationSchemaSql,

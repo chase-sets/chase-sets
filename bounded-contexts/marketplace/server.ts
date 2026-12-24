@@ -128,6 +128,7 @@ export type {
   MarketplaceLockedFeeListingCohortSummary,
   MarketplaceLockedFeeListingCohortWeeklyPoint,
 } from "./features/listings/read-model/queries";
+export type { OpeningPrices } from "./features/unlisted-stock/api/runtime";
 export type { ManagedOfferPricing } from "./features/offers/api/managed-authority";
 export { createMarketplaceOfferRuntime } from "./features/offers/api/runtime";
 export { createManagedOfferWork } from "./features/offers/integrations/managed-work";
@@ -140,6 +141,7 @@ export {
 export {
   createMarketplaceReviewOpportunityPublicationRunners,
   createMarketplaceManagedOfferWorkRunners,
+  createMarketplaceUnlistedStockWorkRunners,
   createMarketplaceReviewWindowSweepRunners,
   createMarketplaceReviewOpportunityReminderSweepRunners,
   createMarketplaceSellerAvailabilityRestoreSweepRunners,
