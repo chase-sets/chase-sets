@@ -30,8 +30,8 @@ use platform::{
 };
 
 use super::{
-    account_page::page_range,
     marketplace,
+    pager::Pager,
     place_lines::{country_name, written},
     product_options::options,
     shipment_page::speed,
@@ -206,7 +206,7 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Ren
                     </ul>
                 }
                 if screen.paged() {
-                    <Pager p={p} screen={screen} />
+                    <Pager p={p} page={screen.page().0} pages={screen.page().1} href={|page| screen.page_href(page)} />
                 }
             </section>
         </div>
@@ -294,41 +294,6 @@ fn OrderCardView<'a>(t: OrdersMsg, p: Pilot, side: Side, order: &'a OrderCard) -
             </dl>
             <a class={(outline(), Wide)} href={&href}>{t.list_open_order()}</a>
         </article>
-    }
-}
-
-/// The list's pages (`Pagination`), as links: Previous, the numbers, Next.
-#[component(css = OrderPage)]
-fn Pager<'a>(p: Pilot, screen: &'a ListScreen) -> impl Render {
-    let (page, pages) = screen.page();
-    html! {
-        <nav class={Pages} aria-label={p.account_pagination()}>
-            if page > 1 {
-                <a class={outline()} href={&screen.page_href(page - 1)}>{p.account_previous_page()}</a>
-            }
-            <ul class={Inline}>
-                for number in &page_range(page, pages) {
-                    <li>
-                        match number {
-                            Some(n) => {
-                                <a
-                                    class={if *n == page { primary() } else { outline() }}
-                                    href={&screen.page_href(*n)}
-                                    aria-current={(*n == page).then_some("page")}
-                                    aria-label={&p.account_page_number(*n).to_string()}
-                                >
-                                    {*n}
-                                </a>
-                            }
-                            None => { <span class={Muted} aria-hidden="true">"\u{2026}"</span> }
-                        }
-                    </li>
-                }
-            </ul>
-            if page < pages {
-                <a class={outline()} href={&screen.page_href(page + 1)}>{p.account_next_page()}</a>
-            }
-        </nav>
     }
 }
 

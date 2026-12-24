@@ -1,25 +1,33 @@
-//! An order's review form (Reputation's `ReviewSubmissionPage`): the header with Back, the
-//! verified order, and Your review: paused while support looks at the order, closed when its
-//! window has, or the form (the rating, the words with the community guidelines, and for a buyer
-//! the problems), with Resolve this order first? in place of its buttons when the page asks it.
+//! An order's review form: the rating, the words, and for a buyer what went wrong with the order. It is
+//! paused while support looks at the order and closed once the time to review it has passed.
 //!
-//! The rating is five radio buttons drawn as stars, filled up to the one chosen by CSS `:has`.
-//! Resolve this order first? is drawn by the server after a submit that needs it, its heading
-//! focused; Continue with feedback only needs its acknowledgement (`required`) and Go back does
-//! not (`formnovalidate`). The page's one script (`draft`) keeps the form in the tab's session
-//! storage when Open an order issue is followed and fills it again the next time the form opens,
-//! and counts marketplace's resolution funnel events; without it the page works the same.
-//! Marketplace's order protection module, which repeats the verified order's three facts, is left
-//! out. One column; from 48rem the facts sit in a row.
-use corten::prelude::*;
+//! The rating is five radio buttons drawn as stars, filled up to the one chosen by CSS `:has`, and none
+//! is chosen until the person chooses. Resolve this order first? is drawn by the server after a submit
+//! that needs it, its heading focused; Continue with feedback only needs its acknowledgement
+//! (`required`) and Go back does not (`formnovalidate`). The page's one script (`draft`) keeps the form
+//! in the tab's session storage when Open an order issue is followed and fills it again the next time
+//! the form opens, and counts marketplace's resolution funnel events; without it the page works the same.
+use corten::{form::HintId, prelude::*};
 use platform::{
-    theme::gap_2,
-    ui::stack::{Gap, Stack as KitStack},
+    buttons::{ghost, outline, primary},
+    section::Section,
+    ui::{
+        alert::{Alert, AlertEmphasis, AlertVariant},
+        checkbox::Checkbox,
+        empty_state::EmptyState,
+        field::Field,
+        stack::{Cluster, Gap, Stack},
+        textarea::Textarea,
+    },
 };
 
-use super::{on_marketplace, order_page::display_reference};
+use super::{
+    account_frame::AccountHeader,
+    fold::Fold,
+    order_page::display_reference,
+    review_card::{Guidance, NotPosted, unsettled},
+};
 use crate::{
-    marketplace_attempt::Locked,
     order_review::{OrderReviewScreen, PROBLEMS, ReviewInput},
     text::{Pilot, ReviewsMsg},
 };
@@ -32,11 +40,6 @@ pub struct ReviewFeedbackId;
 /// Resolve this order first?'s heading, focused when it opens.
 #[derive(Id)]
 pub struct ResolveTitleId;
-
-/// A label the catalog ends with `": "` or `" "`, as a fact's term.
-fn term(label: &str) -> &str {
-    label.trim_end_matches([':', ' '])
-}
 
 /// A problem's words (`PROBLEM_CATEGORY_LABEL_KEYS`).
 fn problem(t: ReviewsMsg, key: &str) -> &'static str {
@@ -54,8 +57,10 @@ fn problem(t: ReviewsMsg, key: &str) -> &'static str {
 #[component(css)]
 pub fn OrderReviewPage<'a>(t: ReviewsMsg, p: Pilot, screen: &'a OrderReviewScreen) -> impl Render {
     let o = &screen.opportunity;
-    let counterparty = o.subject_display_name.as_deref().unwrap_or(&o.subject_account_id);
     let role = if o.author_role == "buyer" { "seller" } else { "buyer" };
+    let unnamed = if o.author_role == "buyer" { p.reviews_the_seller() } else { p.reviews_the_buyer() };
+    let counterparty = o.subject_display_name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(unnamed);
+    let title = t.write_review_counterparty_title(counterparty).to_string();
     let order = display_reference(&o.order_id);
     let description = t
         .write_feedback_description(crate::text::reviews_msg::WriteFeedbackDescription {
@@ -64,239 +69,175 @@ pub fn OrderReviewPage<'a>(t: ReviewsMsg, p: Pilot, screen: &'a OrderReviewScree
         })
         .to_string();
     html! {
-        <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.write_reviews()}</p>
-                <h1 class={Title}>{t.write_review_counterparty_title(counterparty)}</h1>
-                <p class={Muted}>{&description}</p>
-                <p><a class={Secondary} href={&screen.back}>{t.write_back()}</a></p>
-            </header>
-            <section class={Section} aria-labelledby="verified-order-title">
-                <h2 id="verified-order-title" class={SectionTitle}>{t.write_verified_order()}</h2>
-                <div class={Card}>
-                    <p class={Muted}>{t.write_reviews_open_only_after_the_order()}</p>
-                    <dl class={Facts}>
-                        <div>
-                            <dt>{term(t.write_order())}</dt>
-                            <dd>{&order}</dd>
-                        </div>
-                        <div>
-                            <dt>{term(t.write_counterparty())}</dt>
-                            <dd>{counterparty}</dd>
-                        </div>
-                    </dl>
-                </div>
-            </section>
-            <section class={Section} aria-labelledby="your-review-title">
-                <h2 id="your-review-title" class={SectionTitle}>{t.write_your_review()}</h2>
-                if o.submission_state == "held" {
-                    <div class={Card}>
-                        <div class={Empty}>
-                            <p class={Strong}>{t.write_feedback_on_hold_title()}</p>
-                            <p class={Muted}>{t.write_feedback_on_hold_description()}</p>
-                        </div>
-                        <p>
-                            <a
-                                class={Primary}
-                                href={&screen.support()}
-                                on:click={draft::existingCase(screen.buyer())}
-                            >
-                                {t.write_resolution_track_action()}
-                            </a>
-                        </p>
-                    </div>
-                } else if o.window_expired {
-                    <div class={Empty}>
-                        <p class={Strong}>{t.write_review_window_closed_title()}</p>
-                        <p class={Muted}>{t.write_review_window_closed_description()}</p>
-                    </div>
-                } else {
+        <AccountHeader
+            p={p}
+            title={&title}
+            description={&description}
+            back={Some((screen.back.clone(), p.reviews_back_to_order()))}
+        />
+        <div class={Reading}>
+            if o.submission_state == "held" {
+                <EmptyState title={t.write_feedback_on_hold_title()}>
+                    <p>{t.write_feedback_on_hold_description()}</p>
+                    <p>
+                        <a class={primary()} href={&screen.support()} on:click={draft::existingCase(screen.buyer())}>
+                            {t.write_resolution_track_action()}
+                        </a>
+                    </p>
+                </EmptyState>
+            } else if o.window_expired {
+                <EmptyState title={t.write_review_window_closed_title()}>
+                    <p>{t.write_review_window_closed_description()}</p>
+                </EmptyState>
+            } else {
+                <Section title={t.write_your_review()}>
                     <ReviewForm t={t} p={p} screen={screen} />
-                }
-            </section>
+                </Section>
+            }
         </div>
     }
 }
 
-/// Your review's form, with its attempt. Submit is off while a review's result cannot be confirmed.
+/// Your review's form, with its attempt. Submit is off while a review's result is not known.
 #[component(css = OrderReviewPage)]
 fn ReviewForm<'a>(t: ReviewsMsg, p: Pilot, screen: &'a OrderReviewScreen) -> impl Render {
     let f = ReviewInput::FIELDS;
-    let invalid = screen.refused.as_ref().is_some_and(|r| r.field).then_some("true");
+    let refused = screen.refused.as_ref();
     let locked = screen.locked();
-    let title = match locked {
-        Some(Locked::Conflict) => t.attempt_conflict(),
-        Some(Locked::Unconfirmed) => t.attempt_ambiguous(),
-        None => t.write_your_review(),
-    };
+    let unrated = refused.is_some_and(|r| r.rating);
     html! {
-        <div class={Card}>
-            if let Some(refused) = &screen.refused {
-                <div class={Banner} data-tone="danger" role="alert" tabindex="-1" autofocus>
-                    if refused.recovery {
-                        <p class={Strong}>{t.recovery_title()}</p>
-                        <p>{&refused.message}</p>
-                        <p>{t.recovery_draft_kept()}</p>
+        <form
+            class={Stack { gap: Gap::Lg }}
+            method="post"
+            action={&screen.action}
+            on:connect={draft::resume(target, &screen.opportunity.order_id)}
+            on:submit={draft::submitted(event)}
+        >
+            if let Some(refused) = refused {
+                if let Some(locked) = locked {
+                    <NotPosted title={unsettled(p, locked).0} text={unsettled(p, locked).1}>{()}</NotPosted>
+                } else {
+                    <NotPosted title={p.reviews_not_posted()} text={&refused.message}>
                         if refused.field {
                             <p><a href={ReviewFeedbackId.fragment()}>{t.write_feedback()}</a></p>
                         }
-                    } else {
-                        <p class={Strong}>{title}</p>
-                        <p>{&refused.message}</p>
-                    }
-                </div>
+                    </NotPosted>
+                }
             }
-            <form
-                class={Form}
-                method="post"
-                action={&screen.action}
-                on:connect={draft::resume(target, &screen.opportunity.order_id)}
-                on:submit={draft::submitted(event)}
-            >
-                {SubmitKey::field(f.attempt)}
-                <fieldset class={Stars}>
-                    <legend class={Strong}>{t.write_rating()}</legend>
-                    for n in 1..=5_i64 {
-                        <label class={Star}>
-                            <input
-                                type="radio"
-                                name={f.rating}
-                                value={n.to_string()}
-                                checked={screen.rating == n}
-                                required
-                                aria-label={p.reviews_rating_star(n).to_string()}
-                            >
-                            <span aria-hidden="true">"\u{2605}"</span>
-                        </label>
-                    }
-                </fieldset>
-                <label class={Field}>
-                    <span>{t.write_feedback()}</span>
-                    <textarea
-                        id={ReviewFeedbackId}
-                        name={f.feedback}
-                        rows="5"
-                        aria-invalid={invalid}
-                        aria-description={t.write_tell_the_account_what_went_well()}
-                    >
-                        {&screen.feedback}
-                    </textarea>
-                    <span class={Faint}>{t.write_tell_the_account_what_went_well()}</span>
-                </label>
-                <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
-                    <p class={Muted}>{t.guidance_description()}</p>
-                    <p class={Inline}>
-                        <a href={&on_marketplace("/help/buying/community-guidelines-and-enforcement")}>
-                            {t.guidance_community_guidelines()}
-                        </a>
-                        <a href={&on_marketplace("/contact")}>{t.guidance_contact_support()}</a>
-                    </p>
-                </div>
-                if screen.buyer() {
+            {SubmitKey::field(f.attempt)}
+            <fieldset class={Stars}>
+                <legend class={Legend}>{t.write_rating()}</legend>
+                for n in 1..=5_i64 {
+                    <label class={Star}>
+                        <input
+                            type="radio"
+                            name={f.rating}
+                            value={n.to_string()}
+                            checked={screen.rating == n}
+                            required
+                            aria-label={&p.reviews_rating_star(n).to_string()}
+                            aria-invalid={unrated.then_some("true")}
+                        >
+                    </label>
+                }
+            </fieldset>
+            <Field id={ReviewFeedbackId} label={p.reviews_feedback()} hint={t.write_tell_the_account_what_went_well()} error="">
+                <textarea
+                    id={ReviewFeedbackId}
+                    class={Textarea {}}
+                    name={f.feedback}
+                    rows="5"
+                    aria-invalid={refused.is_some_and(|r| r.field).then_some("true")}
+                    aria-describedby={HintId(&ReviewFeedbackId)}
+                >
+                    {&screen.feedback}
+                </textarea>
+            </Field>
+            if screen.buyer() {
+                <Fold title={t.write_problem_indicators_label()} note={None} open={!screen.problems.is_empty()}>
                     <fieldset class={Problems}>
-                        <legend class={Strong}>{t.write_problem_indicators_label()}</legend>
-                        <p class={Muted}>{t.write_problem_indicators_description()}</p>
+                        <legend class={Hint}>{t.write_problem_indicators_description()}</legend>
                         for (key, _) in PROBLEMS {
-                            <label class={Check}>
+                            <Checkbox label={problem(t, key)}>
                                 <input
                                     type="checkbox"
                                     name={f.problem_categories}
                                     value={key}
                                     checked={screen.problems.iter().any(|p| p == key)}
                                 >
-                                <span>{problem(t, key)}</span>
-                            </label>
+                            </Checkbox>
                         }
                     </fieldset>
-                }
-                if screen.resolve_first {
-                    <Resolve t={t} screen={screen} />
-                } else {
-                    <div class={Actions}>
-                        <button type="submit" class={Primary} disabled={locked.is_some()}>
-                            {t.write_submit_account_review()}
-                        </button>
-                        <button type="submit" class={Secondary} name={f.intent} value="resolve" formnovalidate>
-                            {t.write_problem_action()}
-                        </button>
-                    </div>
-                }
-            </form>
-        </div>
+                </Fold>
+            }
+            <Guidance t={t} />
+            if screen.resolve_first {
+                <Resolve t={t} p={p} screen={screen} />
+            } else {
+                <div class={Cluster { gap: Gap::Sm }}>
+                    <button class={primary()} type="submit" disabled={locked.is_some()}>{t.write_submit_account_review()}</button>
+                    <button class={outline()} type="submit" name={f.intent} value="resolve" formnovalidate>
+                        {p.reviews_help()}
+                    </button>
+                </div>
+            }
+        </form>
     }
 }
 
-/// Resolve this order first? (marketplace's interstitial): Open an order issue (or why one cannot
-/// be opened), for a buyer Leave feedback only with its acknowledgement, the privacy note and Go
-/// back.
+/// Resolve this order first?: Open an order issue (or why one cannot be opened), for a buyer the review
+/// alone with its acknowledgement, and Go back.
 #[component(css = OrderReviewPage)]
-fn Resolve<'a>(t: ReviewsMsg, screen: &'a OrderReviewScreen) -> impl Render {
+fn Resolve<'a>(t: ReviewsMsg, p: Pilot, screen: &'a OrderReviewScreen) -> impl Render {
     let f = ReviewInput::FIELDS;
     let buyer = screen.buyer();
     html! {
         <div
-            class={(Card, Tinted)}
+            class={(Stack { gap: Gap::Md }, Resolve)}
             role="group"
             aria-labelledby={ResolveTitleId}
             on:connect={draft::shown(target, buyer, screen.intake_available)}
         >
-            <h3 id={ResolveTitleId} class={CardTitle} tabindex="-1" autofocus>{t.write_resolution_title()}</h3>
-            <p class={Muted}>
-                {if buyer { t.write_resolution_buyer_description() } else { t.write_resolution_general_description() }}
-            </p>
+            <h3 id={ResolveTitleId} class={ResolveTitle} tabindex="-1" autofocus>{t.write_resolution_title()}</h3>
             if screen.intake_available {
-                <div class={Banner} data-tone="info">
-                    <p class={Strong}>{t.write_resolution_primary_title()}</p>
-                    <p>
-                        {if buyer {
-                            t.write_resolution_primary_description()
-                        } else {
-                            t.write_resolution_general_primary_description()
-                        }}
-                    </p>
-                    <p>
-                        <a
-                            class={Primary}
-                            href={&screen.resolve()}
-                            on:click={draft::resolveFirst(target, &screen.opportunity.order_id)}
-                        >
-                            {t.write_resolution_primary_action()}
-                        </a>
-                    </p>
+                <p>{if buyer { p.reviews_resolve_about() } else { t.write_resolution_general_description() }}</p>
+                <div class={Cluster { gap: Gap::Sm }}>
+                    <a
+                        class={primary()}
+                        href={&screen.resolve()}
+                        on:click={draft::resolveFirst(target, &screen.opportunity.order_id)}
+                    >
+                        {t.write_resolution_primary_action()}
+                    </a>
                 </div>
             } else {
-                <div class={Banner} data-tone="warning">
-                    <p class={Strong}>{t.write_resolution_unavailable_title()}</p>
+                <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                    <strong>{t.write_resolution_unavailable_title()}</strong>
                     <p>{t.write_resolution_unavailable_description()}</p>
-                </div>
+                </Alert>
             }
             if buyer {
-                <div class={Banner}>
-                    <p class={Strong}>{t.write_resolution_secondary_title()}</p>
-                    <p>{t.write_resolution_secondary_description()}</p>
-                    <label class={Check}>
-                        <input type="checkbox" name={f.feedback_only_acknowledged} value="true" required>
-                        <span>{t.write_resolution_secondary_acknowledge()}</span>
-                    </label>
-                    <p>
-                        <button
-                            type="submit"
-                            class={Secondary}
-                            name={f.intent}
-                            value="feedback-only"
-                            disabled={screen.locked().is_some()}
-                        >
-                            {t.write_resolution_secondary_action()}
-                        </button>
-                    </p>
+                <Checkbox label={t.write_resolution_secondary_acknowledge()}>
+                    <input type="checkbox" name={f.feedback_only_acknowledged} value="true" required>
+                </Checkbox>
+                <div class={Cluster { gap: Gap::Sm }}>
+                    <button
+                        class={outline()}
+                        type="submit"
+                        name={f.intent}
+                        value="feedback-only"
+                        disabled={screen.locked().is_some()}
+                    >
+                        {t.write_resolution_secondary_action()}
+                    </button>
                 </div>
             }
-            <p class={Faint}>{t.write_resolution_privacy_note()}</p>
-            <p>
-                <button type="submit" class={Ghost} name={f.intent} value="edit" formnovalidate>
+            <p class={Hint}>{t.write_resolution_privacy_note()}</p>
+            <div class={Cluster { gap: Gap::Sm }}>
+                <button class={ghost()} type="submit" name={f.intent} value="edit" formnovalidate>
                     {t.write_resolution_dismiss()}
                 </button>
-            </p>
+            </div>
         </div>
     }
 }

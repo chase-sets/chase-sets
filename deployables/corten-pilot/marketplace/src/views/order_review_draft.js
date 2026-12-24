@@ -42,7 +42,8 @@ function draft(form) {
  * @param {{ rating: number, problemCategories: string[] }} draft
  */
 function trigger({ rating, problemCategories }) {
-  const low = rating <= LOW_RATING;
+  // No stars chosen yet is not a low rating.
+  const low = rating > 0 && rating <= LOW_RATING;
   const problem = problemCategories.length > 0;
   if (low && problem) return "low-rating-and-problem-indicator";
   if (low) return "low-rating";
@@ -74,7 +75,11 @@ export function resume(form, order) {
     if (typeof kept.feedback === "string" && words instanceof HTMLTextAreaElement) words.value = kept.feedback;
     if (Array.isArray(kept.problemCategories)) {
       for (const box of form.querySelectorAll('input[name="problemCategories"]')) {
-        if (box instanceof HTMLInputElement) box.checked = kept.problemCategories.includes(box.value);
+        if (!(box instanceof HTMLInputElement)) continue;
+        box.checked = kept.problemCategories.includes(box.value);
+        // What was ticked is shown, not left folded away.
+        const fold = box.closest("details");
+        if (box.checked && fold) fold.open = true;
       }
     }
     sessionStorage.removeItem(key(order));

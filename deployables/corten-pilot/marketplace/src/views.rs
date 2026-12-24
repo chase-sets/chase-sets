@@ -71,6 +71,7 @@ mod order_review_page;
 mod packing_page;
 mod packing_slips_page;
 mod page_actions;
+mod pager;
 mod payment_methods_page;
 mod payment_page;
 mod payment_start_page;
@@ -86,6 +87,7 @@ mod record_card;
 mod recovery;
 mod repricing_editor;
 mod repricing_page;
+mod review_card;
 mod reviews_page;
 mod save_dialog;
 mod search_page;
@@ -177,6 +179,7 @@ pub use repricing_editor::ReviseSection;
 pub use repricing_page::{
     RepricingEditorSection, RepricingPage, RepricingPolicyCatchingUp, RepricingPolicyPage, repricing_dry_run_part,
 };
+pub use review_card::unsettled;
 pub use reviews_page::{ReviewAnchorId, ReviewPage, ReviewPreparing, ReviewsPage};
 pub use save_dialog::SaveDialog;
 pub use search_page::{LoadMore, ResultCard, ResultMarket, ResultRows, ResultsId, SearchPage};
@@ -324,9 +327,20 @@ pub const SEARCH: &[Component] = &[
 /// A set's page (`/sets`). Its cards are search's (`ItemCards`), in `App::components`.
 pub const SET: &[Component] = &[SetPage];
 
-/// An account's public page (`/accounts`): its stylesheet, and corten-ui's handler that makes a
-/// refused Report review's dialog modal.
-pub const ACCOUNT: &[Component] = &[AccountPage, corten_ui::dialog::COMPONENT, platform::ui::meter::Meter];
+/// An account's public page (`/accounts`): its stylesheet, what its reviews are drawn with, and
+/// corten-ui's handler that makes a refused Report review's dialog modal.
+pub const ACCOUNT: &[Component] = &[
+    platform::ui::segmented::Segmented,
+    platform::ui::meter::Meter,
+    platform::ui::select::Select,
+    platform::ui::textarea::Textarea,
+    platform::ui::dialog::Dialog,
+    corten_ui::dialog::COMPONENT,
+    EmptyState,
+    review_card::ReviewCard,
+    pager::Pager,
+    AccountPage,
+];
 
 /// The account's own page (`/account`). Its prefix holds every other `/account/..` area, and a page
 /// under nested areas links each one's stylesheet, so an area of its own would put this on every
@@ -359,8 +373,19 @@ pub const TEAM: &[Component] = &[platform::ui::select::Select, platform::ui::dia
 /// The user's agreements (`/account/consents`), a card each.
 pub const CONSENTS: &[Component] = &[platform::ui::dialog::Dialog, EmptyState, RecordCard];
 /// The account's reviews (`/account/reviews`, `/received`, `/written` and a review's own page):
-/// their stylesheet.
-pub const REVIEWS: &[Component] = &[ReviewsPage, platform::ui::meter::Meter];
+/// their stylesheet, what a review is drawn with, and corten-ui's handler that makes a refused Report
+/// review's dialog modal.
+pub const REVIEWS: &[Component] = &[
+    platform::ui::segmented::Segmented,
+    platform::ui::meter::Meter,
+    platform::ui::select::Select,
+    platform::ui::textarea::Textarea,
+    platform::ui::dialog::Dialog,
+    corten_ui::dialog::COMPONENT,
+    EmptyState,
+    review_card::ReviewCard,
+    ReviewsPage,
+];
 
 /// The account's connected agents (`/account/agents` and a grant's page) and an agent's consent:
 /// their stylesheet and corten-ui's Copy for the connector URL and a new signing secret. Revoke
@@ -369,7 +394,7 @@ pub const AGENTS: &[Component] = &[AgentsPage, corten_ui::CopyButton];
 /// The user's sessions (`/account/sessions`): the list, a card each, and a session's page. Sign out's
 /// dialog opens with `command="show-modal"`, which needs no script.
 pub const SESSIONS: &[Component] =
-    &[platform::ui::select::Select, platform::ui::dialog::Dialog, EmptyState, RecordCard, SessionsPage];
+    &[platform::ui::select::Select, platform::ui::dialog::Dialog, EmptyState, RecordCard, pager::Pager, SessionsPage];
 
 /// Create listing's page and its script.
 pub const NEW_LISTING: &[Component] = &[NewListingPage, listing_new_page::handlers::COMPONENT, Fold, PhotoChecks, TakeHomeLine];
@@ -495,6 +520,12 @@ pub const SUBMITTED_OFFERS: &[Component] = &[
 /// The account's orders (`/account/purchases` and `/account/sales`), with the kit's notices and the
 /// dialog that asks before one is cancelled.
 pub const ORDERS: &[Component] = &[
+    EmptyState,
+    Fold,
+    platform::ui::checkbox::Checkbox,
+    platform::ui::textarea::Textarea,
+    review_card::ReviewCard,
+    pager::Pager,
     OrderPage,
     OrderReviewPage,
     order_review_page::draft::COMPONENT,

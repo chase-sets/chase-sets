@@ -20992,7 +20992,7 @@ async fn sign_in_asks_for_an_email_or_phone_then_offers_its_methods() {
     let (status, _, html) = pilot.send(get(email, None)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Signing in as collector@example.test"), "{html}");
-    assert!(html.contains(r#"type="password" name="password""#), "{html}");
+    assert!(html.contains(r#"type="password" autocomplete="current-password""#), "{html}");
     assert!(
         html.contains(r#"name="intent" value="password""#) && html.contains(r#"name="email" value="collector@example.test""#)
     );
@@ -21117,7 +21117,7 @@ async fn a_refused_sign_in_says_why_on_the_same_step() {
         assert_eq!(status, status_wanted, "{email}");
         assert!(headers.get(header::SET_COOKIE).is_none(), "{email}");
         assert!(html.contains(message) && html.contains(r#"role="alert""#), "{email}: {html}");
-        assert!(html.contains(r#"type="password" name="password""#), "the password's form again: {html}");
+        assert!(html.contains(r#"type="password" autocomplete="current-password""#), "the password's form again: {html}");
         assert!(!html.contains("wrong"), "the password is not sent back");
     }
 }
