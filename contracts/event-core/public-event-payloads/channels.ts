@@ -64,6 +64,10 @@ export type ChannelOrderFulfillmentAcceptedPayload = ChannelOrderFulfillmentIden
  * UTF-8 JSON of the whole `ChannelOrderFulfillmentAcceptedPayload` and hash to `orderSha256`.
  * It has no `lines`, so a consumer that does not know parts waits instead of reading half an order,
  * and it repeats the order's `status`, so that consumer never takes a known order for a cancelled one.
+ *
+ * Waiting is not confined to that order. Once one of these is stored, a worker from before the release
+ * that reads parts stalls every seller's channel orders at it until that release is back. Nothing is
+ * lost. Rolling back only the later release that writes parts is safe.
  */
 export type ChannelOrderFulfillmentAcceptedInPartsPayload = ChannelOrderFulfillmentIdentity &
   Readonly<{ status: ChannelOrderFulfillmentStatus; partCount: number; orderSha256: string }>;
