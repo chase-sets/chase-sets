@@ -157,6 +157,22 @@
   }
 }
 
+/* From 40rem six figures fill two rows of three, and seven fill rows of two, two and three (four and
+   three from 64rem), so none is left alone. A long figure still takes the width it needs. */
+@media (min-width: 40rem) {
+  dl.figure-row > * {
+    flex-basis: calc(100% / 3 - 1rem);
+  }
+  dl.figure-row:has(> :nth-child(7)) > :nth-child(-n + 4) {
+    flex-basis: calc(100% / 2 - 1rem);
+  }
+}
+@media (min-width: 64rem) {
+  dl.figure-row:has(> :nth-child(7)) > :nth-child(-n + 4) {
+    flex-basis: calc(100% / 4 - 1rem);
+  }
+}
+
 .goal-list {
   display: grid;
   gap: var(--space-3);
@@ -175,11 +191,14 @@
   border-top: 0;
 }
 
-/* A goal's name wraps, and leads its row on a phone. */
-.goal-cell {
-  min-width: 12rem;
-  font-weight: 600;
+/* A header wraps before the table is wider than its box, so a goal's choice stays in view. */
+.compare th {
   white-space: normal;
+}
+/* A goal's name leads its row on a phone. */
+.goal-cell {
+  min-width: 9rem;
+  font-weight: 600;
 }
 .line {
   display: block;
@@ -192,6 +211,7 @@
   color: var(--color-text);
   white-space: normal;
 }
-.question > p {
+/* What the choice does, so not the muted text the kit gives a dialog's description. */
+dialog.question > p {
   color: var(--color-text);
 }

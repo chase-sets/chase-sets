@@ -648,7 +648,7 @@ fn CurrencyFigures<'a>(w: Words, currency: &'a str, summary: &'a HealthCurrency,
             if named {
                 <h3 class={SubTitle}>{currency}</h3>
             }
-            <dl class={Stats { surface: StatsSurface::Cards }}>
+            <dl class={(Stats { surface: StatsSurface::Cards }, FigureRow)}>
                 <Stat
                     label={p.health_listed()}
                     value={w.money(&summary.listed_value_amount, currency)}
@@ -886,7 +886,7 @@ fn Comparison<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -
     let done: Vec<&HealthCandidate> = data.comparison.iter().filter(|c| c.status == "completed").collect();
     html! {
         <Table layout={TableLayout::Stack}>
-            <table>
+            <table class={Compare}>
                 <caption class={VisuallyHidden {}}>{p.health_goals()}</caption>
                 <thead>
                     <tr>
@@ -1143,7 +1143,7 @@ fn Grades<'a>(w: Words, data: &'a PricingHealth) -> impl Render {
                 <p>{p.health_grades_none()}</p>
             } else {
                 <Table layout={TableLayout::Stack}>
-                    <table>
+                    <table class={Compare}>
                         <caption class={VisuallyHidden {}}>{p.health_grades()}</caption>
                         <thead>
                             <tr>
