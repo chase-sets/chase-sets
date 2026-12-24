@@ -25,6 +25,7 @@ import { formatMoney as formatMoneyDisplay, t } from "@chase-sets/localization";
 import type { CheckoutSellListLineRow } from "../read-model/queries";
 import type { SellListReadinessSnapshot } from "../domain/readiness";
 import { CheckoutPolicyLinks } from "../../sessions/ui/checkout-policy-links";
+import { sellItemCount } from "./sell-list-formatting";
 
 export type GuestSellCheckoutRecoveryKind =
   | "missing-sell-list"
@@ -174,9 +175,7 @@ function SummaryPanel({
   return (
     <CheckoutSummaryPanel
       title={t("checkout.features.sellList.ui.guestSellCheckoutPage.summary.title")}
-      subtitle={t("checkout.features.sellList.ui.guestSellCheckoutPage.summary.subtitle", {
-        count: lines.length,
-      })}
+      subtitle={sellItemCount(lines)}
       status={t("checkout.features.sellList.ui.guestSellCheckoutPage.summary.status")}
       statusTone="success"
       items={lines.map((line) => ({
@@ -272,9 +271,7 @@ export function GuestSellCheckoutPage({
           mobileSummary={
             <CheckoutMobileSummaryDisclosure
               label={t("checkout.features.sellList.ui.guestSellCheckoutPage.mobile.summary")}
-              collapsedSummary={t("checkout.features.sellList.ui.guestSellCheckoutPage.mobile.summary.collapsed", {
-                count: lines.length,
-              })}
+              collapsedSummary={sellItemCount(lines)}
               total={estimatedTotal}
             >
               <SummaryPanel lines={lines} readiness={readiness} total={estimatedTotal} />

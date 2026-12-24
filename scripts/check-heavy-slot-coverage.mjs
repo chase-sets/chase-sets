@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "@chase-sets/typescript-compiler-api";
 import { GIT_LISTING_MAX_BUFFER } from "./lib/git-listing.mjs";
+import { buildsOwnServiceBundle, productionLauncherFiles } from "./lib/service-bundle.mjs";
 
 const repoRoot = fileURLToPath(new URL("../", import.meta.url));
 const guardFile = "scripts/lib/heavy-slot.mjs";
@@ -197,7 +198,7 @@ function configFromVitestArguments(root, packageDirectory, argumentsList, tracke
   return candidates.length === 1 ? candidates[0] : null;
 }
 
-function deriveFromScript(root, scriptName, command, packageDirectory, tracked, entrypoints, unresolved) {
+function deriveFromScript(root, scriptName, command, packageDirectory, tracked, entrypoints, unresolved, bundled) {
   for (const segment of command.split(/&&|\|\||;/)) {
     const tokens = tokenize(segment);
     const normalized = tokens.map((token) => path.posix.basename(token.replaceAll("\\", "/")).toLowerCase());
@@ -206,9 +207,10 @@ function deriveFromScript(root, scriptName, command, packageDirectory, tracked, 
       const script = nodeScriptFrom(tokens, nodeIndex);
       const resolved = script ? resolveTrackedModule(root, packageDirectory, script, tracked) : null;
       if (!resolved) {
-        // Production service launchers execute the generated runtime bundle;
-        // the build script, not the generated dist file, owns heavy admission.
-        if (scriptName === "start:production" && /^(?:\.\/)?dist\/main\.js$/.test(script ?? "")) continue;
+        // Production launchers execute the generated runtime bundle of the service or of the command they name;
+        // the package's own build with the service bundler, not the generated dist file, owns heavy admission.
+        const launcher = bundled ? productionLauncherFiles(scriptName) : null;
+        if (launcher && script?.replace(/^\.\//, "") === launcher.generated) continue;
         unresolved.add(`${packageDirectory || "."}: ${segment.trim()}`);
       } else if (!reviewedCheapNodeEntrypoints.has(resolved)) entrypoints.add(resolved);
     }
@@ -456,9 +458,10 @@ export function checkHeavySlotCoverage(root = repoRoot) {
   for (const packageFile of files.filter((file) => path.posix.basename(file) === "package.json")) {
     const packageJson = JSON.parse(readFileSync(path.join(root, packageFile), "utf8"));
     const packageDirectory = path.posix.dirname(packageFile) === "." ? "" : path.posix.dirname(packageFile);
+    const bundled = buildsOwnServiceBundle(packageJson.scripts?.build, packageDirectory);
     for (const [scriptName, command] of Object.entries(packageJson.scripts ?? {})) {
       if (typeof command === "string") {
-        deriveFromScript(root, scriptName, command, packageDirectory, tracked, entrypoints, unresolved);
+        deriveFromScript(root, scriptName, command, packageDirectory, tracked, entrypoints, unresolved, bundled);
       }
     }
   }

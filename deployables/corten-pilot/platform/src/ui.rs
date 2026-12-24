@@ -26,6 +26,7 @@ pub mod icon;
 pub mod input;
 pub mod input_group;
 pub mod meter;
+pub mod missing_picture;
 pub mod motion;
 pub mod nav_bar;
 pub mod orientation;
@@ -72,6 +73,7 @@ pub const COMPONENTS: &[Component] = &[
     input::Input,
     input_group::InputGroup,
     meter::Meter,
+    missing_picture::MissingPicture,
     motion::Motion,
     motion::gesture::COMPONENT,
     motion::page::COMPONENT,
