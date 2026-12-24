@@ -25,7 +25,13 @@ fn a_ledger_inside_the_band_is_ok() {
         // The amounts' own difference is a double's.
         ("0.30", "0.10", "0.20", "0.6667", "drift-alarm"),
         ("-10.00", "-9.00", "-1.00", "0.1000", "ok"),
-        ("999999999999.99", "0.00", "999999999999.99", "1.0000", "drift-alarm"),
+        (
+            "999999999999.99",
+            "0.00",
+            "999999999999.99",
+            "1.0000",
+            "drift-alarm",
+        ),
         ("NaN", "1.00", "NaN", "NaN", "ok"),
     ] {
         let expected = (delta.into(), Some(ratio.into()), status);

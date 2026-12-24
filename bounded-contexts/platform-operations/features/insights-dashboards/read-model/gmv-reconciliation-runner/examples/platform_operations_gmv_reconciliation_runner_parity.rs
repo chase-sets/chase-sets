@@ -54,9 +54,8 @@ async fn probe(data: Value) -> Option<String> {
         &comment,
     )?;
     // The host names these once, before its first pass.
-    let further = |context, schema, role| {
-        Some((context, endpoint(&data, context, schema, role, &comment)?))
-    };
+    let further =
+        |context, schema, role| Some((context, endpoint(&data, context, schema, role, &comment)?));
     let contexts = [
         further(
             "pricing",
@@ -69,7 +68,11 @@ async fn probe(data: Value) -> Option<String> {
             "gmv_reconciliation_settlement_reader",
         )?,
     ];
-    if !contexts.iter().map(|(context, _)| *context).eq(FURTHER.iter().copied()) || !keep(contexts)
+    if !contexts
+        .iter()
+        .map(|(context, _)| *context)
+        .eq(FURTHER.iter().copied())
+        || !keep(contexts)
     {
         return None;
     }

@@ -289,7 +289,8 @@ it.skipIf(!config)(
       const last = start.toISOString().slice(0, 7);
 
       await settlement.query(
-        "INSERT INTO settlement_wallet_pages VALUES ('acc_seller','USD',0,0,0,0,'2026-01-01','2026-01-01')",
+        `INSERT INTO settlement_wallet_pages (account_id,currency_code,pending_balance_amount,available_balance_amount,total_credited_amount,total_debited_amount)
+          VALUES ('acc_seller','USD',0,0,0,0)`,
       );
       let entries = 0;
       type Entry = { kind?: string; direction?: string; at?: string };
@@ -320,7 +321,8 @@ it.skipIf(!config)(
       async function parity() {
         const runs = await recorded(native);
         expect(runs).toEqual(await recorded(inc));
-        for (const run of runs) expect(run).toMatchObject({ year_month: last, minted: true, recent: true, whole: true });
+        for (const run of runs)
+          expect(run).toMatchObject({ year_month: last, minted: true, recent: true, whole: true });
         expect(await counts(native)).toEqual(await counts(inc));
         expect(await schedules(control)).toEqual(await schedules(otherControl));
       }

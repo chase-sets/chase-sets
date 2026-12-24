@@ -1,12 +1,12 @@
 use crate::compare;
+pub use chase_sets_projection_runner::postgres::{
+    Endpoint, Error,
+    job::{JobPass, Schedule},
+};
 use chase_sets_projection_runner::postgres::{
     Handler,
     append::now,
     job::{Job, run_job_fenced},
-};
-pub use chase_sets_projection_runner::postgres::{
-    Endpoint, Error,
-    job::{JobPass, Schedule},
 };
 use std::{num::NonZeroU32, time::Duration};
 use tokio_postgres::Row;
@@ -17,7 +17,8 @@ pub const FURTHER: &[&str] = &["pricing", "settlement"];
 /// The last month that has ended in UTC.
 pub(crate) const MONTH: &str = "SELECT to_char(date_trunc('month', $1::text::timestamptz AT TIME ZONE 'UTC') - interval '1 day', 'YYYY-MM')";
 /// Pricing's `getPlatformGmvForMonth`.
-pub(crate) const TRADES: &str = "SELECT COALESCE(SUM(gmv_amount), 0)::numeric(14, 2)::text AS gmv_amount
+pub(crate) const TRADES: &str =
+    "SELECT COALESCE(SUM(gmv_amount), 0)::numeric(14, 2)::text AS gmv_amount
      FROM pricing_platform_daily_rollups
      WHERE date_trunc('month', day) = to_date($1, 'YYYY-MM')";
 /// Settlement's `getLedgerSaleCreditTotalForMonth`.
@@ -66,7 +67,9 @@ impl Job for GmvReconciliation {
         let month = only(&handler.query(&statement, &[&now()?]).await?)?;
         let total = async |context, sql| {
             handler
-                .read_context(context, async |reader| only(&reader.rows(sql, &[&month]).await?))
+                .read_context(context, async |reader| {
+                    only(&reader.rows(sql, &[&month]).await?)
+                })
                 .await
         };
         let trades = total("pricing", TRADES).await?;
