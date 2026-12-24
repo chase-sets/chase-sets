@@ -284,6 +284,15 @@ const numbers = [
   ...["SWSH050", "SM050", "0", "000", "Promo", "", "5a", "A-5-6", "É12", "12-E"],
 ];
 const statements = [null, "unanswered", "all-raw", "some-graded", "raw-except-marked", "all-raw"] as const;
+/** The printing each Card Variant proves, for a card whose schema has none to choose. */
+const provenPrintings = {
+  "Standard Set": "Normal",
+  nonfoil: "Normal",
+  "Standard Set Foil": "Holofoil",
+  "Parallel Set - Reverse Foil": "Reverse Holofoil",
+  Foil: "Foil",
+  "Etched Foil": "Foil",
+} as const;
 
 type Option = Readonly<{ optionId: string; code: string; label: string }>;
 type Dimension = Readonly<{
@@ -373,9 +382,16 @@ const factsOf = (sku: string, product: string, over: Readonly<Record<string, str
   ...over,
 });
 
-/** Catalog Items, references, sellers and reopened links in every combination the resolution reads. */
-function randomSeed(count: number): Seed {
-  const { chance, pick, some, shuffled } = generator(12490);
+/**
+ * Catalog Items, references, sellers and reopened links in every combination the resolution reads. Most of
+ * those contradict each other, so that a SKU is held out early. In a `fitting` set the facts are mostly
+ * those of a raw card the item has, and more SKUs get as far as their Product.
+ */
+function randomSeed(count: number, fitting = false): Seed {
+  const { chance, pick, some, shuffled } = generator(fitting ? 13128 : 12490);
+  const usually = (codes: readonly string[], of: number) => (fitting ? codes : some(codes, of));
+  // The second set stands beside the first.
+  const [prefix, firstSku, firstProduct] = fitting ? ["fit_", 10_001, 1001] : ["", 1, 1];
   const spelled = (code: string) =>
     chance(0.1) ? code.toUpperCase().replaceAll("-", " ") : chance(0.05) ? code.replaceAll("-", "_") : code;
   const randomSchema = (): Schema => {
@@ -384,7 +400,9 @@ function randomSeed(count: number): Seed {
       ? dimension(
           "dim_form",
           pick(["Form", "Product Form"]),
-          chance(0.8) ? ["raw", "graded"] : pick([["raw"], ["graded"], ["unopened"], ["graded", "raw", "unopened"]]),
+          fitting || chance(0.8)
+            ? ["raw", "graded"]
+            : pick([["raw"], ["graded"], ["unopened"], ["graded", "raw", "unopened"]]),
         )
       : undefined;
     if (form) dimensions.push(form);
@@ -399,7 +417,7 @@ function randomSeed(count: number): Seed {
         dimension(
           pick(["dim_condition", "condition"]),
           "Condition",
-          (chance(0.7) ? codes : some(codes, 0.6)).map(spelled),
+          (chance(0.7) ? codes : usually(codes, 0.6)).map(spelled),
           onlyFor("raw"),
           chance(0.95),
         ),
@@ -428,12 +446,18 @@ function randomSeed(count: number): Seed {
             ] as const),
           ])
         dimensions.push(
-          dimension(id, called, some(codes, 0.6).map(spelled), chance(0.15) ? onlyFor("raw") : [], chance(0.9)),
+          dimension(id, called, usually(codes, 0.6).map(spelled), chance(0.15) ? onlyFor("raw") : [], chance(0.9)),
         );
     }
     if (chance(0.25))
       dimensions.push(
-        dimension("dim_language", "Language", some(["en", "ja", "english", "de", "zh-hans"], 0.7), [], chance(0.8)),
+        dimension(
+          "dim_language",
+          "Language",
+          fitting ? ["en", "ja", "de"] : some(["en", "ja", "english", "de", "zh-hans"], 0.7),
+          [],
+          chance(0.8),
+        ),
       );
     if (chance(0.25))
       dimensions.push(dimension("dim_edition", "Edition", chance(0.8) ? ["first", "unlimited"] : [], [], chance(0.6)));
@@ -447,42 +471,54 @@ function randomSeed(count: number): Seed {
     };
   };
   const items: Item[] = Array.from({ length: 160 }, (_, at) => ({
-    catalog_item_id: `cat_${at}`,
-    language_code: pick(["en", "en", "en", "en", "ja", "de", "zh-hans", " EN "]),
+    catalog_item_id: `${prefix}cat_${at}`,
+    language_code: fitting ? pick(["en", " EN "]) : pick(["en", "en", "en", "en", "ja", "de", "zh-hans", " EN "]),
     status: chance(0.93) ? "active" : pick(["draft", "archived"]),
     product_schema: chance(0.08) ? null : randomSchema(),
-    card_variant: pick(variants),
+    card_variant: fitting ? pick(Object.keys(provenPrintings)) : pick(variants),
     card_number: chance(0.4) ? null : pick(numbers),
   }));
   const seededStatements = statements.map((assertion, at) => ({ account_id: `acc_${at}`, assertion }));
   const references: { external_key: string; catalog_item_id: string }[] = [];
   const products: { external_key: string; catalog_item_id: string; selected_options: unknown }[] = [];
-  for (let product = 1; product <= 200; product++) {
-    if (chance(0.95))
+  for (let product = firstProduct; product < firstProduct + 200; product++) {
+    if (fitting || chance(0.95))
       references.push({
         external_key: `product:${product}`,
         catalog_item_id: chance(0.02) ? "cat_missing" : pick(items).catalog_item_id,
       });
-    if (chance(0.3))
+    if (chance(fitting ? 0.05 : 0.3))
       references.push({
         external_key: `product:${product}:foil`,
         catalog_item_id: chance(0.05) ? "cat_missing" : pick(items).catalog_item_id,
       });
   }
   const links = Array.from({ length: count }, (_, at) => {
-    const sku = String(at + 1);
-    const product = String(1 + Math.floor(at / 8));
-    const facts = factsOf(sku, product, {
-      condition: pick(conditions),
-      printing: pick(printings),
-      language: pick(languages),
-    });
-    if (chance(0.3)) {
-      const mapped = references.find(({ external_key }) => external_key === `product:${product}`)?.catalog_item_id;
-      const item = items.find(({ catalog_item_id }) => catalog_item_id === mapped);
-      const target = item && chance(0.9) ? item : pick(items);
-      const dimensions = (target.product_schema as Schema | null)?.dimensions ?? [];
-      const chosen = some(dimensions, 0.6).flatMap(({ dimensionId, allowedOptions }) =>
+    const sku = String(at + firstSku);
+    const product = String(firstProduct + Math.floor(at / 8));
+    const mapped = references.find(({ external_key }) => external_key === `product:${product}`)?.catalog_item_id;
+    const item = items.find(({ catalog_item_id }) => catalog_item_id === mapped);
+    const printed = (item?.product_schema as Schema | null | undefined)?.dimensions.some(({ dimensionName }) =>
+      ["Printing", "Finish"].includes(dimensionName),
+    );
+    const proven = provenPrintings[item?.card_variant as keyof typeof provenPrintings];
+    const facts = factsOf(
+      sku,
+      product,
+      fitting && item && chance(0.95)
+        ? {
+            condition: pick(["Near Mint", "NM", "Lightly Played", "LP", "Moderately Played", "Mint", "HP", "DMG"]),
+            printing: printed ? pick(["Normal", "Reverse Holofoil", "1st Edition", "Unlimited", "Holofoil"]) : proven,
+          }
+        : { condition: pick(conditions), printing: pick(printings), language: pick(languages) },
+    );
+    if (chance(fitting ? 0.6 : 0.3)) {
+      const target = item && chance(fitting ? 0.98 : 0.9) ? item : pick(items);
+      // What TCGplayer never reports, in a fitting set: the rest would mostly contradict the facts.
+      const dimensions = ((target.product_schema as Schema | null)?.dimensions ?? []).filter(
+        ({ dimensionId }) => !fitting || ["dim_edition", "dim_grade"].includes(dimensionId),
+      );
+      const chosen = some(dimensions, fitting ? 0.9 : 0.6).flatMap(({ dimensionId, allowedOptions }) =>
         allowedOptions.length > 0
           ? [{ dimensionId, optionId: chance(0.03) ? "opt_gone" : pick(allowedOptions).optionId }]
           : [],
@@ -495,9 +531,12 @@ function randomSeed(count: number): Seed {
         selected_options: chance(0.03) ? {} : chosen,
       });
     }
-    const number = pick(numbers);
+    const number = fitting && chance(0.95) ? (item?.card_number ?? "") : pick(numbers);
+    const raw = seededStatements.filter(
+      ({ assertion }) => assertion === "all-raw" || assertion === "raw-except-marked",
+    );
     return link(
-      pick(seededStatements).account_id,
+      pick(fitting && chance(0.8) ? raw : seededStatements).account_id,
       sku,
       chance(0.97)
         ? facts
@@ -526,14 +565,14 @@ function randomSeed(count: number): Seed {
       },
     );
   });
-  const stock = Array.from({ length: 150 }, (_, at) => ({
-    item_id: `itm_${at}`,
+  const stock = Array.from({ length: fitting ? 60 : 150 }, (_, at) => ({
+    item_id: `${prefix}itm_${at}`,
     account_id: pick(seededStatements).account_id,
     catalog_item_id: pick(items).catalog_item_id,
     graded: chance(0.7),
     quantity: chance(0.8) ? 1 : 0,
   }));
-  return { items, products, references, statements: seededStatements.slice(1), stock, links };
+  return { items, products, references, statements: fitting ? [] : seededStatements.slice(1), stock, links };
 }
 
 async function plant(db: PgQueryable, seed: Partial<Seed>) {
@@ -645,43 +684,46 @@ it.skipIf(!config)(
         note("a-again", await run({ interval: 60_000 }).then(() => run({ interval: 60_000 })));
 
         // Every combination the resolution reads, a batch at a time.
-        const seed = randomSeed(1600);
-        await plantBoth(seed);
-        let [claimed, processed, batches, refused, unavailable] = [0, 0, 0, 0, 0];
-        for (;;) {
-          const receipt = await probe();
-          const done = /^ran (\d+) (\d+) (\d+)(.*)$/u.exec(receipt);
-          if (!done) throw new Error(receipt.slice(0, 40));
-          const theirs = await ts();
-          const failures = done[4]!.split(" ").filter(Boolean);
-          refused += failures.filter((failure) => failure.endsWith(":match-refused")).length;
-          unavailable += failures.filter((failure) => failure.endsWith(":match-unavailable")).length;
-          expect(Number(done[2])).toBe(Number(done[1]) - failures.length);
-          expect(theirs).toBe(failures.length > 0 ? "failed" : `processed ${done[1]}`);
-          await parity();
-          if (done[1] === "0") break;
-          claimed += Number(done[1]);
-          processed += Number(done[2]);
-          batches += 1;
-        }
-        note("b-random", `${batches} batches ${claimed} claimed ${processed} written`);
-        note("b-failed", `${refused} refused ${unavailable} unavailable`);
-        const outcomes = await all(
-          inc,
-          "SELECT state || coalesce(' ' || reason, '') AS outcome, count(*)::int AS count FROM inventory_channel_sku_links GROUP BY 1 ORDER BY 1",
-        );
-        note("b-outcomes", outcomes.map(({ outcome, count }) => `${String(outcome)} ${String(count)}`).join(", "));
-        note(
-          "b-kept",
-          String(
-            (
-              await all(
-                inc,
-                "SELECT count(*) FILTER (WHERE form_evidence IS NOT NULL)::int || ' raw ' || count(raw_candidate)::int || ' raw if said' AS kept FROM inventory_channel_sku_links",
-              )
-            )[0]!.kept,
-          ),
-        );
+        const matchAll = async (label: string, seed: Seed) => {
+          await plantBoth(seed);
+          let [claimed, processed, batches, refused, unavailable] = [0, 0, 0, 0, 0];
+          for (;;) {
+            const receipt = await probe();
+            const done = /^ran (\d+) (\d+) (\d+)(.*)$/u.exec(receipt);
+            if (!done) throw new Error(receipt.slice(0, 40));
+            const theirs = await ts();
+            const failures = done[4]!.split(" ").filter(Boolean);
+            refused += failures.filter((failure) => failure.endsWith(":match-refused")).length;
+            unavailable += failures.filter((failure) => failure.endsWith(":match-unavailable")).length;
+            expect(Number(done[2])).toBe(Number(done[1]) - failures.length);
+            expect(theirs).toBe(failures.length > 0 ? "failed" : `processed ${done[1]}`);
+            await parity();
+            if (done[1] === "0") break;
+            claimed += Number(done[1]);
+            processed += Number(done[2]);
+            batches += 1;
+          }
+          note(`${label}-random`, `${batches} batches ${claimed} claimed ${processed} written`);
+          note(`${label}-failed`, `${refused} refused ${unavailable} unavailable`);
+          const skus = [seed.links.map(({ sku_id }) => sku_id)];
+          const outcomes = await all(
+            inc,
+            "SELECT state || coalesce(' ' || reason, '') AS outcome, count(*)::int AS count FROM inventory_channel_sku_links WHERE sku_id = ANY($1::text[]) GROUP BY 1 ORDER BY 1",
+            skus,
+          );
+          note(
+            `${label}-outcomes`,
+            outcomes.map(({ outcome, count }) => `${String(outcome)} ${String(count)}`).join(", "),
+          );
+          const [forms] = await all(
+            inc,
+            "SELECT count(*) FILTER (WHERE form_evidence IS NOT NULL)::int || ' raw ' || count(raw_candidate)::int || ' raw if said' AS kept FROM inventory_channel_sku_links WHERE sku_id = ANY($1::text[])",
+            skus,
+          );
+          note(`${label}-kept`, String(forms!.kept));
+        };
+        await matchAll("b", randomSeed(1600));
+        await matchAll("bf", randomSeed(1600, true));
 
         // One card, for the cases that need a known answer.
         const plain = schemaOf(
@@ -805,6 +847,15 @@ it.skipIf(!config)(
         await onBoth(
           "UPDATE inventory_catalog_items SET card_variant='Standard Set' WHERE catalog_item_id='cat_plain'",
         );
+        // A slab the seller stocks meanwhile makes a raw card a question again.
+        await during(
+          "e-graded",
+          holdStatement,
+          `INSERT INTO inventory_items (item_id, account_id, catalog_catalog_item_id, product_id, graded_card, storage_location_id, total_quantity)
+            VALUES ('itm_slab', 'acc_plain', 'cat_plain', 'cat_plain::', '{"grade":"10"}', 'loc_1', 1)`,
+          80025,
+        );
+        await onBoth("DELETE FROM inventory_items WHERE item_id='itm_slab'");
         await during(
           "e-listing",
           holdStatement,
@@ -886,6 +937,10 @@ const RECEIPTS = [
   "b-failed=0 refused 0 unavailable",
   "b-outcomes=excluded catalog-reference-conflict 335, excluded condition-not-in-catalog 441, excluded language-not-in-catalog 119, excluded not-in-catalog 157, excluded printing-not-in-catalog 404, matched 29, matching 49, needs-you choose-details 8, needs-you choose-form 6, needs-you choose-language 10, needs-you choose-printing 23, needs-you confirm-raw-listings 19",
   "b-kept=9 raw 10 raw if said",
+  "bf-random=?",
+  "bf-failed=?",
+  "bf-outcomes=?",
+  "bf-kept=?",
   "c-none=ran 0 0 0 | processed 0",
   "d-locked=ran 2 2 2 | processed 2",
   "d-released=ran 1 1 1 | processed 1",
@@ -893,6 +948,8 @@ const RECEIPTS = [
   "e-statement-kept=matched raw-except-marked",
   "e-item=ran 1 1 0 | processed 1",
   "e-item-kept=excluded printing-not-in-catalog",
+  "e-graded=ran 1 1 0 | processed 1",
+  "e-graded-kept=needs-you choose-form",
   "e-listing=ran 1 0 0 | processed 1",
   "e-listing-kept=matching",
   "e-reclaimed=ran 1 0 0 | processed 1",

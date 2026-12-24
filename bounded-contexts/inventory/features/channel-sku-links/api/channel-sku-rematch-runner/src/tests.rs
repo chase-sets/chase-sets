@@ -309,6 +309,26 @@ fn an_exact_reference_stands_only_where_the_facts_agree() {
 }
 
 #[test]
+fn a_dimension_of_two_kinds_keeps_the_option_chosen_last() {
+    let mut both = dimension("condition", "Printing", &["near-mint", "normal"]);
+    both["required"] = json!(false);
+    let edition = dimension("dim_edition", "Edition", &["first"]);
+    let card = target(schema(&[both, edition]));
+    let near = facts("Near Mint", "Normal", "English");
+    let Resolution::NeedsYou {
+        question, selected, ..
+    } = resolve(&near, Some(&card), &Form::default(), None)
+    else {
+        panic!("not asked");
+    };
+    assert_eq!(question, "choose-details");
+    assert_eq!(
+        choices_json(&selected),
+        json!([{ "dimensionId": "condition", "optionId": "opt_normal" }])
+    );
+}
+
+#[test]
 fn a_raw_card_needs_the_sellers_word() {
     let mut slab = target(card(&["raw", "graded"]));
     slab.variant = Some("Standard Set".into());

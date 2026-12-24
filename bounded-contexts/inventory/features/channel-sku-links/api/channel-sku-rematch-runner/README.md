@@ -13,9 +13,11 @@ This crate selects nothing. The worker's native host runs the job when
 ## Differences from the incumbent
 
 - A pass holds the seller's form statement, and then the Catalog Item, before it
-  reads the stock and works out the Product. The incumbent reads first, and works
-  it out again, up to three times, when it finds under the same locks that
-  something changed. Both write only what follows from the values they hold.
+  reads the stock and works out the Product. A seller who changes that statement
+  waits until the SKU is written, 5 seconds a statement at most. The incumbent reads
+  first, and works it out again, up to three times, when it finds under the same
+  locks that something changed. Both write only what follows from the values they
+  hold.
 - A pass takes one batch of 50, as the incumbent does, and starts no SKU after 10
   seconds. It gives the rest of its claims back. The worker asks the host for the next
   batch about a second later; the incumbent's lane goes on at once.
@@ -25,14 +27,18 @@ This crate selects nothing. The worker's native host runs the job when
   both the SKU is due again 10 minutes after it was claimed.
 - A statement waits at most 5 seconds, so a Catalog Item another session holds for
   longer makes the SKU fail. The incumbent waits as long as its pool lets it.
+- Three malformed stored shapes make a SKU `match-refused` here, while the incumbent
+  carries on with them: an exact reference whose option ids are not strings, a
+  dimension's option without an `optionId`, and a `required` that is not a boolean.
 - Claims and writes are dated by the database's clock, not the worker's.
 
 ## Evidence and cutover
 
 `../channel-sku-rematch-native-runner-parity.db.test.ts` runs the job against the
 incumbent on two copies of the deployed Inventory schema. It compares every link and
-form statement over 1,600 generated SKUs, and then changes that arrive after a claim,
-locked rows, unreadable items and both workers running at once.
+form statement over two sets of 1,600 generated SKUs, one of them mostly matching, and
+then changes that arrive after a claim, locked rows, unreadable items and both workers
+running at once.
 
 The target role needs these grants:
 

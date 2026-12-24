@@ -170,7 +170,8 @@ export const NATIVE_JOBS = Object.freeze({
     intervalMs: 1_000,
     pendingSql:
       "SELECT 1 FROM inventory_channel_sku_links WHERE state = 'matching' AND facts IS NOT NULL AND NOT ignored" +
-      " AND next_attempt_at <= clock_timestamp() LIMIT 1",
+      // Unlike clock_timestamp(), this bounds the scan of the index on next_attempt_at.
+      " AND next_attempt_at <= statement_timestamp() LIMIT 1",
     lane: true,
   }),
   // Every context and the control plane: deletes the rows each no longer keeps.

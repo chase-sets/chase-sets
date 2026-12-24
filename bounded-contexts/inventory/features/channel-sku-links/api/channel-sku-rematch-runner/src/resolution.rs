@@ -315,6 +315,9 @@ fn needs_details(schema: Option<&Schema>, selected: Vec<Choice>) -> Resolution {
     let Some(missing) = schema.and_then(|schema| schema.missing(&selected)) else {
         return NOT_IN_CATALOG;
     };
+    // A dimension of two kinds may have been chosen twice: its last option stands.
+    let stands = |choice: &&Choice| chosen(&selected, &choice.dimension) == Some(&*choice.option);
+    let selected = selected.iter().filter(stands).cloned().collect();
     let options = missing.allowed.iter();
     NeedsYou {
         question: "choose-details",

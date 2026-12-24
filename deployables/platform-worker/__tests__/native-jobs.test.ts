@@ -438,7 +438,7 @@ describe("native scheduled jobs", () => {
     );
     const [, waiting] = /const CLAIM: &str = "[^"]*? AS clock WHERE ([^"]+?) ORDER BY/u.exec(claim!) ?? [];
     expect(NATIVE_JOBS[REMATCH].pendingSql).toBe(
-      `SELECT 1 FROM inventory_channel_sku_links WHERE ${waiting?.replace("clock.now", "clock_timestamp()")} LIMIT 1`,
+      `SELECT 1 FROM inventory_channel_sku_links WHERE ${waiting?.replace("clock.now", "statement_timestamp()")} LIMIT 1`,
     );
     // Any other job due this often would hold the admission each time too.
     for (const [name, job] of Object.entries(NATIVE_JOBS))
