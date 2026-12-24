@@ -47,7 +47,8 @@ passes the check that asks Customer Feedback whether a follow-up may still be se
 
 ## Evidence and cutover
 
-`../notification-dispatch-native-runner-parity.db.test.ts` runs the jobs of Ordering and
+`notification-dispatch-native-runner-parity.db.test.ts`, in
+`bounded-contexts/notifications/support/runtime-support/`, runs the jobs of Ordering and
 Notifications against the incumbent over two copies of the deployed schemas, with one
 stand-in for SES. It compares every email's request, the outbox, the feed, the delivery
 reports with their wakes, the row counts and the schedule, and covers claims, retries,

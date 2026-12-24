@@ -29,13 +29,10 @@ import type { EnqueueNotificationInput } from "@chase-sets/outbound-messaging";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { createSesEmailNotificationAdapter, createSesSendRequest } from "@chase-sets/ses-email";
-import { module as notificationsModule } from "../../../index";
-import {
-  createMobileMessageAdapters,
-  createNotificationDispatchRunners,
-  createPlatformEmailNotificationAdapter,
-  platformEmailTemplateRenderer,
-} from "../../../server";
+import { module as notificationsModule } from "../../index";
+import { platformEmailTemplateRenderer } from "./email-template-renderer";
+import { createMobileMessageAdapters, createPlatformEmailNotificationAdapter } from "./worker-adapters";
+import { createNotificationDispatchRunners } from "./worker-jobs";
 
 const name = "notification_dispatch_runner_parity";
 const worker = "dispatch-worker";
