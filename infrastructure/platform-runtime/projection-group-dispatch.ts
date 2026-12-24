@@ -8,6 +8,7 @@ import {
   ProjectionDispatchRecoveryRequiredError,
   projectionRecoveryOwned,
   raceAbort,
+  rebuiltPositions,
   UNVERIFIED,
   writerReceiptCurrent,
   type GroupBinding,
@@ -231,7 +232,14 @@ export function createGroupProjectionDispatch(
         revision.recoveryRequired ||
         statuses.some((status) => status.recoveryRequired)
       )
-        throw new ProjectionDispatchRecoveryRequiredError();
+        throw new ProjectionDispatchRecoveryRequiredError(
+          await rebuiltPositions(
+            group,
+            revision,
+            members.map(({ checkpointKey }, i) => ({ checkpointKey, status: statuses[i]! })),
+            (key) => bounded(loadSubscriptionWriterReceipt(pool, key), signal),
+          ),
+        );
       if (revision.storedProjectionRevision !== binding.projectionRevision) refuse();
       for (const [i, status] of statuses.entries()) {
         const writer = writers[i];
