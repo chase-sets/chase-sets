@@ -1,9 +1,8 @@
-//! Payout setup on the Seller Desk (Settlement's marketplace `account-desk-settings`,
-//! `account-payout-setup.tsx` with `PayoutSetupPage`, `PayoutReadinessPanel` and
-//! `StripeConnectNotificationBanner`): the setup's status, what it needs and the steps
-//! Settlement works out (`/payout-setup/progress`), Refresh setup status, and Stripe's own setup
-//! form (Connect's account onboarding, or account management with `?mode=manage`), with Stripe's
-//! payout notifications once the account has a provider account.
+//! Payout setup on the Seller Desk (Settlement's marketplace `account-desk-settings`): where the
+//! setup stands and the one thing to do next, Check again, what is still needed and the steps
+//! Settlement works out (`/payout-setup/progress`), and Stripe's own form (Connect's account
+//! onboarding, or account management with `?mode=manage`), with Stripe's messages once the account
+//! has a provider account.
 //!
 //! The page is the server's; only Stripe's components are the script's (`payout_connect.js`), as
 //! marketplace's are React's. Each asks the pilot for its session (`POST
@@ -12,7 +11,8 @@
 //!
 //! What the seller should do next, whether to offer Stripe's form and whether to offer support are
 //! Settlement's answers on the readiness read (`next_step`, `provider_setup_available`,
-//! `provider_management_available`, `support_recommended`); the page only words them. The
+//! `provider_management_available`, `support_recommended`); the page only words them, and leaves
+//! Stripe's setup form out while there is nothing for the seller to fill in (`waiting`). The
 //! requirement groups and the steps are Settlement's too (`/payout-setup/progress`).
 //!
 //! Stripe's Connect sign-in needs `Cross-Origin-Opener-Policy: unsafe-none`, which the payout
@@ -36,7 +36,7 @@ use crate::{
     app::{PAYOUTS_SETUP, Shared, read_failed, sign_in, url},
     auth::{PayoutSetter, Viewer},
     sign_in::destination,
-    text::MoneyMsg,
+    text::{MoneyMsg, Pilot},
     views::{self, Layout},
 };
 
@@ -107,39 +107,16 @@ fn has_provider(readiness: &PayoutReadiness) -> bool {
     readiness.provider_management_available
 }
 
-/// What the seller should do next (`recoveryGuidance`): its words' keys in the panel's catalog
-/// and its tone, from Settlement's `next_step`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Recovery {
-    pub tone: &'static str,
-    pub title: &'static str,
-    pub description: &'static str,
-    /// The groups' names, for `complete.requested.groups`.
-    pub groups: Vec<String>,
-}
-
-/// `recoveryGuidance`: the words for Settlement's `next_step`.
-pub fn recovery(readiness: &PayoutReadiness, groups: &[RequirementGroup]) -> Option<Recovery> {
-    let guide = |tone, title, description| Recovery { tone, title, description, groups: Vec::new() };
-    let restricted = |description| Some(guide("warning", "setup.is.restricted", description));
-    match readiness.next_step.as_str() {
-        "restricted_past_due" => restricted("restricted.past.due"),
-        "restricted_review" => restricted("restricted.review"),
-        "restricted_rejected" => restricted("restricted.rejected"),
-        "restricted_paused" => restricted("restricted.paused"),
-        "restricted" => restricted("setup.is.restricted.description"),
-        "platform_review" => Some(guide("warning", "platform.review", "platform.review.description")),
-        "complete_requirements" => Some(Recovery {
-            groups: groups.iter().map(|g| g.id.clone()).collect(),
-            ..guide("warning", "setup.details.need.attention", "complete.requested.groups")
-        }),
-        "add_destination" => Some(guide("warning", "add.a.payout.destination", "add.a.payout.destination.description")),
-        "provider_review" => Some(guide("info", "provider.review.in.progress", "provider.review.in.progress.description")),
-        "none" if readiness.provider_setup_available => {
-            Some(guide("info", "setup.can.continue", "setup.can.continue.description"))
+/// Whether setup waits for someone other than the seller: Stripe has everything it asked for and is
+/// checking it, or will not pay out to the account at all. The page then leaves its setup form out,
+/// and Change payout details still opens Stripe's management.
+pub fn waiting(readiness: &PayoutReadiness, groups: &[RequirementGroup]) -> bool {
+    has_provider(readiness)
+        && match readiness.next_step.as_str() {
+            "provider_review" | "restricted_rejected" => true,
+            "restricted_review" => groups.is_empty(),
+            _ => false,
         }
-        _ => None,
-    }
 }
 
 /// Whether the page offers Stripe's form (`canRenderProviderComponent`): Settlement's
@@ -156,13 +133,13 @@ pub fn offers_provider(mode: Mode, readiness: &PayoutReadiness) -> bool {
 pub fn offers_support(readiness: &PayoutReadiness, failed: bool) -> bool {
     readiness.support_recommended || failed
 }
+
 /// The page: what the API read and what the page works out from it.
 #[derive(Serialize, ToJson)]
 pub struct SetupScreen {
     pub readiness: PayoutReadiness,
     pub progress: PayoutSetupProgress,
     pub mode: Mode,
-    pub recovery: Option<Recovery>,
     pub offers_provider: bool,
     pub offers_support: bool,
     /// Whether the account has a provider account, so Stripe's notifications and Manage details.
@@ -178,11 +155,11 @@ pub struct SetupScreen {
 
 /// The account may not set up payouts: marketplace's "Account access required", back to the page.
 fn access_required(req: &Req, viewer: &Viewer, place: &Place) -> HtmlResult {
-    let t: MoneyMsg = req.t();
+    let p: Pilot = req.t();
     let back = url::PayoutSetup { place: place.clone() }.href();
     let page = html! {
-        <Layout req={req} viewer={Some(viewer)} title={t.setup_route_account_access_required_title()} head={()}>
-            <views::PayoutSetupAccessRequired t={t} back={&back} />
+        <Layout req={req} viewer={Some(viewer)} title={p.payout_account_access_title()} head={()}>
+            <views::PayoutSetupAccessRequired p={p} back={&back} />
         </Layout>
     };
     req.page_with_status(StatusCode::FORBIDDEN, page)
@@ -208,10 +185,9 @@ async fn render(
         }
     };
     let mode = Mode::of(place, &readiness);
-    let groups = &progress.missing_requirement_groups;
     let screen = SetupScreen {
-        recovery: recovery(&readiness, groups),
-        offers_provider: offers_provider(mode, &readiness),
+        offers_provider: offers_provider(mode, &readiness)
+            && !(mode == Mode::Setup && waiting(&readiness, &progress.missing_requirement_groups)),
         offers_support: offers_support(&readiness, error.is_some()),
         has_provider: has_provider(&readiness),
         refreshed: place.setup.as_deref() == Some("updated"),
@@ -222,10 +198,10 @@ async fn render(
         readiness,
         progress,
     };
-    let t: MoneyMsg = req.t();
-    let view = html! { <views::PayoutSetupPage t={t} screen={&screen} /> };
+    let p: Pilot = req.t();
+    let view = html! { <views::PayoutSetupPage t={req.t()} p={p} screen={&screen} /> };
     let page = html! {
-        <Layout req={req} viewer={Some(viewer)} title={t.setup_route_payout_setup_marketplace()} head={()}>
+        <Layout req={req} viewer={Some(viewer)} title={p.payout_account_title()} head={()}>
             {view}
         </Layout>
     };
@@ -256,7 +232,7 @@ pub struct SetupForm {
 
 pub const REFRESH: &str = "refresh-payout-setup";
 
-/// Refresh setup status (`refresh-payout-setup`): Settlement reads the provider again; the page
+/// Check again (`refresh-payout-setup`): Settlement reads the provider again; the page
 /// then says so, read after it, or, once setup is ready, the seller goes back to `returnTo`
 /// (marketplace's `navigateAfterWrite`). Any other intent goes back to the page in its mode.
 pub(crate) async fn write(
@@ -288,9 +264,8 @@ pub(crate) async fn write(
         Err(error) => match error.status() {
             Some(StatusCode::UNAUTHORIZED) => sign_in(&req),
             Some(status) if status.is_client_error() => {
-                let t: MoneyMsg = req.t();
-                let said =
-                    error.refusal().map_or_else(|| t.setup_route_payout_setup_status_could_not().to_owned(), str::to_owned);
+                let p: Pilot = req.t();
+                let said = error.refusal().map_or_else(|| p.money_failed_note().to_owned(), str::to_owned);
                 let place = Place::of(mode, return_to);
                 render(&req, &viewer, &config, &headers, &place, Some(said), StatusCode::UNPROCESSABLE_ENTITY).await
             }
@@ -375,6 +350,24 @@ fn refused(error: ApiError) -> Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_waits_only_when_the_seller_has_nothing_to_fill_in_and_can_still_change_details() {
+        let at = |next_step: &str, provider: bool| PayoutReadiness {
+            next_step: next_step.into(),
+            provider_management_available: provider,
+            ..PayoutReadiness::default()
+        };
+        let asked = [RequirementGroup { id: "payout-account".into(), count: 1 }];
+        for step in ["provider_review", "restricted_rejected", "restricted_review"] {
+            assert!(waiting(&at(step, true), &[]), "{step}");
+            assert!(!waiting(&at(step, false), &[]), "{step} without a provider account keeps the form");
+        }
+        assert!(!waiting(&at("restricted_review", true), &asked), "Stripe still asks for something");
+        for step in ["complete_requirements", "add_destination", "restricted_past_due", "restricted", "none"] {
+            assert!(!waiting(&at(step, true), &[]), "{step}");
+        }
+    }
 
     #[test]
     fn a_return_carries_the_receipt_before_its_fragment_and_drops_a_stale_handoff() {

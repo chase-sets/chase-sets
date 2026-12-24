@@ -8569,6 +8569,12 @@ pub struct WalletEntry {
     pub description: Option<String>,
     pub posted_at: String,
     pub adjustment_display_reference: Option<String>,
+    /// `credit` (money in) or `debit` (money out); `amount` is never negative.
+    pub direction: String,
+    /// The order, payment or payout it came from, when it came from one.
+    pub order_id: Option<String>,
+    pub payment_id: Option<String>,
+    pub payout_id: Option<String>,
 }
 
 /// A payout (`SettlementPayoutRow`), the fields the money page shows and its rules read.

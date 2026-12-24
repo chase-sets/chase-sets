@@ -362,18 +362,26 @@ pub const DESK: &[Component] = &[DeskPage, platform::ui::alert::Alert, platform:
 /// Channel sale proceeds turnaround by currency (`/account/desk/turnaround`).
 pub const TURNAROUND: &[Component] = &[TurnaroundPage];
 
-/// The Seller Desk's money page (`/account/desk/money`). A payout's breakdown opens with
-/// `command="show-modal"`; a wallet adjustment's is drawn open (corten-ui's `dialog::modalClosedBy`).
-pub const MONEY: &[Component] = &[MoneyPage];
+/// The Seller Desk's money page (`/account/desk/money`). A balance correction's breakdown is drawn
+/// open (corten-ui's `dialog::modalClosedBy`).
+pub const MONEY: &[Component] = &[
+    MoneyPage,
+    EmptyState,
+    platform::ui::alert::Alert,
+    platform::ui::dialog::Dialog,
+    platform::ui::field::Field,
+    platform::ui::stats::Stats,
+];
 /// A payout's page (`/account/desk/payouts/{id}`), with its status timeline in the kit's `Steps`.
-pub const PAYOUT: &[Component] = &[MoneyPage, platform::ui::steps::Steps];
-/// Payout setup (`/account/desk/settings`), with Stripe's Connect components and the Stripe.js
-/// module their script's URL comes from.
+pub const PAYOUT: &[Component] = &[MoneyPage, platform::ui::alert::Alert, platform::ui::steps::Steps];
 /// Seller shipping setup's (`/sell/shipping-setup`): its page and the kit's form parts.
 pub const SHIPPING_SETUP: &[Component] =
     &[ShippingSetupPage, platform::ui::alert::Alert, platform::ui::field::Field, platform::ui::select::Select];
 
-pub const PAYOUT_SETUP: &[Component] = &[PayoutSetupPage, payout_setup_page::ConnectSurface, payment_page::stripe::COMPONENT];
+/// Payout setup (`/account/desk/settings`), with Stripe's Connect components and the Stripe.js
+/// module their script's URL comes from.
+pub const PAYOUT_SETUP: &[Component] =
+    &[PayoutSetupPage, payout_setup_page::ConnectSurface, payment_page::stripe::COMPONENT, platform::ui::alert::Alert];
 /// A buyer's payment, with Stripe's step and the Stripe.js loader it imports, and starting a payment
 /// for the buyer's orders (`/account/payments/new`, no script).
 pub const PAYMENT: &[Component] =

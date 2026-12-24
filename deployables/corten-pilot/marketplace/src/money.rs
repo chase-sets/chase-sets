@@ -1,12 +1,11 @@
-//! The Seller Desk's money page (Settlement's marketplace `account-desk-money` route, its
-//! `money-dashboard-page.tsx` and `payout-request-panel.tsx`): the wallet's balances, the next
-//! payout and the blocked ones at a glance, payout setup while it is unfinished, Request a payout
-//! (a preview with its fees, then Confirm or Edit), the payouts that need a next step (Retry or
-//! Check status), every payout with its breakdown, and the wallet's activity, with a wallet
-//! adjustment's breakdown when the address names one (`?drawer=wallet-adjustment&entity=`).
-//! A payout's own page (Settlement's `account-desk-payout`): its status, amounts and moments and
-//! its timeline, read after the request whose receipt the address carries. Settlement's old
-//! addresses move for good to these.
+//! The Seller Desk's money page (Settlement's marketplace `account-desk-money` route): the
+//! wallet's balances and the next payout at a glance, the payouts to look at (one that failed, or
+//! one to check the status of), Request a payout (a preview with its fees, then Confirm or change
+//! it) or why there is none to request, every payout, and what moved the balance, with a balance
+//! correction's breakdown when the address names one (`?drawer=wallet-adjustment&entity=`).
+//! A payout's own page (Settlement's `account-desk-payout`): where it stands and what to do about
+//! it, its amounts and its progress, read after the request whose receipt the address carries.
+//! Settlement's old addresses move for good to these.
 //!
 //! When the next payout arrives, which payouts are blocked and whether a payout can be requested
 //! are Settlement's answers, read with the payouts. When Settlement's summary did not see every
@@ -45,7 +44,7 @@ use crate::{
         ApiError, MoneyCalls as _, Payout, PayoutAmount, PayoutPreview, PayoutSummary, QuickAmounts, Wallet, WalletAdjustment,
         WalletEntry,
     },
-    app::{PAYOUTS_RECONCILE, PAYOUTS_REQUEST, PAYOUTS_SETUP, Shared, read_failed, sign_in, url},
+    app::{LISTINGS_VIEW, ORDERS_VIEW, PAYOUTS_RECONCILE, PAYOUTS_REQUEST, PAYOUTS_SETUP, Shared, read_failed, sign_in, url},
     auth::{PayoutViewer, Viewer},
     recovery::valid_attempt,
     text::{MoneyMsg, Pilot},
@@ -118,6 +117,8 @@ pub struct May {
     pub request: bool,
     pub setup: bool,
     pub reconcile: bool,
+    /// Open a sale's page, so a sale's money links to it.
+    pub sales: bool,
 }
 
 /// An amount and a note Request a payout's form shows again (marketplace's `draft`).
@@ -141,8 +142,8 @@ pub struct Said {
     pub error: Option<String>,
     pub draft: Option<Draft>,
     pub confirmation: Option<Confirmation>,
-    /// Settlement's word on a status check it queued.
-    pub checked: Option<String>,
+    /// Whether it asked Settlement to check the payouts' status.
+    pub checking: bool,
 }
 
 /// The page: what the API read and what the last write did. The next payout, the blocked ones and
@@ -218,8 +219,12 @@ async fn render(
         Err(error) => return read_failed(req, Some(viewer), error, None),
     };
     let actor = &viewer.actor;
-    let may =
-        May { request: actor.can(PAYOUTS_REQUEST), setup: actor.can(PAYOUTS_SETUP), reconcile: actor.can(PAYOUTS_RECONCILE) };
+    let may = May {
+        request: actor.can(PAYOUTS_REQUEST),
+        setup: actor.can(PAYOUTS_SETUP),
+        reconcile: actor.can(PAYOUTS_RECONCILE),
+        sales: actor.can(ORDERS_VIEW) && actor.can(LISTINGS_VIEW),
+    };
     let screen = MoneyScreen { wallet, entries, summary, quick_amounts, adjustment, may, said };
     let t: MoneyMsg = req.t();
     let view = html! { <views::MoneyPage t={t} p={req.t()} screen={&screen} /> };
@@ -246,10 +251,10 @@ pub(crate) async fn write(
     let caller = config.platform.caller(headers, config.proto, None);
     match input.intent.as_str() {
         "preview-payout" | "edit-payout" | "confirm-payout" if !viewer.actor.can(PAYOUTS_REQUEST) => {
-            draw(refused(t.page_request_permission_required().to_owned(), None), StatusCode::FORBIDDEN).await
+            draw(refused(p.money_no_request().to_owned(), None), StatusCode::FORBIDDEN).await
         }
         "retry" | "run-reconciliation" if !viewer.actor.can(PAYOUTS_RECONCILE) => {
-            draw(refused(t.page_reconcile_permission_required().to_owned(), None), StatusCode::FORBIDDEN).await
+            draw(refused(p.money_no_check().to_owned(), None), StatusCode::FORBIDDEN).await
         }
         "preview-payout" => match caller.preview_payout(&payout_amount(t, &input)).await {
             Ok(preview) => {
@@ -258,7 +263,7 @@ pub(crate) async fn write(
             }
             Err(error) => match failed(req, &error) {
                 Some(answer) => answer,
-                None => draw(refused(message(t, &error), Some(draft())), StatusCode::UNPROCESSABLE_ENTITY).await,
+                None => draw(refused(message(p, &error), Some(draft())), StatusCode::UNPROCESSABLE_ENTITY).await,
             },
         },
         "edit-payout" => draw(Said { draft: Some(draft()), ..Said::default() }, StatusCode::OK).await,
@@ -278,18 +283,15 @@ pub(crate) async fn write(
                 Err(ApiError::Transport(error)) => Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
                 Err(error) => match failed(req, &error) {
                     Some(answer) => answer,
-                    None => draw(refused(message(t, &error), Some(draft())), StatusCode::UNPROCESSABLE_ENTITY).await,
+                    None => draw(refused(message(p, &error), Some(draft())), StatusCode::UNPROCESSABLE_ENTITY).await,
                 },
             }
         }
         "retry" | "run-reconciliation" => match caller.run_payout_reconciliation().await {
-            Ok(said) => {
-                let checked = said.unwrap_or_else(|| t.page_status_check_queued().to_owned());
-                draw(Said { checked: Some(checked), ..Said::default() }, StatusCode::OK).await
-            }
+            Ok(_) => draw(Said { checking: true, ..Said::default() }, StatusCode::OK).await,
             Err(error) => match failed(req, &error) {
                 Some(answer) => answer,
-                None => draw(refused(message(t, &error), None), StatusCode::UNPROCESSABLE_ENTITY).await,
+                None => draw(refused(message(p, &error), None), StatusCode::UNPROCESSABLE_ENTITY).await,
             },
         },
         // Marketplace's `onUnknownIntent`: the page again.
@@ -307,11 +309,13 @@ pub struct PayoutPlace {
     pub after_write: Option<String>,
 }
 
-/// A payout's page: the payout, and whether it was just requested (marketplace's `requestSuccess`).
+/// A payout's page: the payout, whether it was just requested (marketplace's `requestSuccess`), and
+/// whether the viewer may change where payouts go.
 #[derive(Serialize, ToJson)]
 pub struct PayoutScreen {
     pub payout: Payout,
     pub requested: bool,
+    pub may_setup: bool,
 }
 
 /// A payout's page (marketplace's `account-desk-payout` loader). One the account has not is a 404;
@@ -336,7 +340,8 @@ pub(crate) async fn payout(
         Err(error) if receipt.is_some() && error.catching_up() => return preparing(&req, &viewer),
         Err(error) => return read_failed(&req, Some(&viewer), error, None),
     };
-    let screen = PayoutScreen { payout, requested: place.requested.as_deref() == Some("1") };
+    let screen =
+        PayoutScreen { payout, requested: place.requested.as_deref() == Some("1"), may_setup: viewer.actor.can(PAYOUTS_SETUP) };
     let t: MoneyMsg = req.t();
     let view = html! { <views::PayoutPage t={t} p={req.t()} screen={&screen} /> };
     req.screen(
@@ -349,7 +354,7 @@ pub(crate) async fn payout(
 
 /// A requested payout Settlement has not caught up to (marketplace's `SettlementPayoutDetailRecoveryPage`).
 fn preparing(req: &Req, viewer: &Viewer) -> HtmlResult {
-    let t: MoneyMsg = req.t();
+    let p: Pilot = req.t();
     let head = html! {
         <meta name="robots" content="noindex">
         {ReadAgain { after: Duration::from_secs(2) }}
@@ -357,8 +362,8 @@ fn preparing(req: &Req, viewer: &Viewer) -> HtmlResult {
     req.page_with_status(
         StatusCode::ACCEPTED,
         html! {
-            <Layout req={req} viewer={Some(viewer)} title={t.route_payout_preparing()} head={head}>
-                <views::PayoutPreparing t={t} />
+            <Layout req={req} viewer={Some(viewer)} title={p.money_payout_preparing()} head={head}>
+                <views::PayoutPreparing p={p} />
             </Layout>
         },
     )
@@ -413,6 +418,6 @@ fn failed(req: &Req, error: &ApiError) -> Option<HtmlResult> {
 }
 
 /// Settlement's words for a refusal, or the page's own.
-fn message(t: MoneyMsg, error: &ApiError) -> String {
-    error.refusal().unwrap_or(t.page_action_failed()).to_owned()
+fn message(p: Pilot, error: &ApiError) -> String {
+    error.refusal().unwrap_or(p.money_failed_note()).to_owned()
 }

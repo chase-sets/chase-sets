@@ -1,23 +1,29 @@
-//! The Seller Desk's money page (Settlement's `SettlementMoneyDashboardPage` and
-//! `SettlementPayoutRequestPanel`): the header with Manage payout account, the money at a glance
-//! (the wallet, the next payout, the blocked ones), what the last write did, payout setup while it
-//! is unfinished, Request a payout or its preview, the payouts that need a next step, every payout
-//! with its breakdown, and the wallet's activity.
+//! The Seller Desk's money page: the balance and the next payout, what the last write did, payouts
+//! to look at, Request a payout or its preview, every payout and what moved the balance. A payout's
+//! own page is here too: where it stands and what to do about it, its amounts and its progress.
 //!
-//! No script. A payout's breakdown is a dialog its button opens (`command="show-modal"`); a wallet
-//! adjustment's is a link to the page with its dialog drawn open, modal once it joins the page
-//! (corten-ui's `dialog::modalClosedBy`), and Escape goes to its Close link's address, so a
-//! reload does not open it again. One column on a phone; the
-//! three figures side by side from 48rem, and a row's facts beside its actions from 48rem.
+//! No script. A wallet adjustment's breakdown is a link to the page with its dialog drawn open,
+//! modal once it joins the page (corten-ui's `dialog::modalClosedBy`), and Escape goes to its Close
+//! link's address, so a reload does not open it again. One column on a phone; from 64rem the
+//! balance's activity sits beside the payouts.
 use corten::{
+    form::Within,
     i18n::{Currency, DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
 
 use platform::{
     numeric_value::MoneyDisplay,
+    surface::{Elevation, Surface},
     ui::{
+        alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        button::{Button, ButtonSize, ButtonVariant},
+        dialog::{Dialog, DialogFooter, DialogHeader, DialogSize},
+        empty_state::EmptyState,
+        field::Field,
+        input::Input,
+        stats::{Stat, StatTone, Stats, StatsSurface},
         steps::{Step, StepState, Steps, StepsLayout},
     },
 };
@@ -26,18 +32,21 @@ use super::on_marketplace;
 use crate::{
     api::{BlockedPayout, Payout, WalletAdjustment, WalletEntry},
     app::url,
-    money::{MoneyInput, MoneyScreen, PayoutScreen, Place},
+    money::{Confirmation, MoneyInput, MoneyScreen, PayoutScreen, Place},
     text::{MoneyMsg, Pilot},
 };
 
-/// A payout's breakdown dialog.
+/// Request a payout's form.
 #[derive(Id, Clone, Copy)]
-pub struct PayoutBreakdownId<'a>(pub &'a str);
+pub struct PayoutFormId;
 /// The open wallet adjustment's dialog.
 #[derive(Id, Clone, Copy)]
 pub struct AdjustmentDialogId;
 
 const NONE: [(&str, &str); 0] = [];
+const PRIMARY: Button = Button { variant: ButtonVariant::Primary, size: ButtonSize::Md };
+const OUTLINE: Button = Button { variant: ButtonVariant::Outline, size: ButtonSize::Md };
+const GHOST: Button = Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md };
 
 /// An amount the API sent, in the request's locale (`formatMoney`), or as sent when it is not money.
 fn money_display(t: MoneyMsg, amount: &str, currency: &str) -> MoneyDisplay {
@@ -59,30 +68,17 @@ fn date_time(t: MoneyMsg, at: &str) -> String {
     parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
 }
 
-/// A money status code's words (`moneyStatusLabel`): Settlement's label, or the code with its dashes
-/// as spaces; a failure's own words as they are.
-fn status_label(t: MoneyMsg, code: &str) -> String {
-    t.by_key(&format!("status.{}", code.replace('-', "_")), &NONE).map_or_else(|| code.replace('-', " "), |m| m.to_string())
+/// A money status code's words (`moneyStatusLabel`), if the catalog has them.
+fn status_words(t: MoneyMsg, code: &str) -> Option<String> {
+    t.by_key(&format!("status.{}", code.replace('-', "_")), &NONE).map(|m| m.to_string())
 }
 
-/// A payout's status (`payoutStatusLabel`) and its badge's tone (`payoutStatusTone`).
-fn payout_status(t: MoneyMsg, status: &str) -> (String, BadgeTone) {
-    match status {
-        "requested" => (t.page_requested().to_owned(), BadgeTone::Neutral),
-        "in-transit" => (t.page_on_the_way().to_owned(), BadgeTone::Primary),
-        "completed" => (t.page_paid().to_owned(), BadgeTone::Success),
-        "failed" => (t.page_needs_attention().to_owned(), BadgeTone::Destructive),
-        other => (other.to_owned(), BadgeTone::Neutral),
-    }
-}
-
-/// A blocked payout's kind (`attentionKindLabel`).
-fn kind(t: MoneyMsg, kind: &str) -> &'static str {
-    match kind {
-        "failed" => t.page_failed_payout(),
-        "missing-provider-reference" => t.page_awaiting_confirmation(),
-        _ => t.page_status_check_overdue(),
-    }
+/// Why a payout failed, when Settlement knows more than that it did: the provider's sentence as it
+/// is, or its code read as words (`account_closed` is "account closed").
+fn failure(reason: Option<&str>) -> Option<String> {
+    let reason = reason.map(str::trim).filter(|r| !r.is_empty() && *r != "recent-payout-failure")?;
+    let coded = !reason.contains(' ');
+    Some(if coded { reason.replace(['-', '_'], " ") } else { reason.to_owned() })
 }
 
 /// An adjustment's status (`walletAdjustmentAccountStatusLabel` and its tone).
@@ -109,196 +105,147 @@ fn present(value: &Option<String>) -> bool {
     value.as_deref().is_some_and(|v| !v.is_empty())
 }
 
-/// A label the catalog ends with `": "`, as a breakdown's term.
-fn term(label: &str) -> &str {
-    label.trim_end_matches(": ")
+/// What an amount did to the balance, so a debit never reads as money received.
+fn signed(t: MoneyMsg, direction: &str, amount: &str, currency: &str) -> MoneyDisplay {
+    let sign = match direction {
+        "credit" => "+",
+        "debit" => "\u{2212}",
+        _ => "",
+    };
+    match money_display(t, amount, currency) {
+        MoneyDisplay::Formatted(text) => MoneyDisplay::Formatted(format!("{sign}{text}")),
+        MoneyDisplay::Fallback(text) => MoneyDisplay::Fallback(format!("{sign}{text}")),
+    }
 }
 
-/// A payout's page (Settlement's `SettlementPayoutDetailPage`, without the support details
-/// marketplace hides from sellers): the header with Back to payouts, Payout requested after a
-/// request, the summary (the status, a failed payout's next step, the amounts and moments, the last
-/// provider check) and the status timeline, the kit's `Steps` drawn as a timeline (each step's
-/// time or reference shown beside it on a phone too, and a failed payout's last step failed).
+/// The page that changes where payouts go.
+fn payout_account() -> url::PayoutSetup {
+    url::PayoutSetup { place: crate::payout_setup::Place::of(crate::payout_setup::Mode::Management, None) }
+}
+
+/// A payout's badge and its one dated line: the last thing that happened to it.
+fn payout_state(t: MoneyMsg, p: Pilot, payout: &Payout) -> (&'static str, BadgeTone, String) {
+    let at = |moment: &Option<String>| date(t, moment.as_deref().unwrap_or(&payout.updated_at));
+    match payout.status.as_str() {
+        "completed" => (p.money_status_paid(), BadgeTone::Success, p.money_on_paid(&at(&payout.completed_at)).to_string()),
+        "failed" => (p.money_status_failed(), BadgeTone::Destructive, p.money_on_failed(&at(&payout.failed_at)).to_string()),
+        "in-transit" => (p.money_status_sent(), BadgeTone::Primary, p.money_on_sent(&at(&payout.sent_at)).to_string()),
+        _ => (p.money_status_requested(), BadgeTone::Neutral, p.money_on_requested(&date(t, &payout.requested_at)).to_string()),
+    }
+}
+
+/// A payout's page: where it stands with what to do about it, its amounts, and its progress as the
+/// kit's `Steps` drawn as a timeline.
 #[component(css = MoneyPage)]
 pub fn PayoutPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a PayoutScreen) -> impl Render {
     let payout = &screen.payout;
     let currency = payout.currency_code.as_str();
-    let net = money_display(t, &payout.net_amount, currency);
-    let requested_at = date_time(t, &payout.requested_at);
-    let transfer = present(&payout.provider_transfer_reference) || present(&payout.sent_at);
-    let submitted = present(&payout.provider_payout_reference) || present(&payout.sent_at);
-    let completed = payout.status == "completed";
+    let net = money(t, &payout.net_amount, currency);
     let failed = payout.status == "failed";
-    let failure = status_label(t, payout.failure_reason.as_deref().unwrap_or("recent-payout-failure"));
-    let status = match payout.status.as_str() {
-        "requested" => t.detail_requested().to_owned(),
-        "in-transit" => t.detail_on_the_way().to_owned(),
-        "completed" => t.detail_paid().to_owned(),
-        "failed" => t.detail_needs_attention().to_owned(),
-        other => other.to_owned(),
+    let (variant, title, said) = match payout.status.as_str() {
+        "completed" => (AlertVariant::Success, p.money_payout_paid_title(), p.money_payout_paid(&net).to_string()),
+        "failed" => (AlertVariant::Destructive, p.money_payout_failed_title(), p.money_look_returns().to_owned()),
+        "in-transit" => (AlertVariant::Info, p.money_payout_sent_title(), p.money_payout_sent(&net).to_string()),
+        _ if screen.requested => {
+            (AlertVariant::Success, p.money_payout_requested_title(), p.money_payout_requested(&net).to_string())
+        }
+        _ => (AlertVariant::Info, p.money_payout_requested_title(), p.money_payout_requested(&net).to_string()),
     };
-    let tone = if failed {
-        "danger"
-    } else if completed {
-        "success"
-    } else {
-        "info"
-    };
-    let said = if failed {
-        failure.clone()
-    } else {
-        payout.note.clone().unwrap_or_else(|| t.detail_payout_account_saved_payout_account().to_owned())
-    };
-    let moments = [
-        (t.detail_sent(), &payout.sent_at),
-        (t.detail_completed(), &payout.completed_at),
-        (t.detail_failed(), &payout.failed_at),
-    ];
-    let event = payout.last_provider_event_at.as_deref().map(|at| date_time(t, at));
-    let (last, last_says, last_status) = if failed {
-        (t.detail_needs_attention_2(), failure.clone(), "issue")
-    } else if completed {
-        let when = payout
-            .completed_at
-            .as_deref()
-            .map_or_else(|| t.detail_usually_1_3_business_days_after().to_owned(), |at| date_time(t, at));
-        (t.detail_paid_2(), when, "complete")
-    } else {
-        (t.detail_paid_2(), t.detail_usually_1_3_business_days_after().to_owned(), "current")
-    };
-    let steps = [
-        (t.detail_requested_3(), requested_at.clone(), "complete"),
-        (
-            t.detail_provider_transfer_submitted(),
-            if transfer { t.page_provider_accepted_transfer() } else { t.detail_waiting_for_provider_transfer_reference() }
-                .to_owned(),
-            if transfer { "complete" } else { "upcoming" },
-        ),
-        (
-            t.detail_payout_submitted(),
-            if submitted { t.page_provider_accepted_payout() } else { t.detail_waiting_for_provider_payout_reference() }
-                .to_owned(),
-            if submitted { "complete" } else { "upcoming" },
-        ),
-        (
-            t.detail_provider_event_received(),
-            event.clone().unwrap_or_else(|| t.detail_waiting_for_provider_event().to_owned()),
-            if event.is_some() { "complete" } else { "upcoming" },
-        ),
-        (last, last_says, last_status),
-    ];
+    let why = if failed { failure(payout.failure_reason.as_deref()) } else { None };
+    let sent = payout.status == "completed"
+        || payout.status == "in-transit"
+        || present(&payout.sent_at)
+        || present(&payout.provider_transfer_reference)
+        || present(&payout.provider_payout_reference);
+    let moment = |at: &Option<String>| at.as_deref().map(|at| date_time(t, at)).unwrap_or_default();
+    let done = || StepState::Done(p.steps_done());
+    let todo = || StepState::Todo(p.steps_not_started());
+    let mut steps = vec![(p.money_payout_step_requested(), date_time(t, &payout.requested_at), done())];
+    if sent {
+        steps.push((p.money_payout_step_sent(), moment(&payout.sent_at), done()));
+    } else if !failed {
+        steps.push((p.money_payout_step_sent(), p.money_payout_not_sent().to_owned(), StepState::Current));
+    }
+    steps.push(match payout.status.as_str() {
+        "completed" => (p.money_payout_step_paid(), moment(&payout.completed_at), done()),
+        "failed" => (p.money_payout_step_failed(), moment(&payout.failed_at), StepState::Failed(p.steps_failed())),
+        _ if sent => (p.money_payout_step_paid(), p.money_payout_arrives().to_owned(), StepState::Current),
+        _ => (p.money_payout_step_paid(), p.money_payout_arrives().to_owned(), todo()),
+    });
     html! {
         <header class={Header}>
-            <div class={Tight}>
-                <p class={Eyebrow}>{t.detail_settlement()}</p>
-                <h1 class={Title}>{t.detail_payout_title(&payout.display_reference)}</h1>
-                <p class={Muted}>{t.payout_net_payout_amount(net.text())}</p>
-            </div>
-            <a class={(Button, Secondary)} href={url::Money::default()}>{t.detail_back_to_payouts()}</a>
+            <h1 class={Title}>{t.detail_payout_title(&payout.display_reference)}</h1>
+            <a class={OUTLINE} href={url::Money::default()}>{p.money_payout_back()}</a>
         </header>
-        if screen.requested {
-            <section class={Section} aria-labelledby="payout-requested-title">
-                <h2 id="payout-requested-title" class={PartTitle}>{t.detail_payout_requested()}</h2>
-                <div class={Banner} data-tone="success" role="status">
-                    <p class={Strong}>{t.detail_payout_requested_2()}</p>
-                    <p>{t.detail_amount_is_being_sent_to_your_saved(net.text())}</p>
-                </div>
-            </section>
-        }
-        <section class={Section} aria-labelledby="payout-summary-title">
-            <h2 id="payout-summary-title" class={PartTitle}>{t.detail_summary()}</h2>
-            <div class={Banner} data-tone={tone}>
-                <p class={Strong}>{&status}</p>
-                <p>{&said}</p>
-            </div>
-            if failed {
-                <div class={Banner} data-tone="warning">
-                    <p class={Strong}>{t.detail_payout_account_needs_review()}</p>
-                    <p>{t.detail_review_payout_details_before_requesting()}</p>
+        <div class={Narrow}>
+            <Alert variant={variant} emphasis={AlertEmphasis::Soft}>
+                <strong>{title}</strong>
+                <p>{said}</p>
+                if let Some(why) = &why {
+                    <p>{p.money_look_reason(why)}</p>
+                }
+                if failed {
+                    <p>{p.money_look_wait()}</p>
                     <p class={Row}>
-                        <a
-                            class={(Button, Secondary)}
-                            href={url::PayoutSetup { place: crate::payout_setup::Place::of(crate::payout_setup::Mode::Management, None) }}
-                        >
-                            {t.detail_review_payout_details()}
-                        </a>
-                        <a class={(Button, Secondary)} href={url::SupportList::default()}>{t.detail_contact_support()}</a>
+                        if screen.may_setup {
+                            <a class={OUTLINE} href={payout_account()}>{p.money_look_account()}</a>
+                        }
+                        <a class={OUTLINE} href={url::SupportList::default()}>{p.money_look_support()}</a>
                     </p>
-                </div>
-            }
-            <dl class={(Card, Breakdown)}>
-                <div>
-                    <dt>{t.payout_requested_amount()}</dt>
-                    <dd>{money_display(t, &payout.requested_amount, currency)}</dd>
-                </div>
-                <div>
-                    <dt>{t.payout_fee()}</dt>
-                    <dd>{money_display(t, &payout.fee_amount, currency)}</dd>
-                </div>
-                <div>
-                    <dt>{term(t.detail_requested_2())}</dt>
-                    <dd>{&requested_at}</dd>
-                </div>
-                for (label, at) in moments {
-                    if let Some(at) = at {
+                }
+            </Alert>
+            <section class={Part} aria-labelledby="payout-amounts-title">
+                <h2 id="payout-amounts-title" class={PartTitle}>{p.money_payout_amounts()}</h2>
+                <dl class={(Panel, Breakdown, Surface { elevation: Elevation::Outlined })}>
+                    <div>
+                        <dt>{p.money_amounts_payout()}</dt>
+                        <dd>{money_display(t, &payout.requested_amount, currency)}</dd>
+                    </div>
+                    <div>
+                        <dt>{p.money_amounts_fee()}</dt>
+                        <dd>{money_display(t, &payout.fee_amount, currency)}</dd>
+                    </div>
+                    <div class={Total}>
+                        <dt>{if failed { p.money_amounts_net_failed() } else { p.money_amounts_net() }}</dt>
+                        <dd>{money_display(t, &payout.net_amount, currency)}</dd>
+                    </div>
+                    if let Some(note) = payout.note.as_deref().filter(|n| !n.is_empty()) {
                         <div>
-                            <dt>{term(label)}</dt>
-                            <dd>{date_time(t, at)}</dd>
+                            <dt>{p.money_amounts_note()}</dt>
+                            <dd class={Words}>{note}</dd>
                         </div>
                     }
+                </dl>
+            </section>
+            <section class={Part} aria-labelledby="payout-progress-title">
+                <h2 id="payout-progress-title" class={PartTitle}>{p.money_payout_progress()}</h2>
+                let timeline: Vec<Step> = steps
+                    .iter()
+                    .map(|(label, says, state)| Step {
+                        label,
+                        description: (!says.is_empty()).then_some(says.as_str()),
+                        link: None,
+                        state: *state,
+                    })
+                    .collect();
+                <Steps label={p.money_payout_progress()} layout={StepsLayout::Timeline} steps={&timeline} />
+                if let Some(at) = &payout.last_reconciled_at {
+                    <p class={Muted}>{p.money_payout_checked(&date_time(t, at))}</p>
                 }
-                <div class={Total}>
-                    <dt>{t.payout_net_payout()}</dt>
-                    <dd>{&net}</dd>
-                </div>
-            </dl>
-            if let Some(at) = &payout.last_reconciled_at {
-                <div class={Banner} data-tone="neutral">
-                    <p class={Strong}>{term(t.detail_last_provider_check())}</p>
-                    <p>{date_time(t, at)}</p>
-                </div>
-            }
-        </section>
-        <section class={Section} aria-labelledby="payout-timeline-title">
-            <h2 id="payout-timeline-title" class={PartTitle}>{t.detail_status_timeline()}</h2>
-            let timeline: Vec<Step> = steps
-                .iter()
-                .map(|(label, says, status)| Step { label, description: Some(says), link: None, state: step_state(p, status) })
-                .collect();
-            <Steps label={t.detail_status_timeline()} layout={StepsLayout::Timeline} steps={&timeline} />
-        </section>
+            </section>
+        </div>
     }
 }
 
-/// A timeline step's status as the kit's state, with its words: a failed payout's last step failed.
-fn step_state(p: Pilot, status: &str) -> StepState<'static> {
-    match status {
-        "complete" => StepState::Done(p.steps_done()),
-        "current" => StepState::Current,
-        "issue" => StepState::Failed(p.steps_failed()),
-        _ => StepState::Todo(p.steps_not_started()),
-    }
-}
-
-/// A requested payout Settlement has not caught up to (`SettlementPayoutDetailRecoveryPage`).
+/// A requested payout Settlement has not caught up to; the page reads again by itself.
 #[component(css = MoneyPage)]
-pub fn PayoutPreparing(t: MoneyMsg) -> impl Render {
+pub fn PayoutPreparing(p: Pilot) -> impl Render {
     html! {
         <header class={Header}>
-            <div class={Tight}>
-                <p class={Eyebrow}>{t.detail_settlement()}</p>
-                <h1 class={Title}>{t.route_payout_preparing()}</h1>
-                <p class={Muted}>{t.route_payout_preparing_description()}</p>
-            </div>
-            <a class={(Button, Secondary)} href={url::Money::default()}>{t.detail_back_to_payouts()}</a>
+            <h1 class={Title}>{p.money_payout_preparing()}</h1>
+            <a class={OUTLINE} href={url::Money::default()}>{p.money_payout_back()}</a>
         </header>
-        <section class={Section} aria-labelledby="payout-summary-title">
-            <h2 id="payout-summary-title" class={PartTitle}>{t.detail_summary()}</h2>
-            <div class={Banner} data-tone="info" role="status">
-                <p class={Strong}>{t.route_payout_preparing()}</p>
-                <p>{t.route_payout_preparing_description()}</p>
-            </div>
-        </section>
+        <p class={Muted} role="status">{p.money_payout_preparing_note()}</p>
     }
 }
 
@@ -310,435 +257,411 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Ren
     let said = &screen.said;
     let summary = &screen.summary;
     let complete = summary.complete();
-    let incomplete = status_label(t, "payout-summary-incomplete");
-    let blocked_count = summary.blocked_payouts.len();
-    let blocked_words = if !complete {
-        incomplete.clone()
-    } else if blocked_count == 1 {
-        t.page_one_needs_attention().to_owned()
-    } else {
-        t.page_many_need_attention(blocked_count).to_string()
-    };
-    let settings = url::PayoutSetup::default();
+    let blocked = &summary.blocked_payouts;
+    let next = summary.next_payout.as_ref().filter(|_| complete).map_or_else(
+        || (t.page_none_scheduled().to_owned(), String::new()),
+        |next| {
+            let arrives = t.page_estimated_by(&date(t, &next.estimated_arrival_at)).to_string();
+            (money(t, &next.amount, &next.currency_code), arrives)
+        },
+    );
     html! {
         <header class={Header}>
             <div class={Tight}>
-                <p class={Eyebrow}>{t.page_seller_desk()}</p>
                 <h1 class={Title}>{t.page_title()}</h1>
-                <p class={Muted}>{t.page_description()}</p>
+                <p class={Muted}>{p.money_description()}</p>
             </div>
             if screen.may.setup {
-                <a class={(Button, Secondary)} href={&settings}>{t.page_manage_payout_account()}</a>
+                <a class={OUTLINE} href={url::PayoutSetup::default()}>{t.page_manage_payout_account()}</a>
             }
         </header>
-        <section class={Section} aria-labelledby="money-glance-title">
-            <h2 id="money-glance-title" class={PartTitle}>{t.page_at_aglance()}</h2>
-            <dl class={Figures}>
-                <div class={Figure}>
-                    <dt>{t.page_wallet_balance()}</dt>
-                    <dd class={Number}>{money_display(t, &wallet.available_balance_amount, currency)}</dd>
-                    <dd class={Muted}>{t.page_pending_balance(&money(t, &wallet.pending_balance_amount, currency))}</dd>
-                </div>
-                <div class={Figure}>
-                    <dt>{t.page_next_payout()}</dt>
-                    if !complete {
-                        <dd class={Number}>{&incomplete}</dd>
-                        <dd class={Muted}>{&incomplete}</dd>
-                    } else if let Some(next) = &summary.next_payout {
-                        <dd class={Number}>{money_display(t, &next.amount, &next.currency_code)}</dd>
-                        <dd class={Muted}>{t.page_estimated_by(&date(t, &next.estimated_arrival_at))}</dd>
-                    } else {
-                        <dd class={Number}>{t.page_none_scheduled()}</dd>
-                        <dd class={Muted}>{t.page_request_when_ready()}</dd>
-                    }
-                </div>
-                <div class={Figure}>
-                    <dt>{t.page_blocked()}</dt>
-                    <dd class={Number}>{&blocked_words}</dd>
-                    if complete {
-                        <dd class={Muted}>{t.page_blocked_detail()}</dd>
-                    } else {
-                        <dd class={Muted}>{&incomplete}</dd>
-                    }
-                </div>
+        <section aria-label={p.money_figures()}>
+            <dl class={Stats { surface: StatsSurface::Cards }}>
+                <Stat
+                    label={p.money_available()}
+                    value={money_display(t, &wallet.available_balance_amount, currency)}
+                    note={t.page_pending_balance(&money(t, &wallet.pending_balance_amount, currency))}
+                    tone={StatTone::Neutral}
+                />
+                if complete {
+                    <Stat label={t.page_next_payout()} value={next.0} note={next.1} tone={StatTone::Neutral} />
+                }
+                if !blocked.is_empty() {
+                    <Stat label={p.money_attention()} value={t.number(count(blocked.len()))} note="" tone={StatTone::Warning} />
+                }
             </dl>
         </section>
         if let Some(adjustment) = &screen.adjustment {
             <AdjustmentDialog t={t} p={p} adjustment={adjustment} />
         }
-        <div class={Notices} role="status" aria-live="polite">
+        <div class={Notices}>
             if let Some(error) = &said.error {
-                <div class={Banner} data-tone="danger" tabindex="-1" autofocus>
-                    <p class={Strong}>{t.page_action_failed()}</p>
-                    <p>{error}</p>
+                <div tabindex="-1" autofocus>
+                    <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
+                        <strong>{p.money_failed_action()}</strong>
+                        <p>{error}</p>
+                    </Alert>
                 </div>
             }
-            if let Some(checked) = &said.checked {
-                <div class={Banner} data-tone="info" tabindex="-1" autofocus>
-                    <p class={Strong}>{t.page_status_check_queued()}</p>
-                    <p>{checked}</p>
+            if said.checking {
+                <div tabindex="-1" autofocus role="status">
+                    <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}>
+                        <strong>{p.money_checking()}</strong>
+                        <p>{p.money_checking_note()}</p>
+                    </Alert>
                 </div>
             }
             if !complete {
-                <div class={Banner} data-tone="warning">
-                    <p class={Strong}>{t.page_payout_attention()}</p>
-                    <p>{&incomplete}</p>
-                </div>
+                <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}>
+                    <strong>{p.money_too_many_title()}</strong>
+                    <p>{p.money_too_many(summary.completeness.total)}</p>
+                </Alert>
             }
         </div>
-        if screen.setup_incomplete() {
-            <section class={Section} aria-labelledby="money-setup-title">
-                <h2 id="money-setup-title" class={PartTitle}>{t.page_needs_attention()}</h2>
-                <div class={(Banner, Row)} data-tone="warning">
-                    <div class={Tight}>
-                        <p class={Strong}>{t.page_finish_payout_setup()}</p>
-                        <p>{status_label(t, "payout-setup-incomplete")}</p>
-                    </div>
-                    if screen.may.setup {
-                        <a class={(Button, Secondary)} href={&settings}>{t.page_finish_payout_setup()}</a>
-                    }
-                </div>
-            </section>
-        }
-        <section class={Section} aria-labelledby="money-request-title">
-            <h2 id="money-request-title" class={PartTitle}>{t.page_request_payout()}</h2>
-            <div class={Card} data-payout-request>
-                match &said.confirmation {
-                    Some(_) => { <Confirm t={t} p={p} screen={screen} /> }
-                    None => { <RequestForm t={t} screen={screen} /> }
+        <div class={Columns}>
+            <div class={Column}>
+                if !blocked.is_empty() {
+                    <section class={Part} aria-labelledby="money-attention-title">
+                        <h2 id="money-attention-title" class={PartTitle}>{p.money_attention_title()}</h2>
+                        <ul class={List}>
+                            for row in blocked {
+                                <BlockedRow t={t} p={p} screen={screen} row={row} />
+                            }
+                        </ul>
+                    </section>
                 }
+                match &said.confirmation {
+                    Some(confirmation) => { <Confirm t={t} p={p} currency={currency} confirmation={confirmation} /> }
+                    None => { <Request t={t} p={p} screen={screen} /> }
+                }
+                <section class={Part} aria-labelledby="money-payouts-title">
+                    <h2 id="money-payouts-title" class={PartTitle}>{p.money_payouts_title()}</h2>
+                    if summary.items.is_empty() {
+                        <EmptyState title={p.money_payouts_empty()}><p>{p.money_payouts_empty_note()}</p></EmptyState>
+                    } else {
+                        <ol class={List}>
+                            for payout in &summary.items {
+                                <PayoutRow t={t} p={p} payout={payout} />
+                            }
+                        </ol>
+                    }
+                </section>
             </div>
-        </section>
-        <section class={Section} aria-labelledby="money-attention-title">
-            <h2 id="money-attention-title" class={PartTitle}>{t.page_payout_attention()}</h2>
-            if summary.blocked_payouts.is_empty() {
-                <div class={(Card, Empty)}>
-                    <p class={Strong}>{t.page_no_blocked_payouts()}</p>
-                    <p class={Muted}>{t.page_no_blocked_payouts_detail()}</p>
-                </div>
-            } else {
-                <ul class={Rows}>
-                    for row in &summary.blocked_payouts {
-                        <BlockedRow t={t} row={row} reconcile={screen.may.reconcile} />
-                    }
-                </ul>
-            }
-        </section>
-        <section class={Section} aria-labelledby="money-timeline-title">
-            <h2 id="money-timeline-title" class={PartTitle}>{t.page_payout_timeline()}</h2>
-            if summary.items.is_empty() {
-                <p class={Muted}>{t.page_none_scheduled()}</p>
-            } else {
-                <ol class={Rows}>
-                    for payout in &summary.items {
-                        <PayoutRow t={t} p={p} payout={payout} />
-                    }
-                </ol>
-            }
-        </section>
-        <section class={Section} aria-labelledby="money-activity-title">
-            <h2 id="money-activity-title" class={PartTitle}>{t.page_wallet_activity()}</h2>
-            if screen.entries.is_empty() {
-                <div class={(Card, Empty)}>
-                    <p class={Strong}>{t.page_no_wallet_activity()}</p>
-                    <p class={Muted}>{t.page_no_wallet_activity_detail()}</p>
-                </div>
-            } else {
-                <ol class={Rows}>
-                    for entry in &screen.entries {
-                        <EntryRow t={t} entry={entry} />
-                    }
-                </ol>
-            }
-        </section>
+            <section class={Part} aria-labelledby="money-activity-title">
+                <h2 id="money-activity-title" class={PartTitle}>{p.money_activity_title()}</h2>
+                if screen.entries.is_empty() {
+                    <EmptyState title={p.money_activity_empty()}><p>{p.money_activity_empty_note()}</p></EmptyState>
+                } else {
+                    <ol class={List}>
+                        for entry in &screen.entries {
+                            <EntryRow t={t} p={p} entry={entry} sales={screen.may.sales} />
+                        }
+                    </ol>
+                }
+            </section>
+        </div>
     }
 }
 
-/// Request a payout's form: the balance, why a payout is unavailable, the amount, the two quick
-/// amounts, an optional note, the fee terms and Preview payout.
+fn count(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
+}
+
+/// Request a payout: the form, or why there is none to fill in and where to fix it.
 #[component(css = MoneyPage)]
-fn RequestForm<'a>(t: MoneyMsg, screen: &'a MoneyScreen) -> impl Render {
+fn Request<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Render {
     let f = MoneyInput::FIELDS;
-    let wallet = &screen.wallet;
-    let currency = wallet.currency_code.as_str();
+    let e = Within::none(PayoutFormId);
+    let currency = screen.wallet.currency_code.as_str();
     let quick = &screen.quick_amounts;
     let availability = &screen.summary.availability;
-    let on = availability.can_request;
     let full = platform::money::cents(&quick.full_available_amount).is_some_and(|c| c > 0);
     let draft = screen.said.draft.as_ref();
     let amount = draft.map_or("", |d| d.amount.as_str());
     let note = draft.and_then(|d| d.note.as_deref()).unwrap_or_default();
+    let reasons: Vec<String> = availability
+        .unavailable_reasons
+        .iter()
+        .map(|code| status_words(t, code).unwrap_or_else(|| code.replace('-', " ")))
+        .collect();
     html! {
-        <form class={Form} method="post" action={url::Money::default()}>
-            <input type="hidden" name={f.intent} value="preview-payout">
-            <p class={Muted}>{t.page_available_to_request(&money(t, &wallet.available_balance_amount, currency))}</p>
-            if !on && !availability.unavailable_reasons.is_empty() {
-                <Reasons t={t} reasons={availability.unavailable_reasons.iter().map(|code| status_label(t, code)).collect()} />
+        <section
+            class={(Part, Surface { elevation: Elevation::Process })}
+            aria-labelledby="money-request-title"
+            data-payout-request
+        >
+            <h2 id="money-request-title" class={PartTitle}>{p.money_request_title()}</h2>
+            if availability.can_request {
+                <form id={PayoutFormId} class={Form} method="post" action={url::Money::default()}>
+                    <input type="hidden" name={f.intent} value="preview-payout">
+                    <Field
+                        id={e.id(f.amount)}
+                        label={p.money_request_amount()}
+                        hint={p.money_request_amount_hint(&money(t, &quick.full_available_amount, currency))}
+                        error=""
+                    >
+                        <input
+                            class={Input {}}
+                            type="text"
+                            value={amount}
+                            inputmode="decimal"
+                            placeholder="0.00"
+                            autocomplete="off"
+                            required
+                            {..e.control(f.amount).hint()}
+                        >
+                    </Field>
+                    <div class={Row}>
+                        // A quick amount sends the form without the typed amount's check.
+                        <button type="submit" class={OUTLINE} name={f.quick_amount} value="minimum" formnovalidate>
+                            {p.money_request_minimum(&money(t, &quick.minimum_amount, currency))}
+                        </button>
+                        if full {
+                            <button type="submit" class={OUTLINE} name={f.quick_amount} value="available" formnovalidate>
+                                {p.money_request_all(&money(t, &quick.full_available_amount, currency))}
+                            </button>
+                        }
+                    </div>
+                    <Field id={e.id(f.note)} label={p.money_request_note()} hint={p.money_request_note_hint()} error="">
+                        <input class={Input {}} type="text" value={note} {..e.control(f.note).hint()}>
+                    </Field>
+                    <div class={Row}>
+                        <button type="submit" class={PRIMARY}>{p.money_request_review()}</button>
+                    </div>
+                </form>
+            } else {
+                <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}>
+                    <strong>{p.money_request_unavailable()}</strong>
+                    for reason in reasons.iter() {
+                        <p>{reason}</p>
+                    }
+                    if screen.setup_incomplete() && screen.may.setup {
+                        <p class={Row}>
+                            <a class={PRIMARY} href={url::PayoutSetup::default()}>{t.page_finish_payout_setup()}</a>
+                        </p>
+                    }
+                </Alert>
             }
-            <label class={Field}>
-                <span class={Label}>{t.page_payout_amount()}</span>
-                <input
-                    type="text"
-                    name={f.amount}
-                    value={amount}
-                    inputmode="decimal"
-                    placeholder="0.00"
-                    autocomplete="off"
-                    required
-                    disabled={!on}
-                >
-            </label>
-            <div class={Row}>
-                // A quick amount sends the form without the typed amount's check.
-                <button
-                    type="submit"
-                    class={(Button, Secondary)}
-                    name={f.quick_amount}
-                    value="minimum"
-                    formnovalidate
-                    disabled={!on}
-                >
-                    {t.page_minimum_amount(&money(t, &quick.minimum_amount, currency))}
-                </button>
-                <button
-                    type="submit"
-                    class={(Button, Secondary)}
-                    name={f.quick_amount}
-                    value="available"
-                    formnovalidate
-                    disabled={!on || !full}
-                >
-                    {t.page_full_available(&money(t, &quick.full_available_amount, currency))}
-                </button>
-            </div>
-            <details class={Fold} open={!note.is_empty()}>
-                <summary>
-                    <span class={Strong}>{t.page_optional_note()}</span>
-                    <span class={Muted}>{if note.is_empty() { t.page_optional_note_summary() } else { note }}</span>
-                </summary>
-                <label class={Field}>
-                    <span class={Label}>{t.page_optional_note()}</span>
-                    <input type="text" name={f.note} value={note} disabled={!on}>
-                </label>
-            </details>
-            <FeeTerms t={t} />
-            <div class={Row}>
-                <button type="submit" class={Button} disabled={!on}>{t.page_preview_payout()}</button>
-            </div>
-        </form>
+            <FeeTerms p={p} />
+        </section>
     }
 }
 
-/// A preview waiting for Confirm: its breakdown, the balance after it, why it cannot be
-/// requested, and Confirm payout (with the form's attempt) or Edit payout.
+/// A preview waiting for Confirm: what the seller gets, what is left after it, and Confirm (with
+/// the form's attempt), or why Settlement would refuse it; then Change it or Cancel.
 #[component(css = MoneyPage)]
-fn Confirm<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Render {
+fn Confirm<'a>(t: MoneyMsg, p: Pilot, currency: &'a str, confirmation: &'a Confirmation) -> impl Render {
     let f = MoneyInput::FIELDS;
-    let currency = screen.wallet.currency_code.as_str();
-    let confirmation = screen.said.confirmation.as_ref();
+    let preview = &confirmation.preview;
     html! {
-        if let Some(c) = confirmation {
-            <div class={Form}>
-                <p class={Strong}>{t.page_confirm_payout()}</p>
-                <dl class={Breakdown}>
+        <section
+            class={(Part, Surface { elevation: Elevation::Process })}
+            aria-labelledby="money-confirm-title"
+            data-payout-request
+        >
+            <h2 id="money-confirm-title" class={PartTitle} tabindex="-1" autofocus>{p.money_confirm_title()}</h2>
+            <dl class={Breakdown}>
+                <div>
+                    <dt>{p.money_amounts_payout()}</dt>
+                    <dd>{money_display(t, &preview.requested_amount, currency)}</dd>
+                </div>
+                for line in &preview.fee_lines {
                     <div>
-                        <dt>{t.payout_requested_amount()}</dt>
-                        <dd>{money(t, &c.preview.requested_amount, currency)}</dd>
+                        <dt>{&line.label}</dt>
+                        <dd>{money_display(t, &line.amount, currency)}</dd>
                     </div>
-                    for line in &c.preview.fee_lines {
-                        <div>
-                            <dt>{&line.label}</dt>
-                            <dd>{money(t, &line.amount, currency)}</dd>
-                        </div>
-                    }
-                    <div class={Total}>
-                        <dt>{t.payout_net_payout()}</dt>
-                        <dd>{money(t, &c.preview.net_amount, currency)}</dd>
-                    </div>
-                </dl>
-                <p>{t.page_available_after(&money(t, &c.preview.estimated_wallet_balance_after, currency))}</p>
-                if !c.preview.unavailable_reason_details.is_empty() {
-                    <Reasons t={t} reasons={c.preview.unavailable_reason_details.iter().map(|r| r.message.clone()).collect()} />
                 }
-                <FeeTerms t={t} />
-                <div class={Row}>
+                <div class={Total}>
+                    <dt>{p.money_amounts_net()}</dt>
+                    <dd>{money_display(t, &preview.net_amount, currency)}</dd>
+                </div>
+            </dl>
+            if preview.can_request {
+                <div class={Tight}>
+                    <p>{p.money_confirm_account()}</p>
+                    <p>{p.money_confirm_after(&money(t, &preview.estimated_wallet_balance_after, currency))}</p>
+                </div>
+            } else {
+                <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                    <strong>{p.money_confirm_blocked()}</strong>
+                    for reason in &preview.unavailable_reason_details {
+                        <p>{&reason.message}</p>
+                    }
+                </Alert>
+            }
+            <div class={Row}>
+                if preview.can_request {
                     <form method="post" action={url::Money::default()}>
                         <input type="hidden" name={f.intent} value="confirm-payout">
-                        <input type="hidden" name={f.amount} value={&c.amount}>
-                        if let Some(note) = &c.note {
+                        <input type="hidden" name={f.amount} value={&confirmation.amount}>
+                        if let Some(note) = &confirmation.note {
                             <input type="hidden" name={f.note} value={note}>
                         }
                         {SubmitKey::field(f.attempt)}
-                        <button type="submit" class={Button} disabled={!c.preview.can_request}>{t.page_confirm_payout()}</button>
+                        <button type="submit" class={PRIMARY}>{p.money_confirm_confirm()}</button>
                     </form>
-                    <form method="post" action={url::Money::default()}>
-                        <input type="hidden" name={f.intent} value="edit-payout">
-                        <input type="hidden" name={f.amount} value={&c.amount}>
-                        if let Some(note) = &c.note {
-                            <input type="hidden" name={f.note} value={note}>
-                        }
-                        <button type="submit" class={(Button, Secondary)}>{t.page_edit_payout()}</button>
-                    </form>
-                    <a class={(Button, Ghost)} href={url::Money::default()}>{p.addresses_cancel()}</a>
-                </div>
-            </div>
-        }
-    }
-}
-
-/// Why a payout is unavailable, open (`ProgressiveDisclosure` with `defaultOpen`).
-#[component(css = MoneyPage)]
-fn Reasons(t: MoneyMsg, reasons: Vec<String>) -> impl Render {
-    html! {
-        <details class={(Fold, Warning)} open>
-            <summary>
-                <span class={Strong}>{t.page_payout_blocked()}</span>
-                <span class={Muted}>{reasons.first().cloned().unwrap_or_default()}</span>
-            </summary>
-            <ul class={Plain}>
-                for reason in reasons.iter() {
-                    <li>{reason}</li>
                 }
-            </ul>
-        </details>
+                <form method="post" action={url::Money::default()}>
+                    <input type="hidden" name={f.intent} value="edit-payout">
+                    <input type="hidden" name={f.amount} value={&confirmation.amount}>
+                    if let Some(note) = &confirmation.note {
+                        <input type="hidden" name={f.note} value={note}>
+                    }
+                    <button type="submit" class={OUTLINE}>{p.money_confirm_edit()}</button>
+                </form>
+                <a class={GHOST} href={url::Money::default()}>{p.money_confirm_cancel()}</a>
+            </div>
+            <FeeTerms p={p} />
+        </section>
     }
 }
 
-/// The payout fee's terms and the seller's fees (`PayoutFeeDisclosureLinks`).
+/// The payout fee's terms and the seller's fees.
 #[component(css = MoneyPage)]
-fn FeeTerms(t: MoneyMsg) -> impl Render {
+fn FeeTerms(p: Pilot) -> impl Render {
     html! {
-        <div class={Row}>
-            <a class={(Button, Ghost)} href={&on_marketplace("/payments-terms#payout-fee")}>{t.payout_fee_terms()}</a>
-            <a class={(Button, Ghost)} href={&on_marketplace("/seller-agreement#fees-and-deductions")}>
-                {t.payout_seller_fees()}
-            </a>
-        </div>
+        <p class={Terms}>
+            <a href={&on_marketplace("/payments-terms#payout-fee")}>{p.money_request_fee_terms()}</a>
+            <a href={&on_marketplace("/seller-agreement#fees-and-deductions")}>{p.money_request_seller_fees()}</a>
+        </p>
     }
 }
 
-/// A blocked payout: its reference, why, and its next step (Retry payout or Check status, for an
-/// account that may reconcile) and Contact support.
+/// A payout to look at: what happened to its money and the seller's next step. A failed one never
+/// offers another payout, which Settlement refuses for a week, and says its money is back only once
+/// the balance's activity shows it.
 #[component(css = MoneyPage)]
-fn BlockedRow<'a>(t: MoneyMsg, row: &'a BlockedPayout, reconcile: bool) -> impl Render {
+fn BlockedRow<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen, row: &'a BlockedPayout) -> impl Render {
     let f = MoneyInput::FIELDS;
-    let tone = if row.kind == "failed" { BadgeTone::Destructive } else { BadgeTone::Warning };
+    let failed = row.kind == "failed";
+    let payout = screen.summary.items.iter().find(|payout| payout.payout_id == row.payout_id);
+    let returned =
+        screen.entries.iter().any(|e| e.kind == "payout-reversal" && e.payout_id.as_deref() == Some(row.payout_id.as_str()));
+    let (badge, tone, said) = match row.kind.as_str() {
+        "failed" => (p.money_status_failed(), BadgeTone::Destructive, p.money_look_failed()),
+        "missing-provider-reference" => (p.money_status_unconfirmed(), BadgeTone::Warning, p.money_look_unconfirmed()),
+        _ => (p.money_status_delayed(), BadgeTone::Warning, p.money_look_delayed()),
+    };
+    let why = if failed { failure(Some(&row.block_reason)) } else { None };
+    let open = url::DeskPayout { id: &row.payout_id, place: Default::default() };
     html! {
-        <li class={(Card, Line)} data-blocked-payout={&row.payout_id}>
+        <li class={Item} data-blocked-payout={&row.payout_id}>
             <div class={Tight}>
-                <p class={Strong}>{&row.reference}</p>
-                <p><span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{kind(t, &row.kind)}</span></p>
-                <p class={Muted}>{status_label(t, &row.block_reason)}</p>
+                <p class={Lead}>
+                    if let Some(payout) = payout {
+                        <span class={Strong}>{money_display(t, &payout.net_amount, &payout.currency_code)}</span>
+                    }
+                    <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{badge}</span>
+                </p>
+                <p>
+                    {said}
+                    if failed {
+                        " "{if returned { p.money_look_returned() } else { p.money_look_returns() }}
+                    }
+                </p>
+                if let Some(why) = &why {
+                    <p class={Muted}>{p.money_look_reason(why)}</p>
+                }
+                if failed {
+                    <p class={Muted}>{p.money_look_wait()}</p>
+                }
+                <p class={Muted}>{&row.reference}</p>
             </div>
             <div class={Row}>
-                if reconcile {
+                if failed && screen.may.setup {
+                    <a class={OUTLINE} href={payout_account()}>{p.money_look_account()}</a>
+                }
+                if !failed && screen.may.reconcile {
                     <form method="post" action={url::Money::default()}>
                         <input type="hidden" name={f.intent} value={&row.next_action}>
-                        <button type="submit" class={Button}>
-                            {if row.next_action == "retry" { t.page_retry_payout() } else { t.page_check_status() }}
-                        </button>
+                        <button type="submit" class={OUTLINE}>{p.money_look_check()}</button>
                     </form>
                 }
-                <a class={(Button, Secondary)} href={url::SupportList::default()}>{t.page_contact_support()}</a>
+                <a class={OUTLINE} href={&open} aria-label={p.money_payouts_open_named(&row.reference)}>
+                    {p.money_payouts_open()}
+                </a>
+                <a class={GHOST} href={url::SupportList::default()}>{p.money_look_support()}</a>
             </div>
         </li>
     }
 }
 
-/// A payout in the timeline: its reference and status, what reaches the seller, when it last
-/// changed, and View breakdown, a dialog with its amounts and moments and Open payout.
+/// A payout: what reaches the seller, where it stands, when that happened, and its page.
 #[component(css = MoneyPage)]
 fn PayoutRow<'a>(t: MoneyMsg, p: Pilot, payout: &'a Payout) -> impl Render {
-    let (status, tone) = payout_status(t, &payout.status);
-    let currency = payout.currency_code.as_str();
-    let id = PayoutBreakdownId(&payout.payout_id);
-    let title = format!("breakdown-{}", payout.payout_id);
+    let (status, tone, when) = payout_state(t, p, payout);
     let open = url::DeskPayout { id: &payout.payout_id, place: Default::default() };
     html! {
-        <li class={(Card, Line)} data-payout={&payout.payout_id}>
+        <li class={(Item, Line)} data-payout={&payout.payout_id}>
             <div class={Tight}>
-                <p class={Row}>
-                    <span class={Strong}>{&payout.display_reference}</span>
-                    <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{&status}</span>
+                <p class={Lead}>
+                    <span class={Strong}>{money_display(t, &payout.net_amount, &payout.currency_code)}</span>
+                    <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{status}</span>
                 </p>
-                <p>{t.payout_net_payout()}": "<span class={Number}>{money_display(t, &payout.net_amount, currency)}</span></p>
-                <p class={Muted}>{date_time(t, &payout.updated_at)}</p>
+                <p class={Muted}>{&when}</p>
             </div>
-            <div class={Row}>
-                <button type="button" class={(Button, Secondary)} command="show-modal" commandfor={id}>
-                    {t.page_view_breakdown()}
-                </button>
-            </div>
-            <dialog id={id} class={Dialog} aria-labelledby={&title}>
-                <h3 id={&title} class={PartTitle}>{t.page_payout_breakdown(&payout.display_reference)}</h3>
-                <p class={Muted}>{&status}</p>
-                <dl class={Breakdown}>
-                    <div>
-                        <dt>{t.payout_requested_amount()}</dt>
-                        <dd>{money_display(t, &payout.requested_amount, currency)}</dd>
-                    </div>
-                    <div>
-                        <dt>{t.payout_fee()}</dt>
-                        <dd>{money_display(t, &payout.fee_amount, currency)}</dd>
-                    </div>
-                    <div>
-                        <dt>{t.page_requested()}</dt>
-                        <dd>{date_time(t, &payout.requested_at)}</dd>
-                    </div>
-                    if let Some(sent) = &payout.sent_at {
-                        <div>
-                            <dt>{t.page_sent()}</dt>
-                            <dd>{date_time(t, sent)}</dd>
-                        </div>
-                    }
-                    if let Some(completed) = &payout.completed_at {
-                        <div>
-                            <dt>{t.page_completed()}</dt>
-                            <dd>{date_time(t, completed)}</dd>
-                        </div>
-                    }
-                    <div class={Total}>
-                        <dt>{t.payout_net_payout()}</dt>
-                        <dd>{money_display(t, &payout.net_amount, currency)}</dd>
-                    </div>
-                </dl>
-                <div class={Row}>
-                    <a class={(Button, Secondary)} href={&open}>{t.page_open_payout()}</a>
-                    <button type="button" class={(Button, Ghost)} command="close" commandfor={id}>{p.addresses_close()}</button>
-                </div>
-            </dialog>
+            <a class={OUTLINE} href={&open} aria-label={p.money_payouts_open_named(&payout.display_reference)}>
+                {p.money_payouts_open()}
+            </a>
         </li>
     }
 }
 
-/// A wallet movement: what it was, its amount, whether the money is available yet, when it posted,
-/// and an adjustment's View breakdown.
+/// What moved the balance, from its kind and direction. An entry's own description is not shown: it
+/// can hold internal ids and an operator's explanation.
+fn activity(p: Pilot, entry: &WalletEntry) -> &'static str {
+    let back = entry.direction == "credit";
+    match (entry.kind.as_str(), back) {
+        ("sale", true) => p.money_activity_sale(),
+        ("sale", false) => p.money_activity_sale_change(),
+        ("rebate", true) => p.money_activity_shipping(),
+        ("rebate", false) => p.money_activity_shipping_change(),
+        ("refund", false) => p.money_activity_refund(),
+        ("refund", true) => p.money_activity_refund_back(),
+        ("platform-purchase", false) if present(&entry.payment_id) => p.money_activity_purchase(),
+        ("platform-purchase", true) if present(&entry.payment_id) => p.money_activity_purchase_back(),
+        ("platform-purchase", false) => p.money_activity_label(),
+        ("platform-purchase", true) => p.money_activity_label_back(),
+        ("payout", _) => p.money_activity_payout(),
+        ("payout-reversal", _) => p.money_activity_payout_back(),
+        ("fee", false) if present(&entry.payout_id) => p.money_activity_payout_fee(),
+        ("fee", true) if present(&entry.payout_id) => p.money_activity_payout_fee_back(),
+        ("fee", false) => p.money_activity_fee(),
+        ("fee", true) => p.money_activity_fee_back(),
+        ("authenticity-fee", _) => p.money_activity_authenticity(),
+        ("adjustment", _) => p.money_activity_adjustment(),
+        _ => p.money_activity_other(),
+    }
+}
+
+/// One movement of the balance: what it was, when, how much and which way, and the page it came
+/// from (a payout, a sale the viewer may open, or a correction's breakdown).
 #[component(css = MoneyPage)]
-fn EntryRow<'a>(t: MoneyMsg, entry: &'a WalletEntry) -> impl Render {
-    let activity = match (entry.kind.as_str(), &entry.description) {
-        ("adjustment", _) => t.page_wallet_adjustment().to_owned(),
-        (_, Some(description)) if !description.is_empty() => description.clone(),
-        (kind, _) => kind.to_owned(),
-    };
-    let tone = if entry.funds_status == "available" { BadgeTone::Success } else { BadgeTone::Warning };
-    let breakdown =
-        (entry.kind == "adjustment").then_some(entry.adjustment_display_reference.as_deref()).flatten().filter(|r| !r.is_empty());
+fn EntryRow<'a>(t: MoneyMsg, p: Pilot, entry: &'a WalletEntry, sales: bool) -> impl Render {
+    let correction = entry.adjustment_display_reference.as_deref().filter(|r| entry.kind == "adjustment" && !r.is_empty());
+    let sold = matches!(entry.kind.as_str(), "sale" | "rebate" | "refund");
+    let order = entry.order_id.as_deref().filter(|id| sales && sold && !id.is_empty());
+    let payout = entry.payout_id.as_deref().filter(|id| !id.is_empty());
     html! {
-        <li class={(Card, Line)}>
+        <li class={(Item, Movement)} data-wallet-entry={&entry.ledger_entry_id}>
             <div class={Tight}>
-                <p class={Strong}>{&activity}</p>
-                <p class={Row}>
-                    <span class={Number}>{money_display(t, &entry.amount, &entry.currency_code)}</span>
-                    <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{&entry.funds_status}</span>
+                <p class={Lead}>
+                    <span class={Strong}>{activity(p, entry)}</span>
+                    if entry.funds_status == "pending" {
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                            {p.money_activity_pending()}
+                        </span>
+                    }
                 </p>
-                <p class={Muted}>{t.page_posted()}" "{date(t, &entry.posted_at)}</p>
+                <p class={Muted}>{date(t, &entry.posted_at)}</p>
             </div>
-            if let Some(reference) = breakdown {
-                <div class={Row}>
-                    <a class={(Button, Secondary)} href={url::Money { place: Place::adjustment(reference) }}>
-                        {t.page_view_breakdown()}
-                    </a>
-                </div>
+            <p class={Amount}>{signed(t, &entry.direction, &entry.amount, &entry.currency_code)}</p>
+            if let Some(reference) = correction {
+                <a class={More} href={url::Money { place: Place::adjustment(reference) }}>{p.money_activity_see_details()}</a>
+            } else if let Some(id) = payout {
+                <a class={More} href={url::DeskPayout { id, place: Default::default() }}>{p.money_activity_see_payout()}</a>
+            } else if let Some(id) = order {
+                <a class={More} href={url::Sale { id, after: Default::default() }}>{p.money_activity_see_sale()}</a>
             }
         </li>
     }
@@ -748,62 +671,60 @@ fn EntryRow<'a>(t: MoneyMsg, entry: &'a WalletEntry) -> impl Render {
 #[component(css = MoneyPage)]
 fn AdjustmentDialog<'a>(t: MoneyMsg, p: Pilot, adjustment: &'a WalletAdjustment) -> impl Render {
     let (status, tone) = adjustment_status(t, &adjustment.status);
-    let direction = if adjustment.direction == "credit" {
-        (t.adjustment_direction_credit(), BadgeTone::Success)
-    } else {
-        (t.adjustment_direction_debit(), BadgeTone::Destructive)
-    };
     let currency = adjustment.currency_code.as_str();
     let close = refs();
     html! {
         <dialog
             id={AdjustmentDialogId}
-            class={Dialog}
+            class={Dialog { size: DialogSize::Md }}
             aria-labelledby="adjustment-title"
             aria-describedby="adjustment-description"
             open
             on:connect={corten_ui::dialog::modalClosedBy(target, close, signal)}
         >
-            <div class={Row}>
-                <h2 id="adjustment-title" class={PartTitle}>{t.page_wallet_adjustment_title(&adjustment.display_reference)}</h2>
-                <a ref={close} class={(Button, Ghost)} href={url::Money::default()}>{p.addresses_close()}</a>
+            <div class={DialogHeader {}}>
+                <h2 id="adjustment-title">{p.money_correction_title(&adjustment.display_reference)}</h2>
             </div>
-            <p id="adjustment-description" class={Muted}>{t.page_wallet_adjustment_description()}</p>
-            <p class={Row}>
-                <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{status}</span>
-                <span class={Strong}>{&adjustment.display_reference}</span>
-            </p>
+            <p class={Lead}><span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{status}</span></p>
+            <p id="adjustment-description">{p.money_correction_description()}</p>
             <dl class={Breakdown}>
                 <div>
-                    <dt>{t.page_direction()}</dt>
-                    <dd><span class={Badge { tone: direction.1, emphasis: BadgeEmphasis::Soft }}>{direction.0}</span></dd>
+                    <dt>{p.money_correction_amount()}</dt>
+                    <dd>{signed(t, &adjustment.direction, &adjustment.amount, currency)}</dd>
                 </div>
                 <div>
-                    <dt>{t.page_amount()}</dt>
-                    <dd>{money_display(t, &adjustment.amount, currency)}</dd>
+                    <dt>{p.money_correction_reason()}</dt>
+                    <dd class={Words}>{reason(t, &adjustment.reason_code)}</dd>
                 </div>
                 <div>
-                    <dt>{t.page_reason()}</dt>
-                    <dd>{reason(t, &adjustment.reason_code)}</dd>
-                </div>
-                <div>
-                    <dt>{t.page_requested()}</dt>
+                    <dt>{p.money_correction_requested()}</dt>
                     <dd>{date(t, &adjustment.requested_at)}</dd>
                 </div>
                 if let Some(after) = &adjustment.available_balance_after {
-                    <div>
-                        <dt>{t.page_resulting_balance()}</dt>
+                    <div class={Total}>
+                        <dt>{p.money_correction_after()}</dt>
                         <dd>{money_display(t, after, currency)}</dd>
                     </div>
                 }
             </dl>
-            <div class={Banner} data-tone="info">
-                <p class={Strong}>{t.page_wallet_adjustment_safe_title()}</p>
-                <p>{t.page_wallet_adjustment_safe_description()}</p>
-            </div>
-            <div class={Row}>
-                <a class={(Button, Secondary)} href={url::SupportList::default()}>{t.page_contact_support()}</a>
+            <div class={DialogFooter {}}>
+                <a class={GHOST} href={url::SupportList::default()}>{p.money_look_support()}</a>
+                <a ref={close} class={OUTLINE} href={url::Money::default()}>{p.money_correction_close()}</a>
             </div>
         </dialog>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::failure;
+
+    #[test]
+    fn a_failure_reads_as_words_and_one_without_a_reason_says_nothing() {
+        assert_eq!(failure(Some("account_closed")).as_deref(), Some("account closed"));
+        assert_eq!(failure(Some("Bank account closed.")).as_deref(), Some("Bank account closed."));
+        for nothing in [None, Some(""), Some(" "), Some("recent-payout-failure")] {
+            assert_eq!(failure(nothing), None);
+        }
     }
 }
