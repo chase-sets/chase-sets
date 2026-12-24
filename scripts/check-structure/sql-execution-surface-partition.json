@@ -559,6 +559,7 @@
     "bounded-contexts/pricing/features/repricing-engine/api/dry-run.ts",
     "bounded-contexts/pricing/features/repricing-engine/api/evaluation-authority.ts",
     "bounded-contexts/pricing/features/repricing-engine/api/evaluation-owner-inputs.ts",
+    "bounded-contexts/pricing/features/repricing-engine/api/evaluation-recovery-native.test-support.ts",
     "bounded-contexts/pricing/features/repricing-engine/api/opening-prices.ts",
     "bounded-contexts/pricing/features/repricing-engine/api/runtime.ts",
     "bounded-contexts/pricing/features/repricing-engine/read-model/daily-change-budget.ts",

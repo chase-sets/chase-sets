@@ -9,6 +9,7 @@ const compA = "cmp_a" as ComponentId;
 const dimA = "dim_a" as DimensionId;
 const dimB = "dim_b" as DimensionId;
 const fieldA = "fld_a" as FieldId;
+const fieldB = "fld_b" as FieldId;
 const l10n = localizedTextMapFromEnglish;
 
 function createdState() {
@@ -193,6 +194,70 @@ describe("Blueprint aggregate", () => {
         () => decide(decideBlueprint, activeState(), { type: "SetBlueprintFields" as const, fieldRules: [] }),
         "Only draft blueprints can change identity-bearing structure.",
       );
+    });
+
+    describe("field rules of a published blueprint", () => {
+      const rules = (a: boolean, b: boolean) => [
+        { fieldId: fieldA, required: a },
+        { fieldId: fieldB, required: b },
+      ];
+      const published = (...after: BlueprintEvent[]) =>
+        givenEvents(createdState(), evolveBlueprint, [
+          { type: "catalog.blueprint.fields-set", data: { fieldRules: rules(true, false) } },
+          { type: "catalog.blueprint.published", data: {} },
+          ...after,
+        ] as BlueprintEvent[]);
+
+      it("lets a required field become optional", () => {
+        const events = decide(decideBlueprint, published(), {
+          type: "SetBlueprintFields" as const,
+          fieldRules: rules(false, false),
+        });
+
+        expect(events).toEqual([{ type: "catalog.blueprint.fields-set", data: { fieldRules: rules(false, false) } }]);
+        expect(evolveBlueprint(published(), events[0])).toMatchObject({
+          status: "active",
+          fieldRules: rules(false, false),
+        });
+      });
+
+      it.each([
+        ["repeats the same rules", rules(true, false)],
+        ["makes an optional field required", rules(true, true)],
+        ["relaxes one field and tightens another", rules(false, true)],
+        ["drops a field", [{ fieldId: fieldA, required: false }]],
+        ["adds a field", [...rules(false, false), { fieldId: "fld_c" as FieldId, required: false }]],
+        [
+          "swaps a field",
+          [
+            { fieldId: fieldA, required: false },
+            { fieldId: "fld_c" as FieldId, required: false },
+          ],
+        ],
+        [
+          "names a field twice",
+          [
+            { fieldId: fieldA, required: false },
+            { fieldId: fieldA, required: false },
+          ],
+        ],
+      ])("refuses a change that %s", (_case, fieldRules) => {
+        expectDomainError(
+          () => decide(decideBlueprint, published(), { type: "SetBlueprintFields" as const, fieldRules }),
+          "Only draft blueprints can change identity-bearing structure.",
+        );
+      });
+
+      it("refuses any change once deprecated", () => {
+        expectDomainError(
+          () =>
+            decide(decideBlueprint, published({ type: "catalog.blueprint.deprecated", data: {} }), {
+              type: "SetBlueprintFields" as const,
+              fieldRules: rules(false, false),
+            }),
+          "Only draft blueprints can change identity-bearing structure.",
+        );
+      });
     });
 
     it("lifecycle: active -> deprecated -> archived", () => {

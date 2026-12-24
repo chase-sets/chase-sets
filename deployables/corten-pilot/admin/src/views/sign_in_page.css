@@ -142,8 +142,10 @@
   background: var(--color-surface);
   color: var(--color-text);
 }
-.secondary:hover:not(:disabled) {
-  background: var(--color-surface-2);
+@media (hover: hover) {
+  .secondary:hover:not(:disabled) {
+    background: var(--color-surface-2);
+  }
 }
 .row .small {
   width: auto;

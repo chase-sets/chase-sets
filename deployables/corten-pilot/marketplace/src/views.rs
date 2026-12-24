@@ -14,6 +14,7 @@ use platform::{
         badge::Badge,
         button::{Button, ButtonSize, ButtonVariant},
         empty_state::EmptyState,
+        phone_summary::PhoneSummary,
         recovery_state::RecoveryState,
         toasts::Toasts,
     },
@@ -74,6 +75,7 @@ mod payment_start_page;
 mod payout_setup_page;
 mod photo_checks;
 mod pick_page;
+mod place_card;
 mod postage_page;
 mod pricing_health_page;
 mod product_options;
@@ -143,7 +145,7 @@ pub use listing_page::{
     ListingGone, ListingNotice, ListingPage, fulfillment, grouped, listing_json_ld, listing_live_parts, listing_price, unbuyable,
 };
 pub use listing_recovery_notice::ListingRecoveryNotice;
-pub use location_card::{ArchiveForm, CardList, CreateForm, LocationCard, UpdateForm};
+pub use location_card::{ArchiveForm, CreateForm, LocationCard, UpdateForm};
 pub use market_following::MarketFollowing;
 pub use market_nav::{CartBadge, MarketNav, MarketPhoneNav};
 pub use money_page::{MoneyPage, PayoutPage, PayoutPreparing};
@@ -161,6 +163,7 @@ pub use payment_start_page::{PaymentStartMissing, PaymentStartPage};
 pub use payout_setup_page::{PayoutSetupAccessRequired, PayoutSetupPage};
 pub use photo_checks::PhotoChecks;
 pub use pick_page::{PickNotice, PickPage};
+pub use place_card::{PlaceCard, PlaceList};
 pub use postage_page::PostagePage;
 pub use pricing_health_page::PricingHealthPage;
 pub use recommendations_page::{RecommendationsPage, recommendations_notice, recommendations_part};
@@ -236,6 +239,10 @@ pub const INVENTORY: &[Component] = &[
     Recovery,
     handlers::COMPONENT,
     Fold,
+    platform::ui::field::Field,
+    platform::ui::select::Select,
+    platform::ui::textarea::Textarea,
+    PlaceCard,
     LocationCard,
     DecisionCard,
     InventoryPage,
@@ -254,6 +261,7 @@ pub const INVENTORY: &[Component] = &[
 pub const CART: &[Component] = &[
     CartItem,
     CheckoutStartPage,
+    platform::ui::alert::Alert,
     cart_item::handlers::COMPONENT,
     corten_ui::NumberField,
     platform::ui::stepper::Stepper,
@@ -266,10 +274,10 @@ pub const OFFLINE: &[Component] = &[OfflinePage];
 /// The buy checkout page (`/checkout/buy/session/{id}`) and the script that says a changed field
 /// needs its totals updated.
 pub const CHECKOUT: &[Component] =
-    &[CheckoutPage, stripe_paper::StripePaper, payment_page::stripe::COMPONENT, platform::ui::steps::Steps];
+    &[CheckoutPage, stripe_paper::StripePaper, payment_page::stripe::COMPONENT, PhoneSummary, platform::ui::steps::Steps];
 
 /// Checkout start's components (`/checkout/buy/readiness`).
-pub const CHECKOUT_START: &[Component] = &[CheckoutStartPage];
+pub const CHECKOUT_START: &[Component] = &[CheckoutStartPage, platform::ui::alert::Alert];
 
 /// The item page's components (`/items`): its stylesheet, the Sales tab's chart, the kit's
 /// Stats for its figures, its Segmented for the rail's side and the chart's range, corten-ui's handler that makes Add to List's dialog modal when the
@@ -286,6 +294,7 @@ pub const ITEM: &[Component] = &[
     corten_ui::dialog::COMPONENT,
     item_detail::analytics::COMPONENT,
     CheckoutStartPage,
+    platform::ui::alert::Alert,
 ];
 
 /// Search's components (the home page, `/search`, `/categories`, and `/sets` for its cards): its
@@ -322,9 +331,19 @@ pub const ACCOUNT_HOME: &[Component] = &[AccountHomePage];
 /// The notification center (`/account/notifications`).
 pub const NOTIFICATIONS: &[Component] = &[NotificationPage];
 
-/// The account's shipping addresses (`/account/shipping-addresses`): its stylesheet, and corten-ui's
-/// handler that makes a refused update's dialog modal.
-pub const ADDRESSES: &[Component] = &[AddressPage, corten_ui::dialog::COMPONENT];
+/// The account's shipping addresses (`/account/shipping-addresses`): its cards, folds
+/// and dialog. No script: each address's Remove opens its dialog with `command="show-modal"`.
+pub const ADDRESSES: &[Component] = &[
+    platform::ui::field::Field,
+    platform::ui::select::Select,
+    platform::ui::textarea::Textarea,
+    platform::ui::alert::Alert,
+    platform::ui::checkbox::Checkbox,
+    platform::ui::dialog::Dialog,
+    PlaceCard,
+    Fold,
+    AddressPage,
+];
 
 /// The user's security page (`/account/security`): its stylesheet and corten-ui's Copy for a new
 /// secret. Revoke's dialog opens with `command="show-modal"`, which needs no script.
@@ -370,11 +389,11 @@ pub const SELLER_LISTING: &[Component] = &[
 
 /// The Sell List (`/account/sell-list`) and the Seller Desk's Offers & sell list (`/account/desk/offers`):
 /// its stylesheet. No script: Decline selected's dialog opens with `command="show-modal"`.
-pub const SELL_LIST: &[Component] = &[SellListPage, PhotoChecks, EmptyState];
+pub const SELL_LIST: &[Component] = &[SellListPage, PhotoChecks, EmptyState, PhoneSummary];
 
 /// Seller checkout (`/checkout/sell/session/{id}`) and its confirmation: their stylesheet. No script:
 /// each saved detail folds its fields under a `<details>`.
-pub const SELL_CHECKOUT: &[Component] = &[SellCheckoutPage];
+pub const SELL_CHECKOUT: &[Component] = &[SellCheckoutPage, PhoneSummary];
 
 /// The Seller Desk home (`/account/desk`).
 pub const DESK: &[Component] = &[DeskPage, platform::ui::alert::Alert, platform::ui::stats::Stats, EmptyState];
@@ -404,8 +423,14 @@ pub const PAYOUT_SETUP: &[Component] =
     &[PayoutSetupPage, payout_setup_page::ConnectSurface, payment_page::stripe::COMPONENT, platform::ui::alert::Alert];
 /// A buyer's payment, with Stripe's step and the Stripe.js loader it imports, and starting a payment
 /// for the buyer's orders (`/account/payments/new`, no script).
-pub const PAYMENT: &[Component] =
-    &[PaymentPage, payment_page::PaymentEntry, stripe_paper::StripePaper, payment_page::stripe::COMPONENT, PaymentStartPage];
+pub const PAYMENT: &[Component] = &[
+    PaymentPage,
+    payment_page::PaymentEntry,
+    stripe_paper::StripePaper,
+    payment_page::stripe::COMPONENT,
+    PaymentStartPage,
+    PhoneSummary,
+];
 /// A guest's payment: the same.
 pub const GUEST_PAYMENT: &[Component] = PAYMENT;
 /// Save this order (`/checkout/claim/{id}`): the payment page's stylesheet, which the claim's view
@@ -501,8 +526,13 @@ pub const SALE_SHIPMENTS: &[Component] = &[
 
 /// A listing's public page (`/listings`), and checkout start's page, which a guest's Buy now draws
 /// when it cannot start (`checkout_start::buy_as_guest`).
-pub const LISTING: &[Component] =
-    &[ListingPage, listing_evidence::ListingEvidence, platform::ui::motion::gesture::COMPONENT, CheckoutStartPage];
+pub const LISTING: &[Component] = &[
+    ListingPage,
+    listing_evidence::ListingEvidence,
+    platform::ui::motion::gesture::COMPONENT,
+    CheckoutStartPage,
+    platform::ui::alert::Alert,
+];
 
 /// Signing in's pages (`/sign-in`, `/account/select`): the sign-in page's stylesheet and the
 /// passkey step's script.
@@ -838,7 +868,7 @@ pub fn page<'a>(
             <CreateForm t={t} p={p} viewer={viewer} draft={&create} enabled={enabled} />
         </Fold>
         if !cards.is_empty() {
-            <CardList title={t.page_current_locations()}>
+            <PlaceList id="your-locations" title={t.page_current_locations()}>
                 for (location, update, archive) in &cards {
                     <LocationCard
                         t={t}
@@ -850,7 +880,7 @@ pub fn page<'a>(
                         enabled={enabled}
                     />
                 }
-            </CardList>
+            </PlaceList>
         }
     }
 }

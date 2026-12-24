@@ -4,7 +4,13 @@ import type { CatalogServices } from "../../../support/authoring-support/service
 import type { DimensionIds } from "../../dimensions/api/seed";
 import type { FieldIds } from "../../fields/api/seed";
 import type { ComponentCommand } from "../../components/domain/domain";
-import type { BlueprintCommand } from "../domain/domain";
+import {
+  decideBlueprint,
+  evolveBlueprint,
+  initialBlueprintState,
+  type BlueprintCommand,
+  type BlueprintEvent,
+} from "../domain/domain";
 import { seedComponents, type ComponentIds } from "../../components/api/seed";
 import { seedBlueprints, seedLorcanaBlueprints, seedOnePieceBlueprints, seedYugiohBlueprints } from "./seed";
 
@@ -221,6 +227,71 @@ describe("blueprint seed", () => {
     });
     expect(sealed.some(({ type }) => type === "SetBlueprintProductResolutionRules")).toBe(false);
     expect(sealed.at(-1)).toEqual({ type: "PublishBlueprint" });
+  });
+
+  it("only relaxes the pack count on sealed blueprints an environment already published, and only once", async () => {
+    const { commands, services, dims, fields } = seedFixture();
+    const components = await seedComponents(services, dims, fields);
+    await seedBlueprints(services, components, dims, fields);
+
+    const required = { fieldId: "fld_pack-count" as never, required: true };
+    const stored = new Map<string, BlueprintEvent[]>();
+    const append = (streamId: string, command: BlueprintCommand) => {
+      const events = stored.get(streamId) ?? [];
+      const state = events.reduce(evolveBlueprint, initialBlueprintState);
+      stored.set(streamId, [...events, ...decideBlueprint(state, command)]);
+    };
+    const sealed = [
+      catalogSeedIds.blueprints.pokemonSealedProduct,
+      catalogSeedIds.blueprints.magicSealedProduct,
+      catalogSeedIds.blueprints.onePieceSealedProduct,
+    ].map((id) => `catalog.blueprint-${id}`);
+    for (const { streamId, command } of commands.filter(({ streamId }) => streamId.startsWith("catalog.blueprint-"))) {
+      append(
+        streamId,
+        command.type === "SetBlueprintFields" && sealed.includes(streamId)
+          ? {
+              ...command,
+              fieldRules: command.fieldRules.map((rule) => (rule.fieldId === required.fieldId ? required : rule)),
+            }
+          : (command as BlueprintCommand),
+      );
+    }
+
+    const reseed = async () => {
+      const sent: Array<{ streamId: string; command: BlueprintCommand }> = [];
+      const existing = {
+        db: {
+          query: async (_sql: string, [streamId]: [string]) => ({
+            rows: (stored.get(streamId) ?? []).map(({ type, data }, index) => ({
+              stream_id: streamId,
+              stream_version: index + 1,
+              event_type: type,
+              payload: data,
+            })),
+          }),
+        },
+        blueprints: {
+          commandHandler: async ({ streamId, command }: (typeof sent)[number]) => {
+            sent.push({ streamId, command });
+            append(streamId, command);
+          },
+        },
+      };
+      await seedBlueprints(existing as unknown as CatalogServices, components, dims, fields);
+      return sent;
+    };
+
+    const first = await reseed();
+    expect(first.map(({ streamId, command }) => [streamId, command.type])).toEqual(
+      sealed.map((streamId) => [streamId, "SetBlueprintFields"]),
+    );
+    for (const { command } of first) {
+      expect(command).toMatchObject({
+        fieldRules: expect.arrayContaining([{ fieldId: "fld_pack-count", required: false }]),
+      });
+    }
+    expect(await reseed()).toEqual([]);
   });
 });
 

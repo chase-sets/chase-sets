@@ -7,7 +7,10 @@
 //! while the read after accepting catches up, Refresh wallet status). No script: the forms post to
 //! the page.
 use corten::{i18n::Currency, prelude::*};
-use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
+use platform::ui::{
+    badge::{Badge, BadgeEmphasis, BadgeTone},
+    phone_summary::PhoneSummary,
+};
 
 use super::order_page::{display_reference, status_words};
 use crate::{
@@ -62,13 +65,9 @@ pub fn PaymentStartPage<'a>(t: PaymentStartMsg, orders: OrdersMsg, screen: &'a S
                 </div>
                 <a class={(Button, Secondary)} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
             </header>
-            <details class={MobileSummary}>
-                <summary class={MobileSummaryBar}>
-                    <span class={Strong}>{t.total_due()}</span>
-                    <span class={Amount}>{&total_due}</span>
-                </summary>
+            <PhoneSummary title={t.total_due()} note={None} amount={&total_due}>
                 <Summary t={t} screen={screen} />
-            </details>
+            </PhoneSummary>
             <div class={Flow}>
                 <div class={Main}>
                     <StartCard t={t} screen={screen} />

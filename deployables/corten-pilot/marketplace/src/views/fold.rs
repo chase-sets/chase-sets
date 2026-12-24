@@ -4,16 +4,18 @@
 use corten::prelude::*;
 use platform::{glyphs, ui::icon::Icon};
 
-/// `note` is what the fold holds now, read beside its title.
+/// `note` is what the fold holds now, read beside its title, or below it where both do not fit.
 #[component(css)]
 pub fn Fold<'a, C: Render>(title: &'a str, note: Option<&'a str>, open: bool, children: C) -> impl Render {
     html! {
         <details class={Fold} open={open}>
             <summary>
-                <span class={Name}>{title}</span>
-                if let Some(note) = note {
-                    <span class={Note}>{note}</span>
-                }
+                <span class={Words}>
+                    <span class={Name}>{title}</span>
+                    if let Some(note) = note {
+                        <span class={Note}>{note}</span>
+                    }
+                </span>
                 <Icon glyph={glyphs::CHEVRON_DOWN} />
             </summary>
             <div class={Body}>{children}</div>

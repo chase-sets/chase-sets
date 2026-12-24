@@ -212,15 +212,19 @@ export async function planOwnerMutation(
     }
     case "membership": {
       if (!owner.state.id) throw new Error("conflict");
+      if (!assignmentAuthority) throw new Error("authorization_forbidden");
       if (request.action === "change-role") {
-        if (!roleKey || !assignmentAuthority) throw new Error("authorization_forbidden");
+        if (!roleKey) throw new Error("authorization_forbidden");
         // The decider's assignment check still applies to an otherwise equal request.
         if (owner.state.status === "active" && owner.state.roleKey === roleKey) {
           assertRoleAssignmentAllowed(roleKey, assignmentAuthority);
           events = [];
         } else events = decideMembership(owner.state, { type: "ChangeMembershipRole", roleKey, assignmentAuthority });
       } else if (request.action === "revoke") {
-        events = owner.state.status === "revoked" ? [] : decideMembership(owner.state, { type: "RevokeMembership" });
+        events =
+          owner.state.status === "revoked"
+            ? []
+            : decideMembership(owner.state, { type: "RevokeMembership", assignmentAuthority });
       } else {
         if (owner.state.status === "active") {
           if (
@@ -229,7 +233,7 @@ export async function planOwnerMutation(
           )
             throw new Error("conflict");
           events = [];
-        } else events = decideMembership(owner.state, { type: "ReinstateMembership" });
+        } else events = decideMembership(owner.state, { type: "ReinstateMembership", assignmentAuthority });
       }
       break;
     }

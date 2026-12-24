@@ -36,8 +36,10 @@
   color: var(--color-primary);
   text-decoration: none;
 }
-.jump:hover {
-  text-decoration: underline;
+@media (hover: hover) {
+  .jump:hover {
+    text-decoration: underline;
+  }
 }
 .attribution {
   margin: 0;

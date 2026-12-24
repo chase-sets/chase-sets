@@ -58,8 +58,10 @@
   box-shadow: var(--shadow-sm);
   cursor: pointer;
 }
-.print:hover {
-  border-color: var(--color-border-strong);
+@media (hover: hover) {
+  .print:hover {
+    border-color: var(--color-border-strong);
+  }
 }
 .print[hidden] {
   display: none;
@@ -120,8 +122,10 @@
   text-decoration: none;
   overflow-wrap: anywhere;
 }
-.contents a:hover {
-  text-decoration: underline;
+@media (hover: hover) {
+  .contents a:hover {
+    text-decoration: underline;
+  }
 }
 .sections {
   display: grid;
