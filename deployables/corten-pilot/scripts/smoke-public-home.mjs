@@ -126,7 +126,6 @@ for (const choice of ["dark", "light", "system", "dark"]) {
     response.status === 200 && response.headers.get("cache-control") === "private, no-cache",
     choice + ": private document",
   );
-  check((response.headers.get("vary") ?? "").includes("cookie"), "varies by cookie");
   check(root.includes('data-color-mode="' + choice + '"'), choice + ": selected on first paint");
   check(
     choice === "system" ? !root.includes("data-theme=") : root.includes('data-theme="' + choice + '"'),

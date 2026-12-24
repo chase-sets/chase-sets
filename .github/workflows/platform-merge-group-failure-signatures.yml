@@ -65,7 +65,7 @@ jobs:
           node - "$record" <<'NODE'
           const fs = require("node:fs");
           const record = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
-          if (record?.schemaVersion !== "merge-group-failure-signatures/v1") {
+          if (record?.schemaVersion !== "delivery-failure-signature/v1") {
             throw new Error("Canonical delivery failure signature record has an invalid schema version.");
           }
           NODE

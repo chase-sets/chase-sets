@@ -56,19 +56,6 @@ pub(crate) const LISTED: &str = "SELECT product.catalog_catalog_item_id, product
      ORDER BY state.updated_at NULLS FIRST, product.catalog_catalog_item_id, product.product_id
      LIMIT $2";
 
-/// The first of `listActivePolicyDocuments`' candidates whose window covers the
-/// pass's time, each bound cut to the whole milliseconds a JavaScript date
-/// holds. An infinite bound is no date, so no window with one covers anything.
-pub(crate) const POLICY: &str = "SELECT value FROM platform_policy_documents
-     WHERE policy_key = $1
-       AND status = 'active'
-       AND isfinite(effective_from)
-       AND date_trunc('milliseconds', effective_from) <= $2::text::timestamptz
-       AND (effective_until IS NULL
-         OR isfinite(effective_until) AND $2::text::timestamptz < date_trunc('milliseconds', effective_until))
-     ORDER BY effective_from DESC, updated_at DESC, document_id DESC
-     LIMIT 1";
-
 /// The revision a stored rollup of the day is bound to.
 pub(crate) const BOUND: &str =
     "SELECT stat_hygiene_policy_revision_id FROM pricing_daily_product_rollups
@@ -406,9 +393,8 @@ impl Job for MarketRollups {
         let Parsed::Ms(at) = parse(&now) else {
             return Err(Error::State);
         };
-        let documents = rows(handler, POLICY, &[&POLICY_KEY, &now]).await?;
-        let hygiene = match documents.first() {
-            Some(row) => decoded(row, 0)?,
+        let hygiene = match handler.active_policy(POLICY_KEY, &now).await? {
+            Some(dials) => Hygiene::decode(&dials).ok_or(Error::Handler)?,
             None => Hygiene::LAUNCH,
         };
         let pass = Pass { now, at, hygiene };

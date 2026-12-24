@@ -1545,7 +1545,21 @@ describe("workflow contracts", () => {
     );
     expect(workflow).toContain("Validate canonical delivery failure signature artifact");
     expect(workflow).toContain('test -s \"$record\"');
-    expect(workflow).toContain('record?.schemaVersion !== \"merge-group-failure-signatures/v1\"');
+    // The receipt check must accept what the evaluator writes, not a copied name.
+    const { record } = await collectMergeGroupFailureSignatures({
+      repository: "chase-sets/chase-sets",
+      checkedAt: "2026-07-17T12:00:00.000Z",
+      mutate: false,
+      fetchImpl: async (url) => ({
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: async () => (new URL(url).pathname.endsWith("/actions/runs") ? { workflow_runs: [] } : []),
+      }),
+      apiBaseUrl: "https://api.github.test",
+    });
+    const accepted = [...workflow.matchAll(/record\?\.schemaVersion !== "([^"]+)"/gu)].map((match) => match[1]);
+    expect(accepted).toEqual([record.schemaVersion]);
     expect(workflow).toContain("path: artifacts/release-health/delivery-failure-signatures.json");
     expect(workflow).toContain("if-no-files-found: error");
     expect(workflow).not.toContain("delivery-failure-signatures.*");

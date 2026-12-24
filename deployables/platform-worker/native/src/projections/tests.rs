@@ -2838,7 +2838,11 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
+    use chase_sets_pricing_forecast_ledger_runner::postgres as forecasts;
+    use chase_sets_pricing_market_estimate_runner::postgres as market_estimates;
     use chase_sets_pricing_market_rollups_runner::postgres as market_rollups;
+    use chase_sets_pricing_repricing_evaluation_runner::postgres as evaluations;
+    use chase_sets_pricing_repricing_signal_runner::postgres as repricing;
     use chase_sets_projection_runner::postgres::job::Job;
     use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
     use chase_sets_support_request_page_runner::postgres::deadlines as support;
@@ -2888,6 +2892,26 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <market_rollups::MarketRollups as Job>::SCHEDULE.name,
                 "pricing.market-rollups-closer.run"
+            ),
+            (
+                <repricing::DriftSweep as Job>::SCHEDULE.name,
+                "pricing.repricing-drift-sweep.run"
+            ),
+            (
+                <evaluations::ActivityDigest as Job>::SCHEDULE.name,
+                "pricing.repricing-activity-digest.run"
+            ),
+            (
+                <forecasts::ForecastGrading as Job>::SCHEDULE.name,
+                "pricing.forecast-grading.run"
+            ),
+            (
+                <market_estimates::MarketEstimates as Job>::SCHEDULE.name,
+                "pricing.market-estimates-closer.run"
+            ),
+            (
+                <market_estimates::DemandCurves as Job>::SCHEDULE.name,
+                "pricing.demand-curve-closer.run"
             ),
             (
                 <feedback::AttentionDigest as Job>::SCHEDULE.name,
