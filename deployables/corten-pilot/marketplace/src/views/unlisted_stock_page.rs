@@ -14,7 +14,7 @@ use platform::{
     },
 };
 
-use super::cart_item::options;
+use super::product_options::options;
 use crate::{
     api::{StockReview, StockReviewStatus, StockView, UnlistedItem},
     app::url,
