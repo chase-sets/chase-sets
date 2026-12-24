@@ -11,7 +11,10 @@ use corten::{
     i18n::{Currency, DateStyle, Decimal, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
+use platform::{
+    buttons::{outline, primary},
+    ui::badge::{Badge, BadgeEmphasis, BadgeTone},
+};
 
 use super::EmptyState;
 use crate::{
@@ -101,7 +104,7 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
                 <h1 class={Title}>{t.connections_title()}</h1>
                 <p class={Muted}>{t.connections_description()}</p>
                 <nav class={Row} aria-label={p.channels_pages()}>
-                    <a class={(Button, Secondary)} href={url::ChannelPublications}>{t.publication_title()}</a>
+                    <a class={outline()} href={url::ChannelPublications}>{t.publication_title()}</a>
                 </nav>
             </header>
             if !screen.providers.is_empty() {
@@ -122,7 +125,7 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
                                 <p>{error}</p>
                             </div>
                         }
-                        <p class={Row}><button type="submit" class={Button}>{t.connections_connect()}</button></p>
+                        <p class={Row}><button type="submit" class={primary()}>{t.connections_connect()}</button></p>
                     </form>
                 </section>
             }
@@ -163,7 +166,7 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
                         </ul>
                         if let Some(cursor) = page.next_cursor.as_deref().filter(|c| !c.is_empty()) {
                             <p class={Row}>
-                                <a class={(Button, Secondary)} href={url::Channels { place: screen.place.next(cursor) }}>
+                                <a class={outline()} href={url::Channels { place: screen.place.next(cursor) }}>
                                     {t.connections_next()}
                                 </a>
                             </p>
@@ -187,14 +190,14 @@ fn ConnectionCard<'a>(t: ChannelsMsg, connection: &'a ChannelConnection, stock: 
             <p class={Row}>
                 if connection.provider_key == "ebay" {
                     <a
-                        class={(Button, Secondary)}
+                        class={outline()}
                         href={url::EbayConnect { place: EbayPlace::connection(&connection.connection_id) }}
                     >
                         {t.connections_open()}
                     </a>
                 } else {
                     <a
-                        class={(Button, Secondary)}
+                        class={outline()}
                         href={url::ChannelConnection { id: &connection.connection_id, place: Default::default() }}
                     >
                         {t.connections_open()}
@@ -234,10 +237,10 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                 <h1 class={Title}>{provider_word(t, &connection.provider_key)}</h1>
                 <p class={Muted}>{t.connections_connection_description()}</p>
                 <nav class={Row} aria-label={p.channels_pages()}>
-                    <a class={(Button, Secondary)} href={publication_href(&connection.connection_id)}>
+                    <a class={outline()} href={publication_href(&connection.connection_id)}>
                         {t.publication_manage()}
                     </a>
-                    <a class={(Button, Secondary)} href={url::Channels::default()}>{t.connections_back()}</a>
+                    <a class={outline()} href={url::Channels::default()}>{t.connections_back()}</a>
                 </nav>
             </header>
             if let Some(error) = &screen.error {
@@ -252,7 +255,7 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                     <p class={Strong}>{t.publication_start_title(channel)}</p>
                     <p>{t.publication_start_prompt(channel)}</p>
                     <p class={Row}>
-                        <a class={Button} href={publication_href(&connection.connection_id)}>{t.publication_start_action()}</a>
+                        <a class={primary()} href={publication_href(&connection.connection_id)}>{t.publication_start_action()}</a>
                     </p>
                 </div>
             }
@@ -263,7 +266,7 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                         {p.listing_differences_banner(pilot::ListingDifferencesBanner { count: screen.differences, channel })}
                     </p>
                     <p class={Row}>
-                        <a class={(Button, Secondary)} href={url::ChannelDifferences { id: &connection.connection_id }}>
+                        <a class={outline()} href={url::ChannelDifferences { id: &connection.connection_id }}>
                             {p.listing_differences_banner_action()}
                         </a>
                     </p>
@@ -295,7 +298,7 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                                 <form class={Inline} method="post" action={&here}>
                                     <button
                                         type="submit"
-                                        class={if *action == "disconnect" { (Button, Danger) } else { (Button, Secondary) }}
+                                        class={(outline(), (*action == "disconnect").then_some(Danger))}
                                         name={f.intent}
                                         value={*action}
                                     >
@@ -324,7 +327,7 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                             </div>
                         }
                         Some(locations) if locations.is_empty() => {
-                            <p class={Row}><a class={Button} href={url::Locations::default()}>{t.connections_locations()}</a></p>
+                            <p class={Row}><a class={primary()} href={url::Locations::default()}>{t.connections_locations()}</a></p>
                         }
                         Some(locations) => {
                             <form class={Form} method="post" action={&here}>
@@ -338,7 +341,7 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                                         </label>
                                     }
                                 </fieldset>
-                                <p class={Row}><button type="submit" class={Button}>{t.connections_activate()}</button></p>
+                                <p class={Row}><button type="submit" class={primary()}>{t.connections_activate()}</button></p>
                             </form>
                         }
                     }
@@ -438,7 +441,7 @@ pub fn ExtensionPairingPanel<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Patc
                 } else if panel.offers_pairing() {
                     <div class={Row}>
                         <form class={Inline} method="post" action={&action} data-patch>
-                            <button type="submit" class={Button}>{p.extension_pairing_pair()}</button>
+                            <button type="submit" class={primary()}>{p.extension_pairing_pair()}</button>
                         </form>
                     </div>
                 }
@@ -484,16 +487,16 @@ fn ExtensionPairingWaiting<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Render
                         data-patch
                         on:connect={js::handOff(target, trying, unfinished, elsewhere, CONNECTOR_EXTENSION_IDS, panel.id.as_str(), signal)}
                     >
-                        <button type="submit" class={Button}>{p.extension_pairing_check()}</button>
+                        <button type="submit" class={primary()}>{p.extension_pairing_check()}</button>
                     </form>
                 } else {
                     <form class={Inline} method="get" action={&action} data-patch>
-                        <button type="submit" class={Button}>{p.extension_pairing_check()}</button>
+                        <button type="submit" class={primary()}>{p.extension_pairing_check()}</button>
                     </form>
                 }
                 if panel.offers_pairing() {
                     <form class={Inline} method="post" action={&action} data-patch>
-                        <button type="submit" class={(Button, Secondary)}>{p.extension_pairing_again()}</button>
+                        <button type="submit" class={outline()}>{p.extension_pairing_again()}</button>
                     </form>
                 }
             </div>
@@ -587,7 +590,7 @@ fn SalesReads<'a>(p: Pilot, sales: &'a AutomaticSales) -> impl Render {
                 <p>{p.automatic_sales_sign_in_explain()}</p>
                 if let Some(url) = recovery {
                     <p class={Row}>
-                        <a class={(Button, Secondary)} href={url} rel="noreferrer" data-sales-recovery>
+                        <a class={outline()} href={url} rel="noreferrer" data-sales-recovery>
                             {p.automatic_sales_open_tcgplayer()}
                         </a>
                     </p>
@@ -702,9 +705,9 @@ fn OrderCheck<'a>(t: ChannelsMsg, p: Pilot, panel: &'a SalesPanel, order: &'a Or
             <form class={Row} method="post" action={url::ChannelOrdersToCheck { id: &panel.id }} data-patch>
                 <input type="hidden" name={f.order_number} value={&order.order_number}>
                 if in_check {
-                    <button type="submit" class={Button} name={f.outcome} value="record">{t.ebay_sales_record()}</button>
+                    <button type="submit" class={primary()} name={f.outcome} value="record">{t.ebay_sales_record()}</button>
                 }
-                <button type="submit" class={(Button, Secondary)} name={f.outcome} value="handled">
+                <button type="submit" class={outline()} name={f.outcome} value="handled">
                     {if in_check { t.ebay_sales_counted() } else { t.ebay_sales_done() }}
                 </button>
             </form>
@@ -861,12 +864,12 @@ fn EbaySetupPart<'a>(
                     <p>{t.ebay_setup_empty()}</p>
                     <p class={Row}>
                         <a
-                            class={(Button, Secondary)}
+                            class={outline()}
                             href={if test_account { "https://www.sandbox.ebay.com/sh/ovw" } else { "https://www.ebay.com/sh/ovw" }}
                         >
                             {t.ebay_setup_seller_hub()}
                         </a>
-                        <a class={(Button, Secondary)} href={url::inventory::Locations::default()}>{t.connections_locations()}</a>
+                        <a class={outline()} href={url::inventory::Locations::default()}>{t.connections_locations()}</a>
                     </p>
                 }
                 if needs_access {
@@ -898,7 +901,7 @@ fn EbayAuthorizeForm<'a>(t: ChannelsMsg, connection_id: Option<&'a str>, publica
             <input type="hidden" name={f.connection_id} value={connection_id.unwrap_or_default()}>
             <input type="hidden" name={f.publication} value={if publication { "true" } else { "false" }}>
             <p class={Row}>
-                <button type="submit" class={Button}>
+                <button type="submit" class={primary()}>
                     {if connection_id.is_some() { t.ebay_reauthorize() } else { t.ebay_connect() }}
                 </button>
             </p>
@@ -1010,7 +1013,7 @@ fn EbaySetupForm<'a>(t: ChannelsMsg, setup: &'a SetupScreen, connection_id: &'a 
                     if settled.is_none() {
                         <button
                             type="submit"
-                            class={(Button, Secondary)}
+                            class={outline()}
                             name={f.intent}
                             value="add-pair"
                             formnovalidate
@@ -1019,7 +1022,7 @@ fn EbaySetupForm<'a>(t: ChannelsMsg, setup: &'a SetupScreen, connection_id: &'a 
                             {t.ebay_setup_add_pair()}
                         </button>
                     }
-                    <button type="submit" class={Button} name={f.intent} value="select-setup">
+                    <button type="submit" class={primary()} name={f.intent} value="select-setup">
                         {if *active { t.ebay_setup_replace() } else { t.ebay_setup_activate() }}
                     </button>
                 </p>
@@ -1122,7 +1125,7 @@ fn EbaySalesAccess<'a>(t: ChannelsMsg, panel: &'a EbaySalesScreen) -> impl Rende
                     <input type="hidden" name={f.intent} value="authorize">
                     <input type="hidden" name={f.connection_id} value={&panel.id}>
                     <input type="hidden" name={f.publication} value="true">
-                    <button type="submit" class={Button}>{t.ebay_reauthorize()}</button>
+                    <button type="submit" class={primary()}>{t.ebay_reauthorize()}</button>
                 </form>
             }
         </div>
@@ -1194,11 +1197,11 @@ fn EbayOrdersToCheck<'a>(t: ChannelsMsg, p: Pilot, panel: &'a EbaySalesScreen) -
                             <input type="hidden" name={f.order_id} value={&order.order_id}>
                             <input type="hidden" name={f.line_item_id} value={&order.line_item_id}>
                             if order.reason == "in-check" {
-                                <button type="submit" class={Button} name={f.outcome} value="record">
+                                <button type="submit" class={primary()} name={f.outcome} value="record">
                                     {t.ebay_sales_record()}
                                 </button>
                             }
-                            <button type="submit" class={(Button, Secondary)} name={f.outcome} value="handled">
+                            <button type="submit" class={outline()} name={f.outcome} value="handled">
                                 {if order.reason == "in-check" { t.ebay_sales_counted() } else { t.ebay_sales_done() }}
                             </button>
                         </form>
@@ -1242,7 +1245,7 @@ pub fn EbayPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a EbayScreen, place: &'a
                 <h2 id="ebay-state" class={PartTitle}>{state}</h2>
                 if let Some(id) = live.filter(|_| screen.state == EbayState::Connected && screen.authorization_available) {
                     <EbayCheckPanel t={t} id={id} screen={screen.matches.as_ref()} reason={None} />
-                    <p class={Row}><a class={(Button, Secondary)} href={url::EbayNewListings { id }}>{p.ebay_new_open()}</a></p>
+                    <p class={Row}><a class={outline()} href={url::EbayNewListings { id }}>{p.ebay_new_open()}</a></p>
                 }
                 if matches!(screen.state, EbayState::Failed | EbayState::Declined) {
                     <div class={Banner} data-tone="warning" role="alert">
@@ -1274,10 +1277,10 @@ pub fn EbayPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a EbayScreen, place: &'a
                         <form class={Inline} method="post" action={&here}>
                             <input type="hidden" name={f.intent} value="disconnect">
                             <input type="hidden" name={f.connection_id} value={id}>
-                            <button type="submit" class={(Button, Secondary)}>{t.ebay_disconnect()}</button>
+                            <button type="submit" class={outline()}>{t.ebay_disconnect()}</button>
                         </form>
                     }
-                    <a class={(Button, Secondary)} href={url::Channels::default()}>{t.ebay_back()}</a>
+                    <a class={outline()} href={url::Channels::default()}>{t.ebay_back()}</a>
                 </div>
             </section>
         </div>
@@ -1314,7 +1317,7 @@ pub fn EbayCheckPanel<'a>(
                     <p><a href={matches_url(id,false)}>{t.ebay_matches_results()}</a></p>
                 }
                 <form method="post" action={matches_url(id,true)} data-patch>
-                    <button class={Button} type="submit">{t.ebay_matches_open()}</button>
+                    <button class={primary()} type="submit">{t.ebay_matches_open()}</button>
                 </form>
             }
         </div>
@@ -1343,7 +1346,7 @@ fn EbayCheck<'a>(t: ChannelsMsg, id: &'a str, check: &'a crate::ebay_matches::Ma
                 <p class={Muted}>{t.ebay_matches_background()}</p>
                 <form method="get" action={&model} data-patch on:connect={js::poll(target,signal)}>
                     if compact { <input type="hidden" name={crate::ebay_matches::Place::FIELDS.compact} value="yes"> }
-                    <button class={(Button,Secondary)} type="submit">{t.ebay_matches_refresh()}</button>
+                    <button class={outline()} type="submit">{t.ebay_matches_refresh()}</button>
                 </form>
             } else {
                 <p class={Strong} role="alert">
@@ -1359,7 +1362,7 @@ fn EbayCheck<'a>(t: ChannelsMsg, id: &'a str, check: &'a crate::ebay_matches::Ma
                     <p class={Muted}>{t.ebay_matches_progress(EbayMatchesProgress {checked:check.checked,total})}</p>
                 }
                 <form method="post" action={&model} data-patch>
-                    <button class={Button} type="submit">{t.ebay_matches_retry()}</button>
+                    <button class={primary()} type="submit">{t.ebay_matches_retry()}</button>
                 </form>
             }
             if !check.confirmation_failed { <p class={Muted}>{t.ebay_matches_paused()}</p> }
@@ -1469,7 +1472,7 @@ pub fn EbayMatchesPage<'a>(
                             </label>
                         }
                         <p class={Muted}>{t.ebay_matches_review_hold()}</p>
-                        <p class={Row}><button type="submit" class={Button}>{t.ebay_matches_confirm()}</button></p>
+                        <p class={Row}><button type="submit" class={primary()}>{t.ebay_matches_confirm()}</button></p>
                     </form>
                 }
                 if screen.pending > 0 {
@@ -1487,7 +1490,7 @@ pub fn EbayMatchesPage<'a>(
                         <input type="hidden" name={f.intent} value="manage">
                         <input type="hidden" name={f.proof} value={&screen.proof}>
                         <p class={Row}>
-                            <button type="submit" class={Button}>
+                            <button type="submit" class={primary()}>
                                 {if screen.pending == 1 { t.ebay_matches_manage_single().to_owned() } else { t.ebay_matches_manage(screen.pending).to_string() }}
                             </button>
                         </p>
@@ -1531,7 +1534,7 @@ pub fn EbayMatchesPage<'a>(
                 }
                 <p class={Muted}>{t.ebay_matches_scope()}</p>
                 if !screen.held && !screen.needs_access {
-                    <p class={Row}><a class={Button} href={url::EbayNewListings { id }}>{p.ebay_new_open()}</a></p>
+                    <p class={Row}><a class={primary()} href={url::EbayNewListings { id }}>{p.ebay_new_open()}</a></p>
                 }
             } else {
                 <div class={Banner} role="alert">
@@ -1540,7 +1543,7 @@ pub fn EbayMatchesPage<'a>(
             }
             if screen.is_none_or(|m| m.state.is_empty()) {
                 <form method="post" action={&model} data-patch>
-                    <button type="submit" class={(Button, Secondary)}>
+                    <button type="submit" class={outline()}>
                         {if screen.is_none() { t.ebay_matches_retry() } else { t.ebay_matches_open() }}
                     </button>
                 </form>
@@ -1593,7 +1596,7 @@ pub fn EbayNewListingsPage<'a>(
                         <div role="status"><h2 class={PartTitle}>{p.ebay_new_waiting(listings.waiting.count)}</h2></div>
                         <p class={Muted}>{p.ebay_new_waiting_hint()}</p>
                         <form method="get" action={&here} data-patch on:connect={js::poll(target, signal)}>
-                            <button class={(Button, Secondary)} type="submit">{p.ebay_new_refresh()}</button>
+                            <button class={outline()} type="submit">{p.ebay_new_refresh()}</button>
                         </form>
                     </section>
                 }
@@ -1601,7 +1604,7 @@ pub fn EbayNewListingsPage<'a>(
                     <form class={Section} method="post" action={&here} data-patch>
                         <h2 class={PartTitle}>{p.ebay_new_ready(listings.ready.count)}</h2>
                         <p class={Row}>
-                            <button type="submit" class={Button} name={f.listings} value={READY}>
+                            <button type="submit" class={primary()} name={f.listings} value={READY}>
                                 {p.ebay_new_list_all(listings.ready.count)}
                             </button>
                         </p>
@@ -1616,7 +1619,7 @@ pub fn EbayNewListingsPage<'a>(
                                                 <EbayNewListing p={p} item={item} />
                                                 <button
                                                     type="submit"
-                                                    class={(Button, Secondary)}
+                                                    class={outline()}
                                                     name={f.listings}
                                                     value={&item.listing_id}
                                                     aria-label={p.ebay_new_list_named(&item.title)}
@@ -1651,13 +1654,13 @@ pub fn EbayNewListingsPage<'a>(
                                     }
                                     <p class={Row}>
                                         if item.reason.as_deref() == Some("already-listed") {
-                                            <a class={(Button, Secondary)} href={matches_url(id, false)}>
+                                            <a class={outline()} href={matches_url(id, false)}>
                                                 {p.ebay_new_refused_already_action()}
                                             </a>
                                         }
                                         <button
                                             type="submit"
-                                            class={(Button, Secondary)}
+                                            class={outline()}
                                             name={f.listings}
                                             value={&item.listing_id}
                                             aria-label={p.ebay_new_retry_named(&item.title)}
@@ -1671,7 +1674,7 @@ pub fn EbayNewListingsPage<'a>(
                         <EbayNewListingsFirst p={p} group={&listings.refused} />
                         if listings.refused.count > 1 {
                             <p class={Row}>
-                                <button type="submit" class={Button} name={f.listings} value={REFUSED}>
+                                <button type="submit" class={primary()} name={f.listings} value={REFUSED}>
                                     {p.ebay_new_refused_all()}
                                 </button>
                             </p>
@@ -1696,7 +1699,7 @@ pub fn EbayNewListingsPage<'a>(
                 }
             } else {
                 <div class={Banner} data-tone="warning" role="alert"><p>{p.ebay_new_failed()}</p></div>
-                <p class={Row}><a class={Button} href={&here}>{p.ebay_new_retry()}</a></p>
+                <p class={Row}><a class={primary()} href={&here}>{p.ebay_new_retry()}</a></p>
             }
             <p class={Row}><a href={url::EbayConnect { place: EbayPlace::connection(id) }}>{p.ebay_new_back()}</a></p>
         </section>
@@ -1713,7 +1716,7 @@ fn EbayNewListingsNeed<'a>(p: Pilot, id: &'a str, needs: &'a str) -> impl Render
                     <p>{p.ebay_new_needs_access()}</p>
                     <p>
                         <a
-                            class={Button}
+                            class={primary()}
                             href={url::EbayConnect { place: EbayPlace { publication: Some("true".to_owned()), ..EbayPlace::connection(id) } }}
                         >
                             {p.ebay_new_needs_access_action()}
@@ -1728,16 +1731,16 @@ fn EbayNewListingsNeed<'a>(p: Pilot, id: &'a str, needs: &'a str) -> impl Render
                         data-patch
                         on:connect={js::poll(target, signal)}
                     >
-                        <button class={(Button, Secondary)} type="submit">{p.ebay_new_refresh()}</button>
+                        <button class={outline()} type="submit">{p.ebay_new_refresh()}</button>
                     </form>
                 }
                 "settings" => {
                     <p>{p.ebay_new_needs_settings()}</p>
-                    <p><a class={Button} href={publication_href(id)}>{p.ebay_new_needs_settings_action()}</a></p>
+                    <p><a class={primary()} href={publication_href(id)}>{p.ebay_new_needs_settings_action()}</a></p>
                 }
                 _ => {
                     <p>{p.ebay_new_needs_matches()}</p>
-                    <p><a class={Button} href={matches_url(id, false)}>{p.ebay_new_needs_matches_action()}</a></p>
+                    <p><a class={primary()} href={matches_url(id, false)}>{p.ebay_new_needs_matches_action()}</a></p>
                 }
             }
         </div>
@@ -1915,7 +1918,7 @@ fn EbayLegacyPanel<'a>(
                             <input type="checkbox" name={f.confirm_move} value="yes" required={true}>
                             <span class={Strong}>{t.ebay_matches_legacy_confirm()}</span>
                         </label>
-                        <p class={Row}><button type="submit" class={Button}>{t.ebay_matches_legacy_move()}</button></p>
+                        <p class={Row}><button type="submit" class={primary()}>{t.ebay_matches_legacy_move()}</button></p>
                     </form>
                 }
                 if staying > 0 {
@@ -1977,7 +1980,7 @@ pub fn ChannelsPending<'a>(t: ChannelsMsg, p: Pilot, words: &'a str, refresh: &'
             <div class={Banner} role="status">
                 <p>{words}</p>
             </div>
-            <p class={Row}><a class={(Button, Secondary)} href={refresh}>{p.channels_refresh()}</a></p>
+            <p class={Row}><a class={outline()} href={refresh}>{p.channels_refresh()}</a></p>
         </div>
     }
 }
@@ -2013,7 +2016,7 @@ pub fn ChannelPublicationsPage<'a>(t: ChannelsMsg, p: Pilot, connections: &'a [C
                 <h1 class={Title}>{t.publication_title()}</h1>
                 <p class={Muted}>{t.publication_description()}</p>
                 <nav class={Row} aria-label={p.channels_pages()}>
-                    <a class={(Button, Secondary)} href={url::Channels::default()}>{p.channels_connections()}</a>
+                    <a class={outline()} href={url::Channels::default()}>{p.channels_connections()}</a>
                 </nav>
             </header>
             <section class={Section} aria-labelledby="publication-connections">
@@ -2043,7 +2046,7 @@ pub fn ChannelPublicationsPage<'a>(t: ChannelsMsg, p: Pilot, connections: &'a [C
                                     }
                                 </p>
                                 <p class={Row}>
-                                    <a class={(Button, Secondary)} href={publication_href(&connection.connection_id)}>
+                                    <a class={outline()} href={publication_href(&connection.connection_id)}>
                                         {t.publication_manage()}
                                     </a>
                                 </p>
@@ -2071,7 +2074,7 @@ pub fn ChannelPublicationPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Publicat
                     <p class={Muted}>{t.publication_connection_description()}</p>
                 }
                 <p class={Row}>
-                    <a class={(Button, Secondary)} href={url::ChannelPublications}>{t.publication_back()}</a>
+                    <a class={outline()} href={url::ChannelPublications}>{t.publication_back()}</a>
                 </p>
             </header>
             <div role="status" aria-live="polite">
@@ -2086,7 +2089,7 @@ pub fn ChannelPublicationPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Publicat
                             <p>{t.publication_freshness_exhausted_description()}</p>
                             <p class={Row}>
                                 <a
-                                    class={(Button, Secondary)}
+                                    class={outline()}
                                     href={url::ChannelPublication { id: &screen.id, place: screen.place.here() }}
                                 >
                                     {t.publication_freshness_exhausted_refresh()}
@@ -2174,8 +2177,8 @@ fn ShippedMessageForm<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, detail:
                         </textarea>
                         <p class={Muted}>{t.publication_settings_shipped_message_preview("{trackingLink}")}</p>
                     </details>
-                    <button type="submit" class={Button}>{t.publication_settings_shipped_message_save()}</button>
-                    <button type="submit" name={f.reset} value="default" class={(Button, Secondary)}>
+                    <button type="submit" class={primary()}>{t.publication_settings_shipped_message_save()}</button>
+                    <button type="submit" name={f.reset} value="default" class={outline()}>
                         {t.publication_settings_shipped_message_reset()}
                     </button>
                 </fieldset>
@@ -2202,7 +2205,7 @@ fn SyncStart<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, detail: &'a Chan
                 <fieldset class={Choices} disabled={screen.disabled()}>
                     <input type="hidden" name={f.intent} value="start-sync">
                     <input type="hidden" name={f.expected_stream_version} value={detail.configuration_stream_version.to_string()}>
-                    <p class={Row}><button type="submit" class={Button}>{t.publication_start_action()}</button></p>
+                    <p class={Row}><button type="submit" class={primary()}>{t.publication_start_action()}</button></p>
                 </fieldset>
             </form>
         </section>
@@ -2344,7 +2347,7 @@ fn PublicationSettingsForm<'a>(
                             }
                         </div>
                     </details>
-                    <p class={Row}><button type="submit" class={Button}>{t.publication_settings_save()}</button></p>
+                    <p class={Row}><button type="submit" class={primary()}>{t.publication_settings_save()}</button></p>
                 </fieldset>
             </form>
         </section>
@@ -2465,7 +2468,7 @@ fn MappingReview<'a>(t: ChannelsMsg, p: Pilot, screen: &'a PublicationScreen, de
                     </ul>
                 }
                 if let Some(next) = &next {
-                    <p class={Row}><a class={(Button, Secondary)} href={next}>{t.publication_mapping_next()}</a></p>
+                    <p class={Row}><a class={outline()} href={next}>{t.publication_mapping_next()}</a></p>
                 }
             </section>
         }
@@ -2514,14 +2517,14 @@ fn Mapping<'a>(
                         >
                     </label>
                     <div class={Row} role="group" aria-label={p.channels_mapping_options(&item.source_key)}>
-                        <button type="submit" class={Button} name={f.decision} value="accept">
+                        <button type="submit" class={primary()} name={f.decision} value="accept">
                             {t.publication_mapping_accept()}
                         </button>
-                        <button type="submit" class={(Button, Danger)} name={f.decision} value="reject">
+                        <button type="submit" class={(outline(), Danger)} name={f.decision} value="reject">
                             {t.publication_mapping_reject()}
                         </button>
                         if item.review_status != "revoked" {
-                            <button type="submit" class={(Button, Secondary)} name={f.decision} value="revoke">
+                            <button type="submit" class={outline()} name={f.decision} value="revoke">
                                 {t.publication_mapping_revoke()}
                             </button>
                         }
@@ -2657,7 +2660,7 @@ fn ManualSync<'a>(
                             if can("resume-listings") {
                                 <form class={Inline} method="post" action={&write}>
                                     <input type="hidden" name={f.intent} value="resume-listings">
-                                    <button type="submit" class={Button}>{t.manual_sync_action_resume_listings()}</button>
+                                    <button type="submit" class={primary()}>{t.manual_sync_action_resume_listings()}</button>
                                 </form>
                             }
                         </div>
@@ -2730,7 +2733,7 @@ fn ManualSync<'a>(
                             if can("compose") {
                                 <form class={Inline} method="post" action={&write}>
                                     <input type="hidden" name={f.intent} value="compose">
-                                    <button type="submit" class={Button}>{t.manual_sync_action_compose()}</button>
+                                    <button type="submit" class={primary()}>{t.manual_sync_action_compose()}</button>
                                 </form>
                             }
                             if let Some(run) = run {
@@ -2777,7 +2780,7 @@ fn ManualSync<'a>(
                                     <input class={Control} name={f.file_name} required>
                                 </label>
                                 <p class={Row}>
-                                    <button type="submit" class={Button}>{t.manual_sync_action_upload_attempt()}</button>
+                                    <button type="submit" class={primary()}>{t.manual_sync_action_upload_attempt()}</button>
                                 </p>
                             </form>
                         }
@@ -2810,7 +2813,7 @@ fn ManualSync<'a>(
                                         <span class={Muted}>{hint}</span>
                                         <input class={Control} type="file" name={g.export} accept=".csv,text/csv" required>
                                     </label>
-                                    <p class={Row}><button type="submit" class={(Button, Secondary)}>{action}</button></p>
+                                    <p class={Row}><button type="submit" class={outline()}>{action}</button></p>
                                 </form>
                             }
                         }
@@ -2845,7 +2848,7 @@ fn ManualSync<'a>(
                                             <input class={Control} name={f.number_of_products} inputmode="numeric" required>
                                         </label>
                                         <p class={Row}>
-                                            <button type="submit" class={Button}>{t.manual_sync_action_verify()}</button>
+                                            <button type="submit" class={primary()}>{t.manual_sync_action_verify()}</button>
                                         </p>
                                     </form>
                                 }
@@ -2916,7 +2919,7 @@ fn StagedStatus<'a>(t: ChannelsMsg, id: &'a str, status: &'a crate::api::SellerS
                 if status.action != "none" {
                     <p class={Row}>
                         <a
-                            class={(Button, Secondary)}
+                            class={outline()}
                             data-staged-recovery-action={status.action.as_str()}
                             href={destination.as_str()}
                         >
@@ -2945,7 +2948,7 @@ fn RunForm<'a>(to: &'a str, intent: &'static str, label: &'a str, run: &'a SyncR
             <input type="hidden" name={f.intent} value={intent}>
             <input type="hidden" name={f.run_id} value={&run.run_id}>
             <input type="hidden" name={f.expected_revision} value={run.revision}>
-            <button type="submit" class={(Button, Secondary)}>{label}</button>
+            <button type="submit" class={outline()}>{label}</button>
         </form>
     }
 }

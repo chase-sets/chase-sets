@@ -167,32 +167,12 @@
   gap: var(--space-1);
   margin: 0;
 }
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--control-height);
-  padding: var(--control-py) var(--control-px);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font: inherit;
-  font-weight: 600;
-  text-decoration: none;
-  text-align: center;
-  cursor: pointer;
-}
-.secondary {
-  border-color: var(--color-border);
-  background: var(--color-surface);
-  color: var(--color-text);
-}
-/* Ending something is offered beside the page's own step, so it stays quieter than it. */
+/* Ending something is offered beside the page's own step, so it stays quieter than it: an outline
+   button with red words, which a pointer does not turn back to the text's color. */
 .danger {
-  border-color: var(--color-border);
-  background: var(--color-surface);
-  color: var(--color-danger);
+  --foreground: var(--color-danger);
+  --accent: var(--background);
+  --accent-foreground: var(--color-danger);
 }
 .area {
   min-height: 6rem;
@@ -231,11 +211,6 @@
 }
 .form {
   grid-template-columns: minmax(0, 1fr);
-}
-@media (width >= 48rem) {
-  .form > .button {
-    justify-self: start;
-  }
 }
 /* Manual sync, the fallback behind a disclosure: its summary is one line as tall as a control
    (--control-height), and what it folds keeps the card's rhythm. */
