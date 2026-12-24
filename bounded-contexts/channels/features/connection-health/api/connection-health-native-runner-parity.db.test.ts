@@ -380,7 +380,7 @@ it.skipIf(!config)(
         const { status = "active", stream = ["activated"], paired = true, ...rest } = given;
         await onBoth(
           `INSERT INTO channel_connections (connection_id,account_id,provider_key,environment,status,created_at,created_at_instant,projection_updated_at,last_stream_version)
-            VALUES ($1,'acc_'||$1,'tcgplayer','production',$2,$3,$3::timestamptz,$3::timestamptz,1)`,
+            VALUES ($1,'acc_'||$1,'tcgplayer','production',$2,$3::text,$3::text::timestamptz,$3::text::timestamptz,1)`,
           [id, status, seeded],
         );
         if (stream) {
