@@ -18,7 +18,7 @@ use platform::{
 use super::EmptyState;
 use super::{WriteForm, listing_new_page::handlers as picker, product_options::options};
 use crate::{
-    api::{InventoryItem, segment},
+    api::{InventoryItem, StockReviewStatus, UnlistedStock, segment},
     app::url,
     auth::Viewer,
     inventory_list::{CHANNELS, CreateItem, InventoryScreen, ItemFields, Outcome, SaleDraft, SaleInput, Verified},
@@ -26,6 +26,7 @@ use crate::{
     listing_new::{Catalog, Draft, OPTION},
     recovery::{Family, Status},
     text::{InventoryMsg, Msg, Pilot},
+    unlisted_stock::StockForm,
 };
 
 /// Create inventory item's form: a refused create's patch replaces it.
@@ -109,6 +110,9 @@ pub fn InventoryPage<'a>(
         if let Some(outcome) = &screen.outcome {
             <SaleOutcome t={t} outcome={outcome} verified={screen.verified} />
         }
+        if let Some(stock) = &screen.unlisted {
+            <UnlistedBanner p={p} stock={stock} can_list={screen.can_list} />
+        }
         if may_add && adding {
             <AddStock t={t} p={p} m={m} viewer={viewer} screen={screen} create={create} />
         }
@@ -125,6 +129,35 @@ pub fn InventoryPage<'a>(
         }
         if let (Some(item), Some(draft)) = (screen.selling(), sale) {
             <SaleDialog t={t} p={p} item={item} screen={screen} draft={draft} />
+        }
+    }
+}
+
+/// What is in stock and not for sale, and the way to sell it: work out prices, or back to the
+/// review already begun. Nothing when it is all for sale.
+#[component(css = InventoryPage)]
+fn UnlistedBanner<'a>(p: Pilot, stock: &'a UnlistedStock, can_list: bool) -> impl Render {
+    let working = stock.review.as_ref().map(|review| review.status).filter(|status| *status != StockReviewStatus::Completed);
+    html! {
+        if stock.unlisted.items > 0 {
+            <div class={(Notice, Unlisted)}>
+                <p class={Strong}>{p.unlisted_stock_banner(stock.unlisted.items)}</p>
+                if let Some(status) = working {
+                    <a class={(Button, Secondary)} href={url::UnlistedStock::default()}>
+                        if status == StockReviewStatus::Ready {
+                            {p.unlisted_stock_banner_review()}
+                        } else {
+                            {p.unlisted_stock_banner_working()}
+                        }
+                    </a>
+                } else if can_list {
+                    <form method="post" action={url::UnlistedStock::default()}>
+                        <button class={Button} type="submit" name={StockForm::FIELDS.intent} value="start">
+                            {p.unlisted_stock_banner_start()}
+                        </button>
+                    </form>
+                }
+            </div>
         }
     }
 }
