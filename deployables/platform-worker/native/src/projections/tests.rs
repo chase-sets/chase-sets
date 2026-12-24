@@ -2802,6 +2802,9 @@ fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
                 return Some("usr_b,usr_a".into());
             }
         }
+        if s == jobs::STRIPE_KEY {
+            return Some("fixture-key".into());
+        }
         let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
         let (group, key) = rest.rsplit_once('_')?;
         let mut contexts = jobs::JOBS
@@ -2834,12 +2837,15 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
+    use chase_sets_platform_operations_cohort_sweep_runner::postgres as cohorts;
+    use chase_sets_platform_operations_gmv_runner::postgres as gmv;
     use chase_sets_pricing_forecast_ledger_runner::postgres as forecasts;
     use chase_sets_pricing_market_estimate_runner::postgres as market_estimates;
     use chase_sets_pricing_market_rollups_runner::postgres as market_rollups;
     use chase_sets_pricing_repricing_evaluation_runner::postgres as evaluations;
     use chase_sets_pricing_repricing_signal_runner::postgres as repricing;
     use chase_sets_projection_runner::postgres::job::Job;
+    use chase_sets_settlement_liability_runner::postgres as liability;
     use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
     use chase_sets_support_request_page_runner::postgres::deadlines as support;
     assert!(jobs::registry_valid());
@@ -2886,6 +2892,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "settlement.account-linkage-closer.run"
             ),
             (
+                <liability::LiabilityReconciliation as Job>::SCHEDULE.name,
+                "settlement.liability-reconciliation.run"
+            ),
+            (
                 <market_rollups::MarketRollups as Job>::SCHEDULE.name,
                 "pricing.market-rollups-closer.run"
             ),
@@ -2916,6 +2926,14 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <support::Deadlines as Job>::SCHEDULE.name,
                 "platform-operations.support-request-deadline-sweep.run"
+            ),
+            (
+                <gmv::GmvReconciliation as Job>::SCHEDULE.name,
+                "platform-operations.gmv-reconciliation.run"
+            ),
+            (
+                <cohorts::CohortSweep as Job>::SCHEDULE.name,
+                "platform-operations.seller-compliance-cohort-sweep.run"
             ),
             (
                 <connection_health::ConnectorLiveness as Job>::SCHEDULE.name,
@@ -3033,6 +3051,31 @@ fn only_the_job_that_addresses_people_comes_with_whom() {
     assert_eq!(job_config(&edits).unwrap().jobs.len(), jobs::JOBS.len() - 1);
 }
 
+#[test]
+fn only_a_job_that_asks_stripe_comes_with_its_account() {
+    assert!(job_config(&[]).unwrap().stripe.is_some());
+    let [job] = jobs::PAID else {
+        panic!("one job asks Stripe");
+    };
+    assert!(jobs::JOBS.iter().any(|j| j.name() == *job));
+    let base = |text| job_config(&[(jobs::STRIPE_BASE, Some(text))]);
+    assert!(base("https://stripe.example.test").is_some());
+    for bad in ["", "http://stripe.example.test", "https://a@stripe.test"] {
+        assert!(base(bad).is_none(), "{bad}");
+    }
+    for bad in [None, Some(""), Some("sk test")] {
+        assert!(job_config(&[(jobs::STRIPE_KEY, bad)]).is_none(), "{bad:?}");
+    }
+    // It does not come without the job.
+    let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(job, s));
+    let mut edits: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
+    assert!(job_config(&edits).is_none());
+    edits.push((jobs::STRIPE_KEY, None));
+    assert!(job_config(&edits).unwrap().stripe.is_none());
+    edits.push((jobs::STRIPE_BASE, Some("https://stripe.example.test")));
+    assert!(job_config(&edits).is_none());
+}
+
 /// The retention job binds every context it deletes from. It is refused without
 /// one of them, and the ones nothing else works on are refused without it.
 #[test]
@@ -3055,7 +3098,9 @@ fn a_job_over_several_contexts_binds_and_attests_them_all() {
         .map(|bound| bound.split_once('=').unwrap().0)
         .collect();
     assert_eq!(named, job.contexts().chain(["control"]).collect::<Vec<_>>());
-    let further: Vec<_> = on.further().unwrap().iter().map(|(c, _)| *c).collect();
+    // Every context of the host's, in the order its groups and jobs name them.
+    let mut further: Vec<_> = on.further().unwrap().iter().map(|(c, _)| *c).collect();
+    further.sort_unstable();
     assert_eq!(further, retention::FURTHER);
 
     const AUTH: [&str; 4] = [
@@ -3120,6 +3165,7 @@ fn job_replies_count_what_was_due_ran_and_acted() {
             failed("auth.expired-sessions", Some("57014")),
             failed("pricing.captures", None),
         ],
+        amounts: Vec::new(),
     };
     assert_eq!(
         reply(Ok(Some(done.clone()))),
@@ -3131,6 +3177,21 @@ fn job_replies_count_what_was_due_ran_and_acted() {
         format!("ran 12 2 0{}\n", " a.b=-".repeat(8))
     );
     assert_eq!(reply(Ok(Some(Done::from(JobPass::NotDue)))), "not-due\n");
+
+    // What a pass measured comes last.
+    let mut measured = Done::from(JobPass::Ran {
+        due: 1,
+        ran: 1,
+        acted: 1,
+    });
+    measured.amounts = vec![
+        ("providerAvailableAmount", "248.99".into()),
+        ("driftAmount", "-1.01".into()),
+    ];
+    assert_eq!(
+        reply(Ok(Some(measured))),
+        "ran 1 1 1 providerAvailableAmount:248.99 driftAmount:-1.01\n"
+    );
 }
 
 /// A job has no checkpoint to recover, rebuild or retry a stream from.
