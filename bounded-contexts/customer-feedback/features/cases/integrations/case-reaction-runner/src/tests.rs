@@ -299,6 +299,14 @@ fn the_rules_are_the_incumbent_text() {
             "export function triageDueAt(",
             0x323a_87ab_aa70_34a8,
         ),
+        (
+            include_str!(
+                "../../../../attention/integrations/notifications/delivery-authorization.ts"
+            ),
+            "",
+            "",
+            0x5f9d_1773_ceab_29a0,
+        ),
     ];
     let changed: Vec<_> = pins
         .iter()
@@ -607,6 +615,83 @@ fn a_follow_up_outcome_is_recorded_on_a_requested_follow_up() {
     let decided = payloads(recorded("follow-up", bare, Some(&chosen)));
     assert_eq!(decided[0]["channel"], json!("sms"));
     assert_eq!(decided[0]["templateVersion"], json!(4));
+}
+
+#[test]
+fn a_follow_up_is_sent_only_as_its_case_still_asks() {
+    let (subject, web, email) = (json!("acc_1"), json!("web"), json!("email"));
+    let (first, second, version) = (json!(1), json!(2), "v1");
+    let asked = Delivery {
+        recipient: Some(&subject),
+        channel: Some(&web),
+        template: Some(&first),
+        consent_version: version,
+    };
+    let after = |events: Vec<Fact>| {
+        let mut whole = requested(json!({}));
+        whole.extend(events);
+        case(whole)
+    };
+    let held = after(vec![]);
+    assert_eq!(asked.allowed(&held), Ok(true));
+    let chosen = case(requested(json!({ "channel": "email", "templateVersion": 2 })));
+    assert_eq!(asked.allowed(&chosen), Ok(false));
+    let other = Delivery {
+        channel: Some(&email),
+        template: Some(&second),
+        ..asked
+    };
+    assert_eq!(other.allowed(&chosen), Ok(true));
+    let stranger = json!("acc_2");
+    for refused in [
+        Delivery {
+            recipient: Some(&stranger),
+            ..asked
+        },
+        Delivery {
+            recipient: None,
+            ..asked
+        },
+        Delivery {
+            channel: Some(&email),
+            ..asked
+        },
+        Delivery {
+            template: Some(&second),
+            ..asked
+        },
+        Delivery {
+            consent_version: "v2",
+            ..asked
+        },
+    ] {
+        assert_eq!(refused.allowed(&held), Ok(false), "{refused:?}");
+    }
+    let disposed = |to: &str| case_event("disposition-set", json!({ "disposition": to }));
+    for over in [
+        disposed("duplicate"),
+        disposed("spam"),
+        disposed("redacted"),
+        case_event("follow-up-consent-withdrawn", json!({})),
+        case_event("response-redacted", json!({})),
+        case_event("follow-up-sent", json!({ "deliveryReference": "ref_1" })),
+        case_event("follow-up-outcome-recorded", json!({})),
+    ] {
+        let kind = over.kind.clone();
+        assert_eq!(asked.allowed(&after(vec![over])), Ok(false), "{kind}");
+    }
+    assert_eq!(
+        asked.allowed(&after(vec![disposed("actionable")])),
+        Ok(true)
+    );
+    let unasked = case(vec![opened(json!({}))]);
+    assert_eq!(asked.allowed(&unasked), Ok(false));
+    let consent = json!({ "followUpConsent": false });
+    let without = case(vec![
+        opened(consent),
+        case_event("follow-up-requested", json!({ "recipientAccountId": "acc_1" })),
+    ]);
+    assert_eq!(asked.allowed(&without), Ok(false));
 }
 
 #[test]
