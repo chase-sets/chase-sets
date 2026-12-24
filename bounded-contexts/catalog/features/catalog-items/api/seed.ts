@@ -30,9 +30,9 @@ export async function seedCatalogItems(
 
   const requiredFieldIdsByBlueprint: Record<string, readonly FieldId[]> = {
     "pokemon-card-single": [fields["card-number"], fields["card-name"], fields.expansion, fields.rarity],
-    "pokemon-sealed-product": [fields.expansion, fields["pack-count"]],
+    "pokemon-sealed-product": [fields.expansion],
     "one-piece-card-print": [fields["card-number"], fields["card-name"], fields.set],
-    "one-piece-sealed-product": [fields.set, fields["pack-count"]],
+    "one-piece-sealed-product": [fields.set],
     "lorcana-card-print": [fields["card-number"], fields["card-name"], fields.set],
     "lorcana-sealed-product": [fields.set, fields["sealed-product-form"]],
   };

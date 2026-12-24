@@ -10,11 +10,8 @@ import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/
 import { payoutReviewHoldFactTypes } from "@chase-sets/event-core/payout-review-hold-facts";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as pricingModule } from "../../../index";
 import { buildPricingMarketTradesProjectionHandlers } from "../integrations/source/source-projection";
@@ -35,7 +32,6 @@ if (!databaseBaseUrl && process.env.CI) {
   throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
 }
 const describeDb = databaseBaseUrl ? describe : describe.skip;
-const contextNames = ["pricing"] as const;
 
 let nextStreamVersion = 0;
 function event(type: string, data: Record<string, unknown>, recordedAt: string, streamId?: string) {
@@ -49,26 +45,20 @@ function event(type: string, data: Record<string, unknown>, recordedAt: string, 
 }
 
 describeDb("pricing market-trades tape-integrity SQL persistence boundary (#4304)", () => {
-  let pools: Readonly<Record<(typeof contextNames)[number], PgTransactionalPool>>;
+  let snapshots: MultiContextTestSnapshots<"pricing"> | undefined;
+  let pools: Readonly<Record<"pricing", PgTransactionalPool>>;
 
   beforeAll(async () => {
-    const databaseUrls = createMultiContextTestDatabaseUrls(
-      databaseBaseUrl!,
-      contextNames,
-      "pricing_market_trades_integrity",
-    );
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, databaseUrls);
-    pools = createMultiContextTestPools(databaseUrls);
+    snapshots = await createMultiContextTestSnapshots(databaseBaseUrl!, "pricing_market_trades_integrity", {
+      pricing: (pool) => pool.query(composeModuleSchemaSql(pricingModule)),
+    });
   });
 
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await pools.pricing.query(composeModuleSchemaSql(pricingModule));
+    pools = await snapshots!.restore();
   });
 
-  afterAll(async () => {
-    await closeMultiContextTestPools(pools);
-  });
+  afterAll(async () => snapshots?.close());
 
   it("filters the seller before the 500-order cap and checks every line for seller, delivery and exclusion", async () => {
     const db = pools.pricing;

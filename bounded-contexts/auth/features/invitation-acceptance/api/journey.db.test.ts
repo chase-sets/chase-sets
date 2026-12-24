@@ -3,10 +3,8 @@ import { Hono } from "hono";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPgPool, type PgPoolClient, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as authModule } from "../../../index";
@@ -46,27 +44,26 @@ const token = "synthetic-invitation-token";
 const request = new Request("http://localhost/invite/ivt_invited");
 
 (base ? describe : describe.skip)("invitation-acceptance-stage-recovery", () => {
+  let snapshots: MultiContextTestSnapshots<"identity" | "auth"> | undefined;
   let pools: Readonly<Record<"identity" | "auth", PgTransactionalPool>>;
   // The platform API's separate direct Auth lock pool, capped at two connections.
   let locks: PgTransactionalPool;
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(base!, ["identity", "auth"], "invitation_acceptance_recovery");
-    await ensureMultiContextTestDatabases(base!, urls);
-    pools = createMultiContextTestPools(urls);
-    locks = createPgPool(urls.auth, { max: 2 });
+    snapshots = await createMultiContextTestSnapshots(base!, "invitation_acceptance_recovery", {
+      identity: (pool) => bootstrapContextDatabase(identityModule, pool),
+      auth: (pool) => bootstrapContextDatabase(authModule, pool),
+    });
   });
   beforeEach(async () => {
     Object.assign(invitationAttemptRollout, { active: true });
-    await resetMultiContextTestSchemas(pools);
-    await bootstrapContextDatabase(identityModule, pools.identity);
-    await bootstrapContextDatabase(authModule, pools.auth);
+    pools = await snapshots!.restore();
+    locks = createPgPool(snapshots!.databaseUrls.auth, { max: 2 });
   });
-  afterEach(() => {
+  afterEach(async () => {
     vi.unstubAllGlobals();
+    await closeMultiContextTestPools({ locks });
   });
-  afterAll(async () => {
-    if (pools) await closeMultiContextTestPools({ ...pools, locks });
-  });
+  afterAll(async () => snapshots?.close());
   async function fixture(kind: "password" | "passkey", existing: boolean, storedPassword = false) {
     const services = createAuthServices(pools.auth, { pendingRegistrationLocks: locks });
     const identity = createIdentityServices(pools.identity, {

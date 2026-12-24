@@ -38,6 +38,13 @@ describe("sandbox postage label adapter", () => {
     expect(label.providerName).toBe("sandbox-usps");
     expect(label.carrierName).toBe("USPS");
     expect(label.labelDocumentUrl).toContain("shp_test_123");
+    // Bought in one step, it can be taken back by another process, by either call.
+    const { providerShipmentId, providerLabelId, trackingIdentifier } = label;
+    const other = createSandboxPostageLabelProvider();
+    await expect(other.voidLabel({ providerShipmentId, providerLabelId, trackingIdentifier })).resolves.toMatchObject({
+      refundStatus: "submitted",
+    });
+    await expect(other.refundUspsShipment!({ providerShipmentId })).resolves.toMatchObject({ status: "submitted" });
   });
 
   it("quotes the price a purchase charges, buys a shipment once and refuses above a reviewed price", async () => {
@@ -140,6 +147,7 @@ describe("sandbox postage label adapter", () => {
     await expect(
       first.buyUspsShipment!({ ...buy, providerShipmentId: theirs.providerShipmentId }),
     ).rejects.toMatchObject({ name: "postage_provider_error" });
+    await expect(first.refundUspsShipment!(theirs)).rejects.toMatchObject({ name: "postage_provider_error" });
     await expect(first.retrieveUspsShipment!(mine)).resolves.toBeNull();
   });
 });
