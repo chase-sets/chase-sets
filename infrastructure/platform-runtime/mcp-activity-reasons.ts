@@ -39,16 +39,14 @@ const operatorAuthorityReasons = {
   "authority-unavailable": "unavailable",
 } as const satisfies Record<OperatorAuthorityDenialReason, AgentActivityReason>;
 
+// Refusals for a call without an actor or account are left out: the activity read finds calls by both.
 const deniedReasons: ReadonlyMap<string, AgentActivityReason> = new Map<string, AgentActivityReason>([
   ...Object.entries(operatorAuthorityReasons).map(([reason, code]): [string, AgentActivityReason] => [
     `operator-authority-${reason}`,
     code,
   ]),
-  ["operator-actor-required", "permission-not-granted"],
   ["operator-grant-scope-missing", "permission-not-granted"],
   ["operator-role-permission-missing", "permission-not-granted"],
-  ["An authenticated actor is required.", "permission-not-granted"],
-  ["An account-scoped actor is required.", "permission-not-granted"],
   ["MCP tool accountId must match the authenticated actor account.", "account-mismatch"],
   ["MCP resource accountId must match the authenticated actor account.", "account-mismatch"],
   ["Invalid MCP tool arguments.", "invalid-request"],
