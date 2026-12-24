@@ -156,7 +156,8 @@ fn a_row_keeps_what_google_made_of_it() {
     assert_eq!(kept, reply("get-processed-product", said));
     assert_eq!(found.destinations, json!([{ "approvedCountries": ["US"] }]));
 
-    let refused = json!({ "error": { "code": "http_500", "message": "", "providerRequestId": null } });
+    let refused =
+        json!({ "error": { "code": "http_500", "message": "", "providerRequestId": null } });
     let code = "google_shopping_diagnostics_exception";
     for (answer, response, why) in [
         (
@@ -199,10 +200,7 @@ fn a_reply_is_kept_without_its_bodies_and_in_the_room_there_is() {
     // Half of the last character fits.
     let why = error("c".repeat(201), format!("m{}", "\u{1f600}".repeat(500)));
     assert_eq!(why.code, "c".repeat(200));
-    assert_eq!(
-        why.message,
-        format!("m{}\u{fffd}", "\u{1f600}".repeat(499))
-    );
+    assert_eq!(why.message, format!("m{}\u{fffd}", "\u{1f600}".repeat(499)));
 }
 
 #[test]

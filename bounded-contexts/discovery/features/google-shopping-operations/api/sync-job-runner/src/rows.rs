@@ -61,11 +61,13 @@ impl Row {
             return Step::Leave(Outcome::Skipped);
         }
         let patched = |reason: &String| PATCHED.contains(&reason.as_str());
-        Step::Ask(if known && !reasons.is_empty() && reasons.iter().all(patched) {
-            Ask::Patch(&self.offer, &self.payload)
-        } else {
-            Ask::Insert(&self.payload)
-        })
+        Step::Ask(
+            if known && !reasons.is_empty() && reasons.iter().all(patched) {
+                Ask::Patch(&self.offer, &self.payload)
+            } else {
+                Ask::Insert(&self.payload)
+            },
+        )
     }
 }
 
