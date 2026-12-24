@@ -260,10 +260,10 @@ async function anotherWeek(pools: Pools, name: string, at: string) {
   );
   // The jobs' one column that defaults to the moment of the insert.
   for (const { context, table } of JOBS)
-    await pools[context]!.query(
-      `UPDATE ${table} SET next_eligible_at=$1::timestamptz WHERE job_id=ANY($2::text[])`,
-      [at, [name, "commit:" + name]],
-    );
+    await pools[context]!.query(`UPDATE ${table} SET next_eligible_at=$1::timestamptz WHERE job_id=ANY($2::text[])`, [
+      at,
+      [name, "commit:" + name],
+    ]);
 }
 
 async function setup(raw: PgTransactionalPool, config: Configuration) {
@@ -568,7 +568,10 @@ it.skipIf(!config)(
           await ids(inventory, "SELECT batch_id FROM inventory_import_batches WHERE status='expired' ORDER BY 1"),
         ).toEqual(["audited", "expired"]);
         expect(
-          await ids(inventory, "SELECT input_id || ' ' || reason FROM inventory_import_source_cleanup ORDER BY input_id COLLATE \"C\""),
+          await ids(
+            inventory,
+            "SELECT input_id || ' ' || reason FROM inventory_import_source_cleanup ORDER BY input_id COLLATE \"C\"",
+          ),
         ).toEqual([
           "in-audited earlier",
           "in-committed precommit-resume-window-expired",
