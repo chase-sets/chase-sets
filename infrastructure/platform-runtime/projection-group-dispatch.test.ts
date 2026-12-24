@@ -414,10 +414,7 @@ describe("multi-source group dispatch", () => {
         (f) => f.query.mockRejectedValueOnce(new Error("timeout exceeded when trying to connect")),
         { stage: "before", cause: "connect" },
       ],
-      [
-        (f) => f.query.mockRejectedValueOnce(database("57014")),
-        { stage: "before", cause: "database", code: "57014" },
-      ],
+      [(f) => f.query.mockRejectedValueOnce(database("57014")), { stage: "before", cause: "database", code: "57014" }],
       [
         (f) => f.query.mockRejectedValueOnce(database("ECONNRESET")),
         { stage: "before", cause: "database", code: "ECONNRESET" },

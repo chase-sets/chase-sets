@@ -190,7 +190,8 @@ export function describePassFailure(error: unknown, stage: PassFailure["stage"],
   if (CONNECT_TIMEOUTS.has(error.message)) return { stage, cause: "connect" };
   const code = (error as { code?: unknown }).code;
   // A SQLSTATE or a Node system error name.
-  if (typeof code === "string" && /^(?:[0-9A-Z]{5}|E[A-Z]{2,20})$/u.test(code)) return { stage, cause: "database", code };
+  if (typeof code === "string" && /^(?:[0-9A-Z]{5}|E[A-Z]{2,20})$/u.test(code))
+    return { stage, cause: "database", code };
   return { stage, cause: "error" };
 }
 
