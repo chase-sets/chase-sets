@@ -168,6 +168,15 @@ impl CreateItem {
         }
     }
 
+    /// Whether the seller has started adding stock: something searched or chosen, a refusal to put
+    /// right, or another page that sent them here for it.
+    pub fn started(&self) -> bool {
+        !self.draft.q.trim().is_empty()
+            || !matches!(self.catalog, Catalog::Idle)
+            || !self.errors.is_empty()
+            || self.return_to.is_some()
+    }
+
     /// The chosen catalog item, active, with every option it needs.
     pub fn ready(&self) -> Option<(&crate::api::CatalogItem, &crate::items::Picks)> {
         self.catalog.ready().filter(|(item, _)| item.status == "active")
@@ -285,6 +294,9 @@ pub struct InventoryScreen {
     pub verified: Option<Verified>,
     pub can_record_sale: bool,
     pub can_honor: bool,
+    /// The items did not answer: `load_error` says so, and the page claims nothing about them.
+    #[serde(skip)]
+    pub items_unread: bool,
     #[serde(skip)]
     pub place: Place,
 }
@@ -350,6 +362,7 @@ async fn render(
     create.catalog = catalog;
     let (t, p): (InventoryMsg, Pilot) = (req.t(), req.t());
     let mut slow = Vec::new();
+    let items_unread = items.is_err();
     let mut items = match items {
         Ok(items) => items,
         Err(error) if temporary(&error) => {
@@ -383,6 +396,7 @@ async fn render(
         verified,
         can_record_sale: viewer.actor.can("inventory.manage"),
         can_honor: can_honor(viewer),
+        items_unread,
         place: Place { sale: sale.as_ref().map(|s| s.item_id.clone()).or_else(|| place.sale.clone()), ..place.clone() },
     };
     // A refused form, or the picker asking the page again: only that form is drawn again, in place.

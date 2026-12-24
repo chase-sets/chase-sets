@@ -12,7 +12,8 @@ corten::script::script!(pub mod handlers = "recovery.js");
 #[derive(Id)]
 pub struct RecoveryId;
 
-/// What the last write did, as marketplace's status line says it, and the controls of a write
+/// What the last write did, as marketplace's status line says it (nothing when there is nothing to
+/// say: the line stays, empty, for the next one), and the controls of a write
 /// the page could not confirm: check again (`again`, the page with the same check), or forget it
 /// (with the script, which then loads `list`, the page without one).
 #[component(css)]
@@ -28,7 +29,7 @@ pub fn Recovery<'a>(
     let f = Check::FIELDS;
     let account = viewer.actor.account_id.as_str();
     let text = match status {
-        Status::Ready | Status::Refused(_) => t.recovery_editing(),
+        Status::Ready | Status::Refused(_) => "",
         Status::Confirmed(_) => t.recovery_succeeded(),
         Status::Uncertain(_) => t.recovery_ambiguous(),
         Status::Reauth(_) => t.recovery_reauth(),
