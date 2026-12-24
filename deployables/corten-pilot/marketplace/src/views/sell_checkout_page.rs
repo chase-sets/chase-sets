@@ -478,7 +478,9 @@ fn Summary<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen, total: &'a Mone
                         </p>
                         if let Some(listing) = estimate.and_then(|e| e.listing.as_ref()) {
                             if let Some(price) = platform::money::cents(&listing.price_amount) {
-                                <p class={Hint}>{t.route_estimate_line_listing(dollars(t, price), listing.quantity)}</p>
+                                <p class={Hint}>
+                                    {t.route_estimate_line_listing(crate::text::sell_checkout_msg::RouteEstimateLineListing { quantity: listing.quantity, price: &dollars(t, price) }).to_string()}
+                                </p>
                             }
                         }
                     </li>
