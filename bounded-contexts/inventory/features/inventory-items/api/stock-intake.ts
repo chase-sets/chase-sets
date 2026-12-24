@@ -143,11 +143,8 @@ export function createStockIntakeServices(
       const ids = [...new Set(catalogItemIds)];
       assert(ids.length <= MAX_STOCK_INTAKE_LINES, `Ask for at most ${MAX_STOCK_INTAKE_LINES} cards at a time.`);
       if (ids.length === 0) return [];
-      const [items, stock] = await Promise.all([
-        readIntakeCatalogItems(deps.db, ids),
-        sumStockByProduct(deps.db, accountId, ids),
-      ]);
-      return ids.flatMap((catalogItemId) => {
+      const items = await readIntakeCatalogItems(deps.db, ids);
+      const cards = ids.flatMap((catalogItemId) => {
         const item = items.get(catalogItemId);
         if (item?.status !== "active") return [];
         const choices = stockIntakeSelections(item.product_schema).map(({ option, selectedOptions }) => {
@@ -157,14 +154,23 @@ export function createStockIntakeServices(
             selection: selectedOptions,
           });
           return {
+            productId: product.productId,
             code: option?.code ?? null,
             label: option ? getOptionLabel(option) : null,
             selectedOptions: product.selection,
-            onHand: stock.get(product.productId) ?? 0,
           };
         });
         return [{ catalogItemId, choices }];
       });
+      const stock = await sumStockByProduct(
+        deps.db,
+        accountId,
+        cards.flatMap(({ choices }) => choices.map(({ productId }) => productId)),
+      );
+      return cards.map(({ catalogItemId, choices }) => ({
+        catalogItemId,
+        choices: choices.map(({ productId, ...choice }) => ({ ...choice, onHand: stock.get(productId) ?? 0 })),
+      }));
     },
     intakeStock: async (params, context) => {
       const { accountId, storageLocationId, lines } = params;

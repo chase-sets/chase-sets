@@ -102,7 +102,7 @@ function setup(held: readonly { product_id: string; item_id: string }[] = [], st
     adjustItem: adjustItem as never,
     itemExists: async (itemId) => known.has(itemId),
   });
-  return { services, createItem, adjustItem };
+  return { services, query, createItem, adjustItem };
 }
 const boxProduct = "cat_box::";
 const context = {} as never;
@@ -116,7 +116,8 @@ const box = { catalogItemId: "cat_box", selectedOptions: [], quantity: 2 };
 
 describe("counting cards in", () => {
   it("reads each active card once, with the copies already held", async () => {
-    const cards = await setup().services.readIntakeCards("acc_seller", [
+    const { services, query } = setup();
+    const cards = await services.readIntakeCards("acc_seller", [
       "cat_box",
       "cat_draft",
       "cat_single",
@@ -129,6 +130,10 @@ describe("counting cards in", () => {
       ["near-mint", 0],
       ["damaged", 0],
     ]);
+    // Asked for by Product, which is indexed, so a large store does not read all its stock for one page.
+    const [sql, values] = query.mock.calls.find(([text]) => text.includes("SUM(total_quantity)"))!;
+    expect(sql).toContain("product_id = ANY($2::text[])");
+    expect(values![1]).toEqual([boxProduct, expect.stringContaining("Near Mint"), expect.stringContaining("Damaged")]);
   });
 
   it("creates new stock and adds to stock that is already there", async () => {
