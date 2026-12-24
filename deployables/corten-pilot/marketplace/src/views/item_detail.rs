@@ -48,7 +48,9 @@ corten::script::script!(pub mod analytics = "rail_analytics.js");
 corten::script::script!(pub mod book_choices = "item_book_choices.js");
 
 /// Add to List, beside the item's title.
-const SAVE: Button = Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm };
+const fn small() -> Button {
+    Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }
+}
 
 /// A rail form with one set of analytics labels, whichever button sends it.
 const ONE_WAY: [&str; 0] = [];
@@ -2180,11 +2182,11 @@ fn SaveToList<'a>(
                 if let Some((Some(message), _)) = refused {
                     <p class={Error} role="alert">{message}</p>
                 }
-                <button type="submit" class={SAVE} aria-label={&accessible}>{t.saved_button()}</button>
+                <button type="submit" class={small()} aria-label={&accessible}>{t.saved_button()}</button>
             </form>
         } else if opens {
             <div class={Save}>
-                <button type="button" class={SAVE} command="show-modal" commandfor={SaveToListId} aria-label={&accessible}>
+                <button type="button" class={small()} command="show-modal" commandfor={SaveToListId} aria-label={&accessible}>
                     {t.saved_button()}
                 </button>
                 <SaveDialog

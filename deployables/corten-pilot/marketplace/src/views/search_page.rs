@@ -44,10 +44,14 @@ use crate::{
 corten::script::script!(pub mod handlers = "search.js");
 
 /// A shelf's way on, as text a button's height.
-const LINK: Button = Button { variant: ButtonVariant::Link, size: ButtonSize::Md };
+const fn link() -> Button {
+    Button { variant: ButtonVariant::Link, size: ButtonSize::Md }
+}
 
 /// One mark in a square, without a fill of its own.
-const MARK: Button = Button { variant: ButtonVariant::Ghost, size: ButtonSize::Icon };
+const fn mark() -> Button {
+    Button { variant: ButtonVariant::Ghost, size: ButtonSize::Icon }
+}
 
 /// The form every choice is in.
 #[derive(Id)]
@@ -505,7 +509,7 @@ fn WordsBox<'a>(t: SearchMsg, terms: &'a Terms, home: bool, placeholder: &'a str
                 type="submit"
                 form={SearchFormId}
                 formaction={home.then(|| Place::Search.href(&Terms::default()))}
-                class={(MARK, Submit)}
+                class={(mark(), Submit)}
                 data-keep-place
             >
                 <span class={SubmitIcon} aria-hidden="true"><Icon glyph={platform::glyphs::CHEVRON_RIGHT} /></span>
@@ -1013,7 +1017,7 @@ fn Shelf<'a>(t: SearchMsg, shelf: &'a HomeShelf) -> impl Render {
                         <h2 id="home-arrivals-heading" class={ResultsTitle}>{t.home_new_arrivals()}</h2>
                         <p class={Muted}>{t.home_new_arrivals_description()}</p>
                     </div>
-                    <a class={LINK} href={&newest}>{t.home_browse_all_new_arrivals()}</a>
+                    <a class={link()} href={&newest}>{t.home_browse_all_new_arrivals()}</a>
                 </div>
                 <ItemCards t={t} items={&shelf.arrivals} action={t.home_view_item()} from={Some(t.home_from())} />
             </section>
@@ -1091,7 +1095,7 @@ fn ItemCard<'a>(t: SearchMsg, item: &'a SearchItem, index: usize, action: &'a st
                         <span class={Strong}>{price}</span>
                     </p>
                 }
-                <p class={Intents}><a class={LINK} href={&href}>{action}</a></p>
+                <p class={Intents}><a class={link()} href={&href}>{action}</a></p>
             </div>
         </li>
     }
@@ -1342,7 +1346,7 @@ fn SaveItem<'a>(i: ItemMsg, identity: &'a str, action: &'a str, address: &'a [(S
             }
             <input type="hidden" name={saving::field::PREPARE} value="1">
             <input type="hidden" name={saving::field::FROM} value={from}>
-            <button type="submit" class={MARK} aria-label={&i.saved_accessible(identity).to_string()}>
+            <button type="submit" class={mark()} aria-label={&i.saved_accessible(identity).to_string()}>
                 <Icon glyph={platform::glyphs::HEART} />
                 <span class={VisuallyHidden {}}>{i.saved_button()}</span>
             </button>
