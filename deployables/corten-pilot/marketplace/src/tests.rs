@@ -10326,6 +10326,9 @@ async fn the_shipments_sign_in_and_need_fulfillment_view() {
     let (status, headers, _) = pilot.send(get("/account/shipments/shp_done", None)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(headers["location"].to_str().unwrap(), "/sign-in?returnTo=%2Faccount%2Fshipments%2Fshp_done");
+    let (status, headers, _) = pilot.send(get("/account/sales/shipments/shp_done", None)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["location"].to_str().unwrap(), "/sign-in?returnTo=%2Faccount%2Fsales%2Fshipments%2Fshp_done");
     for page in
         ["/account/shipments", "/account/sales/shipments/shp_done", "/account/sales/shipments/packing-slips?shipmentIds=shp_done"]
     {
@@ -11391,7 +11394,7 @@ async fn the_packing_page_shows_the_lock_progress_lines_and_finish_only_once_eve
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
     assert!(shown.contains("Seller Pack shipment Order ORD-D116ACF7 for Collector Zero."), "{shown}");
-    assert!(shown.contains("Order changes locked while packing Started 10/24/2026, 3:00 PM UTC."), "{shown}");
+    assert!(shown.contains("Order changes are locked Started 10/24/2026, 3:00 PM UTC."), "{shown}");
     assert!(shown.contains("2 of 3 items packed 67%"), "{shown}");
     assert!(shown.contains("Charizard Raw Near Mint ×2 1 of 2 packed"), "{shown}");
     assert!(shown.contains("Check every item before you finish packing."), "{shown}");
@@ -14832,7 +14835,7 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
         "Charizard Draft English Shipping size missing",
         "Raw Near Mint",
         "1 photo",
-        "$399.99 You get $359.99 each after a $40.00 sales fee You put up to 2.5% of the price toward shipping and order protection",
+        "$399.99 You get $359.99 each after a $40.00 sales fee, before shipping You put up to 2.5% of the price toward shipping and order protection",
         "Location Main shelf",
         "Page 1 of 3",
         "Locked sales fees 1 listing",
@@ -16416,6 +16419,12 @@ async fn the_inventory_list_pages_and_a_slow_read_says_so() {
     assert_eq!(status, StatusCode::OK);
     assert!(text(&html).contains("Inventory items are taking longer than expected."), "{html}");
     assert!(!html.contains("Nothing in stock yet"), "it does not know: {html}");
+
+    // Locations that did not answer are not missing ones.
+    let (status, _, html) = pilot.send(get(INVENTORY_SCREEN, Some("stock_dark"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(text(&html).contains("Storage locations are taking longer than expected."), "{html}");
+    assert!(hrefs(&html, "Add a location").is_empty(), "{html}");
 }
 
 #[tokio::test]
@@ -24505,6 +24514,9 @@ async fn the_confirmation_waits_for_its_write_and_says_when_it_was_not_saved() {
     let page = text(&html);
     assert!(page.contains("Listings published") && page.contains("No offers were accepted."), "{page}");
     assert!(!page.contains("Sale confirmed"), "{page}");
+    assert!(page.contains("View your listings") && !page.contains("View sales"), "{page}");
+    assert!(page.contains("When a listing sells, the order shows up in your sales."), "{page}");
+    assert!(!page.contains("We will update labels"), "nothing is on its way yet: {page}");
 
     // Neither happened, and it says so.
     let (status, _, html) = pilot.send(get("/checkout/sell/session/chk_kept/confirmation", Some("trader"))).await;
@@ -24512,6 +24524,8 @@ async fn the_confirmation_waits_for_its_write_and_says_when_it_was_not_saved() {
     let page = text(&html);
     assert!(page.contains("Nothing was sold or listed"), "{page}");
     assert!(!page.contains("Sale confirmed") && !page.contains("Listings published"), "{page}");
+    assert!(page.contains("Back to Sell List"), "{page}");
+    assert!(!page.contains("View sales") && !page.contains("Next steps"), "nothing follows from it: {page}");
 
     let (status, headers, _) = pilot.send(get("/checkout/sell/session/chk_none/confirmation", Some("trader"))).await;
     assert_eq!(status, StatusCode::SEE_OTHER);

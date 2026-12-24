@@ -241,7 +241,7 @@
   "route.selected.offer.missing.detail": "{itemTitle}: selected offer is missing.",
   "attempt.confirming": "Confirming this Sell List action. Do not submit it again.",
   "attempt.ambiguous": "This action could not be confirmed. Try it again to finish it. Nothing is done twice, and other changes wait until then.",
-  "attempt.partial": "This action completed only partly. Check each result, then try again to finish the rest.",
+  "attempt.partial": "This action completed only partly. Check each result before you try again.",
   "attempt.failed_safe": "This action was refused. Nothing was changed.",
   "attempt.retry": "Try this action again",
   "coverage.min-photo-count-unmet": "Add more photos to meet the required number of evidence images.",

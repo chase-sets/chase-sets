@@ -602,7 +602,7 @@
   "seller_listings": {
     "one_photo": "1 photo",
     "one_fee_lock": "1 listing",
-    "net_after_fee": "You get {net} each after a {fee} sales fee",
+    "net_after_fee": "You get {net} each after a {fee} sales fee, before shipping",
     "up_to": "Up to {quantity}",
     "left_in_stock": "{quantity} left in stock",
     "all_in_stock": "All in stock",
@@ -631,7 +631,9 @@
     "partial": "Partly completed",
     "conflict": "Not applied",
     "unconfirmed": "Not confirmed",
-    "not_sent": "Not sent"
+    "not_sent": "Not sent",
+    "view_listings": "View your listings",
+    "listing_next": "When a listing sells, the order shows up in your sales."
   },
   "submitted_offers": {
     "choose": "Check the Offers to change first.",
