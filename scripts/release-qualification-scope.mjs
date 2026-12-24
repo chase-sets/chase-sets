@@ -280,6 +280,7 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "catalog-staging-count-preparation.yml": "release",
     "catalog-staging-provider-uat.yml": "release",
     "checkout-order-readiness-trace.yml": "ci",
+    "codeql.yml": "ci",
     "collections-anonymous-owner-redaction.yml": "release",
     "collections-cutover-authority-capture.yml": "ci",
     "corten-pilot.yml": "ci",

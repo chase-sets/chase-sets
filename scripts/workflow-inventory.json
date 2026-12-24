@@ -1753,6 +1753,117 @@
       "secretReferences": []
     },
     {
+      "file": ".github/workflows/codeql.yml",
+      "name": "CodeQL",
+      "triggers": ["pull_request", "push", "schedule", "workflow_dispatch"],
+      "permissions": {},
+      "concurrency": null,
+      "jobs": [
+        {
+          "id": "analyze",
+          "name": "Analyze (${{ matrix.language }})",
+          "needs": [],
+          "if": null,
+          "uses": null,
+          "runsOn": "ubuntu-latest",
+          "timeoutMinutes": 30,
+          "environment": null,
+          "permissions": {
+            "contents": "read",
+            "security-events": "write"
+          },
+          "strategyKeys": ["fail-fast", "matrix"],
+          "outputs": null,
+          "steps": [
+            {
+              "id": null,
+              "name": null,
+              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+              "run": false,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Initialize CodeQL",
+              "uses": "github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c",
+              "run": false,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Analyze",
+              "uses": "github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c",
+              "run": false,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            }
+          ],
+          "secretReferences": []
+        },
+        {
+          "id": "analyze-rust",
+          "name": "Analyze (rust)",
+          "needs": [],
+          "if": "${{ github.event_name != 'pull_request' }}",
+          "uses": null,
+          "runsOn": "ubuntu-latest",
+          "timeoutMinutes": 100,
+          "environment": null,
+          "permissions": {
+            "contents": "read",
+            "security-events": "write"
+          },
+          "strategyKeys": [],
+          "outputs": null,
+          "steps": [
+            {
+              "id": null,
+              "name": null,
+              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+              "run": false,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Initialize CodeQL",
+              "uses": "github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c",
+              "run": false,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": "analyze",
+              "name": "Analyze",
+              "uses": "github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c",
+              "run": false,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Report an unfinished analysis",
+              "uses": null,
+              "run": true,
+              "if": "${{ failure() && steps.analyze.outcome == 'failure' }}",
+              "outputReferences": [],
+              "artifact": null
+            }
+          ],
+          "secretReferences": []
+        }
+      ],
+      "secretReferences": []
+    },
+    {
       "file": ".github/workflows/collections-anonymous-owner-redaction.yml",
       "name": "Collections Anonymous Owner Redaction",
       "triggers": ["workflow_dispatch"],

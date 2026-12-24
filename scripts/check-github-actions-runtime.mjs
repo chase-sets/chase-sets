@@ -17,6 +17,8 @@ const minimumNode24ActionVersions = new Map([
   ["actions/upload-artifact", "v7.0.0"],
   ["digitalocean/action-doctl", "v2.5.2"],
   ["docker/setup-buildx-action", "v4.0.0"],
+  ["github/codeql-action/analyze", "v4.39.7"],
+  ["github/codeql-action/init", "v4.39.7"],
   ["hashicorp/setup-terraform", "v4.0.0"],
   ["pnpm/action-setup", "v6.0.0"],
 ]);
