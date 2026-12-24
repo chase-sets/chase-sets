@@ -1621,7 +1621,7 @@ pub mod url {
         #[route("/account/offers/matches/live", get = crate::offer_matches::live)]
         pub struct OfferMatchesLive;
 
-        /// A match, and its writes: Add selected offer to Sell List (and Accept offer match) and
+        /// A match, and its writes: Add to Sell List and
         /// Decline.
         #[route("/account/offers/matches/{id}", get = crate::offer_matches::page, post = crate::offer_matches::write)]
         pub struct OfferMatch<'a> {

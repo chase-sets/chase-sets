@@ -288,7 +288,7 @@ fn ListItem<'a>(t: ReviewsMsg, p: Pilot, screen: &'a ReviewsScreen, review: &'a 
 
 /// A review (`ReviewCard`): who wrote it, its rating, how it counts, what it says, the account's
 /// reply, and Report review while it may be reported. The summary names the author alone and says
-/// the order was verified; a list says who wrote it and whom it reviews, with its status.
+/// the order was verified; a list says who wrote it, whom it reviews and whether it is public yet.
 #[component(css = ReviewsPage)]
 fn ReviewCard<'a>(
     t: ReviewsMsg,
@@ -324,10 +324,8 @@ fn ReviewCard<'a>(
             </div>
             if list {
                 <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
-                    <p class={Muted}>{t.list_verified_order()}</p>
                     <p class={Muted}>{t.list_reviewed_account()}{subject}</p>
                     <p class={Inline}>
-                        <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>{&review.status}</span>
                         if review.revealed_at.is_none() {
                             <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
                                 {t.list_pending_reveal()}
@@ -599,7 +597,7 @@ pub fn ReviewPage<'a>(t: ReviewsMsg, p: Pilot, screen: &'a ReviewScreen) -> impl
 }
 
 /// The review's card on its own page: who wrote it in which role, whom it reviews, its badges
-/// (status, pending, paused, context only, redacted), how it counts, what it says, the reply, and
+/// (pending, paused, context only, redacted), how it counts, what it says, the reply, and
 /// Report review.
 #[component(css = ReviewsPage)]
 fn DetailCard<'a>(t: ReviewsMsg, p: Pilot, screen: &'a ReviewScreen, action: &'a str) -> impl Render {
@@ -621,7 +619,6 @@ fn DetailCard<'a>(t: ReviewsMsg, p: Pilot, screen: &'a ReviewScreen, action: &'a
                 <p class={Muted}>{t.detail_author_role()}{&review.author_role}</p>
                 <p class={Muted}>{t.detail_reviewed_account()}{subject}</p>
                 <p class={Inline}>
-                    <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>{&review.status}</span>
                     if review.revealed_at.is_none() {
                         <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
                             {t.detail_pending_reveal()}

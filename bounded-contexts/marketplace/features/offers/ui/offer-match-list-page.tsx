@@ -5,7 +5,6 @@ import {
   Form,
   AccountReputationSummary,
   Badge,
-  Banner,
   Button,
   Card,
   DataTable,
@@ -26,6 +25,7 @@ import { InventoryOfferMatchAction } from "./inventory-offer-match-action";
 import { useOfferMatchDeclineAttemptIds } from "./offer-match-decline-attempt-provider";
 import { OfferMatchSellListSnapshotFields } from "./offer-match-sell-list-snapshot-fields";
 import { formatPriceGap } from "./price-gap";
+import { submittedOfferStatusLabel } from "./submitted-offer-lifecycle";
 
 function statusTone(status: string) {
   switch (status) {
@@ -85,10 +85,6 @@ export function MarketplaceOfferMatchListPage({
           { label: t("marketplace.features.offers.ui.offerMatchListPage.ready.to.accept"), value: fulfillableCount },
           { label: t("marketplace.features.offers.ui.offerMatchListPage.at.or.above.ask"), value: atOrAboveAskCount },
           { label: t("marketplace.features.offers.ui.offerMatchListPage.best.match"), value: bestMatchPercentage },
-          {
-            label: t("marketplace.features.offers.ui.offerMatchListPage.source.list"),
-            value: t("marketplace.features.offers.ui.offerMatchListPage.checkout.sell.list"),
-          },
         ]}
       />
 
@@ -111,12 +107,6 @@ export function MarketplaceOfferMatchListPage({
       <PageSection title={t("marketplace.features.offers.ui.offerMatchListPage.sell.list")}>
         <Card elevation="tinted">
           <Stack gap={3}>
-            <Banner
-              title={t("marketplace.features.offers.ui.offerMatchListPage.checkout.sell.list")}
-              description={t(
-                "marketplace.features.offers.ui.offerMatchListPage.offer.matches.source.checkout.sell.list",
-              )}
-            />
             <Text tone="secondary" size="sm">
               {t("marketplace.features.offers.ui.offerMatchListPage.add.selected.offers.then.review")}
             </Text>
@@ -239,7 +229,7 @@ export function MarketplaceOfferMatchListPage({
               header: t("marketplace.features.offers.ui.offerMatchListPage.status"),
               cell: (row) => (
                 <Stack gap={1}>
-                  <Badge tone={statusTone(row.status)}>{row.status}</Badge>
+                  <Badge tone={statusTone(row.status)}>{submittedOfferStatusLabel(row.status)}</Badge>
                   {row.fill_source === "inventory" ? (
                     row.managed_status ? (
                       <Badge tone="warning">{t(`marketplace.marketFollowing.seller.${row.managed_status}`)}</Badge>
