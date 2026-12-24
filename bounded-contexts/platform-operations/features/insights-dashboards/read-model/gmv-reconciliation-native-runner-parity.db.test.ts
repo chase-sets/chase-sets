@@ -456,4 +456,36 @@ it.skipIf(!config)(
 );
 
 // What the native job read as due, ran and recorded; what the incumbent counted; the runs the native one recorded.
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "a-contended=contended",
+  "a-empty=ran 1 1 1 | processed 1 | 0.00 0.00 0.00 none ok",
+  "a-again=not due | processed 0 | ",
+  "a-shorter=not due",
+  "b-month=ran 1 1 1 | processed 1 | 1000.00 950.00 50.00 0.0500 ok",
+  "b-same=ran 1 1 1 | processed 1 | 1000.00 950.00 50.00 0.0500 ok",
+  "c-equal=ran 1 1 1 | processed 1 | 1000.00 1000.00 0.00 0.0000 ok",
+  "c-above=ran 1 1 1 | processed 1 | 1000.00 1000.01 -0.01 0.0000 drift-alarm",
+  "c-far-above=ran 1 1 1 | processed 1 | 0.10 999.99 -999.89 -9998.9000 drift-alarm",
+  "c-below=ran 1 1 1 | processed 1 | 1000.00 600.00 400.00 0.4000 ok",
+  "c-far-below=ran 1 1 1 | processed 1 | 1000.00 599.99 400.01 0.4000 drift-alarm",
+  "c-unsold=ran 1 1 1 | processed 1 | 1000.00 0.00 1000.00 1.0000 drift-alarm",
+  "c-tie=ran 1 1 1 | processed 1 | 32.00 31.00 1.00 0.0313 ok",
+  "c-tie-above=ran 1 1 1 | processed 1 | 32.00 33.00 -1.00 -0.0313 drift-alarm",
+  "c-double=ran 1 1 1 | processed 1 | 0.30 0.10 0.20 0.6667 drift-alarm",
+  "c-large=ran 1 1 1 | processed 1 | 999999999999.99 9999999999.99 990000000000.00 0.9900 drift-alarm",
+  "c-no-trades=ran 1 1 1 | processed 1 | 0.00 10.00 -10.00 none drift-alarm",
+  "c-not-a-number=ran 1 1 1 | processed 1 | NaN 1.00 NaN NaN ok",
+  "d-ratio-too-large=item refused | failed | ",
+  "d-total-too-large=source refused | failed | ",
+  "e-no-pricing=source refused | failed | ",
+  "e-no-settlement=source refused | failed | ",
+  "e-back=ran 1 1 1 | processed 1 | 100.00 95.00 5.00 0.0500 ok",
+  "e-held=source refused",
+  "e-held-news=",
+  "e-released=ran 1 1 1 | processed 1 | 100.00 95.00 5.00 0.0500 ok",
+  "f-native=ran 1 1 1",
+  "f-incumbent-waits=processed 0",
+  "f-incumbent=processed 1",
+  "f-native-waits=not due",
+  "f-news=100.00 95.00 5.00 0.0500 ok; 100.00 95.00 5.00 0.0500 ok",
+];
