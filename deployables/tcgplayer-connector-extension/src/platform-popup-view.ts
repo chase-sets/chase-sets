@@ -86,11 +86,11 @@ export function readCatalog(send: (message: { action: "status"; environment: str
 
 /** What the operator reads for each kind of failed check for work, or failed work. */
 export const catalogFailureMessages: Readonly<Record<OperatorFailureCode, string>> = {
-  "poll-unavailable": "Chase Sets couldn't be reached, so no work was picked up.",
+  "poll-unavailable": "Chase Sets wasn't available, so no work was picked up.",
   "poll-refused": "Chase Sets refused the check for work.",
   "poll-invalid-response": "The answer from Chase Sets couldn't be read. The extension may need an update.",
   "poll-exception": "The extension hit a problem while checking for work.",
-  "dispatch-unavailable": "The result couldn't be sent to Chase Sets.",
+  "dispatch-unavailable": "Chase Sets didn't confirm it received the result.",
   "dispatch-refused": "Chase Sets didn't accept the result.",
   "dispatch-expired":
     "The request ran out of time before a result was sent. Check this computer's clock if it keeps happening.",

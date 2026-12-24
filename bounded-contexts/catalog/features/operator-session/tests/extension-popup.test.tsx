@@ -85,7 +85,7 @@ describe("TCGplayer SetNames popup states", () => {
     );
     await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
     const [poll, work] = screen.getAllByRole("alert").map((alert) => alert.textContent);
-    expect(poll).toMatch(/2026.*: Chase Sets couldn't be reached, so no work was picked up\.$/);
+    expect(poll).toMatch(/2026.*: Chase Sets wasn't available, so no work was picked up\.$/);
     expect(work).toMatch(/2026.*: The extension hit a problem while doing the work, so there is no result\.$/);
     fireEvent.change(screen.getByLabelText("Environment"), { target: { value: "production" } });
     await waitFor(() => expect(request).toHaveBeenLastCalledWith({ action: "status", environment: "production" }));

@@ -19,12 +19,12 @@ export const catalogOperatorExtensionEnglishTranslations = {
   "catalog.operatorExtension.re-pair-required": "The grant is no longer valid. Pair again with a new grant.",
   "catalog.operatorExtension.upgrade-required": "Update required. Saved state has not been changed.",
   "catalog.operatorExtension.failureAt": "{time}: {message}",
-  "catalog.operatorExtension.failure.poll-unavailable": "Chase Sets couldn't be reached, so no work was picked up.",
+  "catalog.operatorExtension.failure.poll-unavailable": "Chase Sets wasn't available, so no work was picked up.",
   "catalog.operatorExtension.failure.poll-refused": "Chase Sets refused the check for work.",
   "catalog.operatorExtension.failure.poll-invalid-response":
     "The answer from Chase Sets couldn't be read. The extension may need an update.",
   "catalog.operatorExtension.failure.poll-exception": "The extension hit a problem while checking for work.",
-  "catalog.operatorExtension.failure.dispatch-unavailable": "The result couldn't be sent to Chase Sets.",
+  "catalog.operatorExtension.failure.dispatch-unavailable": "Chase Sets didn't confirm it received the result.",
   "catalog.operatorExtension.failure.dispatch-refused": "Chase Sets didn't accept the result.",
   "catalog.operatorExtension.failure.dispatch-expired":
     "The request ran out of time before a result was sent. Check this computer's clock if it keeps happening.",
