@@ -410,7 +410,7 @@
           "address": "/account/inventory/imports",
           "session": "seller",
           "heading": "Inventory import",
-          "shows": "Latest batch",
+          "shows": "Latest import",
           "action": "Check rows"
         },
         "empty": {
