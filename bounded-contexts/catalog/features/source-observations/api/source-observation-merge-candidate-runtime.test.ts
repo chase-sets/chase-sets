@@ -2214,8 +2214,21 @@ describe("large sets with old provider payloads", () => {
         externalCatalogItemReferences: [{ providerKey: "tcgplayer", externalKey: "product:14900" }],
       },
     } as SourceObservationListRow;
+    const magic = scryfall.normalized as SourceObservationMagicCardPrintNormalized;
+    const unreviewed = {
+      ...next,
+      observation_id: "obs_scryfall_tsp_158",
+      external_key: "card:scryfall-158",
+      normalized: {
+        ...magic,
+        name: "Gemhide Sliver",
+        cardNumber: "158",
+        mergeIdentity: { ...magic.mergeIdentity, printedProductName: "Gemhide Sliver", collectorNumber: "158" },
+      },
+    } as SourceObservationListRow;
     await recordSourceObservation(harness, next);
-    harness.rows.splice(0, harness.rows.length, mtgjson, next);
+    await recordSourceObservation(harness, unreviewed);
+    harness.rows.splice(0, harness.rows.length, mtgjson, next, unreviewed);
 
     const { eventStore } = harness.deps;
     const read = eventStore.readStream.bind(eventStore);
@@ -2226,7 +2239,7 @@ describe("large sets with old provider payloads", () => {
       return events;
     });
     const progress: unknown[] = [];
-    const result = await runtime.persistCatalogMergeCandidatesFromObservations([next], context, {
+    const result = await runtime.persistCatalogMergeCandidatesFromObservations([next, unreviewed], context, {
       preserveTerminalProviderReplays: true,
       onProgress: (step) => void progress.push(step),
     });
@@ -2234,6 +2247,8 @@ describe("large sets with old provider payloads", () => {
     // The references of both members were read, so the decision is the one the full histories give.
     expect(result.reviewedEvidenceChangedCandidateIds).toEqual([candidateId]);
     expect(result.reviewedCatalogItemReferenceRefreshesPendingApplication).toBe(1);
+    // The new card has no review to compare, so it is not part of the progress.
+    expect(result.candidates).toHaveLength(2);
     expect(progress).toEqual([{ stage: "comparing-reviewed-candidates", completed: 1, total: 1 }]);
     const mtgjsonStream = sourceObservationStreamId(mtgjson.observation_id);
     const stored = JSON.stringify(harness.streams.get(mtgjsonStream)).length;

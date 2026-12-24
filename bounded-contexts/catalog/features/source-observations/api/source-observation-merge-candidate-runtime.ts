@@ -304,16 +304,18 @@ export function createSourceObservationMergeCandidateRuntime({
     const reviewedCatalogItemReferenceRefreshes: ReviewedCatalogItemReferenceRefresh[] = [];
     let reviewedCatalogItemReferenceRefreshesPendingApplication = 0;
     if (options.preserveTerminalProviderReplays) {
-      const total = completeGenerated.candidates.length;
+      const reviewedState = (candidateId: string) => {
+        const state = loaded.get(candidateId)?.state;
+        return state?.snapshot && (state.status === "promoted" || state.status === "rejected") ? state : null;
+      };
+      // Only reviewed candidates are compared, so only they count toward the progress.
+      const total = completeGenerated.candidates.filter((candidate) => reviewedState(candidate.candidateId)).length;
       let compared = 0;
       const replays = await mapBounded(
         completeGenerated.candidates,
         async (candidate) => {
-          const state = loaded.get(candidate.candidateId)?.state;
-          if (!state?.snapshot || (state.status !== "promoted" && state.status !== "rejected")) {
-            compared += 1;
-            return null;
-          }
+          const state = reviewedState(candidate.candidateId);
+          if (!state?.snapshot) return null;
           const readEvidence = reviewedEvidenceReader(deps.eventStore);
           const replay = await terminalProviderReplay(readEvidence, state.snapshot, candidate.snapshot, allRows);
           const references =
