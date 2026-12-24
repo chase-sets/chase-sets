@@ -40,18 +40,18 @@ pub fn evaluate(
 ) -> Result<Target, Refused> {
     let terms = policy.terms.as_ref().ok_or(Refused)?;
     let adjustment = terms["adjustmentBps"].as_i64().ok_or(Refused)?;
+    let iso = |at| time::iso(at).ok_or(Refused);
     let quoted = price
         .map(|price| {
-            Some(json!({
+            Ok(json!({
                 "catalogItemId": offer.catalog_item,
                 "productId": offer.product,
                 "estimateVersion": price.version,
                 "amount": price.amount,
                 "currencyCode": price.currency,
-                "estimatedAt": time::iso(price.estimated)?,
-                "freshUntil": time::iso(price.fresh)?,
+                "estimatedAt": iso(price.estimated)?,
+                "freshUntil": iso(price.fresh)?,
             }))
-            .ok_or(Refused)
         })
         .transpose()?;
     let evidence = json!({
