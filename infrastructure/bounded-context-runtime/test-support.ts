@@ -228,12 +228,12 @@ export function createMultiContextTestDatabaseName(scope: string, contextName: s
   const normalizedScope = scope
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "")
+    .replace(/^_|_$/g, "")
     .slice(0, 32);
   const normalizedContext = contextName
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "")
+    .replace(/^_|_$/g, "")
     .slice(0, 16);
 
   return `${normalizedScope}_${normalizedContext}_${randomUUID().replaceAll("-", "").slice(0, 8)}`;
@@ -339,6 +339,96 @@ export async function closeMultiContextTestPools(pools: Readonly<Record<string, 
 
 function isPgTransactionalPool(value: unknown): value is PgTransactionalPool {
   return Boolean(value && typeof value === "object" && "query" in value);
+}
+
+export type TestDatabaseSnapshot = Readonly<{
+  /** The URL of the database that restore() hands out. */
+  databaseUrl: string;
+  /** Returns a pool on the database as prepared, whatever the previous test did to it. */
+  restore: () => Promise<PgTransactionalPool>;
+  close: () => Promise<void>;
+}>;
+
+/**
+ * Gives every test the same prepared database, for suites whose bootstrap and seed cost more than the
+ * tests. A test may change schema, functions, data and sequences, and must close every other connection
+ * it opened.
+ *
+ * Where the server does not flush to disk, as in PR CI, the database is prepared once and each test gets a
+ * copy of it. Elsewhere it is reset and prepared again for each test: replacing a copy forces a checkpoint,
+ * which takes longer than preparing once that checkpoint has to flush.
+ */
+export async function createTestDatabaseSnapshot(
+  adminDatabaseUrl: string,
+  contextName: string,
+  scope: string,
+  prepare: (pool: PgTransactionalPool) => Promise<unknown>,
+  options: Readonly<{ copy?: boolean }> = {},
+): Promise<TestDatabaseSnapshot> {
+  const snapshotUrls = createMultiContextTestDatabaseUrls(adminDatabaseUrl, [contextName], scope);
+  const snapshotUrl = snapshotUrls[contextName]!;
+  await ensureMultiContextTestDatabases(adminDatabaseUrl, snapshotUrls);
+  const snapshotPool = createPgPool(snapshotUrl);
+
+  if (!(options.copy ?? (await skipsDiskFlush(snapshotPool)))) {
+    return {
+      databaseUrl: snapshotUrl,
+      async restore() {
+        await resetMultiContextTestSchemas({ snapshot: snapshotPool });
+        await prepare(snapshotPool);
+        return snapshotPool;
+      },
+      close: () => closeMultiContextTestPools({ snapshot: snapshotPool }),
+    };
+  }
+
+  const { databaseName: snapshotName, roleName, password } = parseOwnedDatabaseUrl(snapshotUrl);
+  const copyName = `${snapshotName}_copy`;
+  const databaseUrl = createOwnedDatabaseUrl(adminDatabaseUrl, roleName, copyName, password);
+  const adminPool = createPgPool(adminDatabaseUrl);
+  let copyPool: PgTransactionalPool | undefined;
+
+  async function dropCopy(): Promise<void> {
+    const previous = copyPool;
+    copyPool = undefined;
+    if (previous) await closeMultiContextTestPools({ previous });
+    await adminPool.query(`DROP DATABASE IF EXISTS "${copyName}"`);
+  }
+
+  async function close(): Promise<void> {
+    try {
+      await dropCopy();
+      await adminPool.query(`DROP DATABASE IF EXISTS "${snapshotName}"`);
+    } finally {
+      await closeMultiContextTestPools({ admin: adminPool });
+    }
+  }
+
+  try {
+    await prepare(snapshotPool);
+    await closeMultiContextTestPools({ snapshot: snapshotPool });
+  } catch (error) {
+    // The caller gets no snapshot to close, and needs to see why preparing it failed.
+    await closeMultiContextTestPools({ snapshot: snapshotPool }).catch(() => undefined);
+    await close().catch(() => undefined);
+    throw error;
+  }
+
+  return {
+    databaseUrl,
+    async restore() {
+      await dropCopy();
+      await adminPool.query(`CREATE DATABASE "${copyName}" OWNER "${roleName}" TEMPLATE "${snapshotName}"`);
+      copyPool = createPgPool(databaseUrl);
+      return copyPool;
+    },
+    close,
+  };
+}
+
+async function skipsDiskFlush(pool: PgTransactionalPool): Promise<boolean> {
+  const { rows } = await pool.query<{ fsync: string }>("SHOW fsync");
+  return rows[0]?.fsync === "off";
 }
 
 async function forEachWithConcurrency<T>(

@@ -1,9 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-} from "@chase-sets/bounded-context-runtime/test-support";
+import { createTestDatabaseSnapshot } from "@chase-sets/bounded-context-runtime/test-support";
 import {
   createPgPool,
   type PgPoolClient,
@@ -132,14 +128,9 @@ describeDb("bulk promotion admission through real Catalog services", () => {
   let services: CatalogServices;
   let catalogUrl: string;
   const { retainedPlan } = usePromotionTargetExclusionFixture(
-    async () => {
-      const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["catalog"], "bulk_promotion_admission");
-      await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
-      catalogUrl = urls.catalog;
-      return createMultiContextTestPools(urls).catalog;
-    },
+    (prepare) => createTestDatabaseSnapshot(databaseBaseUrl!, "catalog", "bulk_promotion_admission", prepare),
     (fresh) => {
-      ({ pool, services } = fresh);
+      ({ pool, services, databaseUrl: catalogUrl } = fresh);
     },
   );
 

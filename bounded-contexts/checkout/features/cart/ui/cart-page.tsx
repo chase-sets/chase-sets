@@ -342,13 +342,11 @@ function selectedListingSnapshotSeller(line: CheckoutCartLineGroup, listingId: s
   };
 }
 
-function cartListingLabel(line: CheckoutCartLineGroup, listingId: string | null) {
-  const listing = findSellerOption(line, listingId);
-  const snapshot = selectedListingSnapshotSeller(line, listingId);
+function cartListingSeller(line: CheckoutCartLineGroup, listingId: string | null) {
   return (
-    listing?.seller_display_name ??
-    snapshot?.seller_display_name ??
-    t("checkout.features.cart.ui.cartPage.selected.listing")
+    findSellerOption(line, listingId)?.seller_display_name ??
+    selectedListingSnapshotSeller(line, listingId)?.seller_display_name ??
+    null
   );
 }
 
@@ -398,9 +396,7 @@ function ListingPreferenceStatus({ line }: { line: CheckoutCartLineGroup }) {
   if (line.fulfillment_mode === "locked-listing" && line.locked_listing_id) {
     return (
       <Text size="sm" tone="secondary">
-        {t("checkout.features.cart.ui.cartPage.locked.listing.summary", {
-          listing: cartListingLabel(line, line.locked_listing_id),
-        })}
+        {t("checkout.features.cart.ui.cartPage.locked.listing.summary")}
       </Text>
     );
   }
@@ -409,13 +405,14 @@ function ListingPreferenceStatus({ line }: { line: CheckoutCartLineGroup }) {
     return null;
   }
 
+  const seller = cartListingSeller(line, line.seller_preference_id);
   return (
     <Stack gap={1}>
       <Badge tone="neutral">{t("checkout.features.cart.ui.cartPage.preferred.listing")}</Badge>
       <Text size="sm" tone="secondary">
-        {t("checkout.features.cart.ui.cartPage.preferred.listing.summary", {
-          listing: cartListingLabel(line, line.seller_preference_id),
-        })}
+        {seller
+          ? t("checkout.features.cart.ui.cartPage.preferred.listing.summary", { listing: seller })
+          : t("checkout.features.cart.ui.cartPage.preferred.listing.summary.unnamed")}
       </Text>
     </Stack>
   );
