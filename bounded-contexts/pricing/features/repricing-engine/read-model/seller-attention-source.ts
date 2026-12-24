@@ -62,6 +62,17 @@ export function toRepricingAttentionItems(
       }),
     );
   }
+  if (summary.notifyRequested > 0) {
+    items.push(
+      buildSellerAttentionItem({
+        source: "pricing-repricing",
+        entityId: "notify-requested",
+        severity: "warning",
+        summary: { code: "repricing-notify-requested", params: { count: summary.notifyRequested } },
+        observedAt: context.now,
+      }),
+    );
+  }
   for (const budget of summary.budgetExhaustedToday) {
     items.push(
       buildSellerAttentionItem({

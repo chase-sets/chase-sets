@@ -171,6 +171,73 @@ describeDb("manual-sync-connector-coverage / manual-sync-coverage-composition", 
     });
   });
 
+  it("puts an ended run's listings back only once a paired extension has checked in", async () => {
+    await h.enqueue("1001");
+    await h.linkTcgplayerRow("1001", "product:1001");
+    const ingest = async (at: string) => {
+      vi.setSystemTime(new Date(at));
+      const receipt = await h.services.manualSync.ingest({
+        ...target,
+        surface: "staged",
+        fileName: "staged.csv",
+        bytes: new TextEncoder().encode(
+          "TCGplayer Id,Total Quantity,Add to Quantity,TCG Marketplace Price\n1001,0,0,1.00",
+        ),
+        capturedAt: at,
+        capturedAtSource: "operator-declared",
+      });
+      if (receipt.outcome.kind !== "ingested") throw new Error(`staged ingest refused: ${receipt.outcome.reason}`);
+      return receipt.outcome.snapshotId;
+    };
+    const { manualSync } = h.services;
+    const context = () => transportContext;
+    const held = async () =>
+      (await h.db.query<{ state: string }>("SELECT state FROM channels_manual_sync_clamp_status")).rows;
+    await ingest("2026-10-07T12:00:00.000Z");
+    const run = (await manualSync.compose(target, transportContext)).run!;
+    const fence = { ...target, runId: run.runId };
+    await h.revokeAuthGrant();
+    const claimed = await manualSync.claimAndDownload({ ...fence, expectedRevision: run.revision }, transportContext);
+    const awaiting = await manualSync.recordUploadAttempt(
+      {
+        ...fence,
+        expectedRevision: claimed.run.revision,
+        uploadAttemptedAt: "2026-10-07T12:05:00.000Z",
+        fileName: claimed.fileName,
+      },
+      transportContext,
+    );
+    expect(await held()).toEqual([{ state: "engaged" }]);
+    expect(await manualSync.readPanel(target)).toMatchObject({ listingsPaused: false });
+    await manualSync.verify(
+      {
+        ...fence,
+        expectedRevision: awaiting.revision,
+        verificationSnapshotId: await ingest("2026-10-07T12:06:00.000Z"),
+        importSummary: {
+          fileName: claimed.fileName,
+          dateImportedText: "10/7/2026 12:06 PM",
+          numberOfProducts: 1,
+          recordedAt: "2026-10-07T12:06:00.000Z",
+        },
+      },
+      transportContext,
+    );
+    expect(await manualSync.readPanel(target)).toMatchObject({ inboundCoverage: dark, listingsPaused: true });
+    expect(await manualSync.resumeEndedRuns(context)).toBe(0);
+
+    const { token } = await h.pair();
+    expect(await manualSync.resumeEndedRuns(context)).toBe(0);
+    expect((await h.request("claim", {}, { token })).status).toBe(200);
+    vi.setSystemTime(new Date("2026-10-07T12:07:00.000Z"));
+    expect(await manualSync.resumeEndedRuns(context)).toBe(0);
+    expect((await h.request("claim", {}, { token })).status).toBe(200);
+    expect(await manualSync.resumeEndedRuns(context)).toBe(1);
+    expect(await held()).toEqual([{ state: "released" }]);
+    expect(await manualSync.readPanel(target)).toMatchObject({ listingsPaused: false });
+    expect(await manualSync.resumeEndedRuns(context)).toBe(0);
+  });
+
   it.each([false, true])(
     "real composed authority survives membership loss and admits both write-only kinds with pause=%s",
     async (paused) => {

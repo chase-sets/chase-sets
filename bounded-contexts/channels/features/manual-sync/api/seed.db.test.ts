@@ -89,6 +89,7 @@ describeDb("manual-sync browser scenario seed", () => {
               releasedListingCount: 1,
               retainedListingCount: 0,
               recoveryListingCount: 0,
+              heldListingCount: 0,
             };
           },
         },

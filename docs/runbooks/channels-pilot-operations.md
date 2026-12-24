@@ -153,16 +153,21 @@ applying recommendations on this route.
 
 ### Inbound-Dark Clamp
 
-For TCGplayer phase 1, inbound sale coverage is hard-coded dark: `buildPanel`
-in `bounded-contexts/channels/features/manual-sync/api/runtime.ts` always
-returns `inboundCoverage: { state: "dark", reason: "no-inbound-authority" }`.
-This means the connector does not observe TCGplayer sales — a sale made on
-TCGplayer will not automatically decrement Chase Sets inventory. Read this
-value from the Manual Sync Panel
-(`bounded-contexts/channels/features/manual-sync/ui/manual-sync-panel.tsx`)
-before relying on cross-channel inventory accuracy, and treat any TCGplayer
-sale as a manual inventory correction until Reconciliation phase 2 lands
-(see #7700).
+The manual sync section on `/account/channels/<connectionId>` shows whether
+TCGplayer sales can reach Chase Sets (`inboundCoverage`). It is `live` while the
+connection has a paired extension, and `dark` otherwise.
+
+- **Live:** downloading the file pauses nothing, because sales made on TCGplayer
+  arrive on their own.
+- **Dark:** a sale made on TCGplayer does not reduce Chase Sets stock, so
+  downloading the file pauses its listings on Chase Sets. Treat a TCGplayer sale
+  as a manual inventory correction until the extension is paired again.
+
+Paused listings go back on sale when the run is released or its upload is
+cancelled, when the seller puts them back from the same section, or on their own
+within about a minute of the run ending while a paired extension is checking in.
+If the run ended while coverage was dark, first check that TCGplayer sales made
+since the upload are reflected in stock, then put the listings back.
 
 ### Ready to Ship Founder Canary
 
