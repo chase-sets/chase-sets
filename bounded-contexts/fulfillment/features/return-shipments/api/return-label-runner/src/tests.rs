@@ -1,5 +1,7 @@
 use super::*;
 
+mod support;
+
 const AT: &str = "2026-12-24T12:00:00.000Z";
 const KEY: &str = "return-shipment:rsh_1:void-label";
 
@@ -46,7 +48,7 @@ fn moved(kind: &str) -> Fact {
 }
 
 fn void(state: &Return) -> Result<Option<Event>, Refused> {
-    state.void(KEY, "submitted", Some(" shp_1 "), AT)
+    state.void(KEY, LAPSED, "submitted", Some(" shp_1 "), AT)
 }
 
 #[test]
@@ -158,8 +160,12 @@ fn a_found_label_is_attached_to_a_return_that_still_wants_one() {
         amount_cents: Some(529),
         currency: "USD",
     };
-    let operation = "return-shipment:rsh_1:purchase-label";
-    let attach = |state: &Return, sold: &Sold<'_>| state.attach(operation, "key-1", sold, AT);
+    let marks = Marks {
+        causation: "return-shipment:rsh_1:purchase-label:recover",
+        key: "key-1",
+        policy: None,
+    };
+    let attach = |state: &Return, sold: &Sold<'_>| state.attach(&marks, sold, AT);
     let attached = json!({
         "returnShipmentId": "rsh_1",
         "carrierName": "USPS",
@@ -221,7 +227,7 @@ fn a_request_names_its_policy_or_takes_the_default_and_must_name_its_remedy() {
 #[test]
 fn the_facts_and_words_are_the_incumbent_s() {
     let domain = include_str!("../../../domain/domain.ts").replace("\r\n", "\n");
-    for kind in [LABEL_READY, LABEL_VOIDED, EXPIRED] {
+    for kind in [REQUESTED, LABEL_FAILED, LABEL_READY, LABEL_VOIDED, EXPIRED] {
         assert!(domain.contains(&format!("type: \"{kind}\",")), "{kind}");
     }
     // Every fact the incumbent evolves a return with is one this reads.
@@ -233,9 +239,8 @@ fn the_facts_and_words_are_the_incumbent_s() {
         .collect();
     assert_eq!(kinds.len(), 14);
     for kind in kinds {
-        let mut fact = requested(json!("p"));
-        fact.kind = kind.into();
-        assert!(Return::default().apply(&fact).is_ok(), "{kind}");
+        let payload = requested(json!("p")).payload;
+        assert!(Return::default().apply(kind, &payload).is_ok(), "{kind}");
     }
     let runtime = include_str!("../../runtime.ts");
     assert_eq!(

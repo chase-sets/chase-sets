@@ -1,4 +1,4 @@
-use crate::{Bought, PROVIDER, Refused, Return, Sold};
+use crate::{Bought, LAPSED, Marks, PROVIDER, Refused, Return, Sold};
 use chase_sets_easypost::{EasyPost, RefundStatus};
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
 use chase_sets_projection_runner::{
@@ -10,8 +10,12 @@ use chase_sets_projection_runner::{
         steps::{Fault, Steps, Tally, run_steps_fenced},
     },
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{num::NonZeroU32, time::Duration};
+
+pub(crate) mod support;
+
+pub use support::{SupportLabels, run_support_labels};
 
 const FULFILLMENT: &str = "fulfillment";
 
@@ -252,29 +256,14 @@ async fn expire(
             }
             if let Some(label) = state.bought() {
                 let remedy = state.remedy().map_err(refused)?;
-                let mode = easypost.mode().as_str();
-                let request = js::stringify(&json!({
-                    "providerShipmentId": label.shipment_id,
-                    "providerLabelId": label.label_id,
-                    "trackingIdentifier": label.tracking,
-                }));
-                let reserve = handler.prepare(RESERVE).await?;
-                handler
-                    .execute(
-                        &reserve,
-                        &[
-                            &operation,
-                            &"void-label",
-                            &id,
-                            &remedy,
-                            &PROVIDER,
-                            &mode,
-                            &operation,
-                            &request,
-                            &requested_at,
-                        ],
-                    )
-                    .await?;
+                let void = Reserve {
+                    operation: &operation,
+                    kind: "void-label",
+                    return_id: id,
+                    remedy,
+                    request: returned(label),
+                };
+                void.pending(handler, easypost, &requested_at).await?;
                 return Ok(Began::Asks(label.clone()));
             }
             let events = vec![state.expire(id, expired_at).map_err(refused)?];
@@ -314,6 +303,7 @@ async fn expire(
             let state = Return::read(&history).map_err(refused)?;
             let voided = state.void(
                 &operation,
+                LAPSED,
                 refund.status.as_str(),
                 refund.reference.as_deref(),
                 &at,
@@ -334,6 +324,55 @@ async fn expire(
         })
         .await?;
     Ok(expired)
+}
+
+/// An operation at the carrier, as it is written down before the carrier is asked.
+struct Reserve<'a> {
+    /// Its key, for the carrier too.
+    operation: &'a str,
+    kind: &'a str,
+    return_id: &'a str,
+    remedy: &'a str,
+    request: Value,
+}
+
+impl Reserve<'_> {
+    /// False when an earlier try reserved a purchase, or left any other operation open.
+    async fn pending(
+        &self,
+        handler: &Handler<'_>,
+        easypost: &EasyPost,
+        at: &str,
+    ) -> Result<bool, Error> {
+        let reserve = handler.prepare(RESERVE).await?;
+        let request = js::stringify(&self.request);
+        let reserved = handler
+            .execute(
+                &reserve,
+                &[
+                    &self.operation,
+                    &self.kind,
+                    &self.return_id,
+                    &self.remedy,
+                    &PROVIDER,
+                    &easypost.mode().as_str(),
+                    &self.operation,
+                    &request,
+                    &at,
+                ],
+            )
+            .await?;
+        Ok(reserved == 1)
+    }
+}
+
+/// What a void's operation keeps of its request.
+fn returned(label: &Bought) -> Value {
+    json!({
+        "providerShipmentId": label.shipment_id,
+        "providerLabelId": label.label_id,
+        "trackingIdentifier": label.tracking,
+    })
 }
 
 /// Finds out what one stale purchase bought and settles it
@@ -369,15 +408,18 @@ async fn reconcile(
         amount_cents: label.amount_cents,
         currency: &label.currency,
     };
+    let marks = Marks {
+        causation: &format!("{}:recover", purchase.operation),
+        key: &purchase.key,
+        policy: None,
+    };
     let settled = steps
         .settle(FULFILLMENT, async |handler: &mut Handler<'_>| {
             let stream = stream(&purchase.return_id);
             let history = handler.target_stream(&stream).await?;
             let state = Return::read(&history).map_err(refused)?;
             if state.requested() {
-                let (kind, payload) = state
-                    .attach(&purchase.operation, &purchase.key, &sold, &at)
-                    .map_err(refused)?;
+                let (kind, payload) = state.attach(&marks, &sold, &at).map_err(refused)?;
                 let loaded = i64::try_from(history.len()).map_err(|_| Error::State)?;
                 let events = [Decided { kind, payload }];
                 handler.append(&acting(), &stream, loaded, &events).await?;
@@ -427,13 +469,17 @@ async fn succeed(
 async fn fail(steps: &mut Steps<'_>, operation: &str, why: &str, at: &str) -> Result<(), Error> {
     steps
         .settle(FULFILLMENT, async |handler: &mut Handler<'_>| {
-            let failed = handler.prepare(FAILED).await?;
-            handler
-                .execute(&failed, &[&operation, &why, &at])
-                .await
-                .map(drop)
+            failed(handler, operation, why, at).await
         })
         .await
+}
+
+async fn failed(handler: &Handler<'_>, operation: &str, why: &str, at: &str) -> Result<(), Error> {
+    let failed = handler.prepare(FAILED).await?;
+    handler
+        .execute(&failed, &[&operation, &why, &at])
+        .await
+        .map(drop)
 }
 
 async fn put_back(steps: &mut Steps<'_>, operation: &str, at: &str) -> Result<(), Error> {
