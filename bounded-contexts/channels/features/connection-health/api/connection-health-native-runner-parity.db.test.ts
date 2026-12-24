@@ -549,6 +549,7 @@ it.skipIf(!config)(
         // Two of them were late again already: each opens its next series.
         await again("c-late-again");
         await again("c-same");
+        // The window b-dashed missed is older than the last failure on its reason.
         await authority("b_late", { revision: 3, seen: 5400 });
         await authority("b-dashed", { pairing: "pair_b-dashed", revision: 9, seen: 5400 });
         await again("c-reopened");
@@ -577,7 +578,7 @@ it.skipIf(!config)(
         await policy("pol_strict", strict, { event: "evt_policy_1" });
         await policy("pol_ended", strict, { from: "2026-12-03T00:00:00Z", until: ago(60), event: "evt_policy_2" });
         await policy("pol_later", strict, { from: ago(-86_400), event: "evt_policy_3" });
-        // Nothing is due, so nothing is judged again.
+        // Only b-dashed is judged again: its poll is refused, yet its health takes the new policy.
         await again("d-unused");
         // One poll away from its next failure, under the stricter dials.
         await connect("d_degraded");
@@ -724,7 +725,6 @@ it.skipIf(!config)(
         await again("j-handback");
         console.info("j: handover and handback");
       });
-      console.info("receipts", JSON.stringify(receipts, null, 1));
       expect(receipts).toEqual(RECEIPTS);
     } finally {
       listener.release();
@@ -735,4 +735,37 @@ it.skipIf(!config)(
 );
 
 // What the native sweep listed, looked at and recorded; what the incumbent accepted; the facts the native one appended.
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "a-contended=contended",
+  "a-first=ran 0 0 0 | processed 0 | ",
+  "a-again=not due | processed 0 | ",
+  "a-shorter=not due",
+  "b-unsettled=ran 1 1 0 | processed 0 | ",
+  "b-rebuilding=ran 1 1 0 | processed 0 | ",
+  "b-late=ran 10 10 8 | processed 8 | b_later connector-liveness 1 attention; b_later connector-liveness 1 reason-failing; b_late connector-liveness 1 attention; b_late connector-liveness 1 reason-failing; b_less_unwell connector-liveness 1 attention; b_less_unwell connector-liveness 1 reason-failing; b_resumed_since connector-liveness 1 attention; b_resumed_since connector-liveness 1 reason-failing; b_unwell polling 3 attention; b_unwell polling 3 reason-failing now; b_unwell connector-liveness 1 attention; b_unwell connector-liveness 1 reason-failing; b_well connector-liveness 1 attention; b_well connector-liveness 1 reason-failing; b-dashed connector-liveness 1 attention; b-dashed connector-liveness 1 reason-failing; b_recent connector-liveness 1 attention; b_recent connector-liveness 1 reason-failing",
+  "b-same=ran 2 2 0 | processed 0 | ",
+  "c-back=ran 9 9 5 | processed 5 | b-dashed connector-liveness 1 resolved; b-dashed connector-liveness 1 reason-closed; b_late connector-liveness 1 resolved; b_late connector-liveness 1 reason-closed; b_later connector-liveness 1 resolved; b_later connector-liveness 1 reason-closed; b_unwell connector-liveness 1 resolved; b_unwell connector-liveness 1 reason-closed; b_well connector-liveness 1 resolved; b_well connector-liveness 1 reason-closed",
+  "c-late-again=ran 6 6 2 | processed 2 | b_unwell connector-liveness 2 attention; b_unwell connector-liveness 2 reason-failing; b_later connector-liveness 2 attention; b_later connector-liveness 2 reason-failing",
+  "c-same=ran 4 4 0 | processed 0 | ",
+  "c-reopened=ran 6 6 1 | processed 1 | b_late connector-liveness 2 attention; b_late connector-liveness 2 reason-failing",
+  "d-unused=ran 5 5 0 | processed 0 | ",
+  "d-strict=ran 8 8 3 | processed 3 | d_degraded polling 1 attention; d_degraded polling 1 reason-failing now; d_degraded subscription 1 attention; d_degraded subscription 1 reason-failing now; d_degraded connector-liveness 1 attention; d_degraded connector-liveness 1 reason-failing; d_new connector-liveness 1 attention; d_new connector-liveness 1 reason-failing; b_late connector-liveness 2 resolved; b_late connector-liveness 2 reason-closed",
+  "d-revised=ran 6 6 1 | processed 1 | d_new connector-liveness 1 resolved; d_new connector-liveness 1 reason-closed",
+  "e-refused=item refused | failed | ",
+  "e-no-history=item refused | failed | ",
+  "e-late=ran 6 6 1 | processed 1 | e_late connector-liveness 1 attention; e_late connector-liveness 1 reason-failing",
+  "f-broken=item refused | failed | ",
+  "f-mended=ran 7 7 2 | processed 2 | f_broken connector-liveness 1 attention; f_broken connector-liveness 1 reason-failing; f_late connector-liveness 1 attention; f_late connector-liveness 1 reason-failing",
+  "g-raced=ran 6 6 0 | processed 0 | ",
+  "h-hundred=ran 102 102 100 | processed 100 | h_000 connector-liveness 1 attention to h_099 connector-liveness 1 reason-failing, 200 facts",
+  "h-rest=ran 8 8 3 | processed 3 | h_100 connector-liveness 1 attention; h_100 connector-liveness 1 reason-failing; h_101 connector-liveness 1 attention; h_101 connector-liveness 1 reason-failing; h_102 connector-liveness 1 attention; h_102 connector-liveness 1 reason-failing",
+  "h-hundred-back=ran 103 103 98 | processed 98 | h_000 connector-liveness 1 resolved to h_097 connector-liveness 1 reason-closed, 196 facts",
+  "h-rest-back=ran 10 10 5 | processed 5 | h_098 connector-liveness 1 resolved; h_098 connector-liveness 1 reason-closed; h_099 connector-liveness 1 resolved; h_099 connector-liveness 1 reason-closed; h_100 connector-liveness 1 resolved; h_100 connector-liveness 1 reason-closed; h_101 connector-liveness 1 resolved; h_101 connector-liveness 1 reason-closed; h_102 connector-liveness 1 resolved; h_102 connector-liveness 1 reason-closed",
+  "i-woke=ran 6 6 1",
+  "j-native=ran 7 7 2",
+  "j-incumbent-waits=processed 0",
+  "j-incumbent=processed 1",
+  "j-native-waits=not due",
+  "j-incumbent-reopens=processed 1",
+  "j-handback=ran 6 6 1 | processed 1 | j_late connector-liveness 1 attention; j_late connector-liveness 1 reason-failing; j_later connector-liveness 1 attention; j_later connector-liveness 1 reason-failing; j_late connector-liveness 1 resolved; j_late connector-liveness 1 reason-closed; j_late connector-liveness 2 attention; j_late connector-liveness 2 reason-failing; j_late connector-liveness 2 resolved; j_late connector-liveness 2 reason-closed"
+];
