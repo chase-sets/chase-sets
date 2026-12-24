@@ -243,7 +243,7 @@ pub fn SellerListingsPage<'a>(
             }
             <Health t={t} counts={&screen.page.status_counts} filters={filters} />
             <section
-                class={(Section, Surface { elevation: Elevation::Tinted })}
+                class={(Section, Surface { elevation: Elevation::Flush })}
                 data-surface-role="seller-listings"
                 aria-labelledby="current-title"
             >
@@ -255,7 +255,7 @@ pub fn SellerListingsPage<'a>(
                 <Reliability t={t} metrics={metrics} />
             }
             <section
-                class={(Section, Surface { elevation: Elevation::Tinted })}
+                class={(Section, Surface { elevation: Elevation::Flush })}
                 data-surface-role="seller-fee-report"
                 aria-labelledby="fee-report-title"
             >
