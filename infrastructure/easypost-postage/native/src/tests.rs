@@ -108,10 +108,7 @@ async fn a_refund_is_asked_for_once_and_a_refusal_is_checked_against_what_stands
     let failed = [none(), refusal("500 Internal Server Error"), none()];
     assert_eq!(refunded(&failed).await.0, Err(Error::Refused(500)));
     // Accepted, without saying how it stands: the next try reads it.
-    assert_eq!(
-        refunded(&[none(), none()]).await.0,
-        Err(Error::Unreadable)
-    );
+    assert_eq!(refunded(&[none(), none()]).await.0, Err(Error::Unreadable));
     let unread = [refusal("404 Not Found")];
     assert_eq!(refunded(&unread).await.0, Err(Error::Refused(404)));
 }
@@ -127,13 +124,20 @@ async fn a_purchase_is_looked_up_by_its_key() {
     });
     let (label, request) = purchased(reply("200 OK", &bought.to_string())).await;
     let label = label.unwrap().unwrap();
-    assert_eq!((label.mode, label.amount_cents), (Mode::Production, Some(529)));
+    assert_eq!(
+        (label.mode, label.amount_cents),
+        (Mode::Production, Some(529))
+    );
     assert_eq!(label.document_url, "https://a.test/1.pdf");
-    assert_eq!((label.label_id.as_str(), label.tracking.as_str()), ("pl_1", "9400"));
+    assert_eq!(
+        (label.label_id.as_str(), label.tracking.as_str()),
+        ("pl_1", "9400")
+    );
     let request = request.to_ascii_lowercase();
-    assert!(request.starts_with(
-        "get /v2/shipments/return-shipment%3arsh_1%3apurchase-label http/1.1\r\n"
-    ));
+    assert!(
+        request
+            .starts_with("get /v2/shipments/return-shipment%3arsh_1%3apurchase-label http/1.1\r\n")
+    );
     // `fixture-key:` in base64.
     assert!(request.contains("\r\nauthorization: basic zml4dhvyzs1rzxk6\r\n"));
 
@@ -153,7 +157,8 @@ async fn a_purchase_is_looked_up_by_its_key() {
 #[test]
 fn a_shipment_without_a_whole_label_is_no_label_or_an_error() {
     let read = |shipment: Value| label(&shipment, Mode::Test);
-    let least = json!({ "id": "shp_1", "tracking_code": "9400", "postage_label": { "label_url": "u" } });
+    let least =
+        json!({ "id": "shp_1", "tracking_code": "9400", "postage_label": { "label_url": "u" } });
     assert_eq!(
         read(least.clone()),
         Ok(Some(Label {
@@ -184,7 +189,10 @@ fn a_shipment_without_a_whole_label_is_no_label_or_an_error() {
         ("id", json!(7)),
         ("mode", json!("other")),
         ("postage_label", json!({})),
-        ("postage_label", json!({ "label_pdf_url": "", "label_url": "u" })),
+        (
+            "postage_label",
+            json!({ "label_pdf_url": "", "label_url": "u" }),
+        ),
     ] {
         assert_eq!(with(field, value), Err(Error::Unreadable), "{field}");
     }
@@ -213,9 +221,16 @@ fn cents_round_as_the_incumbent_rounds() {
 fn a_key_goes_only_to_an_https_address_or_this_machine() {
     let base = |text| address(text);
     assert_eq!(base(LIVE).as_deref(), Some(LIVE));
-    assert_eq!(base("https://a.test/v2/").as_deref(), Some("https://a.test/v2"));
+    assert_eq!(
+        base("https://a.test/v2/").as_deref(),
+        Some("https://a.test/v2")
+    );
     assert_eq!(base("https://a.test").as_deref(), Some("https://a.test"));
-    for here in ["http://localhost:1/v2", "http://127.0.0.1:1", "http://[::1]:1/v2"] {
+    for here in [
+        "http://localhost:1/v2",
+        "http://127.0.0.1:1",
+        "http://[::1]:1/v2",
+    ] {
         assert!(base(here).is_some(), "{here}");
     }
     for wrong in [
@@ -238,7 +253,10 @@ fn a_key_goes_only_to_an_https_address_or_this_machine() {
 
 #[test]
 fn an_id_names_one_shipment() {
-    assert_eq!(segment("a/b?c#d e%").as_deref(), Some("a%2Fb%3Fc%23d%20e%25"));
+    assert_eq!(
+        segment("a/b?c#d e%").as_deref(),
+        Some("a%2Fb%3Fc%23d%20e%25")
+    );
     assert_eq!(segment("\u{e9}").as_deref(), Some("%C3%A9"));
     for other in ["", ".", ".."] {
         assert_eq!(segment(other), None);
