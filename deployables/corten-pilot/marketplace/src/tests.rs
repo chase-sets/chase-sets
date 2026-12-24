@@ -3694,8 +3694,15 @@ async fn account_appearance_saves_only_edits_and_uses_the_current_result_on_repl
     let body = format!(
         "appearance_attempt={KEY}&owner=usr_seller&return_to=%2Fsearch&color=dark&previous_color=dark&motion=user&previous_motion=always"
     );
-    let (_, _, before) = pilot.send(get("/search", Some(member))).await;
+    let (_, _, before) = pilot.send(get("/search?q=pika", Some(member))).await;
     assert!(before.contains(r#"data-reduced-motion="true""#));
+    assert!(before.contains(r#"name="return_to" value="/search""#), "the page, without its query: {before}");
+    let (status, _, gone) = pilot.send(get("/items/nope", Some(member))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(gone.contains(r#"name="return_to" value="/items/nope""#), "an error page's address: {gone}");
+    let (status, _, unknown) = pilot.send(get("/no/such/page", Some(member))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(unknown.contains(r#"name="return_to""#) && !unknown.contains(r#"value="/no/such/page""#), "{unknown}");
     let mut request = post(path, member, &body, false);
     request.headers_mut().insert(header::REFERER, "http://localhost:7791/search?q=pika".parse().unwrap());
     let (status, headers, _) = pilot.send(request).await;
