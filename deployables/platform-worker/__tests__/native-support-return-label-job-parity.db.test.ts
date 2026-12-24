@@ -880,6 +880,7 @@ it.skipIf(!config)(
         note("k-native-waits", await probe("support"));
         await comeDue();
         await incumbent("support", theirs);
+        easypost.asked();
         await wait();
         await parity();
         console.info("k: handover and handback");
@@ -890,18 +891,22 @@ it.skipIf(!config)(
           await comeDue();
           note(tag, await probe(job), abouts(easypost.asked()), await news(), await open());
         };
-        for (const id of ["lost", "gone"]) {
+        // Nor does it refuse work for good whose context it cannot read.
+        for (const id of ["lost", "gone", "unread"]) {
           await cases(id);
-          await asks(id);
+          await asks(id, "issue", "product-damaged", id === "unread" ? { tenantId: "tnt_support" } : settledBy);
         }
-        await asks("unread", "void", null, { tenantId: "tnt_support" });
         easypost.says({
           "new lost": rated("lost"),
           "POST eps_lost/buy": { hangsUp: true },
+          "GET lost": bought("lost"),
           "new gone": rated("gone"),
           "POST eps_gone/buy": { status: 500, body: refusal },
+          ...unbought("gone"),
         });
         await alone("l-unknown");
+        await comeDue();
+        note("l-incumbent", await incumbent("support", theirs), abouts(easypost.asked()));
         await each(
           "UPDATE fulfillment_support_return_label_work SET due_at=NULL WHERE support_request_id='sup_unread'",
         );
@@ -910,7 +915,6 @@ it.skipIf(!config)(
         await native.query(
           "UPDATE fulfillment_return_shipment_label_operations SET updated_at=now()-interval '10 minutes' WHERE status='pending' AND return_shipment_id IN ('rsh_lost','rsh_gone')",
         );
-        easypost.says({ "GET lost": bought("lost"), ...unbought("gone") });
         await alone("l-found", "reconciliation");
         await turn();
         await alone("l-settled");
@@ -966,9 +970,10 @@ const RECEIPTS: string[] = [
   "k-incumbent-waits=- | 0 | open",
   "k-incumbent=- | new back, POST eps_back/buy",
   "k-native-waits=not due",
-  "l-unknown=ran 3 0 0 lost:issue:carrier-unreachable gone:issue:carrier-refused-500 unread:void:context-unreadable | new lost, POST eps_lost/buy, new gone, POST eps_gone/buy | over+requested over+label-ready back+requested back+label-ready lost+requested gone+requested | gone:issue:1:1 lost:issue:1:1 unread:void:1:1",
+  "l-unknown=ran 3 0 0 lost:issue:carrier-unreachable gone:issue:carrier-refused-500 unread:issue:context-unreadable | new lost, POST eps_lost/buy, new gone, POST eps_gone/buy | over+requested over+label-ready back+requested back+label-ready lost+requested gone+requested | gone:issue:1:1 lost:issue:1:1 unread:issue:1:1",
+  "l-incumbent=gone:issue:refused unread:issue:refused | new lost, POST eps_lost/buy, GET lost, new gone, POST eps_gone/buy, GET gone",
   "l-claimed=ran 2 2 0 |  |  | gone:issue:2:5 lost:issue:2:5",
-  "l-found=ran 2 1 1 gone:not-purchased | GET lost, GET gone | lost+label-ready | gone:issue:2:5 lost:issue:2:5",
+  "l-found=ran 2 1 1 gone:not-purchased | GET gone, GET lost | lost+label-ready | gone:issue:2:5 lost:issue:2:5",
   "l-settled=ran 2 1 0 gone:issue:not-purchased |  | gone+label-purchase-failed | ",
   "l-slow=ran 1 1 1 | new slow, POST eps_slow/buy",
   "l-after=ran 1 1 1 | new after, POST eps_after/buy | slow+requested slow+label-ready after+requested after+label-ready | ",
