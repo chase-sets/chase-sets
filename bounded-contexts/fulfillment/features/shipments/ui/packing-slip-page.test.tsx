@@ -217,12 +217,12 @@ describe("fulfillment packing slip UI", () => {
       />,
     );
 
-    expect(markup).toContain("Letter Mailpiece");
-    expect(markup).toContain("USPS Letter Mail postage");
+    expect(markup).toContain("This ships as a letter");
+    expect(markup).toContain("USPS letter postage");
     expect(markup).toContain("Print packing slip");
-    expect(markup).toContain("Purchase Letter Mail label");
+    expect(markup).toContain("Buy letter postage");
     expect(markup).toContain('value="First"');
-    expect(markup).not.toContain("Purchase USPS label");
+    expect(markup).not.toContain("Buy USPS label");
     expect(markup).not.toContain("Length (in)");
   });
 
@@ -275,6 +275,6 @@ describe("fulfillment packing slip UI", () => {
     expect(markup).toContain("Packed 2 x Charizard");
     expect(markup).toContain("Finish packing");
     expect(markup).toContain('value="complete-packing"');
-    expect(markup).toContain("Order changes locked while packing");
+    expect(markup).toContain("Order changes are locked");
   });
 });

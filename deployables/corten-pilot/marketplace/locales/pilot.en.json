@@ -512,10 +512,6 @@
     "sale_unverified": "Sale handoff is no longer valid.",
     "evidence_alt": "{title} evidence"
   },
-  "shipments": {
-    "line": "{count} line",
-    "lines": "{count} lines"
-  },
   "channel_work": {
     "title": "TCGplayer and eBay orders",
     "ready_one": "{count} order ready to ship",
@@ -538,9 +534,9 @@
     "unconfirmed_title": "We could not confirm your last packing change",
     "unconfirmed": "Packing actions are paused until we can confirm whether it was saved. Check again in a moment.",
     "check": "Check again",
-    "discard": "Discard recovery metadata",
-    "discard_confirmation": "Discard recovery metadata only? This does not cancel or undo the original change. Contact support if its result is still uncertain.",
-    "storage_unavailable": "Shipment recovery storage is unavailable. No change was sent.",
+    "discard": "Forget this change",
+    "discard_confirmation": "Stop checking on this change? This doesn’t cancel or undo it. If you’re not sure what happened, contact support first.",
+    "storage_unavailable": "Your browser couldn’t save this step, so nothing was sent. Try again, or use another browser.",
     "center_unconfirmed_title": "We could not confirm your last shipment action",
     "center_unconfirmed": "Shipment actions are paused until we can confirm whether it was saved. Check again in a moment.",
     "copied": "Copied"
@@ -612,7 +608,7 @@
   "seller_listings": {
     "one_photo": "1 photo",
     "one_fee_lock": "1 listing",
-    "net_after_fee": "You get {net} each after a {fee} sales fee",
+    "net_after_fee": "You get {net} each after a {fee} sales fee, before shipping",
     "up_to": "Up to {quantity}",
     "left_in_stock": "{quantity} left in stock",
     "all_in_stock": "All in stock",
@@ -641,7 +637,9 @@
     "partial": "Partly completed",
     "conflict": "Not applied",
     "unconfirmed": "Not confirmed",
-    "not_sent": "Not sent"
+    "not_sent": "Not sent",
+    "view_listings": "View your listings",
+    "listing_next": "When a listing sells, the order shows up in your sales."
   },
   "submitted_offers": {
     "choose": "Check the Offers to change first.",
@@ -699,6 +697,7 @@
     "status_uploaded": "Uploaded",
     "status_checking": "Checking",
     "status_ready": "Ready to import",
+    "status_checked": "Checked",
     "status_none_passed": "No rows passed",
     "status_importing": "Importing",
     "status_partial": "Partly imported",
@@ -739,6 +738,7 @@
     "hold_hint": "Stock on hold can’t be sold until you release it.",
     "count_one": "{count} item",
     "count_other": "{count} items",
+    "expires_in_days": "Expires in {count} days",
     "why_order_cancelled": "The order was cancelled",
     "why_checkout_cancelled": "The buyer left checkout",
     "why_checkout_expired": "The buyer ran out of time at checkout",
@@ -1254,5 +1254,97 @@
     "docs_left_test": "{package}. Its label is a test label, not valid for shipping.",
     "docs_left_tracking": "{package}. Its label has no tracking number.",
     "docs_left_gone": "A package no longer in this batch"
+  },
+  "shipment": {
+    "items_one": "{count} item",
+    "items_other": "{count} items",
+    "from": "From {seller}",
+    "order_from": "Order {order} from {seller}",
+    "order_for": "Order {order} for {buyer}",
+    "tracking": "Tracking number",
+    "carrier": "Carrier",
+    "speed": "Shipping speed",
+    "service": "Service",
+    "postage": "Postage",
+    "label": "Label",
+    "packages": "Packages",
+    "track": "Track with USPS",
+    "track_new_tab": "Track with USPS (opens in a new tab)",
+    "no_tracking": "No tracking number yet",
+    "letter_tracking": "Letter mail has no tracking number",
+    "details": "Shipping details",
+    "ship_to": "Ship to",
+    "needs": "This order needs",
+    "needs_parcel": "A package, not a letter",
+    "needs_signature": "A signature on delivery",
+    "needs_insurance": "Insurance",
+    "needs_insurance_for": "Insurance for {amount}",
+    "other_actions": "Other actions",
+    "open_label": "Open label",
+    "open_label_new_tab": "Open label (opens in a new tab)",
+    "reference": "Reference {reference}",
+    "speeds": {
+      "standard": "Standard",
+      "expedited": "Expedited",
+      "priority": "Priority",
+      "insured": "Insured"
+    },
+    "letter_service": "USPS letter mail",
+    "steps": {
+      "title": "Shipment progress",
+      "packing": "Packing",
+      "shipping": "Shipping",
+      "delivery": "Delivery"
+    },
+    "said": {
+      "buyer_awaiting_package": "The seller hasn’t packed it yet.",
+      "buyer_packing": "The seller is packing it now.",
+      "buyer_awaiting_label": "It’s packed. The seller buys a label next.",
+      "buyer_label_attached": "It’s packed and labeled. The seller sends it next.",
+      "awaiting_package": "Pack it next.",
+      "packing": "Check each item, then finish packing.",
+      "awaiting_label": "It’s packed. Buy its label next.",
+      "label_attached": "Mark it shipped once the carrier has it.",
+      "dispatched": "It’s on its way.",
+      "delivered": "It arrived.",
+      "delivered_at": "It arrived {time}.",
+      "cancelled": "This shipment was cancelled and won’t be sent.",
+      "returned": "It came back to the seller.",
+      "seller_returned": "It came back to you.",
+      "exception": "There’s a problem with this shipment. The details are below.",
+      "order_cancelled_label": "The order was cancelled. Void the label, then cancel this shipment.",
+      "order_cancelled": "The order was cancelled. Don’t send this package. Cancel the shipment to close it."
+    },
+    "labels": {
+      "not_purchased": "Not bought yet",
+      "purchased": "Bought",
+      "void_requested": "Void requested",
+      "voided": "Voided",
+      "void_rejected": "Void refused",
+      "purchase_error": "Not bought"
+    },
+    "label_failed": "We couldn’t buy this label",
+    "refund_title": "Label refund",
+    "refund_submitted": "We asked the carrier to refund this label.",
+    "refund_refunded": "The carrier refunded this label.",
+    "refund_rejected": "The carrier refused to refund this label.",
+    "buy": {
+      "title": "Buy a label",
+      "package": "Package size and weight",
+      "from": "Ship from",
+      "to": "Ship to",
+      "missing": "Some details are missing",
+      "reason_hint": "Only needed if you change an address above."
+    },
+    "notes": {
+      "void": "You can’t use this label once it’s voided. We’ll ask the carrier to refund it.",
+      "deliver": "Use this only when you know the package arrived.",
+      "return": "Use this when the package has come back to you.",
+      "problem": "The buyer can see what you report here."
+    },
+    "history": {
+      "title": "Label history",
+      "description": "Codes and records to share with support."
+    }
   }
 }

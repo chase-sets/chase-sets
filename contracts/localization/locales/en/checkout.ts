@@ -1262,8 +1262,7 @@ export const checkoutEnglishTranslations = {
   "checkout.sellList.attempt.confirming": "Confirming this Sell List action. Do not submit it again.",
   "checkout.sellList.attempt.ambiguous":
     "This action could not be confirmed. Try it again to finish it. Nothing is done twice, and other changes wait until then.",
-  "checkout.sellList.attempt.partial":
-    "This action completed only partly. Check each result, then try again to finish the rest.",
+  "checkout.sellList.attempt.partial": "This action completed only partly. Check each result before you try again.",
   "checkout.sellList.attempt.failedSafe": "This action was refused. Nothing was changed.",
   "checkout.sellList.attempt.retry": "Try this action again",
 } as const;

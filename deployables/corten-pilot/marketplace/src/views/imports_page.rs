@@ -74,14 +74,16 @@ fn provider(t: ImportsMsg, key: &str) -> &str {
     }
 }
 
-/// Where a batch stands. One that finished its check with nothing to import says so instead of
-/// calling itself ready.
-fn batch_state(p: Pilot, batch: &ImportBatch) -> (BadgeTone, &'static str) {
+/// Where a batch stands. One that finished its check is ready only when Inventory says its rows can
+/// be imported now, which the batch's own page knows (`can_import`) and a list does not; otherwise
+/// it says the check is done.
+fn batch_state(p: Pilot, batch: &ImportBatch, can_import: bool) -> (BadgeTone, &'static str) {
     match batch.status.as_str() {
         "uploaded" => (BadgeTone::Neutral, p.imports_status_uploaded()),
         "validating" => (BadgeTone::Info, p.imports_status_checking()),
         "ready-to-commit" if batch.accepted_count == 0 => (BadgeTone::Warning, p.imports_status_none_passed()),
-        "ready-to-commit" => (BadgeTone::Primary, p.imports_status_ready()),
+        "ready-to-commit" if can_import => (BadgeTone::Primary, p.imports_status_ready()),
+        "ready-to-commit" => (BadgeTone::Neutral, p.imports_status_checked()),
         "committing" => (BadgeTone::Info, p.imports_status_importing()),
         "partial" => (BadgeTone::Warning, p.imports_status_partial()),
         "committed" => (BadgeTone::Success, p.imports_status_imported()),
@@ -289,7 +291,7 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
                     if let Some(fixing) = &screen.fixing {
                         <FixDialog t={t} p={p} m={m} screen={screen} batch={&detail.batch.batch_id} fixing={fixing} />
                     }
-                    <Summary t={t} p={p} screen={screen} batch={&detail.batch} />
+                    <Summary t={t} p={p} screen={screen} batch={&detail.batch} can_import={commit_ready(detail).is_some()} />
                     <Review t={t} p={p} screen={screen} detail={detail} />
                     if expired || screen.upload.error.is_some() || screen.location_writes_wait() {
                         <UploadForm t={t} p={p} screen={screen} />
@@ -325,13 +327,13 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
 
 /// The batch's figures (`MarketplaceDashboardPanel`).
 #[component(css = ImportsPage)]
-fn Summary<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen, batch: &'a ImportBatch) -> impl Render {
+fn Summary<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen, batch: &'a ImportBatch, can_import: bool) -> impl Render {
     // A location the page could not read is left out, not shown by its id.
     let location = match batch.default_storage_location_id.as_deref() {
         Some(id) => screen.locations.iter().find(|l| l.storage_location_id == id).map(|l| l.name.as_str()),
         None => Some(t.page_no_default_location()),
     };
-    let (tone, state) = batch_state(p, batch);
+    let (tone, state) = batch_state(p, batch, can_import);
     let figures = [
         (t.page_total_rows(), batch.total_count),
         (t.page_accepted(), batch.accepted_count),
@@ -935,7 +937,7 @@ fn Recent<'a>(t: ImportsMsg, p: Pilot, batches: &'a [ImportBatch]) -> impl Rende
                                             </span>
                                         }
                                         None => {
-                                            let (tone, state) = batch_state(p, batch);
+                                            let (tone, state) = batch_state(p, batch, false);
                                             <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{state}</span>
                                         }
                                     }

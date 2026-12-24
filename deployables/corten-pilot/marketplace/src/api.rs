@@ -4738,6 +4738,7 @@ pub struct ShipmentList {
 pub struct ShipmentCard {
     pub shipment_id: String,
     pub display_reference: String,
+    pub seller_display_name: Option<String>,
     pub tracking_identifier: Option<String>,
     pub status: String,
     pub total_quantity: u64,
@@ -11407,7 +11408,6 @@ pub struct ManualSyncPanel {
     /// `compose`, `download`, `retry-clamp`, `record-upload-attempt`,
     /// `record-validation-cancellation`, `release`, `ingest-live`, `ingest-staged`, `verify`.
     pub actions: Vec<String>,
-    pub lease_countdown_ms: Option<u64>,
     pub requested_listing_count: u64,
     pub composed_listing_count: u64,
     /// `ready`, `unknown` or `recovery`.
@@ -11487,19 +11487,13 @@ pub struct IngestReceipt {
 #[serde(rename_all = "camelCase", default)]
 pub struct IngestProbe {
     pub file_name: String,
-    pub byte_size: u64,
-    pub logical_rows: u64,
-    pub header_sha256: String,
-    pub observed_at: String,
 }
 
-/// `ingested` with its snapshot, or `refused` with Channels' reason.
+/// `ingested` with how many rows were read, or `refused` with Channels' reason.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct IngestOutcome {
     pub kind: String,
-    pub snapshot_id: Option<String>,
-    pub snapshot_generation: Option<u64>,
     pub parsed_row_count: Option<u64>,
     pub reason: Option<String>,
 }

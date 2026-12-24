@@ -27,7 +27,7 @@ function check(ok, what) {
   if (!ok) failures += 1;
 }
 
-const status = (page) => page.locator('[role="status"]').first().textContent();
+const status = (page) => page.locator("#recovery [role=status]").textContent();
 /** After a navigation: Corten swaps the page in after the URL changes. */
 async function settled(page) {
   await page.waitForLoadState();
