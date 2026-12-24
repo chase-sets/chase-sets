@@ -515,7 +515,7 @@ it.skipIf(!config)(
       };
 
       const at = "2026-06-01T00:00:00.000Z";
-      type WalletFact = Readonly<{ eventType: string; payload: Readonly<Record<string, unknown>> }>;
+      type WalletFact = Readonly<{ eventType: string; payload: Readonly<Record<string, string | null>> }>;
       const entry = (id: string, ledgerEntryId: string, direction: "credit" | "debit", amount: string): WalletFact => ({
         eventType: "settlement.wallet.ledger-entry-posted",
         payload: {
