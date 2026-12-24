@@ -634,7 +634,9 @@ fn a_follow_up_is_sent_only_as_its_case_still_asks() {
     };
     let held = after(vec![]);
     assert_eq!(asked.allowed(&held), Ok(true));
-    let chosen = case(requested(json!({ "channel": "email", "templateVersion": 2 })));
+    let chosen = case(requested(
+        json!({ "channel": "email", "templateVersion": 2 }),
+    ));
     assert_eq!(asked.allowed(&chosen), Ok(false));
     let other = Delivery {
         channel: Some(&email),
@@ -689,7 +691,10 @@ fn a_follow_up_is_sent_only_as_its_case_still_asks() {
     let consent = json!({ "followUpConsent": false });
     let without = case(vec![
         opened(consent),
-        case_event("follow-up-requested", json!({ "recipientAccountId": "acc_1" })),
+        case_event(
+            "follow-up-requested",
+            json!({ "recipientAccountId": "acc_1" }),
+        ),
     ]);
     assert_eq!(asked.allowed(&without), Ok(false));
 }
