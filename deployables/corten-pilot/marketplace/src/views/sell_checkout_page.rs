@@ -305,7 +305,7 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
                             <span class={Strong}>{w.mobile_summary}</span>
                             <span class={Hint}>{&count}</span>
                         </span>
-                        <span class={(Strong, Amount)}>{&total}</span>
+                        <span class={Strong}>{&total}</span>
                         <platform::ui::icon::Icon glyph={platform::glyphs::CHEVRON_DOWN} />
                     </summary>
                     <div class={MobileSummaryBody}>
@@ -523,7 +523,10 @@ fn AccountSections<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen) -> impl
                         <span class={Strong}>
                             {if v.email.is_empty() { t.signed_contact_missing() } else { v.email.as_str() }}
                         </span>
-                        <span class={Hint}>{&supporting}</span>
+                        // Without a contact the open fields say what it is for.
+                        if v.contact_ready() {
+                            <span class={Hint}>{&supporting}</span>
+                        }
                     </span>
                     <SavedStatus t={t} ready={v.contact_ready()} edit={t.signed_edit_contact()} />
                 </summary>

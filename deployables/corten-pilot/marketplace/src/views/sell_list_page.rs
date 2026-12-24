@@ -16,6 +16,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    numeric_value::MoneyDisplay,
     theme::gap_3,
     ui::{
         empty_state::EmptyState,
@@ -52,22 +53,23 @@ fn dollars(t: SellListMsg, cents: i64) -> String {
 }
 
 /// A total in cents, or not quoted yet when it is not known.
-fn gross(t: SellListMsg, cents: Option<i64>) -> String {
-    cents.map_or_else(|| t.page_not_quoted_yet().to_owned(), |c| dollars(t, c))
+fn total(t: SellListMsg, cents: Option<i64>) -> MoneyDisplay {
+    cents.map_or_else(|| MoneyDisplay::Fallback(t.page_not_quoted_yet().to_owned()), |c| MoneyDisplay::Formatted(dollars(t, c)))
 }
 
 /// An amount the API sent (`formatMoney`): none is "-", one that is not money as it was sent.
-fn amount(t: SellListMsg, amount: Option<&str>) -> String {
+fn amount(t: SellListMsg, amount: Option<&str>) -> MoneyDisplay {
     match amount {
-        None => "-".to_owned(),
-        Some(text) => platform::money::cents(text).map_or_else(|| text.to_owned(), |c| dollars(t, c)),
+        None => MoneyDisplay::Fallback("-".to_owned()),
+        Some(text) => platform::money::cents(text)
+            .map_or_else(|| MoneyDisplay::Fallback(text.to_owned()), |c| MoneyDisplay::Formatted(dollars(t, c))),
     }
 }
 
 /// An amount from an offer's terms: none is not quoted yet.
-fn quoted(t: SellListMsg, amount: Option<&str>) -> String {
+fn quoted(t: SellListMsg, amount: Option<&str>) -> MoneyDisplay {
     match amount {
-        None => t.page_not_quoted_yet().to_owned(),
+        None => MoneyDisplay::Fallback(t.page_not_quoted_yet().to_owned()),
         some => self::amount(t, some),
     }
 }
@@ -96,19 +98,23 @@ fn percent(t: SellListMsg, bps: i64) -> String {
 }
 
 /// A shipping allowance: its amount on `basis` cents and its share.
-fn allowance(t: SellListMsg, basis: i64, bps: Option<i64>) -> String {
+fn allowance(t: SellListMsg, basis: i64, bps: Option<i64>) -> MoneyDisplay {
     match bps {
-        None => "-".to_owned(),
-        Some(bps) => format!("{} ({})", dollars(t, (basis.saturating_mul(bps) + 5_000).div_euclid(10_000)), percent(t, bps)),
+        None => MoneyDisplay::Fallback("-".to_owned()),
+        Some(bps) => MoneyDisplay::Formatted(format!(
+            "{} ({})",
+            dollars(t, (basis.saturating_mul(bps) + 5_000).div_euclid(10_000)),
+            percent(t, bps)
+        )),
     }
 }
 
 /// A change in cents (`formatMoneyDelta`).
-fn delta(t: SellListMsg, cents: i64) -> String {
+fn delta(t: SellListMsg, cents: i64) -> MoneyDisplay {
     match cents.signum() {
-        0 => t.page_no_change().to_owned(),
-        1 => format!("+{}", dollars(t, cents)),
-        _ => format!("-{}", dollars(t, -cents)),
+        0 => MoneyDisplay::Fallback(t.page_no_change().to_owned()),
+        1 => MoneyDisplay::Formatted(format!("+{}", dollars(t, cents))),
+        _ => MoneyDisplay::Formatted(format!("-{}", dollars(t, -cents))),
     }
 }
 
@@ -363,7 +369,7 @@ fn Review<'a>(t: SellListMsg, screen: &'a SellListScreen, continue_label: &'a st
         Some(_) => t.page_setup_required(),
         None => t.page_unavailable(),
     };
-    let payout_amount = totals.payout.map_or_else(|| t.page_not_quoted_yet().to_owned(), |c| dollars(t, c));
+    let payout_amount = total(t, totals.payout);
     let payout_label =
         if totals.all_offers { t.page_expected_seller_payout_all_offers() } else { t.page_expected_seller_payout() };
     let payout_ready = screen.payout_ready();
@@ -385,7 +391,7 @@ fn Review<'a>(t: SellListMsg, screen: &'a SellListScreen, continue_label: &'a st
                 <details class={MobileSummary}>
                     <summary class={MobileSummaryBar}>
                         <span class={Strong}>{t.page_sale_checkout_summary()}</span>
-                        <span class={(Strong, Amount)}>{&payout_amount}</span>
+                        <span class={Strong}>{&payout_amount}</span>
                         <platform::ui::icon::Icon glyph={platform::glyphs::CHEVRON_DOWN} />
                     </summary>
                     <div class={MobileSummaryBody}>
@@ -554,9 +560,8 @@ fn Summary<'a>(
     totals: &'a crate::sell_list::Totals,
     payout: Option<&'a str>,
     payout_label: &'a str,
-    payout_amount: &'a str,
+    payout_amount: &'a MoneyDisplay,
 ) -> impl Render {
-    let fees = totals.fees.map_or_else(|| t.page_not_quoted_yet().to_owned(), |c| dollars(t, c));
     html! {
         <dl class={Facts}>
             <div>
@@ -566,12 +571,12 @@ fn Summary<'a>(
             if totals.future_listing_gross != Some(0) {
                 <div>
                     <dt>{t.page_future_listing_gross()}</dt>
-                    <dd>{gross(t, totals.future_listing_gross)}</dd>
+                    <dd>{total(t, totals.future_listing_gross)}</dd>
                 </div>
             }
             <div>
                 <dt>{t.page_estimated_sales_fees()}</dt>
-                <dd>{&fees}</dd>
+                <dd>{total(t, totals.fees)}</dd>
             </div>
             if let Some(payout) = payout {
                 <div>
@@ -910,7 +915,7 @@ fn Payout<'a>(t: SellListMsg, review: &'a OfferReview, terms: &'a SellTerms, qua
             <dl class={Facts}>
                 <div>
                     <dt>{t.page_sales_fee()}</dt>
-                    <dd>{dollars(t, times(Some(&terms.marketplace_sales_fee_unit_amount), quantity))}</dd>
+                    <dd>{total(t, Some(times(Some(&terms.marketplace_sales_fee_unit_amount), quantity)))}</dd>
                 </div>
                 if terms.shipping_allowance_percentage_bps.is_some() {
                     <div>
@@ -934,8 +939,8 @@ fn Payout<'a>(t: SellListMsg, review: &'a OfferReview, terms: &'a SellTerms, qua
                         <dt>{t.page_standard_estimate()}</dt>
                         <dd>
                             {standard.map_or_else(
-                                || t.page_unavailable().to_owned(),
-                                |s| dollars(t, times(Some(&s.seller_net_unit_amount), quantity)),
+                                || MoneyDisplay::Fallback(t.page_unavailable().to_owned()),
+                                |s| total(t, Some(times(Some(&s.seller_net_unit_amount), quantity))),
                             )}
                         </dd>
                     </div>
@@ -943,8 +948,8 @@ fn Payout<'a>(t: SellListMsg, review: &'a OfferReview, terms: &'a SellTerms, qua
                         <dt>{t.page_final_registered_payout()}</dt>
                         <dd>
                             {final_terms.map_or_else(
-                                || t.page_refresh_needed().to_owned(),
-                                |f| dollars(t, times(Some(&f.seller_net_unit_amount), quantity)),
+                                || MoneyDisplay::Fallback(t.page_refresh_needed().to_owned()),
+                                |f| total(t, Some(times(Some(&f.seller_net_unit_amount), quantity))),
                             )}
                         </dd>
                     </div>
@@ -1097,7 +1102,7 @@ fn ProductAction<'a>(t: SellListMsg, line: &'a Line, surface: Surface, held: boo
                             {t.page_use_smart_match_offer(&buyer(t, o.offer.buyer_display_name.as_deref()))}
                         </span>
                         <span class={Hint}>
-                            {t.page_use_smart_match_offer_description(crate::text::sell_list_msg::PageUseSmartMatchOfferDescription { quantity: o.offer.quantity_requested, seller_net: &amount(t, Some(&o.terms.seller_net_unit_amount)) })}
+                            {t.page_use_smart_match_offer_description(crate::text::sell_list_msg::PageUseSmartMatchOfferDescription { quantity: o.offer.quantity_requested, seller_net: amount(t, Some(&o.terms.seller_net_unit_amount)).text() })}
                         </span>
                     </p>
                     if let Some(evidence) = &o.evidence {

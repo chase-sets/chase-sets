@@ -269,9 +269,6 @@
 .mobile-summary-bar::-webkit-details-marker {
   display: none;
 }
-.mobile-summary-bar .amount {
-  font-variant-numeric: tabular-nums;
-}
 .mobile-summary-bar svg {
   color: var(--color-primary);
 }
