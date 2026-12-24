@@ -55,7 +55,7 @@ export const discoveryEnglishTranslations = {
   "discovery.features.itemDetail.ui.itemDetailPage.buy.selected.product": "Buy selected product",
   "discovery.features.itemDetail.ui.itemDetailPage.buyers": "Accounts",
   "discovery.features.itemDetail.ui.itemDetailPage.buyers.have.not.placed.offers.for":
-    "Nobody has an open offer for this right now.",
+    "There are no offers to accept right now.",
   "discovery.features.itemDetail.ui.itemDetailPage.can.fulfill": "You have enough",
   "discovery.features.itemDetail.ui.itemDetailPage.categories": "Categories",
   "discovery.features.itemDetail.ui.itemDetailPage.choose.market.intent": "Choose market intent",

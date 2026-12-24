@@ -6367,9 +6367,12 @@ fn discovery_item(stand: &Stand, id: &str) -> Response {
             item["market_listings"].as_array_mut().unwrap().retain(|l| l["listing_id"] == "lst_vault");
             Json(item).into_response()
         }
-        "unlisted" => {
+        // Its own id: the page reads the item again by id once it is open.
+        "unlisted" | "cat_unlisted" => {
             let mut item = item();
+            item["catalog_item_id"] = json!("cat_unlisted");
             item["slug"] = json!("unlisted");
+            item["market_summary"] = Value::Null;
             item["market_listings"] = json!([]);
             item["offer_demand_matches"] = json!([]);
             Json(item).into_response()

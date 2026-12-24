@@ -468,6 +468,10 @@ async function emptyCatalog(page, js, theme) {
   await expect(page.locator("#market-summary")).toHaveText("Lowest priceNo listings");
   await expect(page.getByRole("link", { name: "Select options", exact: true })).toHaveCount(1);
   if (js) await capture(page, "catalog-item-unlisted", theme);
+  await visit(page, "/items/unlisted?dimension.dim_form=chc_raw&dimension.dim_condition=chc_nm");
+  await expect(page.locator("#item-dock")).toContainText("No listings");
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "an unsold product fits");
+  if (js) await capture(page, "catalog-product-unlisted", theme);
 }
 
 async function listingEvidence(page, js, theme) {
