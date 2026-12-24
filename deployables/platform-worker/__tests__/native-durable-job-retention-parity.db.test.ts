@@ -557,9 +557,10 @@ it.skipIf(!config)(
             "unversioned",
           ].map((name) => "in-" + name),
         );
+        // An input recorded earlier stays, but its batch expires.
         expect(
           await ids(inventory, "SELECT batch_id FROM inventory_import_batches WHERE status='expired' ORDER BY 1"),
-        ).toEqual(["expired"]);
+        ).toEqual(["audited", "expired"]);
         expect(
           await ids(inventory, "SELECT input_id || ' ' || reason FROM inventory_import_source_cleanup ORDER BY 1"),
         ).toEqual([
