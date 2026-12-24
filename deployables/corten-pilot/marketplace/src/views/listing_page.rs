@@ -15,7 +15,7 @@ use platform::{
 };
 use serde_json::{Map, Value, json};
 
-use super::{item_detail::production, purchase_limit, set_page::long_date};
+use super::{item_detail::production, product_options::options, purchase_limit, set_page::long_date};
 use crate::{
     api::PublicListing,
     app::url,
@@ -168,20 +168,6 @@ pub fn bps_percent(bps: u64) -> String {
     }
 }
 
-/// A product's options from its summary (`productOptionsFromSummary`): each part's value.
-pub fn options(summary: Option<&str>) -> Vec<String> {
-    summary
-        .unwrap_or("")
-        .split(['|', '/', ',', '\u{2022}'])
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|part| match part.split_once(':') {
-            Some((_, value)) if !value.trim().is_empty() => value.trim().to_owned(),
-            _ => part.to_owned(),
-        })
-        .collect()
-}
-
 /// The page's header, which `<corten-live>` draws again with the listing.
 #[derive(Id)]
 pub struct ListingHeadId;
@@ -205,7 +191,7 @@ struct Shown<'a> {
     limit: Option<String>,
     fulfillment: String,
     tone: &'static str,
-    chips: Vec<String>,
+    chips: Vec<&'a str>,
     account: Option<String>,
 }
 
@@ -443,7 +429,7 @@ fn Seller<'a>(t: ListingMsg, listing: &'a PublicListing) -> impl Render {
 
 /// The product's options as chips (`ProductOptions`), or Standard without any.
 #[component(css = ListingPage)]
-fn Options<'a>(t: ListingMsg, chips: &'a [String]) -> impl Render {
+fn Options<'a>(t: ListingMsg, chips: &'a [&'a str]) -> impl Render {
     html! {
         if chips.is_empty() {
             <span class={Chip}>{t.page_standard()}</span>
@@ -561,16 +547,14 @@ fn ReportForm<'a>(t: ListingMsg, action: &'a str, notice: Option<&'a ListingNoti
 
 #[cfg(test)]
 mod tests {
-    use super::{bps_percent, grouped, options};
+    use super::{bps_percent, grouped};
 
     #[test]
-    fn numbers_and_options_are_written_as_marketplace_writes_them() {
+    fn numbers_are_written_as_marketplace_writes_them() {
         assert_eq!((grouped(1), grouped(1234), grouped(1_000_000)), ("1".into(), "1,234".into(), "1,000,000".into()));
         assert_eq!(
             (bps_percent(500), bps_percent(250), bps_percent(1), bps_percent(10_000)),
             ("5%".into(), "2.5%".into(), "0.01%".into(), "100%".into())
         );
-        assert_eq!(options(Some("Form: graded | Grading Company: psa | Grade: nm-mt-8")), ["graded", "psa", "nm-mt-8"]);
-        assert!(options(None).is_empty());
     }
 }

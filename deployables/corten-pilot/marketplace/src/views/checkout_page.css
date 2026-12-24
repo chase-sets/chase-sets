@@ -468,13 +468,6 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.next-steps {
-  display: grid;
-  gap: var(--space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
 
 /* The order summary. */
 .summary-panel {
@@ -549,6 +542,10 @@
   min-height: 12rem;
   min-width: 0;
 }
+/* Fields that never loaded leave no empty box above the reason. */
+.provider[hidden] {
+  display: none;
+}
 .skeleton {
   grid-area: 1 / 1;
   border-radius: var(--radius-md);
@@ -558,7 +555,7 @@
 .skeleton[hidden] {
   display: none;
 }
-.fields {
+.provider-fields {
   grid-area: 1 / 1;
   min-width: 0;
 }

@@ -238,6 +238,11 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.delivery.estimate": "Delivery estimate",
   "checkout.features.sessions.ui.checkoutPage.delivery.estimate.summary":
     "{shippingOption}: {window}. {packageCount} package(s), {serviceLevel}.",
+  "checkout.features.sessions.ui.checkoutPage.delivery.expected": "Expected {window}",
+  "checkout.features.sessions.ui.checkoutPage.delivery.window": "{earliest} to {latest}",
+  "checkout.features.sessions.ui.checkoutPage.delivery.packagesOne": "{count} package",
+  "checkout.features.sessions.ui.checkoutPage.delivery.packagesOther": "{count} packages",
+  "checkout.features.sessions.ui.checkoutPage.delivery.signature": "Signature required",
   "checkout.features.sessions.ui.checkoutPage.delivery": "Delivery",
   "checkout.features.sessions.ui.checkoutPage.delivery.basis": "Delivery basis",
   "checkout.features.sessions.ui.checkoutPage.delivery.promise": "Delivery promise",
@@ -262,7 +267,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.country": "Country",
   "checkout.features.sessions.ui.checkoutPage.country.united.states": "United States",
   "checkout.features.sessions.ui.checkoutPage.destination.required.for.purchase.intent":
-    "Delivery address is required so sellers know where the offer would ship if accepted.",
+    "Add the address this would ship to if a seller accepts.",
   "checkout.features.sessions.ui.checkoutPage.destination.required.for.sales.tax":
     "Delivery address is required before shipping, tax, and final totals can be confirmed.",
   "checkout.features.sessions.ui.checkoutPage.eligible.orders.are.protected.through.payment":
@@ -273,16 +278,16 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.expedited": "Expedited",
   "checkout.features.sessions.ui.checkoutPage.fast.checkout.ready": "Fast checkout ready",
   "checkout.features.sessions.ui.checkoutPage.fast.checkout.ready.description":
-    "Using {addressLabel} with {paymentMethodCategory} pricing. Payment credentials stay on the secure payment step.",
+    "Shipping to {addressLabel}, paying by {paymentMethodCategory}. Check the total, then pay.",
   "checkout.features.sessions.ui.checkoutPage.saved.address.ready": "Saved address ready",
   "checkout.features.sessions.ui.checkoutPage.saved.address.ready.description":
-    "Using {addressLabel} for fulfillment, shipping, and tax preview. Choose payment before placing the order.",
-  "checkout.features.sessions.ui.checkoutPage.fulfillment.ready": "Fulfillment Ready",
-  "checkout.features.sessions.ui.checkoutPage.fulfillment.changed": "Fulfillment changed since your last preview",
+    "Shipping to {addressLabel}. Choose how to pay to finish.",
+  "checkout.features.sessions.ui.checkoutPage.fulfillment.ready": "Checked before you pay",
+  "checkout.features.sessions.ui.checkoutPage.fulfillment.changed": "Something changed since you last looked",
   "checkout.features.sessions.ui.checkoutPage.fulfillment.changed.description":
-    "Review the latest checkout preview before continuing.",
+    "Check the items, shipping and total before you continue.",
   "checkout.features.sessions.ui.checkoutPage.fulfillment.resolved.before.checkout":
-    "Cart review resolves fulfillment before checkout starts.",
+    "We confirm price and availability again before payment starts.",
   "checkout.features.sessions.ui.checkoutPage.items": "Items",
   "checkout.features.sessions.ui.checkoutPage.lines": "Lines",
   "checkout.features.sessions.ui.checkoutPage.marketplace.checkout.fee": "Checkout service fee",
@@ -294,20 +299,19 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.order.reference": "Order reference",
   "checkout.features.sessions.ui.checkoutPage.offer.submitted.after.review": "Offer submitted after review",
   "checkout.features.sessions.ui.checkoutPage.payment": "Payment",
-  "checkout.features.sessions.ui.checkoutPage.payment.section.description":
-    "Choose how the secure payment step should be prepared.",
+  "checkout.features.sessions.ui.checkoutPage.payment.section.description": "Choose how you want to pay.",
   "checkout.features.sessions.ui.checkoutPage.payment.method": "Payment method",
   "checkout.features.sessions.ui.checkoutPage.payable.total": "Payable total",
   "checkout.features.sessions.ui.checkoutPage.payment.ready": "Payment ready",
   "checkout.features.sessions.ui.checkoutPage.payment.ready.2": "Payment ready",
-  "checkout.features.sessions.ui.checkoutPage.payment.quote.required": "Review the latest payable total",
+  "checkout.features.sessions.ui.checkoutPage.payment.quote.required": "Check your updated total",
   "checkout.features.sessions.ui.checkoutPage.payment.quote.required.description":
-    "Payment does not start until fees, credits, and the final payable total are visible on this page.",
-  "checkout.features.sessions.ui.checkoutPage.payment.review.next": "Payment review comes next",
+    "Update totals to see the final amount, with fees and credits, before you pay.",
+  "checkout.features.sessions.ui.checkoutPage.payment.review.next": "You'll see the final total next",
   "checkout.features.sessions.ui.checkoutPage.payment.review.next.description":
-    "Review the latest total before payment starts.",
+    "Update totals to check the amount before you pay.",
   "checkout.features.sessions.ui.checkoutPage.payment.review.next.with.wallet":
-    "Up to {amount} {currency} wallet balance can be applied before payment starts.",
+    "Up to {amount} {currency} of your balance can go toward this order.",
   "checkout.features.sessions.ui.checkoutPage.wallet.unavailable": "Wallet balance is temporarily unavailable",
   "checkout.features.sessions.ui.checkoutPage.wallet.unavailable.description":
     "Retry to check your current wallet balance before starting payment. Your checkout details are saved.",
@@ -330,7 +334,7 @@ export const checkoutEnglishTranslations = {
     "{count} items were just reserved by another buyer. Review your buy cart for seller options.",
   "checkout.features.sessions.ui.checkoutPage.reserve.again": "Reserve again",
   "checkout.features.sessions.ui.checkoutPage.payment.starts.only.after.orders.are":
-    "Payment starts only after final checkout review.",
+    "Nothing is charged until you confirm the payment.",
   "checkout.features.sessions.ui.checkoutPage.guest.data.description":
     "Guest checkout contact and shipping details are used for this checkout, delivery, tax, security checks, and support. Card and wallet details stay in the secure payment step.",
   "checkout.features.sessions.ui.checkoutPage.platform.credit.only": "Platform credit only",
@@ -371,7 +375,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.purchase.intent.review.items.description":
     "Review the product and quantity that will become marketplace-wide demand after shipping is confirmed.",
   "checkout.features.sessions.ui.checkoutPage.purchase.intent.shipping.notice.description":
-    "Shipping is saved with the offer so sellers can evaluate fulfillment before accepting. No order, tax quote, or payment is created today.",
+    "Your address is saved with the offer so sellers can evaluate fulfillment before accepting. No order, tax quote, or payment is created today.",
   "checkout.features.sessions.ui.checkoutPage.purchase.intent.saved": "Offer saved",
   "checkout.features.sessions.ui.checkoutPage.purchases.have.been.created.and.payment":
     "Your order is ready for payment. Delivery and receipt updates appear after payment is complete.",
@@ -388,8 +392,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.reason.shipping.option": "shipping option",
   "checkout.features.sessions.ui.checkoutPage.review.latest.total": "Review latest total",
   "checkout.features.sessions.ui.checkoutPage.review.updated": "Review updated",
-  "checkout.features.sessions.ui.checkoutPage.review.updated.description":
-    "Your latest shipping, destination, and payment selections are reflected in this review.",
+  "checkout.features.sessions.ui.checkoutPage.review.updated.description": "The total now matches your latest choices.",
   "checkout.features.sessions.ui.checkoutPage.review.items": "Review Items",
   "checkout.features.sessions.ui.checkoutPage.review.buy.cart": "Review buy cart",
   "checkout.features.sessions.ui.checkoutPage.review.payment.total": "Review payment total",
@@ -410,18 +413,17 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.sellers.can.accept.purchase.intent.before.order":
     "Sellers can accept your offer before an order and payment are created.",
   "checkout.features.sessions.ui.checkoutPage.shipping": "Shipping",
-  "checkout.features.sessions.ui.checkoutPage.shipping.after.address": "Shipping updates after address",
+  "checkout.features.sessions.ui.checkoutPage.shipping.after.address": "Add an address to see delivery dates",
   "checkout.features.sessions.ui.checkoutPage.shipping.after.address.description":
-    "Enter a destination and update totals to review shipping, tax, and payment details.",
+    "Then update totals to see shipping and tax.",
   "checkout.features.sessions.ui.checkoutPage.shipping.method": "Shipping method",
-  "checkout.features.sessions.ui.checkoutPage.shipping.method.description":
-    "Choose the delivery speed for this checkout.",
+  "checkout.features.sessions.ui.checkoutPage.shipping.method.description": "Choose how fast you want it.",
   "checkout.features.sessions.ui.checkoutPage.ships.from": "Ships from",
   "checkout.features.sessions.ui.checkoutPage.shipping.option": "Shipping option",
   "checkout.features.sessions.ui.checkoutPage.shipping.preference.is.captured.before.order":
     "Shipping preference is captured before order creation.",
   "checkout.features.sessions.ui.checkoutPage.shipping.preference.is.captured.for.purchase.intent":
-    "Shipping preference is captured for seller acceptance.",
+    "Your address is saved with the offer. If a seller accepts, it ships with standard shipping.",
   "checkout.features.sessions.ui.checkoutPage.source": "Source",
   "checkout.features.sessions.ui.checkoutPage.standard": "Standard",
   "checkout.features.sessions.ui.checkoutPage.standard.insured": "Standard insured",
@@ -434,7 +436,7 @@ export const checkoutEnglishTranslations = {
     "Shipping, taxes, service charges, and available balance credits are reviewed before the secure payment step.",
   "checkout.features.sessions.ui.checkoutPage.totals.need.refresh": "Totals need refresh",
   "checkout.features.sessions.ui.checkoutPage.totals.need.refresh.description":
-    "Update totals to review the latest shipping, tax, fee, and payment details before payment starts.",
+    "Update totals to see the new shipping, tax and fees before you pay.",
   "checkout.features.sessions.ui.checkoutPage.total": "Total",
   "checkout.features.sessions.ui.checkoutPage.no.payment.today": "No payment today",
   "checkout.features.sessions.ui.checkoutPage.no.available.supply": "No available supply",
@@ -450,12 +452,14 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.not.applicable": "Not applicable",
   "checkout.features.sessions.ui.checkoutPage.calculated.before.payment": "Calculated before payment",
   "checkout.features.sessions.ui.checkoutPage.checkout.needs.cart.review": "Review your buy cart first",
-  "checkout.features.sessions.ui.checkoutPage.checkout.needs.cart.review.description":
-    "{count} item(s) changed fulfillment or availability. Resolve them in the cart before checkout continues.",
+  "checkout.features.sessions.ui.checkoutPage.checkout.needs.cart.review.itemsOne":
+    "{count} item is no longer available the way you added it. Fix it in your cart, then come back to check out.",
+  "checkout.features.sessions.ui.checkoutPage.checkout.needs.cart.review.itemsOther":
+    "{count} items are no longer available the way you added them. Fix them in your cart, then come back to check out.",
   "checkout.features.sessions.ui.checkoutPage.simple.checkout.description":
-    "Enter contact, delivery, shipping, and payment details before secure payment starts.",
+    "Fill in your details below. You'll see the full total before you pay.",
   "checkout.features.sessions.ui.checkoutPage.signed.in.checkout.description":
-    "Review saved checkout details, edit anything needed, and pay securely.",
+    "Check your saved details, change anything you need, then pay.",
   "checkout.features.sessions.ui.checkoutPage.update.totals": "Update totals",
   "checkout.features.sessions.ui.checkoutPage.all.transactions.secure": "All transactions are secure and encrypted.",
   "checkout.features.sessions.ui.checkoutPage.saved.checkout.details": "Checkout details",
@@ -468,16 +472,16 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.edit.payment": "Edit payment",
   "checkout.features.sessions.ui.checkoutPage.contact.row.supporting": "Receipt and delivery updates",
   "checkout.features.sessions.ui.checkoutPage.contact.row.supporting.phone": "Receipt and delivery updates / {phone}",
-  "checkout.features.sessions.ui.checkoutPage.saved.payment.row.supporting.fast": "Ready for secure one-step payment.",
+  "checkout.features.sessions.ui.checkoutPage.saved.payment.row.supporting.fast": "Ready to pay in one step.",
   "checkout.features.sessions.ui.checkoutPage.saved.payment.row.supporting.secure.step":
-    "Uses the secure payment step before authorization.",
+    "You'll confirm this payment on the next step.",
   "checkout.features.sessions.ui.checkoutPage.saved.payment.step.ready": "Saved payment ready",
   "checkout.features.sessions.ui.checkoutPage.saved.payment.step.ready.description":
-    "{addressLabel} and {paymentMethodCategory} are ready. This payment method still uses the secure payment step before authorization.",
+    "Shipping to {addressLabel}, paying by {paymentMethodCategory}. You'll confirm the payment on the next step.",
   "checkout.features.sessions.ui.checkoutPage.saved.payment": "Saved payment",
   "checkout.features.sessions.ui.checkoutPage.default.saved.payment.option": "{label} (default)",
   "checkout.features.sessions.ui.checkoutPage.shipping.saved.for.seller.acceptance":
-    "Shipping is saved for seller acceptance.",
+    "Your address is saved with your offer.",
   "checkout.features.sessions.ui.checkoutPage.your.cart.is.empty": "Your buy cart is empty",
   "checkout.features.sellList.api.route.sell.list.request.failed": "Sell List request failed.",
   "checkout.features.sellList.api.route.offer.match.not.found": "Offer match not found.",
@@ -1213,17 +1217,17 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.estimate": "Estimate",
   "checkout.features.sessions.ui.checkoutPage.checkout.steps": "Checkout steps",
   "checkout.features.sessions.ui.checkoutPage.step.contact": "Contact",
-  "checkout.features.sessions.ui.checkoutPage.step.contact.description": "Where receipts and updates go",
+  "checkout.features.sessions.ui.checkoutPage.step.contact.description": "Receipts and updates",
   "checkout.features.sessions.ui.checkoutPage.step.delivery": "Delivery",
   "checkout.features.sessions.ui.checkoutPage.step.delivery.description": "Where it ships",
   "checkout.features.sessions.ui.checkoutPage.step.shipping": "Shipping",
-  "checkout.features.sessions.ui.checkoutPage.step.shipping.description": "Speed and delivery estimate",
+  "checkout.features.sessions.ui.checkoutPage.step.shipping.description": "Delivery speed",
   "checkout.features.sessions.ui.checkoutPage.step.payment": "Payment",
   "checkout.features.sessions.ui.checkoutPage.step.payment.description": "How you pay",
   "checkout.features.sessions.ui.checkoutPage.step.review": "Review",
-  "checkout.features.sessions.ui.checkoutPage.step.review.description": "Confirm and pay",
+  "checkout.features.sessions.ui.checkoutPage.step.review.description": "Check and pay",
   "checkout.features.sessions.ui.checkoutPage.secure.payment.confirmed.caption":
-    "Final total confirmed before secure payment.",
+    "The payable total includes shipping, tax and fees.",
   "checkout.features.sessions.ui.checkoutPage.shipping.2": "Shipping",
   "checkout.features.sessions.ui.checkoutPage.company": "Company",
   "checkout.features.sessions.ui.checkoutPage.phone": "Phone",

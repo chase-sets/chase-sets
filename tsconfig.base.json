@@ -942,6 +942,9 @@
       "@chase-sets/platform-runtime/worker-observer": [
         "./infrastructure/platform-runtime/worker-observer.ts"
       ],
+      "@chase-sets/platform-runtime/worker-stop": [
+        "./infrastructure/platform-runtime/worker-stop.ts"
+      ],
       "@chase-sets/playwright-evidence": [
         "./infrastructure/playwright-evidence/index.ts"
       ],
