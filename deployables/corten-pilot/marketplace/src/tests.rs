@@ -13904,6 +13904,14 @@ fn attention_queue(session: &str) -> Value {
                 json!({ "count": 2341 }),
                 "/account/desk/repricing",
             ),
+            item(
+                "pricing-repricing:notify-requested",
+                "pricing-repricing",
+                "warning",
+                "repricing-notify-requested",
+                json!({ "count": 1500 }),
+                "/account/desk/repricing",
+            ),
             listing("lst_draft", "draft"),
         ],
     };
@@ -17099,7 +17107,7 @@ async fn the_desk_shows_the_queue_in_its_own_words_and_the_counts_it_could_read(
     let page = text(&html).replace("&#39;", "'");
     for shown in [
         "Seller Desk",
-        "7 to handle",
+        "8 to handle",
         "Urgent",
         "Labeled packages to mark shipped: 3",
         "TCGplayer and eBay orders ready to ship: 1,204",
@@ -17110,6 +17118,7 @@ async fn the_desk_shows_the_queue_in_its_own_words_and_the_counts_it_could_read(
         "Open manual sync",
         "A buyer's offer on Pikachu is waiting for your answer",
         "Listings held at their lowest price longer than your alert limit: 2,341",
+        "Listings your repricing policy could not price in the last day, so their prices did not change: 1,500",
         "Your draft listing for Charizard isn't for sale yet",
         "Some of your queue couldn't be checked",
         "Try again",
@@ -17145,7 +17154,7 @@ async fn the_desk_shows_the_queue_in_its_own_words_and_the_counts_it_could_read(
     let (status, _, body) = pilot.send(get_json(DESK)).await;
     assert_eq!(status, StatusCode::OK);
     let data: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(data["data"]["queue"]["rollup"]["total"], 7, "{body}");
+    assert_eq!(data["data"]["queue"]["rollup"]["total"], 8, "{body}");
     assert_eq!(data["data"]["kpis"]["activeListings"], 2, "{body}");
 }
 
