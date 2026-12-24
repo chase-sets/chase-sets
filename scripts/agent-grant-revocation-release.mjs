@@ -524,7 +524,12 @@ function activationStatus(namespace, run) {
     "exec",
   );
   if (!["activated", "dormant"].includes(status?.state)) throw new Error("revocation_status_response_invalid");
-  return status;
+  const servingImages = pods.items.flatMap((pod) =>
+    (pod?.spec?.containers ?? [])
+      .filter((container) => roles.includes(container.name))
+      .map((container) => String(container.image)),
+  );
+  return { ...status, servingImages };
 }
 
 function releaseUnactivatedFence(namespace, run) {
@@ -569,18 +574,21 @@ function checkRollback(namespace, commit, run) {
 function prepare(options, run) {
   const { floor, decisionIdentity } = durableFloor(options.namespace, run);
   if (!floor) return decisionIdentity;
-  if (activationStatus(options.namespace, run).state === "dormant") {
+  const { state, servingImages } = activationStatus(options.namespace, run);
+  if (state === "dormant") {
     releaseUnactivatedFence(options.namespace, run);
     return;
   }
   const minimumCommit = floor.metadata.annotations["chase-sets.com/revocation-minimum-commit"];
   assertCompatible(options.releaseCommit, minimumCommit, run);
   const imageDigests = JSON.parse(floor.metadata.annotations["chase-sets.com/revocation-image-digests"]);
+  // However many releases have failed since, what is serving now must survive a reschedule or a rollback.
+  const serving = imageDigests.filter((digest) => servingImages.some((image) => image.endsWith(`@${digest}`)));
   installFloor(
     admissionResources({
       namespace: options.namespace,
       minimumCommit,
-      imageDigests: [...imageDigests, options.imageDigest],
+      imageDigests: [...imageDigests, ...serving, options.imageDigest],
       frozen: false,
     }),
     run,
