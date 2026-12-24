@@ -279,11 +279,11 @@ const projectionRunner = {
     "src/postgres/target.rs": "9a718be741eb289c5315a2d364233e25ae29a21fa397e2dfc7f321cd65633480",
     "src/postgres/lease.rs": "292fd7fc5615c9d5cbabd20aa93fd197133ba3b78a213dd55981bef43dcd4820",
     // Runs a scheduled job's due items under its lease and schedule row.
-    "src/postgres/job.rs": "67e13b668a134d62d2951bff9335d21a115565ba154684d89d81e9cd1c5a56fa",
+    "src/postgres/job.rs": "e7b507ad41043f7f8bada5adb7dded6e4144e1beb5e4c47870b8ea9b651f09db",
     // Runs a job that deletes old rows in batches from several contexts.
-    "src/postgres/sweeps.rs": "21467c24a6be34964007a3279bb49c7a400aa613eb062ea84b2aa2a942ae4630",
+    "src/postgres/sweeps.rs": "3f757788a1643e21acc4e508f73e57b0982efa02b83756912b5ae2fafd416086",
     // Runs a job of fixed tasks over several contexts, and deletes ended durable jobs.
-    "src/postgres/tasks.rs": "72e14d9bfcf9045bedcdd499dcf506ab331e6a1288716a994da0b2911565e2a3",
+    "src/postgres/tasks.rs": "12fd8bbc030d6b122cdf8db4879457dc6411ee26d6178022c999cb301f2a223b",
     // Runs a group's member subscriptions under its one lease.
     "src/postgres/group.rs": "2ba89ea8d6e02896d4a696f4bd50cd20e60f807660d87eec22e1fcae26647f53",
     // Recovers and retries a group's member subscriptions under its one lease.

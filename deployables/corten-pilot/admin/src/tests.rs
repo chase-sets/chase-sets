@@ -1375,16 +1375,19 @@ async fn staff_appearance_overrides_the_browser_cookie_only_for_its_own_session(
 async fn guest_theme_is_resolved_on_the_first_paint_without_an_identity_lookup() {
     let pilot = Pilot::new().await;
     for (value, theme) in [("invalid", Some("dark")), ("light", Some("light")), ("dark", Some("dark")), ("system", None)] {
-        let mut req = get("/access/sign-in", None);
-        req.headers_mut().insert(header::COOKIE, format!("chase_sets_color_mode={value}").parse().unwrap());
-        let (status, headers, html) = pilot.send(req).await;
-        assert_eq!(status, StatusCode::OK);
-        assert!(!headers.contains_key(header::SET_COOKIE));
-        let root = html.split_once("<html ").unwrap().1.split('>').next().unwrap();
-        if let Some(theme) = theme {
-            assert!(root.contains(&format!(r#"data-theme="{theme}""#)), "{root}");
-        } else {
-            assert!(!root.contains("data-theme=") && root.contains(r#"data-color-mode="system""#), "{root}");
+        // The error page for an unknown address draws the same choice.
+        for (uri, expected) in [("/access/sign-in", StatusCode::OK), ("/no/such/page", StatusCode::NOT_FOUND)] {
+            let mut req = get(uri, None);
+            req.headers_mut().insert(header::COOKIE, format!("chase_sets_color_mode={value}").parse().unwrap());
+            let (status, headers, html) = pilot.send(req).await;
+            assert_eq!(status, expected, "{uri}");
+            assert!(!headers.contains_key(header::SET_COOKIE));
+            let root = html.split_once("<html ").unwrap().1.split('>').next().unwrap();
+            if let Some(theme) = theme {
+                assert!(root.contains(&format!(r#"data-theme="{theme}""#)), "{uri}: {root}");
+            } else {
+                assert!(!root.contains("data-theme=") && root.contains(r#"data-color-mode="system""#), "{uri}: {root}");
+            }
         }
     }
     assert!(pilot.calls.lock().unwrap().iter().all(|c| c.path != "/api/auth/admin/session"));

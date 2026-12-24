@@ -54,6 +54,7 @@ import {
   createProjectionSocket,
   createProjectionGroupRunnerName,
   jobHostFingerprint,
+  ProjectionRequestNotRunError,
   type CategoryHostDatabase,
   type GroupBinding,
   type GroupHostSetting,
@@ -1526,10 +1527,10 @@ export function createHostAdmission(
       try {
         value = await work();
       } catch (error) {
-        // Without a reply the host may still be running this pass.
+        // Without a reply the host may still be running this pass, unless it never got it.
         await serial(async () => {
           if (busy !== "pass") return;
-          if (exitedDuringPass) {
+          if (exitedDuringPass || error instanceof ProjectionRequestNotRunError) {
             await release();
             return;
           }
