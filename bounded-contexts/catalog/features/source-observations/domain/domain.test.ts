@@ -7,7 +7,10 @@ import { fileURLToPath } from "node:url";
 import {
   decideSourceObservation,
   evolveSourceObservation,
+  evolveSourceObservationWithoutSourcePayload,
   initialSourceObservationState,
+  SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
+  type SourceObservationEvent,
   type SourceObservationNormalized,
 } from "./domain";
 import { requireCatalogProviderSourceObservation } from "../api/promotion/provider-source-observation-normalizer";
@@ -124,6 +127,45 @@ describe("source observation domain", () => {
     expect(replayed.sourcePayload).toEqual(sourcePayload);
     expect(replayed.pendingSourcePayloadChunks).toBeNull();
     expect(replayed.pendingSourcePayloadChunkCount).toBeNull();
+  });
+
+  it("folds a history read without its payload chunks to the same state, apart from the payload", () => {
+    const large = {
+      cards: Array.from({ length: 4_000 }, (_, index) => ({ id: `card-${index}`, text: "x".repeat(40) })),
+    };
+    const history = [
+      { sourceRecordHash: "hash-1", sourcePayload: large },
+      { sourceRecordHash: "hash-2", sourcePayload: large },
+      { sourceRecordHash: "hash-3", sourcePayload: { id: "small" } },
+    ].reduce<{ state: typeof initialSourceObservationState; events: SourceObservationEvent[] }>(
+      ({ state, events }, revision) => {
+        const next = decideSourceObservation(state, { ...recordCommand, ...revision });
+        return { state: next.reduce(evolveSourceObservation, state), events: [...events, ...next] };
+      },
+      { state: initialSourceObservationState, events: [] },
+    );
+    const omitted: readonly string[] = SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES;
+    const stripped = history.events.map((event) =>
+      omitted.includes(event.type) ? ({ ...event, data: {} } as SourceObservationEvent) : event,
+    );
+    expect(stripped.filter((event) => omitted.includes(event.type)).length).toBeGreaterThan(10);
+
+    expect(stripped.reduce(evolveSourceObservationWithoutSourcePayload, initialSourceObservationState)).toEqual({
+      ...history.state,
+      sourcePayload: null,
+    });
+    // A revision that is still missing a chunk stays incomplete, and one chunk too many is refused.
+    const firstRevision = stripped.slice(0, 1 + stripped.slice(1).findIndex((event) => !omitted.includes(event.type)));
+    const incomplete = firstRevision
+      .slice(0, -1)
+      .reduce(evolveSourceObservationWithoutSourcePayload, initialSourceObservationState);
+    expect(incomplete.pendingSourcePayloadChunks).not.toBeNull();
+    expect(() =>
+      [...firstRevision, firstRevision.at(-1)!].reduce(
+        evolveSourceObservationWithoutSourcePayload,
+        initialSourceObservationState,
+      ),
+    ).toThrow("requires an active assembly");
   });
 
   it("splits oversized YGOJSON normalized evidence into bounded events and rehydrates complete evidence", () => {

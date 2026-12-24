@@ -1141,6 +1141,33 @@ export const evolveSourceObservation: AggregateEvolver<SourceObservationState, S
   }
 };
 
+/** The events that hold a large provider payload, and nothing else a decision or a merge reads. */
+export const SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES = [
+  "catalog.source-observation.source-payload-chunk-recorded",
+] as const satisfies readonly SourceObservationEvent["type"][];
+
+/**
+ * Folds a history whose payload chunks were read without their content, so `sourcePayload` is always null. One
+ * large set's old revisions hold megabytes for every card. The chunks are counted against their header, which is
+ * enough to tell a complete revision from an incomplete one.
+ */
+export const evolveSourceObservationWithoutSourcePayload: AggregateEvolver<
+  SourceObservationState,
+  SourceObservationEvent
+> = (state, event) => {
+  if (event.type !== "catalog.source-observation.source-payload-chunk-recorded") {
+    return { ...evolveSourceObservation(state, event), sourcePayload: null };
+  }
+  assert(
+    state.pendingSourcePayloadChunks !== null && state.pendingSourcePayloadChunkCount !== null,
+    "Source Observation payload chunk requires an active assembly.",
+  );
+  const chunks = [...state.pendingSourcePayloadChunks, ""];
+  return chunks.length < state.pendingSourcePayloadChunkCount
+    ? { ...state, pendingSourcePayloadChunks: chunks }
+    : { ...state, pendingSourcePayloadChunks: null, pendingSourcePayloadChunkCount: null };
+};
+
 function requireObserved(state: SourceObservationState): void {
   assert(state.id !== null, "Source observation must be recorded first.");
   assert(state.status === "observed", "Only observed source observations can transition.");

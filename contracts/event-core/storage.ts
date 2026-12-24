@@ -127,6 +127,12 @@ export type ReadStreamInput = Readonly<{
   streamId: StreamId;
   fromVersion?: StreamVersion;
   limit?: number;
+  /**
+   * Event types whose payload the caller does not need. Their events are still
+   * returned at their versions, but the store may give each an empty payload
+   * instead of loading it.
+   */
+  omitPayloadOf?: readonly string[] | undefined;
 }>;
 
 export type ReadAllInput = Readonly<{
