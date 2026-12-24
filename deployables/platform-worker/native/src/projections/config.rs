@@ -3,6 +3,7 @@ use crate::shared::{self, GROUPS, Group, MULTI_GROUPS, MultiGroup, Sources};
 use chase_sets_discovery_category_runner::postgres::{Endpoint, Endpoints, Error};
 use chase_sets_discovery_saved_list_picker_runner::postgres::Endpoints as PickerEndpoints;
 use chase_sets_discovery_search_runner::postgres::Endpoints as SearchEndpoints;
+use chase_sets_easypost::{EasyPost, Mode};
 use chase_sets_projection_runner::postgres::Endpoints as SharedEndpoints;
 use chase_sets_ses_email::{Ses, Settings};
 use chase_sets_stripe::Stripe;
@@ -92,6 +93,8 @@ pub struct Config {
     pub jobs: Vec<Scheduled>,
     /// The account the jobs that ask Stripe use: present exactly with one of them.
     pub stripe: Option<Stripe>,
+    /// The account the jobs that ask EasyPost use: present exactly with one of them.
+    pub easypost: Option<EasyPost>,
     /// The account the jobs that send notifications email with. None with one of
     /// them is a worker that sends no email.
     pub ses: Option<Ses>,
@@ -338,6 +341,15 @@ impl Config {
             (None, None) if !paid => None,
             _ => return None,
         };
+        let postal = jobs.iter().any(|j| jobs::POSTAL.contains(&j.job.name()));
+        let easypost =
+            match [jobs::EASYPOST_KEY, jobs::EASYPOST_MODE, jobs::EASYPOST_BASE].map(&get) {
+                [Some(key), Some(mode), base] if postal => {
+                    Some(EasyPost::new(&key, base.as_deref(), Mode::named(&mode)?)?)
+                }
+                [None, None, None] if !postal => None,
+                _ => return None,
+            };
         let sends = jobs.iter().any(|j| jobs::sends(j.job.name()));
         let ses = match (get(jobs::EMAIL_PROVIDER).as_deref(), jobs::SES.map(&get)) {
             (None, settings) if !sends && settings.iter().all(Option::is_none) => None,
@@ -439,6 +451,7 @@ impl Config {
             multi,
             jobs,
             stripe,
+            easypost,
             ses,
             targets,
             contexts,

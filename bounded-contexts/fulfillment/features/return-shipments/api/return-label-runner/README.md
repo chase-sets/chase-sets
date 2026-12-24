@@ -1,0 +1,66 @@
+# Return label jobs
+
+The opt-in `native-postgres` feature runs two of the worker's scheduled jobs.
+
+- `fulfillment.return-shipment-deadline-sweep` expires returns whose parcel did not
+  leave in time. When a label was bought, it asks EasyPost for the money back first,
+  and leaves the return open if the refund is refused or cannot be asked for.
+- `fulfillment.return-label-purchase-reconciliation` finds out what became of a label
+  purchase that was started and never settled. It attaches a label it finds to a
+  return that still waits for one, and marks the purchase failed when there is none.
+
+Neither buys a label. A refund is only asked for after EasyPost says that none was
+asked for yet, so a pass that ends before it recorded the answer asks how the refund
+stands and not for another.
+
+This crate selects nothing. A host runs a job by naming it, and names the EasyPost
+account with `chase_sets_easypost::keep` before the first pass.
+
+## Differences from the incumbent
+
+- A label and what follows from it are recorded together: the void and the expiry
+  with the refund's operation, and the attached label with its purchase. A purchase
+  is therefore never left at `provider-succeeded`, and one the incumbent left there is
+  settled like any other.
+- A purchase that could not be settled goes behind the others, and is tried again
+  after about ten minutes instead of five. The incumbent leaves it first in line, so
+  a hundred of them would hold up every later one.
+- A fact recorded while the refund is asked for does not matter unless the parcel is
+  in custody by then. The incumbent refuses any, and settles on its next pass. If the
+  parcel is in custody, neither records the void: the operation stays pending although
+  the refund was asked for, and the return is no longer one to expire.
+- An answer that cannot be read asks for no refund. The incumbent goes on to ask.
+- A refund that failed is stored with one general sentence. The incumbent stores what
+  the carrier said, which can repeat an address.
+- A pass starts no item after its first ten seconds. One whose every request takes its
+  longest ends after about 55 seconds. If the database is slow as well, it can pass its
+  60 seconds, which restarts the host; the next pass asks the carrier how the refund
+  stands before it asks for another. Until it ends, a pass holds back the other native
+  jobs that wait on another service, such as the notification dispatchers, and no
+  projection. What it did not reach is first at the next interval, except that failed
+  returns come after those never tried.
+
+A pass names each item it could not settle, by return and a short code:
+`record-refused`, `record-unavailable`, `carrier-unreachable`,
+`carrier-refused-<status>`, `carrier-unreadable`, `refund-refused` and
+`not-purchased`. The last is final. The others are tried again.
+
+## Evidence and cutover
+
+`deployables/platform-worker/__tests__/native-return-label-jobs-parity.db.test.ts` runs
+both jobs against the incumbents over two copies of the deployed Fulfillment schema,
+with one stand-in for EasyPost on the same machine. It compares what each asks, the
+facts and operations they record, the row count of every table and the schedule. It
+is the worker's test because only a deployable may use the EasyPost adapter.
+
+The host binds Fulfillment and the control plane. The target role needs:
+
+- SELECT on `fulfillment_return_shipment_operator_pages`
+- SELECT, INSERT and UPDATE on `fulfillment_return_shipment_label_operations` and
+  `event_store_streams`
+- SELECT and INSERT on `event_store_events`, and USAGE on its position sequence
+
+Before the cutover, confirm that the worker's pods reach EasyPost directly, since the
+host uses no proxy, and that the configured address is the one that sells labels: an
+address that answers 404 to every request would mark each stale purchase failed for
+good.

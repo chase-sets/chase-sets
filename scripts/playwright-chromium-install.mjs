@@ -23,7 +23,10 @@ import {
 } from "./provider-browser-install-timeout.mjs";
 import { TIMING_RECORD_PREFIX } from "./provider-browser-install-timing.mjs";
 
-export const PLAYWRIGHT_INSTALL_COMMAND = ["exec", "playwright", "install", "--with-deps", "chromium"];
+// GitHub's ubuntu-24.04 image already has every library and tool Chromium needs. --with-deps only adds fonts and
+// package updates there, and a slow Ubuntu mirror can hold that step for ten minutes.
+export const PLAYWRIGHT_INSTALL_COMMAND = ["exec", "playwright", "install", "chromium"];
+const PLAYWRIGHT_E2E_INSTALL_COMMAND = ["exec", "playwright", "install", "--with-deps", "chromium"];
 export const PLAYWRIGHT_INSTALL_SITE = "playwright-chromium";
 export const PLAYWRIGHT_INSTALL_TIMEOUT_SECONDS = 540;
 export const PLAYWRIGHT_INSTALL_ENVELOPE_SECONDS = 570;
@@ -746,7 +749,9 @@ async function installAttempts({
       }
     }
     try {
-      const invocation = buildInvocationImpl(PLAYWRIGHT_INSTALL_COMMAND, { env: callerEnv });
+      const invocation = buildInvocationImpl(e2e ? PLAYWRIGHT_E2E_INSTALL_COMMAND : PLAYWRIGHT_INSTALL_COMMAND, {
+        env: callerEnv,
+      });
       if (cancelSignal?.aborted) return fail("cancelled");
       if (e2e && !fits()) return fail("budget-exhausted");
       result = await runInstallerImpl({
