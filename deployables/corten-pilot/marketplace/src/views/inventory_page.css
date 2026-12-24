@@ -95,15 +95,6 @@
   outline: 2px solid var(--color-ring);
   outline-offset: 2px;
 }
-.panel {
-  display: grid;
-  gap: var(--space-3);
-  min-width: 0;
-  padding: var(--space-4);
-}
-.panel > p {
-  margin: 0;
-}
 .create,
 .column,
 .chosen,
@@ -357,6 +348,17 @@
     border-block-end: 1px solid var(--color-border);
     text-align: start;
     vertical-align: top;
+  }
+  /* A cell again, not the phone's grid, so its rule under the row lines up with the others. */
+  .table td.item {
+    display: table-cell;
+  }
+  .table td.item > :not(:last-child) {
+    margin-block-end: var(--space-1);
+  }
+  .table td.item > :not(.chips) {
+    display: block;
+    width: fit-content;
   }
   .table th {
     color: var(--color-text-secondary);

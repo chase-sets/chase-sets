@@ -9,6 +9,7 @@ import type { ChannelPackagePlanPorts } from "./package-plan-ports";
 import type { ChannelPickPorts } from "./pick-contract";
 import { createPickSession } from "./pick-session";
 import {
+  countUnshippedChannelPackages,
   createChannelPickReader,
   readChannelRecords,
   readReadyChannelRecords,
@@ -81,6 +82,7 @@ export function createChannelFulfillmentRuntime(
     visible: (access, recordIds) => visibleChannelRecords(pool, store, access, recordIds),
     unfinishedBatches: (input) => unfinishedPostageBatches(pool, input),
     queue: (access, cursor, exclude) => readyQueue(pool, ports ?? {}, access, cursor, exclude),
+    unshipped: (accountId) => countUnshippedChannelPackages(pool, accountId),
     plan: (order) => planChannelRecord(order, ports ?? {}),
     entries: (access, recordIds, includeDispatched) =>
       readChannelRecords(pool, store, access, recordIds, includeDispatched),

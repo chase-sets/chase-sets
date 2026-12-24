@@ -33,11 +33,18 @@
 .danger {
   color: var(--color-danger);
 }
-/* A link in a cell or a note: a control's height, so a thumb can take it. */
+/* A link in a cell or a note: a control's height for a thumb, and its lines' in the layout. */
 .link {
   display: inline-flex;
-  align-items: center;
-  min-height: var(--control-height);
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-2);
+  padding-block: calc((var(--control-height) - 1.5em) / 2);
+  margin-block: calc((1.5em - var(--control-height)) / 2);
+}
+.reference {
+  font-size: 0.875rem;
+  font-weight: 400;
 }
 .section {
   display: grid;
@@ -60,6 +67,9 @@
   align-items: center;
   margin: 0;
   min-width: 0;
+}
+.row > .badge {
+  align-self: center;
 }
 .end {
   display: flex;
@@ -123,7 +133,9 @@
   border-color: var(--color-success);
   background: var(--color-success-soft);
 }
+/* As wide as its words, in a column too. */
 .badge {
+  align-self: start;
   justify-self: start;
   display: inline-block;
   padding: 0.125rem 0.5rem;
@@ -273,6 +285,16 @@
   background: var(--color-surface);
   color: var(--color-text);
 }
+/* The kit's disclosure, a control's height and without its rule: what it folds is one more part. */
+.fold {
+  min-width: 0;
+  border-block-end: 0;
+}
+.fold > summary {
+  justify-content: start;
+  min-height: var(--control-height);
+  padding-block: 0;
+}
 .table {
   width: 100%;
   border-collapse: collapse;
@@ -305,7 +327,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.table td::before {
+.table td[data-label]::before {
   content: attr(data-label);
   color: var(--color-text-secondary);
   font-size: 0.75rem;
@@ -321,6 +343,11 @@
 @media (--md) {
   .table {
     display: table;
+    border: 1px solid var(--color-border);
+    border-collapse: separate;
+    border-spacing: 0;
+    border-radius: var(--radius-lg);
+    background: var(--color-surface);
   }
   .table thead {
     position: static;
@@ -339,23 +366,36 @@
     margin: 0;
     padding: 0;
     border: 0;
-    border-block-end: 1px solid var(--color-border);
     border-radius: 0;
     background: none;
   }
   .table th,
   .table td {
     display: table-cell;
-    padding: var(--space-2) var(--space-3);
+    padding: var(--space-3) var(--space-4);
     text-align: start;
     vertical-align: top;
+  }
+  .table td {
+    border-block-start: 1px solid var(--color-border);
+  }
+  /* A column is as wide as its longest word, so no word breaks in the middle. */
+  .table td,
+  .table td * {
+    overflow-wrap: break-word;
+  }
+  .cases th:first-child {
+    width: 32%;
+  }
+  .cases th:last-child {
+    width: 34%;
   }
   .table th {
     color: var(--color-text-secondary);
     font-size: 0.875rem;
     font-weight: 600;
   }
-  .table td::before {
+  .table td[data-label]::before {
     content: none;
   }
 }

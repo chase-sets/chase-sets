@@ -3362,6 +3362,8 @@ jobs:
       contents: read
       issues: write
     steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
       - name: Create or update advisory evidence incident
         env:
           GH_TOKEN: ${{ github.token }}
@@ -3380,29 +3382,7 @@ jobs:
           Production promotion remains governed only by blocking staging gates. Inspect the dispatch step, then rerun the advisory workflow for this release commit and image digest.
           EOF
           )"
-          existing_issue="$(
-            gh issue list \
-              --repo "${GITHUB_REPOSITORY}" \
-              --state open \
-              --search "\"${title}\" in:title" \
-              --json number \
-              --jq '.[0].number // empty'
-          )"
-          if [ -n "$existing_issue" ]; then
-            gh issue comment "$existing_issue" --repo "${GITHUB_REPOSITORY}" --body "$body"
-          else
-            created_type="$(gh api --method POST "repos/${GITHUB_REPOSITORY}/issues" \
-              -f type=Bug \
-              -f title="$title" \
-              -f body="$body" \
-              -f 'labels[]=kind:ops' \
-              -f 'labels[]=area:infrastructure' \
-              --jq '.type | select(.is_enabled == true) | .name')"
-            if [ "$created_type" != "Bug" ]; then
-              echo "ISSUE_CREATION_TYPE_MISMATCH: expected enabled native Bug in create response." >&2
-              exit 1
-            fi
-          fi
+          bash ./scripts/file-incident.sh file "$title" "$body"
 
   record-staging-release-health:
     name: Record Staging Release Health
@@ -5534,6 +5514,7 @@ jobs:
         )
       )
     permissions:
+      actions: read
       contents: read
       issues: write
     steps:
@@ -5568,8 +5549,16 @@ jobs:
           SUPERSEDED_BY_COMMIT: ${{ needs.deploy-staging.outputs.superseded_by_commit || '' }}
         run: |
           set -euo pipefail
+          jobs_path="${RUNNER_TEMP}/deploy-jobs.jsonl"
+          gh api --paginate \
+            "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100" \
+            --jq '.jobs[] | {name, conclusion, steps: [.steps[]? | {name, conclusion}]}' > "$jobs_path" || {
+            : > "$jobs_path"
+            echo "::warning title=Failed step not read::The incident falls back to the diagnostics."
+          }
           node ./scripts/platform-deploy-incident.mjs \
             --command classify-run \
+            --jobs "$jobs_path" \
             --format github-output >> "$GITHUB_OUTPUT"
 
       - name: Create, update, or resolve incident issue
@@ -5642,46 +5631,7 @@ jobs:
           title="Incident: Platform Deploy ${PLATFORM_DEPLOY_INCIDENT_REASON} [${ROOT_CAUSE_SIGNATURE}]"
           body="$(node ./scripts/platform-deploy-incident.mjs --command build-incident-body)"
 
-          existing_issue="$(
-            gh issue list \
-              --repo "${GITHUB_REPOSITORY}" \
-              --state open \
-              --search "\"${title}\" in:title" \
-              --json number \
-              --jq '.[0].number // empty'
-          )"
-
-          if [ -n "${existing_issue}" ]; then
-            gh issue comment "${existing_issue}" --repo "${GITHUB_REPOSITORY}" --body "${body}"
-            echo "Updated incident issue #${existing_issue}."
-          else
-            issue_create_args=(
-              --method POST "repos/${GITHUB_REPOSITORY}/issues" \
-              -f type=Bug \
-              -f title="${title}" \
-              -f body="${body}" \
-              -f 'labels[]=kind:ops' \
-              -f 'labels[]=area:infrastructure'
-            )
-
-            incident_milestone_title="Incidents"
-            incident_milestone_number="$(
-              gh api --paginate "repos/${GITHUB_REPOSITORY}/milestones?state=open&per_page=100" \
-                --jq '.[] | select(.title == "Incidents") | .number'
-            )"
-
-            if [ -n "${incident_milestone_number}" ]; then
-              issue_create_args+=(-F milestone="${incident_milestone_number}")
-            else
-              echo "Open incident milestone '${incident_milestone_title}' was not found; creating issue without a milestone."
-            fi
-
-            created_type="$(gh api "${issue_create_args[@]}" --jq '.type | select(.is_enabled == true) | .name')"
-            if [ "$created_type" != "Bug" ]; then
-              echo "ISSUE_CREATION_TYPE_MISMATCH: expected enabled native Bug in create response." >&2
-              exit 1
-            fi
-          fi
+          bash ./scripts/file-incident.sh file "$title" "$body"
 
   notify-production-rollback-incident:
     name: Notify Production Rollback Incident
@@ -5695,6 +5645,8 @@ jobs:
       contents: read
       issues: write
     steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
       - name: Create or update rollback incident issue
         env:
           GH_TOKEN: ${{ github.token }}
@@ -5724,43 +5676,7 @@ jobs:
           EOF
           )"
 
-          existing_issue="$(
-            gh issue list \
-              --repo "${GITHUB_REPOSITORY}" \
-              --state open \
-              --search "\"${title}\" in:title" \
-              --json number \
-              --jq '.[0].number // empty'
-          )"
-
-          if [ -n "${existing_issue}" ]; then
-            gh issue comment "${existing_issue}" --repo "${GITHUB_REPOSITORY}" --body "${body}"
-            echo "Updated rollback incident issue #${existing_issue}."
-          else
-            issue_create_args=(
-              --method POST "repos/${GITHUB_REPOSITORY}/issues" \
-              -f type=Bug \
-              -f title="${title}" \
-              -f body="${body}" \
-              -f 'labels[]=kind:ops' \
-              -f 'labels[]=area:infrastructure'
-            )
-
-            incident_milestone_number="$(
-              gh api --paginate "repos/${GITHUB_REPOSITORY}/milestones?state=open&per_page=100" \
-                --jq '.[] | select(.title == "Incidents") | .number'
-            )"
-
-            if [ -n "${incident_milestone_number}" ]; then
-              issue_create_args+=(-F milestone="${incident_milestone_number}")
-            fi
-
-            created_type="$(gh api "${issue_create_args[@]}" --jq '.type | select(.is_enabled == true) | .name')"
-            if [ "$created_type" != "Bug" ]; then
-              echo "ISSUE_CREATION_TYPE_MISMATCH: expected enabled native Bug in create response." >&2
-              exit 1
-            fi
-          fi
+          bash ./scripts/file-incident.sh file "$title" "$body"
 
   close-resolved-deploy-incidents:
     name: Close Resolved Production Deploy Incidents

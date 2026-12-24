@@ -113,15 +113,30 @@ export function inventoryListingCapacityStreamId(inventoryItemId: string): strin
   return `marketplace.inventory-listing-capacity-${inventoryItemId.trim()}`;
 }
 
+type ListedQuantity = Readonly<{ status: string; quantityCap: number }>;
+
+const activeQuantityCaps = (listings: readonly ListedQuantity[]) =>
+  listings.filter((listing) => listing.status === "active").map((listing) => listing.quantityCap);
+
+/**
+ * Whether an item's active Listings can all stay on sale. Every cap is in stock, or one Listing is on sale and
+ * some stock is left: a Listing sells the lower of its cap and that stock, so a partly sold one sells the rest.
+ */
+export function activeListingsFit(listings: readonly ListedQuantity[], sellableQuantity: number): boolean {
+  const caps = activeQuantityCaps(listings);
+  return caps.reduce((total, cap) => total + cap, 0) <= sellableQuantity || (caps.length === 1 && sellableQuantity > 0);
+}
+
+/** `offersMore` is a command that puts units on sale for the first time, and those must all be in stock. */
 export function assertActiveListingCapacity(
-  listings: readonly Readonly<{ status: string; quantityCap: number }>[],
+  listings: readonly ListedQuantity[],
   sellableQuantity: number,
+  offersMore: boolean,
 ): void {
-  const activeQuantityCap = listings.reduce(
-    (total, listing) => total + (listing.status === "active" ? listing.quantityCap : 0),
-    0,
-  );
-  if (activeQuantityCap > sellableQuantity) {
+  const fits = offersMore
+    ? activeQuantityCaps(listings).reduce((total, cap) => total + cap, 0) <= sellableQuantity
+    : activeListingsFit(listings, sellableQuantity);
+  if (!fits) {
     throw new MarketplaceListingDomainError(
       "command-rejected",
       "Active listing quantity caps cannot exceed current sellable inventory.",

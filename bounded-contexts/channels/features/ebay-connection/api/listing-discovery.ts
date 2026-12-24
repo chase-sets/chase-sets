@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { ebayHosts, type EbayGrant } from "../domain/configuration";
 import { EbaySetupError } from "../domain/setup-material";
+import { ebayCertificate, ebayConditionKey, identifyingCertificate } from "../domain/condition";
 import type { Assignment, EbayOffer, ListingCheckpoint } from "../domain/listing-matches";
 import type { SetupRead } from "./setup-listing";
 
@@ -102,17 +103,14 @@ function descriptors(item: Record<string, unknown>) {
   }
   const grader = descriptors.get("27501");
   const grade = descriptors.get("27502");
-  const certificate =
-    descriptors.get("27503")?.normalize("NFKC").toUpperCase().replace(/\s/gu, "").replace(/^#/u, "") ?? null;
+  const certificate = ebayCertificate(descriptors.get("27503"));
   descriptors.delete("27503");
   const condition = text(item.condition);
   return {
     certificate,
-    // Catalog condition mappings include the provider's descriptor IDs, not translated labels.
-    conditionKey:
-      condition && (descriptors.size === 0 ? condition : JSON.stringify([condition, ...[...descriptors].sort()])),
-    complete:
-      !(grade || grader || certificate) || Boolean(grade && grader && certificate && /[1-9]/u.test(certificate)),
+    // eBay's descriptor IDs, not translated labels.
+    conditionKey: condition && ebayConditionKey({ condition, descriptors: [...descriptors] }),
+    complete: !(grade || grader || certificate) || Boolean(grade && grader && identifyingCertificate(certificate)),
   };
 }
 

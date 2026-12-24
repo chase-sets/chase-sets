@@ -94,7 +94,7 @@ fn reason(t: CartMsg, reason: Reason) -> &'static str {
 pub fn CartHeading<'a>(t: CartMsg, search: &'a str) -> impl Render {
     html! {
         <header
-            class={(Section, Surface { elevation: Elevation::Tinted }, Motion { effect: Effect::Controls })}
+            class={(Section, Surface { elevation: Elevation::Flush }, Motion { effect: Effect::Controls })}
             data-surface-role="cart-overview"
         >
             <h1 class={SectionTitle}>{t.page_your_cart()}</h1>

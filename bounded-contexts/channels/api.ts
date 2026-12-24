@@ -54,7 +54,12 @@ export function buildChannelsApi(
   if (services.ebayConnection)
     app.route(
       "/ebay",
-      createEbayConnectionRoutes(services.ebayConnection, services.ebaySellerSetup, services.ebayOrders),
+      createEbayConnectionRoutes(
+        services.ebayConnection,
+        services.ebaySellerSetup,
+        services.ebayOrders,
+        services.ebayNewListings,
+      ),
     );
   app.route(
     "/connections",

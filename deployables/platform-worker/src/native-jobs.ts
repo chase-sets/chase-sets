@@ -65,11 +65,41 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "pricing",
     intervalKey: "marketRollupsCloserIntervalMs",
   }),
+  // Pricing: queues one evaluation a day of every product with an assigned listing.
+  "pricing.repricing-drift-sweep": Object.freeze({
+    targetContextName: "pricing",
+    intervalKey: "marketRollupsCloserIntervalMs",
+  }),
+  // Pricing: requests each seller's digest of a closed day's repricing and compacts the facts behind it.
+  "pricing.repricing-activity-digest": Object.freeze({
+    targetContextName: "pricing",
+    intervalKey: "marketRollupsCloserIntervalMs",
+  }),
+  // Pricing: grades the forecasts behind each goal version over the cohorts a day closed.
+  "pricing.forecast-grading": Object.freeze({
+    targetContextName: "pricing",
+    intervalKey: "marketRollupsCloserIntervalMs",
+  }),
+  // Pricing: publishes a product's market price again when its sales, the policy or the day changed.
+  "pricing.market-estimates-closer": Object.freeze({
+    targetContextName: "pricing",
+    intervalKey: "marketRollupsCloserIntervalMs",
+  }),
+  // Pricing: builds a product's demand curve again when its evidence or a policy changed.
+  "pricing.demand-curve-closer": Object.freeze({
+    targetContextName: "pricing",
+    intervalKey: "marketRollupsCloserIntervalMs",
+  }),
   // Customer Feedback: tells each owner, and the team, which feedback cases need attention.
   "customer-feedback.attention-digest": Object.freeze({
     targetContextName: "customer-feedback",
     intervalKey: "customerFeedbackAttentionDigestIntervalMs",
     recipientsKey: "customerFeedbackAttentionTeamRecipientUserIds",
+  }),
+  // Platform Operations: resolves, reminds, escalates, closes and releases the support requests whose time has come.
+  "platform-operations.support-request-deadline-sweep": Object.freeze({
+    targetContextName: "platform-operations",
+    intervalKey: "supportRequestDeadlineSweepIntervalMs",
   }),
   // Every context and the control plane: deletes the rows each no longer keeps.
   // It runs hourly, as DEFAULT_RETENTION_SWEEP_RUNNER_INTERVAL_MS has it.

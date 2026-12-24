@@ -217,6 +217,10 @@ export async function saveMarketEstimateCloserCursor(
  *   keyed by the same product-key space as the tape); comp inputs are
  *   optional by design -- the blend works platform-only from day one and
  *   widens when the m112 Price Observation store lands.
+ *
+ * Both reads name their order: the blend interpolates between neighbours, so
+ * equally priced sales of different weights give another amount in another
+ * order, and an unordered read could republish an estimate nothing changed.
  */
 export async function loadComparableSales(
   db: PgQueryable,
@@ -235,19 +239,21 @@ export async function loadComparableSales(
               buyer_account_id, seller_account_id
        FROM pricing_market_trades
        WHERE catalog_catalog_item_id = $1 AND product_id = $2
-         AND excluded = false AND sold_at IS NOT NULL AND sold_at >= $3`,
+         AND excluded = false AND sold_at IS NOT NULL AND sold_at >= $3
+       ORDER BY order_id, line_id`,
       [params.catalogItemId, params.productId, window.since],
     ),
     db.query<{ market_price_amount: string; observed_at: Date }>(
       `SELECT market_price_amount::text AS market_price_amount, observed_at
        FROM (
          SELECT DISTINCT ON (external_key)
-           market_price_amount, observed_at, status, stale_after
+           external_key, market_price_amount, observed_at, status, stale_after
          FROM pricing_tcgplayer_price_signals
          WHERE catalog_item_id = $1 AND catalog_product_key = $2 AND observed_at >= $3
-         ORDER BY external_key, observed_at DESC
+         ORDER BY external_key, observed_at DESC, signal_id DESC
        ) AS latest_signal_per_reference
-       WHERE status = 'current' AND stale_after > $4 AND market_price_amount IS NOT NULL`,
+       WHERE status = 'current' AND stale_after > $4 AND market_price_amount IS NOT NULL
+       ORDER BY external_key`,
       [params.catalogItemId, params.productId, window.since, window.now],
     ),
   ]);

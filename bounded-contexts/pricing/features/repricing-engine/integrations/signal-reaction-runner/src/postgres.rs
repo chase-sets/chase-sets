@@ -1,8 +1,9 @@
 use crate::policy::{self, Candidate, Outcome};
 use crate::{
     ASK_ORDER, ASKS, About, FREEZE_PREDICATE, JOB_CHANNEL, JOB_KIND, PRICE_ORDER, PRICES, Product,
-    Signal, Stop, Trigger, notification, queued, signal, snapshot,
+    Signal, Stop, Trigger, context, notification, queued, signal, snapshot,
 };
+pub use chase_sets_projection_runner::postgres::job::JobPass;
 pub use chase_sets_projection_runner::postgres::{
     BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Error, GroupApplied, GroupRecovered,
     GroupRecovery, MemberPass, Request, Retried, STREAM_ID_LIMIT, StillBlocked,
@@ -13,9 +14,12 @@ use chase_sets_projection_runner::{
     recovery::Reset,
 };
 use chrono::{DateTime, Datelike, Utc};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio_postgres::{Row, types::FromSql};
+
+pub(crate) mod drift_sweep;
+pub use drift_sweep::{DriftSweep, run_drift_sweep};
 
 /// `getRepricingProductForListing`.
 pub(crate) const PRODUCT: &str = "SELECT catalog_catalog_item_id, product_id
@@ -203,7 +207,14 @@ async fn apply(handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
             product
         }
     };
-    enqueue(handler, &product, &trigger).await
+    let audit = handler.source_audit().await?;
+    let context = context(
+        &audit.tenant_id,
+        &audit.performed_by_user_id,
+        &audit.for_account_id,
+    );
+    enqueue(handler, &product, &trigger, &context).await?;
+    Ok(())
 }
 
 fn get<'a, T: FromSql<'a>>(row: &'a Row, at: usize) -> Result<T, Error> {
@@ -329,20 +340,14 @@ fn candidate(row: &Row) -> Result<Candidate, Error> {
 }
 
 /// The durable job store's `enqueue`: the job, its first event and the
-/// notification its readers wait for, all in the fact's transaction.
+/// notification its readers wait for, all in the caller's transaction. Whether
+/// it was not stored already.
 async fn enqueue(
     handler: &mut Handler<'_>,
     product: &Product,
     trigger: &Trigger,
-) -> Result<(), Error> {
-    let audit = handler.source_audit().await?;
-    let context = json!({
-        "tenantId": audit.tenant_id,
-        "audit": {
-            "performedByUserId": audit.performed_by_user_id,
-            "forAccountId": audit.for_account_id,
-        },
-    });
+    context: &Value,
+) -> Result<bool, Error> {
     let job = trigger.job();
     let text = |value: &Value| js::stringify(value);
     let payload = text(&trigger.payload(product));
@@ -350,11 +355,11 @@ async fn enqueue(
     let stored = handler
         .query(
             &insert,
-            &[&job, &JOB_KIND, &payload, &text(&queued()), &text(&context)],
+            &[&job, &JOB_KIND, &payload, &text(&queued()), &text(context)],
         )
         .await?;
     let Some(stored) = stored.first() else {
-        return Ok(());
+        return Ok(false);
     };
     let time = |at: usize| iso_millis(get(stored, at)?).ok_or(Error::State);
     let snapshot = text(&snapshot(&job, &time(0)?, &time(1)?));
@@ -367,7 +372,7 @@ async fn enqueue(
     let notify = handler.prepare(NOTIFY).await?;
     let envelope = text(&notification(&job, sequence, &emitted));
     handler.query(&notify, &[&JOB_CHANNEL, &envelope]).await?;
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]

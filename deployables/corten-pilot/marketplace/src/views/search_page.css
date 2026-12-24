@@ -375,12 +375,6 @@
   text-wrap: pretty;
   overflow-wrap: anywhere;
 }
-/* The illustrated window stays dark in both palettes, including under the light gold foil. */
-@media (forced-colors: none) {
-  .headline span {
-    filter: brightness(1.35);
-  }
-}
 .explore {
   display: inline-flex;
   align-items: center;

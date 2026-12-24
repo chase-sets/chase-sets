@@ -247,7 +247,7 @@ fn Body<'a>(t: RepricingMsg, data: &'a PricingHealth) -> impl Render {
                 None => <div class={Banner} data-tone="info"><p class={Strong}>{t.health_select_policy()}</p></div>,
                 Some(target) => {
                     <section
-                        class={(Section, Surface { elevation: Elevation::Spotlight })}
+                        class={(Section, Surface { elevation: Elevation::Process })}
                         aria-labelledby="pricing-health-verdict"
                         data-surface-role="pricing-verdict"
                     >
@@ -285,7 +285,7 @@ fn Body<'a>(t: RepricingMsg, data: &'a PricingHealth) -> impl Render {
                     </section>
                     <Goals t={t} goals={&data.goals} />
                     <section
-                        class={(Section, Surface { elevation: Elevation::Tinted })}
+                        class={(Section, Surface { elevation: Elevation::Flush })}
                         aria-labelledby="pricing-health-compare"
                         data-surface-role="pricing-compare"
                     >
@@ -309,7 +309,7 @@ fn Body<'a>(t: RepricingMsg, data: &'a PricingHealth) -> impl Render {
                         />
                     </section>
                     <section
-                        class={(Section, Surface { elevation: Elevation::Tinted })}
+                        class={(Section, Surface { elevation: Elevation::Flush })}
                         aria-labelledby="pricing-health-grades"
                         data-surface-role="pricing-grades"
                     >

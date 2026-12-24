@@ -15,6 +15,10 @@ use corten::{
 };
 use corten_ui::RequiredWhen;
 
+use super::{
+    order_page::display_reference,
+    support_list_page::{case_status, resolution as outcome},
+};
 use crate::{
     api::{SupportChecklistItem, SupportOffer, SupportRequest},
     app::url,
@@ -48,7 +52,7 @@ fn coded(t: SupportMsg, group: &str, code: &str) -> String {
 }
 
 /// The case's status (`statusLabel`): anything unknown is Open.
-fn status(t: SupportMsg, status: &str) -> &'static str {
+pub(super) fn status(t: SupportMsg, status: &str) -> &'static str {
     match status {
         "waiting-on-buyer" => t.page_status_waiting_on_buyer(),
         "waiting-on-seller" => t.page_status_waiting_on_seller(),
@@ -110,6 +114,8 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
     let acts = screen.next_actor == Some(screen.viewer_role);
     let tone = if over {
         "success"
+    } else if acts && screen.countdown.as_ref().is_some_and(|c| c.overdue) {
+        "danger"
     } else if acts {
         "warning"
     } else {
@@ -123,8 +129,8 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
         <header class={Header}>
             <div class={Tight}>
                 <p class={Eyebrow}>{t.page_eyebrow()}</p>
-                <h1 class={Title}>{reference}</h1>
-                <p class={Muted}>{&request.flow.title}</p>
+                <h1 class={Title}>{&request.flow.title}</h1>
+                <p class={Muted}>{reference}</p>
             </div>
             <a class={(Button, Secondary)} href={url::SupportList::default()}>{t.page_back()}</a>
         </header>
@@ -156,12 +162,11 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
         </div>
         <section class={(Banner, Next)} data-tone={tone} aria-labelledby="support-next-title">
             <h2 id="support-next-title" class={PartTitle}>{next_title(t, screen)}</h2>
-            <p>{t.page_current_status(status(t, &request.status))}</p>
             if !over {
                 match &screen.countdown {
                     Some(c) => {
                         <p>
-                            <span class={Badge} data-tone={if c.overdue { "danger" } else { "warning" }}>
+                            <span class={Strong}>
                                 if c.overdue {
                                     {t.deadline_overdue(crate::text::support_msg::DeadlineOverdue { value: c.value, unit: c.unit })}
                                 } else {
@@ -182,13 +187,27 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
             <dl class={Facts}>
                 <div>
                     <dt>{t.page_overview_order()}</dt>
-                    <dd>{&request.order_id}</dd>
+                    <dd>
+                        match screen.viewer_role {
+                            Role::Buyer => {
+                                <a class={Link} href={url::Purchase { id: &request.order_id, after: Default::default() }}>
+                                    {display_reference(&request.order_id)}
+                                </a>
+                            }
+                            Role::Seller => {
+                                <a class={Link} href={url::Sale { id: &request.order_id, after: Default::default() }}>
+                                    {display_reference(&request.order_id)}
+                                </a>
+                            }
+                            Role::Support => { {display_reference(&request.order_id)} }
+                        }
+                    </dd>
                 </div>
                 <div>
                     <dt>{t.page_overview_status()}</dt>
                     <dd>
-                        <span class={Badge} data-tone={if over { "success" } else { "warning" }}>
-                            {status(t, &request.status)}
+                        <span class={Badge} data-tone={case_status(t, &request.status, screen.viewer_role).1}>
+                            {case_status(t, &request.status, screen.viewer_role).0}
                         </span>
                     </dd>
                 </div>
@@ -240,7 +259,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
                 <dl class={(Facts, Card)}>
                     <div>
                         <dt>{t.page_resolution_outcome()}</dt>
-                        <dd>{&resolution.resolution_type}</dd>
+                        <dd>{outcome(t, &resolution.resolution_type)}</dd>
                     </div>
                     <div>
                         <dt>{t.page_resolution_summary()}</dt>
@@ -397,7 +416,7 @@ fn OfferDecision<'a>(t: SupportMsg, screen: &'a SupportScreen, offer: &'a Suppor
             <dl class={Facts}>
                 <div>
                     <dt>{t.page_offer_outcome()}</dt>
-                    <dd>{&offer.resolution_type}</dd>
+                    <dd>{outcome(t, &offer.resolution_type)}</dd>
                 </div>
                 <div>
                     <dt>{t.page_offer_amount()}</dt>

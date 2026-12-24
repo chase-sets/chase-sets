@@ -115,11 +115,15 @@ export function createChannelsEbayListingCheckRunners({
 }: Pick<WorkerJobInput<Readonly<{}>>, "services">): readonly WorkerRunner[] {
   const channels = services.channels;
   if (!isChannelsServices(channels) || !channels.ebaySellerSetup) return [];
-  const setup = channels.ebaySellerSetup;
+  const { ebaySellerSetup: setup, ebayNewListings } = channels;
   return createDurableJobLaneRunners({
     workflowName: "channels.ebay-listing-checks",
     laneCount: 1,
-    runLane: async () => ({ processed: await setup.processListingCheck(), lastGlobalPosition: "0" as never }),
+    // A check first: new listings are only sent when what eBay has is known.
+    runLane: async () => ({
+      processed: (await setup.processListingCheck()) || (await ebayNewListings.processNewListings()),
+      lastGlobalPosition: "0" as never,
+    }),
   });
 }
 
