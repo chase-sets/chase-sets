@@ -38,8 +38,9 @@ export type GracefulHttpServer = Readonly<{
   drainState: ProcessDrainState;
   /**
    * Resolves once the server accepts connections, and rejects with the server's own error if it
-   * cannot, for example because the port is taken. For a caller that does not await it, a failed
-   * bind is still fatal, as an unhandled rejection.
+   * cannot, for example because the port is taken. A failed bind also removes the signal handlers:
+   * there is no server to drain, and a signal must not turn the failure into a clean exit. For a
+   * caller that does not await it, a failed bind is still fatal, as an unhandled rejection.
    */
   listening: Promise<void>;
   shutdown: (reason: string) => Promise<void>;
@@ -103,9 +104,15 @@ export function startGracefulHttpServer<Rest extends readonly unknown[]>(
   );
   let markListening!: () => void;
   let failListening!: (error: Error) => void;
+  const signalHandlers = new Map<NodeJS.Signals, () => void>();
   const listening = new Promise<void>((resolve, reject) => {
     markListening = resolve;
-    failListening = reject;
+    failListening = (error) => {
+      for (const [signal, handler] of signalHandlers) {
+        process.off(signal, handler);
+      }
+      reject(error);
+    };
   });
   let isListening = false;
   let startingServer: GracefulHttpServerHandle | undefined;
@@ -145,7 +152,7 @@ export function startGracefulHttpServer<Rest extends readonly unknown[]>(
   };
 
   for (const signal of options.signals ?? ["SIGINT", "SIGTERM"]) {
-    process.once(signal, () => {
+    const handler = () => {
       void shutdown(signal)
         .catch((error) => {
           options.logger?.error?.("Process graceful shutdown failed.", {
@@ -158,7 +165,9 @@ export function startGracefulHttpServer<Rest extends readonly unknown[]>(
         .finally(() => {
           (options.exit ?? process.exit)(0);
         });
-    });
+    };
+    signalHandlers.set(signal, handler);
+    process.once(signal, handler);
   }
 
   return {

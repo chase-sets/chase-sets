@@ -495,6 +495,28 @@ describe("Pending Registration lock pool", () => {
     }
   });
 
+  it("logs the startup error before it waits for the pools to close", async () => {
+    const order: string[] = [];
+    const locks = deferredPool("locks", order);
+    const failure = new Error("synthetic startup failure");
+    const error = vi.fn();
+
+    const startup = runPlatformApiStartup({ pendingRegistrationLocks: locks.pool }, { error }, async () => {
+      throw failure;
+    });
+    const rejected = expect(startup).rejects.toBe(failure);
+
+    await vi.waitFor(() => expect(locks.pool.end).toHaveBeenCalledTimes(1));
+    expect(order).toEqual([]);
+    expect(error).toHaveBeenCalledExactlyOnceWith("Platform API startup failed.", {
+      type: "platform-api.startup_failed",
+      error: failure,
+    });
+    locks.settle();
+    await rejected;
+    expect(error).toHaveBeenCalledTimes(1);
+  });
+
   it("logs a pool that fails to close, and still propagates the startup error", async () => {
     const { auth, locks, pools } = fakePools();
     const closeFailure = new Error("synthetic close failure");

@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -125,6 +126,91 @@ describe("process lifecycle", () => {
       holder.close();
     }
   });
+
+  it("stops handling signals after a failed bind, so none can end the process as a clean shutdown", async () => {
+    const holder = createServer().listen(0, "127.0.0.1");
+    await once(holder, "listening");
+    const exit = vi.fn();
+    const onShutdown = vi.fn();
+    const before = process.listenerCount("SIGUSR2");
+    try {
+      const http = startGracefulHttpServer({
+        name: "test-process",
+        port: (holder.address() as AddressInfo).port,
+        serve: nodeServe().serve,
+        fetch: () => new Response("ok"),
+        signals: ["SIGUSR2"],
+        exit,
+        onShutdown: [onShutdown],
+      });
+      expect(process.listenerCount("SIGUSR2")).toBe(before + 1);
+
+      await expect(http.listening).rejects.toMatchObject({ code: "EADDRINUSE" });
+
+      expect(process.listenerCount("SIGUSR2")).toBe(before);
+      process.emit("SIGUSR2", "SIGUSR2");
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(exit).not.toHaveBeenCalled();
+      expect(onShutdown).not.toHaveBeenCalled();
+    } finally {
+      holder.close();
+    }
+  });
+
+  it("still shuts down and exits 0 on a signal once the server is bound", async () => {
+    const exit = vi.fn();
+    const onShutdown = vi.fn();
+    const http = startGracefulHttpServer({
+      name: "test-process",
+      port: 0,
+      serve: nodeServe().serve,
+      fetch: () => new Response("ok"),
+      signals: ["SIGUSR2"],
+      exit,
+      onShutdown: [onShutdown],
+    });
+    await http.listening;
+
+    process.emit("SIGUSR2", "SIGUSR2");
+
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
+    expect(onShutdown).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends the process with status 1 when a failed bind is not awaited", async () => {
+    const holder = createServer().listen(0, "127.0.0.1");
+    await once(holder, "listening");
+    try {
+      const child = spawnSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "--eval",
+          `
+            import { createServer } from "node:http";
+            import { startGracefulHttpServer } from ${JSON.stringify(new URL("./process-lifecycle.ts", import.meta.url).href)};
+
+            setInterval(() => undefined, 1_000);
+            startGracefulHttpServer({
+              name: "test-process",
+              port: ${(holder.address() as AddressInfo).port},
+              serve: ({ port }, onListening) => createServer().listen(port, "127.0.0.1", () => onListening({ port })),
+              fetch: () => new Response("ok"),
+            });
+            console.log("started");
+          `,
+        ],
+        { encoding: "utf8", timeout: 30_000 },
+      );
+
+      expect(child.error).toBeUndefined();
+      expect(child.status, child.stderr).toBe(1);
+      expect(child.stdout).toContain("started");
+      expect(child.stderr).toContain("EADDRINUSE");
+    } finally {
+      holder.close();
+    }
+  }, 35_000);
 
   it("accepts a server that is listening before serve returns", async () => {
     const http = startGracefulHttpServer({
