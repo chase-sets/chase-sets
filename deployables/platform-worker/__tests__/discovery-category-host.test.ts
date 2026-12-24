@@ -2383,7 +2383,7 @@ describe("Discovery category host admission", () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(ran).toBe(false);
     fail(new ProjectionRequestNotRunError());
-    await expect(first).rejects.toThrow("did not run");
+    await expect(first).rejects.toBeInstanceOf(ProjectionRequestNotRunError);
     await waiting;
     expect(calls).toEqual([acquire, "release 1", acquire, "release 2"]);
   });

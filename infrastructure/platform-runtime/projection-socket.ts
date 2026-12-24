@@ -112,7 +112,7 @@ function unavailable() {
  */
 export class ProjectionRequestNotRunError extends Error {
   constructor() {
-    super("Projection host unavailable: it did not run the request.");
+    super(PROJECTION_HOST_UNAVAILABLE);
     this.name = "ProjectionRequestNotRunError";
   }
 }
