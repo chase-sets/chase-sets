@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { parse } from "yaml";
 import {
   assertRouteEvidence,
   drawnStates,
@@ -111,5 +112,32 @@ describe("route evidence files", () => {
     const file = await written(manifest);
     await writeFile(join(directory, manifest.entries[0].screenshot), "another picture");
     await expect(run(process.execPath, [validator, commit, file])).rejects.toThrow("screenshot hash mismatch");
+  });
+});
+
+describe("release pictures workflow", () => {
+  const workflow = async (name) =>
+    parse(await readFile(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8"));
+
+  it("follows the title a full deploy runs under", async () => {
+    const [deploy, pictures] = await Promise.all([
+      workflow("platform-production.yml"),
+      workflow("release-route-pictures.yml"),
+    ]);
+    expect(pictures.on.workflow_run.workflows).toEqual([deploy.name]);
+    const title = /\|\| '([^']+)' \}\}$/.exec(deploy["run-name"])?.[1];
+    expect(title).toBeTruthy();
+    const full = `github.event.workflow_run.display_title == '${title}'`;
+    expect(pictures.jobs.released.if).toContain(full);
+    expect(pictures.concurrency.group).toContain(full);
+  });
+
+  it("never lets a run with nothing to do replace a release that is waiting", async () => {
+    const { concurrency, jobs } = await workflow("release-route-pictures.yml");
+    const releases = /\((github\.event\.workflow_run\.conclusion == .+)\)$/.exec(jobs.released.if)?.[1];
+    expect(releases).toBeTruthy();
+    expect(concurrency.group).toBe(
+      `release-route-pictures\${{ github.event_name == 'workflow_run' && !(${releases}) && format('-{0}', github.run_id) || '' }}`,
+    );
   });
 });

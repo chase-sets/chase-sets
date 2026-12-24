@@ -13,8 +13,14 @@ on:
 
 permissions: {}
 
+# Every finished deploy starts a run, cancelled ones included. GitHub keeps one waiting run per group, so a run
+# that will do nothing gets a group of its own and cannot take the place of a release that is waiting.
 concurrency:
-  group: release-route-pictures
+  group: >-
+    release-route-pictures${{ github.event_name == 'workflow_run' &&
+    !(github.event.workflow_run.conclusion == 'success' &&
+    github.event.workflow_run.display_title == 'Platform Deploy') &&
+    format('-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
 jobs:

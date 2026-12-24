@@ -22058,7 +22058,7 @@
       "permissions": {},
       "concurrency": {
         "cancel-in-progress": false,
-        "group": "release-route-pictures"
+        "group": "release-route-pictures${{ github.event_name == 'workflow_run' && !(github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.display_title == 'Platform Deploy') && format('-{0}', github.run_id) || '' }}"
       },
       "jobs": [
         {
