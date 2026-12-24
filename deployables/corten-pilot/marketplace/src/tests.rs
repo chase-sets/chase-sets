@@ -29502,8 +29502,8 @@ async fn seller_sync_states_are_plain_and_have_one_recovery_action_each() {
         ("conn_held_overflow", "Your inventory is too large to sync automatically", "", ""),
         ("conn_held_multiple", "Automatic TCGplayer sync is paused", "", ""),
         ("conn_held_review_listings", "Automatic TCGplayer sync is paused", "Review listings", "/account/listings"),
-        ("conn_review", "Held: TCGplayer hasn&#39;t confirmed a change", "Open TCGplayer", "https://seller-portal.example/"),
-        ("conn_checking", "Held: TCGplayer hasn&#39;t confirmed a change", "", ""),
+        ("conn_review", "Sync paused until TCGplayer confirms a change", "Open TCGplayer", "https://seller-portal.example/"),
+        ("conn_checking", "Sync paused until TCGplayer confirms a change", "", ""),
         ("conn_moving_live", "Your changes are moving to TCGplayer Live", "", ""),
     ] {
         let (status, _, html) = pilot.send(get(&format!("/account/channels/{id}"), Some("channeler"))).await;
