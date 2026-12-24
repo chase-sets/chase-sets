@@ -104,6 +104,11 @@ export function assertRoleAssignmentAllowed(roleKey: RoleKey, authority: RoleAss
   }
 }
 
+/** Whether an actor may change, remove or restore a member: never one whose role is above their own. */
+export function canManageRole(actorRoleKey: RoleKey, memberRoleKey: RoleKey): boolean {
+  return ROLE_ASSIGNMENT_RANK[memberRoleKey] <= ROLE_ASSIGNMENT_RANK[actorRoleKey];
+}
+
 export function normalizeEmail(value: string): string {
   return value.trim().toLowerCase();
 }

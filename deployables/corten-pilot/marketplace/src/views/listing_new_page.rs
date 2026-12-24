@@ -10,7 +10,7 @@
 //! the form again rather than choosing a match or writing. With JavaScript the parts that change
 //! (`NewListingParts`) are patched, and the photo input, outside them, keeps its files.
 use corten::{i18n::Currency, prelude::*};
-use platform::ui::button::{Button, ButtonSize, ButtonVariant};
+use platform::buttons::{ghost, outline, primary};
 
 use super::{fold::Fold, on_marketplace, photo_checks::PhotoChecks, product_options::options_text, take_home_line::TakeHomeLine};
 use crate::{
@@ -57,18 +57,6 @@ pub struct ActionsId;
 /// The photos' fieldset: patched with its input, which keeps its files through a refusal.
 #[derive(Id)]
 pub struct PhotosId;
-
-const fn primary() -> Button {
-    Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }
-}
-
-const fn outline() -> Button {
-    Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }
-}
-
-const fn ghost() -> Button {
-    Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }
-}
 
 /// An amount in dollars; none when it is not one.
 fn money(t: ListingNewMsg, amount: Option<&str>) -> Option<String> {

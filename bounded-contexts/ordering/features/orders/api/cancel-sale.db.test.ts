@@ -228,6 +228,22 @@ describeDb("seller self-service cancellation db", () => {
     );
   }
 
+  /** The buyer is refused for the same reason as the seller, and both pages are told it. */
+  async function expectRefusedForBoth(
+    order: Awaited<ReturnType<typeof createOrder>>,
+    orderId: string,
+    reason: string,
+    message: string,
+  ) {
+    await expect(services.cancelPurchase({ orderId, buyerAccountId: order.buyerAccountId }, context)).rejects.toThrow(
+      `Purchase cancellation ${message}`,
+    );
+    const told = { self_service_cancellation_available: false, cancellation_unavailable_reason: reason };
+    expect(await services.getPurchase(orderId, order.buyerAccountId)).toMatchObject(told);
+    expect(await services.getSale(orderId, order.sellerAccountId)).toMatchObject(told);
+    expect(await cancellationEvents(order.streamId)).toHaveLength(0);
+  }
+
   async function seedReleaseClaims(order: Awaited<ReturnType<typeof createOrder>>) {
     await pools.ordering.query(
       `INSERT INTO ordering_listing_purchase_limit_claims (
@@ -299,29 +315,41 @@ describeDb("seller self-service cancellation db", () => {
     expect(await cancellationEvents(order.streamId)).toHaveLength(0);
   });
 
-  it("fails closed with the fulfillment-started direction when the eligibility row is absent", async () => {
+  it("fails closed and asks to try again when Fulfillment has not reported the shipment yet", async () => {
     const order = await createOrder("ord_absent", "ready-for-fulfillment");
 
     await expect(
       services.cancelSale({ orderId: "ord_absent", sellerAccountId: order.sellerAccountId }, context),
-    ).rejects.toThrow("Sale cancellation is now handled through support because fulfillment has started.");
-    expect(await cancellationEvents(order.streamId)).toHaveLength(0);
+    ).rejects.toThrow(
+      "Sale cancellation is not ready yet because its shipment is still being set up. Try again in a few minutes, and contact support if this does not change.",
+    );
+    await expectRefusedForBoth(
+      order,
+      "ord_absent",
+      "fulfillment-pending",
+      "is not ready yet because its shipment is still being set up. Try again in a few minutes, and contact support if this does not change.",
+    );
   });
 
   it.each([
-    ["packing", "fulfillment.shipment.packing-started"],
-    ["awaiting-label", "fulfillment.shipment.package-prepared"],
-    ["label-attached", "fulfillment.shipment.label-attached"],
-    ["dispatched", "fulfillment.shipment.dispatched"],
-    ["cancelled", "fulfillment.shipment.cancelled"],
-  ] as const)("rejects the production-projected %s shipment state", async (_shipmentStatus, eventType) => {
+    ["packing", "fulfillment.shipment.packing-started", "fulfillment-started", "fulfillment has started"],
+    ["awaiting-label", "fulfillment.shipment.package-prepared", "fulfillment-started", "fulfillment has started"],
+    ["label-attached", "fulfillment.shipment.label-attached", "fulfillment-started", "fulfillment has started"],
+    ["dispatched", "fulfillment.shipment.dispatched", "fulfillment-started", "fulfillment has started"],
+    ["cancelled", "fulfillment.shipment.cancelled", "shipment-cancelled", "its shipment was cancelled"],
+  ] as const)("rejects the production-projected %s shipment state", async (_shipmentStatus, eventType, reason, why) => {
     const order = await createOrder(`ord_${_shipmentStatus}`, "ready-for-fulfillment");
     await applyShipmentState(`ord_${_shipmentStatus}`, eventType);
 
     await expect(
       services.cancelSale({ orderId: `ord_${_shipmentStatus}`, sellerAccountId: order.sellerAccountId }, context),
-    ).rejects.toThrow("Sale cancellation is now handled through support because fulfillment has started.");
-    expect(await cancellationEvents(order.streamId)).toHaveLength(0);
+    ).rejects.toThrow(`Sale cancellation is now handled through support because ${why}.`);
+    await expectRefusedForBoth(
+      order,
+      `ord_${_shipmentStatus}`,
+      reason,
+      `is now handled through support because ${why}.`,
+    );
   });
 
   it("rejects a caller who is not the sale's owning account", async () => {

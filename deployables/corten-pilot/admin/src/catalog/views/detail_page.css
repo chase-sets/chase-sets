@@ -122,8 +122,10 @@
   border-color: var(--color-danger);
   color: var(--color-danger-contrast);
 }
-.danger:hover:not(:disabled) {
-  background: var(--color-danger-hover);
+@media (hover: hover) {
+  .danger:hover:not(:disabled) {
+    background: var(--color-danger-hover);
+  }
 }
 
 /* Below the wide breakpoint, a 44px touch target, as admin-web's controls are; wider, the compact size stays. */

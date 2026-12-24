@@ -1187,6 +1187,7 @@ async fn host() -> Result<(), ()> {
     let mut term = Termination::new()?;
     let mut config = config::Config::load(|name| std::env::var(name).ok()).ok_or(())?;
     let stripe = config.stripe.take();
+    let ses = config.ses.take();
     let path = Path::new(&config.socket);
     private_endpoint(path)?;
     let binding = config.binding();
@@ -1318,6 +1319,9 @@ async fn host() -> Result<(), ()> {
         return Err(());
     }
     if stripe.is_some_and(|stripe| !chase_sets_stripe::keep(stripe)) {
+        return Err(());
+    }
+    if ses.is_some_and(|ses| !chase_sets_ses_email::keep(ses)) {
         return Err(());
     }
     let mut paths = vec![path];

@@ -85,7 +85,8 @@ describe("Corten admin staging deployment", () => {
       // Then for lowering the disabled worker autoscaler's maximum to staging's two workers.
       // Then for giving the worker production's tax-provider requirement (#13447).
       // Then for running node in place of the worker's container shell, so a pod's SIGTERM starts the drain.
-      "values.yaml": "aff6a9b0e9c06cf12117f8903610c2c8d726fa3dfe8525d70cc271d6649934b6",
+      // Then for EasyPost's versioned API address (#13668), which production overrides for now.
+      "values.yaml": "e7598de8055a89eecb55b46f0b3c32cccd21a00f2f0731f0a00a0dab3d576d1e",
       // Then for retiring admin-web: production keeps no admin-web resources and disables it.
       // Then for retiring public-web: production keeps no public-web resources and disables it.
       // Then for removing public-web from the base values: production no longer needs to disable it.
@@ -97,7 +98,9 @@ describe("Corten admin staging deployment", () => {
       // Then for the native Identity, Catalog and feed row groups: the production worker lists them and binds Identity.
       // Then for giving the worker production's tax-provider requirement (#13447).
       // Then for the read models left in Catalog, Ordering, Payments, Settlement, Fulfillment and Platform Operations.
-      "values.production.yaml": "2deddc192265f7821b0a5be7b214179054a8f7f947af9b69d4f00fc5b25efc22",
+      // Then for handing the payment page back: a blocked stream keeps production's rebuild of it from finishing (#13317).
+      // Then for keeping production on EasyPost's old address until live postage is approved (#13668).
+      "values.production.yaml": "89946f1fe5a39031e907d88eeae038d8e5cac6dff94aacca731b25dd6960332b",
     })) {
       expect(
         createHash("sha256")

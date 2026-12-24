@@ -7,6 +7,7 @@ import { createStripeConnectMoneyMovementGateway } from "@chase-sets/stripe-conn
 import { createEasyPostPostageLabelProvider } from "@chase-sets/easypost-postage";
 import { createFilesystemObjectStorage, createS3ObjectStorage, type ObjectStorage } from "@chase-sets/object-storage";
 import {
+  createProjectionDrainMemory,
   drainProjectionGroups,
   getProjectionGroup,
   refreshProjectionGroupStatuses,
@@ -1100,13 +1101,20 @@ export async function awaitNativeHostProjection(
 }
 
 export async function drainRepresentativeProjections(
-  runtime: Parameters<typeof drainProjectionGroups>[0],
+  runtime: Parameters<typeof drainProjectionGroups>[0] &
+    Readonly<{ mountedContexts: Parameters<typeof createProjectionDrainMemory>[0] }>,
   leasePort: ProjectionGroupLeasePort,
   runStep: typeof runRepresentativeStep = runRepresentativeStep,
 ): Promise<void> {
   await runStep(
     "drain remaining representative projections",
-    (signal) => drainProjectionGroups(runtime, { signal, settleIdleCheckpoints: true }, leasePort.runWithLease),
+    (signal) =>
+      drainProjectionGroups(
+        runtime,
+        { signal, settleIdleCheckpoints: true },
+        leasePort.runWithLease,
+        createProjectionDrainMemory(runtime.mountedContexts),
+      ),
     { timeoutMs: MAX_STEP_TIMEOUT_MS, awaitCancellation: true },
   );
 }

@@ -11,6 +11,7 @@ import {
   IDLE_HOST_PASS_INTERVAL_MS,
   ProjectionDispatchBusyError,
   ProjectionDispatchRecoveryRequiredError,
+  ProjectionRebuildBlockedError,
   createProjectionDispatchRecovery,
   createNativeProjectionDispatchRecovery,
   createNativeProjectionDispatchRetry,
@@ -79,6 +80,8 @@ function selectedProjection(
     recovery: false,
     /** A rebuild in progress toward this revision, or none. */
     rebuilding: undefined as number | undefined,
+    /** Blocked streams of the group's one subscription. */
+    blocked: 0,
   };
   const eventTypes = ["checkout.started"];
   const sub = {
@@ -680,6 +683,208 @@ describe("delegated projection wakes", () => {
     };
     f.port.recover.mockImplementationOnce(step("reset")).mockImplementationOnce(step("completed"));
     expect(await recover(new AbortController().signal)).toBe(true);
+  });
+  describe("while a blocked stream holds a finished replay's rebuild open", () => {
+    const signal = () => new AbortController().signal;
+    // The group's own status functions, over the fixture's state, as the runtime reports them.
+    function blockedRebuild(input: Parameters<typeof selectedProjection>[0] = {}) {
+      const f = selectedProjection(input);
+      f.state.rebuilding = 1;
+      f.state.blocked = 1;
+      const [sub] = f.group.subscriptionRunners;
+      // Nothing is known of the sources until the first read, as on a worker that just started.
+      const seen = { position: 0n, head: 0n };
+      const base = f.group.getStatus();
+      const refresh = sub!.refreshStatus;
+      Object.assign(sub!, {
+        refreshStatus: async () => {
+          Object.assign(seen, { position: f.state.position, head: f.state.head });
+          return refresh();
+        },
+        readSharedSourceHead: async () => String(f.state.head) as never,
+      });
+      Object.assign(f.group, {
+        getStatus: () => ({
+          ...base,
+          recoveryRequired: f.state.recovery,
+          blockedStreamCount: f.state.blocked,
+          subscriptions: base.subscriptions.map((status) => ({
+            ...status,
+            lastGlobalPosition: String(seen.position),
+            sourceHeadGlobalPosition: String(seen.head),
+          })),
+        }),
+      });
+      const cleared: (readonly string[])[] = [];
+      const workSignalStore = {
+        ...f.store.store,
+        clearCheckpointReadiness: async (cleaning: Readonly<{ checkpointKeys: readonly string[] }>) => {
+          cleared.push(cleaning.checkpointKeys);
+          return cleaning.checkpointKeys.length;
+        },
+      };
+      // The host applies every other stream up to the head, then refuses to complete the rebuild.
+      f.port.recover.mockImplementation(async () => {
+        f.applied(f.state.head);
+        return { kind: "failed" };
+      });
+      const ready = () => f.store.readiness.map((entry) => BigInt(entry.readyPosition));
+      return { ...f, cleared, workSignalStore, ready };
+    }
+    it("records readiness for what it replayed, publishes the status and says so", async () => {
+      const f = blockedRebuild();
+      const publishBlocked = vi.fn(async () => {
+        throw new Error("control plane down");
+      });
+      const recover = createNativeProjectionDispatchRecovery(f.dispatch, {
+        workSignalStore: f.workSignalStore,
+        publishBlocked,
+      });
+      const error = await recover(signal()).catch((cause: unknown) => cause);
+      expect(error).toBeInstanceOf(ProjectionRebuildBlockedError);
+      expect((error as ProjectionRebuildBlockedError).status.subscriptions[0]?.lastGlobalPosition).toBe("20");
+      expect([f.cleared.length, f.ready()]).toEqual([1, [20n]]);
+      expect(publishBlocked).toHaveBeenCalledWith(
+        expect.objectContaining({ blockedStreamCount: 1 }),
+        expect.anything(),
+      );
+      // The same rebuild only moves forward, so its readiness stays and grows.
+      await expect(recover(signal())).rejects.toBeInstanceOf(ProjectionRebuildBlockedError);
+      f.state.head = 25n;
+      await expect(recover(signal())).rejects.toBeInstanceOf(ProjectionRebuildBlockedError);
+      expect([f.cleared.length, f.ready()]).toEqual([1, [20n, 25n]]);
+      // Another reset starts another rebuild, whose positions say nothing about the last one's.
+      f.state.generation = "2";
+      await expect(recover(signal())).rejects.toBeInstanceOf(ProjectionRebuildBlockedError);
+      expect([f.cleared.length, f.ready()]).toEqual([2, [20n, 25n, 25n]]);
+      // Once the stream is retried, the next step completes the rebuild.
+      f.state.blocked = 0;
+      f.port.recover.mockImplementationOnce(async () => {
+        f.state.rebuilding = undefined;
+        return {
+          kind: "recovery",
+          ownerId: "native-category-" + "a".repeat(32),
+          fencingToken: ++f.state.token,
+          step: "completed",
+        };
+      });
+      expect(await recover(signal())).toBe(true);
+    });
+    it("clears and records again after a readiness write failed", async () => {
+      const f = blockedRebuild();
+      const record = f.workSignalStore.recordCheckpointReady;
+      f.workSignalStore.recordCheckpointReady = async () => {
+        throw new Error("store down");
+      };
+      const recover = createNativeProjectionDispatchRecovery(f.dispatch, { workSignalStore: f.workSignalStore });
+      await expect(recover(signal())).rejects.toBeInstanceOf(ProjectionRebuildBlockedError);
+      f.workSignalStore.recordCheckpointReady = record;
+      await expect(recover(signal())).rejects.toBeInstanceOf(ProjectionRebuildBlockedError);
+      expect([f.cleared.length, f.ready()]).toEqual([2, [20n]]);
+    });
+    it("stops while the source heads are still being read", async () => {
+      const f = blockedRebuild();
+      Object.assign(f.group.subscriptionRunners[0]!, { refreshStatus: () => new Promise(() => {}) });
+      const stop = new AbortController();
+      const stopped = createNativeProjectionDispatchRecovery(f.dispatch)(stop.signal);
+      stop.abort();
+      await expect(stopped).rejects.toThrow("recovery stopped");
+      expect(f.port.recover).not.toHaveBeenCalled();
+    });
+    it("fails the next step when the host no longer applies the other streams' facts", async () => {
+      const f = blockedRebuild();
+      const recover = createNativeProjectionDispatchRecovery(f.dispatch, { workSignalStore: f.workSignalStore });
+      await expect(recover(signal())).rejects.toBeInstanceOf(ProjectionRebuildBlockedError);
+      f.state.head = 25n;
+      f.port.recover.mockResolvedValue({ kind: "failed" });
+      await expect(recover(signal())).rejects.toThrow("step failed; handback required");
+      expect(f.ready()).toEqual([20n]);
+    });
+    it.each<[string, (f: ReturnType<typeof blockedRebuild>) => void]>([
+      ["no stream is blocked", (f) => (f.state.blocked = 0)],
+      ["the replay stopped short of its sources", (f) => f.port.recover.mockResolvedValue({ kind: "failed" })],
+      ["the group needs a reset", (f) => (f.state.recovery = true)],
+      ["the group is not rebuilding", (f) => (f.state.rebuilding = undefined)],
+      ["another build is rebuilding it", (f) => (f.state.rebuilding = 0)],
+      ["readers do not see the rows it writes", (f) => Object.assign(f.group, { resetStrategy: "generation-cutover" })],
+    ])("still fails the step when %s", async (_, change) => {
+      const f = blockedRebuild();
+      change(f);
+      const publishBlocked = vi.fn(async () => {});
+      const recover = createNativeProjectionDispatchRecovery(f.dispatch, {
+        workSignalStore: f.workSignalStore,
+        publishBlocked,
+      });
+      await expect(recover(signal())).rejects.toThrow("step failed; handback required");
+      expect(f.ready()).toEqual([]);
+      expect(publishBlocked).not.toHaveBeenCalled();
+    });
+    it("applies the other streams' new facts at the next poll and reports the state once", async () => {
+      vi.useFakeTimers();
+      try {
+        const f = blockedRebuild({ dispatch: { now: () => 0 } });
+        f.port.run.mockImplementation(async () => f.applied(f.state.position));
+        const onFailure = vi.fn();
+        const outcomes: string[] = [];
+        const pump = startProjectionDispatchPump({
+          dispatch: f.dispatch,
+          workSignalStore: f.workSignalStore,
+          pollIntervalMs: 1000,
+          onFailure,
+          recover: createNativeProjectionDispatchRecovery(f.dispatch, { workSignalStore: f.workSignalStore }),
+          onRecovery: (outcome) => outcomes.push(outcome),
+          random: () => 0,
+          now: () => Date.now(),
+        });
+        await vi.advanceTimersByTimeAsync(2_500);
+        expect(f.port.recover).toHaveBeenCalledTimes(1);
+        f.state.head = 25n;
+        await vi.advanceTimersByTimeAsync(500);
+        expect([f.port.recover.mock.calls.length, f.ready()]).toEqual([2, [20n, 25n]]);
+        // Quiet sources leave the host alone, except every five seconds.
+        await vi.advanceTimersByTimeAsync(4_500);
+        expect(f.port.recover).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(500);
+        expect(f.port.recover).toHaveBeenCalledTimes(3);
+        // Another worker holding the lease for the same rebuild changes nothing to report.
+        f.port.recover.mockResolvedValueOnce({ kind: "contended" });
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(outcomes).toEqual(["blocked"]);
+        // That worker then completes the rebuild, and this one's next pass finds the group serving.
+        f.state.rebuilding = undefined;
+        f.state.blocked = 0;
+        await vi.advanceTimersByTimeAsync(6_000);
+        expect(outcomes).toEqual(["blocked", "recovered"]);
+        await pump.stop();
+        expect(onFailure).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+    it("completes a wake whose position the rebuild has reached, and defers a later one", async () => {
+      const f = blockedRebuild();
+      f.applied(12n);
+      expect(await f.runner.runOnce()).toMatchObject({ processed: 1 });
+      expect(f.store.completions).toHaveLength(1);
+      expect(f.ready()).toEqual([12n]);
+      expect(f.port.run).not.toHaveBeenCalled();
+      const behind = blockedRebuild();
+      await behind.runner.runOnce();
+      expect(behind.store.completions).toEqual([]);
+      expect(behind.store.deferrals[0].error?.reason).toBe("projection-group-recovering");
+    });
+    it.each<[string, (f: ReturnType<typeof blockedRebuild>) => void]>([
+      ["needs a reset", (f) => (f.state.recovery = true)],
+      ["has a receipt behind its checkpoint", (f) => (f.state.marker = 11n)],
+      ["rebuilds rows readers do not see", (f) => Object.assign(f.group, { resetStrategy: "generation-cutover" })],
+    ])("defers a wake whose group %s", async (_, change) => {
+      const f = blockedRebuild();
+      f.applied(12n);
+      change(f);
+      await f.runner.runOnce();
+      expect(f.store.completions).toEqual([]);
+      expect(f.store.deferrals[0].error?.reason).toBe("projection-group-recovering");
+    });
   });
   it("rebuilds natively: the first step resets a serving group or continues a rebuild, later steps replay it", async () => {
     const f = selectedProjection();

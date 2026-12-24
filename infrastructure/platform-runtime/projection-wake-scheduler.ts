@@ -486,7 +486,27 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
         let initial: bigint | undefined;
         for (let runs = 0; runs < maxRunsPerClaim; runs++) {
           check();
-          const pass = await dispatch.pass({ signal, check, requiredPosition, checkpointKey: intent.checkpointKey });
+          let pass: Awaited<ReturnType<typeof dispatch.pass>>;
+          try {
+            pass = await dispatch.pass({ signal, check, requiredPosition, checkpointKey: intent.checkpointKey });
+          } catch (error) {
+            // An unfinished rebuild in place already holds the rows this wake waits for.
+            const rebuilt =
+              error instanceof ProjectionDispatchRecoveryRequiredError
+                ? error.rebuiltTo?.get(intent.checkpointKey)
+                : undefined;
+            if (rebuilt === undefined || rebuilt < requiredPosition) throw error;
+            check();
+            return await completeIntentAndRecordReadiness(
+              intent,
+              event,
+              rebuilt,
+              "already-satisfied",
+              claimedAtMs,
+              check,
+              guard,
+            );
+          }
           check();
           initial ??= pass.before.position;
           const { position, status } = pass.after;

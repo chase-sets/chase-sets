@@ -4,6 +4,7 @@ use chase_sets_discovery_category_runner::postgres::{Endpoint, Endpoints, Error}
 use chase_sets_discovery_saved_list_picker_runner::postgres::Endpoints as PickerEndpoints;
 use chase_sets_discovery_search_runner::postgres::Endpoints as SearchEndpoints;
 use chase_sets_projection_runner::postgres::Endpoints as SharedEndpoints;
+use chase_sets_ses_email::{Ses, Settings};
 use chase_sets_stripe::Stripe;
 #[cfg(unix)]
 use std::path::{Component, Path, PathBuf};
@@ -91,6 +92,9 @@ pub struct Config {
     pub jobs: Vec<Scheduled>,
     /// The account the jobs that ask Stripe use: present exactly with one of them.
     pub stripe: Option<Stripe>,
+    /// The account the jobs that send notifications email with. None with one of
+    /// them is a worker that sends no email.
+    pub ses: Option<Ses>,
     targets: [Target; 3],
     /// The bindings beyond Catalog, Discovery and control, by context name.
     contexts: Vec<(&'static str, Target)>,
@@ -334,6 +338,33 @@ impl Config {
             (None, None) if !paid => None,
             _ => return None,
         };
+        let sends = jobs.iter().any(|j| jobs::sends(j.job.name()));
+        let ses = match (get(jobs::EMAIL_PROVIDER).as_deref(), jobs::SES.map(&get)) {
+            (None, settings) if !sends && settings.iter().all(Option::is_none) => None,
+            (Some("noop"), settings) if sends && settings.iter().all(Option::is_none) => None,
+            (
+                Some("amazon-ses"),
+                [
+                    Some(region),
+                    Some(access_key_id),
+                    Some(secret_access_key),
+                    Some(from_email),
+                    Some(configuration_set),
+                    Some(source_arn),
+                ],
+            ) if sends => {
+                let settings = Settings {
+                    region: &region,
+                    access_key_id: &access_key_id,
+                    secret_access_key: &secret_access_key,
+                    from_email: &from_email,
+                    configuration_set: &configuration_set,
+                    source_arn: &source_arn,
+                };
+                Some(Ses::new(settings, None)?)
+            }
+            _ => return None,
+        };
         // Every further socket is a private endpoint of its own.
         let sockets: Vec<&str> = search
             .iter()
@@ -408,6 +439,7 @@ impl Config {
             multi,
             jobs,
             stripe,
+            ses,
             targets,
             contexts,
             comment,

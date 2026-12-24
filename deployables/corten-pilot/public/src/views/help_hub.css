@@ -112,8 +112,10 @@
   text-decoration: none;
   box-shadow: var(--shadow-sm);
 }
-.button:hover {
-  border-color: var(--color-border-strong);
+@media (hover: hover) {
+  .button:hover {
+    border-color: var(--color-border-strong);
+  }
 }
 .trail ol {
   display: flex;
@@ -248,8 +250,10 @@
   text-decoration: none;
   overflow-wrap: anywhere;
 }
-.contents a:hover {
-  text-decoration: underline;
+@media (hover: hover) {
+  .contents a:hover {
+    text-decoration: underline;
+  }
 }
 /* The developer portal: its links in a row, and each tool's schemas (EvidenceCodeBlock), wrapped. */
 .links {

@@ -443,6 +443,9 @@ infrastructure/**/target
 !bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/*.rs
 !bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/Cargo.lock
+!bounded-contexts/notifications/features/notification-center/integrations/dispatch-runner/**/*.rs
+!bounded-contexts/notifications/features/notification-center/integrations/dispatch-runner/**/Cargo.toml
+!bounded-contexts/notifications/features/notification-center/integrations/dispatch-runner/**/Cargo.lock
 !bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner/**/*.rs
 !bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner/**/Cargo.toml
 !bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner/**/Cargo.lock
@@ -688,6 +691,9 @@ infrastructure/**/target
 !infrastructure/platform-runtime/native/**/*.rs
 !infrastructure/platform-runtime/native/**/Cargo.toml
 !infrastructure/platform-runtime/native/**/Cargo.lock
+!infrastructure/ses-email/native/**/*.rs
+!infrastructure/ses-email/native/**/Cargo.toml
+!infrastructure/ses-email/native/**/Cargo.lock
 !infrastructure/stripe-connect/native/**/*.rs
 !infrastructure/stripe-connect/native/**/Cargo.toml
 !infrastructure/stripe-connect/native/**/Cargo.lock
@@ -831,6 +837,7 @@ bounded-contexts/marketplace/features/reviews/integrations/support/review-suppor
 bounded-contexts/marketplace/features/reviews/read-model/review-hold-runner/**/target
 bounded-contexts/marketplace/features/reviews/read-model/review-runner/**/target
 bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/target
+bounded-contexts/notifications/features/notification-center/integrations/dispatch-runner/**/target
 bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/reputation/review-opportunity-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/money-timeline/money-timeline-runner/**/target
@@ -912,6 +919,7 @@ infrastructure/event-core-postgres/native-review-scoring/**/target
 infrastructure/platform-policy/native-fresh-window/**/target
 infrastructure/platform-policy/native-projection-runner/**/target
 infrastructure/platform-runtime/native/**/target
+infrastructure/ses-email/native/**/target
 infrastructure/stripe-connect/native/**/target
 deployables/platform-worker/native/**/target
 # The Corten pilot is built into its own images (Dockerfile.corten-*), not this one. The Privacy

@@ -1011,8 +1011,10 @@ export type InventoryServices = Existing & { syntheticNew: Existing["holds"] };`
     // Both platform hosts bind Fulfillment's account-scoped sale location reader.
     // Inventory's connector Live export shadow reads one account-scoped storage location (retained reader).
     // Order cancellation re-reads the seller's own hold after a failed release (retained reader).
+    // Counting a set into inventory reads the account's items, cards and locations and records stock through
+    // Inventory's own commands (eight retained callers).
     expect([partition.callers.length, retained.length, partition.callers.length - retained.length]).toEqual([
-      132, 119, 13,
+      140, 127, 13,
     ]);
     expect(built.diagnostics).toEqual(result.diagnostics);
     expect(built.scanned).toEqual(result.scanned);

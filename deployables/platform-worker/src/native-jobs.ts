@@ -1,3 +1,5 @@
+import type { MobileMessagingConfig, NotificationEmailConfig } from "@chase-sets/notifications/server";
+
 /**
  * The scheduled jobs the native host can run in place of their TypeScript
  * runners, by runner name: the context each works on, any further ones, and the
@@ -6,12 +8,34 @@
  * due every second also has the query that finds a row while anything waits for
  * it: the worker asks it before it takes the host. A job that addresses people
  * also names the worker setting that lists them. One that asks Stripe is served
- * only beside the account the worker itself moves money on. One that looks for
- * something wrong acts only when it finds it, so its pass is then a warning.
+ * only beside the account the worker itself moves money on, and one that sends
+ * notifications only once the host knows how the worker sends email. One that looks
+ * for something wrong acts only when it finds it, so its pass is then a warning.
  *
  * Both runtimes take the same lease and claim the same schedule row, so while a
- * job moves between them only one runs it for each interval.
+ * job moves between them only one runs it for each interval. A notification
+ * dispatcher is the exception: its TypeScript runner takes neither, and each
+ * delivery is claimed in the outbox instead.
  */
+/** One context's `<context>.notification-dispatcher`: sends what its outbox holds. */
+function notificationDispatcher<
+  const Target extends string,
+  const Further extends readonly string[] = readonly ["notifications", "customer-feedback"],
+>(targetContextName: Target, furtherContextNames?: Further) {
+  return Object.freeze({
+    targetContextName,
+    // The feed with its preferences, and the cases follow-ups are about.
+    furtherContextNames: Object.freeze(furtherContextNames ?? ["notifications", "customer-feedback"]) as Further,
+    intervalMs: 1_000,
+    // A pending row out of attempts is one the claim never takes, so it must not ask for a pass.
+    pendingSql:
+      "SELECT 1 FROM notification_outbox WHERE (status = 'pending' AND next_attempt_at <= clock_timestamp()" +
+      " AND attempt_count < max_attempts)" +
+      " OR (status = 'sending' AND claimed_until <= clock_timestamp()) LIMIT 1",
+    sends: true,
+  });
+}
+
 export const NATIVE_JOBS = Object.freeze({
   // Marketplace: ends an away window or a pause whose resume time has passed.
   "marketplace.seller-availability-restore-sweep": Object.freeze({
@@ -99,6 +123,13 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "pricing",
     intervalKey: "marketRollupsCloserIntervalMs",
   }),
+  // Pricing: ends the Evaluated Decisions a stopped worker left open, from what Catalog, Inventory and
+  // Marketplace recorded for them.
+  "pricing.evaluated-decision-recovery": Object.freeze({
+    targetContextName: "pricing",
+    furtherContextNames: Object.freeze(["catalog", "inventory", "marketplace"] as const),
+    intervalMs: 60_000,
+  }),
   // Customer Feedback: tells each owner, and the team, which feedback cases need attention.
   "customer-feedback.attention-digest": Object.freeze({
     targetContextName: "customer-feedback",
@@ -171,6 +202,17 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "catalog",
     intervalKey: "workSignalCleanupIntervalMs",
   }),
+  // Every context with a notification outbox: sends what it holds by email and to the feed.
+  "auth.notification-dispatcher": notificationDispatcher("auth"),
+  "discovery.notification-dispatcher": notificationDispatcher("discovery"),
+  "fulfillment.notification-dispatcher": notificationDispatcher("fulfillment"),
+  "marketplace.notification-dispatcher": notificationDispatcher("marketplace"),
+  "notifications.notification-dispatcher": notificationDispatcher("notifications", ["customer-feedback"]),
+  "ordering.notification-dispatcher": notificationDispatcher("ordering"),
+  "payments.notification-dispatcher": notificationDispatcher("payments"),
+  "platform-operations.notification-dispatcher": notificationDispatcher("platform-operations"),
+  "public-presence.notification-dispatcher": notificationDispatcher("public-presence"),
+  "settlement.notification-dispatcher": notificationDispatcher("settlement"),
 } as const);
 
 export type NativeJobName = keyof typeof NATIVE_JOBS;
@@ -182,6 +224,19 @@ export type NativeJobSchedule = Readonly<{ name: NativeJobName; intervalMs: numb
 
 /** The Stripe account a job that asks Stripe uses: its secret key and, for another address than Stripe's own, that. */
 export type NativeStripeAccount = Readonly<{ secretKey: string; apiBaseUrl?: string | undefined }>;
+
+/** How a job that sends notifications sends email: not at all, or from one SES account. */
+export type NativeEmail =
+  | Readonly<{ provider: "noop" }>
+  | Readonly<{
+      provider: "amazon-ses";
+      region: string;
+      accessKeyId: string;
+      secretAccessKey: string;
+      fromEmail: string;
+      configurationSetName: string;
+      sourceArn: string;
+    }>;
 
 // The schedule row's interval is a Postgres integer.
 const MAX_INTERVAL_MS = 2_147_483_647;
@@ -205,6 +260,18 @@ export function nativeJobAsksStripe(name: NativeJobName) {
   return "asksStripe" in NATIVE_JOBS[name];
 }
 
+export function nativeJobSends(name: NativeJobName) {
+  return "sends" in NATIVE_JOBS[name];
+}
+
+/**
+ * A failure's code in a job's own words, never a server's or a person's: the forms the
+ * job socket reads beside an SQLSTATE, all of which start in lower case.
+ */
+export function isNativeJobReason(code: string) {
+  return /^[a-z]/u.test(code);
+}
+
 /** Whether a pass of this job that acted found something wrong. */
 export function nativeJobAlarms(name: NativeJobName) {
   return "alarms" in NATIVE_JOBS[name];
@@ -224,6 +291,53 @@ export function validNativeStripeAccount({ secretKey, apiBaseUrl }: NativeStripe
     url.protocol === "https:" ||
     (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
   );
+}
+
+/**
+ * Whether the host takes this account (chase_sets_ses_email's `Ses::new`). It refuses
+ * its whole configuration over any other.
+ */
+export function validNativeEmail(email: NativeEmail) {
+  if (email.provider === "noop") return true;
+  const from = email.fromEmail.trim();
+  return (
+    /^[a-z0-9-]+$/u.test(email.region) &&
+    [email.accessKeyId, email.secretAccessKey, email.configurationSetName, email.sourceArn].every((text) =>
+      /^[!-~]+$/u.test(text),
+    ) &&
+    from.includes("@") &&
+    !/\p{Cc}/u.test(from)
+  );
+}
+
+/**
+ * How the host is to send email in this worker's place, or undefined when it could not
+ * do the same: it captures no email to a file and sends no texts.
+ */
+export function nativeEmail(
+  email: NotificationEmailConfig,
+  mobileMessaging: Pick<MobileMessagingConfig, "kind">,
+): NativeEmail | undefined {
+  if (mobileMessaging.kind !== "noop" || email.provider === "local-capture") return undefined;
+  if (email.provider === "noop") return { provider: "noop" };
+  const { region, accessKeyId, secretAccessKey, fromEmail, configurationSetName, sourceArn } = email.ses;
+  if (!region || !accessKeyId || !secretAccessKey || !fromEmail || !configurationSetName || !sourceArn)
+    return undefined;
+  return { provider: "amazon-ses", region, accessKeyId, secretAccessKey, fromEmail, configurationSetName, sourceArn };
+}
+
+/** The host's settings for how its jobs send email. */
+export function nativeEmailEnvironment(email: NativeEmail): Readonly<Record<string, string>> {
+  if (email.provider === "noop") return { NATIVE_EMAIL_PROVIDER: "noop" };
+  return {
+    NATIVE_EMAIL_PROVIDER: "amazon-ses",
+    NATIVE_SES_REGION: email.region,
+    NATIVE_SES_ACCESS_KEY_ID: email.accessKeyId,
+    NATIVE_SES_SECRET_ACCESS_KEY: email.secretAccessKey,
+    NATIVE_SES_FROM_EMAIL: email.fromEmail,
+    NATIVE_SES_CONFIGURATION_SET: email.configurationSetName,
+    NATIVE_SES_SOURCE_ARN: email.sourceArn,
+  };
 }
 
 /** The contexts a job works on beyond its target and the control plane, in the order the host attests them. */

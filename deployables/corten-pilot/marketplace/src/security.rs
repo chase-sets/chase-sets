@@ -29,7 +29,7 @@ use serde::Serialize;
 
 use crate::{
     addresses::Said,
-    api::{AccountAction, AccountAnswer, ApiError, ApiKey, KeySecret, SecurityCalls as _, SecurityUser, UserCommand},
+    api::{AccountAction, AccountAnswer, ApiError, ApiKey, KeySecret, SecurityCalls as _, SecurityUser, UNRECORDED, UserCommand},
     app::{Shared, read_failed, sign_in, url},
     auth::{SecurityOwner, Viewer},
     recovery::valid_attempt,
@@ -152,7 +152,7 @@ pub(crate) async fn page(
             let caller = config.platform.caller(&headers, config.proto, None);
             check(&caller, action, place.target.as_deref(), attempt).await
         }
-        (Some(_), None) => (Said::NotSaved, KeySecret::None),
+        (Some(_), None) => (Said::NotFound, KeySecret::None),
         (None, _) if place.saved.is_some() => (Said::Saved, KeySecret::None),
         (None, _) => (Said::Editing, KeySecret::None),
     };
@@ -165,11 +165,11 @@ pub(crate) async fn page(
 async fn check(caller: &crate::api::Caller<'_>, action: AccountAction, target: Option<&str>, attempt: &str) -> (Said, KeySecret) {
     let unconfirmed = || Said::Unconfirmed { attempt: attempt.to_owned(), action, target: target.map(str::to_owned) };
     if !valid_attempt(attempt) {
-        return (Said::NotSaved, KeySecret::None);
+        return (Said::NotFound, KeySecret::None);
     }
     match caller.security_attempt(action, target, attempt).await {
         Ok((AccountAnswer::Committed(_), secret)) => (Said::Saved, secret),
-        Ok((AccountAnswer::NotRecorded { .. }, _)) => (Said::NotSaved, KeySecret::None),
+        Ok((AccountAnswer::NotRecorded { .. }, _)) => (Said::NotFound, KeySecret::None),
         Ok((AccountAnswer::Conflict, _)) => (Said::Conflict, KeySecret::None),
         Ok((AccountAnswer::Indeterminate, _)) => (unconfirmed(), KeySecret::None),
         Err(error) => {
@@ -333,6 +333,11 @@ pub(crate) async fn write(
             refuse_with(errors).await
         }
         AccountAnswer::NotRecorded { code, .. } if code == "validation-failed" => refuse(t.action_validation()).await,
+        AccountAnswer::NotRecorded { code, .. } if code == UNRECORDED && which.is_none() => {
+            let shown = Shown::said(Said::NotFound);
+            render(req, viewer, config, headers, None, shown, None, StatusCode::UNPROCESSABLE_ENTITY).await
+        }
+        AccountAnswer::NotRecorded { code, .. } if code == UNRECORDED => refuse(t.manage_state_not_found()).await,
         AccountAnswer::NotRecorded { .. } => refuse(t.manage_state_failed_safe()).await,
         AccountAnswer::Conflict => {
             render(req, viewer, config, headers, None, Shown::said(Said::Conflict), None, StatusCode::CONFLICT).await

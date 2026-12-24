@@ -140,6 +140,30 @@
     "consumer": "Inventory command owner",
     "status": "cutover"
   },
+  "bounded-contexts/inventory/features/inventory-items/api/stock-intake-mcp.ts": {
+    "families": ["item-read", "stock-intake"],
+    "authority": "trusted scoped MCP actor",
+    "attempt": "caller UUIDv4 idempotencyKey transported to owner attempt; no platform raw hash",
+    "read": "private actor/requesting-account-bound mutation receipt; retained account-scoped queries",
+    "consumer": "inventory",
+    "status": "cutover"
+  },
+  "bounded-contexts/inventory/features/inventory-items/api/stock-intake-route.ts": {
+    "families": ["item-read", "stock-intake"],
+    "authority": "authenticated request actor/account; checkout targets require server authority",
+    "attempt": "caller UUIDv4 in Inventory-Mutation-Attempt; browser forms persist bounded identity before sending",
+    "read": "private actor/requesting-account-bound mutation receipt; retained account-scoped queries",
+    "consumer": "inventory",
+    "status": "cutover"
+  },
+  "bounded-contexts/inventory/features/inventory-items/api/stock-intake.ts": {
+    "families": ["location-read", "item-adjust", "item-create"],
+    "authority": "Inventory owner context",
+    "attempt": "one owner transaction and receipt for the whole request; its creates and adjustments use the raw path inside it",
+    "read": "private actor/requesting-account-bound mutation receipt; retained account-scoped queries",
+    "consumer": "Inventory command owner",
+    "status": "cutover"
+  },
   "bounded-contexts/inventory/features/inventory-items/ui/offline-sale-form.tsx": {
     "families": ["item-adjust"],
     "authority": "authenticated request actor/account; checkout targets require server authority",
@@ -238,7 +262,8 @@
       "location-create",
       "location-update",
       "import-create",
-      "restock-record"
+      "restock-record",
+      "stock-intake"
     ],
     "authority": "Inventory owner context",
     "attempt": "composed owner transaction; import create cut over; import-resolve-row receipts run inside the import-batches resolve authority; commit pending #9503",
