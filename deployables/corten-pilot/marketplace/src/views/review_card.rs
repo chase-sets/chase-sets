@@ -155,7 +155,7 @@ impl Score<'_> {
 }
 
 /// Who left a review or got one, as a card names them: their name, or what they were in the order.
-pub fn someone<'a>(p: Pilot, name: Option<&'a str>, role: Role) -> &'a str {
+pub fn someone(p: Pilot, name: Option<&str>, role: Role) -> &str {
     name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or(match role {
         Role::Seller => p.reviews_someone_seller(),
         Role::Buyer => p.reviews_someone_buyer(),
@@ -163,7 +163,7 @@ pub fn someone<'a>(p: Pilot, name: Option<&'a str>, role: Role) -> &'a str {
 }
 
 /// The same inside a sentence or a title.
-pub fn someone_in<'a>(p: Pilot, name: Option<&'a str>, role: Role) -> &'a str {
+pub fn someone_in(p: Pilot, name: Option<&str>, role: Role) -> &str {
     name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or(match role {
         Role::Seller => p.reviews_a_seller(),
         Role::Buyer => p.reviews_a_buyer(),

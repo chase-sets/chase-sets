@@ -57,7 +57,6 @@ pub struct ReviewPlace {
 pub struct ReplyRefused {
     pub message: String,
     pub field: bool,
-    pub recovery: bool,
     pub draft: String,
     pub locked: Option<Locked>,
 }
@@ -250,24 +249,24 @@ async fn again(
 async fn reply(req: &Req, viewer: &Viewer, caller: &ApiCaller<'_>, id: &str, attempt: &str, feedback: String) -> HtmlResult {
     let p: Pilot = req.t();
     let t: ReviewsMsg = req.t();
-    let refused = |message: &str, field: bool, recovery: bool, status: StatusCode, draft: String| {
-        let reply = ReplyRefused { message: message.to_owned(), field, recovery, draft, locked: None };
+    let refused = |message: &str, field: bool, status: StatusCode, draft: String| {
+        let reply = ReplyRefused { message: message.to_owned(), field, draft, locked: None };
         again(req, viewer, caller, id, status, move |s| s.reply = Some(reply))
     };
     let locked = |locked: Locked, draft: String| {
         let status = ReviewNotice::locked_status(locked);
         let message = views::unsettled(p, locked).1.to_owned();
-        let reply = ReplyRefused { message, field: false, recovery: false, draft, locked: Some(locked) };
+        let reply = ReplyRefused { message, field: false, draft, locked: Some(locked) };
         again(req, viewer, caller, id, status, move |s| s.reply = Some(reply))
     };
     if feedback.trim().is_empty() {
-        return refused(p.reviews_reply_required(), true, false, StatusCode::UNPROCESSABLE_ENTITY, feedback).await;
+        return refused(p.reviews_reply_required(), true, StatusCode::UNPROCESSABLE_ENTITY, feedback).await;
     }
     if feedback.encode_utf16().count() > MOST_REPLY {
-        return refused(p.reviews_reply_too_long(), true, false, StatusCode::UNPROCESSABLE_ENTITY, feedback).await;
+        return refused(p.reviews_reply_too_long(), true, StatusCode::UNPROCESSABLE_ENTITY, feedback).await;
     }
     let Some(attempt) = marketplace_attempt::presented(attempt) else {
-        return refused(p.reviews_not_sent(), false, false, StatusCode::UNPROCESSABLE_ENTITY, feedback).await;
+        return refused(p.reviews_not_sent(), false, StatusCode::UNPROCESSABLE_ENTITY, feedback).await;
     };
     match caller.reply_to_review(id, attempt, &feedback).await {
         Ok(receipt) => {
@@ -284,7 +283,7 @@ async fn reply(req: &Req, viewer: &Viewer, caller: &ApiCaller<'_>, id: &str, att
             match marketplace_attempt::observe(caller, "review.reply", "review", id, attempt, &request).await {
                 Observed::Committed { .. } => req.redirect(&url::Review { id, place: ReviewPlace::default() }),
                 Observed::Conflict => locked(Locked::Conflict, feedback).await,
-                Observed::Absent => refused(p.reviews_not_found(), false, false, StatusCode::BAD_GATEWAY, feedback).await,
+                Observed::Absent => refused(p.reviews_not_found(), false, StatusCode::BAD_GATEWAY, feedback).await,
                 Observed::Unsettled => locked(Locked::Unconfirmed, feedback).await,
             }
         }
@@ -295,17 +294,17 @@ async fn reply(req: &Req, viewer: &Viewer, caller: &ApiCaller<'_>, id: &str, att
                 let code = error.code().unwrap_or_default();
                 if let Some(message) = recovery(t, code) {
                     let status = status.filter(StatusCode::is_client_error).unwrap_or(StatusCode::UNPROCESSABLE_ENTITY);
-                    return refused(message, code != "rate_limited", true, status, feedback).await;
+                    return refused(message, code != "rate_limited", status, feedback).await;
                 }
                 match status {
                     Some(status) if status.is_client_error() => {
                         let message = error.refusal().unwrap_or(p.reviews_reply_failed()).to_owned();
-                        refused(&message, false, false, StatusCode::UNPROCESSABLE_ENTITY, feedback).await
+                        refused(&message, false, StatusCode::UNPROCESSABLE_ENTITY, feedback).await
                     }
                     // The API failed: nothing says it was posted, and the words are kept.
                     _ => {
                         tracing::warn!("a review reply failed: {error}");
-                        refused(p.reviews_reply_failed(), false, false, StatusCode::BAD_GATEWAY, feedback).await
+                        refused(p.reviews_reply_failed(), false, StatusCode::BAD_GATEWAY, feedback).await
                     }
                 }
             }

@@ -85,13 +85,12 @@ pub struct ReviewInput {
 }
 
 /// A refused review: what to say, whether the words are at fault (a rate limit is not) or the
-/// rating is, whether it is one of the closed authoring codes, and why Submit is off, when it is.
+/// rating is, and why Submit is off, when it is.
 #[derive(Clone, Debug, Default)]
 pub struct Refused {
     pub message: String,
     pub field: bool,
     pub rating: bool,
-    pub recovery: bool,
     pub locked: Option<Locked>,
 }
 
@@ -415,7 +414,7 @@ fn refused(req: &Req, viewer: &Viewer, which: For, mut screen: OrderReviewScreen
     let code = error.code().unwrap_or_default();
     let (said, answer) = if let Some(message) = crate::review::recovery(t, code) {
         let status = status.filter(StatusCode::is_client_error).unwrap_or(StatusCode::UNPROCESSABLE_ENTITY);
-        (Refused { message: message.to_owned(), field: code != "rate_limited", recovery: true, ..Refused::default() }, status)
+        (Refused { message: message.to_owned(), field: code != "rate_limited", ..Refused::default() }, status)
     } else if status.is_some_and(|s| s.is_client_error()) {
         let message = error.refusal().unwrap_or(p.reviews_submit_failed()).to_owned();
         (Refused { message, ..Refused::default() }, StatusCode::UNPROCESSABLE_ENTITY)
