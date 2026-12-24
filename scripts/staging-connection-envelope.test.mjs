@@ -455,7 +455,7 @@ describe("staging aggregate direct backend envelope", () => {
   it("counts the pass of a job that runs apart beside the host's own", () => {
     const input = inputs();
     // Staging hands the host one long job, and no environment one that waits on another service.
-    expect(input.nativeJobs + input.productionNativeJobs).not.toMatch(/notification-dispatcher|return-/u);
+    expect(input.nativeJobs + input.productionNativeJobs).not.toMatch(/notification-dispatcher|return-|label-void/u);
     expect(nativeDispatchPassSessions(input.nativeJobs, true)).toBe(2);
     expect(nativeDispatchPassSessions(input.productionNativeJobs, true)).toBe(0);
     expect(nativeDispatchPassSessions("", true)).toBe(0);
@@ -467,6 +467,8 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeDispatchPassSessions("pricing.market-rollups-closer", true)).toBe(2);
     expect(nativeDispatchPassSessions("fulfillment.return-shipment-deadline-sweep", true)).toBe(2);
     expect(nativeDispatchPassSessions("fulfillment.return-label-purchase-reconciliation", true)).toBe(2);
+    // And the wallets.
+    expect(nativeDispatchPassSessions("fulfillment.postage-label-void-reconciliation", true)).toBe(3);
     expect(() => nativeDispatchPassSessions("sms.notification-dispatcher", true)).toThrow("registered native jobs");
     const base = enforceStagingConnectionEnvelope({ ...input, nativeJobs: "", productionNativeJobs: "" });
     const jobs = "auth.notification-dispatcher,settlement.notification-dispatcher";

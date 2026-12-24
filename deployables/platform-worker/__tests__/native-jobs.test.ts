@@ -53,6 +53,7 @@ const LIABILITY = "settlement.liability-reconciliation";
 const DISPATCHER = "settlement.notification-dispatcher";
 const SWEEP = "fulfillment.return-shipment-deadline-sweep";
 const PURCHASES = "fulfillment.return-label-purchase-reconciliation";
+const VOIDS = "fulfillment.postage-label-void-reconciliation";
 const EASYPOST: NativeEasyPostAccount = {
   apiKey: "EZTK_fixture",
   apiBaseUrl: "https://easypost.example.test/v2",
@@ -283,7 +284,7 @@ describe("native scheduled jobs", () => {
       const listed = [{ name, intervalMs: 300_000 }];
       const env = categoryHostEnvironment(
         "/tmp/x/host.sock",
-        categoryHostTargets({ ...urls, marketplace, fulfillment }, false, [], {}, listed),
+        categoryHostTargets({ ...urls, marketplace, fulfillment, settlement }, false, [], {}, listed),
         {},
         undefined,
         undefined,
@@ -299,7 +300,7 @@ describe("native scheduled jobs", () => {
       return Object.fromEntries(Object.entries(env).filter(([key]) => key.includes("EASYPOST")));
     };
     const { apiKey, apiBaseUrl } = EASYPOST;
-    for (const name of [SWEEP, PURCHASES] as const) {
+    for (const name of [SWEEP, PURCHASES, VOIDS] as const) {
       expect(environment(name, EASYPOST)).toEqual({
         NATIVE_EASYPOST_API_KEY: apiKey,
         NATIVE_EASYPOST_MODE: "test",
@@ -472,6 +473,7 @@ describe("native scheduled jobs", () => {
       "pricing.demand-curve-closer",
       SWEEP,
       PURCHASES,
+      VOIDS,
     ]);
     expect(apart.filter(nativeJobSends)).toHaveLength(10);
   });
