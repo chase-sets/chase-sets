@@ -1,12 +1,17 @@
 {
   "dir": "bounded-contexts/pricing/features/market-estimates/read-model/market-estimate-runner",
-  "holds": "The Pricing market price estimate runner holds Pricing's market price estimate upsert and reads the shared Fact.",
-  "manifest": "67acdca79508d127a9094a122bf910bc08e4e9601d8f935347a49d54d86f8da3",
+  "holds": "The Pricing market price estimate runner holds Pricing's market price estimate upsert, the expiry of an estimate its sales no longer support, the demand curve versions and their points, and the cursors of both closers, reads the shared Fact, and binds the market estimates closer and demand curve closer jobs to the shared runner.",
+  "manifest": "1d7a697247b7c4702ad3ccaabc2dcb8b1468898bb28fc6369fa4474e0cd07b6a",
   "consumers": {
-    "examples/market_estimate_runner_parity.rs": "cb53c05f86d99e332de9fb4110ac3ea83d4ac388f7810ef9e61bc82f9143f266",
+    "examples/market_estimate_runner_parity.rs": "93362bf12ec9c01f9194c074f26a25b142b5554142361100c6b64a37fc881695",
     "src/js.rs": "3b6f4fdf5df4047868caeb803a9146dd2faaeaed9d94318754b73a58171b4c50",
     "src/lib.rs": "33eb950e4ea1ca4a44e7e6e589e908bf4fe17456333f7cc15c54f714dd771baf",
-    "src/postgres.rs": "78c52d1db9d7349035f4a2b8810a4c3235c4dd39e1f10442f3e7b4cc8da2a5dc",
-    "src/tests.rs": "2177a20a427c89526a8476e4b5b4eb113cbe8e3ad428bbce2e6b40f090459816"
+    "src/postgres.rs": "f5590fd06620daf2a134ce78595d21c14152088997307c0d38e07c0c0e4ce1e0",
+    "src/postgres/curve.rs": "242260bd1935500a13109fbd16a5253cd7fa98d42f815cd7495665dfef04fbde",
+    "src/postgres/demand_curve_closer.rs": "a0bb13c74718af5310e7f18c14fe884ab508211834deb5b9b7e77e63266c34ce",
+    "src/postgres/estimate.rs": "48ceb46fe5ee15563dee390e4c47e3f47c7cbbcbce84505da2ec12966556211e",
+    "src/postgres/estimates_closer.rs": "3a5da8b52f9a8750047bddf483ac3f90a48570714aa76d561d0ea820a0a54592",
+    "src/tests.rs": "758dfa46f0aebd266877c2e1f4df6ffa085f7b6c3c40c40a7e431747ffaf9877",
+    "src/tests/curves.rs": "2289664634853177a3a55503e6e64cbe53bc247ce8e5d366128131c083ec9fd4"
   }
 }

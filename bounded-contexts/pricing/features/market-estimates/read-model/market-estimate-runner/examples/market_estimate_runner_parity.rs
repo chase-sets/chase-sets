@@ -61,6 +61,28 @@ async fn probe(data: Value) -> Option<String> {
         })
     };
     let owner = "market-estimate-native";
+    let closer = data.get("closer");
+    if let Some(interval) = closer.or_else(|| data.get("curves")) {
+        let interval = i32::try_from(interval.as_i64()?).ok()?;
+        let Endpoints {
+            target, control, ..
+        } = endpoints()?;
+        let pass = if closer.is_some() {
+            run_market_estimates(interval, target, control, owner).await
+        } else {
+            run_demand_curves(interval, target, control, owner).await
+        };
+        return Some(match pass {
+            Ok(JobPass::Contended) => "contended".into(),
+            Ok(JobPass::NotDue) => "not due".into(),
+            Ok(JobPass::Ran { due, ran, acted }) => format!("ran {due} {ran} {acted}"),
+            Err(Error::Identity) => "identity refused".into(),
+            Err(Error::Lease) => "lease lost".into(),
+            Err(Error::Database) => "database refused".into(),
+            Err(Error::Drain) => "drain unconfirmed".into(),
+            Err(_) => "closer refused".into(),
+        });
+    }
     if let Some(stream) = data.get("retry").and_then(Value::as_str) {
         let receipt = match retry_fenced(endpoints()?, owner, stream).await {
             Ok(None) => "contended",
