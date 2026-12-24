@@ -434,7 +434,16 @@ pub const SUBMITTED_OFFERS: &[Component] =
 pub const ORDERS: &[Component] =
     &[OrderPage, OrderReviewPage, order_review_page::draft::COMPONENT, crate::order_history::HistoryPage];
 /// The buyer's shipment pages (Fulfillment's).
-pub const SHIPMENTS: &[Component] = &[ShipmentPage];
+pub const SHIPMENTS: &[Component] = &[
+    ShipmentPage,
+    EmptyState,
+    platform::ui::accordion::Accordion,
+    platform::ui::alert::Alert,
+    platform::ui::badge::Badge,
+    platform::ui::select::Select,
+    platform::ui::steps::Steps,
+    platform::ui::textarea::Textarea,
+];
 /// The seller's: the command center, a shipment's page, the packing page with its script, which
 /// the command center and the shipment page's Start packing form also use, and the packing slips
 /// with Print's. Not the buyer's, whose pages never pack.
@@ -445,6 +454,11 @@ pub const SALE_SHIPMENTS: &[Component] = &[
     BatchDocumentsPage,
     platform::ui::table::Table,
     ShipmentPage,
+    platform::ui::accordion::Accordion,
+    platform::ui::alert::Alert,
+    platform::ui::badge::Badge,
+    platform::ui::select::Select,
+    platform::ui::textarea::Textarea,
     PackingPage,
     platform::ui::steps::Steps,
     platform::ui::progress::Progress,

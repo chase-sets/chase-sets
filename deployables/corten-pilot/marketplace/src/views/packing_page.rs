@@ -13,7 +13,7 @@ use corten::{
 };
 use corten_ui::CopyButton;
 
-use super::{order_page::display_reference, product_options::options};
+use super::{order_page::display_reference, product_options::options, shipment_page::speed};
 use crate::{
     api::{AddressSnapshot, ShipmentDetail, ShipmentLine},
     app::url,
@@ -86,14 +86,6 @@ fn status_tone(status: &str) -> BadgeTone {
         "returned" | "exception" => BadgeTone::Warning,
         _ => BadgeTone::Neutral,
     }
-}
-
-/// "{quantity} items across {lines} lines" (`itemCountLabel`).
-fn item_count(t: ShipmentsMsg, quantity: u64, lines: u64) -> String {
-    let item = if quantity == 1 { t.packing_item() } else { t.packing_items_label() };
-    let line = if lines == 1 { t.packing_line() } else { t.packing_lines() };
-    t.packing_item_count(crate::text::shipments_msg::PackingItemCount { quantity, item_label: item, lines, line_label: line })
-        .to_string()
 }
 
 /// Where it goes, a line each (`addressLines`). The API's snapshot may be empty (`{}`), so each
@@ -278,7 +270,7 @@ fn PackingView<'a>(
                 <aside class={Rail} aria-labelledby="packing-details">
                     <div class={(StackStart { gap: Gap::App }, gap_1())}>
                         <h2 id="packing-details" class={SectionTitle}>{t.packing_shipment_details()}</h2>
-                        <p class={Muted}>{item_count(t, s.total_quantity, s.line_count)}</p>
+                        <p class={Muted}>{p.shipment_items(s.total_quantity)}</p>
                     </div>
                     <Details t={t} p={p} s={s} />
                 </aside>
@@ -683,11 +675,11 @@ fn Details<'a>(t: ShipmentsMsg, p: Pilot, s: &'a ShipmentDetail) -> impl Render 
                     </div>
                     <div>
                         <dt>{t.packing_shipping_option()}</dt>
-                        <dd>{&s.shipping_option}</dd>
+                        <dd>{speed(p, &s.shipping_option)}</dd>
                     </div>
                     <div>
                         <dt>{t.packing_items()}</dt>
-                        <dd>{item_count(t, s.total_quantity, s.line_count)}</dd>
+                        <dd>{p.shipment_items(s.total_quantity)}</dd>
                     </div>
                 </dl>
             </div>

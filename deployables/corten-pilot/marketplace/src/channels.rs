@@ -30,7 +30,7 @@
 //! answer. Its writes post to `{id}/manual-sync` (an export's ingest, a file, to the connection's
 //! `ingest` post, `{id}?do=ingest`) and go back to the connection, or draw it with what was refused;
 //! an ingest draws it with Channels' receipt (422 when Channels refused the export), and its address
-//! opened again is the connection. Clamp and download posts to `{id}/manual-sync/download`
+//! opened again is the connection. Pause listings and download the file posts to `{id}/manual-sync/download`
 //! and answers Channels' CSV, or, refused, the connection with what was refused, as the other
 //! writes do (`PageOr`).
 //!
@@ -989,8 +989,8 @@ async fn manual_refused(
     }
 }
 
-/// Compose, Retry inbound clamp, Release, Record validation cancellation, Record upload attempt
-/// and Verify: the connection again, or the page with what was refused.
+/// Every manual sync step but the download and the exports (`compose`, `retry-clamp`, `release`,
+/// `validation-cancelled`, `upload-attempt` and `verify`): the connection again, or the page with what was refused.
 pub(crate) async fn manual_sync(
     req: Req,
     Caller(ChannelsMember(viewer)): Caller<ChannelsMember>,
@@ -1069,7 +1069,7 @@ pub(crate) async fn manual_sync_ingest(
     }
 }
 
-/// Clamp and download CSV: Channels claims the composed run and sends its Staged batch, passed on
+/// Pause listings and download the file: Channels claims the composed run and sends its Staged batch, passed on
 /// with its type, file name and the run's new revision. A refused download is the connection with
 /// what was refused, as the panel's other writes answer.
 pub(crate) async fn manual_sync_download(

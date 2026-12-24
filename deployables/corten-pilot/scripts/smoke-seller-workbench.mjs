@@ -25,6 +25,7 @@ const imports = "/account/inventory/imports";
 const workspace = ["Shipping", "Inventory", "Listings", "Sales", "Browse"];
 const batch = imports + "/imb_1";
 const item = "/account/inventory/items/inv_1";
+const sales = "/account/sales/shipments";
 
 async function capture(page, name, theme, js = true) {
   await page.evaluate(() => document.fonts.ready);
@@ -654,7 +655,7 @@ async function panels(width, theme) {
     new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
   );
   const page = await context.newPage();
-  for (const [name, session, path] of [
+  for (const [name, session, path, heading] of [
     ["payment", "payer", "/account/payments/pay_1"],
     ["pricing-health", "pricer", "/account/desk/pricing-health"],
     ["pricing-health-checking", "pricer", "/account/desk/pricing-health?policyId=rpp_busy"],
@@ -663,6 +664,10 @@ async function panels(width, theme) {
     ["sales", "merchant", "/account/sales"],
     ["sales-empty", "first_sale_channels", "/account/sales"],
     ["purchases", "shopper", "/account/purchases"],
+    ["sync-download", "channeler", "/account/channels/conn_active", "Manual TCGplayer sync"],
+    ["sync-uploading", "channeler", "/account/channels/conn_uploading", "Manual TCGplayer sync"],
+    ["sync-confirming", "channeler", "/account/channels/conn_confirming", "Manual TCGplayer sync"],
+    ["sync-paused", "channeler", "/account/channels/conn_recovery", "Manual TCGplayer sync"],
     ["desk", "banker", "/account/desk"],
     ["desk-empty", "empty_shop", "/account/desk"],
     ["desk-error", "lookout", "/account/desk"],
@@ -670,6 +675,14 @@ async function panels(width, theme) {
     ["inventory", "seller", "/account/inventory"],
     ["inventory-item", "seller", item],
     ["sell-list", "trader", "/account/sell-list"],
+    ["shipments", "shipper", "/account/shipments"],
+    ["shipment-bought", "shipper", "/account/shipments/shp_done"],
+    ["shipment-pack", "shipper", sales + "/shp_wait"],
+    ["shipment-label", "shipper", sales + "/shp_parcel"],
+    ["shipment-letter", "shipper", sales + "/shp_lbl"],
+    ["shipment-ready", "shipper", sales + "/shp_rtd"],
+    ["shipment-problem", "shipper", sales + "/shp_ex"],
+    ["shipment-sold", "shipper", sales + "/shp_done"],
   ]) {
     await context.addCookies([
       { name: "chase_sets_session", value: session, url: origin },
@@ -700,7 +713,16 @@ async function panels(width, theme) {
       });
       assert.ok(Math.abs(apart) < 8, `the search and account share a row on ${name} at ${width}: ${apart}`);
     }
+    if (name === "shipment-ready") await foldedAction(page);
+    if (name === "shipment-label") await foldedAddress(page);
     await audit(page, page.locator("main"), theme);
+    if (heading) {
+      const target = page.getByRole("heading", { name: heading });
+      await target.evaluate((node) => {
+        node.style.scrollMarginTop = "9rem";
+        node.scrollIntoView({ block: "start", behavior: "instant" });
+      });
+    }
     await capture(page, name, theme);
     if (width >= 1024) {
       const faint = await unreadableWhenHovered(page, page.locator("main"));
@@ -708,6 +730,35 @@ async function panels(width, theme) {
     }
   }
   await context.close();
+}
+
+// An action besides the next one is folded until it is wanted, and opening one folds the other.
+async function foldedAction(page) {
+  const report = page.locator('details[data-action="raise-exception"]');
+  const send = page.getByRole("button", { name: "Report a problem", exact: true });
+  await expect(send).toBeHidden();
+  await page.locator('details[data-action="void-label"] > summary').click();
+  await report.locator("summary").click();
+  await expect(send).toBeVisible();
+  await expect(page.getByRole("button", { name: "Void label", exact: true })).toBeHidden();
+}
+
+// A complete address is one line. One that loses a required field cannot fold out of sight.
+async function foldedAddress(page) {
+  const group = page.locator("details").filter({ has: page.locator('input[name="recipient_city"]') });
+  const summary = group.locator("summary");
+  const city = group.locator('input[name="recipient_city"]');
+  await expect(summary).toContainText("2 Buyer Road");
+  await expect(city).toBeHidden();
+  await summary.click();
+  await city.fill("");
+  await summary.click();
+  await expect(city).toBeVisible();
+  await expect(summary.getByText("Some details are missing", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Buy USPS label", exact: true }).click();
+  await expect(city).toBeFocused();
+  await city.fill("Denver");
+  await expect(summary.getByText("Some details are missing", { exact: true })).toBeHidden();
 }
 
 // Rows below the fold are skipped until they are scrolled near. Their controls must arrive in their
@@ -787,7 +838,7 @@ try {
   for (const width of [390, 1280, 320, 768]) {
     for (const theme of ["dark", "light"]) await seller(width, theme, true);
   }
-  for (const width of [390, 768, 1280]) {
+  for (const width of [320, 390, 768, 1280]) {
     for (const theme of ["dark", "light"]) await panels(width, theme);
   }
   assert.deepEqual(errors, []);

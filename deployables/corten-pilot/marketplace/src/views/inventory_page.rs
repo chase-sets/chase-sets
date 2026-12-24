@@ -254,7 +254,7 @@ pub fn CreateItemForm<'a>(
                         <button class={Button} type="submit" disabled={create.ready().is_none()}>
                             {t.list_create_inventory_item_2()}
                         </button>
-                        if screen.locations.is_empty() {
+                        if screen.locations.is_empty() && !screen.locations_unread {
                             <a class={(Button, Ghost)} href={url::Locations::default()}>{t.list_need_a_location_first()}</a>
                         }
                     </p>
