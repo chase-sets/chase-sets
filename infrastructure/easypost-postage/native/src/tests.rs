@@ -37,12 +37,11 @@ async fn refunded(replies: &[String]) -> (Result<Refund, Error>, Vec<String>) {
     (refund, requests.iter().map(first).collect())
 }
 
-async fn purchased(reply: String) -> (Result<Option<Label>, Error>, String) {
+const KEY: &str = "return-shipment:rsh_1:purchase-label";
+
+async fn purchased(replies: &[String]) -> (Result<Option<Label>, Error>, Vec<String>) {
     let (easypost, listener) = stand_in().await;
-    let key = "return-shipment:rsh_1:purchase-label";
-    let (label, mut requests) =
-        tokio::join!(easypost.purchased(key), answer(listener, vec![reply]));
-    (label, requests.remove(0))
+    tokio::join!(easypost.purchased(KEY), answer(listener, replies.to_vec()))
 }
 
 fn reply(status: &str, body: &str) -> String {
@@ -122,7 +121,7 @@ async fn a_purchase_is_looked_up_by_its_key() {
         "postage_label": { "id": "pl_1", "label_pdf_url": "https://a.test/1.pdf", "label_url": "https://a.test/1.png" },
         "selected_rate": { "carrier": "USPS", "service": "First", "rate": "5.29", "currency": "USD" },
     });
-    let (label, request) = purchased(reply("200 OK", &bought.to_string())).await;
+    let (label, requests) = purchased(&[reply("200 OK", &bought.to_string())]).await;
     let label = label.unwrap().unwrap();
     assert_eq!(
         (label.mode, label.amount_cents),
@@ -133,7 +132,8 @@ async fn a_purchase_is_looked_up_by_its_key() {
         (label.label_id.as_str(), label.tracking.as_str()),
         ("pl_1", "9400")
     );
-    let request = request.to_ascii_lowercase();
+    assert_eq!(requests.len(), 1);
+    let request = requests[0].to_ascii_lowercase();
     assert!(
         request
             .starts_with("get /v2/shipments/return-shipment%3arsh_1%3apurchase-label http/1.1\r\n")
@@ -141,17 +141,70 @@ async fn a_purchase_is_looked_up_by_its_key() {
     // `fixture-key:` in base64.
     assert!(request.contains("\r\nauthorization: basic zml4dhvyzs1rzxk6\r\n"));
 
-    assert_eq!(purchased(reply("404 Not Found", "{}")).await.0, Ok(None));
     for (status, body, error) in [
         ("401 Unauthorized", "{}", Error::Refused(401)),
         ("302 Found", "", Error::Refused(302)),
         ("200 OK", "<html>", Error::Unreadable),
+        ("200 OK", "{}", Error::Unreadable),
+        ("200 OK", r#"{"id":7}"#, Error::Unreadable),
         ("200 OK", &" ".repeat(LARGEST_REPLY + 1), Error::Unreadable),
     ] {
-        assert_eq!(purchased(reply(status, body)).await.0, Err(error));
+        assert_eq!(purchased(&[reply(status, body)]).await.0, Err(error));
     }
+    let unlabelled = reply("200 OK", r#"{"id":"shp_1","postage_label":null}"#);
+    assert_eq!(purchased(&[unlabelled]).await.0, Ok(None));
     let cut = "HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n{".to_owned();
-    assert_eq!(purchased(cut).await.0, Err(Error::Unreachable));
+    assert_eq!(purchased(&[cut]).await.0, Err(Error::Unreachable));
+}
+
+#[tokio::test]
+async fn a_key_nobody_knows_is_not_bought_only_if_the_latest_shipments_say_so() {
+    let unknown = || reply("404 Not Found", "{}");
+    let page = |shipments: Value| {
+        let body = json!({ "shipments": shipments, "has_more": true }).to_string();
+        [unknown(), reply("200 OK", &body)]
+    };
+    let bought = json!({
+        "id": "shp_2",
+        "reference": KEY,
+        "tracking_code": "9401",
+        "postage_label": { "label_url": "u" },
+    });
+    let other = json!({ "id": "shp_1", "reference": "another", "postage_label": { "label_url": "o" } });
+    let nameless = json!({ "id": "shp_0", "reference": null });
+
+    let (label, requests) = purchased(&page(json!([nameless, other, bought]))).await;
+    assert_eq!(label.unwrap().unwrap().shipment_id, "shp_2");
+    assert_eq!(requests.len(), PURCHASED_REQUESTS as usize);
+    let latest = requests[1].to_ascii_lowercase();
+    assert!(latest.starts_with("get /v2/shipments?page_size=100 http/1.1\r\n"));
+    assert!(latest.contains("\r\nauthorization: basic zml4dhvyzs1rzxk6\r\n"));
+
+    let mut unlabelled = bought.clone();
+    unlabelled["postage_label"] = json!(null);
+    for shipments in [json!([]), json!([nameless, other]), json!([unlabelled])] {
+        assert_eq!(purchased(&page(shipments)).await.0, Ok(None));
+    }
+    // A page may be larger than any one shipment.
+    let mut large = other.clone();
+    large["messages"] = json!(" ".repeat(LARGEST_REPLY));
+    assert_eq!(purchased(&page(json!([large]))).await.0, Ok(None));
+
+    let mut untracked = bought.clone();
+    untracked["tracking_code"] = json!(null);
+    for shipments in [json!(null), json!({}), json!([null]), json!([untracked])] {
+        assert_eq!(purchased(&page(shipments)).await.0, Err(Error::Unreadable));
+    }
+    for (status, body, error) in [
+        // What an address that is not EasyPost's says to everything.
+        ("404 Not Found", "{}", Error::Refused(404)),
+        ("401 Unauthorized", "{}", Error::Refused(401)),
+        ("200 OK", "<html>", Error::Unreadable),
+        ("200 OK", &" ".repeat(LARGEST_PAGE + 1), Error::Unreadable),
+    ] {
+        let replies = [unknown(), reply(status, body)];
+        assert_eq!(purchased(&replies).await.0, Err(error));
+    }
 }
 
 #[test]
@@ -177,14 +230,10 @@ fn a_shipment_without_a_whole_label_is_no_label_or_an_error() {
         shipment[field] = value;
         read(shipment)
     };
+    assert_eq!(with("postage_label", json!(null)), Ok(None));
     for (field, value) in [
-        ("postage_label", json!(null)),
         ("tracking_code", json!(null)),
         ("tracking_code", json!("")),
-    ] {
-        assert_eq!(with(field, value), Ok(None), "{field}");
-    }
-    for (field, value) in [
         ("id", json!(null)),
         ("id", json!(7)),
         ("mode", json!("other")),
@@ -269,6 +318,11 @@ fn the_incumbent_still_asks_this_way() {
     for kept in [
         &format!("options.apiBaseUrl ?? \"{LIVE}\""),
         "/shipments/${encodeURIComponent(request.idempotencyKey)}",
+        &format!("(\"/shipments{LATEST}\", {{"),
+        "find((candidate) => candidate.reference === request.idempotencyKey)",
+        "if (typeof shipment?.id !== \"string\") {",
+        "if (!shipment?.postage_label) {",
+        "AbortSignal.timeout(15_000)",
         "/shipments/${encodeURIComponent(request.providerShipmentId)}",
         "${apiBaseUrl}${path}/refund",
         "if (response.status === 422) return { status: \"rejected\", refundReference: null };",

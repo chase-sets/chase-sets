@@ -712,13 +712,14 @@ it.skipIf(!config)(
         await returns("retried", "2099-06-10T00:00:00.000Z", false, "failed");
         await returns("labelled", "2099-06-10T00:00:00.000Z");
         await returns("over", "2099-06-10T00:00:00.000Z", false, "cancelled");
-        const waiting = ["nothing", "unbought", "untracked", "off", "cut", "bare-label", "recent"];
+        const waiting = ["nothing", "listed", "astray", "unbought", "untracked", "off", "cut", "bare-label", "recent"];
         for (const id of waiting) await returns(id, "2099-06-10T00:00:00.000Z", false);
         const stale = ["found", "retried", "labelled", "over", "unknown", ...waiting.slice(0, -1)];
         for (const [i, id] of stale.entries())
           await leaves("purchase", id, 60 - i, id === "retried" ? "provider-succeeded" : "pending");
         await leaves("purchase", "recent", 4);
         await leaves("void", "found", 60);
+        const unknown: Reply = { status: 404, body: { error: { message: "2 Market St" } } };
         easypost.says({
           ...purchase("found", sold("found")),
           ...purchase(
@@ -733,7 +734,22 @@ it.skipIf(!config)(
           ...purchase("labelled", sold("other")),
           ...purchase("over", sold("over")),
           ...purchase("unknown", sold("unknown")),
-          ...purchase("nothing", { status: 404, body: { error: { message: "2 Market St" } } }),
+          ...purchase("nothing", unknown),
+          ...purchase("listed", unknown),
+          ...purchase("astray", unknown),
+          // A key EasyPost does not know is looked for among the latest shipments, if those can be read.
+          "GET /v2/shipments?page_size=100": [
+            { body: { shipments: [shipment("else", { reference: "another" })] } },
+            {
+              body: {
+                shipments: [
+                  shipment("else", { reference: null }),
+                  sold("listed", { reference: purchaseKey("listed") }).body,
+                ],
+              },
+            },
+            unknown,
+          ],
           ...purchase("unbought", { body: shipment("unbought", { tracking_code: null, postage_label: null }) }),
           ...purchase("untracked", sold("untracked", { tracking_code: "" })),
           ...purchase("off", { status: 503, body: "down" }),
@@ -747,8 +763,9 @@ it.skipIf(!config)(
             db,
             "SELECT return_shipment_id AS id FROM fulfillment_return_shipment_label_operations WHERE status='pending' AND operation_kind='purchase-label' AND updated_at<now()-interval '5 minutes' ORDER BY updated_at",
           );
+        const unsettled = ["astray", "untracked", "off", "cut", "bare-label"];
         expect(await untried(native)).toEqual([]);
-        expect(await untried(inc)).toEqual(["off", "cut", "bare-label"].map((id) => ({ id: "rsh_" + id })));
+        expect(await untried(inc)).toEqual(unsettled.map((id) => ({ id: "rsh_" + id })));
         await comeDue();
         note("d-put-back", await probe("reconciliation"), easypost.asked().length);
         const age = async (ids: string[]) => {
@@ -759,12 +776,8 @@ it.skipIf(!config)(
                 [purchaseKey(id), 60 - i],
               );
         };
-        await age(["off", "cut", "bare-label"]);
-        easypost.says({
-          ...purchase("off", sold("off")),
-          ...purchase("cut", sold("cut")),
-          ...purchase("bare-label", sold("bare-label")),
-        });
+        await age(unsettled);
+        easypost.says(Object.assign({}, ...unsettled.map((id) => purchase(id, sold(id)))));
         await again("d-back", "reconciliation");
         console.info("d: stale purchases");
 
@@ -859,9 +872,9 @@ const RECEIPTS: string[] = [
   "c-in-custody=ran 0 0 0 | 0 0 0 |  | ",
   "c-noted=ran 1 1 1 | 1 0 0 noted | GET shp_noted, POST shp_noted/refund | noted+label-voided noted+expired",
   "c-noted-incumbent=1 1 0 | GET shp_noted",
-  "d-stale=ran 11 5 5 nothing:not-purchased unbought:not-purchased untracked:not-purchased off:carrier-refused-503 cut:carrier-unreachable bare-label:carrier-unreadable | 11 5 3 off cut bare-label | GET found, GET retried, GET labelled, GET over, GET unknown, GET nothing, GET unbought, GET untracked, GET off, GET cut, GET bare-label | found+label-ready retried+label-ready",
+  "d-stale=ran 13 6 6 nothing:not-purchased astray:carrier-refused-404 unbought:not-purchased untracked:carrier-unreadable off:carrier-refused-503 cut:carrier-unreachable bare-label:carrier-unreadable | 13 6 5 astray untracked off cut bare-label | GET found, GET retried, GET labelled, GET over, GET unknown, GET nothing, GET /v2/shipments?page_size=100, GET listed, GET /v2/shipments?page_size=100, GET astray, GET /v2/shipments?page_size=100, GET unbought, GET untracked, GET off, GET cut, GET bare-label | found+label-ready retried+label-ready listed+label-ready",
   "d-put-back=ran 0 0 0 | 0",
-  "d-back=ran 3 3 3 | 3 3 0 | GET off, GET cut, GET bare-label | off+label-ready cut+label-ready bare-label+label-ready",
+  "d-back=ran 5 5 5 | 5 5 0 | GET astray, GET untracked, GET off, GET cut, GET bare-label | astray+label-ready untracked+label-ready off+label-ready cut+label-ready bare-label+label-ready",
   "e-unreadable=ran 1 0 0 odd:carrier-unreadable | GET shp_odd | ",
   "e-readable=ran 1 1 1 | 1 1 0 | GET shp_odd, POST shp_odd/refund | odd+label-voided odd+expired",
   "e-blank=ran 1 0 0 blank:record-refused | GET blank | ",

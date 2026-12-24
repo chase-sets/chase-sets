@@ -61,6 +61,7 @@ The host binds Fulfillment and the control plane. The target role needs:
 - SELECT and INSERT on `event_store_events`, and USAGE on its position sequence
 
 Before the cutover, confirm that the worker's pods reach EasyPost directly, since the
-host uses no proxy, and that the configured address is the one that sells labels: an
-address that answers 404 to every request would mark each stale purchase failed for
-good.
+host uses no proxy, and that the configured address is the one that sells labels. An
+address that answers 404 to every request settles nothing: a stale purchase is
+`not-purchased` only when EasyPost lists the account's latest hundred shipments and
+none of them is this one.

@@ -16,8 +16,17 @@ pub const LIMIT: Duration = Duration::from_secs(15);
 /// The most requests one `refund` makes: how it stands, the refund, how it stands.
 pub const REFUND_REQUESTS: u32 = 3;
 
+/// The most requests one `purchased` makes: the key, then the latest shipments.
+pub const PURCHASED_REQUESTS: u32 = 2;
+
 /// Far above any shipment EasyPost describes.
 const LARGEST_REPLY: usize = 1 << 20;
+
+/// The account's latest shipments, as many as one page holds.
+const LATEST: &str = "?page_size=100";
+
+/// Far above a page of them.
+const LARGEST_PAGE: usize = 16 << 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -129,10 +138,34 @@ impl EasyPost {
     pub async fn purchased(&self, key: &str) -> Result<Option<Label>, Error> {
         let (status, body) = self.ask(Method::GET, key, "").await?;
         match status {
-            404 => Ok(None),
-            200..=299 => label(&body.ok_or(Error::Unreadable)?, self.mode),
+            404 => self.latest(key).await,
+            200..=299 => {
+                let shipment = body.ok_or(Error::Unreadable)?;
+                // An answer that is no shipment does not say that nothing was bought.
+                shipment_id(&shipment)?;
+                label(&shipment, self.mode)
+            }
             refused => Err(Error::Refused(refused)),
         }
+    }
+
+    /// The label among the account's latest shipments. A wrong address answers 404
+    /// as well, so "not bought" needs a page that can be read and does not hold it.
+    async fn latest(&self, key: &str) -> Result<Option<Label>, Error> {
+        let (status, body) = self.send(Method::GET, LATEST, LARGEST_PAGE).await?;
+        if !(200..=299).contains(&status) {
+            return Err(Error::Refused(status));
+        }
+        let body = body.ok_or(Error::Unreadable)?;
+        let page = body.get("shipments").and_then(Value::as_array);
+        for shipment in page.ok_or(Error::Unreadable)? {
+            let shipment = shipment.is_object().then_some(shipment);
+            let shipment = shipment.ok_or(Error::Unreadable)?;
+            if shipment.get("reference").and_then(Value::as_str) == Some(key) {
+                return label(shipment, self.mode);
+            }
+        }
+        Ok(None)
     }
 
     /// Ask for a label's money back, or say how an earlier request for it stands
@@ -167,7 +200,6 @@ impl EasyPost {
         refund(&body.ok_or(Error::Unreadable)?)
     }
 
-    /// The status of the reply, and its body when that is JSON.
     async fn ask(
         &self,
         method: Method,
@@ -175,9 +207,20 @@ impl EasyPost {
         action: &str,
     ) -> Result<(u16, Option<Value>), Error> {
         let id = segment(id).ok_or(Error::Unreadable)?;
+        self.send(method, &format!("/{id}{action}"), LARGEST_REPLY)
+            .await
+    }
+
+    /// The status of the reply, and its body when that is JSON.
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        largest: usize,
+    ) -> Result<(u16, Option<Value>), Error> {
         let mut reply = self
             .client
-            .request(method, format!("{}/shipments/{id}{action}", self.base))
+            .request(method, format!("{}/shipments{path}", self.base))
             .basic_auth(&self.key, Some(""))
             .header("Content-Type", "application/json")
             .send()
@@ -190,7 +233,7 @@ impl EasyPost {
         }
         let mut body = Vec::new();
         while let Some(part) = reply.chunk().await.map_err(|_| Error::Unreachable)? {
-            if body.len() + part.len() > LARGEST_REPLY {
+            if body.len() + part.len() > largest {
                 return Err(Error::Unreadable);
             }
             body.extend_from_slice(&part);
@@ -246,11 +289,14 @@ fn label(shipment: &Value, asked: Mode) -> Result<Option<Label>, Error> {
     let none = Value::Null;
     let field = |name| shipment.get(name).unwrap_or(&none);
     let (label, rate) = (field("postage_label"), field("selected_rate"));
-    let tracking = text(shipment, "tracking_code")?.filter(|code| !code.is_empty());
-    let (false, Some(tracking)) = (label.is_null(), tracking) else {
+    if label.is_null() {
         return Ok(None);
-    };
+    }
     let id = shipment_id(shipment)?;
+    // A label that was bought is not "none" because its tracking code is missing.
+    let tracking = text(shipment, "tracking_code")?
+        .filter(|code| !code.is_empty())
+        .ok_or(Error::Unreadable)?;
     let document_url = match text(label, "label_pdf_url")? {
         Some(url) => Some(url),
         None => text(label, "label_url")?,
