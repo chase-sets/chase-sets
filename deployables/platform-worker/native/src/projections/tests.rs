@@ -2805,6 +2805,12 @@ fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
         if s == jobs::STRIPE_KEY {
             return Some("fixture-key".into());
         }
+        if s == jobs::EASYPOST_KEY {
+            return Some("fixture-key".into());
+        }
+        if s == jobs::EASYPOST_MODE {
+            return Some("test".into());
+        }
         if s == jobs::EMAIL_PROVIDER {
             return Some("amazon-ses".into());
         }
@@ -3139,6 +3145,67 @@ fn only_a_job_that_asks_stripe_comes_with_its_account() {
     assert!(job_config(&edits).unwrap().stripe.is_none());
     edits.push((jobs::STRIPE_BASE, Some("https://stripe.example.test")));
     assert!(job_config(&edits).is_none());
+}
+
+#[test]
+fn only_the_jobs_that_ask_easypost_come_with_its_account() {
+    assert!(job_config(&[]).unwrap().easypost.is_some());
+    assert!(
+        jobs::POSTAL
+            .iter()
+            .all(|name| jobs::JOBS.iter().any(|j| j.name() == *name))
+    );
+    let base = |text| job_config(&[(jobs::EASYPOST_BASE, Some(text))]);
+    assert!(base("https://easypost.example.test/v2").is_some());
+    for bad in [
+        "",
+        "http://easypost.example.test/v2",
+        "https://a@easypost.test",
+    ] {
+        assert!(base(bad).is_none(), "{bad}");
+    }
+    for bad in [None, Some(""), Some("a key"), Some("a:key")] {
+        assert!(
+            job_config(&[(jobs::EASYPOST_KEY, bad)]).is_none(),
+            "{bad:?}"
+        );
+    }
+    for bad in [None, Some(""), Some("live")] {
+        assert!(
+            job_config(&[(jobs::EASYPOST_MODE, bad)]).is_none(),
+            "{bad:?}"
+        );
+    }
+    let mode = |text| job_config(&[(jobs::EASYPOST_MODE, Some(text))]).unwrap();
+    let production = mode("production").easypost.unwrap();
+    assert_eq!(production.mode(), chase_sets_easypost::Mode::Production);
+    // It comes with either job, and not without both.
+    let off: Vec<Vec<String>> = jobs::POSTAL
+        .iter()
+        .map(|job| ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(job, s)))
+        .map(Vec::from)
+        .collect();
+    let without = |names: &[String]| -> Vec<(String, Option<&str>)> {
+        names.iter().map(|name| (name.clone(), None)).collect()
+    };
+    let config = |edits: &[(String, Option<&str>)]| {
+        let edits: Vec<_> = edits.iter().map(|(n, v)| (n.as_str(), *v)).collect();
+        job_config(&edits)
+    };
+    for one in &off {
+        assert!(config(&without(one)).unwrap().easypost.is_some());
+    }
+    let mut edits = without(&off.concat());
+    assert!(config(&edits).is_none());
+    edits.push((jobs::EASYPOST_KEY.into(), None));
+    assert!(config(&edits).is_none());
+    edits.push((jobs::EASYPOST_MODE.into(), None));
+    assert!(config(&edits).unwrap().easypost.is_none());
+    edits.push((
+        jobs::EASYPOST_BASE.into(),
+        Some("https://easypost.example.test/v2"),
+    ));
+    assert!(config(&edits).is_none());
 }
 
 #[test]

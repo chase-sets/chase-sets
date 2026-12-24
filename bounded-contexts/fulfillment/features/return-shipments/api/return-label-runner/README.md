@@ -31,8 +31,8 @@ account with `chase_sets_easypost::keep` before the first pass.
 - A refund that failed is stored with one general sentence. The incumbent stores what
   the carrier said, which can repeat an address.
 - A pass starts no item after its first ten seconds. One whose every request takes its
-  longest ends after about 55 seconds, and holds the worker's one place for native
-  passes until then. What it did not reach is first at the next interval, except that
+  longest ends after about 55 seconds. Until then it holds back the other native jobs
+  that wait on another service, such as the notification dispatchers, and no projection. What it did not reach is first at the next interval, except that
   failed returns come after those never tried.
 
 A pass names each item it could not settle, by return and a short code:

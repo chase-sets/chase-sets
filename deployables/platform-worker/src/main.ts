@@ -535,6 +535,17 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   ...(config.moneyMovement.kind === "stripe"
     ? { stripe: { secretKey: config.moneyMovement.secretKey, apiBaseUrl: config.moneyMovement.apiBaseUrl } }
     : {}),
+  // The account this worker buys labels on, likewise only with a job that asks
+  // EasyPost. Without one such a job stays here, on the sandbox provider.
+  ...(config.postage.kind === "easypost"
+    ? {
+        easyPost: {
+          apiKey: config.postage.apiKey,
+          apiBaseUrl: config.postage.apiBaseUrl,
+          mode: config.postage.mode,
+        },
+      }
+    : {}),
   // How this worker sends email; the host is told only with a job that sends
   // notifications. Without it such a job stays here.
   ...(nativeJobEmail ? { email: nativeJobEmail } : {}),

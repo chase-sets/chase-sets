@@ -11,14 +11,18 @@ import {
   NATIVE_JOBS,
   nativeEmailEnvironment,
   nativeJobAlarms,
+  nativeJobAsksEasyPost,
   nativeJobAsksStripe,
   nativeJobFurtherContexts,
   nativeJobSends,
   nativeJobVariable,
+  nativeJobWaits,
+  validNativeEasyPostAccount,
   validNativeEmail,
   validNativeJobInterval,
   validNativeJobRecipients,
   validNativeStripeAccount,
+  type NativeEasyPostAccount,
   type NativeEmail,
   type NativeJobName,
   type NativeJobSchedule,
@@ -518,9 +522,9 @@ export type CommitWakes = (contextName: string) => boolean;
  * shared group's socket with the bindings of the contexts it reads and writes,
  * the worker's marketplace indexing decision for a group that reads it, and
  * whether an appending group's appends notify the wake relay, and each selected
- * job's socket with its interval and the same wake decision), the Stripe account a
- * selected job asks, how one that sends notifications sends email, its bindings and
- * the CA selectors, nothing else.
+ * job's socket with its interval and the same wake decision), the Stripe or EasyPost
+ * account a selected job asks, how one that sends notifications sends email, its
+ * bindings and the CA selectors, nothing else.
  */
 export function categoryHostEnvironment(
   socket: string,
@@ -535,6 +539,7 @@ export function categoryHostEnvironment(
   jobs: readonly (NativeJobSchedule & Readonly<{ socket: string }>)[] = [],
   stripe?: NativeStripeAccount,
   email?: NativeEmail,
+  easyPost?: NativeEasyPostAccount,
 ) {
   const env: Record<string, string> = { DISCOVERY_CATEGORY_SOCKET: socket };
   if (search) {
@@ -571,7 +576,14 @@ export function categoryHostEnvironment(
     env.NATIVE_STRIPE_SECRET_KEY = stripe.secretKey;
     if (stripe.apiBaseUrl !== undefined) env.NATIVE_STRIPE_API_BASE_URL = stripe.apiBaseUrl;
   }
-  // Likewise how to send email, with a job that sends notifications.
+  // Likewise the account of a job that asks EasyPost.
+  if (jobs.some(({ name }) => nativeJobAsksEasyPost(name))) {
+    if (!easyPost || !validNativeEasyPostAccount(easyPost)) refused();
+    env.NATIVE_EASYPOST_API_KEY = easyPost.apiKey;
+    env.NATIVE_EASYPOST_MODE = easyPost.mode;
+    if (easyPost.apiBaseUrl !== undefined) env.NATIVE_EASYPOST_API_BASE_URL = easyPost.apiBaseUrl;
+  }
+  // And how to send email, with a job that sends notifications.
   if (jobs.some(({ name }) => nativeJobSends(name))) {
     if (!email || !validNativeEmail(email)) refused();
     Object.assign(env, nativeEmailEnvironment(email));
@@ -648,6 +660,8 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   commitWakes?: CommitWakes;
   /** The account the worker moves money on; required when a selected job asks Stripe. */
   stripe?: NativeStripeAccount;
+  /** The account the worker buys labels on; required when a selected job asks EasyPost. */
+  easyPost?: NativeEasyPostAccount;
   /** How the worker sends email; required when a selected job sends notifications. */
   email?: NativeEmail;
   /** A development stack's own host build and Postgres CA (see loadDiscoveryLocalHost). */
@@ -730,8 +744,10 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   const indexing = options.indexing;
   if (indexing === undefined && shared.some(sharedGroupReadsIndexing)) refused();
   if (!options.commitWakes && (jobs.length > 0 || shared.some(sharedGroupAppends))) refused();
-  const { stripe, email } = options;
+  const { stripe, easyPost, email } = options;
   if (jobs.some(({ name }) => nativeJobAsksStripe(name)) && !(stripe && validNativeStripeAccount(stripe))) refused();
+  if (jobs.some(({ name }) => nativeJobAsksEasyPost(name)) && !(easyPost && validNativeEasyPostAccount(easyPost)))
+    refused();
   if (jobs.some(({ name }) => nativeJobSends(name)) && !(email && validNativeEmail(email))) refused();
   // What each indexing group's host attests, so its dispatcher never trusts a pass
   // computed under another decision.
@@ -761,6 +777,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       jobs.map((job) => ({ ...job, socket: names.jobs[job.name]! })),
       stripe,
       email,
+      easyPost,
     );
   // Every socket this host binds, in its bind order.
   const sockets = () => [
@@ -1311,7 +1328,7 @@ export function createNativeJobDispatch(
         if (reply.kind === "failed") throw new Error(`Native job failed: ${name}.`);
         if (reply.kind !== "ran") return result(0);
         for (const { item, code } of reply.failed ?? [])
-          input.logger.error("Native scheduled job item failed; it will run again when it is next due.", {
+          input.logger.error("Native scheduled job item failed; the job runs again when it is next due.", {
             type: name,
             runtime: "native",
             item,
@@ -1369,9 +1386,10 @@ export type DiscoveryCategoryNative =
 export const DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE =
   "projection-host-admission:" + createProjectionGroupRunnerName(DISCOVERY_CATEGORY_PROJECTION_BINDING);
 /**
- * Admits one native notification dispatcher's pass at a time across the fleet, beside
- * the host's other passes: one can wait a minute on a mail provider, which must not
- * hold back a projection. The connection budget counts it as a second holder.
+ * Admits one pass at a time across the fleet of the jobs that can wait a minute on
+ * another company's service (the notification dispatchers on a mail provider, the return
+ * label jobs on EasyPost), beside the host's other passes, so that they hold back no
+ * projection. The connection budget counts it as a second holder.
  */
 export const NOTIFICATION_DISPATCH_ADMISSION_LEASE = "projection-host-admission:notification-dispatch";
 /**
@@ -1788,7 +1806,7 @@ export type DiscoveryCategoryStartup =
   | Readonly<{
       mode: "native";
       admission: HostAdmission;
-      /** The notification dispatchers' own admission, which no start waits for or holds. */
+      /** The admission of the jobs that wait on another service, which no start waits for or holds. */
       dispatchAdmission: Pick<HostAdmission, "pass" | "exited">;
       /** Ends the startup hold; later holds (passes, restarts) are untouched. */
       end: () => Promise<void>;
@@ -1920,6 +1938,8 @@ export async function startDiscoveryCategoryNative(
     commitWakes?: CommitWakes;
     /** The Stripe account this worker moves money on, for the host of a job that asks Stripe; absent without one. */
     stripe?: NativeStripeAccount;
+    /** The EasyPost account this worker buys labels on, for the host of a job that asks EasyPost; absent without one. */
+    easyPost?: NativeEasyPostAccount;
     /** How this worker sends email, for the host of a job that sends notifications; absent when the host cannot do the same. */
     email?: NativeEmail;
     /** Whether this worker's own order commands accept the zero-tax quote, for a group whose runner knows only that one. */
@@ -1999,6 +2019,11 @@ export async function startDiscoveryCategoryNative(
     for (const { name } of jobs.filter((job) => nativeJobAsksStripe(job.name))) refuseJob(name, "host", "stripe");
     jobs = jobs.filter((job) => !nativeJobAsksStripe(job.name));
   }
+  // Likewise one that asks EasyPost.
+  if (!input.easyPost || !validNativeEasyPostAccount(input.easyPost)) {
+    for (const { name } of jobs.filter((job) => nativeJobAsksEasyPost(job.name))) refuseJob(name, "host", "easypost");
+    jobs = jobs.filter((job) => !nativeJobAsksEasyPost(job.name));
+  }
   // And one that sends notifications only once the host can send email as this worker does.
   if (!input.email || !validNativeEmail(input.email)) {
     for (const { name } of jobs.filter((job) => nativeJobSends(job.name))) refuseJob(name, "host", "email");
@@ -2058,6 +2083,7 @@ export async function startDiscoveryCategoryNative(
       ...(input.indexing === undefined ? {} : { indexing: input.indexing }),
       ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}),
       ...(input.stripe ? { stripe: input.stripe } : {}),
+      ...(input.easyPost ? { easyPost: input.easyPost } : {}),
       ...(input.email ? { email: input.email } : {}),
       ...(input.local ? { local: input.local } : {}),
     };
@@ -2171,7 +2197,7 @@ export async function startDiscoveryCategoryNative(
         host,
         ...(target ? { target } : {}),
         control: input.control,
-        admission: nativeJobSends(name) ? dispatchAdmission : admission,
+        admission: nativeJobWaits(name) ? dispatchAdmission : admission,
         logger: input.logger,
       });
       const attested = await attestSharedGroup(
