@@ -45,6 +45,7 @@ mod command_center_page;
 mod consents_page;
 mod decision_card;
 mod desk_page;
+mod fold;
 mod guest_claim_page;
 mod imports_page;
 mod inventory_item_page;
@@ -123,6 +124,7 @@ pub use command_center_page::CommandCenterPage;
 pub use consents_page::ConsentsPage;
 pub use decision_card::{Decided, DecisionCard, DecisionDraft, DecisionList, NoDecisions, RestockForm, WriteOffForm};
 pub use desk_page::DeskPage;
+pub use fold::Fold;
 pub use guest_claim_page::GuestClaimPage;
 pub(crate) use guest_claim_page::title as guest_claim_title;
 pub use imports_page::ImportsPage;
@@ -137,7 +139,7 @@ pub use listing_page::{
     ListingGone, ListingNotice, ListingPage, fulfillment, grouped, listing_json_ld, listing_live_parts, listing_price, unbuyable,
 };
 pub use listing_recovery_notice::ListingRecoveryNotice;
-pub use location_card::{ArchiveForm, CardList, CreateForm, Fold, LocationCard, UpdateForm};
+pub use location_card::{ArchiveForm, CardList, CreateForm, LocationCard, UpdateForm};
 pub use market_following::MarketFollowing;
 pub use market_nav::{CartBadge, MarketNav, MarketPhoneNav};
 pub use money_page::{MoneyPage, PayoutPage, PayoutPreparing};
@@ -225,6 +227,7 @@ pub const INVENTORY: &[Component] = &[
     PageActions,
     Recovery,
     handlers::COMPONENT,
+    Fold,
     LocationCard,
     DecisionCard,
     InventoryPage,
@@ -337,14 +340,19 @@ pub const SESSIONS: &[Component] = &[SessionsPage];
 pub const NEW_LISTING: &[Component] = &[NewListingPage, listing_new_page::handlers::COMPONENT];
 
 /// The seller's listings (`/account/listings`): the list with its script, a listing's page, what
-/// came of a change to either in the kit's alert and buttons, and Create listing's stylesheet for
+/// came of a change to either in the kit's alert and buttons, the folds and form parts a listing's
+/// page draws, and Create listing's stylesheet for
 /// its "Account access required" page (`ListingAccessRequired`).
 pub const SELLER_LISTING: &[Component] = &[
     SellerListingsPage,
     seller_listings_page::handlers::COMPONENT,
     SellerListingPage,
     ListingRecoveryNotice,
+    Fold,
     platform::ui::alert::Alert,
+    platform::ui::dialog::Dialog,
+    platform::ui::field::Field,
+    platform::ui::select::Select,
     NewListingPage,
 ];
 
@@ -805,7 +813,7 @@ pub fn page<'a>(
             <Notice text={p.load_pending()} />
         }
         // The first location is the only thing to do here; after that, adding one more is not.
-        <Fold title={t.page_create_location()} open={(cards.is_empty() && !screen.pending) || !create.errors.is_empty()}>
+        <Fold title={t.page_create_location()} note={None} open={(cards.is_empty() && !screen.pending) || !create.errors.is_empty()}>
             <CreateForm t={t} p={p} viewer={viewer} draft={&create} enabled={enabled} />
         </Fold>
         if !cards.is_empty() {

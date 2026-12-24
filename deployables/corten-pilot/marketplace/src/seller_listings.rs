@@ -300,7 +300,7 @@ async fn render(
             tracing::warn!("the listings could not be read after a change: {error}");
             let (here, clear) = (action.href(), filters.here().href());
             let t: SellerListingsMsg = req.t();
-            let view = html! { <views::ListingRecoveryNotice t={req.t()} recovery={recovery} here={&here} clear={&clear} /> };
+            let view = html! { <views::ListingRecoveryNotice t={req.t()} recovery={recovery} names={&[]} here={&here} clear={&clear} /> };
             return req.page(html! {
                 <Layout req={req} viewer={Some(viewer)} title={t.route_listings_marketplace()} head={()}>{view}</Layout>
             });

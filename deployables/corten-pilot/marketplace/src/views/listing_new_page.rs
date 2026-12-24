@@ -178,7 +178,6 @@ fn PhotosPart<'a>(t: ListingNewMsg, screen: &'a NewListingScreen) -> impl Patch 
                 name={f.evidence}
                 accept={PICTURES}
                 multiple
-                capture="environment"
                 {..e.aria(f.evidence).hint(&ListingPhotosHintId)}
             >
             <p id={ListingPhotosHintId} class={Hint}>{t.page_choose_photos()}</p>

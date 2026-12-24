@@ -24,31 +24,32 @@ export const marketplaceEnglishTranslations = {
   "marketplace.recovery.failedSafe": "The action was not sent. Review your inputs before trying again.",
   "marketplace.recovery.ambiguous":
     "We could not confirm the result. This action is disabled to avoid duplicating your work.",
-  "marketplace.listingRecovery.submitting": "Sending your Listing change...",
-  "marketplace.listingRecovery.loading": "Checking the recorded Listing results...",
+  "marketplace.listingRecovery.submitting": "Saving your change...",
+  "marketplace.listingRecovery.loading": "Checking your change...",
   "marketplace.listingRecovery.conflict":
-    "This Listing change conflicts with its recorded result. It was not sent again.",
+    "We didn't save this change because it conflicts with one already made. Check the listing, then try again.",
   "marketplace.listingRecovery.target": "{target}: {outcome}",
-  "marketplace.listingRecovery.outcome.succeeded": "succeeded, will not send again",
-  "marketplace.listingRecovery.outcome.conflict": "conflict, will not send again",
-  "marketplace.listingRecovery.outcome.error": "failed safely, will not send again",
-  "marketplace.listingRecovery.outcome.unknown": "unknown, available for explicit retry",
-  "marketplace.listingRecovery.outcome.ambiguous": "unconfirmed, changes disabled",
+  "marketplace.listingRecovery.elsewhere": "A listing on another page",
+  "marketplace.listingRecovery.outcome.succeeded": "changed",
+  "marketplace.listingRecovery.outcome.conflict": "not changed, it conflicts with an earlier change",
+  "marketplace.listingRecovery.outcome.error": "not changed",
+  "marketplace.listingRecovery.outcome.unknown": "not confirmed, you can try it again",
+  "marketplace.listingRecovery.outcome.ambiguous": "not confirmed",
   "marketplace.listingRecovery.reenter":
-    "No result is recorded. Re-enter the same details to retry this attempt; changed details will not be sent.",
-  "marketplace.listingRecovery.continue": "Start another change",
-  "marketplace.listingRecovery.checkAgain": "Check the recorded result again",
-  "marketplace.listingRecovery.confirming": "Confirming the result of your Listing change.",
-  "marketplace.listingRecovery.succeeded": "Your Listing change is confirmed.",
-  "marketplace.listingRecovery.failedSafe": "The change was not sent. Review your inputs before trying again.",
+    "Nothing is saved yet. Enter the same details again to finish this change; different details won't be sent.",
+  "marketplace.listingRecovery.continue": "Make another change",
+  "marketplace.listingRecovery.checkAgain": "Check again",
+  "marketplace.listingRecovery.confirming": "We're confirming your change.",
+  "marketplace.listingRecovery.succeeded": "Your change is saved.",
+  "marketplace.listingRecovery.failedSafe": "Your change wasn't saved. Check what you entered, then try again.",
   "marketplace.listingRecovery.ambiguous":
-    "We could not confirm the result. Changes are disabled to avoid duplicating your work.",
+    "We couldn't confirm your change yet. Until we can, you can't make another, so nothing is done twice.",
   "marketplace.listingRecovery.partial":
-    "{succeeded} of {total} Listings changed. Retry sends only the Listings whose result is unknown.",
-  "marketplace.listingRecovery.retryUnknown": "Retry unknown Listings",
-  "marketplace.listingRecovery.attemptInvalid": "This change is missing its attempt identity. Reload and try again.",
+    "{succeeded} of {total} listings changed. Trying again sends only the ones we couldn't confirm.",
+  "marketplace.listingRecovery.retryUnknown": "Try the unconfirmed ones again",
+  "marketplace.listingRecovery.attemptInvalid": "Something was missing from this form. Reload the page and try again.",
   "marketplace.listingRecovery.attemptConflict":
-    "This change was already sent with different details. Reload to see the first result.",
+    "You already sent this change with different details. Reload the page to see what was saved.",
   "marketplace.features.listings.capacityRecovery.title": "Paused for inventory capacity",
   "marketplace.features.listings.capacityRecovery.waiting":
     "This system pause protects held stock. The Listing will resume when enough inventory is available and publication checks pass.",
@@ -998,7 +999,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.routes.accountListing.listing.preparing": "Preparing listing",
   "marketplace.routes.accountListing.listing.preparing.description":
     "We're preparing your listing details. Try again in a moment.",
-  "marketplace.routes.accountListing.fee.quote.stale": "Fee quote is stale. Refresh the fee preview before continuing.",
+  "marketplace.routes.accountListing.fee.quote.stale":
+    "The sales fee changed after you opened this page, so nothing was saved. Check what you'd get now, then try again.",
   "marketplace.routes.accountListings.account.access": "Account access",
   "marketplace.routes.accountListings.account.access.required.description":
     "This signed-in account can browse the marketplace, but it is not the selling account for listing management.",

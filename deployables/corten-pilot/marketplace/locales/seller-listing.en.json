@@ -131,7 +131,7 @@
   "route.listing.not.found": "Listing not found.",
   "route.listing.preparing": "Preparing listing",
   "route.listing.preparing.description": "We're preparing your listing details. Try again in a moment.",
-  "route.fee.quote.stale": "Fee quote is stale. Refresh the fee preview before continuing.",
+  "route.fee.quote.stale": "The sales fee changed after you opened this page, so nothing was saved. Check what you'd get now, then try again.",
   "page.marketplace.fee.summary": "Marketplace {amount}",
   "page.net.summary": "Net {amount}",
   "page.buyer.shipping.credit.summary": "Buyer shipping credit {percentage}",

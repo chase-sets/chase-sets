@@ -209,10 +209,12 @@ pub fn SellerListingsPage<'a>(
         || matches!((screen.open_orders, screen.capacity.max_open_orders), (Some(open), Some(cap)) if open >= cap);
     let live = url::SellerListingsLive { place: filters.here().place };
     let (here, clear) = (screen.action.href(), filters.here().href());
+    let names: Vec<(&str, &str)> =
+        screen.page.items.iter().filter_map(|l| Some((l.listing_id.as_str(), l.item_title.as_deref()?))).collect();
     html! {
         <div class={Motion {effect: Effect::Controls}}>
             if let Some(recovery) = &screen.recovery {
-                <ListingRecoveryNotice t={r} recovery={recovery} here={&here} clear={&clear} />
+                <ListingRecoveryNotice t={r} recovery={recovery} names={&names} here={&here} clear={&clear} />
             }
             <header class={Header}>
                 <div class={Heading}>

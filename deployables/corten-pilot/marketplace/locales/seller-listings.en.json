@@ -1,7 +1,7 @@
 {
-  "error.history_incomplete": "We could not confirm the result. Changes are disabled to avoid duplicating your work.",
-  "error.attempt_invalid": "This change is missing its attempt identity. Reload and try again.",
-  "error.attempt_conflict": "This change was already sent with different details. Reload to see the first result.",
+  "error.history_incomplete": "We couldn't confirm your change yet. Until we can, you can't make another, so nothing is done twice.",
+  "error.attempt_invalid": "Something was missing from this form. Reload the page and try again.",
+  "error.attempt_conflict": "You already sent this change with different details. Reload the page to see what was saved.",
   "error.unknown_field": "Remove unrecognized fields and try again.",
   "error.price_currency_invalid": "Choose a valid three-letter currency code.",
   "error.availability_reason_invalid": "Choose a valid availability reason.",
