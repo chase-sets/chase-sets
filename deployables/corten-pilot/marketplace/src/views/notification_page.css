@@ -91,28 +91,6 @@
   justify-content: space-between;
 }
 
-.badge {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  padding: 0.125rem var(--space-2);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-full);
-  color: var(--color-text-secondary);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-.badge[data-tone="accent"] {
-  border-color: transparent;
-  background: var(--color-info-soft);
-  color: var(--color-info);
-}
-.badge[data-tone="success"] {
-  border-color: transparent;
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-
 .empty {
   display: grid;
   gap: var(--space-1);

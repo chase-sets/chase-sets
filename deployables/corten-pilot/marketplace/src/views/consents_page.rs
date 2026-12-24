@@ -7,6 +7,7 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
+use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
 
 use super::account_home_page::humanized;
 use crate::{
@@ -141,7 +142,7 @@ fn ConsentRow<'a>(t: ConsentsMsg, p: Pilot, consent: &'a Consent, said: &'a Said
     } else {
         t.page_recorded_at(&recorded).to_string()
     };
-    let tone = if consent.status == "withdrawn" { "neutral" } else { "success" };
+    let tone = if consent.status == "withdrawn" { BadgeTone::Neutral } else { BadgeTone::Success };
     let withdrawable = consent.status == "recorded" && consent.is_current;
     let confirm = t.page_withdraw_confirm_title(&name).to_string();
     let description = t.page_withdraw_confirm_description(&name).to_string();
@@ -153,7 +154,7 @@ fn ConsentRow<'a>(t: ConsentsMsg, p: Pilot, consent: &'a Consent, said: &'a Said
                 <p class={Muted}>{&body}</p>
             </div>
             <div class={Controls}>
-                <span class={Badge} data-tone={tone}>{status(t, &consent.status)}</span>
+                <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{status(t, &consent.status)}</span>
                 if withdrawable {
                     <button type="button" class={Danger} command="show-modal" commandfor={WithdrawConsentDialogId(id)}>
                         {t.page_withdraw()}

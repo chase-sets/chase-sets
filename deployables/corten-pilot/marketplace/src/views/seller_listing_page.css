@@ -130,32 +130,6 @@
   gap: var(--space-1);
   margin: 0;
 }
-.badge,
-.tag {
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-full);
-  background: var(--color-surface-2);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-.tag {
-  font-weight: 400;
-}
-.badge[data-tone="accent"] {
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-}
-.badge[data-tone="success"] {
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.badge[data-tone="warning"] {
-  background: var(--color-warning-soft);
-}
-.badge[data-tone="danger"] {
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-}
 .lines {
   display: grid;
   gap: var(--space-2);

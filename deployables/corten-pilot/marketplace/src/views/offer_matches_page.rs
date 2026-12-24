@@ -15,7 +15,10 @@ use corten::{
 };
 use platform::{
     theme::gap_3,
-    ui::stack::{Gap, Stack as KitStack},
+    ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        stack::{Gap, Stack as KitStack},
+    },
 };
 
 use super::product_options::options;
@@ -64,15 +67,15 @@ fn gap(t: OfferMatchesMsg, amount: &str) -> String {
 
 /// Whether the seller can take it, in marketplace's order: listings off, a managed state, else
 /// whether there is supply.
-fn readiness(t: OfferMatchesMsg, offer: &OfferMatch) -> (String, &'static str) {
+fn readiness(t: OfferMatchesMsg, offer: &OfferMatch) -> (String, BadgeTone) {
     if offer.seller_listing_availability_status == "unavailable" {
-        (t.list_listings_unavailable().to_owned(), "warning")
+        (t.list_listings_unavailable().to_owned(), BadgeTone::Warning)
     } else if let Some(state) = offer.managed_status.as_deref() {
-        (managed(t, state).to_owned(), "warning")
+        (managed(t, state).to_owned(), BadgeTone::Warning)
     } else if offer.can_fulfill {
-        (t.list_can_fulfill().to_owned(), "success")
+        (t.list_can_fulfill().to_owned(), BadgeTone::Success)
     } else {
-        (t.list_needs_supply().to_owned(), "warning")
+        (t.list_needs_supply().to_owned(), BadgeTone::Warning)
     }
 }
 
@@ -249,16 +252,20 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, offer: &'a OfferMatch) -> impl Ren
             if offer.product_summary.is_some() {
                 <p class={Tags}>
                     for option in options(offer.product_summary.as_deref()) {
-                        <span class={Tag}>{option}</span>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</span>
                     }
                 </p>
             }
             <p class={Badges}>
-                <span class={Badge} data-tone={if submitted { "accent" } else { "neutral" }}>{&offer.status}</span>
+                <span
+                    class={Badge { tone: if submitted { BadgeTone::Primary } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
+                >
+                    {&offer.status}
+                </span>
                 if !inventory {
-                    <span class={Badge} data-tone={tone}>{ready}</span>
+                    <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{ready}</span>
                 } else if let Some(state) = offer.managed_status.as_deref() {
-                    <span class={Badge} data-tone="warning">{managed(t, state)}</span>
+                    <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>{managed(t, state)}</span>
                 }
             </p>
         </div>
@@ -267,10 +274,14 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, offer: &'a OfferMatch) -> impl Ren
                 <dt>{t.list_your_listing()}</dt>
                 <dd>
                     if inventory {
-                        <span class={Badge} data-tone="neutral">{t.source_from_inventory()}</span>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                            {t.source_from_inventory()}
+                        </span>
                         <span class={Hint}>{t.source_inventory_quantity(offer.inventory_available_quantity)}</span>
                     } else {
-                        <span class={Badge} data-tone="neutral">{t.source_from_listing()}</span>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                            {t.source_from_listing()}
+                        </span>
                         <span class={Strong}>
                             {money(&offer.listing_price_amount, Some(&offer.listing_price_currency_code), t)}
                         </span>
@@ -292,8 +303,7 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, offer: &'a OfferMatch) -> impl Ren
                     <dt>{t.list_offer_vs_ask()}</dt>
                     <dd>
                         <span
-                            class={Badge}
-                            data-tone={if offer.offer_to_listing_price_bps >= 10_000 { "success" } else { "accent" }}
+                            class={Badge { tone: if offer.offer_to_listing_price_bps >= 10_000 { BadgeTone::Success } else { BadgeTone::Primary }, emphasis: BadgeEmphasis::Soft }}
                         >
                             {bps(t, offer.offer_to_listing_price_bps)}
                         </span>
@@ -437,8 +447,14 @@ fn InventoryMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen)
             <h2 id="overview-title" class={PartTitle}>{t.detail_offer_match_overview()}</h2>
             <div class={Card}>
                 <p class={Badges}>
-                    <span class={Badge} data-tone={if submitted { "accent" } else { "neutral" }}>{&offer.status}</span>
-                    <span class={Badge} data-tone="neutral">{t.source_from_inventory()}</span>
+                    <span
+                        class={Badge { tone: if submitted { BadgeTone::Primary } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
+                    >
+                        {&offer.status}
+                    </span>
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                        {t.source_from_inventory()}
+                    </span>
                 </p>
                 <p class={Big}>{money(&offer.price_amount, offer.price_currency_code.as_deref(), t)}</p>
                 <p class={Strong}>{&offer.item_title}</p>
@@ -448,7 +464,7 @@ fn InventoryMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen)
                 if offer.product_summary.is_some() {
                     <p class={Tags}>
                         for option in options(offer.product_summary.as_deref()) {
-                            <span class={Tag}>{option}</span>
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</span>
                         }
                     </p>
                 }
@@ -516,8 +532,12 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen) -
             <div class={Overview}>
                 <div class={Card}>
                     <p class={Badges}>
-                        <span class={Badge} data-tone={if submitted { "accent" } else { "neutral" }}>{&offer.status}</span>
-                        <span class={Badge} data-tone={tone}>{ready}</span>
+                        <span
+                            class={Badge { tone: if submitted { BadgeTone::Primary } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
+                        >
+                            {&offer.status}
+                        </span>
+                        <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{ready}</span>
                     </p>
                     <p class={Big}>{&offer_price}</p>
                     <p class={Muted}>
@@ -530,7 +550,7 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen) -
                     if offer.product_summary.is_some() {
                         <p class={Tags}>
                             for option in options(offer.product_summary.as_deref()) {
-                                <span class={Tag}>{option}</span>
+                                <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</span>
                             }
                         </p>
                     }
