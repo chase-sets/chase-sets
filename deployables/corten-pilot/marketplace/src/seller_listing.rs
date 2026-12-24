@@ -30,7 +30,7 @@ use crate::{
         ApiError, Caller as Api, CommandError, EvidenceReadiness, FeeHistoryEntry, ListingCommand, ListingCreate as _,
         ListingRecovery, ListingReference, Photo, RecoveryPhase, SellerListing, SellerListings as _, TermsPreview,
     },
-    app::{Shared, read_failed, sign_in, url},
+    app::{LISTINGS_MANAGE, Shared, read_failed, sign_in, url},
     auth::{ListingManager, Viewer},
     items::Raw,
     listing_new::LIMITS,
