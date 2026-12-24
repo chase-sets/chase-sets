@@ -3686,6 +3686,18 @@ pub struct EvidenceReadiness {
     pub public_gallery: Vec<GalleryImage>,
 }
 
+impl EvidenceReadiness {
+    /// Whether the policy asks for a seller with more reviews or a badge, which no photo answers.
+    pub fn needs_trust(&self) -> bool {
+        self.next_actions.iter().any(|action| action.code == "seller-trust-requirement-unmet")
+    }
+
+    /// Whether a photo is still needed.
+    pub fn needs_photos(&self) -> bool {
+        !self.ready && (!self.coverage.complete || !self.needs_trust())
+    }
+}
+
 /// A photo buyers see (`MarketplaceListingPublicGalleryImage`): its sizes.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]

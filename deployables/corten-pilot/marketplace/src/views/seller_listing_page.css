@@ -151,14 +151,6 @@
   align-items: start;
   grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
 }
-.quote-line {
-  margin: 0;
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-2);
-  overflow-wrap: anywhere;
-}
-.checks,
 .cards,
 .gallery,
 .history {
@@ -169,26 +161,6 @@
   padding: 0;
   list-style: none;
   grid-template-columns: minmax(0, 1fr);
-}
-.checks {
-  gap: 0;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-}
-.checks > li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-3) var(--space-4);
-}
-.checks > li + li {
-  border-block-start: 1px solid var(--color-border);
-}
-.checks .hint {
-  flex-basis: 100%;
 }
 .gallery {
   grid-template-columns: repeat(2, minmax(0, 1fr));

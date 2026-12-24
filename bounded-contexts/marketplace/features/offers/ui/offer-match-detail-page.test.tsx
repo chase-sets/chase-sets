@@ -77,7 +77,7 @@ describe("MarketplaceOfferMatchDetailPage", () => {
       expect(loaderData.can_fulfill).toBe(false);
       expect(dom).toContain("disabled");
       expect(dom).toContain(
-        managed_status === "held" ? "held" : managed_status === "unavailable" ? "unavailable" : "refreshing",
+        managed_status === "held" ? "held" : managed_status === "unavailable" ? "unavailable" : "terms changed",
       );
     },
   );

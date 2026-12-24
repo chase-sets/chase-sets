@@ -2,7 +2,7 @@
   "capacity.title": "Paused for inventory capacity",
   "capacity.waiting": "This system pause protects held stock. The Listing will resume when enough inventory is available and publication checks pass.",
   "capacity.summary": "{reference} is back in stock, but its listing is still paused. {action}",
-  "capacity.evidence": "Finish its evidence checklist, then publish it.",
+  "capacity.evidence": "Add the photos it still needs, then publish it.",
   "capacity.away": "Turn your listings back on, then publish it.",
   "capacity.visibility": "Check that it's set to sell on Chase Sets, then publish it.",
   "capacity.measure": "The product has no shipping measure yet. Try publishing it again later.",

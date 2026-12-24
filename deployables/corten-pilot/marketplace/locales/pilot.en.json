@@ -583,7 +583,9 @@
     "photos_too_large": "These photos are too large to send together (60 MB at most).",
     "photos_again": "If you had chosen photos, choose them again.",
     "draft_saved": "The listing was saved as a draft and not published.",
-    "open_draft": "Open the draft"
+    "open_draft": "Open the draft",
+    "draft_title": "Your listing isn't on sale yet",
+    "check_title": "Check this listing"
   },
   "listing_page": {
     "status_draft_title": "Not on sale yet",
@@ -592,6 +594,7 @@
     "need_price": "Set a price and currency",
     "need_certification": "Add the certification number",
     "need_photos": "Add the photos buyers need",
+    "need_trust": "You need more seller reviews or an accepted seller badge to sell this item.",
     "need_shipping": "We need a shipping size for this product. Contact support so we can add it.",
     "live_title": "On sale",
     "live_count": "Buyers can buy {count} now.",
@@ -670,6 +673,7 @@
     "view_front": "front",
     "view_back": "back",
     "view_slab": "slab",
+    "unmet_first": "Add this photo.",
     "unmet_missing": "Add this photo, or choose what one of your photos shows.",
     "unmet_view": "The photo chosen for this shows something else.",
     "unmet_small": "This photo is too small.",
@@ -747,6 +751,7 @@
     "seller_terms": "Seller terms"
   },
   "sell_list": {
+    "one_photo": "Choose one photo to add.",
     "results": "Results",
     "declined": "Declined",
     "completed": "Completed",

@@ -26,13 +26,18 @@ use platform::ui::{
     select::Select,
 };
 
-use super::{Fold, account_home_page::humanized, on_marketplace, product_options::options};
+use super::{
+    Fold, on_marketplace,
+    photo_checks::{PhotoChecks, view},
+    product_options::options,
+    take_home_line::TakeHomeLine,
+};
 use crate::{
-    api::{EvidenceReadiness, FeeHistoryEntry, GalleryImage, ListingPhoto, RecoveryPhase, SellerListing, TermsPreview},
+    api::{FeeHistoryEntry, GalleryImage, ListingPhoto, RecoveryPhase, SellerListing},
     app::url,
     listing_new::PICTURES,
     seller_listing::{ListingForm, ListingScreen, Place},
-    text::{ListingRecoveryMsg, Pilot, SellerListingMsg, SellerListingsMsg, pilot},
+    text::{ListingRecoveryMsg, Pilot, SellerListingMsg, SellerListingsMsg},
     views::ListingRecoveryNotice,
 };
 
@@ -124,27 +129,6 @@ fn language(t: SellerListingMsg, code: &str) -> &str {
         "en" => t.language_en(),
         "ja" => t.language_ja(),
         _ => code.trim(),
-    }
-}
-
-/// The side of the card a photo shows, in words that read inside a sentence.
-fn view(p: Pilot, kind: &str) -> String {
-    match kind {
-        "front" => p.listing_page_view_front().to_owned(),
-        "back" => p.listing_page_view_back().to_owned(),
-        "slab" => p.listing_page_view_slab().to_owned(),
-        other => humanized(other).map_or_else(|| other.to_owned(), |words| words.to_lowercase()),
-    }
-}
-
-/// Why a needed photo is still needed.
-fn unmet(p: Pilot, code: &str) -> &'static str {
-    match code {
-        "slot-view-mismatch" => p.listing_page_unmet_view(),
-        "slot-dimensions-too-small" => p.listing_page_unmet_small(),
-        "slot-expired" => p.listing_page_unmet_old(),
-        "duplicate-source" => p.listing_page_unmet_same(),
-        _ => p.listing_page_unmet_missing(),
     }
 }
 
@@ -300,8 +284,11 @@ fn Status<'a>(p: Pilot, screen: &'a ListingScreen, manage: bool) -> impl Render 
                     if l.requires_certification() {
                         <li><a href={CertificationFormId.fragment()}>{p.listing_page_need_certification()}</a></li>
                     }
-                    if !l.evidence_readiness.ready {
+                    if l.evidence_readiness.needs_photos() {
                         <li><a href={ListingPhotosId.fragment()}>{p.listing_page_need_photos()}</a></li>
+                    }
+                    if l.evidence_readiness.needs_trust() {
+                        <li>{p.listing_page_need_trust()}</li>
                     }
                     if unshippable {
                         <li>{p.listing_page_need_shipping()}</li>
@@ -534,6 +521,7 @@ fn Changes<'a>(t: SellerListingMsg, p: Pilot, id: &'a str, screen: &'a ListingSc
     let (pe, qe) = (e.errors.within(PriceFormId), e.errors.within(QuantityFormId));
     let (quantity_now, limits_now) = (quantity(p, l), limits(p, l));
     let quantity_hint = p.seller_listing_all_in_stock_hint();
+    let amount = |amount: &Option<String>| money(t, amount.as_deref(), Some(currency));
     html! {
         <Fold title={p.listing_page_change_price()} note={price_now.as_deref()} open={price_open}>
             <form id={PriceFormId} class={Form} method="post" action={here(id, screen)}>
@@ -576,7 +564,12 @@ fn Changes<'a>(t: SellerListingMsg, p: Pilot, id: &'a str, screen: &'a ListingSc
                     </Field>
                 </div>
                 if let Some(preview) = &e.preview {
-                    <Quote t={t} p={p} preview={preview} currency={currency} />
+                    <TakeHomeLine
+                        p={p}
+                        price={amount(&preview.basis_amount).as_deref()}
+                        net={amount(&preview.seller_net_unit_amount).as_deref()}
+                        fee={amount(&preview.marketplace_sales_fee_unit_amount).as_deref()}
+                    />
                 }
                 <div class={Row}>
                     <button class={primary()} type="submit" name={f.intent} value="update-price" disabled={screen.blocked()}>
@@ -675,26 +668,6 @@ fn Limit<'a>(label: &'a str, name: FieldName<String>, value: &'a str, errors: &'
     }
 }
 
-/// What a price would pay, as Check what you'd get asked.
-#[component(css = SellerListingPage)]
-fn Quote<'a>(t: SellerListingMsg, p: Pilot, preview: &'a TermsPreview, currency: &'a str) -> impl Render {
-    let amount = |amount: &'a Option<String>| money(t, amount.as_deref(), Some(currency));
-    let figures = (
-        amount(&preview.basis_amount),
-        amount(&preview.seller_net_unit_amount),
-        amount(&preview.marketplace_sales_fee_unit_amount),
-    );
-    html! {
-        <p class={QuoteLine} role="status">
-            if let (Some(price), Some(net), Some(fee)) = &figures {
-                {p.listing_page_quote(pilot::ListingPageQuote { price, net, fee })}
-            } else {
-                {p.listing_page_quote_unknown()}
-            }
-        </p>
-    }
-}
-
 /// The photos: which are still needed, the ones buyers see, and, before the listing is on sale, the
 /// forms that add and change them.
 #[component(css = SellerListingPage)]
@@ -710,7 +683,7 @@ fn Photos<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen, editable: bool) 
         <section id={ListingPhotosId} class={Part} aria-labelledby="photos-heading">
             <h2 id="photos-heading" class={PartTitle}>{p.listing_page_photos()}</h2>
             if l.status != "withdrawn" {
-                <Needed p={p} readiness={readiness} />
+                <PhotoChecks p={p} coverage={&readiness.coverage} requirements={&readiness.requirements} />
             }
             if forms {
                 if !photos.is_empty() {
@@ -744,61 +717,6 @@ fn Photos<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen, editable: bool) 
                 </ul>
             }
         </section>
-    }
-}
-
-/// The photos the listing needs, each added or still needed and why. Nothing when it needs none.
-#[component(css = SellerListingPage)]
-fn Needed<'a>(p: Pilot, readiness: &'a EvidenceReadiness) -> impl Render {
-    let c = &readiness.coverage;
-    let enough = c.active_photo_count >= c.minimum_photo_count;
-    // The count is worth a row of its own only when it asks for more than the views do.
-    let count = c.minimum_photo_count as usize > c.slots.len() || (!enough && c.slots.is_empty());
-    let size = |id: &str| {
-        let slot = readiness.requirements.required_slots.iter().find(|slot| slot.slot_id == id)?;
-        let (width, height) = (slot.minimum_width_pixels?, slot.minimum_height_pixels?);
-        Some(p.listing_page_photo_size(pilot::ListingPagePhotoSize { width, height }).to_string())
-    };
-    html! {
-        if count || !c.slots.is_empty() {
-            <ul class={Checks}>
-                for slot in &c.slots {
-                    <li>
-                        <span class={Strong}>{p.listing_page_photo_view(&view(p, &slot.view_kind))}</span>
-                        <Mark p={p} done={slot.satisfied} />
-                        if let Some(code) = slot.unmet_code.as_deref().filter(|_| !slot.satisfied) {
-                            <span class={Hint}>
-                                {unmet(p, code)}
-                                if let Some(size) = size(&slot.slot_id) {
-                                    " " {size}
-                                }
-                            </span>
-                        }
-                    </li>
-                }
-                if count {
-                    <li>
-                        <span class={Strong}>
-                            {p.listing_page_photo_count(pilot::ListingPagePhotoCount {
-                                present: c.active_photo_count,
-                                required: c.minimum_photo_count,
-                            })}
-                        </span>
-                        <Mark p={p} done={enough} />
-                    </li>
-                }
-            </ul>
-        }
-    }
-}
-
-#[component(css = SellerListingPage)]
-fn Mark(p: Pilot, done: bool) -> impl Render {
-    let tone = if done { BadgeTone::Success } else { BadgeTone::Warning };
-    html! {
-        <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>
-            {if done { p.listing_page_added() } else { p.listing_page_needed() }}
-        </span>
     }
 }
 

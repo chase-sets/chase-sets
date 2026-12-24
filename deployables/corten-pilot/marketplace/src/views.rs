@@ -72,6 +72,7 @@ mod payment_methods_page;
 mod payment_page;
 mod payment_start_page;
 mod payout_setup_page;
+mod photo_checks;
 mod pick_page;
 mod postage_page;
 mod pricing_health_page;
@@ -98,6 +99,7 @@ mod stripe_paper;
 mod submitted_offers_page;
 mod support_list_page;
 mod support_page;
+mod take_home_line;
 mod team_page;
 mod turnaround_page;
 
@@ -155,6 +157,7 @@ pub use payment_methods_page::PaymentMethodsPage;
 pub use payment_page::{PaymentContent, PaymentNotice, PaymentPage, PaymentWatch};
 pub use payment_start_page::{PaymentStartMissing, PaymentStartPage};
 pub use payout_setup_page::{PayoutSetupAccessRequired, PayoutSetupPage};
+pub use photo_checks::PhotoChecks;
 pub use pick_page::{PickNotice, PickPage};
 pub use postage_page::PostagePage;
 pub use pricing_health_page::PricingHealthPage;
@@ -337,7 +340,7 @@ pub const AGENTS: &[Component] = &[AgentsPage, corten_ui::CopyButton];
 pub const SESSIONS: &[Component] = &[SessionsPage];
 
 /// Create listing's page and its script.
-pub const NEW_LISTING: &[Component] = &[NewListingPage, listing_new_page::handlers::COMPONENT];
+pub const NEW_LISTING: &[Component] = &[NewListingPage, listing_new_page::handlers::COMPONENT, PhotoChecks, TakeHomeLine];
 
 /// The seller's listings (`/account/listings`): the list with its script, a listing's page, what
 /// came of a change to either in the kit's alert and buttons, the folds and form parts a listing's
@@ -347,6 +350,8 @@ pub const SELLER_LISTING: &[Component] = &[
     SellerListingsPage,
     seller_listings_page::handlers::COMPONENT,
     SellerListingPage,
+    PhotoChecks,
+    TakeHomeLine,
     ListingRecoveryNotice,
     Fold,
     platform::ui::alert::Alert,
@@ -358,7 +363,7 @@ pub const SELLER_LISTING: &[Component] = &[
 
 /// The Sell List (`/account/sell-list`) and the Seller Desk's Offers & sell list (`/account/desk/offers`):
 /// its stylesheet. No script: Decline selected's dialog opens with `command="show-modal"`.
-pub const SELL_LIST: &[Component] = &[SellListPage, EmptyState];
+pub const SELL_LIST: &[Component] = &[SellListPage, PhotoChecks, EmptyState];
 
 /// Seller checkout (`/checkout/sell/session/{id}`) and its confirmation: their stylesheet. No script:
 /// each saved detail folds its fields under a `<details>`.

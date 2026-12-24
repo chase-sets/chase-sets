@@ -179,7 +179,7 @@ describe("MarketplaceListingDetailPage", () => {
     };
     const { rerender } = render(<MarketplaceListingDetailPage listing={blocked} feeHistory={[]} />);
     expect(screen.getByText("Paused for inventory capacity")).toBeTruthy();
-    expect(screen.getByText(/Finish its evidence checklist, then publish it/)).toBeTruthy();
+    expect(screen.getByText(/Add the photos it still needs, then publish it/)).toBeTruthy();
     rerender(
       <MarketplaceListingDetailPage
         listing={{ ...listing, status: "active", pause_reason: null, inventory_capacity_recovery_block: null }}
@@ -562,10 +562,10 @@ describe("MarketplaceListingDetailPage", () => {
       />,
     );
 
-    expect(screen.getByText("Evidence required")).toBeTruthy();
-    expect(screen.getByText("Add the required photo for this view.")).toBeTruthy();
+    expect(screen.getByText("Photos needed")).toBeTruthy();
+    expect(screen.getByText("Add a photo that's still needed.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Publish listing" }).hasAttribute("disabled")).toBe(true);
-    expect(screen.getByText("Complete the required evidence actions above before publishing.")).toBeTruthy();
+    expect(screen.getByText("Add the photos above before you publish.")).toBeTruthy();
     expect(container.querySelector('input[type="file"][capture="environment"]')).toBeTruthy();
   });
 });

@@ -685,10 +685,10 @@ describe("checkout sell list page", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Review Charizard offers and terms" }));
-    expect((await screen.findAllByText("Evidence needs action")).length).toBeGreaterThan(0);
-    expect(screen.getByText("Required listing evidence")).toBeTruthy();
+    expect((await screen.findAllByText("Photos needed")).length).toBeGreaterThan(0);
+    expect(screen.getByText("Photos for this listing")).toBeTruthy();
     expect(screen.getByText(/lst_charizard/)).toBeTruthy();
-    expect(screen.getByText("Add the required photo for this view.")).toBeTruthy();
+    expect(screen.getByText("Add a photo that's still needed.")).toBeTruthy();
     expect(document.querySelector('input[name="listingPhoto"]')).not.toBeNull();
   });
 

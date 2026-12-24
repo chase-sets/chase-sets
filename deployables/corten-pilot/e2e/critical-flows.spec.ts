@@ -973,9 +973,9 @@ test.describe("marketplace critical flows", () => {
       (url) => url.pathname === path,
       (route) => (route.request().method() === "GET" ? route.continue() : route.abort()),
     );
-    await expectAccountRouteReady(page, { path, heading: /^Create listing$/i, flow: "create listing" });
+    await expectAccountRouteReady(page, { path, heading: /^Create a listing$/i, flow: "create listing" });
 
-    const advanced = page.getByText("Advanced inventory and limits", { exact: true });
+    const advanced = page.getByText("Use your own stock or limit buyers", { exact: true });
     const form = page.locator("main form[data-patch]").filter({
       has: advanced,
     });
@@ -984,7 +984,7 @@ test.describe("marketplace critical flows", () => {
     await expect(notice).toHaveText("");
     const before = await notice.elementHandle();
     await advanced.click();
-    const inventory = form.getByRole("combobox", { name: /^Use existing inventory/ });
+    const inventory = form.getByRole("combobox", { name: /^Stock to use/ });
     const item = await inventory.locator('option:not([value=""])').first().getAttribute("value");
     if (!item) throw new Error("The seeded seller needs an inventory item to redraw the listing form.");
     const redrawn = page.waitForResponse((response) => {
@@ -998,7 +998,7 @@ test.describe("marketplace critical flows", () => {
     });
     await inventory.selectOption(item);
     expect((await redrawn).headers()["corten-patch"]).toBe("1");
-    await expect(notice.getByText("Advanced inventory selected", { exact: true })).toBeVisible();
+    await expect(notice.getByText("Selling from your stock", { exact: true })).toBeVisible();
     expect(await notice.evaluate((current, initial) => current === initial, before)).toBe(true);
   });
 

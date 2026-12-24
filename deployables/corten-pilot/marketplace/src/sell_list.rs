@@ -1188,10 +1188,10 @@ pub(crate) async fn evidence(
 ) -> HtmlResult {
     let session = session.as_deref();
     let t: SellListMsg = req.t();
+    let p: crate::text::Pilot = req.t();
     let posted = match uploads::read(upload, LIMITS).await {
         Ok(posted) => posted,
         Err(UploadError::TooLarge { .. }) => {
-            let p: crate::text::Pilot = req.t();
             let message = p.seller_listing_photos_too_large().to_owned();
             return render(
                 &req,
@@ -1215,14 +1215,15 @@ pub(crate) async fn evidence(
     let file = posted.files.into_iter().find(|u| u.field == "listingPhoto" && !u.bytes.is_empty());
     let refusal = match (&file, posted.over) {
         _ if listing.is_empty() => Some(t.page_evidence_unavailable()),
-        (_, Some(Over::FileTooLarge | Over::TooManyFiles)) | (None, _) => Some(t.page_evidence_photo()),
-        (Some(u), None) if !uploads::is_picture(&u.content_type, &u.bytes) => Some(t.page_evidence_photo()),
+        (_, Some(Over::FileTooLarge)) => Some(p.listing_new_photo_size()),
+        (_, Some(Over::TooManyFiles)) | (None, _) => Some(p.sell_list_one_photo()),
+        (Some(u), None) if !uploads::is_picture(&u.content_type, &u.bytes) => Some(p.listing_new_photo_type()),
         _ => None,
     };
     let file = match (file, refusal) {
         (Some(file), None) => file,
         (_, refusal) => {
-            let message = refusal.unwrap_or(t.page_evidence_photo()).to_owned();
+            let message = refusal.unwrap_or(p.sell_list_one_photo()).to_owned();
             return render(&req, session, &config, &headers, surface, &Place::default(), Some(Notice::Refused(message))).await;
         }
     };

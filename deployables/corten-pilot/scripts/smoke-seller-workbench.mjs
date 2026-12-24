@@ -26,6 +26,7 @@ const workspace = ["Shipping", "Inventory", "Listings", "Sales", "Browse"];
 const batch = imports + "/imb_1";
 const item = "/account/inventory/items/inv_1";
 const sales = "/account/sales/shipments";
+const create = "/account/listings/new?inventoryItemId=";
 
 async function capture(page, name, theme, js = true) {
   await page.evaluate(() => document.fonts.ready);
@@ -702,6 +703,15 @@ async function panels(width, theme) {
     ["shipment-ready", "shipper", sales + "/shp_rtd"],
     ["shipment-problem", "shipper", sales + "/shp_ex"],
     ["shipment-sold", "shipper", sales + "/shp_done"],
+    ["sell-list-photos", "lister", "/account/sell-list"],
+    ["create", "lister", "/account/listings/new"],
+    ["create-photos", "lister", create + "inv_bare", "Photos needed"],
+    [
+      "create-price",
+      "lister",
+      create + "inv_etb&priceAmount=45.00&priceCurrencyCode=USD&preview=1",
+      "Create and publish",
+    ],
     ["listing", "lister", "/account/listings/lst_active"],
     ["listing-draft", "lister", "/account/listings/lst_draft"],
     ["listing-photos", "lister", "/account/listings/lst_draft", "Photos"],
@@ -744,7 +754,10 @@ async function panels(width, theme) {
     if (name === "listing") await foldedChange(page);
     await audit(page, page.locator("main"), theme);
     if (heading) {
-      const target = page.getByRole("heading", { name: heading });
+      const target = page
+        .getByRole("heading", { name: heading })
+        .or(page.getByText(heading, { exact: true }))
+        .first();
       await target.evaluate((node) => {
         node.style.scrollMarginTop = "9rem";
         node.scrollIntoView({ block: "start", behavior: "instant" });

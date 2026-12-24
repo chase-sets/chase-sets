@@ -795,7 +795,7 @@ export const discoveryEnglishTranslations = {
   "discovery.routes.itemDetail.account.cannot.create.product.alerts": "This account cannot create Product Alerts.",
   "discovery.routes.itemDetail.offer.marketplace.fee": "Marketplace sales fee: {amount}",
   "discovery.routes.itemDetail.offer.quote.time": "Quote time: {time}",
-  "discovery.routes.itemDetail.offer.seller.net": "Seller net: {amount}",
+  "discovery.routes.itemDetail.offer.seller.net": "You get {amount}",
   "discovery.routes.itemDetail.offer.terms.source": "Terms source: {source}",
   "discovery.routes.itemDetail.selected.listing.summary": "Selected listing: {price} from {seller}.",
   "discovery.routes.itemDetail.choose.options.before.offer.registration": "Choose options before starting an offer.",

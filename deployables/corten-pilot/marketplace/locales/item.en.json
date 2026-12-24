@@ -383,7 +383,7 @@
   "route.account.cannot.create.product.alerts": "This account cannot create Product Alerts.",
   "route.offer.marketplace.fee": "Marketplace sales fee: {amount}",
   "route.offer.quote.time": "Quote time: {time}",
-  "route.offer.seller.net": "Seller net: {amount}",
+  "route.offer.seller.net": "You get {amount}",
   "route.offer.terms.source": "Terms source: {source}",
   "route.selected.listing.summary": "Selected listing: {price} from {seller}.",
   "route.choose.options.before.offer.registration": "Choose options before starting an offer.",

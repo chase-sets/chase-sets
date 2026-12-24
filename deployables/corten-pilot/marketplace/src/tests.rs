@@ -13393,14 +13393,19 @@ async fn inventory_without_a_shipping_measure_says_it_cannot_be_listed_and_neith
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     // The notice is the create's own refusal, as marketplace's page words it.
-    assert!(page.contains("This product has no shipping measure yet, so it cannot be listed. Try again later."), "{page}");
+    assert!(page.contains("We don&#39;t have a shipping size for this product yet, so it can&#39;t be listed."), "{page}");
     assert!(!page.contains("before creating an active listing"), "a draft is refused too: {page}");
+    // The photos it needs, in the words a listing's own page uses.
+    assert!(
+        page.contains("Photos needed You can save a draft now and add them later. A photo of the front Needed Add this photo. At least 800 by 800 pixels."),
+        "{page}"
+    );
     assert!(button(&html, r#"value="create-and-publish-listing""#).contains(" disabled"), "{html}");
     assert!(button(&html, r#"value="create-listing""#).contains(" disabled"), "{html}");
     assert!(!button(&html, r#"name="preview""#).contains(" disabled"), "the fees can still be previewed: {html}");
     // Inventory with a measure: a draft can be saved.
     let (_, _, html) = pilot.send(get(&format!("{LISTING_NEW}?inventoryItemId=inv_etb"), Some("lister"))).await;
-    assert!(!text(&html).contains("so it cannot be listed"), "{html}");
+    assert!(!text(&html).contains("so it can&#39;t be listed"), "{html}");
     assert!(!button(&html, r#"value="create-listing""#).contains(" disabled"), "{html}");
 }
 
@@ -13411,9 +13416,9 @@ async fn the_catalog_search_finds_chooses_and_asks_for_each_option_that_applies(
     assert!(text(&html).contains("Twilight Masquerade Elite Trainer Box"), "{html}");
     assert!(html.contains(r#"name="choose" value="cat_etb""#), "{html}");
     let (_, _, html) = pilot.send(get(&format!("{LISTING_NEW}?q=zzz"), Some("lister"))).await;
-    assert!(text(&html).contains("No active catalog items matched that search."), "{html}");
+    assert!(text(&html).contains("Nothing matched. Try fewer words."), "{html}");
     let (_, _, html) = pilot.send(get(&format!("{LISTING_NEW}?q=broken"), Some("lister"))).await;
-    assert!(text(&html).contains("Catalog item lookup failed."), "{html}");
+    assert!(text(&html).contains("We couldn&#39;t search just now. Try again."), "{html}");
     // Chosen: a raw card asks for its condition, not a grade.
     let (_, _, html) = pilot.send(get(&format!("{LISTING_NEW}?choose=cat_card"), Some("lister"))).await;
     assert!(html.contains(r#"name="option.dim_form""#) && html.contains(r#"name="option.dim_condition""#), "{html}");
@@ -13438,13 +13443,13 @@ async fn a_listing_redraw_patches_the_status_message_without_patching_the_live_r
     let (status, _, page) = pilot.send(get(&path, Some("lister"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(page.contains(r#"role="status" aria-live="polite""#), "{page}");
-    assert!(page.contains(r#"id="notice-message""#) && page.contains("Advanced inventory selected"), "{page}");
+    assert!(page.contains(r#"id="notice-message""#) && page.contains("Selling from your stock"), "{page}");
 
     let mut req = get(&path, Some("lister"));
     req.headers_mut().insert("corten", "action".parse().unwrap());
     let (status, _, patch) = pilot.send(req).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(patch.contains(r#"id="notice-message""#) && patch.contains("Advanced inventory selected"), "{patch}");
+    assert!(patch.contains(r#"id="notice-message""#) && patch.contains("Selling from your stock"), "{patch}");
     assert!(!patch.contains(r#"role="status""#), "{patch}");
     assert_eq!(create_calls(&pilot), 0);
 }
@@ -13530,6 +13535,7 @@ async fn publish_goes_to_the_listing_says_when_evidence_blocks_it_and_keeps_a_re
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     let page = text(&html);
     assert!(page.contains("Listings require a resolved shipping measure before publication."), "{page}");
+    assert!(page.contains("Your listing isn&#39;t on sale yet Listings require"), "{page}");
     assert!(page.contains("The listing was saved as a draft and not published. Open the draft"), "{page}");
     assert!(html.contains(r#"href="/account/listings/lst_2b6f3c1e4d2a4b8e9f001234567890ab""#), "{html}");
 }
@@ -13620,7 +13626,8 @@ async fn the_fee_preview_draws_the_terms_or_the_apis_refusal() {
         ))
         .await;
     let page = text(&html);
-    assert!(page.contains("Basis amount: $45.00 Locked Fee $4.50") && page.contains("$40.50"), "{page}");
+    assert!(page.contains("At $45.00 you get $40.50 for each one sold, after a $4.50 sales fee and before shipping."), "{page}");
+    assert!(page.contains("If you create the listing now, it keeps this sales fee."), "{page}");
     let (_, _, html) =
         pilot.send(get(&format!("{LISTING_NEW}?inventoryItemId=inv_etb&priceAmount=1.00&preview=1"), Some("lister"))).await;
     assert!(text(&html).contains("Listing price is below the marketplace minimum."), "{html}");
@@ -16019,7 +16026,7 @@ async fn a_refused_or_stale_preview_keeps_what_was_sent() {
     // The evidence moved under the preview: said so, and the inputs kept.
     let (status, _, html) = pilot.send(post(here, "trader", &preview("-25"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
-    assert!(text(&html).contains("The Offer or Market Price evidence changed."), "{html}");
+    assert!(text(&html).contains("The offer or Market Price changed."), "{html}");
     assert!(html.contains(r#"value="18.5""#) && html.contains(r#"value="-25""#), "{html}");
     // An adjustment above 0% is refused before the API.
     let before = policy_commands(&pilot, "bop_new2").len();
@@ -17118,7 +17125,7 @@ async fn a_long_queue_shows_its_most_urgent_rows_and_folds_the_rest() {
         "Shipment SHP-5 is labeled and ready to send",
         "Import rows to resolve: 1,204",
         "Your listing for Charizard is paused",
-        "Charizard is back in stock, but its listing is still paused. Finish its evidence checklist, then publish it.",
+        "Charizard is back in stock, but its listing is still paused. Add the photos it still needs, then publish it.",
         "Turn your listings back on, then publish it.",
         "Set its price and currency, then publish it.",
         "We couldn't check whether it can be published. Open it and try again.",
@@ -23848,7 +23855,7 @@ async fn a_line_missing_evidence_or_payouts_not_set_up_holds_continue_back_and_s
     let (status, _, html) = pilot.send(get(SELL_LIST_PAGE, Some("lister"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Evidence needs action") && page.contains("Add the required photo for this view."), "{page}");
+    assert!(page.contains("Photos needed") && page.contains("A photo of the back Needed"), "{page}");
     assert!(html.contains(r#"value="review-sell-list-checkout" disabled"#), "{html}");
     assert!(html.contains(r#"action="/account/sell-list/evidence" enctype="multipart/form-data""#), "{html}");
     assert!(page.contains("Fix 1 item to continue. No offers can be accepted until then."), "{page}");
@@ -24153,7 +24160,7 @@ async fn a_photo_is_classified_or_added_to_the_offers_listing_from_the_sell_list
         ))
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Evidence photo"), "{html}");
+    assert!(text(&html).contains("Each photo must be a JPEG, PNG or WebP image."), "{html}");
     assert_eq!(listing_writes(&pilot, "lst_pika").len(), sent);
 }
 
