@@ -354,7 +354,7 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "4e099bfbfc2d9ce632c20614c4c3d87b4891274f1fcddc2040d84a5d89cfa22b",
+    "src/projections/tests.rs": "ceb8bf9e8e2826c5e1bdce509e3e046f06cc247d3021ad03a52edea10032960e",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "6fab1d8225f485f758d0daef5189b008a65c90fe3f34715c2df18d28cd92b9f9",
   },

@@ -21,7 +21,7 @@ use std::time::Duration;
 const PRICING: &str = "pricing";
 const MARKETPLACE: &str = "marketplace";
 /// The databases a decision's recovery works on besides Pricing's.
-pub const FURTHER: [&str; 3] = ["catalog", "inventory", MARKETPLACE];
+pub const FURTHER: &[&str] = &["catalog", "inventory", MARKETPLACE];
 /// `repricingPlatformSelector`.
 pub(crate) const PLATFORM: &str = "repricing-platform-policy/pricing.repricing-engine";
 
@@ -331,9 +331,12 @@ async fn page(handler: &mut Handler<'_>, after: Option<&str>) -> Result<Vec<Stri
         .collect()
 }
 
+/// Public so the host's registry reads its schedule.
 pub struct DecisionRecovery;
 
 impl DecisionRecovery {
+    pub const SCHEDULE: Schedule = <Self as Handoffs>::SCHEDULE;
+
     /// Everything the decision reserved is released. True once its change is given
     /// back too.
     async fn finish(

@@ -9,7 +9,7 @@ import {
   createMultiContextTestPools,
   ensureMultiContextTestDatabases,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import { createPgPool, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 
@@ -59,7 +59,7 @@ export async function startNativeRecovery(
   const nameOf = (database: Database) => new URL(urls[database]).pathname.slice(1);
   const roleOf = (database: Database) => `${nameOf(database)}_recovery`;
   const passwords = Object.fromEntries(databases.map((name) => [name, randomBytes(32).toString("hex")]));
-  const admin = createPgPool(adminUrl);
+  const { admin } = createMultiContextTestPools({ admin: adminUrl });
   try {
     for (const name of databases) {
       await admin.query(`CREATE ROLE ${roleOf(name)} LOGIN PASSWORD '${passwords[name]}'`);

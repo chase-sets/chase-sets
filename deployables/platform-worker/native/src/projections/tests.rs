@@ -2921,7 +2921,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "pricing.demand-curve-closer.run"
             ),
             (
-                <evaluations::DecisionRecovery as Job>::SCHEDULE.name,
+                evaluations::DecisionRecovery::SCHEDULE.name,
                 "pricing.evaluated-decision-recovery.run"
             ),
             (
