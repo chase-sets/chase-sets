@@ -34,8 +34,8 @@
 //! query.
 //!
 //! A payment Checkout confirmed with a card the buyer entered on the checkout page
-//! (`deferred_checkout`) has no fields to draw: while it waits, the step says the provider is
-//! updating it, and the watch reads it as for any other. The page reads the payment after Payments
+//! (`deferred_checkout`) has no fields to draw: while it waits, the page says the payment is in
+//! progress, and the watch reads it as for any other. The page reads the payment after Payments
 //! asked the provider for its status (`?readProcessorStatus=1`), as marketplace's loader does since
 //! chase-sets/chase-sets#11670; the watch's reads do not, as marketplace's poll does not.
 //!
@@ -57,7 +57,7 @@ use crate::{
     api::{AccountPayment, PaymentCalls as _, PaymentOrder},
     app::{Shared, read_failed, url},
     auth::{PaymentBuyer, Session, Viewer},
-    text::{PaymentMsg, Pilot},
+    text::{OrdersMsg, PaymentMsg, Pilot},
     views::{self, Layout},
 };
 
@@ -193,9 +193,11 @@ impl PaymentScreen {
         WatchRoute::new(&self.payment.payment_id, Watch::default(), self.guest).href()
     }
 
-    /// Waiting for the buyer: the secure payment step is on the page.
-    pub fn pending(&self) -> bool {
+    /// Waiting for the buyer: the secure payment step is on the page. A payment Checkout already
+    /// confirmed (`deferred_checkout`) waits for the provider instead.
+    pub fn awaits_buyer(&self) -> bool {
         self.payment.status == "pending-confirmation"
+            && (self.payment.processor_redirect_url.is_some() || !deferred_checkout(&self.payment))
     }
 
     /// The earliest of the orders' payment deadlines.
@@ -241,7 +243,7 @@ fn defaults(payment: &AccountPayment, orders: &[PaymentOrder]) -> Option<Default
 
 /// A payment Checkout already confirmed with the card the buyer entered on the checkout page
 /// (`isDeferredCheckoutPayment`): a Payment Intent with no client secret and no saved method, so
-/// the page has no fields to draw and only says the provider is updating it.
+/// the page has no fields to draw and only says the payment is in progress.
 pub fn deferred_checkout(payment: &AccountPayment) -> bool {
     payment.source_context.as_deref() == Some("checkout")
         && payment.processor_payment_kind == "payment-intent"
@@ -324,7 +326,8 @@ async fn read(
 /// The page, drawn from the screen, with `status`.
 fn draw(req: &Req, viewer: &Viewer, screen: &PaymentScreen, status: StatusCode) -> HtmlResult {
     let t: PaymentMsg = req.t();
-    let view = html! { <views::PaymentPage t={t} screen={screen} /> };
+    let orders: OrdersMsg = req.t();
+    let view = html! { <views::PaymentPage t={t} orders={orders} screen={screen} /> };
     let head = html! { <meta name="robots" content="noindex"> };
     let page = html! { <Layout req={req} viewer={Some(viewer)} title={t.payment_marketplace()} head={head}>{view}</Layout> };
     if status == StatusCode::OK { req.screen(screen, page) } else { req.page_with_status(status, page) }
@@ -383,8 +386,8 @@ async fn watch_part<P: corten::Href>(
         Ok(screen) => screen,
         Err(page) => return req.patch_or(views::PaymentWatch { again: None }, || async { *page }).await,
     };
-    let t: PaymentMsg = req.t();
-    req.patch_or(views::PaymentContent { t, screen: &screen }, back).await
+    let (t, orders): (PaymentMsg, OrdersMsg) = (req.t(), req.t());
+    req.patch_or(views::PaymentContent { t, orders, screen: &screen }, back).await
 }
 
 pub(crate) async fn status(

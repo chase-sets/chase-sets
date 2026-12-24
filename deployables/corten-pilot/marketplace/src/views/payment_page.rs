@@ -1,15 +1,14 @@
 //! A buyer's payment (Payments' `AccountPaymentPage`, its `StripeConfirmationCard` and
-//! `account-payment-display`): the header with Back to purchases, the payment summary (folded
-//! above the page on a phone, beside it from 64rem), a failed or closed payment's notice with Retry
-//! payment, the deadline while it waits, the secure payment step, the status, the event timeline,
-//! staff's support details, the wallet's cover, and the purchases. A guest checkout's page has no
-//! Back to purchases or Open purchase; its Retry payment is a form (see `payment`), and a paid
-//! guest order offers Save this order, a link to the claim (see `guest_claim`).
+//! `account-payment-display`): a heading that says where the payment stands, with Back to
+//! purchases, the payment summary (folded above the page on a phone, beside it from 64rem), a failed
+//! or closed payment's notice with Retry payment, the deadline while it waits, the secure payment
+//! step, the payment's history, staff's support details, and the purchases. A guest checkout's page
+//! has no Back to purchases or Open purchase; its Retry payment is a form (see `payment`), and a
+//! paid guest order offers Save this order, a link to the claim (see `guest_claim`).
 //!
 //! The secure payment step is Stripe's: the step's script (`payment_entry.js`) loads Stripe.js,
 //! mounts the payment fields in the step and turns Confirm payment on once they are ready; Confirm
-//! is Stripe's confirm in the browser. Without a script the step says Stripe can only load in the
-//! browser. On a phone Confirm payment is also in a bar at the bottom with the total.
+//! is Stripe's confirm in the browser. Without a script the step says it needs one. On a phone Confirm payment is also in a bar at the bottom with the total.
 //!
 //! While the payment waits for the buyer, the page's watch (an empty part and its `ReadAgain`) reads
 //! the status part (see `payment`), which redraws the page's content once the status changes.
@@ -20,15 +19,21 @@ use corten::{
     prelude::*,
 };
 
-use super::stripe_paper::StripePaper;
+use super::{
+    order_page::{display_reference, status_words},
+    stripe_paper::StripePaper,
+};
 use crate::{
     api::{AccountPayment, PaymentOrder},
     app::url,
     // `Defaults` by its name: payment_entry.js's `mount` takes its generated declaration.
     payment::{Defaults, GuestForm, PaymentScreen, Watch, WatchRoute},
-    text::PaymentMsg,
+    text::{OrdersMsg, PaymentMsg},
 };
-use platform::surface::{Elevation, Surface};
+use platform::{
+    money::cents,
+    surface::{Elevation, Surface},
+};
 
 // Stripe.js and the theme in Stripe's terms, which both secure steps' scripts import
 // (`payment_entry.js` here, `payment_setup.js` on the saved payment methods page).
@@ -58,26 +63,79 @@ fn date_time(t: PaymentMsg, at: Option<&str>) -> String {
     }
 }
 
-/// A payment's status, its description and its badge's tone (`paymentStatusCopy`, `statusTone`).
-fn status_copy(t: PaymentMsg, status: &str) -> (&'static str, &'static str, &'static str) {
-    match status {
-        "pending-confirmation" => (t.ready_for_payment(), t.your_checkout_is_ready_confirm_payment(), "accent"),
-        "captured" => (t.paid(), t.payment_is_complete_and_the_covered(), "success"),
-        "failed" => (t.payment_needs_attention(), t.the_secure_processor_could_not_complete(), "danger"),
-        "cancelled" => (t.payment_cancelled(), t.this_payment_session_is_closed_start(), "danger"),
-        _ => (t.payment_in_progress(), t.the_payment_is_being_updated_by(), "accent"),
+/// Whether an amount the API sent is more than nothing.
+fn some(amount: &str) -> bool {
+    cents(amount).is_some_and(|c| c > 0)
+}
+
+/// What the page is about, for its heading and the sentence under it. A payment that failed or was
+/// cancelled has no sentence here: its notice says why and what to do.
+fn heading(t: PaymentMsg, screen: &PaymentScreen) -> (&'static str, Option<&'static str>) {
+    match screen.payment.status.as_str() {
+        "pending-confirmation" if !screen.awaits_buyer() => (t.payment_in_progress(), Some(t.the_payment_is_being_updated_by())),
+        "pending-confirmation" => (t.complete_your_payment(), Some(t.your_checkout_is_ready_confirm_payment())),
+        "captured" => (t.payment_complete(), Some(t.payment_is_complete_and_the_covered())),
+        "failed" => (t.payment_did_not_go_through(), None),
+        "cancelled" => (t.payment_cancelled(), None),
+        "refunded" => (t.payment_refunded(), Some(t.payment_refunded_in_full())),
+        "partially-refunded" => (t.payment_partially_refunded(), Some(t.payment_refunded_in_part())),
+        "disputed" => (t.payment_disputed(), Some(t.payment_dispute_opened())),
+        _ => (t.payment_in_progress(), Some(t.the_payment_is_being_updated_by())),
     }
 }
 
-/// What the provider told Payments, in the page's words (`providerEventLabel`).
-fn provider_event(t: PaymentMsg, kind: &str) -> String {
-    match kind {
-        "payment-authorized" => t.provider_authorized_payment().to_owned(),
-        "payment-captured" => t.provider_captured_payment().to_owned(),
-        "payment-failed" => t.provider_reported_failure().to_owned(),
-        "payment-cancelled" => t.provider_closed_payment_session().to_owned(),
-        other => other.replace('-', " "),
+/// The payment's history: when it started, what the provider told Payments, how it settled, and any
+/// refund or dispute after that. The provider's own report of a step is that step, so it is not
+/// listed twice.
+fn history(t: PaymentMsg, screen: &PaymentScreen) -> Vec<(&'static str, &'static str, Option<String>)> {
+    let payment = &screen.payment;
+    let recorded = |at: &Option<String>, kind: &'static str| at.clone().map(|at| (kind, at));
+    let settled = recorded(&payment.captured_at, "payment-captured")
+        .or_else(|| recorded(&payment.failed_at, "payment-failed"))
+        .or_else(|| recorded(&payment.cancelled_at, "payment-cancelled"));
+    let later = [recorded(&payment.refunded_at, "payment-refunded"), recorded(&payment.disputed_at, "payment-disputed")];
+    let reported = |step: &Option<(&'static str, String)>| {
+        step.as_ref().and_then(|(kind, _)| payment.provider_events.iter().rposition(|e| e.event_kind == *kind))
+    };
+    let told = [reported(&settled), reported(&later[0]), reported(&later[1])];
+    let (mut after, before): (Vec<_>, Vec<_>) = payment
+        .provider_events
+        .iter()
+        .enumerate()
+        .filter(|(n, _)| !told.contains(&Some(*n)))
+        .map(|(_, event)| (event.event_kind.as_str(), event.received_at.clone()))
+        .partition(|(kind, _)| matches!(*kind, "payment-refunded" | "payment-disputed"));
+    after.extend(later.into_iter().flatten());
+    after.sort_by(|a, b| a.1.cmp(&b.1));
+
+    let step = |(kind, at): (&str, String)| {
+        let (says, tone) = provider_event(t, kind)?;
+        Some((says, tone, Some(date_time(t, Some(&at)))))
+    };
+    let mut steps = vec![(t.payment_created(), "success", Some(date_time(t, Some(&payment.created_at))))];
+    steps.extend(before.into_iter().filter_map(step));
+    match settled {
+        Some(settled) => steps.extend(step(settled)),
+        None if screen.awaits_buyer() => steps.push((t.ready_for_payment(), "accent", None)),
+        None if after.is_empty() => steps.push((t.payment_in_progress(), "accent", None)),
+        None => {}
     }
+    steps.extend(after.into_iter().filter_map(step));
+    steps
+}
+
+/// What the provider told Payments, in the page's words and tone. None for a report that is not the
+/// buyer's to read, such as a fraud review.
+fn provider_event(t: PaymentMsg, kind: &str) -> Option<(&'static str, &'static str)> {
+    Some(match kind {
+        "payment-authorized" => (t.provider_authorized_payment(), "accent"),
+        "payment-captured" => (t.payment_captured(), "success"),
+        "payment-failed" => (t.provider_reported_failure(), "danger"),
+        "payment-cancelled" => (t.payment_cancelled_2(), "danger"),
+        "payment-refunded" => (t.payment_refund_issued(), "accent"),
+        "payment-disputed" => (t.payment_disputed(), "warning"),
+        _ => return None,
+    })
 }
 
 /// Save this order's address, carrying the receipt the page was read after
@@ -93,36 +151,30 @@ fn term(label: &str) -> &str {
 
 /// The page (`AccountPaymentPage`): its content, which the status part redraws.
 #[component(css)]
-pub fn PaymentPage<'a>(t: PaymentMsg, screen: &'a PaymentScreen) -> impl Render {
-    html! { <PaymentContent t={t} screen={screen} /> }
+pub fn PaymentPage<'a>(t: PaymentMsg, orders: OrdersMsg, screen: &'a PaymentScreen) -> impl Render {
+    html! { <PaymentContent t={t} orders={orders} screen={screen} /> }
 }
 
 /// The page's content, a part of its own.
 #[component(css = PaymentPage)]
-pub fn PaymentContent<'a>(t: PaymentMsg, screen: &'a PaymentScreen) -> impl Patch {
+pub fn PaymentContent<'a>(t: PaymentMsg, orders: OrdersMsg, screen: &'a PaymentScreen) -> impl Patch {
     let payment = &screen.payment;
-    let (label, says, tone) = status_copy(t, &payment.status);
+    let (title, says) = heading(t, screen);
     let total = money(t, &payment.amount, &payment.currency_code);
     let closed = matches!(payment.status.as_str(), "failed" | "cancelled");
-    let deadline = if screen.pending() { screen.deadline() } else { None };
+    let deadline = if screen.awaits_buyer() { screen.deadline() } else { None };
     let watching = screen.watch.as_ref().map(crate::payment::Watching::route);
     let retry = url::BuyerPaymentNew { place: crate::payment_start::StartPlace::of(&payment.order_ids) };
-    let finished = if payment.captured_at.is_some() {
-        (t.payment_captured(), "success", date_time(t, payment.captured_at.as_deref()))
-    } else if payment.failed_at.is_some() {
-        (t.payment_failed(), tone, date_time(t, payment.failed_at.as_deref()))
-    } else if payment.cancelled_at.is_some() {
-        (t.payment_cancelled_2(), tone, date_time(t, payment.cancelled_at.as_deref()))
-    } else {
-        (t.waiting_for_provider_event(), tone, payment.processor_status.clone())
-    };
     html! {
         <div id={PaymentContentId} class={Page} data-payment={&payment.payment_id} data-status={&payment.status}>
             <header class={Header}>
                 <div class={Tight}>
                     <p class={Eyebrow}>{t.secure_checkout()}</p>
-                    <h1 class={Title}>{t.payment_title(&payment.payment_id)}</h1>
-                    <p class={Muted}>{t.track_payment_state_purchase_coverage_marketplace()}</p>
+                    <h1 class={Title}>{title}</h1>
+                    if let Some(says) = says {
+                        <p>{says}</p>
+                    }
+                    <p class={Muted}>{t.payment_title(&payment.payment_id)}</p>
                 </div>
                 if !screen.guest {
                     <a class={(Button, Secondary)} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
@@ -131,7 +183,6 @@ pub fn PaymentContent<'a>(t: PaymentMsg, screen: &'a PaymentScreen) -> impl Patc
             <details class={MobileSummary}>
                 <summary class={MobileSummaryBar}>
                     <span class={Strong}>{t.payment_summary()}</span>
-                    <span class={Muted}>{label}</span>
                     <span class={Amount}>{&total}</span>
                 </summary>
                 <Summary t={t} payment={payment} />
@@ -148,15 +199,15 @@ pub fn PaymentContent<'a>(t: PaymentMsg, screen: &'a PaymentScreen) -> impl Patc
                     }
                     if closed {
                         <div class={Banner} data-tone="warning" role="status">
-                            <p class={Strong}>
-                                {if payment.status == "cancelled" { t.payment_session_closed() } else { t.payment_issue() }}
-                            </p>
+                            if let Some(why) = payment.failure_message.as_deref().filter(|why| !why.is_empty()) {
+                                <p class={Strong}>{why}</p>
+                            }
                             <p>
-                                {payment.failure_message.as_deref().unwrap_or(if payment.status == "cancelled" {
+                                {if payment.status == "cancelled" {
                                     t.this_secure_payment_session_is_no()
                                 } else {
-                                    t.the_secure_processor_could_not_complete()
-                                })}
+                                    t.try_again_or_use_another()
+                                }}
                             </p>
                         </div>
                         if screen.guest {
@@ -171,24 +222,12 @@ pub fn PaymentContent<'a>(t: PaymentMsg, screen: &'a PaymentScreen) -> impl Patc
                     }
                     if let Some(deadline) = deadline {
                         <div class={Banner} data-tone="info" role="status">
-                            <p class={Strong}>{t.payment_deadline_title()}</p>
                             <p>{t.payment_deadline_description(&date_time(t, Some(deadline)))}</p>
                         </div>
                     }
-                    if screen.pending() {
+                    if screen.awaits_buyer() {
                         <PaymentEntry t={t} screen={screen} total={&total} />
                     }
-                    <section
-                        class={(Section, Surface { elevation: Elevation::Process })}
-                        aria-labelledby="payment-status-title"
-                        data-surface-role="payment-status"
-                    >
-                        <h2 id="payment-status-title" class={PartTitle}>{t.payment_status()}</h2>
-                        <div class={Body}>
-                            <p><span class={Badge} data-tone={tone}>{label}</span></p>
-                            <p>{says}</p>
-                        </div>
-                    </section>
                     // The claim's options (`guestClaimSection`), read after the write this page was. The
                     // page cannot tell whether Auth can claim the order, so the link promises nothing.
                     if screen.guest && payment.status == "captured" {
@@ -205,37 +244,18 @@ pub fn PaymentContent<'a>(t: PaymentMsg, screen: &'a PaymentScreen) -> impl Patc
                     >
                         <h2 id="payment-timeline-title" class={PartTitle}>{t.event_timeline()}</h2>
                         <ol class={(Card, Timeline)}>
-                            <li class={Step} data-tone="success">
-                                <p class={Strong}>{t.payment_created()}</p>
-                                <p class={Muted}>{date_time(t, Some(&payment.created_at))}</p>
-                            </li>
-                            for event in &payment.provider_events {
-                                <li class={Step} data-tone="accent">
-                                    <p class={Strong}>{provider_event(t, &event.event_kind)}</p>
-                                    <p class={Muted}>{date_time(t, Some(&event.received_at))}</p>
+                            for (says, tone, at) in history(t, screen) {
+                                <li class={Step} data-tone={tone}>
+                                    <p class={Strong}>{says}</p>
+                                    if let Some(at) = at {
+                                        <p class={Muted}>{at}</p>
+                                    }
                                 </li>
                             }
-                            <li class={Step} data-tone={finished.1}>
-                                <p class={Strong}>{finished.0}</p>
-                                <p class={Muted}>{&finished.2}</p>
-                            </li>
                         </ol>
                     </section>
                     if screen.support_details {
                         <SupportDetails t={t} payment={payment} />
-                    }
-                    if !screen.pending() && payment.processor_amount == "0.00" {
-                        <section
-                            class={(Section, Surface { elevation: Elevation::Flush })}
-                            aria-labelledby="payment-wallet-title"
-                            data-surface-role="payment-wallet"
-                        >
-                            <h2 id="payment-wallet-title" class={PartTitle}>{t.wallet_balance()}</h2>
-                            <div class={Card}>
-                                <p><span class={Badge} data-tone="success">{t.paid_with_balance()}</span></p>
-                                <p>{t.this_purchase_was_covered_by_available()}</p>
-                            </div>
-                        </section>
                     }
                     <section
                         class={(Section, Surface { elevation: Elevation::Flush })}
@@ -245,7 +265,13 @@ pub fn PaymentContent<'a>(t: PaymentMsg, screen: &'a PaymentScreen) -> impl Patc
                         <h2 id="payment-purchases-title" class={PartTitle}>{t.purchases()}</h2>
                         <ul class={Rows}>
                             for order in &screen.orders {
-                                <Purchase t={t} order={order} currency={&payment.currency_code} guest={screen.guest} />
+                                <Purchase
+                                    t={t}
+                                    orders={orders}
+                                    order={order}
+                                    currency={&payment.currency_code}
+                                    guest={screen.guest}
+                                />
                             }
                         </ul>
                     </section>
@@ -261,10 +287,9 @@ pub fn PaymentContent<'a>(t: PaymentMsg, screen: &'a PaymentScreen) -> impl Patc
     }
 }
 
-/// The payment summary (`PriceBreakdown` and `OrderProtectionModule`).
+/// The payment summary: the total and the fee in it, then how it is paid.
 #[component(css = PaymentPage)]
 fn Summary<'a>(t: PaymentMsg, payment: &'a AccountPayment) -> impl Render {
-    let (label, _, tone) = status_copy(t, &payment.status);
     let currency = payment.currency_code.as_str();
     let count = payment.order_ids.len();
     let purchases = if count == 1 { t.purchase_singular() } else { t.purchase_plural() };
@@ -275,53 +300,43 @@ fn Summary<'a>(t: PaymentMsg, payment: &'a AccountPayment) -> impl Render {
             data-surface-role="payment-summary"
         >
             <dl class={Breakdown}>
-                <div>
-                    <dt>{t.status()}</dt>
-                    <dd><span class={Badge} data-tone={tone}>{label}</span></dd>
-                </div>
-                <div>
-                    <dt>{t.wallet_balance_used()}</dt>
-                    <dd>{money(t, &payment.balance_credit_amount, currency)}</dd>
-                </div>
-                <div>
-                    <dt>{t.external_payment()}</dt>
-                    <dd>{money(t, &payment.processor_amount, currency)}</dd>
-                </div>
-                <div>
-                    <dt>{t.marketplace_checkout_fee()}</dt>
-                    <dd>{money(t, &payment.marketplace_checkout_fee_amount, currency)}</dd>
-                </div>
-                <div>
-                    <dt>{t.payment_method()}</dt>
-                    <dd>{payment.payment_method_category.as_deref().unwrap_or("card")}</dd>
-                </div>
-                <div>
-                    <dt>{t.processor()}</dt>
-                    <dd>{&payment.processor_name}</dd>
-                </div>
                 <div class={Total}>
-                    <dt>{t.payment_summary()}</dt>
+                    <dt>{t.total()}</dt>
                     <dd>{money(t, &payment.amount, currency)}</dd>
                 </div>
+                if some(&payment.marketplace_checkout_fee_amount) {
+                    <div>
+                        <dt>{t.includes_marketplace_checkout_fee()}</dt>
+                        <dd>{money(t, &payment.marketplace_checkout_fee_amount, currency)}</dd>
+                    </div>
+                }
+                if some(&payment.balance_credit_amount) {
+                    <div>
+                        <dt>{t.wallet_balance()}</dt>
+                        <dd>{money(t, &payment.balance_credit_amount, currency)}</dd>
+                    </div>
+                }
+                if some(&payment.processor_amount) {
+                    <div>
+                        <dt>
+                            {if payment.payment_method_category.as_deref() == Some("bank-account") { t.bank_account() } else { t.card() }}
+                        </dt>
+                        <dd>{money(t, &payment.processor_amount, currency)}</dd>
+                    </div>
+                }
+                if some(&payment.refunded_amount) {
+                    <div>
+                        <dt>{t.payment_refund_amount()}</dt>
+                        <dd>{money(t, &payment.refunded_amount, currency)}</dd>
+                    </div>
+                }
             </dl>
-            <p class={Muted}>{t.secure_payment()}</p>
-            <h3 class={Strong}>{t.checkout_confidence()}</h3>
-            <ul class={Protections}>
-                <li>
-                    <p class={Strong}>{t.secure_payment_flow()}</p>
-                    <p class={Muted}>{t.payment_details_stay_inside_the_secure()}</p>
-                </li>
-                <li>
-                    <p class={Strong}>{t.purchase_coverage()}</p>
-                    <p class={Muted}>
-                        {t.covers_purchases(crate::text::payment_msg::CoversPurchases { count: &count.to_string(), purchase_label: purchases })}
-                    </p>
-                </li>
-                <li>
-                    <p class={Strong}>{t.fee_transparency()}</p>
-                    <p class={Muted}>{t.marketplace_and_processor_fees_stay_visible()}</p>
-                </li>
-            </ul>
+            <p class={Muted}>
+                {t.covers_purchases(crate::text::payment_msg::CoversPurchases { count: &count.to_string(), purchase_label: purchases })}
+            </p>
+            if payment.status == "captured" && some(&payment.balance_credit_amount) && !some(&payment.processor_amount) {
+                <p class={Muted}>{t.this_purchase_was_covered_by_available()}</p>
+            }
         </section>
     }
 }
@@ -347,7 +362,7 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
             data-payment-entry
             data-surface-role="payment-entry"
         >
-            <h2 id="payment-entry-title" class={PartTitle}>{t.secure_payment_2()}</h2>
+            <h2 id="payment-entry-title" class={PartTitle}>{t.payment_details()}</h2>
             match stripe {
                 Some((secret, key)) => {
                     <div class={Body}>
@@ -366,7 +381,7 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
                                 <p class={Strong}>{t.payment_issue()}</p>
                                 <p ref={error_text}></p>
                             </div>
-                            <div ref={processing} class={Banner} data-tone="info" role="status" hidden>
+                            <div ref={processing} class={Banner} data-tone="info" role="status" data-payment-processing hidden>
                                 <p class={Strong}>{t.payment_in_progress()}</p>
                                 <p>{t.the_payment_is_being_updated_by()}</p>
                             </div>
@@ -411,11 +426,6 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
                         <div class={Body}>
                             <p>{t.payment_is_ready_continue_to_the()}</p>
                             <p><a class={(Button, Wide)} href={redirect.as_str()}>{t.continue_to_secure_checkout()}</a></p>
-                        </div>
-                    } else if crate::payment::deferred_checkout(payment) {
-                        <div class={Banner} data-tone="info" role="status">
-                            <p class={Strong}>{t.payment_in_progress()}</p>
-                            <p>{t.the_payment_is_being_updated_by()}</p>
                         </div>
                     } else {
                         <p class={Muted}>{t.secure_payment_confirmation_is_not_configured()}</p>
@@ -497,12 +507,12 @@ fn SupportDetails<'a>(t: PaymentMsg, payment: &'a AccountPayment) -> impl Render
 /// One of the payment's purchases: its reference and status, its total, and Open purchase (the
 /// pilot's purchase page).
 #[component(css = PaymentPage)]
-fn Purchase<'a>(t: PaymentMsg, order: &'a PaymentOrder, currency: &'a str, guest: bool) -> impl Render {
+fn Purchase<'a>(t: PaymentMsg, orders: OrdersMsg, order: &'a PaymentOrder, currency: &'a str, guest: bool) -> impl Render {
     html! {
         <li class={(Card, Line)}>
             <div class={Tight}>
-                <p class={Strong}>{t.purchase()}{&order.order_id}</p>
-                <p><span class={Badge} data-tone="accent">{&order.status}</span></p>
+                <p class={Strong}>{t.purchase()}{display_reference(&order.order_id)}</p>
+                <p><span class={Badge} data-tone="accent">{status_words(orders, &order.status)}</span></p>
             </div>
             <div class={Tight}>
                 <p class={Muted}>{t.total()}</p>
@@ -549,7 +559,6 @@ pub fn PaymentNotice(t: PaymentMsg, title: &'static str, says: &'static str, gue
                 }
             </header>
             <div class={Banner} data-tone="info" role="status">
-                <p class={Strong}>{title}</p>
                 <p>{says}</p>
             </div>
         </div>
