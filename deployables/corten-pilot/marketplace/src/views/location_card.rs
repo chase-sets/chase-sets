@@ -55,7 +55,16 @@ pub fn LocationFields<'a, I: Id + Copy>(t: Msg, p: Pilot, form_id: I, draft: &'a
     ];
     html! {
         <PlaceFields>
-            <PlaceField label={name} name={f.name} value={&i.name} kind={Kind::Text} auto="off" required hint={None} errors={&e} />
+            <PlaceField
+                label={name}
+                name={f.name}
+                value={&i.name}
+                kind={Kind::Text}
+                auto="off"
+                required
+                hint={None}
+                errors={&e}
+            />
             <PlaceField
                 label={code}
                 name={f.ship_from_code}
@@ -78,18 +87,18 @@ pub fn LocationFields<'a, I: Id + Copy>(t: Msg, p: Pilot, form_id: I, draft: &'a
             />
         </PlaceFields>
         <PlaceGroup title={p.locations_ships_from()}>
-                for (label, name, value, kind, auto, required) in address {
-                    <PlaceField
-                        label={label}
-                        name={name}
-                        value={value}
-                        kind={kind}
-                        auto={auto}
-                        required={required}
-                        hint={None}
-                        errors={&e}
-                    />
-                }
+            for (label, name, value, kind, auto, required) in address {
+                <PlaceField
+                    label={label}
+                    name={name}
+                    value={value}
+                    kind={kind}
+                    auto={auto}
+                    required={required}
+                    hint={None}
+                    errors={&e}
+                />
+            }
         </PlaceGroup>
     }
 }
