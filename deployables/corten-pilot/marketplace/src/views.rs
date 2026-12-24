@@ -203,7 +203,9 @@ pub use unlisted_stock_page::UnlistedStockPage;
 /// Every component with a stylesheet or a script that pages in both areas render, tokens first.
 /// The kit's `Stack` is most screens' columns and its `Badge` is every screen's status and tag, so
 /// both are here rather than in each area's list.
-/// Any address can fail, so the error page's `RecoveryState` and its `Button` are here too.
+/// Any address can fail, so the error page's `RecoveryState` and its `Button` are here too. `Card`,
+/// `Alert` and `Field` are what most account and seller pages are made of, and the account's own page
+/// (`ACCOUNT_HOME`) is in no area to list them.
 pub const COMPONENTS: &[Component] = &[
     theme::TOKENS,
     theme::PageCanvas,
@@ -220,6 +222,9 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::missing_picture::MissingPicture,
     Button,
     Badge,
+    platform::ui::card::Card,
+    platform::ui::alert::Alert,
+    platform::ui::field::Field,
     RecoveryState,
     platform::ui::orientation::OrientationRail,
     platform::ui::input::Input,
@@ -237,18 +242,15 @@ pub const COMPONENTS: &[Component] = &[
 /// The inventory list uses Create listing's catalog picker script, and corten-ui's handler that
 /// makes Record sale's dialog modal.
 pub const INVENTORY: &[Component] = &[
-    platform::ui::card::Card,
     EmptyState,
     PageActions,
     Recovery,
     handlers::COMPONENT,
     Fold,
-    platform::ui::field::Field,
     platform::ui::select::Select,
     platform::ui::textarea::Textarea,
     RecordCard,
     PlaceLines,
-    FormFields,
     LocationCard,
     DecisionCard,
     InventoryPage,
@@ -266,7 +268,6 @@ pub const INVENTORY: &[Component] = &[
 pub const CART: &[Component] = &[
     CartItem,
     CheckoutStartPage,
-    platform::ui::alert::Alert,
     cart_item::handlers::COMPONENT,
     corten_ui::NumberField,
     platform::ui::stepper::Stepper,
@@ -282,7 +283,7 @@ pub const CHECKOUT: &[Component] =
     &[CheckoutPage, stripe_paper::StripePaper, payment_page::stripe::COMPONENT, PhoneSummary, platform::ui::steps::Steps];
 
 /// Checkout start's components (`/checkout/buy/readiness`).
-pub const CHECKOUT_START: &[Component] = &[CheckoutStartPage, platform::ui::alert::Alert];
+pub const CHECKOUT_START: &[Component] = &[CheckoutStartPage];
 
 /// The item page's components (`/items`): its stylesheet, the Sales tab's chart, the kit's
 /// Stats for its figures, its Segmented for the rail's side and the chart's range, corten-ui's handler that makes Add to List's dialog modal when the
@@ -299,7 +300,6 @@ pub const ITEM: &[Component] = &[
     corten_ui::dialog::COMPONENT,
     item_detail::analytics::COMPONENT,
     CheckoutStartPage,
-    platform::ui::alert::Alert,
 ];
 
 /// Search's components (the home page, `/search`, `/categories`, and `/sets` for its cards): its
@@ -331,14 +331,7 @@ pub const ACCOUNT: &[Component] = &[AccountPage, corten_ui::dialog::COMPONENT, p
 /// The account's own page (`/account`). Its prefix holds every other `/account/..` area, and a page
 /// under nested areas links each one's stylesheet, so an area of its own would put this on every
 /// account page as one more request: it is in `App::components` instead (todd-skelton/corten#239).
-pub const ACCOUNT_HOME: &[Component] = &[
-    platform::ui::card::Card,
-    platform::ui::alert::Alert,
-    platform::ui::field::Field,
-    FormFields,
-    AccountHeader,
-    AccountHomePage,
-];
+pub const ACCOUNT_HOME: &[Component] = &[FormFields, AccountHeader, AccountHomePage];
 
 /// The notification center (`/account/notifications`).
 pub const NOTIFICATIONS: &[Component] = &[NotificationPage];
@@ -346,50 +339,25 @@ pub const NOTIFICATIONS: &[Component] = &[NotificationPage];
 /// The account's shipping addresses (`/account/shipping-addresses`): its cards, folds
 /// and dialog. No script: each address's Remove opens its dialog with `command="show-modal"`.
 pub const ADDRESSES: &[Component] = &[
-    platform::ui::field::Field,
     platform::ui::select::Select,
     platform::ui::textarea::Textarea,
-    platform::ui::alert::Alert,
     platform::ui::checkbox::Checkbox,
     platform::ui::dialog::Dialog,
     RecordCard,
     PlaceLines,
-    FormFields,
     Fold,
-    AccountHeader,
     AddressPage,
 ];
 
 /// The user's security page (`/account/security`), with corten-ui's Copy for a new secret. A key's
 /// dialogs open with `command="show-modal"`, which needs no script.
-pub const SECURITY: &[Component] = &[
-    platform::ui::card::Card,
-    platform::ui::field::Field,
-    platform::ui::alert::Alert,
-    platform::ui::dialog::Dialog,
-    RecordCard,
-    FormFields,
-    AccountHeader,
-    SecurityPage,
-    corten_ui::CopyButton,
-];
+pub const SECURITY: &[Component] = &[platform::ui::dialog::Dialog, RecordCard, SecurityPage, corten_ui::CopyButton];
 
 /// The account's team (`/account/team`): its people and invitations, a card each, and the folds their
 /// forms are in. Each dialog opens with `command="show-modal"`, which needs no script.
-pub const TEAM: &[Component] = &[
-    platform::ui::field::Field,
-    platform::ui::select::Select,
-    platform::ui::alert::Alert,
-    platform::ui::dialog::Dialog,
-    RecordCard,
-    FormFields,
-    Fold,
-    AccountHeader,
-    TeamPage,
-];
+pub const TEAM: &[Component] = &[platform::ui::select::Select, platform::ui::dialog::Dialog, RecordCard, Fold, TeamPage];
 /// The user's agreements (`/account/consents`), a card each.
-pub const CONSENTS: &[Component] =
-    &[platform::ui::alert::Alert, platform::ui::dialog::Dialog, EmptyState, RecordCard, AccountHeader];
+pub const CONSENTS: &[Component] = &[platform::ui::dialog::Dialog, EmptyState, RecordCard];
 /// The account's reviews (`/account/reviews`, `/received`, `/written` and a review's own page):
 /// their stylesheet.
 pub const REVIEWS: &[Component] = &[ReviewsPage, platform::ui::meter::Meter];
@@ -400,17 +368,8 @@ pub const REVIEWS: &[Component] = &[ReviewsPage, platform::ui::meter::Meter];
 pub const AGENTS: &[Component] = &[AgentsPage, corten_ui::CopyButton];
 /// The user's sessions (`/account/sessions`): the list, a card each, and a session's page. Sign out's
 /// dialog opens with `command="show-modal"`, which needs no script.
-pub const SESSIONS: &[Component] = &[
-    platform::ui::card::Card,
-    platform::ui::field::Field,
-    platform::ui::select::Select,
-    platform::ui::alert::Alert,
-    platform::ui::dialog::Dialog,
-    EmptyState,
-    RecordCard,
-    AccountHeader,
-    SessionsPage,
-];
+pub const SESSIONS: &[Component] =
+    &[platform::ui::select::Select, platform::ui::dialog::Dialog, EmptyState, RecordCard, SessionsPage];
 
 /// Create listing's page and its script.
 pub const NEW_LISTING: &[Component] = &[NewListingPage, listing_new_page::handlers::COMPONENT, Fold, PhotoChecks, TakeHomeLine];
@@ -427,9 +386,7 @@ pub const SELLER_LISTING: &[Component] = &[
     TakeHomeLine,
     ListingRecoveryNotice,
     Fold,
-    platform::ui::alert::Alert,
     platform::ui::dialog::Dialog,
-    platform::ui::field::Field,
     platform::ui::select::Select,
     NewListingPage,
 ];
@@ -443,31 +400,22 @@ pub const SELL_LIST: &[Component] = &[SellListPage, PhotoChecks, EmptyState, Pho
 pub const SELL_CHECKOUT: &[Component] = &[SellCheckoutPage, PhoneSummary];
 
 /// The Seller Desk home (`/account/desk`).
-pub const DESK: &[Component] = &[DeskPage, platform::ui::alert::Alert, platform::ui::stats::Stats, EmptyState];
+pub const DESK: &[Component] = &[DeskPage, platform::ui::stats::Stats, EmptyState];
 
 /// Channel sale proceeds turnaround by currency (`/account/desk/turnaround`).
 pub const TURNAROUND: &[Component] = &[TurnaroundPage];
 
 /// The Seller Desk's money page (`/account/desk/money`). A balance correction's breakdown is drawn
 /// open (corten-ui's `dialog::modalClosedBy`).
-pub const MONEY: &[Component] = &[
-    MoneyPage,
-    EmptyState,
-    platform::ui::alert::Alert,
-    platform::ui::dialog::Dialog,
-    platform::ui::field::Field,
-    platform::ui::stats::Stats,
-];
+pub const MONEY: &[Component] = &[MoneyPage, EmptyState, platform::ui::dialog::Dialog, platform::ui::stats::Stats];
 /// A payout's page (`/account/desk/payouts/{id}`), with its status timeline in the kit's `Steps`.
-pub const PAYOUT: &[Component] = &[MoneyPage, platform::ui::alert::Alert, platform::ui::steps::Steps];
+pub const PAYOUT: &[Component] = &[MoneyPage, platform::ui::steps::Steps];
 /// Seller shipping setup's (`/sell/shipping-setup`): its page and the kit's form parts.
-pub const SHIPPING_SETUP: &[Component] =
-    &[ShippingSetupPage, platform::ui::alert::Alert, platform::ui::field::Field, platform::ui::select::Select];
+pub const SHIPPING_SETUP: &[Component] = &[ShippingSetupPage, platform::ui::select::Select];
 
 /// Payout setup (`/account/desk/settings`), with Stripe's Connect components and the Stripe.js
 /// module their script's URL comes from.
-pub const PAYOUT_SETUP: &[Component] =
-    &[PayoutSetupPage, payout_setup_page::ConnectSurface, payment_page::stripe::COMPONENT, platform::ui::alert::Alert];
+pub const PAYOUT_SETUP: &[Component] = &[PayoutSetupPage, payout_setup_page::ConnectSurface, payment_page::stripe::COMPONENT];
 /// A buyer's payment, with Stripe's step and the Stripe.js loader it imports, and starting a payment
 /// for the buyer's orders (`/account/payments/new`, no script).
 pub const PAYMENT: &[Component] = &[
@@ -512,7 +460,6 @@ pub const RECOMMENDATIONS: &[Component] = &[RecommendationsPage, platform::ui::s
 pub const PRICING_HEALTH: &[Component] = &[
     PricingHealthPage,
     platform::ui::accordion::Accordion,
-    platform::ui::alert::Alert,
     platform::ui::dialog::Dialog,
     platform::ui::select::Select,
     platform::ui::stats::Stats,
@@ -524,7 +471,7 @@ pub const BULK_REPRICE: &[Component] = &[BulkRepricePage, platform::ui::stats::S
 
 /// The seller's offer matches (`/account/offers/matches`), the list and a match's page, and the kit's
 /// notices, figures and empty list.
-pub const OFFER_MATCHES: &[Component] = &[OfferMatchesPage, platform::ui::alert::Alert, platform::ui::stats::Stats, EmptyState];
+pub const OFFER_MATCHES: &[Component] = &[OfferMatchesPage, platform::ui::stats::Stats, EmptyState];
 /// The buyer's submitted offers (`/account/offers/submitted`), with market following and the kit's
 /// Checkbox for its choices.
 pub const SUBMITTED_OFFERS: &[Component] =
@@ -537,7 +484,6 @@ pub const ORDERS: &[Component] = &[
     OrderReviewPage,
     order_review_page::draft::COMPONENT,
     crate::order_history::HistoryPage,
-    platform::ui::alert::Alert,
     platform::ui::dialog::Dialog,
 ];
 /// The buyer's shipment pages (Fulfillment's).
@@ -545,7 +491,6 @@ pub const SHIPMENTS: &[Component] = &[
     ShipmentPage,
     EmptyState,
     platform::ui::accordion::Accordion,
-    platform::ui::alert::Alert,
     platform::ui::select::Select,
     platform::ui::steps::Steps,
     platform::ui::textarea::Textarea,
@@ -561,7 +506,6 @@ pub const SALE_SHIPMENTS: &[Component] = &[
     platform::ui::table::Table,
     ShipmentPage,
     platform::ui::accordion::Accordion,
-    platform::ui::alert::Alert,
     platform::ui::select::Select,
     platform::ui::textarea::Textarea,
     PackingPage,
@@ -575,13 +519,8 @@ pub const SALE_SHIPMENTS: &[Component] = &[
 
 /// A listing's public page (`/listings`), and checkout start's page, which a guest's Buy now draws
 /// when it cannot start (`checkout_start::buy_as_guest`).
-pub const LISTING: &[Component] = &[
-    ListingPage,
-    listing_evidence::ListingEvidence,
-    platform::ui::motion::gesture::COMPONENT,
-    CheckoutStartPage,
-    platform::ui::alert::Alert,
-];
+pub const LISTING: &[Component] =
+    &[ListingPage, listing_evidence::ListingEvidence, platform::ui::motion::gesture::COMPONENT, CheckoutStartPage];
 
 /// Signing in's pages (`/sign-in`, `/account/select`): the sign-in page's stylesheet and the
 /// passkey step's script.
