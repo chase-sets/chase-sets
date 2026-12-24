@@ -87,6 +87,7 @@ export function transportDatabase(
         releasedListingCount: listingIds.length,
         retainedListingCount: 0,
         recoveryListingCount: 0,
+        heldListingCount: 0,
       }),
     },
   };

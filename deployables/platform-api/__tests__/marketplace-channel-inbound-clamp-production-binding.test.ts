@@ -106,6 +106,7 @@ describe("marketplace-channel-inbound-clamp-production-binding", () => {
       releasedListingCount: 1,
       retainedListingCount: 0,
       recoveryListingCount: 0,
+      heldListingCount: 0,
     } as const;
     const engage = vi.spyOn(marketplace.value.channelInboundClamp, "engage").mockResolvedValue(engaged);
     const recover = vi.spyOn(marketplace.value.channelInboundClamp, "recover").mockResolvedValue(released);

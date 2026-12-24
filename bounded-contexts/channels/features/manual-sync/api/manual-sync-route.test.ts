@@ -273,6 +273,23 @@ describe("manual-sync-panel-round-trip @marketplace-account", () => {
       expect(services[key]).toHaveBeenCalledTimes(1);
     },
   );
+
+  it("puts paused listings back on sale for the signed-in seller's connection, with no body", async () => {
+    const services = manualServices();
+    services.resumeListings.mockResolvedValue({ listingsPaused: false } as never);
+    const url = "http://local/api/channels/connections/owned/manual-sync/resume-listings";
+    expect((await app(services, ["channels.view"]).request(url, { method: "POST" })).status).toBe(403);
+    expect((await app(services, ["channels.manage"]).request(url, { method: "POST", body: "{}" })).status).toBe(400);
+    expect(services.resumeListings).not.toHaveBeenCalled();
+
+    const accepted = await app(services, ["channels.manage"]).request(url, { method: "POST" });
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toEqual({ listingsPaused: false });
+    expect(services.resumeListings).toHaveBeenCalledExactlyOnceWith(
+      { accountId: "account-owner", connectionId: "owned" },
+      expect.any(Object),
+    );
+  });
 });
 
 function app(manualSync: ManualSyncServices, permissions: readonly string[]) {
@@ -326,6 +343,10 @@ function manualServices() {
     verify: vi.fn<ManualSyncServices["verify"]>(async () => {
       throw new Error("not reached");
     }),
+    resumeListings: vi.fn<ManualSyncServices["resumeListings"]>(async () => {
+      throw new Error("not reached");
+    }),
+    resumeEndedRuns: vi.fn<ManualSyncServices["resumeEndedRuns"]>(async () => 0),
   };
 }
 

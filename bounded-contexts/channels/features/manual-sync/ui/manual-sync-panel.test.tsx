@@ -215,6 +215,7 @@ function panel(state: ChannelSyncRunState | null): ManualSyncPanel {
     inboundCoverage: { state: "dark", reason: "no-inbound-authority" },
     run: value,
     actions: resolveManualSyncActions(value),
+    listingsPaused: false,
     leaseCountdownMs: value ? 1_800_000 : null,
     requestedListingCount: value ? 1 : 0,
     composedListingCount: value ? 1 : 0,
