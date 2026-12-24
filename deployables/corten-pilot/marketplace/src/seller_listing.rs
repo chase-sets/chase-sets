@@ -117,6 +117,9 @@ pub struct Edits {
     /// Marketplace refused the prepared change this page sent, with a definite answer: nothing was
     /// saved, and nothing is left to confirm.
     pub refused: bool,
+    /// The intent of a write the page drew itself instead of sending, because of the change its
+    /// address names (`ListingScreen::unsent`).
+    pub unsent: Option<String>,
     /// What came of a change the page did not send, or of one refused; else what came of the
     /// change the address names is read.
     pub recovery: Option<ListingRecovery>,
@@ -152,6 +155,37 @@ impl ListingScreen {
     /// and not settled (`ListingRecovery::blocks`).
     pub fn blocked(&self) -> bool {
         !self.settled() && self.recovery.as_ref().is_some_and(ListingRecovery::blocks)
+    }
+
+    /// Whether the page must say that what was just entered was not sent. What came of the earlier
+    /// change says nothing about it, and a saved one would look like this one. A listing already as
+    /// the form asked needs no words, and neither does a change reported as not saved.
+    pub fn unsent(&self) -> bool {
+        let (l, e) = (&self.listing, &self.edits);
+        let Some(intent) = &e.unsent else { return false };
+        let same = |typed: &str, now: Option<u64>| count(typed) == Ok(now);
+        let as_asked = match intent.as_str() {
+            "publish" => l.status == "active",
+            "pause" => l.status == "paused",
+            "withdraw" => l.status == "withdrawn",
+            "update-price" => {
+                e.price_amount.as_deref().is_some_and(|typed| plain(typed) == plain(&l.price_amount))
+                    && e.price_currency_code.as_deref().map(|code| code.trim().to_uppercase()) == l.price_currency_code
+            }
+            "update-quantity-cap" => {
+                e.quantity_cap.as_deref().is_some_and(|typed| same(typed, (!l.follows_stock).then_some(l.quantity_cap)))
+            }
+            "update-purchase-limits" => e.limits.as_ref().is_some_and(|[order, day, customer]| {
+                same(order, l.max_units_per_order)
+                    && same(day, l.max_units_per_day)
+                    && same(customer, l.max_units_per_customer_account)
+            }),
+            _ => false,
+        };
+        let earlier = self.recovery.as_ref().is_some_and(|recovery| {
+            matches!(recovery.phase, RecoveryPhase::Succeeded | RecoveryPhase::Confirming | RecoveryPhase::Ambiguous)
+        });
+        !as_asked && (earlier || e.photos_lost)
     }
 
     /// Where the forms post: the page, naming the change it names until that is settled.
@@ -385,6 +419,12 @@ fn count(text: &str) -> Result<Option<u64>, ()> {
     }
 }
 
+/// An amount without the zeros that do not change it: "12.00" and "12" are one price.
+fn plain(amount: &str) -> &str {
+    let amount = amount.trim().trim_start_matches('0');
+    if amount.contains('.') { amount.trim_end_matches('0').trim_end_matches('.') } else { amount }
+}
+
 fn some(text: &str) -> Option<String> {
     Some(text.trim().to_owned()).filter(|t| !t.is_empty())
 }
@@ -589,7 +629,8 @@ async fn shown(
     recovery: ListingRecovery,
     photos: bool,
 ) -> HtmlResult {
-    let edits = Edits { recovery: Some(recovery), photos_lost: photos, ..kept(form, Errors::new()) };
+    let unsent = Some(form.intent.clone());
+    let edits = Edits { recovery: Some(recovery), unsent, photos_lost: photos, ..kept(form, Errors::new()) };
     render(req, viewer, config, headers, id, (None, None), place.listing_recovery.as_deref(), edits, None, StatusCode::CONFLICT)
         .await
 }
@@ -764,5 +805,13 @@ mod tests {
         assert_eq!(count(""), Ok(None));
         assert_eq!(count("0"), Err(()));
         assert_eq!(count("1.5"), Err(()));
+    }
+
+    #[test]
+    fn an_amount_is_the_same_price_with_or_without_its_zeros() {
+        assert_eq!(plain("12.00"), plain(" 12 "));
+        assert_eq!(plain("0.50"), plain(".5"));
+        assert_ne!(plain("120"), plain("12"));
+        assert_ne!(plain("12.05"), plain("12.5"));
     }
 }
