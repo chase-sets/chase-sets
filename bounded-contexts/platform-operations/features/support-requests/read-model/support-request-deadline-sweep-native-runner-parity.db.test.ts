@@ -771,8 +771,8 @@ it.skipIf(!config)(
         await project();
         await onBoth(`CREATE FUNCTION move_pages() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
           BEGIN
-            UPDATE support_request_pages SET seller_response_due_at=NULL, support_review_due_at=NULL WHERE support_request_id='sup_m_overdue';
-            UPDATE support_request_pages SET auto_close_due_at=NULL WHERE support_request_id='sup_m_close';
+            UPDATE support_request_pages SET status='waiting-on-seller' WHERE support_request_id='sup_m_overdue';
+            UPDATE support_request_pages SET closure_eligible=false, remedy='{}' WHERE support_request_id='sup_m_close';
             RETURN NULL;
           END $$;
           CREATE TRIGGER move_pages AFTER INSERT ON event_store_events

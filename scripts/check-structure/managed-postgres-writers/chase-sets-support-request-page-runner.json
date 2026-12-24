@@ -9,7 +9,7 @@
     "src/deadlines/tests.rs": "815f0a9be2b66c1c2ebc3afe7113802fd58fa81571a73f4e6a381ed0a20acc3c",
     "src/lib.rs": "9e2c1fb439e774f4cdd7461e79d0ecd7cc4e11031fb0d05a6c29601014b0ae45",
     "src/postgres.rs": "dbceba3a3716e7f01a6e2b9a383519c76260c4dc1c64be11f539521e32f3b8d0",
-    "src/postgres/deadlines.rs": "6ac0eb8eda9db9e20479bff128cc8b3e6500a835945536bce37642c60de76820",
+    "src/postgres/deadlines.rs": "e395b9e06583e03f597d46273add65b8534ed05e1c84c2e060d808836eb81150",
     "src/remedy.rs": "36c199733e70b8ece559036d1ce78b3fa4d72d2f3a50c230532163221f1367a5",
     "src/resolution.rs": "66e24f238312d875e7346ad646ec6628d5f9ac17c9d02ad0528ddff04a3496d7",
     "src/sql.rs": "eedbebf0cdf2d164bf02fdefbfa7e2b88db79600a0e3005811a94022ace8485e",
