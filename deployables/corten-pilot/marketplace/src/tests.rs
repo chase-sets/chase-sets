@@ -10308,7 +10308,7 @@ async fn an_order_whose_shipment_was_cancelled_is_sent_to_support_to_cancel() {
             shown.contains("The shipment was cancelled The order is still open. Contact support to cancel it too."),
             "{shown}"
         );
-        assert_eq!(hrefs(&html, "Ask to cancel"), [format!("/account/support?orderId=ord_unshipped&flow={flow}")], "{html}");
+        assert_eq!(hrefs(&html, "Ask to cancel"), [format!("/account/support?orderId=ord_unshipped&amp;flow={flow}")], "{html}");
         assert!(!html.contains("/cancel\"") && !shown.contains("Ready to pack"), "{shown}");
     }
 }
