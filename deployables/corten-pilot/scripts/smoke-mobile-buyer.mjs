@@ -439,7 +439,6 @@ async function storefront(page, js, theme) {
   await page.setViewportSize({ width: 390, height: 844 });
 }
 
-// Inspect the public gallery independently of the catalog and the purchase form.
 // A young catalog: one new arrival, an item without a picture, and one nobody sells.
 async function emptyCatalog(page, js, theme) {
   await visit(page, "/");
@@ -474,6 +473,7 @@ async function emptyCatalog(page, js, theme) {
   if (js) await capture(page, "catalog-product-unlisted", theme);
 }
 
+// Inspect the public gallery independently of the catalog and the purchase form.
 async function listingEvidence(page, js, theme) {
   await visit(page, "/listings/halo-signal");
   const purchase = page.locator('[aria-labelledby="listing-buy-heading"]');
@@ -681,10 +681,12 @@ async function inspectCart(page, js, theme) {
         (box) => box.width > 0,
       );
       return {
+        count: boxes.length,
         spill: Math.max(...boxes.flatMap((box) => [box.right - column.right, column.left - box.left])),
         smallest: Math.min(...boxes.flatMap((box) => [box.width, box.height])),
       };
     });
+    assert(quantity.count > 0, "no quantity control was measured at " + width);
     assert(quantity.spill <= 1, "quantity controls leave their column by " + quantity.spill + "px at " + width);
     assert(quantity.smallest >= 43.5, "a quantity control is only " + quantity.smallest + "px at " + width);
     const visible = Math.min(height, checkout.y);

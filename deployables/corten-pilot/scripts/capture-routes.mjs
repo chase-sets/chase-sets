@@ -58,15 +58,22 @@ async function open(base, cell, session) {
   return page;
 }
 
+/** Fonts and the pictures on screen, drawn. `evaluate` has no time limit of its own. */
 async function settle(page) {
-  await page.evaluate(async () => {
+  const drawn = page.evaluate(async () => {
     await document.fonts.ready;
     const near = Array.from(document.images).filter((image) => {
       const box = image.getBoundingClientRect();
       return box.height > 0 && box.top < innerHeight && box.bottom > 0;
     });
     await Promise.allSettled(near.map((image) => image.decode()));
+    return true;
   });
+  let timer;
+  const late = new Promise((resolve) => (timer = setTimeout(resolve, 10_000, false)));
+  const settled = await Promise.race([drawn, late]).finally(() => clearTimeout(timer));
+  if (!settled) drawn.catch(() => {});
+  assert(settled, `fonts or pictures never finished loading on ${page.url()}`);
 }
 
 async function visit(page, address, status = 200) {
