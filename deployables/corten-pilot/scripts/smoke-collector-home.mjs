@@ -513,6 +513,10 @@ try {
       await amount.fill("52");
       const result = page.locator('[data-public-presence-section="fee_calculator"] caption');
       await expect(result).toContainText("$156.00");
+      // Order Protection comes off the order as its own line, and what is kept is before shipping.
+      const calculator = page.locator('[data-public-presence-section="fee_calculator"]');
+      await expect(calculator.getByRole("row", { name: /^Order Protection/ })).toContainText("$1.56");
+      await expect(calculator.getByRole("row", { name: /^You keep before shipping/ })).toContainText("$141.06");
       await choose(page, "System", "Light", null, true, amount);
       await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
       await expect(amount).toHaveValue("52");

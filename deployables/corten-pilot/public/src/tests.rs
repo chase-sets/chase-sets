@@ -1109,14 +1109,22 @@ async fn the_pages_after_signup_call_the_founders_offer_a_draft_and_access_by_in
     for page in [&tcgplayer, &ebay] {
         assert!(page.contains(">Founders offer draft</span>") && page.contains(">Read the draft terms</a>"), "{page}");
         assert!(page.contains("The comparison above uses the standard fee schedule."), "{page}");
-        assert!(page.contains("For Chase Sets it uses the standard schedule."), "{page}");
+        assert!(page.contains("For Chase Sets it uses the standard schedule and takes off Order Protection."), "{page}");
         // The answer is on the page and in its structured data.
         assert_eq!(page.matches("is a draft under review and is not included.").count(), 2, "{page}");
         assert!(page.contains("Chase Sets is prelaunch, and access is by invitation."), "{page}");
         assert!(page.contains("Pokémon (English and Japanese)") && !page.contains("Pokemon"), "{page}");
         // A phone stacks the comparison, so each answer carries its marketplace's name.
         assert!(page.contains(r#"<td data-label="Chase Sets">"#), "{page}");
-        assert!(page.contains("Prelaunch. Access is by invitation, and you can request early access now."), "{page}");
+        // Trading is not open: the table's availability and the launch answer say the same sentence.
+        assert!(
+            page.matches("Trading isn’t open yet. When it opens, it starts by invitation, and you can request early access now.")
+                .count()
+                >= 2,
+            "{page}"
+        );
+        assert!(!page.contains("Trading is by invitation") && !page.contains("Checkout itself"), "{page}");
+        assert!(page.contains("protection. Trading isn’t open yet.</p>"), "the footer: {page}");
     }
 
     // Help: the questions, the fees page and the press sheet.
@@ -1327,11 +1335,25 @@ async fn a_compare_page_sets_the_live_schedule_beside_the_competitors_and_works_
     assert!(page.contains("10.75% marketplace commission, capped at $75.00 per item, for standard marketplace sellers, per TCGplayer&#39;s published fee schedule as of July 12, 2026."), "{page}");
     assert!(page.contains("Sellers pay 2.5% + $0.30 payment processing per order"), "{page}");
     assert!(page.contains(">Where TCGplayer is ahead today</h2>"), "{page}");
-    // The calculator at $50.00 and one card: $4.30 here, TCGplayer $5.37 and $1.55, eBay $6.62 and $0.40.
+    // The calculator at $50.00 and one card: $4.30 and $0.50 for Order Protection here, TCGplayer
+    // $5.37 and $1.55, eBay $6.62 and $0.40.
     assert!(page.contains(r#"id="fee-calculator""#) && page.contains(r#"value="50.00""#), "{page}");
-    for kept in ["$45.70", "$43.08", "$42.98", "$4.30", "$5.37", "$1.55", "$6.62", "$0.40"] {
+    for kept in ["$45.20", "$43.08", "$42.98", "$4.30", "$5.37", "$1.55", "$6.62", "$0.40"] {
         assert!(page.contains(kept), "{kept}: {page}");
     }
+    // Order Protection is its own line, and what is kept is before shipping.
+    assert!(
+        page.contains(r#"<th scope="row">Order Protection</th>"#)
+            && page.contains(r#"<th scope="row">You keep before shipping</th>"#),
+        "{page}"
+    );
+    assert!(!page.contains("$45.70"), "the sales fee alone is not what a seller keeps: {page}");
+    assert_eq!(page.matches("No separate fee").count(), 2, "{page}");
+    assert!(
+        page.contains("You put up to 5% of the item price toward Order Protection and shipping.")
+            && page.contains("so these amounts are before shipping."),
+        "{page}"
+    );
     assert!(!page.contains("fee-calculator-cap-note"), "under the cap: {page}");
     assert!(
         page.contains(r#"data-value="https://chasesets.com/compare/tcgplayer?price=50.00&amp;cards=1&amp;utm_source=fee-calculator&amp;utm_medium=share&amp;utm_campaign=what-you-keep#fee-calculator""#),
@@ -1384,6 +1406,8 @@ async fn a_share_link_opens_its_comparison_and_the_calculator_answers_a_script_w
     assert!(!body.contains("<html") && !body.contains("<h1"), "{body}");
     // $10.01: here $0.81 + $0.30 rounded up; TCGplayer $1.07 and $0.55 rounded down.
     assert!(body.contains("$1.11") && body.contains("$1.07") && body.contains("$0.55"), "{body}");
+    // Order Protection rounds up to $0.11, which leaves $8.79.
+    assert!(body.contains("$0.11") && body.contains("$8.79"), "{body}");
     // The schedule was read once for all three pages.
     let reads = site.calls.lock().unwrap().iter().filter(|(path, _)| path.ends_with("/policy-values")).count();
     assert_eq!(reads, 1);
