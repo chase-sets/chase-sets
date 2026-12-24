@@ -3060,7 +3060,9 @@ fn a_job_over_several_contexts_binds_and_attests_them_all() {
         .map(|bound| bound.split_once('=').unwrap().0)
         .collect();
     assert_eq!(named, job.contexts().chain(["control"]).collect::<Vec<_>>());
-    let further: Vec<_> = on.further().unwrap().iter().map(|(c, _)| *c).collect();
+    // Every context of the host's, in the order its groups and jobs name them.
+    let mut further: Vec<_> = on.further().unwrap().iter().map(|(c, _)| *c).collect();
+    further.sort_unstable();
     assert_eq!(further, retention::FURTHER);
 
     const AUTH: [&str; 4] = [

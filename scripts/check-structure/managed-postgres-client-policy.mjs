@@ -344,7 +344,7 @@ const categoryHost = {
     // Runs the durable job retention against the parity test's databases.
     "examples/durable_job_retention_runner_parity.rs":
       "d2142c8fa056a6e5d2c1221d7db3de46424145d0fc050aadb7866b2d68503b2a",
-    "src/projections/tests.rs": "49d66c042c5d4121e47504f6a01532e7b0b12e5880b7343a93a2c583413c2b42",
+    "src/projections/tests.rs": "b6169c06ace824ce57d048598c788688292e0a9d00233342702b062d2f058e59",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "6fab1d8225f485f758d0daef5189b008a65c90fe3f34715c2df18d28cd92b9f9",
   },
