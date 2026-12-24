@@ -631,7 +631,8 @@ export function createNativeProjectionDispatchRecovery(
   async function recover(signal: AbortSignal, request: RecoveryRequest, progress: RecoveryProgress) {
     // The source heads before the first step, which a finished replay has reached. Read here
     // because an operator's rebuild can be this worker's first read of the group.
-    for (const runner of group.subscriptionRunners) await runner.refreshStatus();
+    for (const runner of group.subscriptionRunners)
+      await raceAbort(runner.refreshStatus(), signal, () => new Error("Native projection group recovery stopped."));
     const heads = group.getStatus().subscriptions.map((status) => BigInt(status.sourceHeadGlobalPosition));
     let resets = 0;
     let cleared = false;

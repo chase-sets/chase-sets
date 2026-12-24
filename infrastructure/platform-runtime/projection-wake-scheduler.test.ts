@@ -782,6 +782,15 @@ describe("delegated projection wakes", () => {
       await expect(recover(signal())).rejects.toBeInstanceOf(ProjectionRebuildBlockedError);
       expect([f.cleared.length, f.ready()]).toEqual([2, [20n]]);
     });
+    it("stops while the source heads are still being read", async () => {
+      const f = blockedRebuild();
+      Object.assign(f.group.subscriptionRunners[0]!, { refreshStatus: () => new Promise(() => {}) });
+      const stop = new AbortController();
+      const stopped = createNativeProjectionDispatchRecovery(f.dispatch)(stop.signal);
+      stop.abort();
+      await expect(stopped).rejects.toThrow("recovery stopped");
+      expect(f.port.recover).not.toHaveBeenCalled();
+    });
     it("fails the next step when the host no longer applies the other streams' facts", async () => {
       const f = blockedRebuild();
       const recover = createNativeProjectionDispatchRecovery(f.dispatch, { workSignalStore: f.workSignalStore });
