@@ -89,7 +89,7 @@ export function createSaleEarnings(db: PgQueryable, ports: SaleEarningsPorts): S
           accountId,
           sold.flat().filter((line) => line !== null),
         ),
-        // An order belongs to one connection, and only that one can have its label.
+        // A seller who connected again can have labels for one order under both connections.
         ports.readOrderPostage?.({
           tenantId,
           accountId,
@@ -103,10 +103,12 @@ export function createSaleEarnings(db: PgQueryable, ports: SaleEarningsPorts): S
         }),
       ]);
       const sales = orders.map((order, index) => {
-        const paid = postage?.slice(index * connections.length, (index + 1) * connections.length) ?? [];
+        const paid = (postage?.slice(index * connections.length, (index + 1) * connections.length) ?? []).filter(
+          (cents) => cents !== null,
+        );
         return saleEarnings(
           order,
-          paid.find((cents) => cents !== null) ?? null,
+          paid.length ? paid.reduce((total, cents) => total + cents, 0) : null,
           saleCost(sold[index]!, costs ?? new Map()),
         );
       });

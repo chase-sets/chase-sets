@@ -75,13 +75,14 @@ describe("what a sale earned", () => {
 
 describe("the earnings read", () => {
   const identity = JSON.stringify(["tcgplayer-order-line/v1", "SHOP-1", "33", "55"]);
-  const database = (orders: readonly HistoricalOrder[]) => ({
+  const taken = { identity, item_id: "item-1", event_id: "evt-1", complete: true };
+  const database = (orders: readonly HistoricalOrder[], lines = [taken]) => ({
     query: vi.fn(async (sql: string) => ({
       rows: sql.includes("channel_order_history")
         ? orders.map((facts) => ({ facts }))
         : sql.includes("channel_connections")
           ? [{ connection_id: "conn-old" }, { connection_id: "conn-now" }]
-          : [{ identity, item_id: "item-1", event_id: "evt-1", complete: true }],
+          : lines,
     })),
   });
 
@@ -104,6 +105,32 @@ describe("the earnings read", () => {
     });
   });
 
+  it("does not guess the cost when two connections recorded the line against different stock", async () => {
+    const readOrderPostage = vi.fn(async () => [120, 501]);
+    const readSoldStockCosts = vi.fn(
+      async () =>
+        new Map([
+          ["evt-1", { cents: "700", estimated: false }],
+          ["evt-2", { cents: "900", estimated: false }],
+          ["evt-3", { cents: "800", estimated: false }],
+        ]),
+    );
+    const read = (events: readonly string[]) =>
+      createSaleEarnings(
+        database(
+          [order()],
+          events.map((event_id) => ({ ...taken, event_id })),
+        ) as never,
+        { readOrderPostage, readSoldStockCosts },
+      ).read({ tenantId: "tnt_1", accountId: "acc_1", days: 30, offset: 0 });
+    for (const events of [
+      ["evt-1", "evt-2"],
+      ["evt-1", "evt-2", "evt-3"],
+    ]) {
+      expect((await read(events)).items).toMatchObject([{ cost: null, postage: "6.21", missing: ["cost"] }]);
+    }
+    expect((await read(["evt-1", "evt-1"])).items).toMatchObject([{ cost: "7.00", missing: [] }]);
+  });
   it("without Inventory and Fulfillment, says those parts are not known", async () => {
     const view = await createSaleEarnings(database([order()]) as never, {}).read({
       tenantId: "tnt_1",

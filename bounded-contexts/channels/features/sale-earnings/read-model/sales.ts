@@ -57,11 +57,11 @@ export async function readSoldLines(
           [connections, asked],
         )
       : { rows: [] };
-  const taken = new Map(
-    rows.map(({ identity, item_id, event_id, complete }) => [
-      identity,
-      { itemId: item_id, eventId: event_id, complete },
-    ]),
-  );
+  const taken = new Map<string, SoldLine | null>();
+  for (const { identity, item_id, event_id, complete } of rows) {
+    const line = { itemId: item_id, eventId: event_id, complete };
+    // Two connections can both have recorded the line, against different stock. Neither is known to be the right one.
+    taken.set(identity, taken.has(identity) && taken.get(identity)?.eventId !== event_id ? null : line);
+  }
   return identities.map((lines) => lines.map((identity) => (identity === null ? null : (taken.get(identity) ?? null))));
 }
