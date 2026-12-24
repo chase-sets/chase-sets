@@ -27,12 +27,19 @@ const batch = imports + "/imb_1";
 const unlisted = "/account/inventory/unlisted";
 const item = "/account/inventory/items/inv_1";
 const sales = "/account/sales/shipments";
+const create = "/account/listings/new?inventoryItemId=";
 
 async function capture(page, name, theme, js = true) {
   await page.evaluate(() => document.fonts.ready);
   const width = page.viewportSize().width;
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-  assert.ok(overflow <= 1, name + " overflows by " + overflow + "px at " + width);
+  const wide = await page.evaluate(() =>
+    Array.from(document.querySelectorAll("main *"))
+      .filter((node) => node.checkVisibility() && node.getBoundingClientRect().right > innerWidth + 1)
+      .slice(0, 5)
+      .map((node) => `${node.localName}.${node.className}`),
+  );
+  assert.ok(overflow <= 1, `${name} overflows by ${overflow}px at ${width}: ${wide.join(", ")}`);
   const forced = await page.evaluate(() => matchMedia("(forced-colors: active)").matches);
   const suffix = (js ? "" : "-no-script") + (forced ? "-forced" : "");
   const file = new URL(`../../../artifacts/corten-pilot/shop-${name}-${theme}-${width}${suffix}.png`, import.meta.url);
@@ -670,6 +677,12 @@ async function panels(width, theme) {
     ["payment", "payer", "/account/payments/pay_1"],
     ["pricing-health", "pricer", "/account/desk/pricing-health"],
     ["pricing-health-checking", "pricer", "/account/desk/pricing-health?policyId=rpp_busy"],
+    ["repricing", "pricer", "/account/desk/repricing"],
+    ["repricing-create", "pricer", "/account/desk/repricing?create=1"],
+    ["repricing-policy", "pricer", "/account/desk/repricing/pol_1"],
+    ["repricing-suggestions", "pricer", "/account/repricing"],
+    ["repricing-file", "lister", "/account/bulk-reprice"],
+    ["repricing-file-done", "lister", "/account/bulk-reprice?jobId=job_done"],
     ["import-check", "seller", imports + "/imb_check"],
     ["unlisted", "unlisted_ready", unlisted],
     ["unlisted-done", "unlisted_done", unlisted],
@@ -708,6 +721,19 @@ async function panels(width, theme) {
     ["shipment-ready", "shipper", sales + "/shp_rtd"],
     ["shipment-problem", "shipper", sales + "/shp_ex"],
     ["shipment-sold", "shipper", sales + "/shp_done"],
+    ["sell-list-photos", "lister", "/account/sell-list", "A photo of the front"],
+    ["create", "lister", "/account/listings/new"],
+    ["create-photos", "lister", create + "inv_bare", "Photos needed"],
+    ["create-price", "lister", create + "inv_etb&priceAmount=45.00&preview=1", "Create and publish"],
+    ["listing", "lister", "/account/listings/lst_active"],
+    ["listing-draft", "lister", "/account/listings/lst_draft"],
+    ["listing-photos", "lister", "/account/listings/lst_draft", "Photos"],
+    ["listing-unpriced", "lister", "/account/listings/lst_unpriced"],
+    ["listing-paused", "lister", "/account/listings/lst_paused"],
+    ["listing-paused-stock", "lister", "/account/listings/lst_paused_stock"],
+    ["listing-paused-channel", "lister", "/account/listings/lst_paused_channel"],
+    ["listing-withdrawn", "lister", "/account/listings/lst_withdrawn"],
+    ["listing-reader", "lookout", "/account/listings/lst_active"],
   ]) {
     await context.addCookies([
       { name: "chase_sets_session", value: session, url: origin },
@@ -740,9 +766,15 @@ async function panels(width, theme) {
     }
     if (name === "shipment-ready") await foldedAction(page);
     if (name === "shipment-label") await foldedAddress(page);
+    if (name === "listing") await foldedChange(page);
+    if (name === "create") await stockChoices(page);
+    if (name === "sell-list-photos") await openAround(page.locator('input[name="listingPhoto"]').first());
     await audit(page, page.locator("main"), theme);
     if (heading) {
-      const target = page.getByRole("heading", { name: heading });
+      const target = page
+        .getByRole("heading", { name: heading })
+        .or(page.getByText(heading, { exact: true }))
+        .first();
       await target.evaluate((node) => {
         node.style.scrollMarginTop = "9rem";
         node.scrollIntoView({ block: "start", behavior: "instant" });
@@ -874,6 +906,38 @@ async function foldedAction(page) {
   await report.locator("summary").click();
   await expect(send).toBeVisible();
   await expect(page.getByRole("button", { name: "Void label", exact: true })).toBeHidden();
+}
+
+// Opens every fold around a control, outermost first, as a person would.
+async function openAround(control) {
+  const closed = control.locator("xpath=ancestor::details[not(@open)]");
+  while (await closed.count()) await closed.first().locator("> summary").click();
+  await expect(control).toBeVisible();
+}
+
+// What a listing says now is on its folded forms, and the button that saves is there once one opens.
+async function foldedChange(page) {
+  const change = page.locator("details").filter({ hasText: "Change quantity" });
+  const save = page.getByRole("button", { name: "Save quantity", exact: true });
+  await expect(save).toBeHidden();
+  await change.locator("summary").click();
+  await expect(save).toBeVisible();
+}
+
+// Choosing stock, then going back to none, redraws the form around the select without hiding it.
+async function stockChoices(page) {
+  const stock = page.locator('select[name="inventoryItemId"]');
+  await openAround(stock);
+  for (const [value, says] of [
+    ["inv_etb", "Selling from your stock"],
+    ["", null],
+  ]) {
+    await stock.selectOption(value);
+    if (says) await expect(page.getByText(says, { exact: true })).toBeVisible();
+    else await expect(page.locator("#notice-message")).toBeEmpty();
+    await expect(stock).toBeVisible();
+    await expect(stock).toHaveValue(value);
+  }
 }
 
 // A complete address is one line. One that loses a required field cannot fold out of sight.

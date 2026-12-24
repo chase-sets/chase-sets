@@ -50,7 +50,7 @@ describe("dry-run result", () => {
       competingListingIds: ["lst_competitor_other"],
     } as unknown as RepricingPolicyListingTrace;
     const html = renderToStaticMarkup(<DryRunResult run={run} traces={[trace]} />);
-    expect(html).toContain("Anchored to the lowest listing of any kind, held at the band floor");
+    expect(html).toContain("Lowest listing, raised to your limit");
     expect(html).toContain("lst_owned");
     for (const secret of [
       "lst_competitor_secret",
@@ -64,7 +64,7 @@ describe("dry-run result", () => {
   it("distinguishes running, failed and empty completed previews", () => {
     expect(
       renderToStaticMarkup(<DryRunResult run={{ ...run, status: "running", summary: null }} traces={[]} />),
-    ).toContain("Preview in progress");
+    ).toContain("Preview running");
     expect(renderToStaticMarkup(<DryRunResult run={{ ...run, status: "failed" }} traces={[]} />)).toContain(
       "This preview failed",
     );
@@ -72,6 +72,6 @@ describe("dry-run result", () => {
       renderToStaticMarkup(
         <DryRunResult run={{ ...run, summary: { ...run.summary!, listingsEvaluated: 0 } }} traces={[]} />,
       ),
-    ).toContain("No listings matched");
+    ).toContain("No listings match this policy");
   });
 });

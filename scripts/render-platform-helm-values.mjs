@@ -240,7 +240,8 @@ export const doksWorkerPickerHostEnv = [
 //
 // Last come Catalog's scope registry and the read models left in Ordering, Payments, Settlement, Fulfillment and
 // Platform Operations, which need no new binding. Their censuses came back clean in both environments by 2026-12-24.
-// None reads more than four sources.
+// None reads more than four sources. The payment page is left out: production's has a blocked stream, so its rebuild
+// cannot finish, and the host runs no pass of a group until it does.
 export const doksProductionNativeProjectionGroups = [
   "allocation",
   "storage-location",
@@ -352,7 +353,6 @@ export const doksProductionNativeProjectionGroups = [
   "ordering-account",
   "review-opp",
   "money-timeline",
-  "payment-page",
   "policy-payments",
   "dispute-evidence",
   "payment-orders",
@@ -404,12 +404,14 @@ export const doksProductionWorkerNativeGroupsEnv = [
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
-// Staging hands the host the same groups, then the read models of Channels and Public Presence, on a binding each. It
-// listed these and the last groups above all at once, with ten scheduled jobs, for part of 2026-12-24, while a large
-// Catalog import ran, but its worker then ran out of CPU and a release waited too long for search. The cutover runbook
-// says what must hold before each step.
+// Staging hands the host the same groups and the payment page, then the read models of Channels and Public Presence,
+// on a binding each. It listed these and the last groups above all at once, with ten scheduled jobs, for part of
+// 2026-12-24, while a large Catalog import ran, but its worker then ran out of CPU and a release waited too long for
+// search. The cutover runbook says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
-  ...doksProductionNativeProjectionGroups,
+  ...doksProductionNativeProjectionGroups.flatMap((group) =>
+    group === "policy-payments" ? ["payment-page", group] : [group],
+  ),
   "item-facts",
   "channel-connect",
   "sync-run",

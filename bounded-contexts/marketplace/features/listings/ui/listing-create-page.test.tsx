@@ -163,7 +163,7 @@ function renderPicker(createForm?: Parameters<typeof MarketplaceListingCreatePag
 }
 
 function catalogInput() {
-  return screen.getByRole("combobox", { name: "Search catalog" }) as HTMLInputElement;
+  return screen.getByRole("combobox", { name: "What are you selling?" }) as HTMLInputElement;
 }
 
 // A typed or pasted edit carries an inputType; without one the Combobox treats it as autofill and stays closed.
@@ -292,7 +292,7 @@ describe("marketplace listing create page", () => {
   it("renders catalog item creation as one suggestion picker whose submitted ID is hidden, not a raw ID field", () => {
     const markup = renderToString(<MarketplaceListingCreatePage inventoryItems={[]} hasListingStockLocation />);
 
-    expect(markup).toContain("Search catalog");
+    expect(markup).toContain("What are you selling?");
     expect(markup).toMatch(/<input[^>]*role="combobox"/);
     expect(markup).not.toMatch(/<select[^>]*name="catalogItemId"/);
     expect(markup.match(/<input[^>]*name="catalogItemId"[^>]*>/g)).toEqual([
@@ -340,8 +340,8 @@ describe("marketplace listing create page", () => {
       />,
     );
 
-    expect(markup).toContain("Evidence required");
-    expect(markup).toContain("Add more photos to meet the required number of evidence images.");
+    expect(markup).toContain("Photos needed");
+    expect(markup).toContain("Add more photos.");
     expect(markup).toMatch(/<button(?=[^>]*disabled="")(?=[^>]*value="create-and-publish-listing")[^>]*>/);
     expect(markup).toContain('capture="environment"');
   });
@@ -388,14 +388,14 @@ describe("marketplace listing create page", () => {
     );
   }
   const shippingMeasureMissingCopy =
-    "This product has no shipping measure yet, so it cannot be listed. Try again later.";
+    "We don't have a shipping size for this product yet, so it can't be listed. Contact support so we can add it.";
 
   it("blocks both create actions for selected inventory without a shipping measure", () => {
     renderSelectedInventory(null);
 
     expect(screen.getByRole("button", { name: "Create and publish" }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("button", { name: "Save as draft" }).hasAttribute("disabled")).toBe(true);
-    expect(screen.getByRole("button", { name: "Preview fees" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.getByRole("button", { name: "Check what you'd get" }).hasAttribute("disabled")).toBe(false);
     expect(screen.getByText(shippingMeasureMissingCopy)).toBeTruthy();
     expect(t("marketplace.features.listings.api.route.error.shippingMeasureMissing")).toBe(shippingMeasureMissingCopy);
     expect(hasTranslation("marketplace.features.listings.ui.listingCreatePage.publish.requires.shipping.measure")).toBe(
@@ -421,7 +421,7 @@ describe("marketplace listing create page", () => {
 
     // Inventory Item-first creation is owned by the selected inventory, not the catalog picker.
     expect(screen.getByRole("button", { name: "Save as draft" }).hasAttribute("disabled")).toBe(false);
-    expect(screen.getByRole("button", { name: "Preview fees" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.getByRole("button", { name: "Check what you'd get" }).hasAttribute("disabled")).toBe(false);
     expect(screen.queryByText(shippingMeasureMissingCopy)).toBeNull();
   });
 });
@@ -443,7 +443,7 @@ describe("listing create catalog picker", () => {
     await settle(1000);
 
     expect(requests).toEqual([]);
-    expect(catalogStatus()).toBe("Select a catalog item");
+    expect(catalogStatus()).toBe("Nothing chosen yet");
     expect(document.getElementById(`${catalogInput().id}-status`)?.getAttribute("aria-live")).toBe("polite");
     expect(submitted(container)).toEqual(noSubmission);
     expectMutations("blocked");
@@ -457,7 +457,7 @@ describe("listing create catalog picker", () => {
     await settle(1000);
 
     expect(requests).toEqual([]);
-    expect(catalogStatus()).toBe("Select a catalog item");
+    expect(catalogStatus()).toBe("Nothing chosen yet");
     expect(optionLabels()).toEqual([]);
   });
 
@@ -470,13 +470,13 @@ describe("listing create catalog picker", () => {
     editCatalogInput("  ETB ");
     await settle(249);
     expect(requests).toEqual([]);
-    expect(catalogStatus()).toBe("Searching catalog items...");
+    expect(catalogStatus()).toBe("Searching...");
 
     await settle(1);
     expect(requests.map((request) => request.url)).toEqual([etbUrl]);
     expect(optionLabels()).toEqual(["Surging Sparks Elite Trainer BoxPokemon TCG", "Acerola's MischiefBase Set"]);
     expect(screen.getAllByRole("option").map((option) => option.getAttribute("aria-selected"))).not.toContain("true");
-    expect(catalogStatus()).toBe("Choose the catalog item from the visible search results.");
+    expect(catalogStatus()).toBe("Choose the exact match below.");
     expect(catalogInput().value).toBe("  ETB ");
     expect(screen.queryByLabelText("Form")).toBeNull();
     expect(submitted(container)).toEqual(noSubmission);
@@ -515,7 +515,7 @@ describe("listing create catalog picker", () => {
     expect(screen.getByLabelText("Condition")).toBeTruthy();
     expect(screen.queryByLabelText("Grading Company")).toBeNull();
     expect(screen.queryByLabelText("Grade")).toBeNull();
-    expect((screen.getByLabelText("Price currency code") as HTMLInputElement).value).toBe("EUR");
+    expect((screen.getByLabelText("Currency") as HTMLInputElement).value).toBe("EUR");
     expectMutations("allowed");
   });
 
@@ -523,19 +523,19 @@ describe("listing create catalog picker", () => {
     [
       "missing",
       () => Response.json({ error: { code: "not_found" } }, { status: 404 }),
-      "No active catalog items matched that search.",
+      "Nothing matched. Try fewer words.",
     ],
-    [
-      "inactive",
-      () => Response.json({ ...acerolaItem, status: "archived" }),
-      "No active catalog items matched that search.",
-    ],
+    ["inactive", () => Response.json({ ...acerolaItem, status: "archived" }), "Nothing matched. Try fewer words."],
     [
       "mismatched",
       () => Response.json({ ...acerolaItem, catalog_item_id: "cat_other" }),
-      "No active catalog items matched that search.",
+      "Nothing matched. Try fewer words.",
     ],
-    ["failing", () => Response.json({ error: "unavailable" }, { status: 503 }), "Catalog item lookup failed."],
+    [
+      "failing",
+      () => Response.json({ error: "unavailable" }, { status: 503 }),
+      "We couldn't search just now. Try again.",
+    ],
   ])("fails an initial %s ID visibly with no suggestion fallback", async (_case, respond, message) => {
     const requests = stubPickerFetch(catalogRoutes({ [acerolaUrl]: respond }));
     const { container } = renderPicker({
@@ -588,7 +588,7 @@ describe("listing create catalog picker", () => {
 
     await settle(0);
 
-    const notice = "Product options changed since this listing was started. Choose the current options to continue.";
+    const notice = "The options for this product changed. Choose them again to continue.";
     expect(screen.getByText(notice)).toBeTruthy();
     expect((screen.getByLabelText("Form") as HTMLSelectElement).value).toBe(scenario.formValue);
     expect((screen.getByLabelText(scenario.clearedDimension) as HTMLSelectElement).value).toBe("");
@@ -651,7 +651,7 @@ describe("listing create catalog picker", () => {
     await settle(1000);
 
     expect(requests.map((request) => request.url)).toEqual([missingUrl]);
-    expect(catalogStatus()).toBe("No active catalog items matched that search.");
+    expect(catalogStatus()).toBe("Nothing matched. Try fewer words.");
     expect(optionLabels()).toEqual([]);
     expect(submitted(container)).toEqual(noSubmission);
   });
@@ -674,7 +674,7 @@ describe("listing create catalog picker", () => {
 
     expect(requests.map((request) => request.url)).toEqual([etbUrl, acerolaUrl]);
     expect(catalogInput().value).toBe("Acerola's Mischief");
-    expect(catalogStatus()).toBe("Searching catalog items...");
+    expect(catalogStatus()).toBe("Searching...");
     expect(screen.queryByLabelText("Form")).toBeNull();
     expect(submitted(container)).toEqual(noSubmission);
     expectMutations("blocked");
@@ -686,7 +686,7 @@ describe("listing create catalog picker", () => {
     expect(submitted(container)).toEqual({ catalogItemId: "cat_acerola", selectedOptions: graded });
     expectMutations("allowed");
 
-    fireEvent.click(screen.getByRole("button", { name: "Search catalog" }));
+    fireEvent.click(screen.getByRole("button", { name: "What are you selling?" }));
     chooseOption(/Acerola's Mischief/);
     await settle(1000);
     expect(requests.map((request) => request.url)).toEqual([etbUrl, acerolaUrl]);
@@ -715,16 +715,20 @@ describe("listing create catalog picker", () => {
     await settle(1000);
 
     expect(requests.map((request) => request.url)).toEqual([etbUrl, acerolaUrl]);
-    expect(catalogStatus()).toBe("No active catalog items matched that search.");
+    expect(catalogStatus()).toBe("Nothing matched. Try fewer words.");
     expect(screen.queryByLabelText("Form")).toBeNull();
     expect(submitted(container)).toEqual(noSubmission);
     expectMutations("blocked");
   });
 
   it.each([
-    ["empty", () => Response.json({ items: [], count: 0 }), "No active catalog items matched that search."],
-    ["error", () => Response.json({ error: "unavailable" }, { status: 503 }), "Catalog item lookup failed."],
-    ["network failure", () => Promise.reject(new TypeError("offline")), "Catalog item lookup failed."],
+    ["empty", () => Response.json({ items: [], count: 0 }), "Nothing matched. Try fewer words."],
+    [
+      "error",
+      () => Response.json({ error: "unavailable" }, { status: 503 }),
+      "We couldn't search just now. Try again.",
+    ],
+    ["network failure", () => Promise.reject(new TypeError("offline")), "We couldn't search just now. Try again."],
   ])("announces the %s suggestion state in the live status", async (_case, respond, message) => {
     stubPickerFetch(catalogRoutes({ [etbUrl]: respond }));
     renderPicker();
@@ -763,7 +767,7 @@ describe("listing create catalog picker", () => {
     await settle(250);
     editCatalogInput("Charm");
     expect(requests[0]?.signal?.aborted).toBe(true);
-    expect(catalogStatus()).toBe("Searching catalog items...");
+    expect(catalogStatus()).toBe("Searching...");
     await settle(250);
     expect(optionLabels()).toEqual(["Charmander"]);
 
@@ -778,7 +782,7 @@ describe("listing create catalog picker", () => {
     await settle(0);
 
     expect(optionLabels()).toEqual(["Charmander"]);
-    expect(catalogStatus()).toBe("Choose the catalog item from the visible search results.");
+    expect(catalogStatus()).toBe("Choose the exact match below.");
     expect(requests.map((request) => request.url)).toEqual([`${SUGGEST_URL}?q=Char`, `${SUGGEST_URL}?q=Charm`]);
   });
 
@@ -816,7 +820,7 @@ describe("listing create catalog picker", () => {
     hydration.resolve(Response.json(acerolaItem));
     await settle(1000);
 
-    expect(catalogStatus()).toBe("Select a catalog item");
+    expect(catalogStatus()).toBe("Nothing chosen yet");
     expect(optionLabels()).toEqual([]);
     expect(screen.queryByLabelText("Form")).toBeNull();
     expect(submitted(container)).toEqual(noSubmission);
@@ -839,7 +843,7 @@ describe("listing create catalog picker", () => {
     stale.resolve(Response.json({ error: "unavailable" }, { status: 503 }));
     await settle(0);
 
-    expect(catalogStatus()).toBe("Choose the catalog item from the visible search results.");
+    expect(catalogStatus()).toBe("Choose the exact match below.");
     expect(optionLabels()).toHaveLength(2);
   });
 
@@ -856,7 +860,7 @@ describe("listing create catalog picker", () => {
     stale.resolve(Response.json({ items: etbSuggestions, count: 2 }));
     await settle(1000);
 
-    expect(catalogStatus()).toBe("Select a catalog item");
+    expect(catalogStatus()).toBe("Nothing chosen yet");
     expect(optionLabels()).toEqual([]);
     expect(requests).toHaveLength(1);
   });

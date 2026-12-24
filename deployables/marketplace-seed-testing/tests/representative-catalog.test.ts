@@ -26,13 +26,10 @@ import { module as inventoryModule } from "@chase-sets/inventory";
 import { module as marketplaceModule } from "@chase-sets/marketplace";
 import { module as orderingModule } from "@chase-sets/ordering";
 import {
-  closeMultiContextTestPools,
   createMountedContextTestRuntime,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
   seedMountedContextTestRuntimeIfEmpty,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
@@ -51,16 +48,15 @@ const sourceImageUrls = [
 const temporaryRoots: string[] = [];
 const storedAssets = new Map<string, Uint8Array>();
 let catalogAssetBaseUrl = "http://127.0.0.1:4173/catalog-assets";
-const replayContextNames = [
-  "catalog",
-  "checkout",
-  "collections",
-  "identity",
-  "inventory",
-  "marketplace",
-  "ordering",
-  "discovery",
-] as const;
+type ReplayContextName =
+  | "catalog"
+  | "checkout"
+  | "collections"
+  | "identity"
+  | "inventory"
+  | "marketplace"
+  | "ordering"
+  | "discovery";
 
 const catalogAssetStorage = {
   async putObject(input: { key: string; body: Uint8Array }) {
@@ -638,8 +634,8 @@ describe("representative catalog Observation Pack replay", () => {
 });
 
 function useRepresentativeCatalogRuntime() {
-  let databaseUrls: Readonly<Record<(typeof replayContextNames)[number], string>> | undefined;
-  let pools: Readonly<Record<(typeof replayContextNames)[number], PgTransactionalPool>> | undefined;
+  let snapshots: MultiContextTestSnapshots<ReplayContextName> | undefined;
+  let pools: Readonly<Record<ReplayContextName, PgTransactionalPool>> | undefined;
   const requirePools = () => {
     if (!pools) throw new Error("Representative Catalog test pools are not initialized.");
     return pools;
@@ -650,16 +646,22 @@ function useRepresentativeCatalogRuntime() {
     if (!baseUrl) {
       throw new Error("TEST_DATABASE_URL is required for database-backed representative Catalog seed tests.");
     }
-    databaseUrls = createMultiContextTestDatabaseUrls(baseUrl, replayContextNames, "representative_catalog_seed");
-    await ensureMultiContextTestDatabases(baseUrl, databaseUrls);
-    pools = createMultiContextTestPools(databaseUrls) as typeof pools;
+    // Schemas only: every test still runs the whole seed, which finds them already in place.
+    snapshots = await createMultiContextTestSnapshots(baseUrl, "representative_catalog_seed", {
+      catalog: (pool) => bootstrapContextDatabase(catalogModule, pool),
+      checkout: (pool) => bootstrapContextDatabase(checkoutModule, pool),
+      collections: (pool) => bootstrapContextDatabase(collectionsModule, pool),
+      identity: (pool) => bootstrapContextDatabase(identityModule, pool),
+      inventory: (pool) => bootstrapContextDatabase(inventoryModule, pool),
+      marketplace: (pool) => bootstrapContextDatabase(marketplaceModule, pool),
+      ordering: (pool) => bootstrapContextDatabase(orderingModule, pool),
+      discovery: (pool) => bootstrapContextDatabase(discoveryModule, pool),
+    });
   });
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(requirePools());
+    pools = await snapshots!.restore();
   }, 120_000);
-  afterAll(async () => {
-    if (pools) await closeMultiContextTestPools(pools);
-  });
+  afterAll(async () => snapshots?.close());
 
   async function seedWithOptions(options: Parameters<typeof seedMountedContextTestRuntimeIfEmpty>[2]) {
     const activePools = requirePools();
@@ -731,12 +733,11 @@ function useRepresentativeCatalogRuntime() {
       return requirePools();
     },
     get databaseUrls() {
-      if (!databaseUrls) throw new Error("Representative Catalog test database URLs are not initialized.");
-      return databaseUrls;
+      if (!snapshots) throw new Error("Representative Catalog test database URLs are not initialized.");
+      return snapshots.databaseUrls;
     },
     async addUnrelatedCatalogEvent() {
       const activePools = requirePools();
-      await bootstrapContextDatabase(catalogModule, activePools.catalog);
       await activePools.catalog.query(
         `INSERT INTO event_store_streams (stream_id, current_version, updated_at)
          VALUES ('catalog.unrelated-representative-seed-control', 1, NOW());
