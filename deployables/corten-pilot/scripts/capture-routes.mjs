@@ -162,8 +162,10 @@ async function draw(route, how, cell) {
         }
       }).toPass({ timeout: 10_000 });
       // A part Corten reads once the page is there (`ReadAgain::now`): the cart's costs, with its button.
+      // The tag is the runtime's own. If a new Corten renames it, this wait passes without waiting.
       const awaited = page.locator("template[data-corten-read-now]");
       await expect(awaited, "a part of the page is still being read").toHaveCount(0);
+      await settle(page);
       if (route.surfaceRole && how.state === "ready") {
         await expect(page.locator(`[data-surface-role="${route.surfaceRole}"]`).first()).toBeVisible();
       }

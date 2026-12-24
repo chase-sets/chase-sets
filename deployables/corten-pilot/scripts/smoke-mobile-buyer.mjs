@@ -641,13 +641,18 @@ async function inspectCart(page, js, theme) {
     const price = await first.locator("[data-price]").boundingBox();
     const checkout = await bar.boundingBox();
     assert(item && checkout && price);
-    const spill = await first.locator("form", { has: page.locator("[data-quantity]") }).evaluate((form) => {
-      const edge = form.getBoundingClientRect().right;
-      return Math.max(
-        ...Array.from(form.querySelectorAll("button, input"), (el) => el.getBoundingClientRect().right - edge),
+    const quantity = await first.locator("form", { has: page.locator("[data-quantity]") }).evaluate((form) => {
+      const column = form.getBoundingClientRect();
+      const boxes = Array.from(form.querySelectorAll("button, input"), (el) => el.getBoundingClientRect()).filter(
+        (box) => box.width > 0,
       );
+      return {
+        spill: Math.max(...boxes.flatMap((box) => [box.right - column.right, column.left - box.left])),
+        smallest: Math.min(...boxes.flatMap((box) => [box.width, box.height])),
+      };
     });
-    assert(spill <= 1, "quantity controls leave their column by " + spill + "px at " + width);
+    assert(quantity.spill <= 1, "quantity controls leave their column by " + quantity.spill + "px at " + width);
+    assert(quantity.smallest >= 43.5, "a quantity control is only " + quantity.smallest + "px at " + width);
     const visible = Math.min(height, checkout.y);
     if (width < 768) {
       const nav = await page.locator(".market-nav__phone").boundingBox();
