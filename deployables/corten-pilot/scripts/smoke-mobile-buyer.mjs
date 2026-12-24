@@ -172,13 +172,15 @@ async function checkCheckoutInset(page) {
   const actions = bar.locator("button:visible");
   assert((await actions.count()) > 0);
   for (const button of await actions.all()) {
-    assert(
-      await button.evaluate((el) => {
-        const rect = el.getBoundingClientRect();
-        return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
-      }),
-      "checkout action receives taps",
-    );
+    // What is at the button's middle instead of it, so a failure names what covers it.
+    const over = await button.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      if (hit && el.contains(hit)) return null;
+      const at = `${Math.round(rect.y)} to ${Math.round(rect.bottom)} of ${innerHeight}`;
+      return hit ? `${hit.localName}.${hit.className} at ${at}` : `nothing at ${at}`;
+    });
+    assert.equal(over, null, "checkout action receives taps");
   }
   await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: {} });
   await cdp.detach();
@@ -529,6 +531,9 @@ async function listingEvidence(page, js, theme) {
   }
   await page.goBack({ waitUntil: "commit" });
   await expect(page).toHaveURL(origin + "/listings/halo-signal");
+  // Reporting waits at the foot of the page behind its title: the form shows once the buyer opens it.
+  const report = page.locator('section[aria-label="Report Listing"]');
+  await expect(report.locator("form")).toBeHidden();
   for (const width of [320, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     if (width === 1280) await expect(jump).toBeHidden();
@@ -537,12 +542,19 @@ async function listingEvidence(page, js, theme) {
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
       "Listing overflow at " + width,
     );
+    if (js) {
+      await report.scrollIntoViewIfNeeded();
+      await capture(page, "listing-report-" + width, theme);
+    }
     if (js && width === 1280) {
       await page.evaluate(() => scrollTo(0, 0));
       await capture(page, "listing-evidence-wide", theme);
     }
   }
   await page.setViewportSize({ width: 390, height: 844 });
+  await report.locator("summary").tap();
+  await expect(report.locator("form")).toBeVisible();
+  if (js) await capture(page, "listing-report-open", theme);
   await visit(page, "/listings/luna-pair");
   await expect(panel).toContainText("Yours may differ");
   await expect(panel.locator(".listing-evidence__grade")).toHaveCount(0);
