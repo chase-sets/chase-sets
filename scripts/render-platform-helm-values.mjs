@@ -362,10 +362,32 @@ export const doksProductionWorkerNativeGroupsEnv = [
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
-// Staging hands the host the same groups. It listed 44 more, with ten scheduled jobs, for part of 2026-12-24, but its
-// worker then ran out of CPU and a release waited too long for search. The cutover runbook lists them and says what must
-// hold before they return.
-export const doksStagingWorkerNativeGroupsEnv = doksProductionWorkerNativeGroupsEnv;
+// Staging hands the host the same groups, then the first step of the next batch: Catalog's scope registry and the read
+// models left in Ordering and Payments. It listed 44 more, with ten scheduled jobs, for part of 2026-12-24, but its
+// worker then ran out of CPU and a release waited too long for search. The cutover runbook lists the rest and says what
+// must hold before each step. These need no database binding the groups above lack.
+export const doksStagingNativeProjectionGroups = [
+  ...doksProductionNativeProjectionGroups,
+  "scope-registry",
+  "postage-policy",
+  "policy-ordering",
+  "ordering-supply",
+  "ordering-account",
+  "review-opp",
+  "money-timeline",
+  "payment-page",
+  "policy-payments",
+  "dispute-evidence",
+  "payment-orders",
+  "refunds",
+  "wallet-funding",
+  "payments-risk",
+];
+export const doksStagingWorkerNativeGroupsEnv = doksProductionWorkerNativeGroupsEnv.map((entry) =>
+  entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
+    ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") }
+    : entry,
+);
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
 // before the native host gets its own 85 s drain. The grace covers that sequence

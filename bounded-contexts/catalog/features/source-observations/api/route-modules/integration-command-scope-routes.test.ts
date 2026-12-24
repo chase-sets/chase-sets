@@ -298,6 +298,9 @@ describe("A unit's reapply body selects the unit whose profile reapplies it", ()
         async complete() {
           return job;
         },
+        async handOffClaim() {
+          return false;
+        },
       },
       integrationWorkUnitStore: {
         async claimNext() {

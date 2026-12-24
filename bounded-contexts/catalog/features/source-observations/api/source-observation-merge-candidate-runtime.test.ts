@@ -1,4 +1,4 @@
-import { EVENT_STORE_READ_PAGE_SIZE_MAX, type EventStoreContext } from "@chase-sets/event-core/storage";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { assertBoundedStreamReadContract, createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { describe, expect, it, vi } from "vitest";
@@ -48,10 +48,8 @@ const context = {
   trace: {},
 } as EventStoreContext;
 
-const siteIds = [
-  "bounded-contexts/catalog/features/source-observations/api/source-observation-merge-candidate-runtime.ts#readStream#1",
-  "bounded-contexts/catalog/features/source-observations/api/source-observation-merge-candidate-runtime.ts#readStream#2",
-] as const;
+const splitReadSiteId =
+  "bounded-contexts/catalog/features/source-observations/api/source-observation-merge-candidate-runtime.ts#readStream#1";
 
 describe("source observation merge candidate bounded stream contracts", () => {
   it.each(["promoted", "rejected"] as const)(
@@ -135,7 +133,7 @@ describe("source observation merge candidate bounded stream contracts", () => {
     );
     expect(harness.streams.size).toBe(first.candidates.length);
   });
-  it(`${siteIds[0]} refreshes rather than recreates a candidate with history beyond the bound`, async () => {
+  it("refreshes rather than recreates a candidate, reading its stream once", async () => {
     const harness = createHarness();
     const first = await harness.generate();
     expect(first.exclusions).toEqual([]);
@@ -154,17 +152,60 @@ describe("source observation merge candidate bounded stream contracts", () => {
       "catalog.merge-candidate.refreshed",
       "catalog.merge-candidate.refreshed",
     ]);
-    assertBoundedStreamReadContract({
-      streamId,
-      bound: 1,
-      historyLength: 2,
-      requests: readStream.mock.calls
-        .map(([request]) => request)
-        .filter((request) => request.streamId === streamId && request.limit !== EVENT_STORE_READ_PAGE_SIZE_MAX),
-    });
+    expect(readStream.mock.calls.filter(([request]) => request.streamId === streamId)).toHaveLength(1);
   });
 
-  it(`${siteIds[1]} rejects an existing split candidate with history beyond the bound`, async () => {
+  it("reads and writes a set's candidates a few at a time, and starts no write after one fails", async () => {
+    const rows = Array.from({ length: 12 }, (_, index) => {
+      const row = observationRow(`obs_${index}`, `sv2-${index}`);
+      return { ...row, normalized: { ...pokemonFacts(row), name: `Card ${index}`, cardNumber: String(index + 1) } };
+    });
+    const harness = createPersistenceHarness(rows);
+    const runtime = createSourceObservationMergeCandidateRuntime({
+      deps: harness.deps,
+      profileVersions: staticCatalogProviderIntegrationProfileVersions,
+    });
+    const { eventStore } = harness.deps;
+    const running = { reads: 0, appends: 0 };
+    const most = { reads: 0, appends: 0 };
+    const counted = async <T>(kind: keyof typeof running, call: () => Promise<T>) => {
+      most[kind] = Math.max(most[kind], ++running[kind]);
+      try {
+        await new Promise((resolve) => setImmediate(resolve));
+        return await call();
+      } finally {
+        running[kind] -= 1;
+      }
+    };
+    const read = eventStore.readStream.bind(eventStore);
+    vi.spyOn(eventStore, "readStream").mockImplementation((input) => counted("reads", () => read(input)));
+    const append = eventStore.appendToStream.bind(eventStore);
+    let refuseAppend = 5;
+    const appends = vi.spyOn(eventStore, "appendToStream").mockImplementation((input) =>
+      counted("appends", async () => {
+        if (--refuseAppend === 0) throw new Error("connection lost");
+        return append(input);
+      }),
+    );
+
+    await expect(runtime.persistCatalogMergeCandidatesFromObservations(rows, context)).rejects.toThrow(
+      "connection lost",
+    );
+    expect(running).toEqual({ reads: 0, appends: 0 });
+    // The two writes beside the failed one finish; the other candidates wait for the next attempt.
+    expect(appends.mock.calls.length).toBeLessThanOrEqual(7);
+    expect(harness.streams.size).toBe(appends.mock.calls.length - 1);
+
+    appends.mockClear();
+    const saved = harness.streams.size;
+    const result = await runtime.persistCatalogMergeCandidatesFromObservations(rows, context);
+    expect(appends).toHaveBeenCalledTimes(rows.length - saved);
+    expect(harness.streams.size).toBe(rows.length);
+    expectPersistedOracle(harness, result);
+    expect(most).toEqual({ reads: 3, appends: 3 });
+  });
+
+  it(`${splitReadSiteId} rejects an existing split candidate with history beyond the bound`, async () => {
     const harness = createHarness();
     const generated = await harness.generate();
     expect(generated.exclusions).toEqual([]);
@@ -924,10 +965,9 @@ describe("source observation merge candidate reconciliation regressions", () => 
         profileVersions: staticCatalogProviderIntegrationProfileVersions,
       });
       const append = harness.deps.eventStore.appendToStream.bind(harness.deps.eventStore);
-      const read = harness.deps.eventStore.readStream.bind(harness.deps.eventStore);
       let raced = false;
-      vi.spyOn(harness.deps.eventStore, "readStream").mockImplementation(async (input) => {
-        if (!raced && input.limit === 1) {
+      vi.spyOn(harness.deps.eventStore, "appendToStream").mockImplementation(async (input) => {
+        if (!raced) {
           raced = true;
           const snapshot = buildCatalogMergeCandidatesFromObservations([a, concurrent], {
             addedAt: a.observed_at,
@@ -951,7 +991,7 @@ describe("source observation merge candidate reconciliation regressions", () => 
             ],
           });
         }
-        return read(input);
+        return append(input);
       });
       await expect(writer.persistCatalogMergeCandidatesFromObservations([b], context)).rejects.toMatchObject({
         code: "concurrency_conflict",

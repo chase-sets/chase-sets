@@ -33,12 +33,6 @@ const boundedSites = [
     consumption: "presence",
   },
   {
-    id: "bounded-contexts/catalog/features/source-observations/api/source-observation-merge-candidate-runtime.ts#readStream#2",
-    pointer:
-      "bounded-contexts/catalog/features/source-observations/api/source-observation-merge-candidate-runtime.test.ts",
-    consumption: "presence",
-  },
-  {
     id: "bounded-contexts/channels/features/manual-sync/api/seed.ts#readStream#1",
     pointer: "bounded-contexts/channels/features/manual-sync/api/seed.db.test.ts",
     consumption: "presence",
@@ -387,7 +381,7 @@ describe("bounded-stream-contracts-acceptance-control", () => {
       errorCodes(
         mutatedInventory(
           catalogFile,
-          catalogSource.replace("existingEvents.length > 0", "existingEvents.some(Boolean)"),
+          catalogSource.replace("existingSplitEvents.length > 0", "existingSplitEvents.some(Boolean)"),
         ),
       ),
     ).toContain("presence-consumption-changed");
