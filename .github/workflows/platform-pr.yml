@@ -454,6 +454,12 @@ jobs:
             "ALTER SYSTEM SET max_locks_per_transaction = ${target_max_locks_per_transaction};"
           docker exec "$POSTGRES_CONTAINER_ID" psql -U postgres -c \
             "ALTER SYSTEM SET max_connections = ${target_max_connections};"
+          # The runner discards this database with the job, so surviving a host
+          # crash buys nothing. Suites recreate thousands of relations, and a
+          # shard spent minutes flushing them at checkpoints.
+          for setting in "fsync = off" "full_page_writes = off" "max_wal_size = '4GB'"; do
+            docker exec "$POSTGRES_CONTAINER_ID" psql -U postgres -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET ${setting};"
+          done
           docker restart "$POSTGRES_CONTAINER_ID"
 
           ready=false
@@ -483,6 +489,14 @@ jobs:
             exit 1
           fi
           echo "PostgreSQL max_connections is now ${effective}."
+
+          effective="$(docker exec "$POSTGRES_CONTAINER_ID" psql -U postgres -tAc \
+            "SELECT string_agg(current_setting(name), ',' ORDER BY name) FROM unnest(ARRAY['fsync', 'full_page_writes', 'max_wal_size']) AS name;" | tr -d '[:space:]')"
+          if [ "$effective" != "off,off,4GB" ]; then
+            echo "Expected fsync, full_page_writes and max_wal_size to be off,off,4GB but Postgres reports ${effective}." >&2
+            exit 1
+          fi
+          echo "PostgreSQL fsync, full_page_writes and max_wal_size are now ${effective}."
           docker exec "$POSTGRES_CONTAINER_ID" psql -U postgres -v ON_ERROR_STOP=1 -c \
             'SHOW max_connections; SHOW max_locks_per_transaction; SHOW shared_buffers; SHOW work_mem; SHOW maintenance_work_mem; SHOW superuser_reserved_connections; SHOW reserved_connections;'
 
