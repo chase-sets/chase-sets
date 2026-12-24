@@ -351,7 +351,8 @@ pub const ACCOUNT: &[Component] = &[
 pub const ACCOUNT_HOME: &[Component] = &[FormFields, AccountHeader, AccountHomePage];
 
 /// The notification center (`/account/notifications`).
-pub const NOTIFICATIONS: &[Component] = &[platform::ui::segmented::Segmented, EmptyState, RecordCard, NotificationPage];
+pub const NOTIFICATIONS: &[Component] =
+    &[platform::ui::segmented::Segmented, platform::ui::dialog::Dialog, EmptyState, RecordCard, NotificationPage];
 
 /// The account's shipping addresses (`/account/shipping-addresses`): its cards, folds
 /// and dialog. No script: each address's Remove opens its dialog with `command="show-modal"`.
@@ -824,6 +825,12 @@ pub async fn error_page(failure: Failure, req: Req, session: Option<Caller<Sessi
             </Layout>
         });
     }
+    // A support case nobody can show them (none with that number, or one that is another account's)
+    // is said as that, with the way back to their own cases. The status stays Not found.
+    let case = failure.status() == StatusCode::NOT_FOUND
+        && req.path().starts_with("/account/support/")
+        && viewer.is_some_and(|viewer| viewer.actor.can(crate::app::SUPPORT_VIEW));
+    let (title, text) = if case { (p.error_case_not_found_title(), p.error_case_not_found()) } else { (title, text) };
     // Who is asking is unknown when the session could not be read: no shell, not a visitor's.
     let shell = !matches!(failure, Failure::Unidentified { .. });
     let retry = (read && server_error).then(|| p.error_retry());
@@ -833,7 +840,11 @@ pub async fn error_page(failure: Failure, req: Req, session: Option<Caller<Sessi
     req.page(html! {
         <Frame req={&req} viewer={viewer} shell={shell} title={title} head="">
             <RecoveryState title={title} text={text} brand={(!shell).then(|| p.shell_brand())} retry={retry}>
-                if shell {
+                if case {
+                    <a class={Button { variant, size: ButtonSize::Md }} href={url::SupportList::default()}>
+                        {p.error_case_back()}
+                    </a>
+                } else if shell {
                     <a class={Button { variant, size: ButtonSize::Md }} href={browse}>{p.error_browse()}</a>
                 }
             </RecoveryState>

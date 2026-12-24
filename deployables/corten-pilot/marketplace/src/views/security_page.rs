@@ -15,7 +15,8 @@ use platform::{
 
 use super::{
     account_frame::{
-        AccountHeader, AskFirst, ConfirmDialog, Fact, FactList, LastWrite, RecordActions, outcome, sign_in_method, to_account,
+        AccountHeader, AskFirst, ConfirmDialog, Fact, FactList, LastWrite, RecordActions, WideFact, outcome, sign_in_method,
+        to_account,
     },
     account_home_page::humanized,
     form_fields::{FormBody, FormField, FormFields, FormRefusal, Kind},
@@ -79,7 +80,7 @@ pub fn SecurityPage<'a>(t: SecurityMsg, p: Pilot, viewer: &'a Viewer, screen: &'
             <div class={Stack { gap: Gap::Md }}>
                 <FactList>
                     if let Some(email) = &user.primary_email {
-                        <Fact name={p.account_pages_security_email()} value={email} />
+                        <WideFact name={p.account_pages_security_email()} value={email} />
                     }
                     <Fact name={p.account_pages_security_methods()} value={&methods} />
                 </FactList>
@@ -198,8 +199,8 @@ fn KeyCard<'a>(p: Pilot, key: &'a ApiKey, said: &'a Said) -> impl Render {
             }
             if active {
                 <RecordActions>
-                    <AskFirst id={&replace} label={p.account_pages_security_replace()} />
-                    <AskFirst id={&revoke} label={p.account_pages_security_revoke()} />
+                    <AskFirst id={&replace} label={p.account_pages_security_replace()} removes={false} />
+                    <AskFirst id={&revoke} label={p.account_pages_security_revoke()} removes={true} />
                 </RecordActions>
                 <ConfirmDialog
                     p={p}

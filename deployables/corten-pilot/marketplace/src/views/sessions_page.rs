@@ -18,7 +18,7 @@ use platform::{
 
 use super::{
     account_frame::{
-        AccountHeader, AskFirst, ConfirmDialog, Fact, FactList, LastWrite, RecordActions, day, moment, sign_in_method, to_account,
+        AccountHeader, AskFirst, ConfirmDialog, Fact, FactList, LastWrite, RecordActions, moment, sign_in_method, to_account,
     },
     account_home_page::humanized,
     pager::Pager,
@@ -36,10 +36,11 @@ use crate::{
 #[derive(Id, Clone, Copy)]
 pub struct SwitchToId;
 
-/// A sign-in's name: the day it started.
+/// A sign-in's name: the day and time it started, which is all that tells two of them apart (Auth
+/// records no browser or device).
 fn started(p: Pilot, session: &SessionRecord) -> String {
     match &session.started_at {
-        Some(at) => p.account_pages_sessions_started(&day(p, at)).to_string(),
+        Some(at) => p.account_pages_sessions_started(&moment(p, at)).to_string(),
         None => p.account_pages_sessions_unknown_start().to_owned(),
     }
 }
@@ -159,10 +160,10 @@ fn SessionCard<'a>(p: Pilot, viewer: &'a Viewer, session: &'a SessionRecord, eve
         >
             <SessionFacts p={p} viewer={viewer} session={session} />
             <RecordActions>
-                if active && !this {
-                    <AskFirst id={&dialog} label={p.account_pages_sessions_sign_out()} />
-                }
                 <a class={outline()} href={url::SessionPage { id, place: Place::default() }}>{p.account_pages_details()}</a>
+                if active && !this {
+                    <AskFirst id={&dialog} label={p.account_pages_sessions_sign_out()} removes={true} />
+                }
             </RecordActions>
             if active && !this {
                 <SignOutDialog p={p} dialog={&dialog} session={id} />
@@ -203,7 +204,7 @@ pub fn SessionPage<'a>(p: Pilot, viewer: &'a Viewer, screen: &'a SessionScreen) 
                 <SessionFacts p={p} viewer={viewer} session={s} />
                 if active && !this {
                     <RecordActions>
-                        <AskFirst id={dialog} label={p.account_pages_sessions_sign_out()} />
+                        <AskFirst id={dialog} label={p.account_pages_sessions_sign_out()} removes={true} />
                     </RecordActions>
                     <SignOutDialog p={p} dialog={dialog} session={id} />
                 }

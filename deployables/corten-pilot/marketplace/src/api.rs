@@ -5611,6 +5611,8 @@ pub struct ReviewItem {
     pub rating: Option<u8>,
     pub feedback: Option<String>,
     pub status: String,
+    /// When it was written, which the lists and the review's page say.
+    pub submitted_at: Option<String>,
     pub revealed_at: Option<String>,
     pub held: bool,
     pub withdrawn_by_actor_type: Option<String>,

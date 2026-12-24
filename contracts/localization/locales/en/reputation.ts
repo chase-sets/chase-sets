@@ -53,8 +53,7 @@ export const reputationEnglishTranslations = {
   "reputation.features.reviews.ui.reviewDetailPage.reply.description":
     "Respond publicly to this review. You can reply once, and your response appears wherever the review is shown.",
   "reputation.features.reviews.ui.reviewDetailPage.reply.feedback": "Your response",
-  "reputation.features.reviews.ui.reviewDetailPage.reply.feedback.description":
-    "Up to 1000 characters. One response per review.",
+  "reputation.features.reviews.ui.reviewDetailPage.reply.feedback.description": "Up to 1000 characters.",
   "reputation.features.reviews.ui.reviewDetailPage.reply.submit": "Post response",
   "reputation.features.reviews.ui.reviewDetailPage.reply.submitting": "Posting response...",
   "reputation.features.reviews.ui.reviewDetailPage.reply.title": "Respond to this review",
@@ -161,7 +160,7 @@ export const reputationEnglishTranslations = {
   "reputation.features.reviews.ui.reviewSubmissionPage.problem.indicators.label":
     "Was there a problem with this order?",
   "reputation.features.reviews.ui.reviewSubmissionPage.problem.indicators.description":
-    "Select anything that applies so we can open an order issue and review what happened.",
+    "Select anything that applies so you can report the problem and we can review what happened.",
   "reputation.features.reviews.ui.reviewSubmissionPage.problem.category.notReceived": "Item not received",
   "reputation.features.reviews.ui.reviewSubmissionPage.problem.category.damaged": "Arrived damaged",
   "reputation.features.reviews.ui.reviewSubmissionPage.problem.category.notAsDescribed": "Not as described",
@@ -171,15 +170,15 @@ export const reputationEnglishTranslations = {
   "reputation.features.reviews.ui.reviewSubmissionPage.problem.category.other": "Another problem to resolve",
   "reputation.features.reviews.ui.reviewSubmissionPage.resolution.title": "Resolve this order first?",
   "reputation.features.reviews.ui.reviewSubmissionPage.resolution.buyer.description":
-    "It looks like something went wrong with this order. Opening an order issue lets us review what happened and keeps eligible payments protected while it is open.",
+    "It looks like something went wrong with this order. Reporting the problem opens a support case, so we can review what happened. Eligible payments stay protected while the case is open.",
   "reputation.features.reviews.ui.reviewSubmissionPage.resolution.general.description":
     "If something went wrong with this order, our team can help resolve it.",
   "reputation.features.reviews.ui.reviewSubmissionPage.resolution.primary.title": "Resolve this issue",
   "reputation.features.reviews.ui.reviewSubmissionPage.resolution.primary.description":
-    "Open an order issue so we can review what happened. Eligible payments stay protected while the issue is open.",
+    "Report the problem so we can review what happened. Eligible payments stay protected while the support case is open.",
   "reputation.features.reviews.ui.reviewSubmissionPage.resolution.general.primary.description":
     "Open order help so our team can look into what happened.",
-  "reputation.features.reviews.ui.reviewSubmissionPage.resolution.primary.action": "Open an order issue",
+  "reputation.features.reviews.ui.reviewSubmissionPage.resolution.primary.action": "Report a problem",
   "reputation.features.reviews.ui.reviewSubmissionPage.resolution.secondary.title": "Leave feedback only",
   "reputation.features.reviews.ui.reviewSubmissionPage.resolution.secondary.description":
     "Feedback shares your experience but does not request a refund, return, replacement, or payment hold.",
@@ -187,12 +186,13 @@ export const reputationEnglishTranslations = {
     "I understand that leaving feedback only will not request a refund, return, replacement, or payment hold.",
   "reputation.features.reviews.ui.reviewSubmissionPage.resolution.secondary.action": "Continue with feedback only",
   "reputation.features.reviews.ui.reviewSubmissionPage.resolution.privacy.note":
-    "Your review text stays private and is not submitted as evidence for the order issue.",
+    "Your review text stays private and is not submitted as evidence for the support case.",
   "reputation.features.reviews.ui.reviewSubmissionPage.resolution.dismiss": "Go back",
-  "reputation.features.reviews.ui.reviewSubmissionPage.resolution.unavailable.title": "An order issue can't be opened",
+  "reputation.features.reviews.ui.reviewSubmissionPage.resolution.unavailable.title":
+    "A problem can't be reported for this order",
   "reputation.features.reviews.ui.reviewSubmissionPage.resolution.unavailable.description":
-    "The support window for this order has closed, so a new order issue can't be opened. You can still leave feedback below.",
-  "reputation.features.reviews.ui.reviewSubmissionPage.resolution.track.action": "Track order issue",
+    "The support window for this order has closed, so a new support case can't be opened. You can still leave feedback below.",
+  "reputation.features.reviews.ui.reviewSubmissionPage.resolution.track.action": "View support case",
   "reputation.routes.marketplace.accountPurchaseReview.verified.purchase.not.found": "Verified purchase not found.",
   "reputation.routes.marketplace.accountPurchaseReview.write.review.marketplace": "Write Review | Marketplace",
   "reputation.routes.marketplace.accountReceivedReviews.all.roles": "All",
