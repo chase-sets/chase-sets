@@ -2,7 +2,7 @@
 //! the negative status, the entries and the spend holds `evolveWallet` keeps, and
 //! the `OpenWallet`, `PostLedgerEntry`, `CreditSellerCapture`,
 //! `MarkLedgerEntryAvailable` and `ReleaseSpendHold` branches of `decideWallet`.
-use crate::Stop;
+use crate::{PURCHASE, Stop};
 use chase_sets_projection_runner::{
     Fact, js,
     time::{self, Parsed},
@@ -300,6 +300,33 @@ impl Wallet {
         )];
         events.extend(self.standing(account, next, at));
         Ok(events)
+    }
+
+    /// Gives back all that the entry `charge` took, once, as the entry `refund`.
+    /// Nothing when it was never charged or is given back already.
+    pub fn give_back(
+        &self,
+        charge: &str,
+        refund: &str,
+        description: String,
+        at: Option<&Value>,
+    ) -> Result<Vec<Event>, Stop> {
+        let Some(charged) = self.entries.iter().find(|entry| entry.id == charge) else {
+            return Ok(Vec::new());
+        };
+        self.post(&Posting {
+            account: self.account.clone().ok_or(Stop::Poison)?,
+            entry: refund.into(),
+            kind: PURCHASE,
+            credit: true,
+            cents: signed_cents(&charged.amount).ok_or(Stop::Poison)?,
+            pending: false,
+            order: None,
+            payment: None,
+            description,
+            overdraw: false,
+            at,
+        })
     }
 
     /// `negativeBalanceTransitionEvents`: what the next available balance changes

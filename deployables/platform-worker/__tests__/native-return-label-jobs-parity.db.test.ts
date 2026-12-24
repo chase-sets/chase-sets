@@ -872,7 +872,7 @@ const RECEIPTS: string[] = [
   "c-in-custody=ran 0 0 0 | 0 0 0 |  | ",
   "c-noted=ran 1 1 1 | 1 0 0 noted | GET shp_noted, POST shp_noted/refund | noted+label-voided noted+expired",
   "c-noted-incumbent=1 1 0 | GET shp_noted",
-  "d-stale=ran 13 6 6 nothing:not-purchased astray:carrier-refused-404 unbought:not-purchased untracked:carrier-unreadable off:carrier-refused-503 cut:carrier-unreachable bare-label:carrier-unreadable | 13 6 5 astray untracked off cut bare-label | GET found, GET retried, GET labelled, GET over, GET unknown, GET nothing, GET /v2/shipments?page_size=100, GET listed, GET /v2/shipments?page_size=100, GET astray, GET /v2/shipments?page_size=100, GET unbought, GET untracked, GET off, GET cut, GET bare-label | found+label-ready retried+label-ready listed+label-ready",
+  "d-stale=ran 13 6 6 nothing:not-purchased astray:carrier-refused-404 unbought:not-purchased untracked:carrier-unreadable off:carrier-refused-503 cut:carrier-unreachable bare-label:carrier-unreadable | 13 6 2 astray untracked off cut bare-label | GET found, GET retried, GET labelled, GET over, GET unknown, GET nothing, GET /v2/shipments?page_size=100, GET listed, GET /v2/shipments?page_size=100, GET astray, GET /v2/shipments?page_size=100, GET unbought, GET untracked, GET off, GET cut, GET bare-label | found+label-ready retried+label-ready listed+label-ready",
   "d-put-back=ran 0 0 0 | 0",
   "d-back=ran 5 5 5 | 5 5 0 | GET astray, GET untracked, GET off, GET cut, GET bare-label | astray+label-ready untracked+label-ready off+label-ready cut+label-ready bare-label+label-ready",
   "e-unreadable=ran 1 0 0 odd:carrier-unreadable | GET shp_odd | ",

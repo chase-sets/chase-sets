@@ -38,6 +38,17 @@ pub enum Error {
     Unreadable,
 }
 
+impl Error {
+    /// The error as a job logs it.
+    pub fn code(self) -> String {
+        match self {
+            Self::Unreachable => "carrier-unreachable".into(),
+            Self::Refused(status) => format!("carrier-refused-{status}"),
+            Self::Unreadable => "carrier-unreadable".into(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Test,
