@@ -15,11 +15,9 @@ import {
   syncContextProjectionGroups,
 } from "@chase-sets/bounded-context-runtime";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
+  createMultiContextTestSnapshots,
   resetMultiContextTestSchemas,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, escapeLikePattern, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
@@ -43,7 +41,7 @@ import { module as inventoryModule } from "../..";
 const NO_API_ENTRIES: readonly BcApiEntry[] = [];
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
-const inventoryContextNames = ["catalog", "ordering", "inventory"] as const;
+type InventoryAcceptanceContextName = "catalog" | "ordering" | "inventory";
 type InventoryAcceptanceRuntime = {
   mountedContexts: readonly MountedContextRuntimeEntry[];
   subscriptionRunners: readonly ContextSubscriptionRunner[];
@@ -113,21 +111,26 @@ async function countStreamEventsByType(pool: PgTransactionalPool, streamId: stri
 }
 
 describe("inventory api", () => {
-  let databaseUrls: Readonly<Record<(typeof inventoryContextNames)[number], string>>;
-  let pools: Readonly<Record<(typeof inventoryContextNames)[number], PgTransactionalPool>>;
+  let snapshots: MultiContextTestSnapshots<InventoryAcceptanceContextName> | undefined;
+  let pools: Readonly<Record<InventoryAcceptanceContextName, PgTransactionalPool>>;
   let subscriptionRunners: ReturnType<typeof resolveModuleSubscriptions>;
   let runtime: InventoryAcceptanceRuntime;
   let services: ReturnType<typeof createInventoryServices>;
   let app: Hono<InventoryApiEnv>;
 
   beforeAll(async () => {
-    databaseUrls = createMultiContextTestDatabaseUrls(
-      requireDatabaseBaseUrl(),
-      inventoryContextNames,
-      "inventory_acceptance",
-    );
-    await ensureMultiContextTestDatabases(requireDatabaseBaseUrl(), databaseUrls);
-    pools = createMultiContextTestPools(databaseUrls);
+    snapshots = await createMultiContextTestSnapshots(requireDatabaseBaseUrl(), "inventory_acceptance", {
+      catalog: async (pool) => {
+        await bootstrapContextDatabase(catalogModule, pool);
+        await catalogModule.seed?.(pool);
+      },
+      ordering: (pool) => bootstrapContextDatabase(orderingSourceModule, pool),
+      inventory: (pool) => bootstrapContextDatabase(inventoryModule, pool),
+    });
+  }, 120_000);
+
+  beforeEach(async () => {
+    pools = await snapshots!.restore();
     const catalogServices = catalogModule.createServices(createProjectionAwarePool(pools.catalog), {});
     services = createInventoryServices(pools.inventory);
     runtime = {
@@ -197,20 +200,10 @@ describe("inventory api", () => {
       }
     });
     app.route("/api/inventory", buildInventoryApi(services));
-  });
-
-  beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await bootstrapContextDatabase(catalogModule, pools.catalog);
-    await bootstrapContextDatabase(orderingSourceModule, pools.ordering);
-    await bootstrapContextDatabase(inventoryModule, pools.inventory);
-    await catalogModule.seed?.(pools.catalog);
     await syncContextProjectionGroups(runtime, "inventory", { requiredOnly: true });
   }, 120_000);
 
-  afterAll(async () => {
-    await closeMultiContextTestPools(pools);
-  });
+  afterAll(async () => snapshots?.close());
 
   it("creates inventory items, places holds, releases holds, and projects availability", async () => {
     const locationResponse = await app.request("/api/inventory/storage-locations", {
