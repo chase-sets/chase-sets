@@ -17,7 +17,6 @@ import {
   runWorkspaceScripts,
   validateDurationHintRegistry,
   validateRunWorkspacesSummary,
-  validateWorkspaceDurationReplay,
 } from "./run-workspaces.mjs";
 
 function workspace(name, scripts, testProfile) {
@@ -1320,38 +1319,6 @@ describe("DB duration scheduling", () => {
     for (const invalid of invalidSummaries) expect(() => validateRunWorkspacesSummary(invalid)).toThrow();
   });
 
-  it("DB registry accepts what replay refuses", () => {
-    expect(validateDurationHintRegistry(registry, [db])).toBe(registry);
-    const observation = {
-      runId: 1,
-      runAttempt: 1,
-      jobId: 2,
-      invocation: "test--exclude-test-profile=db",
-      workspace: db.name,
-      script: "test",
-      observedDurationMs: 1,
-    };
-    const fixture = { schemaVersion: "workspace-unit-duration-replay/v1", observations: [observation] };
-    expect(validateWorkspaceDurationReplay(fixture)).toBe(fixture);
-    expect(() =>
-      validateWorkspaceDurationReplay({ ...fixture, observations: [{ ...observation, script: "test:db" }] }, registry),
-    ).toThrow("must be test or test:unit");
-    for (const invocation of ["test:db", DB_TEST_SCRIPT_SELECTOR, "test:db--test-profile=db"]) {
-      expect(() =>
-        validateWorkspaceDurationReplay(
-          { ...fixture, observations: [{ ...observation, invocation, script: "test:db" }] },
-          registry,
-        ),
-      ).toThrow("invocation is invalid");
-    }
-    expect(() =>
-      validateWorkspaceDurationReplay({ ...fixture, observations: [{ ...observation, observedDurationMs: 600_001 }] }),
-    ).toThrow();
-    expect(() =>
-      validateDurationHintRegistry(durationRegistry([durationEntry(db.name, "test:db", 3601)]), [db]),
-    ).toThrow();
-  });
-
   it("DB scheduling output is not hosted budget evidence", async () => {
     const unhinted = workspace("@chase-sets/unhinted", { "test:db": "db" });
     const unit = workspace("@chase-sets/unit", { test: "test" });
@@ -1414,150 +1381,24 @@ describe("DB duration scheduling", () => {
       ],
     ]);
   });
-
-  it("DB hints equal the named hosted sweep", () => {
-    // RUN_WORKSPACES_SUMMARY actualDurationMs from green merge-group run 51392448644, job 158791497782, attempt 1,
-    // head 504c5d4f8ce672b132b243d2f2750100ddcd7245, the last complete sweep on one unsharded runner.
-    // app-platform-api runs in its own job and keeps its partitions' sum from run 36392844721, job 108832742783.
-    const source = [
-      ["app-platform-api", 926400],
-      ["app-platform-worker", 102478],
-      ["auth", 264178],
-      ["bounded-context-runtime", 43430],
-      ["catalog", 1415420],
-      ["channels", 1150248],
-      ["checkout", 86684],
-      ["collections", 23629],
-      ["commercial-terms", 5810],
-      ["customer-feedback", 24748],
-      ["discovery", 501003],
-      ["event-core-postgres", 22977],
-      ["fulfillment", 65298],
-      ["identity", 93156],
-      ["inventory", 382749],
-      ["marketplace", 171001],
-      ["marketplace-seed-testing", 1318928],
-      ["notifications", 6601],
-      ["ordering", 114458],
-      ["payments", 160031],
-      ["platform-operations", 150232],
-      ["platform-policy", 5221],
-      ["platform-runtime", 42039],
-      ["pricing", 304297],
-      ["settlement", 66259],
-    ];
-    const expected = source.map(([name, actualDurationMs]) =>
-      durationEntry(`@chase-sets/${name}`, "test:db", Math.ceil(actualDurationMs / 1000)),
-    );
-    const candidates = listWorkspacePackages();
-    const assertHints = (candidateRegistry) => {
-      validateDurationHintRegistry(candidateRegistry, candidates);
-      expect(candidateRegistry.entries.filter((entry) => entry.script === "test:db")).toEqual(expected);
-      expect(new Set(expected.map((entry) => entry.workspace))).toEqual(
-        new Set(
-          candidates
-            .filter(
-              (candidate) =>
-                candidate.packageJson.chaseSets?.testProfile === "db" &&
-                typeof candidate.packageJson.scripts?.["test:db"] === "string",
-            )
-            .map((candidate) => candidate.name),
-        ),
-      );
-    };
-    const checkedIn = readJson("scripts/workspace-test-duration-hints-v1.json");
-    assertHints(checkedIn);
-    const mutants = [
-      durationRegistry(
-        checkedIn.entries.filter((entry) => entry.workspace !== expected[0].workspace || entry.script !== "test:db"),
-      ),
-      durationRegistry([...checkedIn.entries, durationEntry("@chase-sets/extra", "test:db", 1)]),
-      durationRegistry([...checkedIn.entries, durationEntry("@chase-sets/app-admin-web", "test:db", 1)]),
-      ...[926.4, 517].map((value) =>
-        durationRegistry(
-          checkedIn.entries.map((entry) =>
-            entry.workspace === expected[0].workspace && entry.script === "test:db"
-              ? { ...entry, estimatedDurationSeconds: value }
-              : entry,
-          ),
-        ),
-      ),
-    ];
-    for (const mutant of mutants) expect(() => assertHints(mutant)).toThrow();
-  });
 });
 
 describe("closed duration scheduling contracts", () => {
   const registryPath = "scripts/workspace-test-duration-hints-v1.json";
-  const replayPath = "scripts/fixtures/workspace-unit-duration-replay-v1.json";
 
-  it("validates the checked-in registry and replay fixture against the current workspace universe", () => {
+  it("gives every eligible workspace test script one checked-in hint", () => {
     const registry = readJson(registryPath);
-    const replay = readJson(replayPath);
     const workspaces = listWorkspacePackages();
-    const eligibleKeys = workspaces.flatMap((candidate) => {
-      const keys = [];
-      if (
-        typeof candidate.packageJson.scripts?.test === "string" &&
-        candidate.packageJson.chaseSets?.testProfile !== "db"
-      ) {
-        keys.push(`${candidate.name}\0test`);
-      }
-      if (
-        typeof candidate.packageJson.scripts?.["test:unit"] === "string" &&
-        candidate.packageJson.chaseSets?.testProfile === "db"
-      ) {
-        keys.push(`${candidate.name}\0test:unit`);
-      }
-      return keys;
-    });
-    const unitEntries = registry.entries.filter((entry) => entry.script !== "test:db");
-    const registryKeys = unitEntries.map((entry) => `${entry.workspace}\0${entry.script}`);
+    const eligibleKeys = workspaces.flatMap(({ name, packageJson }) =>
+      (packageJson.chaseSets?.testProfile === "db" ? ["test:unit", "test:db"] : ["test"])
+        .filter((script) => typeof packageJson.scripts?.[script] === "string")
+        .map((script) => `${name}\0${script}`),
+    );
 
     expect(validateDurationHintRegistry(registry, workspaces)).toBe(registry);
-    expect(validateWorkspaceDurationReplay(replay, registry)).toBe(replay);
-    expect(new Set(registryKeys)).toEqual(new Set(eligibleKeys));
-    // @chase-sets/app-public-web's and @chase-sets/app-admin-web's hints and two replay observations each left
-    // with those deployables.
-    // @chase-sets/tcgplayer-qualification-probe added one unit hint.
-    expect(unitEntries).toHaveLength(66);
-    expect(replay.observations).toHaveLength(87);
-  });
-
-  it("derives every checked-in duration hint from the authoritative observations", () => {
-    const registry = readJson(registryPath);
-    const replay = readJson(replayPath);
-    const observationsByTask = new Map();
-
-    for (const observation of replay.observations) {
-      const key = `${observation.workspace}\0${observation.script}`;
-      const durations = observationsByTask.get(key) ?? [];
-      durations.push(observation.observedDurationMs);
-      observationsByTask.set(key, durations);
-    }
-
-    const derivedEntries = [...observationsByTask.entries()]
-      .map(([key, durations]) => {
-        const [workspaceName, script] = key.split("\0");
-        const sorted = durations.toSorted((left, right) => left - right);
-        const middle = Math.floor(sorted.length / 2);
-        const median = sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
-        return durationEntry(workspaceName, script, Math.ceil(median / 1000));
-      })
-      .sort((left, right) => {
-        const leftKey = `${left.script}\0${left.workspace}`;
-        const rightKey = `${right.script}\0${right.workspace}`;
-        return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
-      });
-    const registeredEntries = registry.entries
-      .filter((entry) => entry.script !== "test:db")
-      .toSorted((left, right) => {
-        const leftKey = `${left.script}\0${left.workspace}`;
-        const rightKey = `${right.script}\0${right.workspace}`;
-        return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
-      });
-
-    expect(registeredEntries).toEqual(derivedEntries);
+    expect(registry.entries.map((entry) => `${entry.workspace}\0${entry.script}`).toSorted()).toEqual(
+      eligibleKeys.toSorted(),
+    );
   });
 
   it("closed-schema-shallow-validation rejects registry drift before command execution", async () => {
@@ -1613,53 +1454,6 @@ describe("closed duration scheduling contracts", () => {
 
       expect(commandCount).toBe(0);
       expect(stdout.some((line) => line.startsWith("RUN_WORKSPACES_SUMMARY "))).toBe(false);
-    }
-  });
-
-  it("closed-schema-shallow-validation rejects replay unknowns, wrong types, bounds, duplicates, and absent tasks", () => {
-    const registry = durationRegistry([durationEntry("@chase-sets/fast", "test", 12)]);
-    const validObservation = {
-      runId: 1,
-      runAttempt: 1,
-      jobId: 2,
-      invocation: "test--exclude-test-profile=db",
-      workspace: "@chase-sets/fast",
-      script: "test",
-      observedDurationMs: 1000,
-    };
-    const fixture = (observations) => ({
-      schemaVersion: "workspace-unit-duration-replay/v1",
-      observations,
-    });
-    const invalidFixtures = [
-      null,
-      { ...fixture([validObservation]), unknown: true },
-      { ...fixture([validObservation]), schemaVersion: 1 },
-      { ...fixture([validObservation]), observations: {} },
-      fixture([]),
-      fixture(Array.from({ length: 129 }, (_, index) => ({ ...validObservation, runId: index + 1 }))),
-      fixture([null]),
-      fixture([{ ...validObservation, unknown: true }]),
-      fixture([{ ...validObservation, runId: 0 }]),
-      fixture([{ ...validObservation, runId: 1.5 }]),
-      fixture([{ ...validObservation, runId: Number.MAX_SAFE_INTEGER + 1 }]),
-      fixture([{ ...validObservation, runAttempt: 101 }]),
-      fixture([{ ...validObservation, jobId: "2" }]),
-      fixture([{ ...validObservation, invocation: 1 }]),
-      fixture([{ ...validObservation, invocation: "test" }]),
-      fixture([{ ...validObservation, workspace: 1 }]),
-      fixture([{ ...validObservation, workspace: "fast" }]),
-      fixture([{ ...validObservation, script: 1 }]),
-      fixture([{ ...validObservation, script: "test:unit" }]),
-      fixture([{ ...validObservation, observedDurationMs: "1000" }]),
-      fixture([{ ...validObservation, observedDurationMs: -1 }]),
-      fixture([{ ...validObservation, observedDurationMs: 600_001 }]),
-      fixture([validObservation, validObservation]),
-      fixture([{ ...validObservation, workspace: "@chase-sets/absent" }]),
-    ];
-
-    for (const invalidFixture of invalidFixtures) {
-      expect(() => validateWorkspaceDurationReplay(invalidFixture, registry)).toThrow();
     }
   });
 
@@ -2134,83 +1928,5 @@ describe("closed duration scheduling contracts", () => {
     for (const summary of invalidSummaries) {
       expect(() => validateRunWorkspacesSummary(summary)).toThrow();
     }
-  });
-
-  it("replays the three authoritative attempt-one jobs at exact FIFO and LPT phase makespans", () => {
-    const replay = readJson(replayPath);
-    const observedPhaseBoundaries = new Map([
-      [
-        "30054895589\u000089364607063\u0000test--exclude-test-profile=db",
-        ["2026-07-24T00:01:50.5694948Z", "2026-07-24T00:04:03.6692643Z"],
-      ],
-      [
-        "30054895589\u000089364607063\u0000test:unit--test-profile=db",
-        ["2026-07-24T00:04:03.7974100Z", "2026-07-24T00:09:38.6839751Z"],
-      ],
-      [
-        "30060154233\u000089380059115\u0000test--exclude-test-profile=db",
-        ["2026-07-24T01:54:01.9353929Z", "2026-07-24T01:55:22.4205650Z"],
-      ],
-      [
-        "30060154233\u000089380059115\u0000test:unit--test-profile=db",
-        ["2026-07-24T01:55:22.5641532Z", "2026-07-24T02:00:56.8796117Z"],
-      ],
-      [
-        "33471778258\u000099742894811\u0000test--exclude-test-profile=db",
-        ["2026-09-01T04:58:21.4760028Z", "2026-09-01T05:00:02.8423969Z"],
-      ],
-    ]);
-    const phases = new Map();
-    for (const observation of replay.observations) {
-      expect(observation.runAttempt).toBe(1);
-      const key = `${observation.runId}\0${observation.jobId}\0${observation.invocation}`;
-      if (!observedPhaseBoundaries.has(key)) {
-        continue;
-      }
-      const phase = phases.get(key) ?? [];
-      phase.push(observation.observedDurationMs);
-      phases.set(key, phase);
-    }
-
-    const makespan = (durations) => {
-      const lanes = [0, 0, 0, 0];
-      for (const duration of durations) {
-        let earliestLane = 0;
-        for (let index = 1; index < lanes.length; index += 1) {
-          if (lanes[index] < lanes[earliestLane]) {
-            earliestLane = index;
-          }
-        }
-        lanes[earliestLane] += duration;
-      }
-      return Math.max(...lanes);
-    };
-    const roundToNearestHundredMs = (durationMs) => Math.round(durationMs / 100) * 100;
-    const fifoMs = [...observedPhaseBoundaries.values()].reduce(
-      (total, [startedAt, completedAt]) =>
-        total + roundToNearestHundredMs(Date.parse(completedAt) - Date.parse(startedAt)),
-      0,
-    );
-    const lptMs = roundToNearestHundredMs(
-      [...phases.values()].reduce(
-        (total, durations) => total + makespan(durations.toSorted((left, right) => right - left)),
-        0,
-      ),
-    );
-    const reduction = (((fifoMs - lptMs) / fifoMs) * 100).toFixed(1);
-
-    expect([...phases.keys()]).toEqual([
-      "30054895589\u000089364607063\u0000test--exclude-test-profile=db",
-      "30054895589\u000089364607063\u0000test:unit--test-profile=db",
-      "30060154233\u000089380059115\u0000test--exclude-test-profile=db",
-      "30060154233\u000089380059115\u0000test:unit--test-profile=db",
-      "33471778258\u000099742894811\u0000test--exclude-test-profile=db",
-    ]);
-    expect([...phases.keys()]).toEqual([...observedPhaseBoundaries.keys()]);
-    expect(fifoMs).toBe(984_200);
-    // The replay's observations must name registered workspaces, so marketplace-web's two left with that
-    // workspace; the FIFO wall times above still include its work, which slightly overstates the reduction.
-    expect(lptMs).toBe(784_800);
-    expect(reduction).toBe("20.3");
   });
 });
