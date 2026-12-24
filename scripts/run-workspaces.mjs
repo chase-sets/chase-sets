@@ -17,10 +17,6 @@ const testEnvFiles = [".env", ".env.local", ".env.test", ".env.test.local"];
 const durationHintRegistryUrl = new URL("./workspace-test-duration-hints-v1.json", import.meta.url);
 const workspacePattern = /^@chase-sets\/[a-z0-9-]+$/;
 const durationHintScripts = new Set(["test", "test:unit", "test:db"]);
-const durationInvocations = new Map([
-  ["test--exclude-test-profile=db", "test"],
-  ["test:unit--test-profile=db", "test:unit"],
-]);
 const summaryRootKeys = [
   "schemaVersion",
   "scriptName",
@@ -120,64 +116,6 @@ export function validateDurationHintRegistry(registry, workspaces) {
   }
 
   return registry;
-}
-
-export function validateWorkspaceDurationReplay(fixture, registry) {
-  assertExactKeys(fixture, ["schemaVersion", "observations"], "Workspace-duration replay fixture");
-  if (fixture.schemaVersion !== "workspace-unit-duration-replay/v1") {
-    throw new Error("Workspace-duration replay fixture schemaVersion must be workspace-unit-duration-replay/v1.");
-  }
-  if (!Array.isArray(fixture.observations) || fixture.observations.length < 1 || fixture.observations.length > 128) {
-    throw new Error("Workspace-duration replay fixture observations must contain 1 through 128 items.");
-  }
-
-  const registeredKeys = registry
-    ? new Set(registry.entries.map((entry) => `${entry.workspace}\0${entry.script}`))
-    : undefined;
-  const seenObservations = new Set();
-
-  for (const [index, observation] of fixture.observations.entries()) {
-    const label = `Workspace-duration replay fixture observations[${index}]`;
-    assertExactKeys(
-      observation,
-      ["runId", "runAttempt", "jobId", "invocation", "workspace", "script", "observedDurationMs"],
-      label,
-    );
-    assertBoundedInteger(observation.runId, 1, Number.MAX_SAFE_INTEGER, `${label}.runId`);
-    assertBoundedInteger(observation.runAttempt, 1, 100, `${label}.runAttempt`);
-    assertBoundedInteger(observation.jobId, 1, Number.MAX_SAFE_INTEGER, `${label}.jobId`);
-    if (typeof observation.invocation !== "string" || !durationInvocations.has(observation.invocation)) {
-      throw new Error(`${label}.invocation is invalid.`);
-    }
-    assertWorkspaceIdentity(observation.workspace, `${label}.workspace`);
-    if (observation.script !== "test" && observation.script !== "test:unit") {
-      throw new Error(`${label}.script must be test or test:unit.`);
-    }
-    assertBoundedInteger(observation.observedDurationMs, 0, 600_000, `${label}.observedDurationMs`);
-    if (durationInvocations.get(observation.invocation) !== observation.script) {
-      throw new Error(`${label}.invocation does not match its script.`);
-    }
-
-    const registeredKey = `${observation.workspace}\0${observation.script}`;
-    if (registeredKeys && !registeredKeys.has(registeredKey)) {
-      throw new Error(`${label} references an unregistered workspace and script.`);
-    }
-
-    const observationKey = [
-      observation.runId,
-      observation.runAttempt,
-      observation.jobId,
-      observation.invocation,
-      observation.workspace,
-      observation.script,
-    ].join("\0");
-    if (seenObservations.has(observationKey)) {
-      throw new Error(`${label} duplicates an earlier observation.`);
-    }
-    seenObservations.add(observationKey);
-  }
-
-  return fixture;
 }
 
 export function validateRunWorkspacesSummary(summary) {
