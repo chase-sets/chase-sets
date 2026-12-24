@@ -434,6 +434,21 @@ function mapAddressVerification(
   };
 }
 
+/** EasyPost's names, in lower case, for the USPS services Fulfillment asks for by another name. */
+const uspsServices: Readonly<Record<string, string>> = {
+  usps_ground_advantage: "groundadvantage",
+  usps_priority: "priority",
+  priority_express: "express",
+  media_mail: "mediamail",
+  usps_first: "first",
+  usps_first_class_mail: "first",
+};
+
+function uspsService(serviceLevel: string): string {
+  const name = serviceLevel.trim().toLowerCase();
+  return uspsServices[name] ?? name;
+}
+
 export function createEasyPostPostageLabelProvider(
   options: Readonly<{
     apiKey: string;
@@ -515,9 +530,9 @@ export function createEasyPostPostageLabelProvider(
         },
       }),
     });
-    const normalizedService = request.serviceLevel.trim().toLowerCase();
+    const service = uspsService(request.serviceLevel);
     const uspsRates = (shipment.rates ?? []).filter((rate) => rate.carrier.toLowerCase() === "usps");
-    const selectedRate = uspsRates.find((rate) => rate.service.toLowerCase() === normalizedService) ?? null;
+    const selectedRate = uspsRates.find((rate) => rate.service.toLowerCase() === service) ?? null;
 
     if (!selectedRate) {
       throw providerCapabilityError(
@@ -625,10 +640,9 @@ export function createEasyPostPostageLabelProvider(
       // Everything below is checked before /buy, so a refusal here has bought nothing.
       if (providerMode !== "test" || shipment.mode !== "test") throw liveModeError();
       if (shipment.postage_label) return mapBoughtShipment(shipment, providerMode);
-      const normalizedService = request.serviceLevel.trim().toLowerCase();
+      const service = uspsService(request.serviceLevel);
       const rate = (shipment.rates ?? []).find(
-        (candidate) =>
-          candidate.carrier.toLowerCase() === "usps" && candidate.service.toLowerCase() === normalizedService,
+        (candidate) => candidate.carrier.toLowerCase() === "usps" && candidate.service.toLowerCase() === service,
       );
       if (!rate) {
         throw providerCapabilityError(
