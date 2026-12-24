@@ -1218,6 +1218,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-fulfillment-postage-operation-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-easypost",
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-fulfillment-return-label-runner"
 version = "0.1.0"
 dependencies = [
@@ -2325,6 +2335,7 @@ dependencies = [
  "chase-sets-fulfillment-group-admission-runner",
  "chase-sets-fulfillment-order-observation-runner",
  "chase-sets-fulfillment-order-source-runner",
+ "chase-sets-fulfillment-postage-operation-runner",
  "chase-sets-fulfillment-return-label-runner",
  "chase-sets-fulfillment-return-shipment-runner",
  "chase-sets-fulfillment-shipment-email-runner",
