@@ -88,8 +88,8 @@ mod sql {
     /// numeric or a time as text.
     #[test]
     fn the_statements_are_the_incumbent_s() {
-        let incumbent = include_str!("../../../read-model/liability-reconciliation.ts")
-            .replace("\r\n", "\n");
+        let incumbent =
+            include_str!("../../../read-model/liability-reconciliation.ts").replace("\r\n", "\n");
         assert!(incumbent.contains(SNAPSHOT));
         let untyped = ["numeric", "timestamptz"]
             .iter()

@@ -46,7 +46,8 @@ async fn anything_but_a_whole_reply_is_an_error() {
     let refused = r#"{"error":{"message":"Invalid API Key"}}"#;
     let cut = "HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n{";
     let long = " ".repeat(LARGEST_REPLY + 1);
-    let elsewhere = "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/\r\nContent-Length: 0\r\n\r\n";
+    let elsewhere =
+        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/\r\nContent-Length: 0\r\n\r\n";
     for (text, error) in [
         (reply("401 Unauthorized", refused), Error::Refused(401)),
         (elsewhere.to_owned(), Error::Refused(302)),

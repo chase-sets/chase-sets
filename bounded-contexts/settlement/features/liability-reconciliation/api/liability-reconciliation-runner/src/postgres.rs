@@ -49,7 +49,14 @@ pub async fn run_liability_reconciliation(
     control: Endpoint<'_>,
     owner: &str,
 ) -> Result<JobPass, Error> {
-    run_job_fenced(&LiabilityReconciliation, interval_ms, target, control, owner).await
+    run_job_fenced(
+        &LiabilityReconciliation,
+        interval_ms,
+        target,
+        control,
+        owner,
+    )
+    .await
 }
 
 /// Public so the host's registry reads its schedule.
