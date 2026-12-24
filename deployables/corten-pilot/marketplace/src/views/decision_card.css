@@ -50,15 +50,9 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
-/* The two forms side by side while they fit, Restock beside the note; stacked on a phone. */
 .actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
+  display: grid;
   gap: var(--space-3);
-}
-.write-off {
-  flex: 1 1 16rem;
   min-width: 0;
 }
 .field {

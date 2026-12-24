@@ -125,8 +125,7 @@ export const authEnglishTranslations = {
   "auth.features.agentGrants.ui.agentGrantListPage.scope.count": "{count}",
   "auth.features.agentGrants.ui.agentGrantListPage.spend": "Spend",
   "auth.features.agentGrants.ui.agentGrantListPage.granted": "Connected",
-  "auth.features.agentGrants.ui.agentGrantListPage.no.agents.yet":
-    "No AI assistants are connected yet. Use the instructions below to connect one.",
+  "auth.features.agentGrants.ui.agentGrantListPage.no.agents.yet": "No AI assistants are connected yet.",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.title": "Connect an AI assistant",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.description":
     "Give Claude, ChatGPT, or Gemini access to your account so it can shop, sell, and track orders on your behalf.",
@@ -153,7 +152,7 @@ export const authEnglishTranslations = {
   "auth.features.agentGrants.ui.agentGrantListPage.connect.gemini.step3":
     "Sign in and approve the access Gemini asks for. It shows up below once it's connected.",
   "auth.features.agentGrants.ui.agentGrantPresentation.no.cap": "No cap",
-  "auth.features.agentGrants.ui.agentGrantPresentation.no.spend.data": "You haven't set a spending limit.",
+  "auth.features.agentGrants.ui.agentGrantPresentation.no.spend.data": "Can't pay for anything",
   "auth.features.agentGrants.ui.agentGrantPresentation.daily.spend.summary": "{spent} / {cap} daily",
   "auth.features.agentGrants.ui.agentGrantPresentation.rail.handoff.only": "Trusted checkout handoff",
   "auth.features.agentGrants.ui.agentGrantPresentation.rail.stored.pm": "Saved payment method",
@@ -162,7 +161,8 @@ export const authEnglishTranslations = {
   "auth.features.agentGrants.ui.agentGrantDetailPage.scopes": "What it can do",
   "auth.features.agentGrants.ui.agentGrantDetailPage.no.scopes": "This agent has no permissions.",
   "auth.features.agentGrants.ui.agentGrantDetailPage.spend": "Spend",
-  "auth.features.agentGrants.ui.agentGrantDetailPage.no.spend.data": "You haven't set a spending limit.",
+  "auth.features.agentGrants.ui.agentGrantDetailPage.no.spend.data":
+    "It can't pay for anything. You complete every payment yourself.",
   "auth.features.agentGrants.ui.agentGrantDetailPage.spend.today": "Today: {spent} of {cap}",
   "auth.features.agentGrants.ui.agentGrantDetailPage.spend.this.month": "This month: {spent} of {cap}",
   "auth.features.agentGrants.ui.agentGrantDetailPage.spend.per.order.cap": "Per-order limit: {cap}",
@@ -215,7 +215,7 @@ export const authEnglishTranslations = {
     "This connected agent is not available in your current account.",
   "auth.features.agentGrants.ui.agentGrantDetailPage.revoke.confirm.title": "Revoke connected agent?",
   "auth.features.agentGrants.ui.agentGrantDetailPage.revoke.confirm.description":
-    "{name} immediately loses access to your account. A purchase it has started won't go through. You can't undo this.",
+    "{name} immediately loses access to your account. You can still finish a checkout it started. You can't undo this.",
   "auth.features.agentGrants.ui.agentGrantDetailPage.cancel": "Cancel",
   "auth.features.sessions.api.route.forbidden": "Forbidden.",
   "auth.features.sessions.api.route.session.not.found": "Session not found.",

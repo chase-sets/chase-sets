@@ -38,7 +38,7 @@
   "unpriced": "Sales reported without a price: {count}",
   "unmatched_lots": "Stock lots that cannot be matched to sales because they lack an actual paid cost, a currency or a purchase date: {count}",
   "quantity_proxy": "How long your listings take to sell",
-  "quantity_proxy_description": "A forecast for what you have listed now. It isn't part of the sales money above.",
+  "quantity_proxy_description": "A forecast for what you have listed now. It's separate from your sales money.",
   "pricing_unavailable": "We can't show this forecast right now. Try again shortly.",
   "median_wait": "Typical wait to sell",
   "median_wait_days": "{days} days",

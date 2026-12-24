@@ -8,7 +8,7 @@ export const sellerCheckoutReadinessEnglishTranslations = {
   "fulfillment.shippingSetup.empty": "You haven't saved an address yet.",
   "fulfillment.shippingSetup.savedSupported": "Your shipping setup is saved. Go back to your Sell List to continue.",
   "fulfillment.shippingSetup.savedPending":
-    "Your shipping setup is saved, but shipping isn't turned on for it yet. You can't finish a sale until it is.",
+    "Your shipping setup is saved, but shipping isn't turned on for it yet. You can't finish a sale until it is. Contact support to turn it on.",
   "fulfillment.shippingSetup.loadError": "We couldn't load your shipping setup.",
   "fulfillment.shippingSetup.saveError":
     "We couldn't save your shipping setup. What you entered is still here, so you can try again.",

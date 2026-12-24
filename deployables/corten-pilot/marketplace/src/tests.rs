@@ -13072,7 +13072,7 @@ async fn the_list_shows_each_grant_and_how_to_connect_an_assistant() {
         shown.contains("Synthetic Assistant Active Permissions 3 Spend $12.50 / $50.00 daily Connected Oct 20, 2026"),
         "{shown}"
     );
-    assert!(shown.contains("https://old.example Revoked Permissions 3 Spend You haven&#39;t set a spending limit."), "{shown}");
+    assert!(shown.contains("https://old.example Revoked Permissions 3 Spend Can&#39;t pay for anything"), "{shown}");
     assert!(html.contains(r#"href="/account/agents/lpa_one""#) && html.contains(r#"href="/account/agents/lpa_old""#), "{html}");
 }
 
@@ -13083,11 +13083,11 @@ async fn a_grant_shows_its_scopes_spend_mandate_webhook_and_activity() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
     assert!(html.contains(r#"<a href="/account/agents">Connected agents</a>"#), "{html}");
-    assert!(shown.contains("You can revoke access or confirm interrupted cleanup."), "{shown}");
+    assert!(!shown.contains("interrupted cleanup"), "nothing has happened to it yet: {shown}");
     assert!(shown.contains("Catalog Read catalog - Find catalog items"), "{shown}");
     assert!(shown.contains("Orders Read orders - Read order and purchase history"), "{shown}");
     assert!(!shown.contains("made:up"), "a scope Auth does not know is not listed");
-    assert!(shown.contains("Today: $12.50 of $50.00 This month: $30.00 of No cap Per-order limit: $25.00"), "{shown}");
+    assert!(shown.contains("Today: $12.50 of $50.00 This month: $30.00 Per-order limit: $25.00"), "{shown}");
     assert!(
         html.contains(r#"name="max_per_order_amount" value="25.00""#)
             && html.contains(r#"name="daily_cap_amount" value="50.00""#),
@@ -13112,7 +13112,8 @@ async fn a_grant_shows_its_scopes_spend_mandate_webhook_and_activity() {
     assert_eq!(status, StatusCode::OK, "Auth keeping no activity is not a failed page: {html}");
     let shown = text(&html);
     assert!(
-        shown.contains("Activity is not available yet.") && shown.contains("You haven&#39;t set a spending limit."),
+        shown.contains("Activity is not available yet.")
+            && shown.contains("It can&#39;t pay for anything. You complete every payment yourself."),
         "{shown}"
     );
     assert!(!shown.contains("You can revoke access"), "no revoke state while revocation is not an attempt");

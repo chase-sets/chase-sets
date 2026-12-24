@@ -86,6 +86,7 @@ async function listed(page) {
 
   // A decision sent for a version the API no longer has.
   const writeOff = card.locator('form[action$="/write-off"]');
+  await card.locator("summary", { hasText: "Write off" }).click();
   await writeOff.getByLabel("Damage note").fill("smoke: stale version");
   await writeOff.locator('input[name="expected_version"]').evaluate((input) => {
     input.value = "999";

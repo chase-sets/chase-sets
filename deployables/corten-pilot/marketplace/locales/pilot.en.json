@@ -1781,6 +1781,10 @@
     "amount_invalid": "Enter an amount such as 12.50, or leave it empty for no cap.",
     "webhook_invalid": "Enter an HTTPS callback URL.",
     "grant_revoked": "This connection is revoked, so it cannot be changed.",
+    "spent_today": "Today: {spent}",
+    "spent_this_month": "This month: {spent}",
+    "spent_daily": "{spent} today",
+    "limits_about": "These limits will apply when agents can pay for you. They don’t limit offers.",
     "mandate_unsupported": "Spending limits aren’t available yet.",
     "activity_unavailable": "Activity is not available yet.",
     "failed": "The change could not be confirmed. The connection is shown as it is now."

@@ -6,7 +6,7 @@
   "retry": "Try again",
   "empty": "You haven't saved an address yet.",
   "saved_supported": "Your shipping setup is saved. Go back to your Sell List to continue.",
-  "saved_pending": "Your shipping setup is saved, but shipping isn't turned on for it yet. You can't finish a sale until it is.",
+  "saved_pending": "Your shipping setup is saved, but shipping isn't turned on for it yet. You can't finish a sale until it is. Contact support to turn it on.",
   "load_error": "We couldn't load your shipping setup.",
   "save_error": "We couldn't save your shipping setup. What you entered is still here, so you can try again.",
   "invalid": "Check your address and shipping label choice, then try again.",
@@ -20,6 +20,6 @@
   "label_preference": "Shipping labels",
   "save": "Save shipping setup",
   "saving": "Saving shipping setup",
-  "label_prepaid": "Get a prepaid label",
+  "label_prepaid": "Use prepaid labels",
   "label_later": "Decide later"
 }

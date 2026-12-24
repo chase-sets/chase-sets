@@ -431,7 +431,7 @@ pub const SELL_CHECKOUT: &[Component] = &[SellCheckoutPage, PhoneSummary];
 pub const DESK: &[Component] = &[DeskPage, platform::ui::stats::Stats, EmptyState];
 
 /// Channel sale proceeds turnaround by currency (`/account/desk/turnaround`).
-pub const TURNAROUND: &[Component] = &[TurnaroundPage];
+pub const TURNAROUND: &[Component] = &[Fold, TurnaroundPage];
 
 /// The Seller Desk's money page (`/account/desk/money`). A balance correction's breakdown is drawn
 /// open (corten-ui's `dialog::modalClosedBy`).
