@@ -123,7 +123,8 @@ pub fn SessionsPage<'a>(p: Pilot, viewer: &'a Viewer, screen: &'a ListScreen) ->
             back={to_account(viewer, p)}
         />
         if screen.sessions.is_empty() {
-            <EmptyState title={p.account_pages_sessions_none()}>
+            // The API counts the lapsed sessions this page leaves out, so others may be on another page.
+            <EmptyState title={if screen.paged() { p.account_pages_sessions_none_here() } else { p.account_pages_sessions_none() }}>
                 <a class={outline()} href={&screen.other_href()}>{other}</a>
             </EmptyState>
         } else {

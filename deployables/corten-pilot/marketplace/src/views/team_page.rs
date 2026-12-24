@@ -45,7 +45,8 @@ fn user_label(m: &Membership) -> &str {
 }
 
 /// What the reader may do with the team: nothing without `memberships.manage`, and nothing to someone
-/// whose role is above theirs, which Identity would refuse.
+/// whose role is above theirs. Identity refuses only giving a role above one's own, so the page does
+/// not offer the rest.
 #[derive(Clone, Copy)]
 struct May<'a> {
     manage: bool,
@@ -330,7 +331,8 @@ fn RemovedCard<'a>(p: Pilot, member: &'a Membership, may: May<'a>, said: &'a Sai
 }
 
 /// An invitation nobody has answered: its role and how long its link works, with Send again and
-/// Cancel. One past its expiry can only be cancelled: Identity sends no expired one again.
+/// Cancel. One past its expiry has neither: Identity refuses both, and takes a new invitation to the
+/// same email.
 #[component(css = TeamPage)]
 fn InvitationCard<'a>(p: Pilot, invitation: &'a Invitation, may: May<'a>, said: &'a Said) -> impl Render {
     let f = TeamInput::FIELDS;
@@ -358,9 +360,8 @@ fn InvitationCard<'a>(p: Pilot, invitation: &'a Invitation, may: May<'a>, said: 
                     {p.account_pages_team_expired_about()}
                 }
             </p>
-            if may.act_on(&invitation.role_key) {
+            if open && may.act_on(&invitation.role_key) {
                 <RecordActions>
-                    if open {
                         <form method="post" action={url::Team::default()}>
                             <input type="hidden" name={f.intent} value="resend-invitation">
                             <input type="hidden" name={f.invitation_id} value={id}>
@@ -373,7 +374,6 @@ fn InvitationCard<'a>(p: Pilot, invitation: &'a Invitation, may: May<'a>, said: 
                                 {p.account_pages_team_send_again()}
                             </button>
                         </form>
-                    }
                     <AskFirst id={&dialog} label={p.account_pages_team_cancel()} />
                 </RecordActions>
                 <ConfirmDialog
