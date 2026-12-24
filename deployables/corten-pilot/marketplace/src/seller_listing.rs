@@ -254,15 +254,17 @@ async fn render(
     }
     let screen = ListingScreen { listing, fees, edits, recovery, naming: naming.map(str::to_owned) };
     let title = screen.listing.item_title.clone().unwrap_or_else(|| screen.listing.catalog_catalog_item_id.clone());
-    let view = html! { <views::SellerListingPage
-        t={t}
-        p={req.t()}
-        r={req.t()}
-        s={req.t()}
-        id={id}
-        screen={&screen}
-        manage={viewer.actor.can(LISTINGS_MANAGE)}
-    /> };
+    let view = html! {
+        <views::SellerListingPage
+            t={t}
+            p={req.t()}
+            r={req.t()}
+            s={req.t()}
+            id={id}
+            screen={&screen}
+            manage={viewer.actor.can(LISTINGS_MANAGE)}
+        />
+    };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={&title} head={()}>{view}</Layout>
     };

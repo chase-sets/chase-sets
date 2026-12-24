@@ -818,7 +818,11 @@ pub fn page<'a>(
             <Notice text={p.load_pending()} />
         }
         // The first location is the only thing to do here; after that, adding one more is not.
-        <Fold title={t.page_create_location()} note={None} open={(cards.is_empty() && !screen.pending) || !create.errors.is_empty()}>
+        <Fold
+            title={t.page_create_location()}
+            note={None}
+            open={(cards.is_empty() && !screen.pending) || !create.errors.is_empty()}
+        >
             <CreateForm t={t} p={p} viewer={viewer} draft={&create} enabled={enabled} />
         </Fold>
         if !cards.is_empty() {
