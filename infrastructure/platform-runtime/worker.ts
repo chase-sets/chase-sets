@@ -2040,7 +2040,7 @@ export function createProjectionGroupWorkerRunner(
         ...context,
         // A tail with no events for this group is saved at once. Left unsaved, it reads as
         // backlog, so the loop leases and runs the group again until the save is due.
-        settleIdleCheckpoints: true,
+        settleIdleCheckpoints: context?.settleIdleCheckpoints ?? true,
         idleInTransactionSessionTimeoutMs:
           context?.idleInTransactionSessionTimeoutMs ?? idleInTransactionSessionTimeoutMs,
       };

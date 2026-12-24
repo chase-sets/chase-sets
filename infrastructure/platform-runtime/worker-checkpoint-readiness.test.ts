@@ -72,7 +72,7 @@ describe("polling-path checkpoint readiness", () => {
     await expect(runner.runOnce()).resolves.toMatchObject({ processed: 20 });
   });
 
-  it("saves the checkpoint of an idle tail on every polling pass", async () => {
+  it("saves the checkpoint of an idle tail on every polling pass unless told not to", async () => {
     const contexts: unknown[] = [];
     const projection = checkoutProjection({ position: 120n, headPosition: 120n });
     const [subscription] = projection.group.subscriptionRunners;
@@ -91,10 +91,12 @@ describe("polling-path checkpoint readiness", () => {
 
     await runner.runOnce();
     await runner.runOnce({ ownerId: "worker-a", fencingToken: "1" });
+    await runner.runOnce({ settleIdleCheckpoints: false });
 
     expect(contexts).toEqual([
       expect.objectContaining({ settleIdleCheckpoints: true }),
       expect.objectContaining({ settleIdleCheckpoints: true, ownerId: "worker-a", fencingToken: "1" }),
+      expect.objectContaining({ settleIdleCheckpoints: false }),
     ]);
   });
 });
