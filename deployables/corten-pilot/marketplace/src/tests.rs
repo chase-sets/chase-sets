@@ -25865,7 +25865,8 @@ const CHANNELS_SCREEN: &str = "/account/channels";
 /// other with a 409; Activate makes it active. Every write answers with a receipt. Three publication summaries, and `conn_active`'s
 /// publication (`channel_publication_api`). `conn_active`'s manual sync has run `run_1` composed
 /// at revision 2 (`manual_sync_api`); `conn_pending`'s is unavailable, and `conn_idle`, `conn_unknown` and
-/// `conn_recovery` have no run in progress.
+/// `conn_recovery` have no run in progress. `conn_uploading`'s file is downloaded and `conn_confirming`'s
+/// is uploaded and waiting to be checked.
 fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<Response> {
     let path = uri.path();
     if !path.starts_with("/api/channels/") {
@@ -25907,6 +25908,8 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
         | "conn_idle"
         | "conn_unknown"
         | "conn_recovery"
+        | "conn_uploading"
+        | "conn_confirming"
         | "conn_sales_on"
         | "conn_to_check"
         | "conn_sales_wrong"
@@ -26508,6 +26511,32 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
             }))
             .into_response()
         }
+        // The steps after the download: the file is with the seller, then uploaded and waiting to be checked.
+        ("GET", "conn_uploading" | "conn_confirming", "") => {
+            let uploaded = id == "conn_confirming";
+            Json(json!({
+                "inboundCoverage": { "state": "dark", "reason": "inbound-authority-revoked" },
+                "run": { "runId": "run_1", "revision": 3, "state": if uploaded { "awaiting-verification" } else { "claimed" },
+                         "leaseExpiresAt": "2026-10-30T12:30:00.000Z",
+                         "uploadAttemptedAt": if uploaded { json!("2026-10-30T12:05:00.000Z") } else { Value::Null } },
+                "actions": if uploaded {
+                    json!(["ingest-staged", "verify"])
+                } else {
+                    json!(["record-upload-attempt", "record-validation-cancellation", "release"])
+                },
+                "requestedListingCount": 1200,
+                "composedListingCount": 1150,
+                "attentionReason": null,
+                "stagedStatus": null,
+                "verificationCandidate": if uploaded {
+                    json!({ "snapshotId": "cis_7", "snapshotGeneration": 7, "parsedRowCount": 4210,
+                            "capturedAt": "2026-10-30T12:10:00.000Z", "ingestedAt": "2026-10-30T12:10:05.000Z" })
+                } else {
+                    Value::Null
+                },
+            }))
+            .into_response()
+        }
         ("GET", id, "") if id != "conn_pending" => Json(json!({
             "connection": { "connectionId": id, "providerKey": "tcgplayer", "environment": "sandbox", "status": "active" },
             "inboundCoverage": { "state": "dark", "reason": "no-inbound-authority" },
@@ -26568,6 +26597,14 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
             "probe": { "fileName": "staged.csv", "byteSize": 64, "logicalRows": 12,
                        "headerSha256": "ab".repeat(32), "observedAt": "2026-10-30T12:00:00.000Z" },
             "outcome": { "kind": "ingested", "snapshotId": "cis_1", "snapshotGeneration": 4, "parsedRowCount": 12 },
+        }))
+        .into_response(),
+        // A Live export whose columns are not TCGplayer's: Channels' refusal, as a receipt.
+        ("POST", _, "/ingest") if query == "surface=live" => Json(json!({
+            "surface": "live",
+            "probe": { "fileName": "edited.csv", "byteSize": 64, "logicalRows": 12,
+                       "headerSha256": "ab".repeat(32), "observedAt": "2026-10-30T12:00:00.000Z" },
+            "outcome": { "kind": "refused", "reason": "header-mismatch" },
         }))
         .into_response(),
         _ => refusal(StatusCode::BAD_REQUEST, "invalid-input", "invalid-input"),
@@ -28732,22 +28769,21 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(CONNECTION, Some("channeler"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    let words = text(&html);
+    let words = text(&html).replace("&#39;", "'");
     for said in [
         "Manual TCGplayer sync",
         "Ready to download",
-        "Inbound sales visibility is dark",
-        "Requested listings 3",
-        "Composed listings 2",
-        "Lease remaining 1m 30s",
-        "Lease expires 2026-10-30T12:30:00.000Z",
+        "Chase Sets can't see your TCGplayer sales",
+        "Listings with changes 3",
+        "Listings in the file 2",
+        "Finish by Oct 30, 2026",
     ] {
         assert!(words.contains(said), "{said}: {words}");
     }
     assert!(html.contains(r#"action="/account/channels/conn_active/manual-sync/download""#), "{html}");
     assert!(html.contains(r#"name="runId" value="run_1""#) && html.contains(r#"name="expectedRevision" value="2""#));
     assert!(html.contains(r#"action="/account/channels/conn_active?do=ingest" enctype="multipart/form-data""#), "{html}");
-    assert!(words.contains("Ingest Staged export") && !words.contains("Ingest Live export"), "Channels' actions only: {words}");
+    assert!(words.contains("Send Staged export") && !words.contains("Send Live export"), "Channels' actions only: {words}");
     assert!(
         words.contains("Staged: changes were proven")
             && words.contains("A Staged read checks at most 100,000 listings or a 16 MiB inventory export"),
@@ -28760,13 +28796,13 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
     assert!(unfolded, "a run in progress opens the disclosure: {html}");
     assert_eq!(text(head), "Manual TCGplayer sync Ready to download", "{head}");
     assert!(
-        text(folded).replace("&#39;", "'").starts_with(&format!("{MANUAL_FALLBACK} Download the exact Staged batch")),
+        text(folded).replace("&#39;", "'").starts_with(&format!("{MANUAL_FALLBACK} Download a file of your changes")),
         "{folded}"
     );
     assert!(
         folded.contains(r#"action="/account/channels/conn_active/manual-sync/download""#)
             && folded.contains(r#"action="/account/channels/conn_active?do=ingest" enctype="multipart/form-data""#)
-            && text(folded).contains("Lease remaining 1m 30s"),
+            && text(folded).contains("Pause listings and download the file"),
         "{folded}"
     );
     assert_eq!(text(tail), "", "nothing of the panel follows its disclosure: {tail}");
@@ -28802,7 +28838,7 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
         pilot.send(post(&download, "channeler", "intent=download&runId=run_1&expectedRevision=1", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(headers[header::CONTENT_TYPE].to_str().unwrap().starts_with("text/html"), "{headers:?}");
-    assert!(text(&html).contains("Manual sync action failed Reload the current run state"), "{html}");
+    assert!(text(&html).replace("&#39;", "'").contains("We couldn't confirm that step Reload this page"), "{html}");
     // Without a run there is nothing to download: the connection, saying the action was not valid.
     let (status, _, html) = pilot.send(post(&download, "channeler", "intent=download", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
@@ -28811,18 +28847,18 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
     let write = format!("{CONNECTION}/manual-sync");
     let (status, _, html) = pilot.send(post(&write, "channeler", "intent=compose", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Ingest a newer Staged export first"), "{html}");
+    assert!(text(&html).contains("Send a newer Staged export first"), "{html}");
     let (status, headers, _) =
         pilot.send(post(&write, "channeler", "intent=release&runId=run_1&expectedRevision=2", false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(headers[header::LOCATION], CONNECTION);
     let (status, _, html) = pilot.send(post(&write, "channeler", "intent=delete&runId=run_1&expectedRevision=2", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("That manual sync action is not available."), "{html}");
+    assert!(text(&html).replace("&#39;", "'").contains("That step isn't available right now."), "{html}");
     let (status, _, html) =
         pilot.send(post(&write, "channeler", "intent=verify&runId=run_1&expectedRevision=2&numberOfProducts=many", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Manual sync action failed"), "{html}");
+    assert!(text(&html).replace("&#39;", "'").contains("We couldn't confirm that step"), "{html}");
 
     // An ingest, the connection's `ingest` post, draws the connection with Channels' receipt.
     let csv: &[u8] = b"TCGplayer Id,Quantity\nseed-1,1\n";
@@ -28835,8 +28871,11 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
     let (status, _, html) = pilot.send(ingest).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let words = text(&html);
-    assert!(words.contains("Staged export ingested Snapshot cis_1 · generation 4 · 12 rows"), "{words}");
-    assert!(words.contains("File staged.csv") && words.contains("Logical rows 12"), "{words}");
+    assert!(words.contains("Staged export received Rows read: 12 File: staged.csv"), "{words}");
+    // Nothing Channels keeps for itself is on the page: a snapshot's id, a digest, a lease.
+    for internal in ["cis_1", "SHA-256", "generation", "Snapshot", "Lease", "clamp", "Ingest"] {
+        assert!(!words.contains(internal), "{internal}: {words}");
+    }
     let sent = pilot
         .stand
         .calls
@@ -28859,21 +28898,21 @@ async fn a_connections_manual_sync_is_folded_away_unless_the_seller_needs_it() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let (head, unfolded, folded, tail) = manual_fold(&html);
     assert!(!unfolded, "closed when the seller does not need it: {html}");
-    assert_eq!(text(head), "Manual TCGplayer sync No manual run", "{head}");
+    assert_eq!(text(head), "Manual TCGplayer sync Nothing in progress", "{head}");
     assert!(!head.contains("<form") && !head.contains("<details"), "{head}");
     assert_eq!(text(tail), "", "nothing of the panel follows its disclosure: {tail}");
     let words = text(folded).replace("&#39;", "'");
-    assert!(words.starts_with(&format!("{MANUAL_FALLBACK} Download the exact Staged batch")), "{words}");
-    assert!(words.contains("Inbound sales visibility is live") && words.contains("Requested listings 0"), "{words}");
+    assert!(words.starts_with(&format!("{MANUAL_FALLBACK} Download a file of your changes")), "{words}");
+    assert!(words.contains("The Chase Sets extension is connected") && words.contains("Listings with changes 0"), "{words}");
     // Its forms are in the page all the same, so opening it and posting one needs no script.
     assert!(folded.contains("<form") && folded.contains(r#"action="/account/channels/conn_idle/manual-sync""#), "{folded}");
-    assert!(folded.contains(r#"name="intent" value="compose""#) && words.contains("Compose Staged batch"), "{folded}");
+    assert!(folded.contains(r#"name="intent" value="compose""#) && words.contains("Prepare the file"), "{folded}");
     assert_eq!(
         folded.matches(r#"action="/account/channels/conn_idle?do=ingest" enctype="multipart/form-data""#).count(),
         2,
         "{folded}"
     );
-    assert!(words.contains("Ingest Live export") && words.contains("Ingest Staged export"), "{words}");
+    assert!(words.contains("Send Live export") && words.contains("Send Staged export"), "{words}");
     // The page says the fallback's words once.
     assert_eq!(text(&html).replace("&#39;", "'").matches(MANUAL_FALLBACK).count(), 1, "{html}");
 
@@ -28881,13 +28920,13 @@ async fn a_connections_manual_sync_is_folded_away_unless_the_seller_needs_it() {
     let (_, _, html) = pilot.send(get(idle, Some("channel_reader"))).await;
     let (_, unfolded, folded, _) = manual_fold(&html);
     assert!(!unfolded && !folded.contains("<form"), "{html}");
-    assert!(text(folded).contains("Inbound sales visibility is live"), "{folded}");
+    assert!(text(folded).contains("The Chase Sets extension is connected"), "{folded}");
 
     // A write's answer opens it: Compose, refused for want of a newer Staged export, says so in view.
     let (status, _, html) = pilot.send(post(&format!("{idle}/manual-sync"), "channeler", "intent=compose", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     let (_, unfolded, folded, _) = manual_fold(&html);
-    assert!(unfolded && text(folded).contains("Ingest a newer Staged export first"), "{html}");
+    assert!(unfolded && text(folded).contains("Send a newer Staged export first"), "{html}");
     // So does an ingest's receipt.
     let csv: &[u8] = b"TCGplayer Id,Quantity\nseed-1,1\n";
     let ingest = post_multipart(
@@ -28899,16 +28938,16 @@ async fn a_connections_manual_sync_is_folded_away_unless_the_seller_needs_it() {
     let (status, _, html) = pilot.send(ingest).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let (_, unfolded, folded, _) = manual_fold(&html);
-    assert!(unfolded && text(folded).contains("Staged export ingested Snapshot cis_1"), "{html}");
+    assert!(unfolded && text(folded).contains("Staged export received Rows read: 12"), "{html}");
     // Reading the connection again, with nothing just written, it is closed again.
     let (_, _, html) = pilot.send(get(idle, Some("channeler"))).await;
     assert!(!manual_fold(&html).1, "{html}");
 
     // Attention Channels raises on a run that is over opens it: an outcome it does not know, and an
-    // inbound clamp to recover. Neither run is in progress, so neither counts a lease down.
+    // inbound clamp to recover. Neither run is in progress, so neither says when to finish by.
     for (id, badge, shown) in [
-        ("conn_unknown", "Application unknown", "Compose Staged batch"),
-        ("conn_recovery", "Recovery", "Inbound clamp recovery needs review"),
+        ("conn_unknown", "Not confirmed", "Prepare the file"),
+        ("conn_recovery", "Needs a check", "Check your listings before you rely on them being for sale."),
     ] {
         let (status, _, html) = pilot.send(get(&format!("/account/channels/{id}"), Some("channeler"))).await;
         assert_eq!(status, StatusCode::OK, "{id}: {html}");
@@ -28916,8 +28955,53 @@ async fn a_connections_manual_sync_is_folded_away_unless_the_seller_needs_it() {
         assert!(unfolded, "{id}: attention opens the disclosure: {html}");
         assert_eq!(text(head), format!("Manual TCGplayer sync {badge}"), "{id}: {head}");
         let words = text(folded);
-        assert!(words.contains(shown) && !words.contains("Lease remaining"), "{id}: {words}");
+        assert!(words.contains(shown) && !words.contains("Finish by"), "{id}: {words}");
     }
+}
+
+#[tokio::test]
+async fn a_manual_sync_says_what_to_do_at_each_step_and_why_a_file_was_refused() {
+    let pilot = Pilot::new().await;
+    let page = |html: &str| text(html).replace("&#39;", "'");
+    // The file is with the seller: one field for its name, three answers, and when to finish by.
+    let (status, _, html) = pilot.send(get("/account/channels/conn_uploading", Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let (_, unfolded, folded, _) = manual_fold(&html);
+    let words = page(folded);
+    assert!(unfolded, "{html}");
+    for said in [
+        "The Chase Sets extension is no longer connected.",
+        "Listings with changes 1,200",
+        "Listings in the file 1,150",
+        "Finish by Oct 30, 2026",
+        "Name of the file you uploaded",
+        "I uploaded the file",
+        "I cancelled the upload at TCGplayer",
+        "I didn't upload it",
+    ] {
+        assert!(words.contains(said), "{said}: {words}");
+    }
+    // Uploaded: no time limit is left to act on, and the check is made against the export received.
+    let (_, _, html) = pilot.send(get("/account/channels/conn_confirming", Some("channeler"))).await;
+    let (head, _, folded, _) = manual_fold(&html);
+    let words = page(folded);
+    assert_eq!(text(head), "Manual TCGplayer sync Confirm the upload", "{head}");
+    assert!(words.contains("Uploaded Oct 30, 2026") && !words.contains("Finish by"), "{words}");
+    assert!(words.contains("Rows 4,210") && words.contains("Check the update"), "{words}");
+    assert!(folded.contains(r#"name="verificationSnapshotId" value="cis_7""#) && !words.contains("cis_7"), "{folded}");
+
+    // A refused file is said in words, not in Channels' reason.
+    let ingest = post_multipart(
+        &format!("{CONNECTION}?do=ingest"),
+        "channeler",
+        &[("surface", "live")],
+        &[("export", "edited.csv", "text/csv", b"Not,TCGplayer\n1,2\n")],
+    );
+    let (status, _, html) = pilot.send(ingest).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let words = page(&html);
+    assert!(words.contains("We couldn't use that file Nothing was saved. The columns don't match this export."), "{words}");
+    assert!(words.contains("File: edited.csv") && !words.contains("header-mismatch"), "{words}");
 }
 
 #[tokio::test]
