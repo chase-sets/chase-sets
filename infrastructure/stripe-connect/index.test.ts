@@ -1555,6 +1555,140 @@ describe("money movement adapters", () => {
     });
   });
 
+  describe("looks for what an earlier payout attempt created", () => {
+    const lookup = {
+      payoutId: "pyo_123" as never,
+      accountId: "acc_seller" as never,
+      providerReference: "acct_v1",
+      amount: "12.21",
+      currencyCode: "usd",
+    } as const;
+    const transfer = {
+      id: "tr_123",
+      amount: 1221,
+      amount_reversed: 0,
+      reversed: false,
+      currency: "usd",
+      destination: "acct_v1",
+      metadata: { payout_id: "pyo_123" },
+    };
+    const payout = { id: "po_123", amount: 1221, currency: "usd", status: "in_transit" };
+    const marked = { ...payout, metadata: { payout_id: "pyo_123" } };
+
+    function adapterAnswering(...answers: readonly Response[]) {
+      const calls: Array<{ method: string; url: string; stripeAccount: string | null }> = [];
+      const remaining = [...answers];
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push({
+          method: init?.method ?? "GET",
+          url: decodeURIComponent(String(input)),
+          stripeAccount: new Headers(init?.headers).get("Stripe-Account"),
+        });
+        return remaining.shift()!;
+      });
+      const adapter = createStripeConnectMoneyMovementGateway({
+        secretKey: "sk_test_SYNTHETIC",
+        webhookSecret: "whsec_SYNTHETIC",
+        apiBaseUrl: "https://stripe.test",
+      });
+      return { adapter, calls };
+    }
+
+    it("finds the one transfer made for the payout by its transfer group", async () => {
+      const { adapter, calls } = adapterAnswering(Response.json({ data: [transfer], has_more: false }));
+
+      await expect(adapter.findPlatformTransferForPayout(lookup)).resolves.toEqual({
+        outcome: "found",
+        providerTransferReference: "tr_123",
+        providerStatus: "created",
+      });
+      expect(calls).toEqual([
+        {
+          method: "GET",
+          url: "https://stripe.test/v1/transfers?transfer_group=payout:pyo_123&limit=100",
+          stripeAccount: null,
+        },
+      ]);
+    });
+
+    it("reports no transfer only when the complete list is empty", async () => {
+      const { adapter } = adapterAnswering(Response.json({ data: [], has_more: false }));
+
+      await expect(adapter.findPlatformTransferForPayout(lookup)).resolves.toEqual({ outcome: "none" });
+    });
+
+    it.each([
+      ["the list is cut short", { data: [], has_more: true }],
+      ["the list is missing", {}],
+      ["two transfers carry the marker", { data: [transfer, { ...transfer, id: "tr_124" }], has_more: false }],
+      ["the transfer is for another payout", { data: [{ ...transfer, metadata: {} }], has_more: false }],
+      ["the transfer went to another account", { data: [{ ...transfer, destination: "acct_x" }], has_more: false }],
+      ["the transfer is for another amount", { data: [{ ...transfer, amount: 1220 }], has_more: false }],
+      ["the transfer was returned", { data: [{ ...transfer, amount_reversed: 1221 }], has_more: false }],
+      ["the transfer is marked reversed", { data: [{ ...transfer, reversed: true }], has_more: false }],
+    ])("leaves the transfer unclear when %s", async (_case, body) => {
+      const { adapter } = adapterAnswering(Response.json(body));
+
+      await expect(adapter.findPlatformTransferForPayout(lookup)).resolves.toMatchObject({ outcome: "unclear" });
+    });
+
+    it("does not answer when Stripe refuses the transfer list", async () => {
+      const { adapter } = adapterAnswering(Response.json({ error: { message: "Try again." } }, { status: 503 }));
+
+      await expect(adapter.findPlatformTransferForPayout(lookup)).rejects.toThrow("Try again.");
+    });
+
+    it("finds the one payout carrying the payout's marker among the account's payouts since the attempt", async () => {
+      const { adapter, calls } = adapterAnswering(
+        Response.json({ data: [{ ...payout, id: "po_other", metadata: { payout_id: "pyo_other" } }], has_more: true }),
+        Response.json({ data: [marked, { ...payout, id: "po_unmarked" }], has_more: false }),
+      );
+
+      await expect(
+        adapter.findConnectedAccountPayoutForPayout({ ...lookup, createdSince: "2026-04-01T00:00:00.000Z" }),
+      ).resolves.toEqual({ outcome: "found", providerPayoutReference: "po_123", providerStatus: "in_transit" });
+      expect(calls).toEqual([
+        {
+          method: "GET",
+          url: "https://stripe.test/v1/payouts?created[gte]=1775001600&limit=100",
+          stripeAccount: "acct_v1",
+        },
+        {
+          method: "GET",
+          url: "https://stripe.test/v1/payouts?created[gte]=1775001600&limit=100&starting_after=po_other",
+          stripeAccount: "acct_v1",
+        },
+      ]);
+    });
+
+    it("reports no payout only when every page was read and none carries the marker", async () => {
+      const { adapter } = adapterAnswering(
+        Response.json({ data: [{ ...payout, id: "po_unmarked" }], has_more: false }),
+      );
+
+      await expect(
+        adapter.findConnectedAccountPayoutForPayout({ ...lookup, createdSince: "2026-04-01T00:00:00.000Z" }),
+      ).resolves.toEqual({ outcome: "none" });
+    });
+
+    it.each([
+      ["the list is missing", [{}]],
+      ["a page cannot be continued", [{ data: [], has_more: true }]],
+      ["two payouts carry the marker", [{ data: [marked, { ...marked, id: "po_124" }], has_more: false }]],
+      ["the payout is for another amount", [{ data: [{ ...marked, amount: 1220 }], has_more: false }]],
+      [
+        "there are more pages than a lookup reads",
+        Array.from({ length: 10 }, () => ({ data: [payout], has_more: true })),
+      ],
+    ])("leaves the payout unclear when %s", async (_case, pages) => {
+      const { adapter } = adapterAnswering(...pages.map((page) => Response.json(page)));
+
+      await expect(
+        adapter.findConnectedAccountPayoutForPayout({ ...lookup, createdSince: "2026-04-01T00:00:00.000Z" }),
+      ).resolves.toMatchObject({ outcome: "unclear" });
+    });
+  });
+
   it("Stripe adapter creates embedded payout account management sessions", async () => {
     const calls: Array<{ input: string; init?: RequestInit }> = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
