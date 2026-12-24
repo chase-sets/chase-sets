@@ -141,14 +141,12 @@ export function buildFeedbackAttentionDigest(
   }
   let capped = false;
   const selectedGroups = [...groups.entries()]
-    .sort(([left], [right]) => left.localeCompare(right))
+    .sort(([left], [right]) => compareText(left, right))
     .map(([groupKey, grouped]) => {
       const sorted = grouped.sort((left, right) => {
         const priority = priorityWeight(right.priority) - priorityWeight(left.priority);
         return (
-          priority ||
-          (left.dueAt ?? "9999").localeCompare(right.dueAt ?? "9999") ||
-          left.caseId.localeCompare(right.caseId)
+          priority || compareText(left.dueAt ?? "9999", right.dueAt ?? "9999") || compareText(left.caseId, right.caseId)
         );
       });
       const selected = sorted.slice(0, maxItems);
@@ -169,6 +167,11 @@ export function buildFeedbackAttentionDigest(
     capped,
     groups: selectedGroups,
   };
+}
+
+// Not `localeCompare`: the native digest has to reach the same order without the worker's collation.
+function compareText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function priorityWeight(priority: FeedbackCasePriority): number {

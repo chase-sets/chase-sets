@@ -1,0 +1,876 @@
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { expect, it } from "vitest";
+import {
+  bootstrapContextDatabase,
+  createProjectionAwarePool,
+  createSubscriptionRunner,
+} from "@chase-sets/bounded-context-runtime";
+import {
+  closeMultiContextTestPools,
+  createMultiContextTestPools,
+} from "@chase-sets/bounded-context-runtime/test-support";
+import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import {
+  createPostgresEventStore,
+  withPgTransaction,
+  type PgQueryable,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
+import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import type { JsonObject } from "@chase-sets/primitives/json";
+import type { EventId } from "@chase-sets/primitives/typed-ids";
+import {
+  createPostgresPlatformControlPlane,
+  platformControlPlaneSchemaSql,
+} from "@chase-sets/platform-runtime/control-plane";
+import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
+import { module as platformOperations } from "../../../index";
+import {
+  decideSupportRequest,
+  evolveSupportRequest,
+  initialSupportRequestState,
+  type SupportRequestCommand,
+  type SupportRequestState,
+} from "../domain/domain";
+import { supportFlowCatalog } from "../domain/flow-catalog";
+import { normalizeRemedyAuthorization } from "../domain/remedy";
+
+const name = "support_request_deadline_sweep_runner_parity";
+const job = "platform-operations.support-request-deadline-sweep";
+const projection = "support-request-projection";
+const channel = "platform_event_store_commits";
+const intervalMs = 300_000;
+const roles = ["support_deadlines_target_writer", "support_deadlines_lease_writer"] as const;
+const schemas = [
+  "support_deadlines_native",
+  "support_deadlines_control",
+  "support_deadlines_incumbent",
+  "incumbent_control",
+] as const;
+
+function configuration() {
+  const url = process.env.SUPPORT_REQUEST_DEADLINE_SWEEP_RUNNER_URL,
+    marker = process.env.SUPPORT_REQUEST_DEADLINE_SWEEP_RUNNER_MARKER,
+    binary = process.env.SUPPORT_REQUEST_DEADLINE_SWEEP_RUNNER_BINARY,
+    // Staging runs PostgreSQL 18 and production 16; the fixture asserts the one it is given.
+    major = process.env.SUPPORT_REQUEST_DEADLINE_SWEEP_RUNNER_PG_MAJOR ?? "18";
+  if ([url, marker, binary].every((v) => v === undefined)) return undefined;
+  const u =
+    url &&
+    /^postgresql:\/\/support_request_deadline_sweep_runner_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/support_request_deadline_sweep_runner_parity$/u.test(
+      url,
+    )
+      ? URL.parse(url)
+      : null;
+  if (
+    !u ||
+    u.port === "5432" ||
+    !marker ||
+    !/^[a-f0-9]{64}$/u.test(marker) ||
+    !binary ||
+    !["16", "18"].includes(major) ||
+    !isAbsolute(binary) ||
+    /^[/\\]{2}/u.test(binary)
+  )
+    throw new Error("invalid support request deadline sweep runner fixture");
+  return { url: u, marker, binary, major: Number(major) };
+}
+
+function schemaPool(raw: PgTransactionalPool, schema: (typeof schemas)[number]): PgTransactionalPool {
+  const connect = async () => {
+    const client = await raw.connect();
+    try {
+      await client.query("SELECT set_config('search_path', $1, false)", [schema + ", pg_catalog"]);
+      return client;
+    } catch (error) {
+      client.release(error);
+      throw error;
+    }
+  };
+  return {
+    connect,
+    async query<Row>(sql: string, values?: readonly unknown[]) {
+      const client = await connect();
+      try {
+        return await client.query<Row>(sql, values);
+      } finally {
+        client.release();
+      }
+    },
+  };
+}
+
+async function setup(raw: PgTransactionalPool, marker: string, major: number) {
+  const passwords = roles.map(() => randomBytes(32).toString("hex"));
+  await withPgTransaction(raw, async (db) => {
+    expect(
+      (
+        await db.query(
+          `SELECT current_database()=$1 AND current_user=current_database() AND session_user=current_user AND d.datdba=r.oid AND r.rolsuper
+        AND shobj_description(d.oid,'pg_database')=$2 AND current_setting('server_version_num')::int / 10000=$4
+        AND NOT EXISTS (SELECT FROM pg_roles WHERE rolname=ANY($3::text[]))
+        AND NOT EXISTS (SELECT FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname NOT IN ('public','information_schema')) AS fresh
+        FROM pg_database d JOIN pg_roles r ON r.rolname=current_user WHERE d.datname=current_database()`,
+          [name, "support-request-deadline-sweep-runner-parity:" + marker, roles, major],
+        )
+      ).rows,
+    ).toEqual([{ fresh: true }]);
+    for (const schema of schemas) await db.query("CREATE SCHEMA " + schema);
+    for (const [i, role] of roles.entries()) {
+      await db.query(`CREATE ROLE ${role} LOGIN PASSWORD '${passwords[i]}'`);
+      await db.query(`ALTER ROLE ${role} IN DATABASE ${name} SET search_path TO ${schemas[i]},pg_catalog`);
+      await db.query(`GRANT USAGE ON SCHEMA ${schemas[i]} TO ${role}`);
+    }
+  });
+  const [native, control, inc, otherControl] = schemas.map((schema) => schemaPool(raw, schema)) as [
+    PgTransactionalPool,
+    PgTransactionalPool,
+    PgTransactionalPool,
+    PgTransactionalPool,
+  ];
+  // Platform Operations' whole deployed schema, its migrations included.
+  for (const target of [native, inc]) await bootstrapContextDatabase(platformOperations, target);
+  for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
+  // The sweep reads the projected pages and appends to the cases' streams. It
+  // writes no projected row.
+  await native.query(`GRANT SELECT ON support_request_pages TO support_deadlines_target_writer;
+        GRANT SELECT,INSERT ON event_store_events TO support_deadlines_target_writer;
+        GRANT SELECT,INSERT,UPDATE ON event_store_streams TO support_deadlines_target_writer;
+        GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO support_deadlines_target_writer`);
+  await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO support_deadlines_lease_writer;
+        GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO support_deadlines_lease_writer`);
+  return { native, control, inc, otherControl, passwords };
+}
+
+/** The worker's own scheduled runner of the job, over this target and control plane. */
+function incumbent(target: PgTransactionalPool, control: PgTransactionalPool) {
+  const runners = platformOperations.workerJobFactories.createPlatformOperationsSupportRequestDeadlineSweepRunners({
+    services: { "platform-operations": platformOperations.createServices(createProjectionAwarePool(target), {}) },
+    config: { supportRequestDeadlineSweepIntervalMs: intervalMs },
+    controlPlane: createPostgresPlatformControlPlane(control),
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+  });
+  expect(runners.map(({ name, kind, leaseName }) => ({ name, kind, leaseName }))).toEqual([
+    { name: job, kind: "job", leaseName: undefined },
+  ]);
+  return runners[0]!;
+}
+
+/** The worker's projection of the pages the sweep reads, from the target's own events. */
+function pages(target: PgTransactionalPool) {
+  const services = platformOperations.createServices(createProjectionAwarePool(target), {});
+  const [set] = platformOperations.projectionHandlerSets!(services).filter((s) => s.projectionName === projection);
+  if (!set) throw new Error("the support request projection is not registered");
+  return createSubscriptionRunner("platform-operations", target, target, {
+    subscriptionName: "platform-operations." + projection,
+    handlerKind: "projection",
+    sourceContextName: "platform-operations",
+    projectionName: projection,
+    subscriptionVersion: 1,
+    handlers: set.handlers,
+    inlineApply: false,
+    eventTypes: set.eventTypes,
+    streamPrefixes: set.streamPrefixes,
+    errorPolicy: set.errorPolicy,
+    batchSize: set.batchSize,
+    checkpointBatchSize: set.checkpointBatchSize,
+    order: 0,
+  });
+}
+
+async function leased<T>(
+  control: PgQueryable,
+  leaseName: string,
+  owner: string,
+  work: (context: ProjectionRunContext) => Promise<T>,
+) {
+  const result = await tryRunWithRenewedLease(
+    createPostgresWorkerLeasePort(control),
+    { leaseName, ownerId: owner, ttlMs: 20000, renewIntervalMs: 1500 },
+    work,
+  );
+  if (!result.acquired) throw new Error("incumbent could not acquire its lease");
+  return result.result;
+}
+
+const all = async (db: PgQueryable, sql: string, values: readonly unknown[] = []) =>
+  (await db.query<Record<string, unknown>>(sql, values)).rows;
+const stampSql =
+  "COALESCE(payload->>'escalatedAt',payload->>'remindedAt',payload->>'closedAt',payload->>'releasedAt',payload#>>'{resolution,resolvedAt}')";
+// Every column of the target's events but their ids and times. The sweep stamps
+// what it appends with its own time, which must be recent.
+const events = (db: PgQueryable) =>
+  all(
+    db,
+    `SELECT stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,
+        (CASE WHEN performed_by_user_id<>'usr_identity_system' THEN payload
+          ELSE payload-'escalatedAt'-'remindedAt'-'closedAt'-'releasedAt'-'autoCloseDueAt'#-'{resolution,resolvedAt}' END)::text AS payload,
+        metadata::text AS metadata,performed_by_user_id,for_account_id,trace_id,span_id,parent_span_id,trace_state,
+        event_id ~ '^evt_(seed_\\d+|moved_\\d+|[0-9A-HJKMNP-TV-Z]{26})$' AS minted,occurred_at=recorded_at AS one_time,
+        performed_by_user_id<>'usr_identity_system' OR (stamp ~ '^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$'
+          AND stamp::timestamptz BETWEEN recorded_at-interval '1 minute' AND recorded_at
+          AND COALESCE((payload->>'autoCloseDueAt')::timestamptz=stamp::timestamptz+interval '168 hours',true)) AS stamped,
+        recorded_at BETWEEN now()-interval '10 minutes' AND now()+interval '1 minute' AS recent
+        FROM event_store_events
+        CROSS JOIN LATERAL (SELECT ${stampSql} AS stamp) own
+        ORDER BY global_position`,
+  );
+const heads = (db: PgQueryable) =>
+  all(
+    db,
+    `SELECT s.stream_id,s.current_version,s.updated_at=e.recorded_at AS moved_with_event FROM event_store_streams s
+        LEFT JOIN event_store_events e ON e.stream_id=s.stream_id AND e.stream_version=s.current_version ORDER BY 1`,
+  );
+// The row count of every table: a sweep that wrote anywhere else would show.
+async function counts(db: PgQueryable) {
+  const tables = await all(
+    db,
+    "SELECT c.relname AS name FROM pg_class c WHERE c.relnamespace=current_schema()::regnamespace AND c.relkind='r' ORDER BY 1",
+  );
+  return all(
+    db,
+    tables
+      .map(({ name }) => `SELECT '${String(name)}' AS name,count(*)::int AS count FROM "${String(name)}"`)
+      .join(" UNION ALL "),
+  );
+}
+const schedules = (db: PgQueryable) =>
+  all(
+    db,
+    `SELECT runner_name,interval_ms,next_run_at-last_started_at=interval_ms*interval '1 millisecond' AS on_interval,
+        last_completed_at>=last_started_at AS completed,updated_at>=last_started_at AS moved
+        FROM platform_scheduled_runners ORDER BY 1`,
+  );
+
+type Facts = Record<string, unknown>;
+type ProbeInput = { interval?: number; wakes?: true };
+
+/** The file the managed client trusts under RUNNER_TEMP in CI mode. */
+const fixtureCaPath = (dir: string) => join(dir, "digitalocean-managed-postgres-ca.pem");
+
+async function withProbe(
+  config: NonNullable<ReturnType<typeof configuration>>,
+  passwords: string[],
+  work: (probe: (input?: ProbeInput) => Promise<string>) => Promise<void>,
+) {
+  const dir = await mkdtemp(join(tmpdir(), "support-request-deadline-sweep-runner-"));
+  try {
+    const cert = await createCertificates(dir);
+    const proxy = await startTlsProxy(cert.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
+    try {
+      const [target, control] = roles.map((role, i) => {
+        const u = new URL(config.url);
+        u.username = role;
+        u.password = passwords[i]!;
+        u.hostname = "localhost";
+        u.port = String(proxy.port);
+        u.search = new URLSearchParams({
+          sslmode: "verify-full",
+          uselibpqcompat: "true",
+          sslrootcert: fixtureCaPath(dir),
+        }).toString();
+        return u.href;
+      });
+      const probe = async (input: ProbeInput = {}) => {
+        const proc = spawn(config.binary, [], {
+          env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
+          stdio: ["pipe", "pipe", "ignore"],
+          timeout: 55_000,
+          windowsHide: true,
+        });
+        let result = "";
+        proc.stdout.setEncoding("utf8");
+        proc.stdout.on("data", (chunk: string) => {
+          result += chunk;
+          if (result.length > 64) proc.kill();
+        });
+        const done = new Promise<boolean>((resolve) => {
+          proc.once("error", () => resolve(false));
+          proc.once("close", (code) => resolve(code === 0));
+        });
+        proc.stdin.on("error", () => proc.kill());
+        proc.stdin.end(JSON.stringify({ target, control, marker: config.marker, interval: intervalMs, ...input }));
+        if (!(await done)) throw new Error("support request deadline sweep runner exited without receipt");
+        const receipt: unknown = JSON.parse(result);
+        if (typeof receipt !== "string" || receipt.length > 48) throw new Error("invalid runner receipt");
+        return receipt;
+      };
+      // An endpoint signed by an untrusted authority is refused before any session.
+      await copyFile(cert.caB, fixtureCaPath(dir));
+      expect(await probe()).toBe("pass refused");
+      await copyFile(cert.caA, fixtureCaPath(dir));
+      await work(probe);
+    } finally {
+      await proxy.close();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+const config = configuration();
+it.skipIf(!config)(
+  "resolves, reminds, escalates, closes and releases support requests natively with the incumbent's due rows, appended events, stream heads, refusals, failures, wakes and handback",
+  async () => {
+    if (!config) throw new Error("missing support request deadline sweep fixture");
+    const pools = createMultiContextTestPools({ admin: config.url.href });
+    const listener = (await pools.admin.connect()) as Awaited<ReturnType<PgTransactionalPool["connect"]>> & {
+      on: (event: "notification", listener: (message: { payload?: string }) => void) => void;
+    };
+    try {
+      const { native, control, inc, otherControl, passwords } = await setup(pools.admin, config.marker, config.major);
+
+      // Notifications arrive in commit order, so once a drain's own sentinel
+      // does, so has every wake committed before it.
+      const wakes: unknown[] = [];
+      let drains = 0;
+      let pending: { id: string; resolve: () => void } | undefined;
+      listener.on("notification", (message) => {
+        const { emittedAt, ...rest } = JSON.parse(message.payload ?? "null") as Record<string, unknown>;
+        if ("drain" in rest) {
+          if (rest.drain === pending?.id) pending?.resolve();
+          return;
+        }
+        wakes.push({ ...rest, emitted: typeof emittedAt });
+      });
+      await listener.query("LISTEN " + channel);
+      const drainWakes = async () => {
+        const id = "drain-" + ++drains;
+        const seen = new Promise<void>((resolve) => {
+          pending = { id, resolve };
+        });
+        await pools.admin.query("SELECT pg_notify($1, $2)", [channel, JSON.stringify({ drain: id })]);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            seen,
+            new Promise((_, reject) => {
+              timer = setTimeout(() => reject(new Error("wake drain timed out")), 30_000);
+            }),
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
+        return wakes.splice(0);
+      };
+
+      const targets = [native, inc].map((pool) => createPostgresEventStore({ pool }));
+      const context = {
+        tenantId: "tnt_support_deadlines_fixture",
+        audit: { performedByUserId: "usr_party", forAccountId: "acc_fixture" },
+      } as EventStoreContext;
+      const stream = (id: string) => "support.support-request-sup_" + id;
+      // The same stored fact, id included, on a stream of both targets.
+      let seeds = 0;
+      const stored = async (id: string, eventType: string, payload: object) => {
+        const eventId = `evt_seed_${++seeds}` as EventId;
+        for (const store of targets)
+          await store.appendToStream({
+            streamId: stream(id),
+            expectedVersion: "any",
+            context,
+            events: [{ eventId, eventType, payload: { supportRequestId: "sup_" + id, ...payload } as JsonObject }],
+          });
+      };
+      const fact = (name: string) => "support.support-request." + name;
+      const onBoth = async (sql: string, values: readonly unknown[] = []) => {
+        for (const db of [native, inc]) await db.query(sql, values);
+      };
+      const started = Date.now();
+      const ago = (hours: number) => new Date(started - hours * 3_600_000).toISOString();
+
+      // A case the domain decides: each command's events, stored as it emits them.
+      const cases = new Map<string, SupportRequestState>();
+      const act = async (id: string, command: Facts, changes: Facts = {}) => {
+        const state = cases.get(id) ?? initialSupportRequestState;
+        const decided = decideSupportRequest(state, command as unknown as SupportRequestCommand);
+        expect(decided.length, String(command.type)).toBeGreaterThan(0);
+        const kept = decided.map((event, i) => (i === 0 ? { ...event, data: { ...event.data, ...changes } } : event));
+        for (const event of kept) await stored(id, event.type, event.data);
+        cases.set(id, (kept as typeof decided).reduce(evolveSupportRequest, state));
+      };
+      type Case = {
+        flow?: string;
+        /** Hours since the case was opened. */
+        opened?: number;
+        status?: string;
+        /** Hours from then to each deadline. */
+        seller?: number | null;
+        review?: number | null;
+        total?: string;
+        lines?: false;
+        satisfied?: true;
+      };
+      const open = async (id: string, given: Case = {}) => {
+        const { flow = "product-damaged", opened = 100, status = "waiting-on-seller", total = "25.00" } = given;
+        const definition = supportFlowCatalog.find((entry) => entry.flowType === flow)!;
+        const at = ago(opened);
+        const due = (hours: number | null) => (hours === null ? null : ago(opened - hours));
+        const command = {
+          type: "OpenSupportRequest",
+          supportRequestId: "sup_" + id,
+          orderId: "ord_" + id,
+          orderTotalAmount: total,
+          buyerAccountId: "acc_b",
+          sellerAccountId: "acc_s",
+          flowType: flow,
+          openedByAccountId: "acc_party",
+          openedByRole: definition.openedBy[0],
+          openedAt: at,
+          ...(given.lines === false
+            ? {}
+            : {
+                affectedLineItems: [
+                  { lineId: "line_1", amount: "10.10", currencyCode: "usd" },
+                  { lineId: "line_2", amount: "5.05", currencyCode: "usd" },
+                ],
+              }),
+        };
+        // Cases without a deadline of their own come due in the order they were opened.
+        await act(id, command, {
+          status,
+          sellerResponseDueAt: due(given.seller === undefined ? 48 + seeds / 3600 : given.seller),
+          supportReviewDueAt: due(given.review ?? null),
+          ...(given.satisfied ? { checklist: definition.checklist.map((item) => ({ ...item, satisfiedAt: at })) } : {}),
+        });
+      };
+      const resolve = (id: string, hours: number, resolutionType = "partial-refund") =>
+        act(id, {
+          type: "ResolveSupportRequest",
+          resolutionType,
+          refundAmount: "6.00",
+          summary: "Support found for the buyer.",
+          responsibility: "undetermined",
+          evidenceBasis: { type: "insufficient-evidence", reference: "review-1" },
+          responsibilityReasonCode: "product-not-as-described.conflicting-evidence",
+          resolvedByAccountId: "acc_op",
+          resolvedByRole: "support",
+          resolvedAt: ago(hours),
+        });
+      const decided = async (id: string, hours: number, resolutionType?: string) => {
+        await open(id, { flow: "product-not-as-described", opened: hours + 10 });
+        await resolve(id, hours, resolutionType);
+      };
+
+      // The worker's projection fills the pages of both targets.
+      const project = async () => {
+        for (const [db, c] of [
+          [native, control],
+          [inc, otherControl],
+        ] as const) {
+          const runner = pages(db);
+          for (;;) {
+            const pass = await leased(
+              c,
+              "projection-group:platform-operations." + projection,
+              "support-deadlines-pages",
+              (run) => runner.runOnce(run),
+            );
+            if (pass.processed === 0) break;
+          }
+        }
+      };
+      const gone = () => onBoth("DELETE FROM support_request_pages");
+      const ts = async (db = inc, c = otherControl) => {
+        try {
+          return `processed ${(await leased(c, "job:" + job, "support-deadlines-incumbent", () => incumbent(db, c).runOnce({} as never))).processed}`;
+        } catch {
+          return "failed";
+        }
+      };
+      async function parity() {
+        const appended = await events(native);
+        expect(appended).toEqual(await events(inc));
+        for (const event of appended)
+          expect(event).toMatchObject({ minted: true, one_time: true, stamped: true, recent: true });
+        expect(await heads(native)).toEqual(await heads(inc));
+        expect(await counts(native)).toEqual(await counts(inc));
+        expect(await schedules(control)).toEqual(await schedules(otherControl));
+      }
+      // What the sweep appended since the last look.
+      let seen = 0;
+      const news = async () => {
+        const rows = await events(native);
+        const fresh = rows.slice(seen).filter((event) => event.performed_by_user_id === "usr_identity_system");
+        seen = rows.length;
+        if (fresh.length > 20) return fresh.length + " events";
+        return fresh
+          .map((event) => {
+            const data = JSON.parse(String(event.payload)) as Record<string, string> & {
+              resolution?: Record<string, string>;
+              deadlineOutcome?: Record<string, string>;
+            };
+            const kind = String(event.event_type).slice(fact("").length);
+            const detail = data.resolution
+              ? [data.resolution.resolutionType, data.resolution.refundAmount]
+              : data.reason
+                ? [
+                    data.reason.includes("could not")
+                      ? "unsafe"
+                      : data.reason.includes("requires")
+                        ? "person"
+                        : "overdue",
+                  ]
+                : data.deadlineOutcome
+                  ? [data.deadlineOutcome.resolutionType ?? "support"]
+                  : [];
+            return [String(data.supportRequestId).slice(4), kind, ...detail].join(" ");
+          })
+          .join("; ");
+      };
+      const receipts: string[] = [];
+      const note = (tag: string, receipt: string) => receipts.push(tag + "=" + receipt);
+      const comeDue = async () => {
+        for (const c of [control, otherControl])
+          await c.query("UPDATE platform_scheduled_runners SET next_run_at=now()");
+      };
+
+      await withProbe(config, passwords, async (probe) => {
+        // The native sweep and the incumbent's over the same facts.
+        const both = async (tag: string) => {
+          const [before] = await all(
+            native,
+            "SELECT COALESCE(max(global_position),0)::text AS at FROM event_store_events",
+          );
+          const receipt = await probe();
+          // One pass gives everything it appends the same time.
+          const stamps = await all(
+            native,
+            `SELECT DISTINCT ${stampSql} AS stamp FROM event_store_events WHERE global_position>$1::text::bigint`,
+            [before?.at],
+          );
+          expect(stamps.length).toBeLessThanOrEqual(1);
+          note(tag, [receipt, await ts(), await news()].join(" | "));
+          await parity();
+        };
+        const again = async (tag: string) => {
+          await comeDue();
+          await both(tag);
+        };
+
+        // One worker runs the sweep at a time, at most once in its interval.
+        note("a-contended", await leased(control, "job:" + job, "another-worker", () => probe()));
+        await both("a-first");
+        await both("a-again");
+        note("a-shorter", await probe({ interval: 1 }));
+        await parity();
+        console.info("a: schedule");
+
+        // A silent seller of every flow, each with a window of its own.
+        for (const [i, { flowType }] of supportFlowCatalog.entries())
+          await open("b_" + flowType, { flow: flowType, seller: 24 + i });
+        await project();
+        await again("b-silent");
+        // Its pages are stale now, and nothing is decided twice.
+        await again("b-stale");
+        await project();
+        await again("b-projected");
+        await gone();
+        console.info("b: silent sellers");
+
+        // What a refund may be, and what a return needs before it.
+        await open("c_no_lines", { lines: false });
+        await open("c_satisfied", { flow: "return-request", satisfied: true });
+        await open("c_high_value", { flow: "return-request", satisfied: true, total: "250.00" });
+        await open("c_below", { flow: "return-request", satisfied: true, total: "249.99", lines: false });
+        await project();
+        await again("c-amounts");
+        await gone();
+        // An amount no rule reads stops the sweep where it stands, and so does
+        // a flow the page alone names.
+        await open("c_first");
+        await open("c_unreadable", { lines: false });
+        await stored("c_unreadable", fact("affected-line-items-recorded"), {
+          affectedLineItems: [{ lineId: "line_1", amount: "ten", currencyCode: "usd" }],
+        });
+        await open("c_last");
+        await project();
+        await again("c-refused");
+        await onBoth("DELETE FROM support_request_pages WHERE support_request_id<>'sup_c_last'");
+        await onBoth("UPDATE support_request_pages SET flow_type='other'");
+        await again("c-unknown-flow");
+        await onBoth("UPDATE support_request_pages SET flow_type=' product-damaged '");
+        await again("c-mended");
+        await gone();
+        console.info("c: refunds and failures");
+
+        // Halfway to the seller's deadline, and in the last quarter of support's.
+        await open("d_half", { opened: 30, seller: 48 });
+        await open("d_half_support", { flow: "missing-products", opened: 25, seller: 48 });
+        await open("d_early", { opened: 10, seller: 48 });
+        const review = { flow: "authenticity-concern", status: "ready-for-support", seller: null, review: 24 };
+        await open("d_review", { ...review, opened: 20 });
+        await open("d_review_early", { ...review, opened: 10 });
+        await project();
+        await again("d-reminded");
+        await again("d-stale");
+        await project();
+        await again("d-projected");
+        await gone();
+        console.info("d: reminders");
+
+        // Neither the seller's silence nor support's queue: overdue all the same.
+        await open("e_buyer", { status: "waiting-on-buyer", opened: 53, seller: 48 });
+        await open("e_open", { status: "open", opened: 34, seller: null, review: 24 });
+        await open("e_future", { status: "waiting-on-buyer", opened: 1, seller: 48, review: 24 });
+        await project();
+        await again("e-overdue");
+        await gone();
+        console.info("e: overdue");
+
+        // A decision closes after a week, unless its remedy is still at work.
+        await decided("f_closes", 200);
+        await decided("f_waits", 160);
+        await decided("f_remedy_open", 190);
+        await decided("f_remedy_done", 180);
+        await project();
+        for (const id of ["f_remedy_open", "f_remedy_done"])
+          await stored(
+            id,
+            fact("remedy-authorized.v1"),
+            normalizeRemedyAuthorization(
+              ("sup_" + id) as never,
+              {
+                type: "AuthorizeSupportRemedy",
+                remedyId: "rmd_1",
+                coverageId: "cov_1",
+                remedy: { kind: "partial-refund", amount: "6.00", currencyCode: "usd" },
+                allocation: {
+                  sellerFundedAmount: "0.00",
+                  platformFundedAmount: "6.00",
+                  currencyCode: "usd",
+                  fundingKind: "platform-funded",
+                },
+                returnDirective: "no-return",
+                refundTrigger: "immediate",
+                policyVersion: "coverage-2026-07",
+                reasonCode: "goodwill",
+                idempotencyKey: "authorize-1",
+                authorizedAt: ago(170),
+              } as never,
+            ),
+          );
+        await stored("f_remedy_done", fact("remedy-completed.v1"), {
+          remedyId: "rmd_1",
+          completedAt: ago(169),
+          refundId: "rfd_1",
+        });
+        await again("f-closed");
+        await project();
+        await again("f-projected");
+        await gone();
+        console.info("f: closing");
+
+        // A return's refund is released once its inspection window has passed.
+        const delivered = async (id: string, resolved: number, hours: number) => {
+          await decided(id, resolved, "return-for-refund");
+          await act(id, {
+            type: "RecordReturnDelivery",
+            deliveredAt: ago(hours),
+            recordedByAccountId: "acc_s",
+            recordedByRole: "seller",
+          });
+        };
+        await delivered("g_releases", 156, 144);
+        await delivered("g_closes_too", 240, 143);
+        await delivered("g_disputed", 156, 142);
+        await delivered("g_waits", 156, 96);
+        await project();
+        await act("g_disputed", {
+          type: "DisputeReturnCondition",
+          disputedAt: ago(1),
+          reason: "Not the item that was sent.",
+          disputedByAccountId: "acc_s",
+        });
+        await again("g-released");
+        await project();
+        await again("g-projected");
+        await gone();
+        console.info("g: return refunds");
+
+        // Cases that moved on after their page was read.
+        const answered = (status: string) => ({ status, response: { submittedAt: ago(1) }, offer: null });
+        const escalated = {
+          escalatedAt: ago(2),
+          reason: "Asked for support.",
+          escalatedByAccountId: "acc_b",
+          escalatedByRole: "buyer",
+        };
+        for (const id of ["h_answered", "h_with_support", "h_back", "h_cancelled", "h_renamed"]) await open(id);
+        await project();
+        await stored("h_answered", fact("response-recorded"), answered("waiting-on-buyer"));
+        await stored("h_with_support", fact("escalated"), escalated);
+        await stored("h_back", fact("escalated"), escalated);
+        await stored("h_back", fact("response-recorded"), answered("waiting-on-seller"));
+        await stored("h_cancelled", fact("cancelled"), { cancelledAt: ago(1), reason: "Found it." });
+        await stored("h_renamed", fact("renamed"), {});
+        await again("h-moved");
+        await gone();
+        console.info("h: cases that moved on");
+
+        // A list serves a hundred cases, and the next pass the rest.
+        for (let i = 1; i <= 101; i++)
+          await open("i_" + String(i).padStart(3, "0"), { status: "waiting-on-buyer", lines: false });
+        await project();
+        await again("i-hundred");
+        await project();
+        await again("i-rest");
+        await gone();
+        console.info("i: a full list");
+
+        // The case moves between a sweep's read and its append. The native sweep
+        // ends there and serves the case on its next pass.
+        await open("j");
+        await project();
+        const raced = async (db: PgTransactionalPool, move: string, sweep: () => Promise<string>) => {
+          const held = await db.connect();
+          try {
+            await held.query("BEGIN");
+            await held.query(
+              `WITH moved AS (UPDATE event_store_streams SET current_version=current_version+1 WHERE stream_id=$1 RETURNING current_version)
+                INSERT INTO event_store_events (event_id,stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,payload,occurred_at,recorded_at,performed_by_user_id,for_account_id)
+                SELECT $4,$1,moved.current_version,'tnt_other','support','support.support-request',$2,$3::jsonb,h.updated_at,h.updated_at,'usr_other','acc_other' FROM moved,event_store_streams h WHERE h.stream_id=$1`,
+              [stream("j"), fact("response-recorded"), JSON.stringify(answered("waiting-on-seller")), "evt_" + move],
+            );
+            const pass = sweep();
+            for (let waited = 0; ; waited++) {
+              const { rows } = await pools.admin.query(
+                "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'",
+              );
+              if (rows.length > 0) break;
+              if (waited > 400) throw new Error("the append never waited for the stream");
+              await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+            await held.query("COMMIT");
+            return await pass;
+          } catch (error) {
+            await held.query("ROLLBACK");
+            throw error;
+          } finally {
+            held.release();
+          }
+        };
+        await comeDue();
+        const lost = await raced(native, "moved_1", () => probe());
+        const incumbentLost = await raced(inc, "moved_1", () => ts());
+        note("j-raced", [lost, incumbentLost, await news()].join(" | "));
+        await again("j-again");
+        await gone();
+        console.info("j: a case that moved meanwhile");
+
+        // The page group moves a page while an earlier list is served, so its case
+        // is no longer due when its turn comes.
+        await open("m_silent");
+        await open("m_overdue", { status: "waiting-on-buyer" });
+        await decided("m_close", 200);
+        await project();
+        await onBoth(`CREATE FUNCTION move_pages() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+          BEGIN
+            UPDATE support_request_pages SET seller_response_due_at=NULL, support_review_due_at=NULL WHERE support_request_id='sup_m_overdue';
+            UPDATE support_request_pages SET auto_close_due_at=NULL WHERE support_request_id='sup_m_close';
+            RETURN NULL;
+          END $$;
+          CREATE TRIGGER move_pages AFTER INSERT ON event_store_events
+            FOR EACH ROW WHEN (NEW.stream_id='${stream("m_silent")}') EXECUTE FUNCTION move_pages()`);
+        await again("m-left");
+        await onBoth("DROP TRIGGER move_pages ON event_store_events; DROP FUNCTION move_pages()");
+        await gone();
+        console.info("m: a case that left its list meanwhile");
+
+        // A host given Platform Operations as a wake context notifies as the
+        // incumbent does.
+        await open("k");
+        await project();
+        await comeDue();
+        await drainWakes();
+        note("k-woke", await probe({ wakes: true }));
+        const nativeWakes = await drainWakes();
+        await ts();
+        // Each names its own database's position.
+        const positioned = async (db: PgQueryable, heard: unknown[]) => {
+          const [event] = await all(
+            db,
+            "SELECT global_position::text AS n FROM event_store_events WHERE stream_id=$1 AND performed_by_user_id='usr_identity_system'",
+            [stream("k")],
+          );
+          return heard.map((wake) => {
+            const { payload, ...rest } = wake as { payload: Record<string, unknown> };
+            const { firstGlobalPosition, lastGlobalPosition, ...named } = payload;
+            expect([firstGlobalPosition, lastGlobalPosition]).toEqual([event?.n, event?.n]);
+            return { ...rest, payload: named, correlationId: "own" };
+          });
+        };
+        expect(await positioned(native, nativeWakes)).toEqual(await positioned(inc, await drainWakes()));
+        expect(nativeWakes).toHaveLength(1);
+        await news();
+        await parity();
+        await gone();
+        console.info("k: commit wakes");
+
+        // Both workers know the job during a handover, and one runs each interval.
+        await open("l");
+        await project();
+        await comeDue();
+        note("l-native", await probe());
+        note("l-incumbent-waits", await ts(native, control));
+        await comeDue();
+        // Its rows are stale now, and it appends nothing for them.
+        note("l-incumbent", await ts(native, control));
+        note("l-native-waits", await probe());
+        for (let pass = 0; pass < 2; pass++) {
+          await otherControl.query("UPDATE platform_scheduled_runners SET next_run_at=now()");
+          await ts();
+        }
+        note("l-news", await news());
+        await parity();
+        console.info("l: handover and handback");
+      });
+      console.info("receipts", JSON.stringify(receipts, null, 1));
+      expect(receipts).toEqual(RECEIPTS);
+    } finally {
+      listener.release();
+      await closeMultiContextTestPools(pools);
+    }
+  },
+  600_000,
+);
+
+// What the native sweep read as due, ran and changed; what the incumbent counted; what the native one appended.
+const RECEIPTS = [
+  "a-contended=contended",
+  "a-first=ran 0 0 0 | processed 0 | ",
+  "a-again=not due | processed 0 | ",
+  "a-shorter=not due",
+  "b-silent=ran 12 12 12 | processed 12 | b_product-not-received resolved full-refund 15.15; b_product-not-as-described resolved return-for-refund 15.15; b_product-damaged resolved return-for-refund 15.15; b_wrong-product-received resolved replacement ; b_missing-products escalated person; b_authenticity-concern escalated person; b_return-request escalated unsafe; b_buyer-cancel-request resolved cancel-order ; b_seller-cannot-fulfill escalated person; b_refund-status escalated person; b_shipping-label-or-tracking escalated person; b_payment-problem escalated person",
+  "b-stale=ran 12 12 0 | processed 0 | ",
+  "b-projected=ran 0 0 0 | processed 0 | ",
+  "c-amounts=ran 4 4 4 | processed 4 | c_no_lines resolved return-for-refund 25.00; c_satisfied resolved return-for-refund 15.15; c_high_value escalated unsafe; c_below resolved return-for-refund 249.99",
+  "c-refused=item refused | failed | c_first resolved return-for-refund 15.15",
+  "c-unknown-flow=item refused | failed | ",
+  "c-mended=ran 1 1 1 | processed 1 | c_last resolved return-for-refund 15.15",
+  "d-reminded=ran 3 3 3 | processed 3 | d_half response-reminder-emitted return-for-refund; d_half_support response-reminder-emitted support; d_review review-reminder-emitted",
+  "d-stale=ran 3 3 0 | processed 0 | ",
+  "d-projected=ran 0 0 0 | processed 0 | ",
+  "e-overdue=ran 2 2 2 | processed 2 | e_open escalated overdue; e_buyer escalated overdue",
+  "f-closed=ran 3 3 2 | processed 2 | f_closes closed; f_remedy_done closed",
+  "f-projected=ran 0 0 0 | processed 0 | ",
+  "g-released=ran 4 4 3 | processed 3 | g_closes_too closed; g_releases return-refund-released; g_closes_too return-refund-released",
+  "g-projected=ran 0 0 0 | processed 0 | ",
+  "h-moved=ran 5 5 2 | processed 2 | h_answered resolved return-for-refund 15.15; h_back escalated unsafe",
+  "i-hundred=ran 100 100 100 | processed 100 | 100 events",
+  "i-rest=ran 1 1 1 | processed 1 | i_101 escalated overdue",
+  "j-raced=database refused | failed | ",
+  "j-again=ran 1 1 1 | processed 1 | j resolved return-for-refund 15.15",
+  "m-left=ran 3 3 1 | processed 1 | m_silent resolved return-for-refund 15.15",
+  "k-woke=ran 1 1 1",
+  "l-native=ran 1 1 1",
+  "l-incumbent-waits=processed 0",
+  "l-incumbent=processed 0",
+  "l-native-waits=not due",
+  "l-news=l resolved return-for-refund 15.15",
+];
