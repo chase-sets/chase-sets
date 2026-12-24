@@ -193,10 +193,11 @@
   background: transparent;
   color: var(--color-text);
 }
+/* Ending something is offered beside the page's own step, so it stays quieter than it. */
 .danger {
-  border-color: var(--color-danger);
-  background: var(--color-danger);
-  color: var(--color-danger-contrast);
+  border-color: var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-danger);
 }
 .area {
   min-height: 6rem;
@@ -235,6 +236,11 @@
 }
 .form {
   grid-template-columns: minmax(0, 1fr);
+}
+@media (width >= 48rem) {
+  .form > .button {
+    justify-self: start;
+  }
 }
 /* Manual sync, the fallback behind a disclosure: its summary is one line as tall as a control
    (--control-height), and what it folds keeps the card's rhythm. */

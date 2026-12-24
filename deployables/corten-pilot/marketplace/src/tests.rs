@@ -27292,8 +27292,8 @@ async fn a_connections_publication_shows_its_settings_blocked_listings_and_mappi
     assert!(!html.contains("category-unmapped") && !html.contains("a-later-reason") && !words.contains("lst_9"), "{html}");
     assert!(html.contains(r#"href="/account/listings/lst_9""#), "a held back listing opens: {html}");
     assert!(html.contains("<summary>More options</summary>") && !words.contains("Start syncing"), "{html}");
-    assert!(words.contains("Mapping results are incomplete More candidates than one page."), "{words}");
-    assert!(words.contains("Holo Rare category · proposed · low") && words.contains("Promo category · revoked · low"), "{words}");
+    assert!(words.contains("This list may be incomplete More candidates than one page."), "{words}");
+    assert!(words.contains("Holo Rare Category · needs a match") && words.contains("Promo Category · match removed"), "{words}");
     assert_eq!(html.matches(r#"value="revoke""#).count(), 1, "a revoked mapping has no Revoke: {html}");
     assert!(html.contains(r#"href="/account/channels/publication/conn_active?cursor=m2""#), "the next mappings: {html}");
     assert!(forms_on(&html), "a manager's forms are on: {html}");
@@ -27425,7 +27425,7 @@ async fn syncing_a_channel_starts_with_one_choice_that_says_what_it_does() {
         "on this channel follow",
         "Sync settings",
         "Not syncing",
-        "Mapping review",
+        "Details to match",
         "category IDs",
         "This connection is not active",
     ] {
@@ -27484,7 +27484,7 @@ async fn a_syncing_channel_shows_only_the_settings_that_apply_and_keeps_the_rest
     // This channel shows no text of the listing's: nothing to fill in, and what is stored goes back.
     assert!(!words.contains("Title prefix") && !words.contains("Description footer"), "{words}");
     assert!(html.contains(r#"<input type="hidden" name="titlePrefix" value="[CS] ">"#), "{html}");
-    for nothing in ["Not syncing", "Mapping review", "No category is allowed", "Start syncing"] {
+    for nothing in ["Not syncing", "Details to match", "No category is allowed", "Start syncing"] {
         assert!(!words.contains(nothing), "{nothing}: {words}");
     }
     // No category at all is said, and saving the form as it is turns it into every category.
@@ -27664,7 +27664,7 @@ async fn channels_lists_the_connections_by_status_and_page_and_shows_a_connectio
     let words = text(&html);
     for expected in [
         "Channel sync",
-        "TCGplayer Active Not started 2 mappings to review",
+        "TCGplayer Active Not started 2 details to match",
         "TCGplayer Active Syncing Sync settings",
         "eBay Active Not available yet Sync settings",
     ] {
@@ -29267,8 +29267,8 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
     assert!(html.contains(r#"action="/account/channels/conn_active?do=ingest" enctype="multipart/form-data""#), "{html}");
     assert!(words.contains("Send Staged export") && !words.contains("Send Live export"), "Channels' actions only: {words}");
     assert!(
-        words.contains("Staged: changes were proven")
-            && words.contains("A Staged read checks at most 100,000 listings or a 16 MiB inventory export"),
+        words.contains("Your changes are in TCGplayer Staged")
+            && words.contains("Automatic sync can check up to 100,000 listings, or an export of up to 16 MB"),
         "{words}"
     );
     assert!(!html.contains(r#"value="compose""#) && !html.contains(r#"value="release""#));
@@ -29490,20 +29490,20 @@ async fn a_manual_sync_says_what_to_do_at_each_step_and_why_a_file_was_refused()
 async fn seller_sync_states_are_plain_and_have_one_recovery_action_each() {
     let pilot = Pilot::new().await;
     for (id, title, action, href) in [
-        ("conn_held_signin", "Held: TCGplayer needs you to sign in", "Open TCGplayer", "https://seller-portal.example/"),
+        ("conn_held_signin", "Sign in to TCGplayer to keep syncing", "Open TCGplayer", "https://seller-portal.example/"),
         (
             "conn_held_session",
-            "Held: reconnect the TCGplayer connector",
-            "Reconnect connector",
+            "Reconnect the Chase Sets extension to keep syncing",
+            "Reconnect extension",
             "/account/channels/conn_reconnect",
         ),
-        ("conn_held_basis", "Held: your Staged inventory changed", "", ""),
-        ("conn_held_overflow", "Held: inventory is over the safe limit", "", ""),
-        ("conn_held_multiple", "Held: automatic inventory sync is waiting", "", ""),
-        ("conn_held_review_listings", "Held: automatic inventory sync is waiting", "Review listings", "/account/listings"),
+        ("conn_held_basis", "Sync paused because your Staged inventory changed", "", ""),
+        ("conn_held_overflow", "Your inventory is too large to sync automatically", "", ""),
+        ("conn_held_multiple", "Automatic TCGplayer sync is paused", "", ""),
+        ("conn_held_review_listings", "Automatic TCGplayer sync is paused", "Review listings", "/account/listings"),
         ("conn_review", "Held: TCGplayer hasn&#39;t confirmed a change", "Open TCGplayer", "https://seller-portal.example/"),
         ("conn_checking", "Held: TCGplayer hasn&#39;t confirmed a change", "", ""),
-        ("conn_moving_live", "Moving to Live: your Staged changes were proven", "", ""),
+        ("conn_moving_live", "Your changes are moving to TCGplayer Live", "", ""),
     ] {
         let (status, _, html) = pilot.send(get(&format!("/account/channels/{id}"), Some("channeler"))).await;
         assert_eq!(status, StatusCode::OK, "{id}: {html}");

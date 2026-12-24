@@ -1393,7 +1393,7 @@ async function checkoutStart(js, theme, forcedColors = "none") {
   for (const [session, path, heading, step, name] of [
     [null, listing, "How would you like to check out?", button("Continue as a guest"), "checkout-start-visitor"],
     [null, offer, "Sign in to make your offer", link("Sign in"), "checkout-start-offer-visitor"],
-    [null, entry, null, link("View Buy Cart"), "checkout-start-empty"],
+    [null, entry, "Your Buy Cart is empty", link("Browse marketplace"), "checkout-start-empty"],
     ["buyer", listing, "Start checkout", button("Continue to checkout"), "checkout-start"],
     ["buyer", offer, "Make your offer", null, "checkout-start-offer"],
     ["buyer", entry, "Start checkout", button("Continue to checkout"), "checkout-start-cart"],
@@ -1402,7 +1402,7 @@ async function checkoutStart(js, theme, forcedColors = "none") {
     await visit(page, path);
     const main = page.getByRole("main");
     await expect(main.locator("h1")).toHaveCount(1);
-    if (heading) await expect(main.locator("h1")).toHaveText(heading);
+    await expect(main.locator("h1")).toHaveText(heading);
     const action = step ? main.getByRole(step.role, { name: step.name, exact: true }) : main.locator("form button");
     await expect(action).toHaveCount(1);
     for (const [width, height] of [

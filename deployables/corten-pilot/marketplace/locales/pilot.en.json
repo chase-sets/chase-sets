@@ -1123,7 +1123,14 @@
     "connections": "Channel connections",
     "filter": "Connection status",
     "whole_number": "Enter a whole number, or leave it empty.",
-    "mapping_options": "Mapping {source}"
+    "mapping_options": "Match for {source}",
+    "mapping_category": "Category",
+    "mapping_condition": "Condition",
+    "mapping_detail": "Card detail",
+    "mapping_needed": "needs a match",
+    "mapping_suggested": "has a suggested match",
+    "mapping_refused": "suggested match refused",
+    "mapping_removed": "match removed"
   },
   "automatic_sales": {
     "title": "Automatic sales",
@@ -1238,7 +1245,6 @@
     "about": "Next, check your delivery and payment details. You aren’t charged on this page.",
     "about_offer": "Next, confirm where it ships. You pay only if a seller accepts and you complete checkout.",
     "about_offer_account": "An offer needs an account, so a seller’s answer can reach you. You pay only if a seller accepts and you complete checkout.",
-    "guest_moves_cart": "Anything you added to your cart before signing in comes with you.",
     "guest_contact": "We’ll ask for your email on the next page, for your receipt and delivery updates.",
     "guest": "Continue as a guest",
     "account_keeps": "Sign in to use your saved addresses and keep this order with your account.",

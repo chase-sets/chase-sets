@@ -2480,7 +2480,18 @@ fn Mapping<'a>(
 ) -> impl Render {
     let f = PublicationForm::FIELDS;
     let here = url::ChannelPublication { id: &screen.id, place: screen.place.here() };
-    let facts = format!("{} · {} · {}", item.dimension, item.review_status, item.confidence_tier);
+    let what = match item.dimension.as_str() {
+        "category" => p.channels_mapping_category(),
+        "condition" => p.channels_mapping_condition(),
+        _ => p.channels_mapping_detail(),
+    };
+    let state = match item.review_status.as_str() {
+        "rejected" => p.channels_mapping_refused(),
+        "revoked" => p.channels_mapping_removed(),
+        _ if item.target_key.is_some() => p.channels_mapping_suggested(),
+        _ => p.channels_mapping_needed(),
+    };
+    let facts = format!("{what} · {state}");
     html! {
         <li class={Card}>
             <p class={Strong}>{&item.source_key}</p>
@@ -2847,7 +2858,7 @@ fn StagedStatus<'a>(t: ChannelsMsg, id: &'a str, status: &'a crate::api::SellerS
             <div
                 class={Banner}
                 data-staged-status={status.kind.as_str()}
-                data-tone={if status.kind == "staged-applied" { "info" } else { "warning" }}
+                data-tone={if matches!(status.kind.as_str(), "staged-applied" | "moving-live") { "info" } else { "warning" }}
                 role="status"
             >
                 if let Some(hold) = status.holds.first() {

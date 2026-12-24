@@ -40,7 +40,10 @@ fn price(t: CheckoutMsg, p: Pilot, source: &Source) -> MoneyDisplay {
 }
 
 /// The page's heading and what happens next.
-fn header(p: Pilot, screen: &StartScreen) -> (&'static str, &'static str) {
+fn header(t: CheckoutMsg, p: Pilot, screen: &StartScreen) -> (&'static str, &'static str) {
+    if screen.nothing_to_buy() {
+        return (t.recovery_buy_cart_empty(), t.recovery_buy_cart_empty_description());
+    }
     match (screen.offer(), screen.who) {
         (true, Who::Account) => (p.start_title_offer(), p.start_about_offer()),
         (true, _) => (p.start_title_offer_account(), p.start_about_offer_account()),
@@ -99,7 +102,7 @@ fn recovery(t: CheckoutMsg, kind: Recovery, screen: &StartScreen) -> (&'static s
 /// The checkout start page.
 #[component(css)]
 pub fn CheckoutStartPage<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render {
-    let (heading, about) = header(p, screen);
+    let (heading, about) = header(t, p, screen);
     html! {
         <div class={Page}>
             <header class={Header}>
@@ -123,6 +126,14 @@ fn Stopped<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
     let cart = url::Cart::default().href();
     html! {
         match screen.said {
+            // The heading already says so; what is left is the way to fill it.
+            Some(Said::Recovery(Recovery::CartEmpty)) => {
+                <div class={Row}>
+                    <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Lg }} href="/search">
+                        {t.recovery_browse_marketplace()}
+                    </a>
+                </div>
+            }
             Some(Said::Recovery(kind)) => {
                 let (title, words, (first_href, first_label), second) = recovery(t, kind, screen);
                 <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
@@ -190,8 +201,6 @@ fn Step<'a>(p: Pilot, screen: &'a StartScreen) -> impl Render {
             >
                 if screen.who == Who::Guest {
                     <p class={Muted}>{p.start_guest_contact()}</p>
-                } else if screen.source.is_none() {
-                    <p class={Muted}>{p.start_guest_moves_cart()}</p>
                 }
                 <form method="post" action={&screen.here}>
                     <Entry screen={screen} />
