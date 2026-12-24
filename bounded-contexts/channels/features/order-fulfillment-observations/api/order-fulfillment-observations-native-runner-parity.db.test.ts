@@ -758,8 +758,8 @@ it.skipIf(!config)(
         await again("i-rest");
         console.info("i: limits");
 
-        // A stored status nobody can read, and a cursor nobody wrote, end the pass at
-        // that connection. What was done before it stands, and in the failed half nothing does.
+        // An order whose stored status nobody can read waits, and the others go on. A cursor
+        // nobody wrote ends the pass at that connection; what was done before it stands.
         await connected("j");
         await admit("j", full("j", "j1", ["301"]), ago(2));
         await admit("j", full("j", "j2", ["301"]), ago(1));
@@ -873,4 +873,54 @@ it.skipIf(!config)(
 );
 
 // What the native pass listed, looked at and changed; what the incumbent counted; the facts the native one appended.
-const RECEIPTS: string[] = [];
+const CARD = " \u00b7 Neo Discovery \u00b7 13/75 (Near Mint Holofoil, card)";
+const RECEIPTS = [
+  "a-contended=contended",
+  "a-first=ran 0 0 0 | processed 0 | ",
+  "a-not-due=not due | processed 0 | ",
+  "a-ebay=ran 0 0 0 | processed 0 | ",
+  `b-waits=ran 2 2 2 | processed 6 | b4 active: TCGplayer 202 (null) unlinked location-1; b2 active: Umbreon${CARD} unlinked location-1 + Espeon${CARD} unlinked location-1`,
+  "b-reads=b1:awaiting-sale:unmapped b2:accepted b3:awaiting-sale:unmapped b4:accepted b1:channel-order-unmapped:1:open b2:channel-order-unmapped:1:resolved b3:channel-order-unmapped:1:open b4:channel-order-unmapped:1:resolved",
+  "b-same=ran 2 2 0 | processed 0 | ",
+  `b-half-an-hour=ran 2 2 1 | processed 1 | b1 active: Umbreon${CARD} unlinked location-1`,
+  `b-named=ran 2 2 1 | processed 1 | b3 active: Umbreon${CARD} unlinked location-1 + Mew${CARD} unlinked location-1`,
+  "b-later=b1:accepted b2:accepted b3:accepted b4:accepted b1:channel-order-unmapped:1:resolved b2:channel-order-unmapped:1:resolved b3:channel-order-unmapped:1:resolved b4:channel-order-unmapped:1:resolved",
+  "b-follows=ran 2 2 1 | processed 2 | b2 cancelled",
+  "b-followed=b1:accepted b2:accepted b3:accepted b4:accepted b2:accepted b4:refused:accepted-content-changed b1:channel-order-unmapped:1:resolved b2:channel-order-unmapped:1:resolved b3:channel-order-unmapped:1:resolved b4:channel-order-unmapped:1:resolved b4:tcgplayer-order-recording-refused:1:open",
+  `c=ran 4 4 2 | processed 8 | c1 active: Umbreon${CARD} unlinked location-2 + Synthetic \u00e9 item sold location-2; c2 active: Umbreon${CARD} unlinked location-2 + Synthetic \u00e9 item stocked location-2; c3 active: Synthetic \u00e9 item stocked location-2; c4 active: Umbreon${CARD} unlinked location-1`,
+  "c-reads=c1:accepted c2:accepted c3:accepted c4:accepted",
+  "d=ran 6 6 1 | processed 4 | ",
+  "d-reads=d1:awaiting-sale:unmapped d2:awaiting-sale:unmapped d3:awaiting-sale:sale-not-found d4:awaiting-sale:sale-not-found d1:channel-order-unmapped:1:open d2:channel-order-unmapped:1:open",
+  "d-nameless=ran 6 6 0 | processed 0 | ",
+  "d-titled=ran 6 6 1 | processed 1 | d4 active: Titled stocked location-2",
+  `e-settled=ran 8 8 2 | processed 4 | e1 active: Umbreon${CARD} unlinked location-1`,
+  "e-shipped=ran 8 8 1 | processed 1 | ",
+  `e-named=ran 8 8 1 | processed 1 | e3 active: Celebi${CARD} unlinked location-1`,
+  "e-reads=e1:accepted e2:refused:settled-by-seller e3:accepted e2:refused:accepted-reference-required e1:channel-order-sale-absent:1:resolved e2:channel-order-sale-absent:1:resolved e3:channel-order-sale-absent:1:resolved",
+  "f-waits=ran 10 10 1 | processed 6 | ",
+  `f=ran 10 10 1 | processed 1 | f1 active: Umbreon${CARD} unlinked location-1`,
+  "f-reads=f1:refused:superseded f1:refused:superseded f1:accepted f1:refused:accepted-reference-required f2:refused:cancelled-before-acceptance f2:refused:cancelled-before-acceptance",
+  'f-orders=[{"o":"f1","status":"active","last":22,"says":{"value":"Processing","surface":"detail"}},{"o":"f2","status":"cancelled","last":24,"says":null}]',
+  "g-nowhere=ran 12 12 1 | processed 1 | ",
+  "g-empty=ran 12 12 0 | processed 0 | ",
+  `g-bound=ran 12 12 1 | processed 1 | g1 active: Umbreon${CARD} unlinked location-9`,
+  `h-names=ran 14 14 2 | processed 4 | h1 active: Synthetic \u00e9 item (null) unlinked location-1 + Sold out${CARD} unlinked location-1 + Newer (Near Mint Holofoil) unlinked location-1 + Booster Box \u00b7 Neo Discovery (Unopened) unlinked location-1 + Slab \u00b7 Neo Discovery \u00b7 13/75 (Near Mint Holofoil) unlinked location-1 + Charizard (Oversized) \u00b7 Neo Discovery \u00b7 13/75 (Near Mint Holofoil) unlinked location-1 + Pikachu \u00b7 Jumbo Cards \u00b7 13/75 (Near Mint Holofoil) unlinked location-1 + Mew \u00b7 Neo Discovery \u00b7 13/75 (null) unlinked location-1 + Lugia \u00b7 Neo Discovery \u00b7 13/75 (lightly played, card) unlinked location-1 + Ho-Oh \u00b7 Neo Discovery \u00b7 13/75 (Near Mints) unlinked location-1`,
+  "h-reads=h1:accepted h2:awaiting-sale:unmapped h3:awaiting-sale:unmapped",
+  `i-hundred=ran 16 16 2 | processed 203 | i000 active: Umbreon${CARD} unlinked location-1 to i048 active: Umbreon${CARD} unlinked location-1, 100 facts`,
+  `i-rest=ran 16 16 1 | processed 3 | i098 active: Umbreon${CARD} unlinked location-1; i049 active: Umbreon${CARD} unlinked location-1; i099 active: Umbreon${CARD} unlinked location-1`,
+  "j-waits=ran 18 18 1 | processed 2 | ",
+  `j-unread=ran 20 20 3 | processed 3 | j1 active: Umbreon${CARD} unlinked location-1; jn1 active: Umbreon${CARD} unlinked location-1`,
+  "j-reads=j1:accepted j2:awaiting-sale:unmapped",
+  "j-refused=item refused | failed | ",
+  `j-mended=ran 20 20 1 | processed 1 | j2 active: Umbreon${CARD} unlinked location-1`,
+  "k-woke=ran 20 20 2",
+  "l-native=ran 20 20 2",
+  "l-incumbent-waits=processed 0",
+  "l-incumbent=processed 1",
+  "l-native-waits=not due",
+  `l-handback=ran 20 20 1 | processed 1 | l1 active: Umbreon${CARD} unlinked location-1; l2 active: Entei${CARD} unlinked location-1; l2 cancelled`,
+  `m-first=ran 40 40 2 | processed 2 | m00-1 active: Umbreon${CARD} unlinked location-1`,
+  `m-round=ran 40 40 0, ran 40 40 2, ran 8 8 2, ran 40 40 0 | processed 0, processed 2, processed 2, processed 0 | m20-1 active: Umbreon${CARD} unlinked location-1; m33-1 active: Umbreon${CARD} unlinked location-1`,
+  `m-failed=item refused, ran 40 40 2, ran 10 10 0 | failed, processed 2, processed 0 | a_new-2 active: Umbreon${CARD} unlinked location-1; m21-2 active: Umbreon${CARD} unlinked location-1`,
+  `m-mended=ran 40 40 2 | processed 2 | m01-2 active: Umbreon${CARD} unlinked location-1`,
+];

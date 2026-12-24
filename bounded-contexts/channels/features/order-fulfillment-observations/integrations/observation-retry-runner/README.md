@@ -26,8 +26,26 @@ date. An accepted order appends
 change of its status appends `...status-changed`. Everything commits with the
 fact's checkpoint and ledger row.
 
-`interpret_connection` is public, so a native job that interprets every due
-connection can use the same decisions.
+## The scheduled job
+
+The crate also holds `channels-order-fulfillment-observations`, the worker job
+that does the same for every TCGplayer connection each minute
+(`src/postgres/due.rs`, on the shared runner's `run_job_fenced`). The native host
+runs it when `WORKER_NATIVE_JOBS` names it, and no deployed worker does yet. It
+reads only what the connector already stored and contacts no provider.
+
+A pass takes the next twenty connections and gives each one two transactions. The
+first interprets its reads as above. The second accepts up to a hundred orders
+whose cards were not matched to stock, so the seller can pack them:
+
+- An order waits half an hour from its first read for its cards to be matched.
+  One whose stock the seller settled by hand does not wait.
+- A card nobody linked is described by the newest of the last twenty Live
+  inventory reads that has it, or else by the listing it is linked to. While
+  neither names it, the order waits a day, and then says its product number.
+- An unlinked card is packed where the rest of its order is, or at the
+  connection's first location. A connection without a location accepts nothing.
+- No stock is taken. A card matched later records its sale by itself, once.
 
 ## Grants
 
@@ -45,6 +63,9 @@ connection can use the same decisions.
   `channel_fulfillment_orders` and `channel_order_attention`; the event store's
   append grants; and the group's lease, checkpoint, ledger, quarantine, generation
   and marker tables.
+- The job needs the same Channels grants without the group's tables, and SELECT on
+  `channel_inventory_snapshots` and `channel_inventory_snapshot_rows`. On the
+  control plane it needs the job lease and schedule tables.
 
 ## Differences from the incumbent
 
@@ -61,6 +82,21 @@ connection can use the same decisions.
   incumbent's page read refuses it itself.
 - Recovery is the incumbent's `replay-only` rebuild over both subscriptions. It
   runs both members in rounds and settles once neither has a blocked stream.
+
+The job differs in these ways:
+
+- A statement ends after five seconds, the wait for a connection's lock included.
+  The pass then fails and the job is tried again at its next interval.
+- A pass starts no new half after 20 seconds and is stopped at 40. The next one
+  goes on where it left off, which may be a connection's second half. The
+  incumbent has no such limit.
+- The hundred orders of a connection commit together, as the incumbent's do, so
+  they must fit in what is left of the pass.
+- A stored value of a type its column's writer never writes fails the pass at that
+  connection. What was committed before it stands, and the round goes on past it.
+
+As with the incumbent, each process keeps its own place in the round, so a
+restarted worker begins with the first connection again.
 
 ## Replay
 
@@ -97,5 +133,15 @@ every other table through:
   that leaves both rebuilds unfinished
 
 Commit wakes are proven by the shared runner's own tests, not by this spec.
+
+`order-fulfillment-observations-native-runner-parity.db.test.ts` does the same for
+the job against the worker's own scheduled runner, on Channels' whole deployed
+schema. It also compares the schedule rows and the row count of every table, and
+covers the waits, names and locations above, reads that follow an accepted order,
+refused lines, the limit of a hundred orders, failed passes, commit wakes, a
+handover in both directions and a round of more than two pages. The fixture does
+not reach the time limits; the crate's unit tests cover where a cut-short pass
+goes on.
+
 Cutover still needs the runbook's readiness fingerprint, a census of stored facts
 and a handback rehearsal, and a check that no stream is blocked.
