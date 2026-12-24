@@ -207,6 +207,7 @@
         "empty": {
           "address": "/items/unlisted",
           "heading": "Charizard",
+          "shows": "No listings",
           "action": "Listings"
         },
         "error": {

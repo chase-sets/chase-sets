@@ -440,6 +440,36 @@ async function storefront(page, js, theme) {
 }
 
 // Inspect the public gallery independently of the catalog and the purchase form.
+// A young catalog: one new arrival, an item without a picture, and one nobody sells.
+async function emptyCatalog(page, js, theme) {
+  await visit(page, "/");
+  const tiles = page.locator(".search-page__arrivals > li");
+  await tiles.evaluateAll((all) => all.slice(1).forEach((tile) => tile.remove()));
+  for (const [width, height] of [
+    [390, 844],
+    [1280, 900],
+  ]) {
+    await page.setViewportSize({ width, height });
+    const tile = await tiles.first().boundingBox();
+    const shelf = await tiles.first().locator("..").boundingBox();
+    assert(
+      tile.width <= shelf.width * 0.76 && tile.height <= height * 0.6,
+      "a lone arrival keeps a tile's size at " + width,
+    );
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await visit(page, "/items/unpictured");
+  const missing = page.locator(".item-detail__media [data-missing-picture]");
+  await expect(missing.getByText("No image yet", { exact: true })).toBeVisible();
+  const sides = page.locator(".item-detail__intent-links");
+  const [picture, choice] = [await missing.boundingBox(), await sides.boundingBox()];
+  assert(picture.height <= 260 && choice.y + choice.height <= 844, "Buy, Sell and Watch are on the first screen");
+  await visit(page, "/items/unlisted");
+  await expect(page.locator("#market-summary")).toHaveText("Lowest priceNo listings");
+  await expect(page.getByRole("link", { name: "Select options", exact: true })).toHaveCount(1);
+  if (js) await capture(page, "catalog-item-unlisted", theme);
+}
+
 async function listingEvidence(page, js, theme) {
   await visit(page, "/listings/halo-signal");
   const purchase = page.locator('[aria-labelledby="listing-buy-heading"]');
@@ -2060,6 +2090,7 @@ try {
     }
     await photos.first().press("ArrowRight");
     assert(await photos.nth(1).isChecked());
+    await emptyCatalog(page, js, theme);
     await visit(page, "/items/luna-plush");
     await expect(page.getByText("Catalog reference, not seller photos")).toBeVisible();
     assert.equal(await page.locator("h1").innerText(), "Luna plush");

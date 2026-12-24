@@ -8342,7 +8342,7 @@ async fn an_item_with_no_picture_and_no_fallback_shows_a_neutral_catalog_imagery
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/items/unpictured", None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("Image coming soon") && html.contains("Catalog imagery has not been added"), "{html}");
+    assert!(html.contains("data-missing-picture") && html.contains("No image yet"), "{html}");
     assert!(!html.contains("product-image-placeholder") && !html.contains("Default product image"), "{html}");
     assert!(!html.contains("property=\"og:image\""), "a missing Catalog rendition has no social image: {html}");
     assert!(!html.contains("item-detail__gallery"), "{html}");
@@ -8555,15 +8555,17 @@ async fn the_mobile_dock_links_to_the_rail_on_each_side_or_to_the_options() {
     assert!(!bar.contains("#rail-title"), "{bar}");
     let summary_start = html.find(r#"id="market-summary""#).expect("the market summary");
     let summary = &html[summary_start..summary_start + html[summary_start..].find("</section>").unwrap()];
-    assert!(summary.contains("Choose options") && summary.contains(r##"href="#select-options""##), "{summary}");
+    // It says so once: no "Price unavailable", no row of zeros, no second Select options.
+    assert_eq!(text(summary).trim(), "Lowest price No listings", "{summary}");
+    assert!(text(&html).contains("Raw No listings Graded No listings"), "{html}");
+    let (_, _, selling) = pilot.send(get("/items/unlisted?market=sell", None)).await;
+    assert!(text(&selling).contains("Best offer No offers Sell this product"), "{selling}");
     let (_, _, html) = pilot.send(get("/items/unlisted?dimension.dim_form=chc_raw&dimension.dim_condition=chc_nm", None)).await;
     let summary_start = html.find(r#"id="market-summary""#).expect("the complete market summary");
     let summary = &html[summary_start..summary_start + html[summary_start..].find("</section>").unwrap()];
-    assert!(
-        summary.contains(r#"class="item-detail__empty item-detail__market-empty""#),
-        "the unavailable market uses the deliberate empty state: {summary}"
-    );
-    assert!(summary.contains("No active listings") && summary.contains("Sellers have not published inventory"), "{summary}");
+    assert_eq!(text(summary).trim(), "Lowest price No listings", "{summary}");
+    assert!(text(&dock(&html)).starts_with("No listings Buy Sell Watch"), "{html}");
+    assert!(text(&html).contains("Nobody is selling this right now. Buy Cart keeps it"), "{html}");
 }
 
 #[tokio::test]

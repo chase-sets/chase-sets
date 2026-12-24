@@ -607,6 +607,8 @@
     "buy_title": "Buy this product",
     "sell_title": "Sell this product",
     "any_seller": "Buy from any seller",
+    "no_listings": "No listings",
+    "no_offers": "No offers",
     "listing_published": "Listing published",
     "listing_published_description": "It shows here in a moment, as soon as the marketplace has caught up.",
     "sales_again": "Show sales history",
