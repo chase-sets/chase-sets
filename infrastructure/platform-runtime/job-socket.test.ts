@@ -123,8 +123,18 @@ describe("scheduled job sockets", () => {
         { item: "pricing.captures", code: null },
       ],
     });
+    await expect(run("ran 2 1 1 a.b=- providerAvailableAmount:248.99 driftAmount:-1.01\n")).resolves.toEqual({
+      kind: "ran",
+      due: 2,
+      ran: 1,
+      acted: 1,
+      failed: [{ item: "a.b", code: null }],
+      amounts: { providerAvailableAmount: "248.99", driftAmount: "-1.01" },
+    });
     const eight = Array.from({ length: 8 }, (_, i) => ` ${"a".repeat(95)}${i}=57014`).join("");
     await expect(run(`ran 9 0 0${eight}\n`)).resolves.toMatchObject({ kind: "ran", due: 9, ran: 0 });
+    const four = ["a", "b", "c", "d"].map((name) => ` ${name.repeat(26)}Amount:-999999999999.99`).join("");
+    await expect(run(`ran 9 0 0${eight}${four}\n`)).resolves.toMatchObject({ kind: "ran", due: 9 });
     for (const bad of [
       "",
       "ran 1 1 1",
@@ -140,6 +150,13 @@ describe("scheduled job sockets", () => {
       "ran 1 0 0 Auth=57014\n",
       "ran 1 0 0 auth.expired-sessions=57014 \n",
       `ran 9 0 0${eight} b=-\n`,
+      // An amount that is not one, is not called one, or stands before a failure.
+      "ran 1 1 1 driftAmount:1\n",
+      "ran 1 1 1 driftAmount:1.005\n",
+      "ran 1 1 1 driftAmount:secret\n",
+      "ran 1 1 1 type:1.00\n",
+      "ran 2 1 1 driftAmount:1.00 a.b=-\n",
+      `ran 1 1 1${four} eAmount:1.00\n`,
       "ran -1 0 0\n",
       "applied native-job 1 1 1\n",
       "contended\nfailed\n",

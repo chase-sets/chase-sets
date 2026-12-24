@@ -73,6 +73,9 @@ export const SESSION_GENERATION_REPORT_SCHEMA = "auth-session-generation-capabil
 export const SESSION_GENERATION_CAPABILITY_FLOOR = 1;
 export const SESSION_GENERATION_SCHEMA_MIGRATION_ID = "20261102_auth_session_generation";
 const logWindow = { since: "5m", tail: 200, overflowTail: 8000, maxPods: 100 };
+// Kubernetes refuses an object whose annotations exceed 256 KiB, and `kubectl apply` stores the digests three times
+// there. Without a bound, enough releases would make every later `prepare` fail.
+export const ADMITTED_DIGEST_LIMIT = 1000;
 const failureCategories = new Set([
   "pod_exec",
   "rbac",
@@ -345,7 +348,8 @@ export function admissionResources({ namespace, minimumCommit, imageDigests, fro
   )
     throw new Error("revocation_floor_invalid");
   const name = `agent-grant-revocation-${namespace}`;
-  const digests = [...new Set(imageDigests)].sort();
+  // Oldest first, a repeated digest at its latest position, so the bound drops the releases furthest back.
+  const digests = [...new Set([...imageDigests].reverse())].slice(0, ADMITTED_DIGEST_LIMIT).reverse();
   return [
     {
       apiVersion: "admissionregistration.k8s.io/v1",
@@ -520,7 +524,12 @@ function activationStatus(namespace, run) {
     "exec",
   );
   if (!["activated", "dormant"].includes(status?.state)) throw new Error("revocation_status_response_invalid");
-  return status;
+  const servingImages = pods.items.flatMap((pod) =>
+    (pod?.spec?.containers ?? [])
+      .filter((container) => roles.includes(container.name))
+      .map((container) => String(container.image)),
+  );
+  return { ...status, servingImages };
 }
 
 function releaseUnactivatedFence(namespace, run) {
@@ -565,18 +574,21 @@ function checkRollback(namespace, commit, run) {
 function prepare(options, run) {
   const { floor, decisionIdentity } = durableFloor(options.namespace, run);
   if (!floor) return decisionIdentity;
-  if (activationStatus(options.namespace, run).state === "dormant") {
+  const { state, servingImages } = activationStatus(options.namespace, run);
+  if (state === "dormant") {
     releaseUnactivatedFence(options.namespace, run);
     return;
   }
   const minimumCommit = floor.metadata.annotations["chase-sets.com/revocation-minimum-commit"];
   assertCompatible(options.releaseCommit, minimumCommit, run);
   const imageDigests = JSON.parse(floor.metadata.annotations["chase-sets.com/revocation-image-digests"]);
+  // However many releases have failed since, what is serving now must survive a reschedule or a rollback.
+  const serving = imageDigests.filter((digest) => servingImages.some((image) => image.endsWith(`@${digest}`)));
   installFloor(
     admissionResources({
       namespace: options.namespace,
       minimumCommit,
-      imageDigests: [...imageDigests, options.imageDigest],
+      imageDigests: [...imageDigests, ...serving, options.imageDigest],
       frozen: false,
     }),
     run,

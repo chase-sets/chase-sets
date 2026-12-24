@@ -2294,6 +2294,48 @@ describe("Platform Deploy staging recovery", () => {
   });
 
   it.each([
+    { label: "the nearest earlier release's image", present: "c" },
+    { label: "nothing when no earlier image exists", present: "" },
+  ])("builds the release image from $label as cache", ({ present }) => {
+    const repository = "registry.digitalocean.com/chase-sets/chase-sets-platform";
+    const [first, second, third] = ["b", "c", "d"].map((digit) => `${repository}:${digit.repeat(40)}`);
+    const stubs = [
+      'doctl() { [ "$1 $2" = "registry get" ] && printf "chase-sets"; return 0; }',
+      'git() { case "$1" in rev-parse) echo tree;; rev-list) printf "git %s\\n" "$*" >> calls; printf "%s\\n" $EARLIER_COMMITS;; esac; }',
+      'docker() { printf "docker %s\\n" "$*" >> calls; [ "$2" = build ] || { [ -n "$EARLIER_IMAGE" ] && [ "$4" = "$EARLIER_IMAGE" ]; }; }',
+    ].join("\n");
+    const { status, stderr, output, calls } = runRecoveryStep("build-image", "Build release image", stubs, {
+      DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK: "chase-sets",
+      PLATFORM_IMAGE_REPOSITORY: "chase-sets-platform",
+      STAGING_RECOVERY_ONLY: "false",
+      EARLIER_COMMITS: ["b", "c", "d"].map((digit) => digit.repeat(40)).join(" "),
+      EARLIER_IMAGE: present ? second : "",
+    });
+    expect(status, stderr).toBe(0);
+    expect(output).toContain("built=true");
+    expect(calls).toContain("git rev-list --first-parent --skip=1 --max-count=12 HEAD");
+    expect(calls).toContain(`inspect ${first}`);
+    const cache = present ? `--cache-from type=registry,ref=${second} ` : "";
+    expect(calls).toContain(`docker buildx build --pull ${cache}--cache-to type=inline --load `);
+    expect(calls.includes(`inspect ${third}`)).toBe(!present);
+  });
+
+  it("lets a release take the native host and the Corten apps from an earlier image", () => {
+    // Without --link, a copy's cache key includes every source layer below it, so nothing is reused.
+    const copies = ["Dockerfile", "Dockerfile.corten-app"].flatMap((file) =>
+      readFileSync(file, "utf8")
+        .split(/\r?\n/)
+        .filter((line) => /^COPY .*--from=(?:category-host|build-(?:admin|marketplace|public)) /.test(line)),
+    );
+    expect(copies).toHaveLength(5);
+    for (const copy of copies) expect(copy).toMatch(/^COPY --link /);
+    // The deepest lookup needs its commits in the checkout.
+    for (const job of ["build-image", "build-corten-pilot-images"]) {
+      expect(jobs[job].steps[0].with["fetch-depth"], job).toBe(13);
+    }
+  });
+
+  it.each([
     ["deploy-staging", "Verify immutable active release image"],
     ["deploy-production", "Verify promoted platform runtime image"],
   ])("pins %s to one successful registry read matching the staged digest", (job, name) => {

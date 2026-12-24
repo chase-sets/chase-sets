@@ -29754,7 +29754,7 @@ async fn a_purchase_intent_is_the_pilots_page_and_submit_offer_shows_the_offer()
     assert!(!page.contains("Subtotal") && !page.contains("Pending"), "an offer has no order to price: {page}");
     assert!(page.contains("Sellers can accept your offer before an order and payment are created."), "{page}");
     assert!(page.contains("Your address is saved with your offer."), "{page}");
-    // Ordering creates an accepted offer's order with standard shipping, whatever was chosen here.
+    // Ordering creates an accepted offer's order with standard shipping.
     assert!(
         page.contains("Your address is saved with the offer. If a seller accepts, it ships with standard shipping."),
         "{page}"
@@ -29762,8 +29762,9 @@ async fn a_purchase_intent_is_the_pilots_page_and_submit_offer_shows_the_offer()
     for absent in ["Checkout service fee", "Payable total", "Pay now", "Totals need refresh", "Available balance"] {
         assert!(!page.contains(absent), "{absent}: {page}");
     }
-    // Every step but payment is a form, and there is no payment step; the email is optional.
-    assert!(html.contains(r#"data-step="delivery""#) && html.contains(r#"data-step="shipping""#), "{html}");
+    // It has no speed to choose and no payment step: contact and delivery are its forms, and the email is optional.
+    assert!(html.contains(r#"data-step="delivery""#) && !html.contains(r#"data-step="shipping""#), "{html}");
+    assert!(!html.contains(r#"name="shippingOption""#) && !page.contains("Priority") && !page.contains("Expedited"), "{page}");
     assert!(!html.contains(r#"data-step="payment""#) && !html.contains("?edit="), "{html}");
     let email = &html[html.find(r#"type="email""#).unwrap()..];
     assert!(!email[..email.find('>').unwrap()].contains("required"), "{email}");
@@ -29773,6 +29774,11 @@ async fn a_purchase_intent_is_the_pilots_page_and_submit_offer_shows_the_offer()
     let calls = pilot.stand.calls.lock().unwrap().clone();
     for read in ["/api/settlement/wallet", "ship-from-addresses", "checkout-payment-affordances", "preview-status"] {
         assert!(!calls.iter().any(|c| c.path.contains(read)), "{read} was read");
+    }
+    // An order's page still offers every speed.
+    let (_, _, order) = pilot.send(get(&format!("{CHECKOUT_SCREEN}?edit=shipping"), Some("payer"))).await;
+    for speed in ["standard", "expedited", "priority"] {
+        assert!(order.contains(&format!(r#"<option value="{speed}""#)), "{speed}: {order}");
     }
 
     // Submit offer confirms at once, even with the review changed (there are no totals to
@@ -29787,8 +29793,9 @@ async fn a_purchase_intent_is_the_pilots_page_and_submit_offer_shows_the_offer()
         "shippingState=IL",
         "shippingPostalCode=60201",
         "shippingCountry=US",
-        "shippingOption=standard",
-        "reviewedShippingOption=priority",
+        // An old page's choice is not sent on.
+        "shippingOption=priority",
+        "reviewedShippingOption=standard",
         "paymentMethodCategory=card",
         "previewPaymentMethodCategory=card",
     ]
@@ -29798,9 +29805,10 @@ async fn a_purchase_intent_is_the_pilots_page_and_submit_offer_shows_the_offer()
     let to = headers[header::LOCATION].to_str().unwrap();
     assert!(to.starts_with("/account/offers/submitted/ofr_1?after_write="), "{to}");
     let writes: Vec<String> = checkout_writes(&pilot).into_iter().map(|(write, _)| write).collect();
-    assert_eq!(writes, ["shipping-option", "confirm"], "{writes:?}");
+    assert_eq!(writes, ["confirm"], "{writes:?}");
     let (_, confirm) = checkout_writes(&pilot).pop().unwrap();
     assert_eq!(confirm["shippingAddress"]["line1"], "42 Binder Lane", "{confirm}");
+    assert!(confirm.get("shippingOption").is_none(), "{confirm}");
 
     // A session whose offer was submitted is the offer's page.
     let (status, headers, _) = pilot.send(get("/checkout/buy/session/chk_offered", Some("payer"))).await;
