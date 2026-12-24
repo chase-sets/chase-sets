@@ -13562,9 +13562,10 @@ fn seller_listing(id: &str) -> Value {
 }
 
 /// The Seller Desk's queue as the API sorts it: a channel connection's open attention, the
-/// TCGplayer and eBay orders to ship, an offer
-/// awaiting a response, repricing held at the floor and a draft listing; Shipments unavailable.
-fn attention_queue() -> Value {
+/// TCGplayer and eBay orders to ship, an offer awaiting a response, repricing held at the floor and
+/// a draft listing; Shipments unavailable. `banker`'s is longer than the page shows and every source
+/// answered; `empty_shop`'s is clear; `busy_banker`'s is empty with Shipments unavailable.
+fn attention_queue(session: &str) -> Value {
     let item = |id: &str, source: &str, severity: &str, code: &str, params: Value, href: &str| {
         json!({
             "id": id, "source": source, "entity": "x", "severity": severity,
@@ -13572,30 +13573,121 @@ fn attention_queue() -> Value {
             "deepLink": { "surface": "x", "href": href }, "dueAt": null, "observedAt": "2026-10-24T04:11:35.387Z",
         })
     };
-    json!({
-        "items": [
-            item("channel-action:conn_1", "channel-action", "critical", "channel-action-open",
+    let shipment = |id: &str, severity: &str, code: &str| {
+        item(
+            &format!("fulfillment-ship-by:{id}"),
+            "fulfillment-ship-by",
+            severity,
+            code,
+            json!({ "reference": id }),
+            &format!("/account/sales/shipments/{id}"),
+        )
+    };
+    let listing = |id: &str, action: &str| {
+        item(
+            &format!("listing-action:{id}"),
+            "listing-action",
+            "info",
+            "listing-needs-action",
+            json!({ "reference": "Charizard", "action": action }),
+            &format!("/account/listings/{id}"),
+        )
+    };
+    let items = match session {
+        "empty_shop" | "busy_banker" => vec![],
+        "banker" => vec![
+            shipment("SHP-1", "critical", "ship-by-overdue"),
+            shipment("SHP-2", "critical", "fulfillment.command-center.exceptions"),
+            shipment("SHP-3", "warning", "fulfillment.command-center.needs-packing"),
+            shipment("SHP-4", "warning", "fulfillment.command-center.needs-label"),
+            shipment("SHP-5", "warning", "fulfillment.command-center.ready-to-dispatch"),
+            item(
+                "inventory-resolution:imp_1",
+                "inventory-resolution",
+                "warning",
+                "import-rows-unresolved",
+                json!({ "reference": "imp_1", "count": 1204 }),
+                "/account/desk?drawer=resolution-drawer&entity=imp_1",
+            ),
+            listing("lst_draft", "draft"),
+            listing("lst_paused", "paused"),
+            listing("lst_evidence", "inventory-capacity:evidence-incomplete"),
+            listing("lst_away", "inventory-capacity:seller-away"),
+            listing("lst_price", "inventory-capacity:price-incomplete"),
+            listing("lst_unknown", "inventory-capacity:checks-unavailable"),
+            listing("lst_other", "expired"),
+        ],
+        _ => vec![
+            item(
+                "channel-action:conn_1",
+                "channel-action",
+                "critical",
+                "channel-action-open",
                 json!({ "reasonCount": 1, "topReason": "drift", "affectedListingCount": 1, "hasMore": 0, "manualReason": "recovery", "connectionId": "conn_1" }),
-                "/account/channels/conn_1"),
-            item("fulfillment-channel-orders:channel-packages-to-ship", "fulfillment-channel-orders", "warning", "channel-packages-to-ship",
-                json!({ "count": 3 }), "/account/sales/shipments"),
-            item("fulfillment-channel-orders:channel-orders-ready", "fulfillment-channel-orders", "warning", "channel-orders-ready",
-                json!({ "count": 1204 }), "/account/sales/shipments"),
-            item("fulfillment-channel-orders:channel-orders-blocked", "fulfillment-channel-orders", "warning", "channel-orders-blocked",
-                json!({ "count": 2 }), "/account/sales/shipments"),
-            item("offer-response:off_1", "offer-response", "warning", "offer-awaiting-response",
-                json!({ "reference": "Pikachu" }), "/account/desk/offers"),
-            item("pricing-repricing:pol_1", "pricing-repricing", "warning", "repricing-floor-binding",
-                json!({ "count": 2341 }), "/account/desk/repricing"),
-            item("listing-action:lst_draft", "listing-action", "info", "listing-needs-action",
-                json!({ "reference": "Charizard", "action": "draft" }), "/account/listings/lst_draft"),
+                "/account/channels/conn_1",
+            ),
+            item(
+                "fulfillment-channel-orders:channel-packages-to-ship",
+                "fulfillment-channel-orders",
+                "warning",
+                "channel-packages-to-ship",
+                json!({ "count": 3 }),
+                "/account/sales/shipments",
+            ),
+            item(
+                "fulfillment-channel-orders:channel-orders-ready",
+                "fulfillment-channel-orders",
+                "warning",
+                "channel-orders-ready",
+                json!({ "count": 1204 }),
+                "/account/sales/shipments",
+            ),
+            item(
+                "fulfillment-channel-orders:channel-orders-blocked",
+                "fulfillment-channel-orders",
+                "warning",
+                "channel-orders-blocked",
+                json!({ "count": 2 }),
+                "/account/sales/shipments",
+            ),
+            item(
+                "offer-response:off_1",
+                "offer-response",
+                "warning",
+                "offer-awaiting-response",
+                json!({ "reference": "Pikachu" }),
+                "/account/desk/offers",
+            ),
+            item(
+                "pricing-repricing:pol_1",
+                "pricing-repricing",
+                "warning",
+                "repricing-floor-binding",
+                json!({ "count": 2341 }),
+                "/account/desk/repricing",
+            ),
+            listing("lst_draft", "draft"),
         ],
-        "rollup": { "total": 7, "bySeverity": { "critical": 1, "warning": 5, "info": 1 }, "bySource": {} },
-        "sources": [
-            { "id": "fulfillment-ship-by", "status": "unavailable", "itemCount": 0, "reason": "source returned a non-conforming item" },
-            { "id": "channel-action", "status": "available", "itemCount": 1 },
-        ],
-        "degraded": true,
+    };
+    let of = |severity: &str| items.iter().filter(|item| item["severity"] == severity).count();
+    let degraded = !matches!(session, "banker" | "empty_shop");
+    let sources: Vec<_> = crate::desk::SOURCES
+        .into_iter()
+        .map(|id| match id {
+            "fulfillment-ship-by" if degraded => {
+                json!({ "id": id, "status": "unavailable", "itemCount": 0, "reason": "source returned a non-conforming item" })
+            }
+            _ => {
+                json!({ "id": id, "status": "available", "itemCount": items.iter().filter(|item| item["source"] == id).count() })
+            }
+        })
+        .collect();
+    json!({
+        "rollup": {
+            "total": items.len(), "bySource": {},
+            "bySeverity": { "critical": of("critical"), "warning": of("warning"), "info": of("info") },
+        },
+        "items": items, "sources": sources, "degraded": degraded,
     })
 }
 
@@ -13706,7 +13798,7 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
         ("GET", "/sales/order-capacity") if session == "lookout" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         ("GET", "/sales/order-capacity") => Json(json!({ "open_order_count": 3 })).into_response(),
         ("GET", "/seller-attention-queue") if session == "lookout" => StatusCode::SERVICE_UNAVAILABLE.into_response(),
-        ("GET", "/seller-attention-queue") => Json(attention_queue()).into_response(),
+        ("GET", "/seller-attention-queue") => Json(attention_queue(session)).into_response(),
         ("POST", "/listing-availability/disable") if sent["reasonCategory"] == "bogus" => refusal(
             StatusCode::BAD_REQUEST,
             "listing_availability_reason_invalid",
@@ -14870,7 +14962,7 @@ async fn while_a_setting_catches_up_the_list_shows_what_was_set() {
     let (status, _, html) = pilot.send(get(LISTINGS, Some("lookout"))).await;
     assert_eq!(status, StatusCode::OK);
     let page = text(&html);
-    assert!(page.contains("Seller reliability Some signals are temporarily unavailable"), "{page}");
+    assert!(page.contains("Seller reliability We couldn&#39;t load these figures. Reload the page to try again."), "{page}");
     assert!(page.contains("Open order count is temporarily unavailable."), "{page}");
 }
 
@@ -16647,53 +16739,70 @@ async fn a_sale_from_the_item_page_says_what_it_did_there() {
 
 const DESK: &str = "/account/desk";
 
+/// The Desk's figures: each label with its value.
+fn desk_figures(html: &str) -> Vec<(String, String)> {
+    html.split("<dt")
+        .skip(1)
+        .map(|figure| {
+            let label = &figure[figure.find('>').unwrap() + 1..figure.find("</dt>").unwrap()];
+            let value = &figure[figure.find("<dd").unwrap()..figure.find("</dd>").unwrap()];
+            (text(label).trim().to_owned(), text(value).trim().to_owned())
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn the_desk_shows_the_queue_in_its_own_words_and_the_counts_it_could_read() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(DESK, Some("seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(r#"data-surface-role="seller-queue""#), "the seller queue uses the process surface: {html}");
-    let page = text(&html);
+    let page = text(&html).replace("&#39;", "'");
     for shown in [
         "Seller Desk",
         "7 to handle",
+        "Urgent",
         "Labeled packages to mark shipped: 3",
         "TCGplayer and eBay orders ready to ship: 1,204",
         "TCGplayer and eBay orders to fix before they can ship: 2",
         "Open shipping",
         "Chase Sets orders to ship",
-        "Health reasons needing attention: 1. First: Inventory check. Listings that differ from Chase Sets: 1. Inbound clamp recovery needs review for connection conn_1.",
+        "Connection problems to check: 1. First: Inventory check. Listings that don't match Chase Sets: 1. Some listings may still be paused after a manual sync.",
         "Open manual sync",
-        "Offer on Pikachu is awaiting your response",
-        "2,341 listings have been held at their price floor past your alert threshold",
-        "Listing Charizard needs attention (draft)",
-        "Some signals are temporarily unavailable",
-        "Shipments: temporarily unavailable",
+        "A buyer's offer on Pikachu is waiting for your answer",
+        "Listings held at their lowest price longer than your alert limit: 2,341",
+        "Your draft listing for Charizard isn't for sale yet",
+        "Some of your queue couldn't be checked",
+        "Try again",
     ] {
         assert!(page.contains(shown), "{shown}: {page}");
     }
     assert!(!page.contains("non-conforming"), "the API's reason is internal (chase-sets/chase-sets#8766): {page}");
-    assert!(
-        html.contains(r#"href="/account/listings/lst_draft""#),
-        "the draft opens on the pilot (chase-sets/chase-sets#10676): {html}"
+    assert!(!page.contains("conn_1"), "a connection is not named by its id: {page}");
+    let unchecked = &html[html.find(r#"data-seller-desk-degraded="true""#).unwrap()..];
+    let unchecked = &unchecked[..unchecked.find("</ul>").unwrap()];
+    assert_eq!(unchecked.matches("<li").count(), 1, "the one source that did not answer: {unchecked}");
+    assert!(text(unchecked).contains("Shipments"), "{unchecked}");
+    for own in ["/account/listings/lst_draft", "/account/channels/conn_1", "/account/desk/offers", "/account/sales/shipments"] {
+        assert!(html.contains(&format!(r#"href="{own}""#)), "{own} is this app's page: {html}");
+    }
+    let place = |what: &str| page.find(what).unwrap_or_else(|| panic!("{what}: {page}"));
+    assert!(place("Connection problems") < place("Pikachu") && place("Pikachu") < place("Charizard"), "the API's order");
+    assert!(place("Needs you") < place("At a glance"), "what needs the seller comes before the figures");
+    let needs = &html[html.find(r#"data-surface-role="seller-queue""#).unwrap()..html.find("desk-kpis-title").unwrap()];
+    assert!(!needs.contains("<details"), "nothing is folded: {needs}");
+    // Two active listings, three open orders, and no money for a seller who may not see payouts.
+    assert_eq!(
+        desk_figures(&html),
+        [("Chase Sets orders to ship", "3"), ("Active listings", "2")].map(|(l, v)| (l.to_owned(), v.to_owned())),
+        "{html}"
     );
-    assert!(html.contains(r#"href="http://localhost:7753/account/channels/conn_1""#), "{html}");
-    assert!(html.contains(r#"href="http://localhost:7753/account/desk/offers""#), "{html}");
-    assert!(html.contains(r#"href="/account/sales/shipments">Open shipping"#), "{html}");
-    let critical = html.find("Health reasons").unwrap();
-    assert!(
-        critical < html.find("Pikachu").unwrap() && html.find("Pikachu").unwrap() < html.find("Charizard needs").unwrap(),
-        "the API's order"
-    );
-    // The counts: two active listings, three open orders; payout and wallet are not wired.
-    let kpis: Vec<_> =
-        html.match_indices("<dd>").map(|(at, _)| text(&html[at..html[at..].find("</dd>").unwrap() + at])).collect();
-    assert_eq!(kpis, ["2", "3", "Unavailable", "Unavailable"], "{html}");
     let calls = pilot.stand.calls.lock().unwrap().clone();
     let listings: Vec<_> = calls.iter().filter(|c| c.path.starts_with("/api/marketplace/account/listings")).collect();
     assert_eq!(listings.len(), 1);
     assert_eq!(listings[0].path, "/api/marketplace/account/listings?limit=1&offset=0", "only the counts");
     assert!(!calls.iter().any(|c| c.path.contains("offer-matches")), "marketplace's unused offers read is not made");
+    assert!(!calls.iter().any(|c| c.path.starts_with("/api/settlement/")), "nor the money this seller may not see");
     let (status, _, body) = pilot.send(get_json(DESK)).await;
     assert_eq!(status, StatusCode::OK);
     let data: Value = serde_json::from_str(&body).unwrap();
@@ -16702,29 +16811,88 @@ async fn the_desk_shows_the_queue_in_its_own_words_and_the_counts_it_could_read(
 }
 
 #[tokio::test]
+async fn a_long_queue_shows_its_most_urgent_rows_and_folds_the_rest() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(DESK, Some("banker"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html).replace("&#39;", "'");
+    for shown in [
+        "13 to handle",
+        "Shipment SHP-1 is past its ship-by deadline",
+        "Shipment SHP-2 has a problem to fix",
+        "Shipment SHP-3 is ready to pack",
+        "Shipment SHP-4 needs a shipping label",
+        "Shipment SHP-5 is labeled and ready to send",
+        "Import rows to resolve: 1,204",
+        "Your listing for Charizard is paused",
+        "Charizard is back in stock, but its listing is still paused. Finish its evidence checklist, then publish it.",
+        "Turn your listings back on, then publish it.",
+        "Set its price and currency, then publish it.",
+        "We couldn't check whether it can be published. Open it and try again.",
+        "Your listing for Charizard needs attention",
+        "3 more",
+    ] {
+        assert!(page.contains(shown), "{shown}: {page}");
+    }
+    for code in ["inventory-capacity", "command-center", "expired", "An item needs your attention"] {
+        assert!(!page.contains(code), "{code}: {page}");
+    }
+    assert!(!html.contains("data-seller-desk-degraded"), "every source answered: {html}");
+    assert_eq!(html.matches("data-seller-desk-item=").count(), 13, "every row is on the page: {html}");
+    let needs = &html[html.find(r#"data-surface-role="seller-queue""#).unwrap()..];
+    let fold = needs.find("<details").expect("the rest is folded");
+    assert_eq!(needs[..fold].matches("data-seller-desk-item=").count(), 10, "{html}");
+    assert!(needs[fold..].contains(r#"start="11""#), "the fold's rows keep their place: {html}");
+    assert!(html.contains(r#"href="/account/inventory/imports/imp_1""#), "Resolve import opens the import: {html}");
+    assert!(!html.contains("resolution-drawer"), "not a drawer the Desk does not have: {html}");
+    // A row's link is described by its summary, so "Open shipment" says which one.
+    let row = &html[html.find("SHP-3 is ready").unwrap()..];
+    let row = &html[html[..html.len() - row.len()].rfind("<li").unwrap()..];
+    let row = &row[..row.find("</li>").unwrap()];
+    let id = row.split(r#"<p id=""#).nth(1).and_then(|p| p.split('"').next()).expect("the summary's id");
+    assert!(row.contains(&format!(r#"aria-describedby="{id}""#)), "{row}");
+    assert_eq!(
+        desk_figures(&html)[2..],
+        [("Wallet balance", "$26.83"), ("Next payout", "$9.73")].map(|(l, v)| (l.to_owned(), v.to_owned())),
+        "{html}"
+    );
+    assert!(page.contains("Oct 29, 2026"), "when the payout should arrive: {page}");
+}
+
+#[tokio::test]
+async fn the_desk_says_nothing_needs_you_only_when_every_source_answered() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get(DESK, Some("empty_shop"))).await;
+    let page = text(&html).replace("&#39;", "'");
+    assert!(page.contains("Nothing needs you") && page.contains("Your queue is clear"), "{page}");
+    assert!(!page.contains("to handle") && !page.contains("Try again"), "{page}");
+    assert!(html.contains(r#"href="/account/listings/new""#) && html.contains(r#"href="/account/inventory""#), "{html}");
+
+    let (_, _, html) = pilot.send(get(DESK, Some("busy_banker"))).await;
+    let page = text(&html).replace("&#39;", "'");
+    assert!(page.contains("Some of your queue couldn't be checked") && page.contains("Shipments"), "{page}");
+    assert!(page.contains("Nothing needs you in what we could check"), "{page}");
+    assert!(!page.contains("Your queue is clear"), "{page}");
+    assert_eq!(
+        desk_figures(&html)[3],
+        ("Next payout".to_owned(), "Unavailable".to_owned()),
+        "a summary that did not cover every payout does not say when the next one is: {html}"
+    );
+}
+
+#[tokio::test]
 async fn a_desk_whose_reads_fail_says_so_and_never_blanks() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(DESK, Some("lookout"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    let page = text(&html);
-    for source in [
-        "Shipments",
-        "TCGplayer and eBay orders",
-        "Blocked payouts",
-        "Import resolution",
-        "Channel action",
-        "Offers",
-        "Repricing",
-        "Listings",
-        "Disputes",
-    ] {
-        assert!(page.contains(&format!("{source}: temporarily unavailable")), "{source}: {page}");
-    }
-    assert!(page.contains("0 to handle") && page.contains("Nothing needs you"), "{page}");
-    assert!(html.contains(r#"href="/account/listings/new""#) && html.contains(r#"href="/account/inventory""#), "{html}");
-    let kpis: Vec<_> =
-        html.match_indices("<dd>").map(|(at, _)| text(&html[at..html[at..].find("</dd>").unwrap() + at])).collect();
-    assert_eq!(kpis, ["2", "Unavailable", "Unavailable", "Unavailable"], "a failed count is its tile only: {html}");
+    let page = text(&html).replace("&#39;", "'");
+    assert!(page.contains("We couldn't load your queue") && page.contains("Try again"), "{page}");
+    assert!(!page.contains("Nothing needs you") && !page.contains("to handle"), "an unread queue is not a clear one: {page}");
+    assert!(html.contains("data-reload"), "Try again reads the page again: {html}");
+    let figures = desk_figures(&html);
+    assert_eq!(figures[0].1, "Unavailable", "a failed count is its figure only: {html}");
+    assert_eq!(figures[1].1, "2", "{html}");
+    assert!(page.contains("Jump to") && page.contains("Sales"), "the rest of the page still works: {page}");
 }
 
 #[tokio::test]

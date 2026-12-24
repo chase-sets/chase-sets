@@ -16,9 +16,9 @@ describe("severity mapping", () => {
   });
 
   it("labels each severity", () => {
-    expect(severityLabel("critical")).toBe("Critical");
-    expect(severityLabel("warning")).toBe("Warning");
-    expect(severityLabel("info")).toBe("Info");
+    expect(severityLabel("critical")).toBe("Urgent");
+    expect(severityLabel("warning")).toBe("Soon");
+    expect(severityLabel("info")).toBe("When you can");
   });
 });
 
@@ -31,9 +31,9 @@ describe("resolveAttentionSummary", () => {
       summary: { code: "channel-action-open", params: { reasonCount: 1, topReason: "connector-liveness" } },
       observedAt: "2026-10-07T12:01:00.000Z",
     });
-    expect(resolveAttentionSummary(item)).toBe("Health reasons needing attention: 1. First: Connector not responding.");
-    expect(attentionSourceLabel(item.source)).toBe("Channel action");
-    expect(attentionActionLabel(item)).toBe("Review channel attention");
+    expect(resolveAttentionSummary(item)).toBe("Connection problems to check: 1. First: Connector not responding.");
+    expect(attentionSourceLabel(item.source)).toBe("Sales channels");
+    expect(attentionActionLabel(item)).toBe("Open sales channel");
   });
   it.each([
     [1, 0, "Order issues needing attention: 1."],
@@ -72,8 +72,8 @@ describe("resolveAttentionSummary", () => {
       observedAt: "2026-10-08T00:00:00.000Z",
     });
     expect(resolveAttentionSummary(item)).toBe(
-      "Health reasons needing attention: 1. First: Channel polling. Listings that differ from Chase Sets: 3. " +
-        "A manual sync is ready to download for connection synthetic-mixed-connection. Order issues needing attention: 2.",
+      "Connection problems to check: 1. First: Channel polling. Listings that don't match Chase Sets: 3. " +
+        "A manual sync is ready to download. Order issues needing attention: 2.",
     );
   });
 
@@ -87,7 +87,7 @@ describe("resolveAttentionSummary", () => {
         observedAt: "2026-09-14T00:00:00.000Z",
       }),
     );
-    expect(drift).toBe(`Listings that differ from Chase Sets: ${hasMore ? "more than " : ""}100.`);
+    expect(drift).toBe(`Listings that don't match Chase Sets: ${hasMore ? "more than " : ""}100.`);
     const item = buildSellerAttentionItem({
       source: "channel-action",
       entityId: "connection-1",
@@ -107,9 +107,9 @@ describe("resolveAttentionSummary", () => {
     });
     const summary = resolveAttentionSummary(item);
     expect(summary).toContain(
-      hasMore ? "Listings that differ from Chase Sets: more than 100." : "Listings that differ from Chase Sets: 100.",
+      hasMore ? "Listings that don't match Chase Sets: more than 100." : "Listings that don't match Chase Sets: 100.",
     );
-    expect(summary).toContain("Health reasons needing attention: 1.");
+    expect(summary).toContain("Connection problems to check: 1.");
     expect(summary).toContain(
       resolveAttentionSummary(
         buildSellerAttentionItem({
@@ -151,30 +151,30 @@ describe("resolveAttentionSummary", () => {
       summary: { code: "import-rows-unresolved", params: { reference: "IMP-1", count: 4 } },
       observedAt: "2026-07-13T00:00:00.000Z",
     });
-    expect(resolveAttentionSummary(item)).toBe("Import IMP-1 has 4 rows to resolve");
+    expect(resolveAttentionSummary(item)).toBe("Import rows to resolve: 4");
   });
 
   it.each([
-    ["repricing-halt-engaged", {}, "Repricing is halted: no policy changes prices until you release the halt"],
+    ["repricing-halt-engaged", {}, "Repricing is halted. No prices change until you release the halt."],
     [
       "repricing-floor-binding",
       { count: 2341 },
-      "2,341 listings have been held at their price floor past your alert threshold",
+      "Listings held at their lowest price longer than your alert limit: 2,341",
     ],
     [
       "repricing-paused-for-missing-input",
       { count: 12 },
-      "12 listings are paused from repricing while a required input is missing",
+      "Listings paused from repricing because required information is missing: 12",
     ],
     [
       "repricing-budget-exhausted",
       { count: 4 },
-      "A repricing policy used today's change cap; 4 listings waited for tomorrow",
+      "A repricing policy reached today's change limit. Listings waiting for tomorrow: 4",
     ],
     [
       "repricing-frozen",
       { count: 3 },
-      "Repricing is briefly frozen on 3 listings of one product and resumes automatically",
+      "Repricing is briefly frozen for one product and restarts on its own. Listings affected: 3",
     ],
   ] as const)("renders the Pricing-owned %s summary with a grouped count", (code, params, expected) => {
     const item = buildSellerAttentionItem({
@@ -202,6 +202,25 @@ describe("resolveAttentionSummary", () => {
     expect(resolveAttentionSummary(item)).toBe(expected);
   });
 
+  it.each([
+    ["fulfillment.command-center.needs-packing", {}, "Shipment SHP-1 is ready to pack"],
+    ["fulfillment.command-center.needs-label", {}, "Shipment SHP-1 needs a shipping label"],
+    ["fulfillment.command-center.ready-to-dispatch", {}, "Shipment SHP-1 is labeled and ready to send"],
+    ["fulfillment.command-center.exceptions", {}, "Shipment SHP-1 has a problem to fix"],
+    ["listing-needs-action", { action: "draft" }, "Your draft listing for SHP-1 isn't for sale yet"],
+    ["listing-needs-action", { action: "paused" }, "Your listing for SHP-1 is paused"],
+    ["listing-needs-action", { action: "expired" }, "Your listing for SHP-1 needs attention"],
+  ])("says what %s %o asks for", (code, params, expected) => {
+    const item = buildSellerAttentionItem({
+      source: "listing-action",
+      entityId: "synthetic",
+      severity: "info",
+      summary: { code, params: { reference: "SHP-1", ...params } },
+      observedAt: "2026-12-23T12:00:00.000Z",
+    });
+    expect(resolveAttentionSummary(item)).toBe(expected);
+  });
+
   it("falls back to a neutral label for an unknown code", () => {
     const item = buildSellerAttentionItem({
       source: "listing-action",
@@ -221,7 +240,7 @@ describe("resolveAttentionSummary", () => {
       summary: { code: "channel-recovery", params: { connectionId: "connection-tcg" } },
       observedAt: "2026-09-10T12:00:00.000Z",
     });
-    expect(resolveAttentionSummary(item)).toBe("Inbound clamp recovery needs review for connection connection-tcg");
+    expect(resolveAttentionSummary(item)).toBe("Some listings may still be paused after a manual sync");
   });
 });
 
@@ -241,11 +260,11 @@ describe("labels", () => {
         params: { ...health.summary.params, manualReason: "recovery", connectionId: "connection-tcg" },
       },
     };
-    expect(resolveAttentionSummary(health)).toBe("Health reasons needing attention: 1. First: Channel polling.");
+    expect(resolveAttentionSummary(health)).toBe("Connection problems to check: 1. First: Channel polling.");
     expect(resolveAttentionSummary(mixed)).toBe(
-      "Health reasons needing attention: 1. First: Channel polling. Inbound clamp recovery needs review for connection connection-tcg.",
+      "Connection problems to check: 1. First: Channel polling. Some listings may still be paused after a manual sync.",
     );
-    expect(attentionActionLabel(health)).toBe("Review channel attention");
+    expect(attentionActionLabel(health)).toBe("Open sales channel");
     expect(attentionActionLabel(mixed)).toBe("Open manual sync");
     expect(mixed.deepLink).toEqual(health.deepLink);
   });
@@ -258,7 +277,7 @@ describe("labels", () => {
         summary: { code: "channel-ready", params: {} },
         observedAt: "2026-09-10T12:00:00Z",
       });
-    expect(attentionActionLabel(item("fulfillment-ship-by"))).toBe("Pack shipment");
+    expect(attentionActionLabel(item("fulfillment-ship-by"))).toBe("Open shipment");
     expect(attentionActionLabel(item("fulfillment-channel-orders"))).toBe("Open shipping");
     expect(attentionActionLabel(item("offer-response"))).toBe("Review offer");
     expect(attentionActionLabel(item("inventory-resolution"))).toBe("Resolve import");
@@ -268,7 +287,7 @@ describe("labels", () => {
 
   it("names the source for the degraded marker", () => {
     expect(attentionSourceLabel("settlement-blocked-payout")).toBe("Blocked payouts");
-    expect(attentionSourceLabel("channel-action")).toBe("Channel action");
+    expect(attentionSourceLabel("channel-action")).toBe("Sales channels");
     expect(attentionSourceLabel("fulfillment-channel-orders")).toBe("TCGplayer and eBay orders");
     expect(attentionSourceLabel("pricing-repricing")).toBe("Repricing");
   });

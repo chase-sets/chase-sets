@@ -238,7 +238,7 @@ pub fn SellerListingsPage<'a>(
             if screen.metrics.is_none() {
                 <div class={Banner} data-tone="warning">
                     <p class={Strong}>{t.list_seller_reliability()}</p>
-                    <p>{t.degraded()}</p>
+                    <p>{t.list_seller_reliability_unavailable()}</p>
                 </div>
             }
             <Health t={t} counts={&screen.page.status_counts} filters={filters} />

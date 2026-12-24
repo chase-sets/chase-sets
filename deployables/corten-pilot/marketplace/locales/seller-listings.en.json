@@ -128,6 +128,7 @@
   "list.not.visible.yet": "Not visible yet",
   "list.not.set": "Not set",
   "list.seller.reliability": "Seller reliability",
+  "list.seller.reliability.unavailable": "We couldn't load these figures. Reload the page to try again.",
   "list.seller.reliability.description": "Objective, event-derived signals from the last {windowDays} days -- only you can see these.",
   "list.on.time.shipment.rate": "On-time shipment rate",
   "list.on.time.shipment.rate.detail": "{count} shipments dispatched",
@@ -236,7 +237,6 @@
   "list.net.summary": "Net {amount}",
   "list.quantity.available": "{quantity} available",
   "list.paused.listings.count": "{count} {label}",
-  "degraded": "Some signals are temporarily unavailable",
   "language.en": "English",
   "language.ja": "Japanese"
 }

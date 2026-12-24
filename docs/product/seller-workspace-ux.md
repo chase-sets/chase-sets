@@ -319,7 +319,7 @@ A distinct path, entered when the seller chooses `I use another tool to update T
 
 **Never shown:** basis, delta, staged, quarantine, lease, projection, clamp, drift, readback, write-back, reconcile, fence, revision, generation, nonce, digest, executor, journal, protocol version, idempotency, IMb, HTTP status codes and internal identifiers (connection, shipment, SKU or listing ids). A seller-facing reference is the channel's own order number or the card's name.
 
-**Existing copy to replace when its page is next touched:** `Inbound clamp recovery needs review for connection {connectionId}`, `A manual sync has an unknown application outcome for connection {connectionId}` and `Health reasons needing attention: {reasonCount}. First: {topReason}.` in the Seller Desk queue, and the Staged batch wording of the `Manual TCGplayer sync` panel, which becomes a disclosed fallback.
+**Existing copy to replace when its page is next touched:** `Inbound clamp recovery needs review` and the Staged batch wording of the `Manual TCGplayer sync` panel, which becomes a disclosed fallback.
 
 ## 5. API Shape Per Screen
 

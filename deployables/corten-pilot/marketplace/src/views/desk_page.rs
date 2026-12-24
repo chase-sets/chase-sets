@@ -1,33 +1,52 @@
-//! The Seller Desk home (marketplace's `SellerDeskHomePage`): the KPI band, the attention queue
-//! ("Needs you") with its count, the sources the API could not read, each item's summary and the
-//! link that fixes it, or the calm empty state; then the seller's surfaces.
+//! The Seller Desk home (marketplace's `SellerDeskHomePage`): the attention queue ("Needs you")
+//! with its count, then the seller's figures and the places a seller goes next.
 //!
 //! The queue's items carry a semantic code and its parameters; the page puts them in the Seller
 //! Desk's own words (`resolveAttentionSummary`), looked up by key with the API's parameters.
-//! No script: every row is a link. One column on a phone; the KPIs two across from 30rem and four
-//! from 64rem, and a row's link beside its summary from 48rem.
+//! The queue has no limit of its own, so the page shows the first [`SHOWN`] rows, which are the most
+//! urgent, and folds the rest. It says "Nothing needs you" only when every source answered.
+//! No script: every row is a link and the fold is a `<details>`. One column until 64rem, where the
+//! figures and the places move beside the queue.
 use corten::prelude::*;
-use platform::surface::{Elevation, Surface};
+use platform::{
+    surface::{Elevation, Surface},
+    ui::{
+        alert::{Alert, AlertEmphasis, AlertVariant},
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        button::{Button, ButtonSize, ButtonVariant},
+        empty_state::EmptyState,
+        stats::{Stat, StatTone, Stats, StatsSurface},
+    },
+};
 use serde_json::{Map, Value};
 
+use super::money_page::{date, money};
 use crate::{
-    api::{AttentionItem, AttentionQueue},
+    api::{AttentionItem, AttentionQueue, AttentionSource},
     app::url,
-    desk::DeskScreen,
-    text::DeskMsg,
+    desk::{DeskMoney, DeskScreen, Kpis, PayoutFigure},
+    text::{DeskMsg, MoneyMsg},
 };
 
 type Params = Map<String, Value>;
 
+/// The rows the page shows before it folds the rest.
+pub const SHOWN: usize = 10;
+
 /// No arguments, for a message that takes none, found by its key.
 const NONE: [(&str, &str); 0] = [];
 
+/// A queue row's summary, by its place: the row's link is described by it, so "Review offer" says
+/// which offer.
+#[derive(Id)]
+struct DeskSummaryId(usize);
+
 /// A badge's tone for a severity (`severityTone`).
-fn tone(severity: &str) -> &'static str {
+fn tone(severity: &str) -> BadgeTone {
     match severity {
-        "critical" => "danger",
-        "warning" => "warning",
-        _ => "info",
+        "critical" => BadgeTone::Destructive,
+        "warning" => BadgeTone::Warning,
+        _ => BadgeTone::Info,
     }
 }
 
@@ -103,19 +122,50 @@ fn channel_open(t: DeskMsg, params: &Params) -> String {
     [health, drift, manual, orders].into_iter().flatten().collect::<Vec<_>>().join(" ")
 }
 
+/// A listing that needs the seller, by what it waits for: a draft, a pause, or a restock its
+/// publication checks refused (`inventoryCapacityRecoveryAction`).
+fn listing(t: DeskMsg, params: &Params) -> Option<String> {
+    let action = params.get("action").and_then(Value::as_str).unwrap_or_default();
+    if let Some(block) = action.strip_prefix("inventory-capacity:") {
+        let fix = match block {
+            "evidence-incomplete" => t.capacity_evidence(),
+            "seller-away" => t.capacity_away(),
+            "native-visibility-disabled" => t.capacity_visibility(),
+            "shipping-measure-missing" => t.capacity_measure(),
+            "price-incomplete" => t.capacity_price(),
+            _ => t.capacity_unavailable(),
+        };
+        let mut args = params.clone();
+        args.insert("action".into(), Value::String(fix.to_owned()));
+        return found(t, "capacity.summary", &args);
+    }
+    let key = match action {
+        "draft" => "summary.listing_draft",
+        "paused" => "summary.listing_paused",
+        _ => "summary.listing_needs_action",
+    };
+    found(t, key, params)
+}
+
 /// An item's summary in the Desk's words (`resolveAttentionSummary`): the message its code
 /// names, with its parameters; the neutral fallback for a code the page does not know.
 pub fn summary(t: DeskMsg, item: &AttentionItem) -> String {
     let (code, params) = (item.summary.code.as_str(), &item.summary.params);
     let key = match code {
         "channel-action-open" => return channel_open(t, params),
+        "listing-needs-action" => return listing(t, params).unwrap_or_else(|| t.summary_fallback().to_owned()),
         "channel-ready" | "channel-unknown" | "channel-recovery" => format!("manual.{}", &code["channel-".len()..]),
+        "fulfillment.command-center.needs-packing" => "summary.shipment_needs_packing".to_owned(),
+        "fulfillment.command-center.needs-label" => "summary.shipment_needs_label".to_owned(),
+        "fulfillment.command-center.ready-to-dispatch" => "summary.shipment_ready_to_dispatch".to_owned(),
+        "fulfillment.command-center.exceptions" => "summary.shipment_exception".to_owned(),
         _ => format!("summary.{}", code.replace('-', "_")),
     };
     // These counts can run into the thousands: grouped ("2,341"), as marketplace writes them.
     let grouped = matches!(
         code,
-        "repricing-floor-binding"
+        "import-rows-unresolved"
+            | "repricing-floor-binding"
             | "repricing-paused-for-missing-input"
             | "repricing-budget-exhausted"
             | "repricing-frozen"
@@ -168,117 +218,189 @@ pub fn source(t: DeskMsg, id: &str) -> &str {
     }
 }
 
-/// Where an item's link goes. The queue links a listing, a shipment and a sale to their own pages
-/// (chase-sets/chase-sets#10676), which the pilot serves, as it serves the Desk; anything else is
-/// marketplace's.
+/// Where an item's link goes. An account page is this app's own. The queue sends an import to a
+/// drawer on the Desk, which this app has as the import's page.
 pub fn link(href: &str) -> String {
-    let id = |prefix: &str| href.strip_prefix(prefix).filter(|id| !id.is_empty() && !id.contains(['/', '?', '#']));
-    let ours = ["/account/listings/", "/account/sales/shipments/", "/account/sales/"].into_iter().any(|p| id(p).is_some());
-    if ours || href == "/account/desk" || href.starts_with("/account/desk?") {
+    let import = href.strip_prefix("/account/desk?drawer=resolution-drawer&entity=");
+    if let Some(batch) = import.filter(|batch| !batch.is_empty() && !batch.contains(['&', '/', '?', '#'])) {
+        return format!("/account/inventory/imports/{batch}");
+    }
+    if href.starts_with("/account/") {
         return href.to_owned();
     }
     super::on_marketplace(href)
 }
 
+/// The queue's rows from `first`, numbered as they are in the whole queue.
+#[component(css = DeskPage)]
+fn Rows<'a>(t: DeskMsg, items: &'a [AttentionItem], first: usize) -> impl Render {
+    html! {
+        <ol class={Queue} start={first + 1} data-seller-desk-queue="true">
+            for (at, item) in items.iter().enumerate() {
+                <li class={Item} data-seller-desk-item={&item.id} data-seller-desk-severity={&item.severity}>
+                    <p class={Severity}>
+                        <span class={Badge { tone: tone(&item.severity), emphasis: BadgeEmphasis::Soft }}>
+                            {severity(t, &item.severity)}
+                        </span>
+                    </p>
+                    <p id={DeskSummaryId(first + at)} class={Summary}>{summary(t, item)}</p>
+                    <a
+                        class={(Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }, Action)}
+                        href={link(&item.deep_link.href)}
+                        aria-describedby={DeskSummaryId(first + at)}
+                    >
+                        {action(t, item)}
+                    </a>
+                </li>
+            }
+        </ol>
+    }
+}
+
+/// What the page could not check: the whole queue, or the areas it names (the API's reasons are
+/// internal). Something may need the seller there, so it never reads as an empty queue.
+#[component(css = DeskPage)]
+fn Unchecked<'a>(t: DeskMsg, missing: &'a [&'a AttentionSource], all: bool) -> impl Render {
+    let (title, description) =
+        if all { (t.failed_title(), t.failed_description()) } else { (t.degraded_title(), t.degraded_description()) };
+    html! {
+        <div data-seller-desk-degraded="true">
+            <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Outline}>
+                <strong>{title}</strong>
+                <p>{description}</p>
+                if !all {
+                    <ul>
+                        for health in missing {
+                            <li>{source(t, &health.id)}</li>
+                        }
+                    </ul>
+                }
+                <a
+                    class={(Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }, Retry)}
+                    href={url::Desk}
+                    data-reload
+                >
+                    {t.degraded_retry()}
+                </a>
+            </Alert>
+        </div>
+    }
+}
+
+/// The next payout's value and its note.
+fn payout(t: DeskMsg, m: MoneyMsg, next: &PayoutFigure) -> (String, String) {
+    match next {
+        PayoutFigure::Unavailable => (t.kpis_unavailable().to_owned(), String::new()),
+        PayoutFigure::NoneScheduled => (m.page_none_scheduled().to_owned(), String::new()),
+        PayoutFigure::Next(next) => {
+            (money(m, &next.amount, &next.currency_code), m.page_estimated_by(&date(m, &next.estimated_arrival_at)).to_string())
+        }
+    }
+}
+
+/// The seller's figures; the money only for a seller who may see payouts.
+#[component(css = DeskPage)]
+fn Glance<'a>(t: DeskMsg, m: MoneyMsg, kpis: &'a Kpis) -> impl Render {
+    let count = |value: Option<u64>| value.map_or_else(|| t.kpis_unavailable().to_owned(), |n| t.number(n).to_string());
+    let balance = |held: &DeskMoney| {
+        held.wallet
+            .as_ref()
+            .map_or_else(|| t.kpis_unavailable().to_owned(), |w| money(m, &w.available_balance_amount, &w.currency_code))
+    };
+    html! {
+        <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="desk-kpis-title">
+            <h2 id="desk-kpis-title" class={PartTitle}>{t.kpis_title()}</h2>
+            <dl class={Stats { surface: StatsSurface::Plain }}>
+                <Stat
+                    label={t.kpis_open_orders_to_ship()}
+                    value={count(kpis.open_orders_to_ship)}
+                    note=""
+                    tone={StatTone::Neutral}
+                />
+                <Stat label={t.kpis_active_listings()} value={count(kpis.active_listings)} note="" tone={StatTone::Neutral} />
+                if let Some(held) = &kpis.money {
+                    let (value, note) = payout(t, m, &held.next_payout);
+                    <Stat label={t.kpis_wallet_balance()} value={balance(held)} note="" tone={StatTone::Neutral} />
+                    <Stat label={t.kpis_next_payout()} value={value} note={note} tone={StatTone::Neutral} />
+                }
+            </dl>
+        </section>
+    }
+}
+
 /// The page.
 #[component(css)]
-pub fn DeskPage<'a>(t: DeskMsg, screen: &'a DeskScreen) -> impl Render {
+pub fn DeskPage<'a>(t: DeskMsg, m: MoneyMsg, screen: &'a DeskScreen) -> impl Render {
     let queue = &screen.queue;
-    let kpis = &screen.kpis;
-    let unavailable: Vec<_> = queue.sources.iter().filter(|s| s.status == "unavailable").collect();
-    let count = |value: Option<u64>| value.map_or_else(|| t.kpis_unavailable().to_owned(), |n| t.number(n).to_string());
-    let amount = |value: &Option<String>| value.clone().unwrap_or_else(|| t.kpis_unavailable().to_owned());
-    let payouts = super::on_marketplace("/account/payouts");
+    let missing: Vec<_> = queue.sources.iter().filter(|s| s.status == "unavailable").collect();
+    let failed = queue.items.is_empty() && !missing.is_empty() && missing.len() == queue.sources.len();
+    let (first, rest) = queue.items.split_at(queue.items.len().min(SHOWN));
+    let rows = u64::try_from(rest.len()).unwrap_or(u64::MAX);
     html! {
         <header class={Header}>
-            <p class={Eyebrow}>{t.eyebrow()}</p>
             <h1 class={Title}>{t.title()}</h1>
             <p class={Muted}>{t.description()}</p>
         </header>
-        <section class={Section} aria-labelledby="desk-kpis-title">
-            <h2 id="desk-kpis-title" class={PartTitle}>{t.kpis_title()}</h2>
-            <dl class={Kpis}>
-                <div class={Kpi}>
-                    <dt>{t.kpis_active_listings()}</dt>
-                    <dd>{count(kpis.active_listings)}</dd>
-                </div>
-                <div class={Kpi}>
-                    <dt>{t.kpis_open_orders_to_ship()}</dt>
-                    <dd>{count(kpis.open_orders_to_ship)}</dd>
-                </div>
-                <div class={Kpi}>
-                    <dt>{t.kpis_next_payout()}</dt>
-                    <dd>{amount(&kpis.next_payout_amount)}</dd>
-                </div>
-                <div class={Kpi}>
-                    <dt>{t.kpis_wallet_balance()}</dt>
-                    <dd>{amount(&kpis.wallet_balance_amount)}</dd>
-                </div>
-            </dl>
-        </section>
-        <section
-            class={(Section, Surface { elevation: Elevation::Process })}
-            data-surface-role="seller-queue"
-            aria-labelledby="desk-queue-title"
-        >
-            <div class={Tight}>
-                <h2 id="desk-queue-title" class={PartTitle}>{t.queue_title()}</h2>
-                <p class={Muted}>{t.queue_description()}</p>
-            </div>
-            <p class={Row}>
-                <span class={Badge} data-tone={if queue.rollup.total > 0 { tone(highest(queue)) } else { "success" }}>
-                    {t.queue_count(queue.rollup.total)}
-                </span>
-            </p>
-            if !unavailable.is_empty() {
-                // The source's name only: the API's reason is internal.
-                <div class={Banner} role="status" data-seller-desk-degraded="true">
-                    <p class={Strong}>{t.degraded_title()}</p>
-                    <p>{t.degraded_description()}</p>
-                    <ul class={Plain}>
-                        for health in &unavailable {
-                            <li>
-                                {t.degraded_source(crate::text::desk_msg::DegradedSource { source: source(t, &health.id), reason: t.degraded_reason_unknown() })}
-                            </li>
-                        }
-                    </ul>
-                </div>
-            }
-            if queue.items.is_empty() {
-                <div class={(Card, Empty)}>
-                    <p class={Strong}>{t.empty_title()}</p>
-                    <p class={Muted}>{t.empty_description()}</p>
-                    <p class={Row}>
-                        <a class={Button} href={url::NewListing}>{t.empty_create_listing()}</a>
-                        <a class={(Button, Secondary)} href={url::Inventory::default()}>{t.empty_view_inventory()}</a>
-                    </p>
-                </div>
-            } else {
-                <ol class={Queue} data-seller-desk-queue="true">
-                    for item in &queue.items {
-                        <li class={(Card, Item)} data-seller-desk-item={&item.id} data-seller-desk-severity={&item.severity}>
-                            <div class={Tight}>
-                                <p><span class={Badge} data-tone={tone(&item.severity)}>{severity(t, &item.severity)}</span></p>
-                                <p class={Strong}>{summary(t, item)}</p>
-                            </div>
-                            <a class={Button} href={link(&item.deep_link.href)}>{action(t, item)}</a>
-                        </li>
+        <div class={Desk}>
+            <section
+                class={(Needs, Surface { elevation: Elevation::Process })}
+                data-surface-role="seller-queue"
+                aria-labelledby="desk-queue-title"
+            >
+                <div class={Heading}>
+                    <h2 id="desk-queue-title" class={PartTitle}>{t.queue_title()}</h2>
+                    if queue.rollup.total > 0 {
+                        <span class={Badge { tone: tone(highest(queue)), emphasis: BadgeEmphasis::Soft }}>
+                            {t.queue_count(queue.rollup.total)}
+                        </span>
                     }
-                </ol>
-            }
-        </section>
-        <section class={Section} aria-labelledby="desk-surfaces-title">
-            <h2 id="desk-surfaces-title" class={PartTitle}>{t.surfaces_title()}</h2>
-            <nav class={Row} aria-labelledby="desk-surfaces-title">
-                <a class={(Button, Secondary)} href={url::SellerListings::default()}>{t.surfaces_listings()}</a>
-                <a class={(Button, Secondary)} href={url::OfferMatches::default()}>{t.surfaces_offers()}</a>
-                <a class={(Button, Secondary)} href={url::Sales::default()}>{t.surfaces_sales()}</a>
-                <a class={(Button, Secondary)} href={url::SaleShipments::default()}>{t.surfaces_shipments()}</a>
-                <a class={(Button, Secondary)} href={&payouts}>{t.surfaces_payouts()}</a>
-                <a class={(Button, Secondary)} href={url::Inventory::default()}>{t.surfaces_inventory()}</a>
-                <a class={(Button, Secondary)} href={url::Turnaround}>{t.surfaces_turnaround()}</a>
-            </nav>
-        </section>
+                </div>
+                if !missing.is_empty() {
+                    <Unchecked t={t} missing={&missing} all={failed} />
+                }
+                if !first.is_empty() {
+                    <Rows t={t} items={first} first={0} />
+                    if !rest.is_empty() {
+                        <details class={More}>
+                            <summary>{t.queue_more(t.number(rows))}</summary>
+                            <Rows t={t} items={rest} first={SHOWN} />
+                        </details>
+                    }
+                } else if !failed {
+                    <EmptyState title={if missing.is_empty() { t.empty_title() } else { t.partial_title() }}>
+                        if missing.is_empty() {
+                            <p>{t.empty_description()}</p>
+                        }
+                        <p class={Row}>
+                            <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={url::NewListing}>
+                                {t.empty_create_listing()}
+                            </a>
+                            <a
+                                class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
+                                href={url::Inventory::default()}
+                            >
+                                {t.empty_view_inventory()}
+                            </a>
+                        </p>
+                    </EmptyState>
+                }
+            </section>
+            <div class={Side}>
+                <Glance t={t} m={m} kpis={&screen.kpis} />
+                <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="desk-surfaces-title">
+                    <h2 id="desk-surfaces-title" class={PartTitle}>{t.surfaces_title()}</h2>
+                    <nav class={Places} aria-labelledby="desk-surfaces-title">
+                        <a href={url::Sales::default()}>{t.surfaces_sales()}</a>
+                        <a href={url::SaleShipments::default()}>{t.surfaces_shipments()}</a>
+                        <a href={url::SellerListings::default()}>{t.surfaces_listings()}</a>
+                        <a href={url::Inventory::default()}>{t.surfaces_inventory()}</a>
+                        <a href={url::OfferMatches::default()}>{t.surfaces_offers()}</a>
+                        <a href={url::Money::default()}>{t.surfaces_payouts()}</a>
+                        <a href={url::Turnaround}>{t.surfaces_turnaround()}</a>
+                    </nav>
+                </section>
+            </div>
+        </div>
     }
 }
 
@@ -287,17 +409,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_queue_links_the_pilots_pages_here_and_the_rest_to_marketplace() {
-        assert_eq!(link("/account/listings/lst_1"), "/account/listings/lst_1");
-        assert_eq!(link("/account/sales/shipments/shp%201"), "/account/sales/shipments/shp%201");
-        assert_eq!(link("/account/sales/ord_1"), "/account/sales/ord_1");
-        assert_eq!(link("/account/sales/shipments"), "/account/sales/shipments");
+    fn the_queue_links_this_apps_pages_as_they_are_and_an_import_to_its_page() {
+        for own in [
+            "/account/listings/lst_1",
+            "/account/sales/shipments/shp%201",
+            "/account/sales/shipments",
+            "/account/channels/conn_1",
+            "/account/payouts/pay_1",
+            "/account/repricing",
+        ] {
+            assert_eq!(link(own), own);
+        }
         assert_eq!(
-            link("/account/desk?drawer=resolution-drawer&entity=imp_1"),
-            "/account/desk?drawer=resolution-drawer&entity=imp_1"
+            link("/account/desk?drawer=resolution-drawer&entity=imp%201"),
+            "/account/inventory/imports/imp%201",
+            "the queue names a drawer the Desk does not have"
         );
-        assert!(link("/account/channels/conn_1").ends_with("/account/channels/conn_1"));
-        assert!(link("/account/channels/conn_1").starts_with("http"), "marketplace's");
-        assert!(link("/account/listings/").starts_with("http"), "no id: marketplace's");
+        assert_eq!(link("/account/desk?drawer=resolution-drawer&entity="), "/account/desk?drawer=resolution-drawer&entity=");
+        assert!(link("/help/seller-guide").starts_with("http"), "marketplace's");
     }
 }

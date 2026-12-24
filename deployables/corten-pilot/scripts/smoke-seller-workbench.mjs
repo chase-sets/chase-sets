@@ -647,6 +647,9 @@ async function panels(width, theme) {
     ["payment", "payer", "/account/payments/pay_1"],
     ["pricing-health", "pricer", "/account/desk/pricing-health?policyId=rpp_busy"],
     ["import-check", "seller", imports + "/imb_check"],
+    ["desk", "banker", "/account/desk"],
+    ["desk-empty", "empty_shop", "/account/desk"],
+    ["desk-error", "lookout", "/account/desk"],
   ]) {
     await context.addCookies([
       { name: "chase_sets_session", value: session, url: origin },
