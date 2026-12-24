@@ -307,7 +307,9 @@ fn AlertCard<'a>(t: NotificationsMsg, alert: &'a ProductAlert) -> impl Render {
         <article class={Card}>
             <div class={CardHead}>
                 <div class={(KitStack { gap: Gap::App }, gap_1(), Stack)}>
-                    <p class={Strong}>{options_text(alert.product_summary.as_deref()).unwrap_or_else(|| alert.product_id.clone())}</p>
+                    <p class={Strong}>
+                        {options_text(alert.product_summary.as_deref()).unwrap_or_else(|| alert.product_id.clone())}
+                    </p>
                     <p class={Muted}>{&detail(t, alert)}</p>
                 </div>
                 <span class={Badge} data-tone={if active { "success" } else { "neutral" }}>

@@ -134,7 +134,9 @@ fn Slip<'a>(t: ShipmentsMsg, slip: &'a ShipmentDetail) -> impl Render {
                                         <div>{subtitle}</div>
                                     }
                                 </td>
-                                <td>{options_text(line.product_summary.as_deref()).unwrap_or_else(|| t.slip_standard().to_owned())}</td>
+                                <td>
+                                    {options_text(line.product_summary.as_deref()).unwrap_or_else(|| t.slip_standard().to_owned())}
+                                </td>
                                 <td class={Qty}><span class={QtyLabel}>{t.slip_qty()}": "</span>{line.quantity}</td>
                             </tr>
                         }
