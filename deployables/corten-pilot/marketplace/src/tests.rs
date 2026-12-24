@@ -14314,54 +14314,41 @@ async fn a_sellers_listing_leads_with_its_status_and_offers_only_what_applies() 
 }
 
 #[tokio::test]
-async fn a_paused_listing_says_why_and_offers_to_publish_only_when_that_is_the_way_back() {
+async fn a_paused_listing_says_why_and_leads_with_publish_only_when_that_is_the_next_step() {
     let pilot = Pilot::new().await;
-    let publish = r#"name="intent" value="publish""#;
-    for (id, says, link, offers) in [
+    for (id, says, link) in [
         (
             "lst_paused_stock",
-            "Paused It ran out of stock. It goes back on sale by itself once you have more. Open its stock",
+            "Paused There isn't enough stock for it. It goes back on sale by itself when you add more. If another listing sells the same stock, lower a quantity, then publish this one. Open its stock",
             r#"<a href="/account/inventory/items/inv_etb">Open its stock</a>"#,
-            false,
         ),
         (
             "lst_paused_away",
-            "You have stock again, but the listing is still paused. Turn your listings back on, then publish it.",
+            "There is enough now, but it's still paused. Turn your listings back on, then publish it.",
             r#"<a href="/account/listings">Open your listings</a>"#,
-            true,
         ),
-        (
-            "lst_paused_check",
-            "You have stock again, but the listing is still paused. Publish it to put it back on sale.",
-            "",
-            true,
-        ),
+        ("lst_paused_check", "There is enough now, but it's still paused. Publish it to put it back on sale.", ""),
         (
             "lst_paused_prices",
             "Your repricing policy had no prices to work from. It goes back on sale by itself",
             r#"<a href="/account/desk/repricing">Open repricing</a>"#,
-            true,
         ),
         (
             "lst_paused_channel",
             "If you publish it now, the same item could sell in both places. Open your channels",
             r#"<a href="/account/channels">Open your channels</a>"#,
-            true,
         ),
-        ("lst_paused_unknown", "Paused Buyers can't buy it right now.", "", true),
+        ("lst_paused_unknown", "Paused Buyers can't buy it right now.", ""),
     ] {
         let (status, _, html) = pilot.send(get(&format!("/account/listings/{id}"), Some("lister"))).await;
         assert_eq!(status, StatusCode::OK, "{id}: {html}");
         let page = text(&html).replace("&#39;", "'");
         assert!(page.contains(says), "{id}: {page}");
         assert!(html.contains(link), "{id}: {html}");
-        assert_eq!(html.contains(publish), offers, "{id}: {html}");
+        // Publish is always offered, and leads only when it is what the seller should do next.
+        let button = html.split("Publish listing</button>").next().unwrap().rsplit("<button").next().unwrap();
         let next = matches!(id, "lst_paused_away" | "lst_paused_check");
-        assert_eq!(
-            page.contains("then publish it.") || page.contains("Publish it to put it back on sale."),
-            next,
-            "{id}: {page}"
-        );
+        assert_eq!(button.contains("primary"), next, "{id}: {button}");
     }
 }
 
@@ -26141,7 +26128,7 @@ async fn pricing_health_shows_a_policys_verdict_its_goals_compared_and_the_platf
         "Your policy now Stock value $1,180.50",
         "Price at the 65th market percentile Stock value $1,300.00 Typical wait to sell 3.5 days Forecast profit per day $12.75",
         "Market-evidence pricing goal Checking prices",
-        "Why prices stay the same Price kept: a sale looks unlikely soon (1), Changes too small to make (4)",
+        "Why prices stay the same Price kept: a sale looks unlikely soon (1), Change too small to make (4)",
         // The question before a switch.
         "Switch to “Price at the 65th market percentile”? “Everyday” will use this goal to price 10 listings.",
         "Your price floor stays the same: Your cost plus 10%, or $1.00 with no cost recorded.",

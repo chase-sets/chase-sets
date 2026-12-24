@@ -270,7 +270,8 @@ fn Said<'a>(t: SellerListingMsg, p: Pilot, r: ListingRecoveryMsg, id: &'a str, s
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Paused<'a> {
     Seller,
-    /// It ran out of stock and returns with it.
+    /// Its stock no longer covers it, alone or together with the item's other listings. It returns by
+    /// itself when stock is added; after a listing's quantity changes it has to be published.
     NoStock,
     /// Stock is back, and the named check keeps it paused.
     StockBack(&'a str),
