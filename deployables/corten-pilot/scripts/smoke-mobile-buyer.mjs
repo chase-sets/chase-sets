@@ -1843,7 +1843,95 @@ async function buyerOffers(js, theme, forcedColors = "none") {
   await page.context().close();
 }
 
+/** Reviews, an account's public page, notifications, saved payment methods and the ways to sign in. */
+async function reviewsAndSignIn(js, theme, forcedColors = "none") {
+  const page = await open(js, "reduce", theme, forcedColors);
+  const main = page.locator("main");
+  const as = (session) => page.context().addCookies([{ name: "chase_sets_session", value: session, url: origin }]);
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
+  const audit = (part, name) => (js ? auditPanel(page, part, name, theme) : undefined);
+  const show = (part) => part.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  const look = async (pages) => {
+    for (const [name, path, heading] of pages) {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await visit(page, path);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(heading);
+      await audit(main, name);
+      for (const width of [320, 390, 1280]) {
+        await page.setViewportSize({ width, height: width === 1280 ? 900 : 844 });
+        assert(await fits(), name + " fits at " + width);
+        await capture(page, name + "-" + width, theme, js);
+      }
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+  };
+
+  // Nobody signed in: the ways in, each with one next step.
+  await look([
+    ["sign-in", "/sign-in?returnTo=%2Faccount%2Fcart", "Sign in"],
+    ["sign-in-password", "/sign-in?signInIdentifier=%2B15550100&signInMethod=password", "Sign in"],
+    ["register", "/register?returnTo=%2Faccount%2Fcart", "Create your account"],
+    ["register-password", "/register?registrationMethod=password", "Create your account"],
+    ["account-public", "/accounts/chase-sets", "Chase Sets"],
+    ["account-public-empty", "/accounts/quiet", "Chase Sets"],
+  ]);
+
+  await as("buyer");
+  await visit(page, "/accounts/chase-sets");
+  const left = main.locator("#review-rev_1");
+  await show(left);
+  await capture(page, "account-public-reviews", theme, js);
+  await left.getByRole("button", { name: "Report review" }).tap();
+  const report = page.getByRole("dialog", { name: "Report review" });
+  assert(await report.evaluate((el) => el.matches(":modal")), "Report review asks in a modal");
+  await expect(report.getByLabel("Reason")).toHaveValue("");
+  await audit(report, "Report review");
+  await capture(page, "account-public-report", theme, js);
+
+  await as("reviewer");
+  await look([
+    ["reviews", "/account/reviews", "Your reviews"],
+    ["reviews-received", "/account/reviews/received", "Your reviews"],
+    ["reviews-received-empty", "/account/reviews/received?role=buyer", "Your reviews"],
+    ["reviews-written", "/account/reviews/written", "Your reviews"],
+    ["review", "/account/reviews/rev_good", "Review from Binder Bob"],
+    ["review-write", "/account/purchases/ord_rev/review", "Review Card Shop"],
+    ["review-paused", "/account/purchases/ord_held/review", "Review Card Shop"],
+  ]);
+
+  // No star is chosen for the person, and a low one asks a buyer to have the order looked at first.
+  await visit(page, "/account/purchases/ord_rev/review");
+  const stars = main.getByRole("radio");
+  await expect(stars).toHaveCount(5);
+  await expect(main.getByRole("radio", { checked: true })).toHaveCount(0);
+  await main.getByLabel("2 out of 5 stars").check();
+  await main.getByText("Was there a problem with this order?", { exact: true }).tap();
+  await main.getByLabel("Arrived damaged").check();
+  await show(stars.first());
+  await capture(page, "review-write-low", theme, js);
+  await main.getByRole("button", { name: "Submit review" }).tap();
+  const first = main.getByRole("group", { name: "Resolve this order first?" });
+  await expect(first.getByRole("heading")).toBeInViewport({ ratio: 1 });
+  await expect(first.getByRole("link", { name: "Open an order issue" })).toBeVisible();
+  await audit(main, "Resolve this order first");
+  await capture(page, "review-write-resolve", theme, js);
+
+  await as("watcher");
+  await look([
+    ["notifications", "/account/notifications", "Notifications"],
+    ["notifications-settings", "/account/notifications?view=settings", "Notifications"],
+  ]);
+  await as("payer");
+  await look([["payment-methods", "/account/payment-methods", "Payment methods"]]);
+  await as("card_none");
+  await look([["payment-methods-empty", "/account/payment-methods", "Payment methods"]]);
+  await page.context().close();
+}
+
 try {
+  await reviewsAndSignIn(true, "light");
+  await reviewsAndSignIn(false, "dark");
+  await reviewsAndSignIn(true, "dark", "active");
   await buyerOffers(true, "light");
   await buyerOffers(false, "dark");
   await buyerOffers(true, "dark", "active");
