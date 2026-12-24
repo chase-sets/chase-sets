@@ -281,7 +281,7 @@ const projectionRunner = {
     // Runs a scheduled job's due items under its lease and schedule row.
     "src/postgres/job.rs": "a9012396e4567cf2f8916eb7b0def44b372f6fbfa8ef4b373e6480a8f2f1f36d",
     // Runs a job that deletes old rows in batches from several contexts.
-    "src/postgres/sweeps.rs": "dc2d1f1dbc2e7d7af9f6d0fb7f57869790b7676b5924eff532ec3bf8b3c3a349",
+    "src/postgres/sweeps.rs": "21467c24a6be34964007a3279bb49c7a400aa613eb062ea84b2aa2a942ae4630",
     // Runs a group's member subscriptions under its one lease.
     "src/postgres/group.rs": "2ba89ea8d6e02896d4a696f4bd50cd20e60f807660d87eec22e1fcae26647f53",
     // Recovers and retries a group's member subscriptions under its one lease.

@@ -109,7 +109,9 @@ ALTER TABLE ${table} DISABLE TRIGGER USER;
 ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS fixture_row text`;
 
 /** The columns a sweep compares with another table's, and the rows there. */
-const JOINED: Readonly<Record<string, Readonly<{ values: Readonly<Record<string, readonly string[]>>; rows: string }>>> = {
+const JOINED: Readonly<
+  Record<string, Readonly<{ values: Readonly<Record<string, readonly string[]>>; rows: string }>>
+> = {
   "platform-control.terminal-projection-operation-events": {
     values: { operation_id: ["'op_done'", "'op_open'", "'op_gone'"] },
     rows: `INSERT INTO platform_projection_operations (operation_id,state,completed_at,fixture_row) VALUES
@@ -130,9 +132,10 @@ function valuesOf(sweep: BcRetentionSweep, column: string, type: string): readon
   const sql = sweep.predicateSql.replace(/\s+/gu, " ");
   const tested = `candidate\\.${column}\\b`;
   if (type.startsWith("timestamp")) {
-    const drawn = new RegExp(`${tested} <=? (now\\(\\)|CURRENT_TIMESTAMP)( - (interval '[^']+'|make_interval\\([^)]+\\)))?`, "u").exec(
-      sql,
-    );
+    const drawn = new RegExp(
+      `${tested} <=? (now\\(\\)|CURRENT_TIMESTAMP)( - (interval '[^']+'|make_interval\\([^)]+\\)))?`,
+      "u",
+    ).exec(sql);
     if (!drawn) return ["now()", "NULL"];
     const cut = drawn[3] ? `now()-${drawn[3]}` : "now()";
     return [`${cut}-interval '1 hour'`, `${cut}+interval '1 hour'`, "now()-interval '20 years'", "NULL"];
@@ -208,18 +211,23 @@ async function setup(raw: PgTransactionalPool, config: Configuration) {
     }
     for (const entry of declared) await seed(pools[entry.context]!, entry);
     // More than one pass deletes: ten batches of two.
-    await pools.channels!.query(`INSERT INTO channel_connector_inbound_payloads (inbound_kind,received_at,provider_event_id,fixture_row)
+    await pools.channels!
+      .query(`INSERT INTO channel_connector_inbound_payloads (inbound_kind,received_at,provider_event_id,fixture_row)
       SELECT 'order',now()-interval '10 years'+i*interval '1 minute','capped_' || i,'capped-' || i FROM generate_series(1,30) i`);
     for (const context of contexts)
       await pools[context]!.query(`GRANT SELECT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO ${role(context)};`);
-    await pools.control!.query(`GRANT INSERT ON platform_control_leases,platform_control_lease_fencing_tokens,platform_scheduled_runners TO ${role("control")}`);
+    await pools.control!.query(
+      `GRANT INSERT ON platform_control_leases,platform_control_lease_fencing_tokens,platform_scheduled_runners TO ${role("control")}`,
+    );
   } finally {
     await closeMultiContextTestPools(pools);
   }
   // The incumbent starts from the same rows.
   for (const context of contexts) {
     await raw.query(`CREATE DATABASE ${database("incumbent", context)} TEMPLATE ${database("native", context)}`);
-    await raw.query(`COMMENT ON DATABASE ${database("native", context)} IS 'retention-sweeps-runner-parity:${config.marker}'`);
+    await raw.query(
+      `COMMENT ON DATABASE ${database("native", context)} IS 'retention-sweeps-runner-parity:${config.marker}'`,
+    );
   }
   return passwords;
 }
@@ -249,7 +257,8 @@ async function incumbent(config: Configuration, passwords: Readonly<Record<strin
       controlPlane: createPostgresPlatformControlPlane(pools.control!),
       targets: targetsOf(pools),
       observer: {
-        sweepCompleted: ({ contextName, sweepName, deleted }) => completed.push([`${contextName}.${sweepName}`, deleted]),
+        sweepCompleted: ({ contextName, sweepName, deleted }) =>
+          completed.push([`${contextName}.${sweepName}`, deleted]),
         sweepFailed: (event) => failed.push(event),
       },
     });
@@ -386,7 +395,12 @@ it.skipIf(!config)(
         // Another worker holds the job's lease.
         await tryRunWithRenewedLease(
           createPostgresWorkerLeasePort(native.control!),
-          { leaseName: "job:" + RETENTION_SWEEP_RUNNER_NAME, ownerId: "elsewhere", ttlMs: 20_000, renewIntervalMs: 1_500 },
+          {
+            leaseName: "job:" + RETENTION_SWEEP_RUNNER_NAME,
+            ownerId: "elsewhere",
+            ttlMs: 20_000,
+            renewIntervalMs: 1_500,
+          },
           async () => receipts.push("held=" + (await probe())),
         );
         expect(await schedules(native.control!)).toEqual([]);
@@ -407,7 +421,9 @@ it.skipIf(!config)(
         receipts.push(`again=${await probe()} | processed ${(await incumbent(config, passwords, "native")).processed}`);
         // The job is due before any sweep is.
         await due([RETENTION_SWEEP_RUNNER_NAME]);
-        receipts.push(`none-due=${await probe()} | processed ${(await incumbent(config, passwords, "incumbent")).processed}`);
+        receipts.push(
+          `none-due=${await probe()} | processed ${(await incumbent(config, passwords, "incumbent")).processed}`,
+        );
         await same();
 
         // A sweep that fails, one whose rows another session is deleting and a
@@ -424,9 +440,12 @@ it.skipIf(!config)(
         const failing = await probe();
         const failed = await incumbent(config, passwords, "incumbent");
         receipts.push(`failing=${failing} | processed ${failed.processed}`);
-        expect(failing.split(" ").slice(4).map((named) => named.split("=")[0])).toEqual(
-          failed.failed.map(({ contextName, sweepName }) => `${contextName}.${sweepName}`),
-        );
+        expect(
+          failing
+            .split(" ")
+            .slice(4)
+            .map((named) => named.split("=")[0]),
+        ).toEqual(failed.failed.map(({ contextName, sweepName }) => `${contextName}.${sweepName}`));
         expect(failed.failed.find(({ contextName }) => contextName === "pricing")?.failure.errorCode).toBe("42501");
         await same();
         for (const client of locks) {
@@ -461,7 +480,9 @@ it.skipIf(!config)(
           [RETENTION_SWEEP_RUNNER_NAME],
         );
         const rest = await incumbent(config, passwords, "native");
-        receipts.push(`handback=processed ${rest.processed}, ${rest.completed.length} completed, ${rest.failed.length} failed`);
+        receipts.push(
+          `handback=processed ${rest.processed}, ${rest.completed.length} completed, ${rest.failed.length} failed`,
+        );
       });
       expect(receipts).toEqual(RECEIPTS);
     } finally {

@@ -96,9 +96,8 @@ fn longest_due_first(
     contexts: &[(&'static str, Vec<Sweep>)],
     due: &HashMap<String, i64>,
 ) -> Vec<(&'static str, Vec<Sweep>)> {
-    let since = |context: &str, sweep: &Sweep| {
-        due.get(&sweep.runner(context)).copied().unwrap_or(i64::MIN)
-    };
+    let since =
+        |context: &str, sweep: &Sweep| due.get(&sweep.runner(context)).copied().unwrap_or(i64::MIN);
     let mut contexts = contexts.to_vec();
     for (context, sweeps) in &mut contexts {
         sweeps.sort_by_key(|sweep| since(context, sweep));
@@ -363,10 +362,17 @@ mod tests {
             ("orders", vec![]),
         ];
         let order = |due: &[(&str, i64)]| {
-            let due = due.iter().map(|(name, at)| ((*name).to_owned(), *at)).collect();
+            let due = due
+                .iter()
+                .map(|(name, at)| ((*name).to_owned(), *at))
+                .collect();
             longest_due_first(&listed, &due)
                 .iter()
-                .flat_map(|(context, sweeps)| sweeps.iter().map(|s| format!("{context}.{}", s.name)))
+                .flat_map(|(context, sweeps)| {
+                    sweeps
+                        .iter()
+                        .map(move |s| format!("{context}.{}", s.name))
+                })
                 .collect::<Vec<_>>()
                 .join(" ")
         };
