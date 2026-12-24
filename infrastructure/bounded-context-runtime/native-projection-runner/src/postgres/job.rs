@@ -222,8 +222,7 @@ pub async fn run_job_fenced<J: Job>(
         control,
         owner,
         async move |control, active, _, _| {
-            let target =
-                Transactions::new(&schedule, session.db.client(), schedule.target, active);
+            let target = Transactions::new(&schedule, session.db.client(), schedule.target, active);
             let work = claimed(job, &schedule, interval_ms, control.db.client(), &target);
             match tokio::time::timeout(schedule.pass_timeout, work).await {
                 Ok(result) if result != Err(Error::Drain) => WorkerLeaseWork::Drained(result),

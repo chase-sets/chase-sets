@@ -192,7 +192,10 @@ async fn claimed(
         if started.elapsed() >= schedule.pass_timeout / 2 {
             break;
         }
-        if opened.as_ref().is_none_or(|(context, _)| *context != task.context) {
+        if opened
+            .as_ref()
+            .is_none_or(|(context, _)| *context != task.context)
+        {
             let session = if task.context == schedule.target {
                 Session::open(target).await
             } else {
@@ -247,8 +250,7 @@ async fn claimed(
 mod tests {
     use super::*;
 
-    const STORE_TS: &str =
-        include_str!("../../../../platform-runtime/durable-job-store.ts");
+    const STORE_TS: &str = include_str!("../../../../platform-runtime/durable-job-store.ts");
 
     const fn task(name: &'static str) -> Task {
         Task {
@@ -265,13 +267,14 @@ mod tests {
             .nth(1)
             .and_then(|rest| rest.split('`').nth(1))
             .unwrap();
-        assert!(STORE_TS.contains(
-            "const retentionExemptionSql = \"AND job_kind <> ALL($3::text[])\";"
-        ));
+        assert!(
+            STORE_TS.contains("const retentionExemptionSql = \"AND job_kind <> ALL($3::text[])\";")
+        );
         assert_eq!(
-            incumbent
-                .replace("${jobsTable}", "some_jobs")
-                .replace("${retentionExemptionSql}", "AND job_kind <> ALL($3::text[])"),
+            incumbent.replace("${jobsTable}", "some_jobs").replace(
+                "${retentionExemptionSql}",
+                "AND job_kind <> ALL($3::text[])"
+            ),
             prune_terminal_jobs_sql!("some_jobs")
         );
     }

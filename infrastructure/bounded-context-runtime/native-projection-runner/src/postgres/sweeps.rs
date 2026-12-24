@@ -369,9 +369,7 @@ mod tests {
             longest_due_first(&listed, &due)
                 .iter()
                 .flat_map(|(context, sweeps)| {
-                    sweeps
-                        .iter()
-                        .map(move |s| format!("{context}.{}", s.name))
+                    sweeps.iter().map(move |s| format!("{context}.{}", s.name))
                 })
                 .collect::<Vec<_>>()
                 .join(" ")
