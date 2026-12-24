@@ -660,7 +660,7 @@ describe("listing channel activation real composition", () => {
         await f.identity.memberships.commandHandler({
           streamId: `identity.membership-${f.principal.membershipId}`,
           context: f.context,
-          command: { type: "RevokeMembership" },
+          command: { type: "RevokeMembership", assignmentAuthority: { type: "system" } },
         });
       if (predicate === "session")
         await f.auth.sessions.commandHandler({
@@ -813,7 +813,7 @@ describe("listing channel activation real composition", () => {
       return f.identity.memberships.commandHandler({
         streamId: `identity.membership-${f.principal.membershipId}`,
         context: f.context,
-        command: { type: "RevokeMembership" },
+        command: { type: "RevokeMembership", assignmentAuthority: { type: "system" } },
       });
     if (predicate === "user")
       return f.identity.users.commandHandler({

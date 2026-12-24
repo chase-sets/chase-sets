@@ -5,6 +5,7 @@ import {
   assert,
   assertNever,
   assertRoleAssignmentAllowed,
+  canManageRole,
   type EmptyEventData,
   type MembershipStatus,
   type RoleAssignmentAuthority,
@@ -42,8 +43,15 @@ export type ChangeMembershipRoleCommand = Readonly<{
   assignmentAuthority: RoleAssignmentAuthority;
 }>;
 
-export type RevokeMembershipCommand = Readonly<{ type: "RevokeMembership" }>;
-export type ReinstateMembershipCommand = Readonly<{ type: "ReinstateMembership" }>;
+export type RevokeMembershipCommand = Readonly<{
+  type: "RevokeMembership";
+  assignmentAuthority: RoleAssignmentAuthority;
+}>;
+
+export type ReinstateMembershipCommand = Readonly<{
+  type: "ReinstateMembership";
+  assignmentAuthority: RoleAssignmentAuthority;
+}>;
 
 export type MembershipCommand =
   | GrantMembershipCommand
@@ -100,6 +108,7 @@ export const decideMembership: AggregateDecider<MembershipState, MembershipComma
     case "ChangeMembershipRole":
       requireCreatedMembership(state);
       assert(state.status === "active", "Only active memberships can change roles.");
+      assertCanManageMember(state, command.assignmentAuthority);
       assert(state.roleKey !== command.roleKey, "Membership already uses that role.");
       assertRoleAssignmentAllowed(command.roleKey, command.assignmentAuthority);
       return [
@@ -111,10 +120,12 @@ export const decideMembership: AggregateDecider<MembershipState, MembershipComma
     case "RevokeMembership":
       requireCreatedMembership(state);
       assert(state.status === "active", "Only active memberships can be revoked.");
+      assertCanManageMember(state, command.assignmentAuthority);
       return [{ type: "identity.membership.revoked", data: EMPTY_EVENT_DATA }];
     case "ReinstateMembership":
       requireCreatedMembership(state);
       assert(state.status === "revoked", "Only revoked memberships can be reinstated.");
+      assertCanManageMember(state, command.assignmentAuthority);
       return [{ type: "identity.membership.reinstated", data: EMPTY_EVENT_DATA }];
     default:
       return assertNever(command);
@@ -144,4 +155,12 @@ export const evolveMembership: AggregateEvolver<MembershipState, MembershipEvent
 
 function requireCreatedMembership(state: MembershipState) {
   assert(state.id !== null, "Membership must be granted first.");
+}
+
+function assertCanManageMember(state: MembershipState, authority: RoleAssignmentAuthority) {
+  if (authority.type !== "actor") return;
+  assert(
+    state.roleKey !== null && canManageRole(authority.roleKey, state.roleKey),
+    "Cannot manage a member whose role is above the actor's role.",
+  );
 }
