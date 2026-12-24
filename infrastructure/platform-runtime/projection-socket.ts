@@ -101,8 +101,9 @@ export type ProjectionPort = Readonly<{
 const PASS_DEADLINE_MS = 160_000;
 const MAX_I64 = (1n << 63n) - 1n;
 
+export const PROJECTION_HOST_UNAVAILABLE = "Projection host unavailable or invalid reply.";
 function unavailable() {
-  return new Error("Projection host unavailable or invalid reply.");
+  return new Error(PROJECTION_HOST_UNAVAILABLE);
 }
 
 /** `server` is the host:port the category host connects to for this database. */

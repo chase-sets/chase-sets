@@ -31,11 +31,14 @@ import {
 import { randomUUID } from "node:crypto";
 import {
   assertDispatchesBound,
+  describePassFailure,
   dispatchFor,
   ProjectionDispatchBusyError,
   ProjectionDispatchRecoveryRequiredError,
+  projectionPassFailure,
   projectionRecoveryOwned,
   raceAbort,
+  type PassFailure,
   type ProjectionDispatch,
 } from "./projection-dispatch";
 import type { RecoveryRequest, RetryReply } from "./projection-socket";
@@ -691,7 +694,8 @@ export function startProjectionDispatchPump(
     dispatch: ProjectionDispatch;
     pollIntervalMs: number;
     workSignalStore: Pick<PostgresWorkSignalStore, "recordCheckpointReady">;
-    onFailure: () => void;
+    /** A pass failed, or its readiness could not be recorded; `failure` is safe to log. */
+    onFailure: (failure: PassFailure) => void;
     recover?: (signal: AbortSignal) => Promise<boolean>;
     onRecovery?: (outcome: "recovered" | "contended" | "failed", error?: unknown) => void;
   }>,
@@ -742,7 +746,7 @@ export function startProjectionDispatchPump(
       // Queued wakes already cover this horizon; retry on the normal cadence.
       else if (!(error instanceof ProjectionDispatchBusyError)) {
         failures++;
-        options.onFailure();
+        options.onFailure(projectionPassFailure(error) ?? describePassFailure(error, "readiness"));
       }
     }
     if (controller.signal.aborted) return;
