@@ -41,9 +41,9 @@ function draft(form) {
  * Why the form asks to resolve first (`resolutionTriggerReason`).
  * @param {{ rating: number, problemCategories: string[] }} draft
  */
-function trigger({ rating, problemCategories }) {
-  // No stars chosen yet is not a low rating.
-  const low = rating > 0 && rating <= LOW_RATING;
+function trigger({ rating: stars, problemCategories }) {
+  // No stars chosen yet is not a low number of them.
+  const low = stars > 0 && stars <= LOW_RATING;
   const problem = problemCategories.length > 0;
   if (low && problem) return "low-rating-and-problem-indicator";
   if (low) return "low-rating";

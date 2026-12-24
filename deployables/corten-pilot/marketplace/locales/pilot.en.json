@@ -1706,7 +1706,6 @@
     "feedback": "Feedback (optional)",
     "help": "Get help with this order",
     "resolve_about": "Open an order issue and we’ll look into what happened. Eligible payments stay protected while it’s open.",
-    "feedback_only": "A review alone doesn’t ask for a refund, return or replacement.",
     "not_posted": "Your review wasn’t posted",
     "response_not_posted": "Your response wasn’t posted",
     "not_sent": "This wasn’t sent. Your text is still here, so try again.",

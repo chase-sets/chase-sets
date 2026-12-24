@@ -9345,22 +9345,30 @@ async fn an_accounts_page_shows_its_standing_chips_feedback_reviews_and_listings
         "Member since",
         "Ships on time",
         "Rarely disputed",
-        "As seller",
-        "As buyer",
-        "18 ratings included \u{b7} 20 reviews",
-        "Collector Zero | Oct 20, 2026",
-        "Seller response: Thanks!",
-        "Included in rating",
-        "Shared for context \u{b7} rating not included",
+        "As a seller",
+        "As a buyer",
+        "\u{2605} 4.5 from 18 ratings",
+        "2 reviews don\u{2019}t count toward this rating.",
+        "Collector Zero Bought from Chase Sets \u{b7} Oct 20, 2026",
+        "Sold to Chase Sets \u{b7} Oct 20, 2026",
+        "Response from Chase Sets Thanks!",
+        "This review doesn\u{2019}t change the star rating.",
         "$749.00",
         "Ships from Chicago, IL",
         "Ships from St. Louis, MO",
-        "2 available | Limit 1 per order",
+        "2 available \u{b7} Limit 1 per order",
+        "Every order includes Order Protection.",
     ] {
         assert!(page.contains(words), "{words}: {page}");
     }
     assert!(!page.contains("Rarely cancels"), "a chip the API does not vouch for is left out: {page}");
-    assert!(html.contains(r#"<li id="review-rev_1""#) && html.contains(r#"<dialog id="report-dialog-rev_1""#), "{html}");
+    // What is for sale comes before what was said about it, and nothing claims a verified identity.
+    assert!(page.find("$749.00") < page.find("Every review comes from an order"), "{page}");
+    assert!(!page.contains("Verified") && !page.contains("acc_chase"), "{page}");
+    assert!(
+        html.contains(r#"<article id="review-rev_1""#) && html.contains(r#"<dialog id="report-review-dialog-rev_1""#),
+        "{html}"
+    );
     assert!(html.contains(r#"action="/accounts/chase-sets/reviews/rev_1/report""#), "{html}");
     // The roles and the pages are links to the feedback, the current one marked.
     for href in
@@ -9371,12 +9379,8 @@ async fn an_accounts_page_shows_its_standing_chips_feedback_reviews_and_listings
     assert!(html.contains(r#"href="/accounts/chase-sets?page=2#feedback">Next page</a>"#), "{html}");
     assert!(html.contains(r#"href="/accounts/chase-sets?page=3#feedback" aria-label="Page 3""#), "{html}");
     assert!(!html.contains(">Previous page</a>"), "{html}");
-    assert!(
-        html.contains(r#"href="/listings/psa-8">View listing</a>"#) && html.contains(r#"href="/items/charizard">Compare</a>"#),
-        "{html}"
-    );
-    // The account's listings have no pictures to show, so every card has the neutral outline.
-    assert!(html.contains("data-missing-picture") && !html.contains("product-image-placeholder"), "{html}");
+    assert!(html.contains(r#"href="/listings/psa-8" aria-label="View listing: "#), "{html}");
+    assert!(html.contains(r#"href="/items/charizard" aria-label="View item: "#), "{html}");
 }
 
 #[tokio::test]
@@ -9421,7 +9425,7 @@ async fn a_change_to_an_account_draws_its_standing_and_listings_again_and_not_it
     let (event, cursor, data) = &events[0];
     assert_eq!((event.as_str(), cursor.as_str()), ("patch", "c2"));
     assert!(data.contains(r#"id="account-head""#) && data.contains(r#"id="account-listings""#), "{data}");
-    assert!(data.contains(r#"href="/listings/psa-8">View listing</a>"#), "{data}");
+    assert!(data.contains(r#"href="/listings/psa-8" aria-label="View listing: "#), "{data}");
     assert!(!data.contains(r#"id="feedback""#) && !data.contains("/report"), "the feedback keeps its dialogs: {data}");
     let calls = pilot.stand.calls.lock().unwrap().clone();
     assert!(calls.iter().any(|c| c.path == "/api/realtime/public/events?topic=public-account%3Aacc_chase"), "{calls:?}");
@@ -9448,9 +9452,12 @@ async fn an_account_with_nothing_yet_says_so_and_a_failed_chips_read_shows_none(
     let (status, _, html) = pilot.send(get("/accounts/quiet", None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    for words in ["No feedback yet", "No written feedback yet.", "No active listings", "Browse marketplace"] {
+    for words in
+        ["No ratings yet", "Nothing here yet", "This account has no active listings or reviews yet.", "Browse marketplace"]
+    {
         assert!(page.contains(words), "{words}: {page}");
     }
+    assert!(!html.contains(r#"id="feedback""#), "one empty state, not one for each part: {html}");
     assert!(!page.contains("Ships on time") && !html.contains(r#"data-tone="success"><"#), "{html}");
     assert!(!html.contains("Next page"), "{html}");
     assert!(
@@ -9481,9 +9488,10 @@ async fn report_review_is_received_once_refused_in_its_open_dialog_and_a_visitor
         })
     );
     let (_, _, html) = pilot.send(get("/accounts/chase-sets?page=2&reported=rev_1", Some("buyer"))).await;
-    assert!(html.contains(r#"role="status"><p class="#) && text(&html).contains("Report submitted"), "{html}");
+    assert!(html.contains(r#"role="status""#) && text(&html).contains("Report submitted"), "{html}");
     assert!(
-        !html.contains(r#"<dialog id="report-dialog-rev_1""#) && html.contains(r#"<dialog id="report-dialog-rev_refused""#),
+        !html.contains(r#"<dialog id="report-review-dialog-rev_1""#)
+            && html.contains(r#"<dialog id="report-review-dialog-rev_refused""#),
         "{html}"
     );
 
@@ -9497,7 +9505,7 @@ async fn report_review_is_received_once_refused_in_its_open_dialog_and_a_visitor
     let (status, _, html) = pilot.send(post(report, "buyer", &keyed("reason=nope&details=Keep+me"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("Choose a reason for the report.") && html.contains(">Keep me</textarea>"), "{html}");
-    let open = html.split(r#"<dialog id="report-dialog-rev_1""#).nth(1).unwrap().split('>').next().unwrap();
+    let open = html.split(r#"<dialog id="report-review-dialog-rev_1""#).nth(1).unwrap().split('>').next().unwrap();
     assert!(open.contains(" open"), "{open}");
     let (status, _, html) = pilot.send(post(report, "stale", &keyed("reason=other&details="), false)).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{html}");
@@ -9509,9 +9517,10 @@ async fn report_review_is_received_once_refused_in_its_open_dialog_and_a_visitor
     // An answer lost twice: the dialog open with what was sent, without Submit.
     let (status, _, html) = pilot.send(post(report, "buyer", &keyed("reason=other&details=lost"), false)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
-    let dialog = html.split(r#"<dialog id="report-dialog-rev_1""#).nth(1).unwrap().split("</dialog>").next().unwrap();
+    let dialog = html.split(r#"<dialog id="report-review-dialog-rev_1""#).nth(1).unwrap().split("</dialog>").next().unwrap();
     assert!(dialog.split('>').next().unwrap().contains(" open"), "{dialog}");
-    assert!(text(dialog).contains("The first result could not be confirmed. Do not submit again."), "{dialog}");
+    assert!(text(dialog).contains("We\u{2019}re not sure this went through"), "{dialog}");
+    assert!(text(dialog).contains("We\u{2019}ll tell you if we already have your report."), "{dialog}");
     assert!(dialog.contains(" disabled") && dialog.contains(">lost</textarea>"), "{dialog}");
 
     // A visitor signs in on marketplace, back to the page.
@@ -22841,9 +22850,9 @@ async fn an_orders_review_form_needs_reputation_manage_and_asks_a_buyer_to_resol
     assert_eq!(status, StatusCode::OK, "{html}");
     let words = text(&html);
     assert!(words.contains("Review Card Shop") && words.contains("Tell others how this seller did on order ord_rev."), "{words}");
-    assert!(html.contains(r#"value="5" checked"#), "five stars to start: {html}");
+    assert!(!html.contains(" checked"), "no star is chosen for the person: {html}");
     assert!(html.contains(r#"<input type="hidden" name="attempt" data-submit value=""#), "the form's attempt: {html}");
-    assert!(words.contains("Item not received") && words.contains("Problem with this order?"), "{words}");
+    assert!(words.contains("Item not received") && words.contains("Get help with this order"), "{words}");
     assert!(html.contains(r#"href="/account/purchases/ord_rev""#), "Back: {html}");
     // With JavaScript the form takes back a draft kept for the order, and its sends are counted.
     assert!(html.contains(r#".resume($t,"ord_rev")"#) && html.contains(".submitted($e)"), "{html}");
@@ -22853,6 +22862,11 @@ async fn an_orders_review_form_needs_reputation_manage_and_asks_a_buyer_to_resol
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert!(headers[header::LOCATION].to_str().unwrap().starts_with("/sign-in?returnTo="), "{headers:?}");
 
+    // Without a star nothing is sent, and the words stay.
+    let (status, _, html) = pilot.send(post(FORM, "reviewer", &keyed("feedback=fine"), false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(text(&html).contains("Choose a star rating.") && html.contains(">fine</textarea>"), "{html}");
+    assert!(html.contains(r#"aria-invalid="true""#) && !html.contains(" checked"), "{html}");
     // Two stars asks first, with nothing sent.
     let (status, _, html) = pilot.send(post(FORM, "reviewer", "rating=2&feedback=meh", false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
@@ -22894,18 +22908,18 @@ async fn an_orders_review_form_needs_reputation_manage_and_asks_a_buyer_to_resol
     // keeps what was typed without Submit.
     let (status, _, html) = pilot.send(post(FORM, "reviewer", &keyed("rating=5&feedback=boom"), false)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
-    assert!(text(&html).contains("No committed result was found. Your work is still here."), "{html}");
+    assert!(text(&html).contains("We couldn\u{2019}t find what you sent. Your text is still here"), "{html}");
     assert!(html.contains(">boom</textarea>") && !html.contains(" disabled>"), "{html}");
     let (status, headers, _) = pilot.send(post(FORM, "reviewer", &keyed("rating=5&feedback=lost"), false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(headers[header::LOCATION], "/account/reviews/rev_lost");
     let (status, _, html) = pilot.send(post(FORM, "reviewer", &keyed("rating=5&feedback=clash"), false)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
-    assert!(text(&html).contains("This attempt was used for a different request."), "{html}");
+    assert!(text(&html).contains("This form was already used"), "{html}");
     let (status, _, html) = pilot.send(post(FORM, "reviewer", &keyed("rating=5&feedback=unsure"), false)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
     let words = text(&html);
-    assert!(words.contains("Result not confirmed. Do not submit again.") && html.contains(">unsure</textarea>"), "{words}");
+    assert!(words.contains("We\u{2019}re not sure this went through") && html.contains(">unsure</textarea>"), "{words}");
     assert!(html.contains(" disabled>Submit review</button>"), "Submit is off: {html}");
     let lookups = list_calls(&pilot, "/api/marketplace/mutation-attempts/");
     assert_eq!(lookups.len(), 4, "{lookups:?}");
@@ -22915,7 +22929,7 @@ async fn an_orders_review_form_needs_reputation_manage_and_asks_a_buyer_to_resol
     let before = reviews_sent(&pilot).len();
     let (status, _, html) = pilot.send(post(FORM, "reviewer", "rating=5&feedback=fine", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("The request was not sent. Reload the form before submitting."), "{html}");
+    assert!(text(&html).contains("This wasn\u{2019}t sent. Your text is still here, so try again."), "{html}");
     assert_eq!(reviews_sent(&pilot).len(), before);
 }
 
@@ -22924,7 +22938,9 @@ async fn a_sellers_review_is_sent_as_rated_and_each_state_says_where_the_review_
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/account/sales/ord_sold/review", Some("reviewer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Review acc_buyer") && !text(&html).contains("Item not received"), "a seller's: {html}");
+    let words = text(&html);
+    assert!(words.contains("Review the buyer") && !words.contains("Item not received"), "a seller's: {html}");
+    assert!(!words.contains("acc_buyer"), "a buyer with no name is not shown by their ID: {words}");
     let (status, headers, _) =
         pilot.send(post("/account/sales/ord_sold/review", "reviewer", &keyed("rating=1&feedback=late"), false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "a seller is not asked first");
@@ -23074,8 +23090,9 @@ async fn a_review_page_offers_the_reply_only_to_the_account_reviewed_and_links_i
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(&format!("{REVIEWS}/rev_good"), Some("review_reader"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("Review details") && html.contains("Review by Binder Bob"), "{html}");
-    assert!(html.contains("Written as the buyer") && html.contains("About acc_seller"), "{html}");
+    let words = text(&html);
+    assert!(words.contains("Review from Binder Bob") && words.contains("Bought from you"), "{words}");
+    assert!(!words.contains("acc_seller") && !words.contains("acc_buyer"), "no account is shown by its ID: {words}");
     assert!(html.contains(r#"href="/account/sales/ord_rev_good""#), "the seller's order is a sale: {html}");
     assert!(html.contains(r#"href="/account/reviews/received?role=seller""#), "back to where it was received: {html}");
     assert!(html.contains("Respond to this review") && html.contains(r#"<textarea id="reply-feedback""#), "{html}");
@@ -23086,13 +23103,15 @@ async fn a_review_page_offers_the_reply_only_to_the_account_reviewed_and_links_i
     assert!(html.contains(r#"href="/account/purchases/ord_rev_mine""#), "the buyer's order is a purchase: {html}");
     assert!(html.contains(r#"href="/account/reviews/written?role=buyer""#), "{html}");
     assert!(!html.contains("Respond to this review"), "only the account reviewed replies: {html}");
+    assert!(!html.contains("report-review-dialog-"), "nobody reports their own review: {html}");
+    assert!(text(&html).contains("Your review of a seller"), "{html}");
     let (_, _, html) = pilot.send(get(&format!("{REVIEWS}/rev_replied"), Some("review_reader"))).await;
     assert!(html.contains("Thanks for the order!") && !html.contains("Respond to this review"), "once: {html}");
     let (_, _, html) = pilot.send(get(&format!("{REVIEWS}/rev_redacted"), Some("review_reader"))).await;
-    assert!(html.contains("Feedback removed by Chase Sets"), "{html}");
+    assert!(html.contains("Text removed by Chase Sets"), "{html}");
     assert!(!html.contains("report-review-dialog-rev_redacted"), "a redacted review is not reported: {html}");
     let (_, _, html) = pilot.send(get(&format!("{REVIEWS}/rev_withdrawn"), Some("review_reader"))).await;
-    assert!(html.contains("Review withdrawn") && html.contains("Removed by Chase Sets"), "{html}");
+    assert!(html.contains("Removed by Chase Sets") && text(&html).contains("are no longer shown."), "{html}");
     let (status, _, _) = pilot.send(get(&format!("{REVIEWS}/rev_nowhere"), Some("review_reader"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
@@ -23116,7 +23135,7 @@ async fn a_reply_is_read_after_its_receipt_and_a_refused_one_keeps_its_words() {
     assert_eq!(serde_json::from_str::<Value>(&sent.body).unwrap(), json!({ "attemptId": KEY, "feedback": "Thank you!" }));
     let (status, _, html) = pilot.send(get(&to, Some("reviewer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("Review is preparing") && html.contains("Refresh review"), "still catching up: {html}");
+    assert!(html.contains("This review is updating") && html.contains("Check now"), "still catching up: {html}");
     assert_eq!(post_write_outcomes(), [("read_pending", "refreshable-catching-up", "fresh-write-read-transient", String::new())]);
 
     let (status, _, html) = pilot.send(send("intent=reply&feedback=+++")).await;
@@ -23131,7 +23150,7 @@ async fn a_reply_is_read_after_its_receipt_and_a_refused_one_keeps_its_words() {
 
     let (status, _, html) = pilot.send(send("intent=reply&feedback=See+http%3A%2F%2Fodd.example")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(html.contains("Your text was not posted") && html.contains("Links must start with https://"), "{html}");
+    assert!(html.contains("Your response wasn\u{2019}t posted") && html.contains("Links must start with https://"), "{html}");
     assert!(html.contains(r##"href="#reply-feedback""##) && html.contains("See http://odd.example"), "the draft is kept: {html}");
     assert!(html.contains(r#"aria-invalid="true""#), "{html}");
     let (status, _, html) = pilot.send(send("intent=reply&feedback=slow")).await;
@@ -23146,24 +23165,24 @@ async fn a_reply_is_read_after_its_receipt_and_a_refused_one_keeps_its_words() {
     // attempt, keeps the words without Post response.
     let (status, _, html) = pilot.send(send("intent=reply&feedback=down")).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
-    assert!(text(&html).contains("No committed result was found. Your work is still here."), "{html}");
+    assert!(text(&html).contains("We couldn\u{2019}t find what you sent. Your text is still here"), "{html}");
     assert!(html.contains(">down</textarea>") && !html.contains(" disabled>Post response</button>"), "{html}");
     let (status, headers, _) = pilot.send(send("intent=reply&feedback=lost")).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(headers[header::LOCATION], "/account/reviews/rev_good");
     let (status, _, html) = pilot.send(send("intent=reply&feedback=unsure")).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
-    assert!(text(&html).contains("Result not confirmed. Do not submit again.") && html.contains(">unsure</textarea>"), "{html}");
+    assert!(text(&html).contains("We\u{2019}re not sure this went through") && html.contains(">unsure</textarea>"), "{html}");
     assert!(html.contains(" disabled>Post response</button>"), "{html}");
     let (status, _, html) = pilot.send(send("intent=reply&feedback=clash")).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
-    assert!(text(&html).contains("This attempt was used for a different request."), "{html}");
+    assert!(text(&html).contains("This form was already used"), "{html}");
     let lookups = list_calls(&pilot, "/api/marketplace/mutation-attempts/");
     assert_eq!(lookups.len(), 4, "{lookups:?}");
     assert!(lookups.iter().all(|c| c.contains(&format!("{KEY}?kind=review.reply&target=rev_good&"))), "{lookups:?}");
     let (status, _, html) = pilot.send(post(&at, "reviewer", "intent=reply&feedback=fine", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("The request was not sent. Reload the form before submitting."), "{html}");
+    assert!(text(&html).contains("This wasn\u{2019}t sent. Your text is still here, so try again."), "{html}");
 
     let (status, headers, _) = pilot.send(send("intent=report-review&review_id=rev_good&reason=other")).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
@@ -23181,16 +23200,23 @@ async fn the_review_summary_shows_both_ratings_and_the_newest_reviews() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(REVIEWS, Some("reviewer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("<h1") && html.contains("Chase Seller"), "the account's name: {html}");
-    assert!(html.contains("4.5") && html.contains("(2)"), "as a seller: {html}");
-    assert!(html.contains("0 ratings included · 1 reviews"), "as a buyer, context only: {html}");
-    // Each star's share is the kit's meter, a measure and not progress: a 5 and a 4 are half each.
-    assert!(html.contains(r#"<meter class="meter__meter" min="0" max="100" value="50">50%</meter>"#), "{html}");
+    let words = text(&html);
+    assert!(words.contains("Your reviews") && words.contains("4.5 out of 5 2 ratings"), "as a seller: {words}");
+    assert!(
+        words.contains("As a buyer No ratings yet 1 review doesn\u{2019}t count toward this rating."),
+        "as a buyer, context only: {words}"
+    );
+    // Each star's count is the kit's meter, a measure and not progress: a 5 and a 4 of two ratings.
+    assert!(html.contains(r#"min="0" max="2" value="1" aria-label="5 stars">1</meter>"#), "{html}");
     assert!(!html.contains("<progress"), "{html}");
     assert!(html.contains("Binder Bob") && html.contains("Thanks for the order!"), "the reply: {html}");
-    assert!(html.contains("Shared for context · rating not included"), "{html}");
-    assert!(html.contains("Carrier-related issue") && html.contains("Refund issued"), "the scoring context: {html}");
-    assert!(html.contains(r#"<li id="review-anchor-rev_good""#), "{html}");
+    assert!(
+        words.contains(
+            "The problem with this order was with the carrier. The buyer was refunded. This review doesn\u{2019}t change the star rating."
+        ),
+        "what came of the order: {words}"
+    );
+    assert!(html.contains(r#"<article id="review-anchor-rev_good""#), "{html}");
     assert!(html.contains(r#"commandfor="report-review-dialog-rev_good""#), "{html}");
     assert!(html.contains(r#"action="/account/reviews""#), "a report posts to the summary: {html}");
     assert!(
@@ -23219,9 +23245,11 @@ async fn a_review_list_stands_in_for_reviews_it_cannot_show_and_filters_by_role(
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(&format!("{REVIEWS}/received"), Some("review_reader"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("Received Reviews") && html.contains("Filter by role"), "{html}");
-    assert!(html.contains("Review by Binder Bob") && html.contains("About acc_seller"), "{html}");
-    assert!(html.contains("Review withdrawn") && html.contains("Removed by Chase Sets"), "{html}");
+    let words = text(&html);
+    assert!(words.contains("Reviews you\u{2019}ve received") && html.contains("Filter by role"), "{html}");
+    assert!(words.contains("Binder Bob Bought from you") && words.contains("A buyer Bought from you"), "{words}");
+    assert!(!words.contains("acc_"), "nobody is shown by their account ID: {words}");
+    assert!(words.contains("Removed by Chase Sets") && words.contains("are no longer shown."), "{words}");
     assert!(html.contains("This review is paused while support reviews the order."), "held: {html}");
     assert!(html.contains("This review isn&#39;t public yet"), "{html}");
     assert!(html.contains("Open review") && html.contains("/account/reviews/rev_good"), "{html}");
@@ -23232,14 +23260,16 @@ async fn a_review_list_stands_in_for_reviews_it_cannot_show_and_filters_by_role(
     );
 
     let (_, _, html) = pilot.send(get(&format!("{REVIEWS}/received?role=seller"), Some("review_reader"))).await;
-    assert!(html.contains("Binder Bob") && !html.contains("Review withdrawn"), "{html}");
+    assert!(html.contains("Binder Bob") && !html.contains("Removed by Chase Sets"), "{html}");
     assert!(html.contains(r#"action="/account/reviews/received?role=seller""#), "a report stays on the role: {html}");
     let calls: Vec<String> = pilot.stand.calls.lock().unwrap().iter().map(|c| c.path.clone()).collect();
     assert!(calls.iter().any(|c| c == "/api/marketplace/reviews/received?limit=100&offset=0&role=seller"), "{calls:?}");
     let (_, _, html) = pilot.send(get(&format!("{REVIEWS}/received?role=buyer"), Some("review_reader"))).await;
-    assert!(html.contains("No received reviews yet"), "{html}");
+    assert!(html.contains("No reviews as a buyer yet"), "{html}");
     let (_, _, html) = pilot.send(get(&format!("{REVIEWS}/written?role=anyone"), Some("review_reader"))).await;
-    assert!(html.contains("Written Reviews") && html.contains("About Card Maker"), "{html}");
+    let words = text(&html);
+    assert!(words.contains("Reviews you\u{2019}ve written") && words.contains("Card Maker You bought from them"), "{words}");
+    assert!(!html.contains("report-review-dialog-"), "nobody reports their own review: {html}");
 }
 
 #[tokio::test]
@@ -23286,7 +23316,7 @@ async fn a_report_is_received_once_and_a_refused_one_reopens_its_dialog() {
     let (status, _, html) = pilot.send(send("reviewer", "review_id=rev_good&reason=other&details=clash")).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
     let dialog = html.split(r#"<dialog id="report-review-dialog-rev_good""#).nth(1).unwrap().split("</dialog>").next().unwrap();
-    assert!(text(dialog).contains("This attempt conflicts with the first request."), "{dialog}");
+    assert!(text(dialog).contains("This form was already used"), "{dialog}");
     assert!(dialog.contains(" disabled>Submit report</button>") && dialog.contains(">clash</textarea>"), "{dialog}");
 
     let (status, _, _) = pilot.send(send("review_reader", "review_id=rev_good&reason=other")).await;

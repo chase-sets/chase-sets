@@ -256,7 +256,7 @@ pub fn RatingPanel<'a>(p: Pilot, title: &'a str, side: Side) -> impl Render {
     let uncounted = side.reviews.saturating_sub(side.ratings);
     let most = side.ratings.to_string();
     html! {
-        <div class={(CardPanel { size: CardSize::Md, surface: CardSurface::Outline }, Rating)}>
+        <div class={(CardPanel { size: CardSize::Md, surface: CardSurface::Outline }, Scores)}>
             <h3 class={Name}>{title}</h3>
             if let Some(average) = side.average() {
                 <p class={Average}>
