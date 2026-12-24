@@ -1,4 +1,4 @@
-//! The buyer's submitted offers (marketplace's `account-offers-submitted` route,
+//! The buyer's offers (marketplace's `account-offers-submitted` route,
 //! `/account/offers/submitted`): the account's offers in a status, with every status's count,
 //! and Pause, Resume and Withdraw, one offer or the checked ones.
 //!
@@ -18,18 +18,20 @@
 //! The counts and the rows are drawn again on each change to the account's offers
 //! (`<corten-live>` on `account:{id}:offers`).
 //!
-//! An offer's own page (`account-offer-submitted`, `/account/offers/submitted/{id}`): its overview
-//! (price and status, options, quantity, the accepting seller's reputation, the price lines and
-//! where it is), and Pause, Resume and Withdraw for it, which post to the page and answer it with
-//! the outcome, read after the write. An offer that is not the account's is a 404; one whose read
-//! has not caught up with the write the address follows is marketplace's "Preparing submitted
-//! offer" with Refresh, read again in 2 s.
+//! An offer's own page (`account-offer-submitted`, `/account/offers/submitted/{id}`): where the offer
+//! stands and what can be done about it, and what was offered. Pause, Resume and Withdraw post to the
+//! page and answer it with the outcome, read after the write. An offer that is not the account's is a
+//! 404; one whose read has not caught up with the write the address follows says it is being saved,
+//! with Refresh, read again in 2 s.
 //!
-//! Market following (`market_following`) is a section on the list and on an offer's page, above
-//! the offers: the policies naming the page's offers, the one the address opens (`?policy={id}`),
-//! and its steps, which post to `following` beside the page. A step the API applies redirects
-//! (303) to the page's own address with its policy opened; a refused or unconfirmed one answers
+//! Automatic prices (`market_following`) are a section on the list and on an offer's page, below the
+//! offers: the policies naming the page's offers, the one the address opens (`?policy={id}`), and
+//! its steps, which post to `following` beside the page. A step the API applies redirects (303) to
+//! the section at the page's own address with its policy opened; a refused or unconfirmed one answers
 //! with the page again, its inputs kept. A failed read of the policies is the page's read failure.
+//! An offer whose policy is paused or stopped cannot be accepted, so the offer itself says so.
+use std::collections::BTreeMap;
+
 use corten::{
     LiveResponse,
     extract::State,
@@ -41,7 +43,7 @@ use platform::{api::Actor, post_write::Surface, realtime::Tick, receipt::Receipt
 use serde::Deserialize;
 
 use crate::{
-    api::{ApiError, LifecycleOutcome, SubmittedOffer, SubmittedOfferCalls as _, SubmittedOffers},
+    api::{ApiError, LifecycleOutcome, OfferPolicyCalls as _, SubmittedOffer, SubmittedOfferCalls as _, SubmittedOffers},
     app::{OFFERS_MANAGE, Shared, read_failed, sign_in},
     auth::{OfferBuyer, Viewer},
     email_verification,
@@ -92,9 +94,11 @@ pub struct OfferScreen {
     /// The reader may Pause, Resume and Withdraw ([`may_change`]).
     pub change: bool,
     pub outcomes: Option<Vec<LifecycleOutcome>>,
-    pub refusal: Option<String>,
-    /// Market following; none in the live parts, which do not draw it.
-    pub following: Option<Following>,
+    pub refusal: Option<&'static str>,
+    /// The status of the automatic price it is bound to ([`market_following::managed`]).
+    pub managed: Option<String>,
+    /// Automatic prices.
+    pub following: Following,
 }
 
 /// A lifecycle change: one row's (`row`), or the checked offers' (`lifecycleAction`, `offerIds`).
@@ -132,9 +136,13 @@ pub struct OffersScreen {
     pub change: bool,
     /// What the change before did to each offer.
     pub outcomes: Option<Vec<LifecycleOutcome>>,
+    /// The items of changed offers the list does not show: a change can move one out of its status.
+    pub elsewhere: BTreeMap<String, String>,
     /// Why a change was refused as a whole.
-    pub refusal: Option<String>,
-    /// Market following; none in the live parts, which do not draw it.
+    pub refusal: Option<&'static str>,
+    /// The status of the automatic price each offer is bound to ([`market_following::managed`]).
+    pub managed: BTreeMap<String, String>,
+    /// Automatic prices; none in the live parts, which do not draw them.
     pub following: Option<Following>,
 }
 
@@ -160,6 +168,30 @@ async fn read(
             config.platform.caller(headers, config.proto, None).submitted_offers(status).await
         }
         other => other,
+    }
+}
+
+/// The items of the changed offers that `offers` does not show, read from the whole list. An offer it
+/// cannot name is left out: the change is still reported, without its item.
+async fn elsewhere(
+    config: &Shared,
+    headers: &HeaderMap,
+    offers: &[SubmittedOffer],
+    outcomes: &[LifecycleOutcome],
+) -> BTreeMap<String, String> {
+    let missing: Vec<&str> =
+        outcomes.iter().map(|o| o.offer_id.as_str()).filter(|id| offers.iter().all(|o| o.offer_id != *id)).collect();
+    if missing.is_empty() {
+        return BTreeMap::new();
+    }
+    match read(config, headers, None, None).await {
+        Ok(all) => {
+            all.items.into_iter().filter(|o| missing.contains(&o.offer_id.as_str())).map(|o| (o.offer_id, o.item_title)).collect()
+        }
+        Err(error) => {
+            tracing::warn!("the changed offers' items could not be read: {error}");
+            BTreeMap::new()
+        }
     }
 }
 
@@ -209,8 +241,8 @@ async fn following(
 
 /// A refused step answers 422, as a refused lifecycle change does; one whose result could not be
 /// confirmed answers as the page.
-fn step_status(status: StatusCode, step: Option<&Raw>, following: Option<&Following>) -> StatusCode {
-    match following.and_then(|f| f.problem) {
+fn step_status(status: StatusCode, step: Option<&Raw>, following: &Following) -> StatusCode {
+    match following.problem {
         Some(Problem::Invalid | Problem::Stale) if step.is_some() => StatusCode::UNPROCESSABLE_ENTITY,
         // No definite answer, and the lookup found none: the API may have applied it, so this is
         // an upstream failure (Corten's `Refusal::Upstream`), not a success.
@@ -240,7 +272,7 @@ async fn render(
     place: Place,
     receipt: Option<Receipt>,
     outcomes: Option<Vec<LifecycleOutcome>>,
-    refusal: Option<String>,
+    refusal: Option<&'static str>,
     step: Option<&Raw>,
     status: StatusCode,
 ) -> HtmlResult {
@@ -252,20 +284,24 @@ async fn render(
         overlay(&mut offers, outcomes);
     }
     let following = match following(config, headers, &offers.items, place.policy.as_deref(), step).await {
-        Followed::Section(following) => Some(*following),
+        Followed::Section(following) => *following,
         Followed::Opened(policy) => {
-            return req.redirect(&crate::app::url::SubmittedOffers { place: Place { policy: Some(policy), ..place } });
+            let opened = crate::app::url::SubmittedOffers { place: Place { policy: Some(policy), ..place } };
+            return req.redirect(&opened.at(views::AutomaticPricesId));
         }
         Followed::SignIn => return sign_in(req),
         Followed::ReadFailed(error) => return read_failed(req, Some(viewer), error, None),
     };
-    let status = step_status(status, step, following.as_ref());
+    let status = step_status(status, step, &following);
+    let elsewhere = elsewhere(config, headers, &offers.items, outcomes.as_deref().unwrap_or_default()).await;
+    let managed = market_following::managed(&following.policies);
     let (manage, change) = (may_follow(&viewer.actor), may_change(&viewer.actor));
-    let screen = OffersScreen { offers, place, manage, change, outcomes, refusal, following };
-    let t: SubmittedOffersMsg = req.t();
+    let following = Some(following);
+    let screen = OffersScreen { offers, place, manage, change, outcomes, elsewhere, refusal, managed, following };
+    let p: Pilot = req.t();
     let page = html! {
-        <Layout req={req} viewer={Some(viewer)} title={t.route_submitted_offers_marketplace()} head={()}>
-            <views::SubmittedOffersPage t={t} p={req.t()} screen={&screen} />
+        <Layout req={req} viewer={Some(viewer)} title={p.submitted_offers_route_title()} head={()}>
+            <views::SubmittedOffersPage t={req.t()} p={p} screen={&screen} back={views::to_account(viewer, p)} />
         </Layout>
     };
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }
@@ -338,14 +374,14 @@ pub(crate) async fn change(
         Some((action, id)) => (action.to_owned(), distinct(vec![id.to_owned()])),
         None => (form.lifecycle_action, distinct(form.offer_ids)),
     };
-    let refuse = |message: String| {
+    let refuse = |message: &'static str| {
         render(&req, &viewer, &config, &headers, place.clone(), None, None, Some(message), None, StatusCode::UNPROCESSABLE_ENTITY)
     };
     if !ACTIONS.contains(&action.as_str()) {
-        return refuse(p.submitted_offers_unknown_action().to_owned()).await;
+        return refuse(p.submitted_offers_unknown_action()).await;
     }
     if ids.is_empty() {
-        return refuse(p.submitted_offers_choose().to_owned()).await;
+        return refuse(p.submitted_offers_choose()).await;
     }
     let caller = config.platform.caller(&headers, config.proto, None);
     let answer = match ids.as_slice() {
@@ -364,9 +400,8 @@ pub(crate) async fn change(
                 (rejected(&ids, error.code().unwrap_or("request_failed")), None)
             }
             Some(status) if status.is_client_error() => {
-                let t: SubmittedOffersMsg = req.t();
-                let message = error.refusal().map(str::to_owned);
-                return refuse(message.unwrap_or_else(|| t.lifecycle_outcome_request_failed(&ids.join(", ")).to_string())).await;
+                tracing::warn!("a change to {} offers was refused: {error}", ids.len());
+                return refuse(p.submitted_offers_not_changed()).await;
             }
             _ => return Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
         },
@@ -408,7 +443,29 @@ pub(crate) async fn live(
                         return None;
                     }
                 };
-                let screen = OffersScreen { offers, place, manage, change, outcomes: None, refusal: None, following: None };
+                let ids: Vec<&str> = offers.items.iter().map(|o| o.offer_id.as_str()).collect();
+                let policies = if ids.is_empty() {
+                    Vec::new()
+                } else {
+                    match config.platform.caller(&headers, config.proto, None).offer_policies(&ids).await {
+                        Ok(policies) => policies.items,
+                        Err(error) => {
+                            tracing::warn!("the automatic prices' read for a change failed: {error}");
+                            return None;
+                        }
+                    }
+                };
+                let screen = OffersScreen {
+                    offers,
+                    place,
+                    manage,
+                    change,
+                    outcomes: None,
+                    elsewhere: BTreeMap::new(),
+                    refusal: None,
+                    managed: market_following::managed(&policies),
+                    following: None,
+                };
                 let html = views::submitted_offers_live_parts(t, p, &screen).to_html();
                 Some(match cursor {
                     Some(cursor) => corten::Fragment::new(html).cursor(cursor),
@@ -458,12 +515,12 @@ async fn render_offer(
     id: &str,
     receipt: Option<Receipt>,
     outcomes: Option<Vec<LifecycleOutcome>>,
-    refusal: Option<String>,
+    refusal: Option<&'static str>,
     opened: Option<&str>,
     step: Option<&Raw>,
     status: StatusCode,
 ) -> HtmlResult {
-    let t: SubmittedOffersMsg = req.t();
+    let p: Pilot = req.t();
     let mut offer = match read_offer(config, headers, id, receipt.as_ref()).await {
         Ok(OfferRead::Found(offer)) => *offer,
         Ok(OfferRead::NotFound) => return Err(corten::Error::status(StatusCode::NOT_FOUND)),
@@ -480,10 +537,10 @@ async fn render_offer(
                 <Layout
                     req={req}
                     viewer={Some(viewer)}
-                    title={t.detail_route_submitted_offer_marketplace()}
+                    title={p.submitted_offers_offer_route_title()}
                     head={head}
                 >
-                    <views::SubmittedOfferPreparing t={t} refresh={here.href()} />
+                    <views::SubmittedOfferPreparing p={p} refresh={here.href()} />
                 </Layout>
             };
             return req.page(page);
@@ -496,20 +553,21 @@ async fn render_offer(
         offer = list.items.remove(0);
     }
     let following = match following(config, headers, std::slice::from_ref(&offer), opened, step).await {
-        Followed::Section(following) => Some(*following),
+        Followed::Section(following) => *following,
         Followed::Opened(policy) => {
             let place = OfferPlace { after_write: None, policy: Some(policy) };
-            return req.redirect(&crate::app::url::SubmittedOffer { id, place });
+            return req.redirect(&crate::app::url::SubmittedOffer { id, place }.at(views::AutomaticPricesId));
         }
         Followed::SignIn => return sign_in(req),
         Followed::ReadFailed(error) => return read_failed(req, Some(viewer), error, None),
     };
-    let status = step_status(status, step, following.as_ref());
+    let status = step_status(status, step, &following);
+    let managed = market_following::managed(&following.policies).remove(&offer.offer_id);
     let (manage, change) = (may_follow(&viewer.actor), may_change(&viewer.actor));
-    let screen = OfferScreen { offer, manage, change, outcomes, refusal, following };
+    let screen = OfferScreen { offer, manage, change, outcomes, refusal, managed, following };
     let page = html! {
-        <Layout req={req} viewer={Some(viewer)} title={t.detail_route_submitted_offer_marketplace()} head={()}>
-            <views::SubmittedOfferPage t={t} p={req.t()} screen={&screen} />
+        <Layout req={req} viewer={Some(viewer)} title={p.submitted_offers_offer_route_title()} head={()}>
+            <views::SubmittedOfferPage p={p} screen={&screen} />
         </Layout>
     };
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }
@@ -559,7 +617,6 @@ pub(crate) async fn change_one(
     let action = match form.row.split_once(':') {
         Some((action, offer)) if offer == id && ACTIONS.contains(&action) => action.to_owned(),
         _ => {
-            let message = p.submitted_offers_unknown_action().to_owned();
             return render_offer(
                 &req,
                 &viewer,
@@ -568,7 +625,7 @@ pub(crate) async fn change_one(
                 &id,
                 None,
                 None,
-                Some(message),
+                Some(p.submitted_offers_unknown_action()),
                 None,
                 None,
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -589,9 +646,7 @@ pub(crate) async fn change_one(
                 (rejected(&ids, error.code().unwrap_or("request_failed")), None)
             }
             Some(status) if status.is_client_error() => {
-                let t: SubmittedOffersMsg = req.t();
-                let message =
-                    error.refusal().map(str::to_owned).unwrap_or_else(|| t.lifecycle_outcome_request_failed(&id).to_string());
+                tracing::warn!("a change to the offer {id} was refused: {error}");
                 return render_offer(
                     &req,
                     &viewer,
@@ -600,7 +655,7 @@ pub(crate) async fn change_one(
                     &id,
                     None,
                     None,
-                    Some(message),
+                    Some(p.submitted_offers_not_changed()),
                     None,
                     None,
                     StatusCode::UNPROCESSABLE_ENTITY,
