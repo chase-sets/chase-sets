@@ -198,7 +198,8 @@
     "connection-health",
     "connection-attention",
     "manual-sync",
-    "reconciliation"
+    "reconciliation",
+    "sale-earnings"
   ],
   "allowedSupportDirectories": ["request-support", "runtime-support", "seed-support"],
   "publicExports": [".", "./client", "./context", "./server", "./test-support", "./seed-support/*"],
