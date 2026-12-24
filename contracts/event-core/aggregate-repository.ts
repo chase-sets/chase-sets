@@ -74,4 +74,9 @@ export type AggregateRepositoryConfig<State, Event extends DomainEvent> = Readon
   /** Complete-history and conditional-append limit. Cannot be combined with snapshots or expectedVersion="any". */
   maxEvents?: number | undefined;
   snapshots?: AggregateRepositorySnapshotConfig<State> | undefined;
+  /**
+   * Event types whose stored payload `evolve` does not read. `load` may hand
+   * `evolve` an empty payload for them. See `ReadStreamInput.omitPayloadOf`.
+   */
+  omitPayloadOf?: readonly string[] | undefined;
 }>;
