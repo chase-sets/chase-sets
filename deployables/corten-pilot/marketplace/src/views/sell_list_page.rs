@@ -1034,7 +1034,9 @@ fn EvidenceReview<'a>(t: SellListMsg, p: Pilot, e: &'a ListingEvidence, surface:
                 </span>
             </p>
             <PhotoChecks p={p} coverage={&e.coverage} requirements={&e.requirements} />
-            <p class={Hint}><a href={crate::seller_listing::at(&e.listing_id, None, None).href()}>{t.page_evidence_listing()}</a></p>
+            <p class={Hint}>
+                <a href={crate::seller_listing::at(&e.listing_id, None, None).href()}>{t.page_evidence_listing()}</a>
+            </p>
             <ul class={Photos}>
                 for photo in e.evidence.iter().filter(|p| p.status == "active") {
                     <li class={Tight}>

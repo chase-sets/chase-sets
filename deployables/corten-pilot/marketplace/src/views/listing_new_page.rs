@@ -200,7 +200,9 @@ fn FormRefusalPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen)
         <div id={ListingFormRefusalId} class={FormRefusal}>
             if !screen.errors.is_empty() {
                 <div class={Banner} data-tone="danger" tabindex="-1">
-                    <p class={Strong}>{if draft.is_some() { p.listing_new_draft_title() } else { p.listing_new_check_title() }}</p>
+                    <p class={Strong}>
+                        {if draft.is_some() { p.listing_new_draft_title() } else { p.listing_new_check_title() }}
+                    </p>
                     {screen.errors.form_message()}
                     if let Some(draft) = &draft {
                         <p>{p.listing_new_draft_saved()} <a href={draft}>{p.listing_new_open_draft()}</a></p>
