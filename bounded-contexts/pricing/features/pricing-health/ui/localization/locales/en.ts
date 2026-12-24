@@ -229,7 +229,7 @@ export const pricingHealthEnglishTranslations = {
   "pricing.features.pricingHealth.goals.feature.storeWinShare": "Store Win Share",
   "pricing.features.pricingHealth.goals.feature.medianSellDays": "median sell time",
   "pricing.features.pricingHealth.goals.recommendation.compute-verdict": "Compute verdict",
-  "pricing.features.pricingHealth.goals.recommendation.halted": "Repricing is halted",
+  "pricing.features.pricingHealth.goals.recommendation.halted": "All repricing is stopped",
   "pricing.features.pricingHealth.goals.recommendation.switch":
     "Switch to {goal}: {currency} {delta}/day, median wait {waitDelta} days; raised {raised}, lowered {lowered}, held {held}",
   "pricing.features.pricingHealth.goals.recommendation.economics": "Add cost basis or terms",

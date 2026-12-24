@@ -137,8 +137,8 @@ describeDb("integrated 10k rendering", () => {
     expect(new Set([...first, ...second].map((trace) => trace.listingId)).size).toBe(200);
     const html = renderToStaticMarkup(<DryRunResult run={run} traces={first} onNext={() => undefined} />);
     expect(html).toContain("over 10,000 listings");
-    expect(html).toMatch(/Listings evaluated[\s\S]*?>10,000</);
-    expect(html).toMatch(/Within tolerance[\s\S]*?>2,500</);
+    expect(html).toMatch(/Listings checked[\s\S]*?>10,000</);
+    expect(html).toMatch(/Changes too small to make[\s\S]*?>2,500</);
     for (const key of ["floor", "ceiling", "maxMove"] as const) {
       expect(html).toContain(`${t(repricingClampCopyKeys[key])}</dt><dd`);
       expect(html).toMatch(new RegExp(`${t(repricingClampCopyKeys[key])}</dt><dd[^>]*>2,500</dd>`));

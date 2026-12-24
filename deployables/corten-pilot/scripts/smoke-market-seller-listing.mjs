@@ -4,12 +4,12 @@
 // on its page, then withdraws it (through the page's Withdraw, or the API if that failed).
 // - Create listing's Save as draft lands on the pilot's listing page, which reads after the write.
 // - At 390 px nothing scrolls sideways and every control is at least 40 px tall.
-// - With JavaScript: Preview fees draws the preview; Save price, the quantity cap and the
-//   purchase limits are written as the API then reads them (a write that changes nothing has no
-//   receipt, and goes back to the page without one); Upload evidence adds a photo, Save
-//   view gives it a description, Move later reorders two, Replace replaces one and Remove removes
+// - With JavaScript: Check what you'd get quotes a price; Save price, the quantity and the
+//   buyer limits are written as the API then reads them (a write that changes nothing has no
+//   receipt, and goes back to the page without one); Upload photos adds a photo, Save
+//   gives it a description, Move later reorders two, Replace photo replaces one and Remove removes
 //   one; Withdraw asks in a modal dialog first, then withdraws.
-// - Without JavaScript: Save quantity cap writes and comes back to the page.
+// - Without JavaScript: Save quantity writes and comes back to the page.
 // - No console errors.
 // Usage: node scripts/smoke-market-seller-listing.mjs [pilot-url] [seller-state] [api-url]
 import { readFileSync } from "node:fs";
@@ -74,7 +74,13 @@ async function write(page, button) {
   await page
     .getByRole("heading", { level: 1, name: "Preparing listing" })
     .waitFor({ state: "detached", timeout: 60_000 });
-  await page.getByRole("heading", { name: "Update Listing" }).waitFor();
+  await page.getByRole("heading", { name: "This listing" }).waitFor();
+}
+
+/** Opens the folded forms titled `name`, unless they are open. */
+async function unfold(page, name) {
+  const fold = page.locator("details").filter({ has: page.locator("summary", { hasText: name }) });
+  if (!(await fold.evaluate((details) => details.open))) await fold.locator("summary").click();
 }
 
 // A real picture the API can decode: a screenshot, 900 px square, in two colors.
@@ -95,8 +101,7 @@ let id;
 {
   const { ctx, page, problems } = await context({ javaScriptEnabled: false });
   await page.goto(`${base}/account/listings/new?inventoryItemId=${ITEM}`);
-  await page.getByLabel("Price", { exact: true }).fill(price(0));
-  await page.getByLabel("Price currency code").fill("USD");
+  await page.getByLabel("Price in US dollars").fill(price(0));
   await page.getByRole("button", { name: "Save as draft" }).click();
   await page.waitForURL(/\/account\/listings\/lst_/, { waitUntil: "commit" });
   const to = new URL(page.url());
@@ -132,8 +137,8 @@ try {
     check(short.length === 0, `every control is at least 40 px tall (${short.join(", ") || "all"})`);
     const text = await main(page);
     check(
-      text.includes("Updated fee preview") && text.includes("Draft"),
-      "the draft and its fee preview are drawn on a phone",
+      text.includes(`At $${price(1)} you get`) && text.includes("Not on sale yet"),
+      "the draft and what its price pays are drawn on a phone",
     );
     check(problems.length === 0, `no console errors (${problems.join(" | ")})`);
     await ctx.close();
@@ -143,52 +148,50 @@ try {
   {
     const { ctx, page, problems } = await context();
     await page.goto(`${base}/account/listings/${id}`);
+    await unfold(page, "Change price");
     await page.getByLabel("Price", { exact: true }).fill(price(2));
-    await page.getByRole("button", { name: "Preview fees" }).click();
-    await page.getByText("Updated fee preview").waitFor();
-    check(
-      page.url().includes("preview=1") && (await main(page)).includes(`$${price(2)}`),
-      "Preview fees draws the preview",
-    );
+    await page.getByRole("button", { name: "Check what you'd get" }).click();
+    await page.getByText(`At $${price(2)} you get`).waitFor();
+    check(page.url().includes("preview=1"), "Check what you'd get quotes the price typed");
 
     await write(page, page.getByRole("button", { name: "Save price" }));
     let read = await listing(id, (l) => l.price_amount === price(2));
     check(read.price_amount === price(2), `Save price writes ${price(2)} (${read.price_amount})`);
     check((await main(page)).includes(`$${price(2)}`), "and the page shows it");
 
-    await page.getByLabel("Quantity cap", { exact: true }).fill("2");
-    await write(page, page.getByRole("button", { name: "Save quantity cap" }));
+    await unfold(page, "Change quantity");
+    await page.getByLabel("Quantity for sale").fill("2");
+    await write(page, page.getByRole("button", { name: "Save quantity" }));
     read = await listing(id, (l) => l.quantity_cap === 2);
-    check(read.quantity_cap === 2, `Save quantity cap writes 2 (${read.quantity_cap})`);
+    check(read.quantity_cap === 2, `Save quantity writes 2 (${read.quantity_cap})`);
     check(new URL(page.url()).searchParams.has("afterWrite"), "and the page reads after its receipt");
 
-    await page.locator("summary", { hasText: "Purchase limits control" }).click();
-    await page.getByLabel("Limit per order").fill("2");
-    await write(page, page.getByRole("button", { name: "Save purchase limits" }));
+    await unfold(page, "Limit how many one buyer can buy");
+    await page.getByLabel("Per order").fill("2");
+    await write(page, page.getByRole("button", { name: "Save limits" }));
     read = await listing(id, (l) => l.max_units_per_order === 2);
-    check(read.max_units_per_order === 2, `Save purchase limits writes 2 per order (${read.max_units_per_order})`);
+    check(read.max_units_per_order === 2, `Save limits writes 2 per order (${read.max_units_per_order})`);
 
     // Photos: add two, describe, reorder, replace and remove.
     for (const [n, png] of pictures.slice(0, 2).entries()) {
-      await page
-        .getByLabel("Add seller-supplied evidence")
-        .setInputFiles({ name: `photo-${n}.png`, mimeType: "image/png", buffer: png });
-      await write(page, page.getByRole("button", { name: "Upload evidence" }));
+      await page.getByLabel("Add photos").setInputFiles({ name: `photo-${n}.png`, mimeType: "image/png", buffer: png });
+      await write(page, page.getByRole("button", { name: "Upload photos" }));
     }
     read = await listing(id, (l) => active(l).length === 2);
-    check(active(read).length === 2, `Upload evidence adds two photos (${active(read).length})`);
+    check(active(read).length === 2, `Upload photos adds two photos (${active(read).length})`);
     check(
       new URL(page.url()).searchParams.get("evidenceEvent") === "upload_completed",
       "with evidenceEvent=upload_completed",
     );
 
     const [first, second] = active(read).map((p) => p.photoId);
-    await page.getByLabel("Image description").first().fill("Pilot smoke front");
-    await write(page, page.getByRole("button", { name: "Save view" }).first());
+    await unfold(page, "Edit photo 1");
+    await page.getByLabel("Description").first().fill("Pilot smoke front");
+    await write(page, page.getByRole("button", { name: "Save", exact: true }).first());
     read = await listing(id, (l) => active(l).some((p) => p.altText === "Pilot smoke front"));
     check(
       active(read).find((p) => p.photoId === first)?.altText === "Pilot smoke front",
-      "Save view writes the description",
+      "Save writes the description",
     );
 
     await write(page, page.getByRole("button", { name: "Move photo 1 later" }));
@@ -202,15 +205,16 @@ try {
         .join()})`,
     );
 
+    await unfold(page, "Edit photo 1");
     await page
-      .getByLabel("Replace this image")
+      .getByLabel("Replace this photo")
       .first()
       .setInputFiles({ name: "replacement.png", mimeType: "image/png", buffer: pictures[2] });
-    await write(page, page.getByRole("button", { name: "Replace", exact: true }).first());
+    await write(page, page.getByRole("button", { name: "Replace photo", exact: true }).first());
     read = await listing(id, (l) => !active(l).some((p) => p.photoId === second));
     check(
       active(read).length === 2 && !active(read).some((p) => p.photoId === second),
-      "Replace replaces the first photo",
+      "Replace photo replaces the first photo",
     );
 
     await write(page, page.getByRole("button", { name: "Remove photo 2" }));
@@ -219,12 +223,12 @@ try {
 
     // Withdraw asks first, in a modal dialog.
     await page.getByRole("button", { name: "Withdraw listing" }).click();
-    const dialog = page.getByRole("dialog", { name: "Withdraw listing" });
+    const dialog = page.getByRole("dialog", { name: "Withdraw this listing?" });
     await dialog.waitFor();
     check(await dialog.evaluate((d) => d.matches(":modal")), "Withdraw opens a modal dialog");
-    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await dialog.getByRole("button", { name: "Keep listing" }).click();
     await dialog.waitFor({ state: "hidden" });
-    check(true, "Cancel closes it");
+    check(true, "Keep listing closes it");
     check(problems.length === 0, `no console errors (${problems.join(" | ")})`);
     await ctx.close();
   }
@@ -233,11 +237,12 @@ try {
   {
     const { ctx, page, problems } = await context({ javaScriptEnabled: false });
     await page.goto(`${base}/account/listings/${id}`);
-    await page.getByLabel("Quantity cap", { exact: true }).fill("3");
-    await page.getByRole("button", { name: "Save quantity cap" }).click();
+    await unfold(page, "Change quantity");
+    await page.getByLabel("Quantity for sale").fill("3");
+    await page.getByRole("button", { name: "Save quantity" }).click();
     await page.waitForURL(/afterWrite=/, { waitUntil: "commit" });
     const read = await listing(id, (l) => l.quantity_cap === 3);
-    check(read.quantity_cap === 3, `without JavaScript, Save quantity cap writes 3 (${read.quantity_cap})`);
+    check(read.quantity_cap === 3, `without JavaScript, Save quantity writes 3 (${read.quantity_cap})`);
     check(problems.length === 0, `no console errors (${problems.join(" | ")})`);
     await ctx.close();
   }
@@ -249,7 +254,7 @@ try {
     await page.getByRole("button", { name: "Withdraw listing" }).click();
     await write(
       page,
-      page.getByRole("dialog", { name: "Withdraw listing" }).getByRole("button", { name: "Withdraw listing" }),
+      page.getByRole("dialog", { name: "Withdraw this listing?" }).getByRole("button", { name: "Withdraw listing" }),
     );
     const read = await listing(id, (l) => l.status === "withdrawn");
     check(read.status === "withdrawn", `Withdraw withdraws the listing (${read.status})`);
