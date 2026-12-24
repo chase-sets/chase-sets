@@ -890,9 +890,16 @@ async function mixedCart(page, js, theme) {
   await expect(page.getByText("Some items need attention")).toBeVisible();
   await expect(page.locator("[data-total]")).toHaveText("Priced at checkout");
   await expect(page.locator("[data-price]").filter({ hasText: "from $53.85" })).toHaveCount(1);
-  await expect(page.getByRole("link", { name: "Continue to checkout" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Check out" })).toHaveCount(0);
   const merged = page.locator('[data-cart-line="cli_pikachu_a"]');
+  // The cart's one action is the first line to fix, below the header and with its badge in view.
+  await page.getByRole("link", { name: "Review items" }).tap();
+  await expect(merged).toBeFocused();
+  await expect(merged.locator("[data-reason]")).toBeInViewport({ ratio: 1 });
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    window.scrollTo(0, 0);
+  });
   const input = merged.getByRole("spinbutton", { name: "Quantity" });
   await expect(input).toHaveValue("3");
   // The warning and merged lines extend below the short viewport. Pan as a buyer

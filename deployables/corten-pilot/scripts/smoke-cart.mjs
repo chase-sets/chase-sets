@@ -33,11 +33,11 @@ const money = (m) =>
     : "Priced at checkout";
 const labels = {
   ready: "Ready",
-  "unassigned-fulfillment": "Needs fulfillment",
+  "unassigned-fulfillment": "Not enough available",
   unavailable: "Unavailable",
-  "waiting-for-supply": "Waiting for supply",
+  "waiting-for-supply": "Checking availability",
   changed: "Needs review",
-  "shipping-measure-missing": "Shipping measure missing",
+  "shipping-measure-missing": "Can't ship yet",
   "currency-mismatch": "Needs review",
 };
 const browser = await chromium.launch();
@@ -183,10 +183,10 @@ async function shown(page) {
       );
     }
   } else {
-    const resolve = page.getByRole("link", { name: "Continue to checkout" });
+    const review = page.getByRole("link", { name: "Review items" });
     check(
-      (await resolve.getAttribute("href")) === `${web}/checkout/buy/readiness`,
-      "a cart that is not ready continues to marketplace's checkout",
+      (await page.locator((await review.getAttribute("href")) ?? "").count()) === 1,
+      "a cart that is not ready goes to the first line to fix",
     );
   }
   check(
@@ -364,7 +364,7 @@ if (sendWrites) {
   check(over <= 0, `the page does not scroll sideways at 390 px (${over} px over)`);
   const bar = await page
     .getByRole("button", { name: "Check out" })
-    .or(page.getByRole("link", { name: "Continue to checkout" }))
+    .or(page.getByRole("link", { name: "Review items" }))
     .boundingBox();
   check(Boolean(bar) && bar.x >= 0 && bar.x + bar.width <= 390, "checkout fits on the screen");
   const cards = await page
