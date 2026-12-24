@@ -702,6 +702,13 @@ async function panels(width, theme) {
     ["shipment-ready", "shipper", sales + "/shp_rtd"],
     ["shipment-problem", "shipper", sales + "/shp_ex"],
     ["shipment-sold", "shipper", sales + "/shp_done"],
+    ["listing", "lister", "/account/listings/lst_active"],
+    ["listing-draft", "lister", "/account/listings/lst_draft"],
+    ["listing-photos", "lister", "/account/listings/lst_draft", "Photos"],
+    ["listing-unpriced", "lister", "/account/listings/lst_unpriced"],
+    ["listing-paused", "lister", "/account/listings/lst_paused"],
+    ["listing-withdrawn", "lister", "/account/listings/lst_withdrawn"],
+    ["listing-reader", "lookout", "/account/listings/lst_active"],
   ]) {
     await context.addCookies([
       { name: "chase_sets_session", value: session, url: origin },
@@ -734,6 +741,7 @@ async function panels(width, theme) {
     }
     if (name === "shipment-ready") await foldedAction(page);
     if (name === "shipment-label") await foldedAddress(page);
+    if (name === "listing") await foldedChange(page);
     await audit(page, page.locator("main"), theme);
     if (heading) {
       const target = page.getByRole("heading", { name: heading });
@@ -760,6 +768,15 @@ async function foldedAction(page) {
   await report.locator("summary").click();
   await expect(send).toBeVisible();
   await expect(page.getByRole("button", { name: "Void label", exact: true })).toBeHidden();
+}
+
+// What a listing says now is on its folded forms, and the button that saves is there once one opens.
+async function foldedChange(page) {
+  const change = page.locator("details").filter({ hasText: "Change quantity" });
+  const save = page.getByRole("button", { name: "Save quantity", exact: true });
+  await expect(save).toBeHidden();
+  await change.locator("summary").click();
+  await expect(save).toBeVisible();
 }
 
 // A complete address is one line. One that loses a required field cannot fold out of sight.
