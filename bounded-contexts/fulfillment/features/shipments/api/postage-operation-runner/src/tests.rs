@@ -25,6 +25,17 @@ fn a_request_is_read_whole_or_not_at_all() {
         ["pop_1", "shp_1", "cpb_1"]
     );
     assert_eq!([&request.tenant, &request.user], ["tnt_1", "usr_1"]);
+    // Only a plain yes gives a label up without its refund.
+    assert!(!request.without_refund);
+    for (said, agreed) in [
+        (json!(true), true),
+        (json!(false), false),
+        (json!("true"), false),
+    ] {
+        let mut of = asked();
+        of["withoutRefund"] = said;
+        assert_eq!(Request::read(&of).unwrap().without_refund, agreed);
+    }
     for field in asked().as_object().unwrap().keys() {
         for wrong in [Value::Null, json!(1), json!(""), json!([]), json!([1])] {
             let mut of = asked();
@@ -172,6 +183,10 @@ mod sql {
         let postage = include_str!("../../../../channel-fulfillment/api/postage.ts");
         assert!(postage.contains(&format!("closedReason: \"{REJECTED}\",")));
         assert!(postage.contains("const voidSweepLimit = 100;"));
+        let gives_up = "if (claim.status === \"reserved\" && givesUpRefusedLabel(claim.provider_mode, request)) {";
+        assert!(postage.contains(gives_up));
+        let agreed = "return providerMode !== \"production\" || request.withoutRefund === true;";
+        assert!(authority().contains(agreed));
         let wallets = include_str!("../../../../../../settlement/features/wallets/api/runtime.ts");
         assert!(wallets.contains(&format!("WALLET_MAX_COMMIT_ATTEMPTS = {WALLET_TRIES};")));
         let easypost =

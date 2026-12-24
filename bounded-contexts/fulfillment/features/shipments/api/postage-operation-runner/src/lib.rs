@@ -34,6 +34,8 @@ pub struct Request {
     /// Who asked for it, under whom the money is recorded.
     pub tenant: String,
     pub user: String,
+    /// The seller gives the label up even if its postage is not refunded.
+    pub without_refund: bool,
 }
 
 impl Request {
@@ -48,6 +50,7 @@ impl Request {
             orders: texts(of, "orderReferences")?,
             tenant: text(by, "tenantId")?,
             user: text(by, "userId")?,
+            without_refund: of.get("withoutRefund") == Some(&Value::Bool(true)),
         })
     }
 

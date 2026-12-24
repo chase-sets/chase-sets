@@ -81,8 +81,8 @@ pub(crate) const TRANSITION: &str = "UPDATE fulfillment_postage_label_operations
          updated_at = $5::text::timestamptz
      WHERE operation_id = $1 AND tenant_id = $2 AND claim_token = $3
        AND lifecycle_generation = $4 AND claim_expires_at > $5::text::timestamptz AND status = $10";
-/// What `recordChannelLabelVoided` closes with the void: the label's purchase and the
-/// holds of the orders it was combined with.
+/// What `closeGivenUpLabel` closes with the void: the label's purchase and the holds of
+/// the orders it was combined with.
 pub(crate) const CLOSE_PURCHASE: &str = "UPDATE fulfillment_postage_label_operations
      SET status = 'failed-safe', closed_reason = 'label-voided',
          claim_token = NULL, claim_expires_at = NULL, lifecycle_generation = lifecycle_generation + 1,
@@ -224,48 +224,50 @@ async fn follow(steps: &mut Steps<'_>, easypost: &EasyPost, claim: &Claim) -> Re
         "status": refund.status.as_str(),
         "refundReference": refund.reference,
     }));
-    if refund.status == RefundStatus::Rejected {
-        let closed = steps
-            .settle(FULFILLMENT, async |handler: &mut Handler<'_>| {
-                let to = (FAILED, Some(REJECTED), Some(at.as_str()));
-                transition(handler, claim, &void.status, to, &answer, &at).await
-            })
-            .await?;
-        return Ok(if closed { Came::Closed } else { Came::Lapsed });
-    }
-    // From here the label is given up, whatever becomes of its money.
-    if void.status == RESERVED {
+    let refused = refund.status == RefundStatus::Rejected;
+    let real = easypost.mode() == Mode::Production;
+    // The carrier's first answer gives the label up, whatever becomes of its money. A
+    // real one it refuses stays usable, unless the seller agreed to lose its postage.
+    let gives_up = void.status == RESERVED && (!refused || !real || request.without_refund);
+    if refused || gives_up {
         let recorded = steps
             .settle(FULFILLMENT, async |handler: &mut Handler<'_>| {
-                let to = (SUCCEEDED, None, None);
-                if !transition(handler, claim, RESERVED, to, &answer, &at).await? {
-                    return Ok(false);
+                let to = if refused {
+                    (FAILED, Some(REJECTED), Some(at.as_str()))
+                } else {
+                    (SUCCEEDED, None, None)
+                };
+                let moved = transition(handler, claim, &void.status, to, &answer, &at).await?;
+                if moved && gives_up {
+                    let combined = request.records.get(1..).unwrap_or_default();
+                    let close = handler.prepare(CLOSE_PURCHASE).await?;
+                    handler
+                        .execute(
+                            &close,
+                            &[
+                                &void.tenant,
+                                &void.seller,
+                                &request.purchase,
+                                &combined,
+                                &request.batch,
+                                &at,
+                                &void.subject,
+                            ],
+                        )
+                        .await?;
                 }
-                let combined = request.records.get(1..).unwrap_or_default();
-                let close = handler.prepare(CLOSE_PURCHASE).await?;
-                handler
-                    .execute(
-                        &close,
-                        &[
-                            &void.tenant,
-                            &void.seller,
-                            &request.purchase,
-                            &combined,
-                            &request.batch,
-                            &at,
-                            &void.subject,
-                        ],
-                    )
-                    .await?;
-                Ok(true)
+                Ok(moved)
             })
             .await?;
         if !recorded {
             return Ok(Came::Lapsed);
         }
+        if refused {
+            return Ok(Came::Closed);
+        }
     }
     // A test label cost nothing.
-    if easypost.mode() == Mode::Production {
+    if real {
         if refund.status != RefundStatus::Refunded {
             return Ok(Came::Waits);
         }
