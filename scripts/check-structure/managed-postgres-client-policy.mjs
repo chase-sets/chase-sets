@@ -333,16 +333,16 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "b9a220f6b120b59ce84acf9f889209bd942bedc107ed635f1a9feeb9213be6b3",
+  manifest: "59a1c555b2288e0308e5b5692eef5576389d966fe7cf2db06b485d3f173cd8e1",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "290396e19d199942d45a59bb3714ce926f17080e65a60c034364e22f29c77677",
-    "src/bin/discovery-projections.rs": "022f8c4a2ce3cca6610c96c2dc0f623767f86b481aae7ccadad1b1bdb5ce7eb4",
-    "src/projections/config.rs": "26f8999bd755e1620ee1803929ff078c201db9f11e9bdeb5698727fb603b9cdf",
+    "src/bin/discovery-projections.rs": "ca1519ab8ce2b11f7ef2c6a0f22a593406ba1103e8d5573f6a1d3a0bc2281746",
+    "src/projections/config.rs": "bbd4ee88700ff16a60b9fc62387c7c43ad02a114d33292f346026d690c1ca4e7",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "21070230587930c36e1f0b51b7c2f486394b7899f14be6a5bb3a6f5baa7f6e22",
+    "src/projections/shared.rs": "a5041cf16921197d14559ef03c716646ddcfda34e15ea9f1aaf7a1a5af8d5f49",
     // The registry of scheduled jobs served through the shared runner's job pass.
-    "src/projections/jobs.rs": "818bd520ab2d991560edbe31b7f07f5cf8187fab0dc250fbfff14d8e76c26c3a",
+    "src/projections/jobs.rs": "0fd0965c07cf8a1c4c8d6369843e8fa98c01d153fe9f13390108d9a2902c66a3",
     // Every retention sweep, run by the one job that crosses contexts.
     "src/projections/retention.rs": "2543fe76b0c9ddc627b9311e7b81d465281aa1b2b7576dced13e30703d25ffe4",
     // Runs the retention job against the parity test's databases.
@@ -358,9 +358,9 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "9d9ee029e4d5cadc0c788016f3844a19f9ad204c9f84303f154b0b4771ff09cb",
+    "src/projections/tests.rs": "72f7f46846094b67d55a213fa3b203d982cc62069a76dfdea4bf3b105512cd12",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
-    "src/bin/native-group-census.rs": "6fab1d8225f485f758d0daef5189b008a65c90fe3f34715c2df18d28cd92b9f9",
+    "src/bin/native-group-census.rs": "82f7f2a1c7117fd68a8a39d279b33c974d34c17352890b9baf72c887c6a2d538",
   },
 };
 const searchWriter = {

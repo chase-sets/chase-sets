@@ -590,6 +590,36 @@ describeDb("Production Catalog completion facts from the database (db)", () => {
     ]);
   });
 
+  it("marks a candidate superseded only when it is stale and has released every observation", async () => {
+    await projectScope(db, "scope_superseded", "yugioh");
+    await createBatch(db, "batch_superseded", [plan("scope_superseded", [tcgdexUnit])]);
+    await insertObservation(db, {
+      observationId: "obs_superseded",
+      syncRunId: null,
+      normalized: { kind: "yugioh-card-print" },
+    });
+    const identity = {
+      scopeRecordId: "scope_superseded",
+      collectorNumber: null,
+      languageCode: "en",
+      productForm: null,
+    };
+    await insertMergeCandidate(db, "candidate_superseded_ready", identity, []);
+    await insertMergeCandidate(db, "candidate_superseded_released", identity, [], "stale");
+    await insertMergeCandidate(db, "candidate_superseded_stale", identity, [["obs_superseded", "ygoprodeck"]], "stale");
+
+    const facts = await queryProductionCatalogCompletionFacts(db, {
+      batchId: "batch_superseded",
+      observedAt: new Date().toISOString(),
+    });
+
+    expect(facts.manifest.mergeCandidates.map((row) => [row.candidateId, row.superseded ?? false])).toEqual([
+      ["candidate_superseded_ready", false],
+      ["candidate_superseded_released", true],
+      ["candidate_superseded_stale", false],
+    ]);
+  });
+
   it("AC2 sample: samples only active items the batch applied and reports each shortfall", async () => {
     await projectScope(db, "scope_sample_magic", "magic");
     await projectScope(db, "scope_sample_pokemon", "pokemon");
