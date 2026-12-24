@@ -123,7 +123,7 @@ const reviewedSiteContexts = {
   "scripts/connector-pairing-drill-deploy-binding.mjs":
     "6d3785ad8bc20505e7c58f78b51be268755920eef80a3ba888a7a54c72acaa60",
   "scripts/easypost-refund-event-replay.mjs": "0a1980a7006e3c58b1df5f799bb0092c322c9a41659314ebbd50679de83a6cfd",
-  "scripts/file-incident.sh": "d714fd2fb2329f80d5775f2376500bb7870e213e169710c5504ca44f76289185",
+  "scripts/file-incident.sh": "609a3340e0eccaf79f83906f2139768ec7cd6f8e5e46325966fda34150c33ac5",
   "scripts/guest-buy-now-freshness-probe.mjs": "2faa364ba0e4b78dee01b4002df76145288c0ff4441d70bdf8a5c4ce4733ea38",
   "scripts/issue-form-labels.mjs": "685730538343e74f740e9a91d792adc0bf59597da76d723371afc6650066f7c9",
   "scripts/label-registry.mjs": "360cfce61b3c98e79c1c20e867d22b8aa1a758a311866a4afd348dd1ed183248",
@@ -680,7 +680,7 @@ describe("issue creation type contract", () => {
     expect(absent.trace).not.toMatch(/issue\n(?:close|comment)\n|type=Bug/);
   });
 
-  it.each([[], ["file"], ["file", "title"], ["file", "", "body"], ["file", "title", ""], ["close", "title", "body"]])(
+  it.each([[], ["file"], ["file", "title"], ["file", "", "body"], ["close", "title", "body"]])(
     "refuses incident script arguments %j before reading GitHub",
     (...args) => {
       const result = spawnSync(

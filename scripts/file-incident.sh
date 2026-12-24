@@ -2,12 +2,13 @@
 # Keeps one open incident per title: file-incident.sh file|resolve <title> <body>
 #   file     comment on the open incident, or create it as a native Bug
 #   resolve  close the open incident with the body as its comment
+# An empty title is refused because its search could match an unrelated open issue.
 set -euo pipefail
 
 action="${1:-}"
 title="${2:-}"
 body="${3:-}"
-if [[ $# -ne 3 || ! "$action" =~ ^(file|resolve)$ || -z "$title" || -z "$body" ]]; then
+if [[ $# -ne 3 || ! "$action" =~ ^(file|resolve)$ || -z "$title" ]]; then
   echo "Usage: file-incident.sh file|resolve <title> <body>" >&2
   exit 2
 fi
