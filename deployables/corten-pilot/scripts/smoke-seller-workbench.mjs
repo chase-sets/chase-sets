@@ -713,10 +713,15 @@ async function sellStock(js) {
   await page.getByRole("link", { name: "Review prices" }).tap();
   await expect(page).toHaveURL(unlisted);
   const list = page.getByRole("button", { name: "Put 298 items on sale", exact: true });
+  await page.waitForLoadState();
+  await page.evaluate(() => document.fonts.ready);
   await expect(list).toBeInViewport({ ratio: 1 });
   const dock = await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox();
   const box = await list.boundingBox();
-  assert.ok(box.height >= 44 && box.y + box.height <= dock.y, "One tap puts everything on sale, without scrolling");
+  assert.ok(
+    box.height >= 44 && box.y + box.height <= dock.y,
+    `One tap puts everything on sale, without scrolling: ${JSON.stringify({ js, box, dock })}`,
+  );
   assert.deepEqual(intents, [], "Opening the page lists nothing");
 
   const price = page.getByRole("textbox", { name: "Price for Card 0", exact: true });
