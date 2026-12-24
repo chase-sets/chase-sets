@@ -874,7 +874,15 @@ it.skipIf(!config)(
 );
 
 // What the generated sellers reached, so that a change to the generator cannot quietly leave a branch out.
-const COVERAGE = { bands: 372, cases: 4500, disclosed: 685, exits: 228, failed: 62, members: 1145, unclassifiable: 2463 };
+const COVERAGE = {
+  bands: 372,
+  cases: 4500,
+  disclosed: 685,
+  exits: 228,
+  failed: 62,
+  members: 1145,
+  unclassifiable: 2463,
+};
 
 // What the native job read as due, ran and changed; what the incumbent counted; the transitions and failures
 // the native one recorded, and how many of its cohorts are members.
