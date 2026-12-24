@@ -5,9 +5,11 @@
 //! one, a filter applies as soon as it changes (`search.js`).
 //!
 //! As marketplace's loader does, the page moves an old address for good: `page` is dropped, and
-//! `category=..` or a category's id, key, name or old slug moves to `/categories/{slug}`. Words
-//! the API reads filters from (`charizard psa 10`) redirect to the address with those filters
-//! applied and the words left, marked `interpreted` so they are not read again.
+//! `category=..` or a category's id, key, name or old slug moves to `/categories/{slug}`. A name
+//! several games' categories share is at `/categories/{name}`, which shows them all and asks which
+//! (`category_names`). Words the API reads filters from (`charizard psa 10`) redirect to the
+//! address with those filters applied and the words left, marked `interpreted` so they are not
+//! read again.
 //!
 //! The home page (`/`) is the same route, as marketplace's index route is: with nothing asked it
 //! shows the four featured categories and the three newest items in place of the results.
@@ -32,7 +34,7 @@
 //!
 //! With JavaScript, Load more also sends itself as the reader comes within 900px of it
 //! (`search.near`, marketplace's `AUTO_LOAD_ROOT_MARGIN`), except after a failed load.
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 use corten::{
     LiveResponse,
@@ -48,6 +50,7 @@ use crate::{
     api::{Interpretation, ListingCreate as _, Search, SearchCategory, SearchItem, SearchResults, segment},
     app::{Config, Shared, marketplace_origin, url},
     auth::Session,
+    category_names::{self, NamedCategory},
     items::Raw,
     text::{ItemMsg, Pilot, SearchMsg},
     views,
@@ -79,6 +82,24 @@ async fn cached_categories(config: &Config) -> Result<Vec<SearchCategory>, crate
     let categories = config.anonymous().categories().await?;
     config.search_categories_cache.insert(KEY, categories.clone());
     Ok(categories)
+}
+
+/// Every category with its name told apart, for a page that only names them: the short-lived public
+/// list, for as long as a page can wait on it. Empty when it cannot be read in time, and each name
+/// then stands alone.
+pub(crate) async fn category_names(config: &Config) -> Vec<NamedCategory> {
+    const WAIT: Duration = Duration::from_millis(750);
+    match tokio::time::timeout(WAIT, cached_categories(config)).await {
+        Ok(Ok(categories)) => category_names::named(categories),
+        Ok(Err(error)) => {
+            tracing::warn!("the categories' read for their names failed: {error}");
+            Vec::new()
+        }
+        Err(_) => {
+            tracing::warn!("the categories' read for their names took over {WAIT:?}");
+            Vec::new()
+        }
+    }
 }
 
 async fn cached_category(config: &Config, slug: &str) -> Result<Option<SearchCategory>, crate::api::ApiError> {
@@ -757,7 +778,7 @@ const HOME_ARRIVALS: usize = 3;
 /// The home page's merchandising, in place of the results: the first categories by their order
 /// and the newest items.
 pub struct HomeShelf {
-    pub featured: Vec<SearchCategory>,
+    pub featured: Vec<NamedCategory>,
     pub arrivals: Vec<crate::api::SearchItem>,
 }
 
@@ -771,9 +792,9 @@ pub fn category_href(slug: &str, terms: &Terms) -> String {
 /// What the page shows.
 pub struct SearchScreen {
     pub terms: Terms,
-    /// The category's slug, or none.
+    /// The category's slug, or a name several share; or none.
     pub category: String,
-    pub categories: Vec<SearchCategory>,
+    pub categories: Vec<NamedCategory>,
     /// `None` when the read failed.
     pub results: Option<SearchResults>,
     /// On the home page with nothing asked (`isHomeLanding`), when there is something to show.
@@ -795,9 +816,22 @@ impl SearchScreen {
         }
     }
 
-    /// The category's name (`activeCategoryLabel`), else "All Categories".
-    pub fn category_label(&self, t: SearchMsg) -> &str {
-        self.categories.iter().find(|c| c.slug == self.category).map_or(t.page_all_categories(), |c| c.name.as_str())
+    /// The category's name (`activeCategoryLabel`), told apart from others with the same one, else
+    /// "All Categories".
+    pub fn category_label(&self, t: SearchMsg) -> String {
+        if let Some(category) = self.categories.iter().find(|c| c.category.slug == self.category) {
+            return category.name.label();
+        }
+        self.sharing().first().map_or_else(|| t.page_all_categories().to_owned(), |c| c.category.name.clone())
+    }
+
+    /// The categories to choose between when the address has a name several of them share.
+    pub fn sharing(&self) -> Vec<&NamedCategory> {
+        if self.categories.iter().any(|c| c.category.slug == self.category) {
+            return Vec::new();
+        }
+        let sharing = category_names::sharing(&self.categories, &self.category);
+        if sharing.len() > 1 { sharing } else { Vec::new() }
     }
 }
 
@@ -876,26 +910,39 @@ async fn show(
         },
         async { if use_cache { cached_categories(&config).await } else { caller.categories().await } }
     );
-    let categories = all.unwrap_or_else(|error| {
+    let categories = category_names::named(all.unwrap_or_else(|error| {
         tracing::warn!("the categories' read failed: {error}");
         Vec::new()
-    });
-    let resolved = by_slug.or_else(|| {
-        categories.iter().find(|c| c.name == asked || c.key.as_deref() == Some(&asked) || c.category_id == asked).cloned()
-    });
-    let category = resolved.as_ref().map_or_else(|| asked.clone(), |c| c.slug.clone());
-    // A category by its id, key, name or old slug, or asked for as `category=..`, is at its
-    // slug's path for good.
-    if let Some(resolved) = &resolved {
-        let moves = match &slug {
-            Some(slug) => *slug != resolved.slug,
-            None => !terms.category.is_empty(),
-        };
-        if moves {
-            let to: Uri = category_href(&resolved.slug, &terms).parse().map_err(corten::Error::new)?;
-            return req.moved(&to);
+    }));
+    let resolved = match &by_slug {
+        Some(category) => category_names::Asked::One(&category.slug),
+        None => category_names::asked(&categories, &asked),
+    };
+    let moves = |to: &str| match &slug {
+        Some(slug) => slug != to,
+        None => !terms.category.is_empty(),
+    };
+    let category = match resolved {
+        // A category by its id, key, name or old slug, or asked for as `category=..`, is at its
+        // slug's path for good.
+        category_names::Asked::One(to) => {
+            if moves(to) {
+                let to: Uri = category_href(to, &terms).parse().map_err(corten::Error::new)?;
+                return req.moved(&to);
+            }
+            to.to_owned()
         }
-    }
+        // A name several games' categories share picks none of them: its own address shows what is
+        // in all of them and asks which. Not for good, since the list decides what is shared.
+        category_names::Asked::Several(name) => {
+            if moves(name) {
+                let to: Uri = category_href(name, &terms).parse().map_err(corten::Error::new)?;
+                return req.redirect(&to);
+            }
+            name.to_owned()
+        }
+        category_names::Asked::Unknown => asked.clone(),
+    };
     let home = uri.path() == "/";
     let landing = home && !terms.focused(&category);
     let limit = PAGE_SIZE + terms.more.min(MOST_SHOWN - PAGE_SIZE);
@@ -944,7 +991,7 @@ async fn show(
     let category = if slug.is_some() { category } else { String::new() };
     let shelf = landing.then(|| {
         let mut featured = categories.clone();
-        featured.sort_by_key(|c| c.display_order);
+        featured.sort_by_key(|c| c.category.display_order);
         featured.truncate(HOME_CATEGORIES);
         HomeShelf { featured, arrivals }
     });
@@ -971,10 +1018,10 @@ pub(crate) async fn with_sheet(
     let query = terms.api_query(&category, limit);
     let (results, categories) = tokio::join!(caller.search(&query), caller.categories());
     let results = results.inspect_err(|error| tracing::warn!("the search's read failed: {error}")).ok();
-    let categories = categories.unwrap_or_else(|error| {
+    let categories = category_names::named(categories.unwrap_or_else(|error| {
         tracing::warn!("the categories' read failed: {error}");
         Vec::new()
-    });
+    }));
     let failed = results.is_none();
     let status = if failed { StatusCode::BAD_GATEWAY } else { status };
     let screen = SearchScreen { terms, category, categories, results, shelf: None, home, bulk: Some(sheet) };

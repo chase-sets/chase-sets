@@ -2710,23 +2710,66 @@ fn singles() -> Value {
     })
 }
 
+/// The categories a stocked marketplace has, in the order its API sends them: the games name theirs
+/// alike, and a parent with no items of its own ("Magic: The Gathering", "By Type") is left out.
+fn game_categories() -> Vec<Value> {
+    let tcg = Some(("ctg_tcg", "Pokemon TCG"));
+    let magic = Some(("ctg_magic", "Magic: The Gathering"));
+    let lorcana = Some(("ctg_lorcana", "Disney Lorcana"));
+    let one_piece = Some(("ctg_one_piece", "One Piece Card Game"));
+    let by_type = Some(("ctg_type", "By Type"));
+    [
+        ("ctg_singles", "singles", "singles-x1", "Singles", tcg, 2046),
+        ("ctg_magic_singles", "magic-card-prints", "singles-magic", "Singles", magic, 602),
+        ("ctg_tcg", "pokemon-tcg", "pokemon-tcg", "Pokemon TCG", None, 10),
+        ("ctg_packs", "booster-packs", "booster-packs", "Booster Packs", Some(("ctg_sealed", "Sealed Products")), 1),
+        ("ctg_fire", "fire", "fire", "Fire", by_type, 2),
+        ("ctg_lorcana", "lorcana", "disney-lorcana", "Disney Lorcana", None, 2),
+        ("ctg_one_piece_singles", "one-piece-card-prints", "singles-one-piece", "Singles", one_piece, 5),
+        ("ctg_yugioh_singles", "yugioh-card-prints", "singles-yugioh", "Singles", Some(("ctg_yugioh", "Yu-Gi-Oh!")), 103),
+        ("ctg_one_piece_sealed", "one-piece-sealed", "sealed-one-piece", "Sealed Products", one_piece, 8),
+        ("ctg_boxes", "booster-boxes", "booster-boxes", "Booster Boxes", Some(("ctg_sealed", "Sealed Products")), 3),
+        (
+            "ctg_one_piece_boxes",
+            "one-piece-booster-boxes",
+            "booster-boxes-one-piece",
+            "Booster Boxes",
+            Some(("ctg_one_piece_sealed", "Sealed Products")),
+            4,
+        ),
+        ("ctg_sealed", "sealed-products", "sealed-products", "Sealed Products", tcg, 3),
+        ("ctg_magic_sealed", "magic-sealed-products", "sealed-magic", "Sealed Products", magic, 9),
+        ("ctg_lorcana_singles", "lorcana-card-prints", "singles-lorcana", "Singles", lorcana, 437),
+        ("ctg_grass", "grass", "grass", "Grass", by_type, 2),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(n, (id, key, slug, name, parent, items))| {
+        json!({
+            "category_id": id, "key": key, "slug": slug, "name": name, "display_order": n / 6, "item_count": items,
+            "description": (name == "Singles").then_some("Raw and graded single cards."),
+            "parent_category_id": parent.map(|(id, _)| id),
+            "parent_category": parent.map(|(id, name)| json!({ "categoryId": id, "name": name })),
+        })
+    })
+    .collect()
+}
+
 /// Search's reads, as the stand-in answers them: one category, `singles-x1`; 30 results, the first
 /// `limit` sent with a next page while there are more; `charizard psa 10` read as a grade (until
-/// the address is marked `interpreted`); `broken` failing.
+/// the address is marked `interpreted`); `broken` failing. The illustrated catalog has several
+/// games' categories instead (`game_categories`).
 fn search(uri: &Uri, illustrated: bool) -> Option<Response> {
     let path = uri.path();
+    let categories = if illustrated { game_categories() } else { vec![singles()] };
     if path == "/api/marketplace/categories" {
-        let mut category = singles();
-        if illustrated {
-            category["item_count"] = json!(1);
-        }
-        return Some(Json(json!({ "items": [category], "total": 1, "count": 1 })).into_response());
+        let count = categories.len();
+        return Some(Json(json!({ "items": categories, "total": count, "count": count })).into_response());
     }
     if let Some(slug) = path.strip_prefix("/api/marketplace/categories/") {
-        return Some(if slug == "singles-x1" {
-            Json(singles()).into_response()
-        } else {
-            refusal(StatusCode::NOT_FOUND, "not_found", "Category not found.")
+        return Some(match categories.into_iter().find(|c| c["slug"] == slug) {
+            Some(category) => Json(category).into_response(),
+            None => refusal(StatusCode::NOT_FOUND, "not_found", "Category not found."),
         });
     }
     if let Some(slug) = path.strip_prefix("/api/marketplace/sets/") {
@@ -2797,8 +2840,13 @@ fn search(uri: &Uri, illustrated: bool) -> Option<Response> {
             .collect();
         facets.as_array_mut().unwrap().push(json!({ "id": "dim_set", "kind": "dimension", "label": "Set", "values": values }));
     }
+    let counts = if illustrated {
+        categories.iter().map(|c| json!({ "slug": c["slug"], "count": c["item_count"] })).collect()
+    } else {
+        vec![json!({ "slug": "singles-x1", "count": 7 })]
+    };
     let mut page = json!({
-        "items": items, "facets": facets, "category_counts": [{ "slug": "singles-x1", "count": 7 }],
+        "items": items, "facets": facets, "category_counts": counts,
         "total": cursor.is_none().then_some(total),
         "count": shown, "nextCursor": (last < total).then_some("c1"), "retrievalMode": "lexical",
         "interpretation": interpretation, "queryHash": QUERY_HASH, "resultSetKey": RESULT_SET_KEY,
@@ -6384,6 +6432,10 @@ fn discovery_item(stand: &Stand, id: &str) -> Response {
                 graded["product_id"] = json!("cat_charizard::dim_form:chc_graded|dim_condition:-|dim_grade:chc_grade_7");
                 graded["product_summary"] = json!("Form: Graded | Grade: 7");
                 graded["graded_card"] = json!({"gradingCompany":"PSA", "grade":"7", "certificationNumber":"IF-70214"});
+                item["categories"] = json!([
+                    { "categoryId": "ctg_singles", "slug": "singles-x1", "name": "Singles" },
+                    { "categoryId": "ctg_fire", "slug": "fire", "name": "Fire" },
+                ]);
             }
             let raw = json!([{ "dimensionId": "dim_form", "optionId": "chc_raw" }, { "dimensionId": "dim_condition", "optionId": "chc_nm" }]);
             for (id, listing) in stand.listings.lock().unwrap().iter().filter(|(_, l)| l["published"] == true) {
@@ -6503,7 +6555,7 @@ fn the_production_item_writes_its_product_as_json_ld_that_no_description_can_end
     let mut value = item();
     value["description"] = json!("A </script><b> Charizard");
     let item: crate::api::Item = serde_json::from_value(value).unwrap();
-    let product = crate::views::product_json_ld(&item, "https://marketplace.chasesets.com/items/charizard")
+    let product = crate::views::product_json_ld(&item, &[], "https://marketplace.chasesets.com/items/charizard")
         .expect("an active item with a price");
     let html = html! { <JsonLd value={&product} /> }.to_html();
     let json =
@@ -6511,6 +6563,64 @@ fn the_production_item_writes_its_product_as_json_ld_that_no_description_can_end
     assert!(!json.contains('<'), "{json}");
     assert_eq!(serde_json::from_str::<Value>(json).unwrap(), product);
     assert_eq!(product["description"], "A </script><b> Charizard");
+}
+
+/// Structured data says the category's place: its whole path on the product, and each category above
+/// it that has a page in the breadcrumbs. One without a page is named with the category instead.
+#[test]
+fn the_production_items_structured_data_says_which_game_its_category_is_in() {
+    let canonical = "https://marketplace.chasesets.com/items/charizard";
+    let listed: Vec<crate::api::SearchCategory> = serde_json::from_value(json!(game_categories())).unwrap();
+    let listed = crate::category_names::named(listed);
+    let trail = |id: &str, slug: &str, name: &str| {
+        let mut value = item();
+        value["categories"] = json!([{ "categoryId": id, "slug": slug, "name": name }]);
+        let item: crate::api::Item = serde_json::from_value(value).unwrap();
+        let categories = crate::category_names::of_item(&item.categories, &listed);
+        let product = crate::views::product_json_ld(&item, &categories, canonical).unwrap();
+        let crumbs = crate::views::breadcrumb_json_ld(Default::default(), &item, &categories, canonical).unwrap();
+        let crumbs = crumbs["itemListElement"].as_array().unwrap().clone();
+        let names: Vec<(String, String)> = crumbs[1..crumbs.len() - 1]
+            .iter()
+            .map(|c| (c["name"].as_str().unwrap().to_owned(), c["item"].as_str().unwrap().to_owned()))
+            .collect();
+        (product["category"].as_str().unwrap().to_owned(), names)
+    };
+    let at = |name: &str, slug: &str| (name.to_owned(), format!("https://marketplace.chasesets.com/categories/{slug}"));
+    assert_eq!(
+        trail("ctg_boxes", "booster-boxes", "Booster Boxes"),
+        (
+            "Pokemon TCG > Sealed Products > Booster Boxes".to_owned(),
+            vec![
+                at("Pokemon TCG", "pokemon-tcg"),
+                at("Sealed Products", "sealed-products"),
+                at("Booster Boxes", "booster-boxes")
+            ]
+        )
+    );
+    assert_eq!(
+        trail("ctg_magic_singles", "singles-magic", "Singles"),
+        ("Magic: The Gathering > Singles".to_owned(), vec![at("Magic: The Gathering Singles", "singles-magic")])
+    );
+}
+
+#[tokio::test]
+async fn an_items_breadcrumbs_and_details_say_which_game_its_category_is_in() {
+    let (stand, config) = Pilot::fixture(Stand { illustrated_catalog: true, ..Stand::default() }).await;
+    let pilot = Pilot { router: app(config).router(), stand };
+    let (status, _, html) = pilot.send(get("/items/charizard?book=details", None)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let crumbs = html.split_once(r#"aria-label="Breadcrumb""#).and_then(|(_, rest)| rest.split_once("</nav>")).unwrap().0;
+    let above = crumbs.find("/categories/pokemon-tcg").expect("the game is a crumb");
+    assert!(above < crumbs.find("/categories/singles-x1").unwrap(), "{crumbs}");
+    assert!(text(&html).contains("Categories Pokemon TCG Singles, Fire"), "{html}");
+    let live = pilot.events(get("/items/cat_charizard/live?book=details", None), 1).await;
+    assert!(text(&live[0].2).contains("Categories Pokemon TCG Singles, Fire"), "a redraw keeps the game: {}", live[0].2);
+    // Without the list a category's name stands alone, and the page is drawn all the same.
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/items/charizard?book=details", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(text(&html).contains("Categories Pokemon TCG "), "{html}");
 }
 
 #[tokio::test]
@@ -8822,11 +8932,19 @@ async fn search_sends_its_terms_and_draws_results_filters_and_load_more() {
     assert!(html.contains("Showing 24 of 30 results in All Categories"), "{html}");
     // A result links to its item with the dimension filter, Buy first when it has listings.
     assert!(html.contains(r#"href="/items/card-1?dimension.dim_grade=chc_10""#), "{html}");
-    // A result without listings offers Sell first.
-    let sell =
-        html.find(r#"href="/items/card-2?market=sell&amp;dimension.dim_grade=chc_10" aria-label="Add product to Sell List""#);
-    let buy = html.find(r#"href="/items/card-2?dimension.dim_grade=chc_10" aria-label="Add product to Buy Cart""#);
-    assert!(sell.is_some() && buy.is_some() && sell < buy, "{html}");
+    // Buy, Sell and Watch are in one order on every card. Only one with listings fills its Buy.
+    for (card, filled) in [("card-1", 1), ("card-2", 0)] {
+        let intents =
+            html.split_once(&format!(r#"href="/items/{card}?dimension.dim_grade=chc_10" aria-label="Add product to Buy Cart""#));
+        let (before, after) = intents.expect(card);
+        let intents = &html[before.rfind("<div").unwrap()..before.len() + after.find("</div>").unwrap()];
+        let sell = intents.find(r#"aria-label="Add product to Sell List""#).unwrap();
+        assert!(
+            intents.find("Add product to Buy Cart").unwrap() < sell && sell < intents.find("market=watch").unwrap(),
+            "{intents}"
+        );
+        assert_eq!(intents.matches("button__primary").count(), filled, "{card}: {intents}");
+    }
     assert!(html.contains("From"), "{html}");
     assert!(html.contains(">Japanese<"), "a result's language: {html}");
     // The filters are one GET form; the words box and the sort are in it by its id.
@@ -9131,6 +9249,108 @@ async fn a_category_page_searches_in_it_and_the_landing_offers_categories() {
         .expect("the landing links to Singles");
     assert_eq!(text(chip), "Singles");
     assert!(chip.contains(r#"aria-hidden="true""#), "the category glyph is decorative: {chip}");
+}
+
+/// Games name their categories alike, so each place says which game's a shared name is, and a name
+/// only one category has stays as it is.
+#[tokio::test]
+async fn a_category_whose_name_games_share_says_its_game_wherever_it_is_named() {
+    let (stand, config) = Pilot::fixture(Stand { illustrated_catalog: true, ..Stand::default() }).await;
+    let pilot = Pilot { router: app(config).router(), stand };
+    let links = |html: &str, slug: &str| -> Vec<String> {
+        let start = format!(r#"href="/categories/{slug}""#);
+        html.split(start.as_str()).skip(1).map(|rest| text(&format!("<a{}", rest.split_once("</a>").unwrap().0))).collect()
+    };
+    let (_, _, home) = pilot.send(get("/", None)).await;
+    // The chip, the featured card's button and the filter, which hides the game its heading says.
+    assert_eq!(
+        links(&home, "singles-magic"),
+        ["Magic: The Gathering Singles", "Magic: The Gathering Singles (602)", "Browse Magic: The Gathering Singles"]
+    );
+    assert_eq!(links(&home, "booster-packs"), ["Booster Packs", "Booster Packs (1)", "Browse Booster Packs"]);
+    assert_eq!(links(&home, "booster-boxes-one-piece"), ["One Piece Card Game Booster Boxes (4)"]);
+    // A featured card has room to say where every category belongs.
+    assert!(text(&home).contains("Pokemon TCG Booster Packs 1 item"), "{home}");
+    // The filters group them under their games, the game with the most items first, and leave
+    // each game's first choice in view.
+    let filters = &home[home.find(r#"<dialog id="search-filters""#).unwrap()..];
+    let filters = &filters[..filters.find("</details></li>").unwrap()];
+    let at =
+        |heading: &str| filters.find(&format!(r#"id="game-name-{heading}""#)).unwrap_or_else(|| panic!("{heading}: {filters}"));
+    let order = ["ctg_tcg", "ctg_magic", "ctg_lorcana", "ctg_yugioh", "ctg_one_piece", "ctg_type"].map(at);
+    assert!(order.is_sorted(), "{order:?}");
+    let waits = |slug: &str| {
+        let before = &filters[..filters.find(&format!(r#"href="/categories/{slug}""#)).unwrap()];
+        before[before.rfind("<li").unwrap()..].contains("data-waits")
+    };
+    assert!(!waits("singles-x1") && !waits("singles-one-piece") && !waits("fire") && waits("sealed-products"), "{filters}");
+    // A category's own page: its heading, its chip and its place in the filters.
+    let (status, _, page) = pilot.send(get("/categories/sealed-products", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains("Search results in Pokemon TCG Sealed Products"), "{page}");
+    assert!(page.contains("Category: Pokemon TCG Sealed Products"), "{page}");
+    assert!(!page.contains("Choose one to narrow"), "a slug is one category: {page}");
+    let chosen = &page[page.find(r#"aria-current="page""#).unwrap()..];
+    assert!(text(&chosen[..chosen.find("</a>").unwrap()]).contains("Pokemon TCG Sealed Products (3)"), "{chosen}");
+    // No results offers categories under a label.
+    let (_, _, none) = pilot.send(get("/search?q=absent-print", None)).await;
+    let empty = &none[none.find("No items found").unwrap()..];
+    assert!(text(empty).contains("Browse categories Pokemon TCG Singles Magic: The Gathering Singles Pokemon TCG"), "{empty}");
+}
+
+/// A typed name several games share never picks one: it shows them all and asks which.
+#[tokio::test]
+async fn a_category_name_games_share_shows_them_all_and_asks_which() {
+    let (stand, config) = Pilot::fixture(Stand { illustrated_catalog: true, ..Stand::default() }).await;
+    let pilot = Pilot { router: app(config).router(), stand };
+    for (from, to) in [
+        ("/search?category=Singles&sort=newest", "/categories/Singles?sort=newest"),
+        // Also when it is the key of one of them.
+        ("/categories/singles?q=pika", "/categories/Singles?q=pika"),
+        ("/search?category=sealed-products-typed", "/search?category=sealed-products-typed"),
+    ] {
+        let (status, headers, _) = pilot.send(get(from, None)).await;
+        if from == to {
+            assert_eq!(status, StatusCode::OK, "a name no category has moves nowhere");
+            continue;
+        }
+        assert_eq!(status, StatusCode::SEE_OTHER, "{from}: which it is can change, so not for good");
+        assert_eq!(headers[header::LOCATION], to, "{from}");
+    }
+    // What one category is called, its key and its id still move to its page for good.
+    for asked in ["Booster%20Packs", "yugioh-card-prints", "ctg_one_piece_boxes"] {
+        let (status, _, _) = pilot.send(get(&format!("/search?category={asked}"), None)).await;
+        assert_eq!(status, StatusCode::MOVED_PERMANENTLY, "{asked}");
+    }
+    let (status, _, html) = pilot.send(get("/categories/Singles?q=pika&inStock=true", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(search_reads(&pilot).pop().unwrap().get("category").map(String::as_str), Some("Singles"), "every game's");
+    assert!(
+        text(&html).replace("&#39;", "'").contains("There's more than one Singles category. Choose one to narrow the results."),
+        "{html}"
+    );
+    let choose = &html[html.find(r#"id="choose-category""#).unwrap()..];
+    let choose = &choose[..choose.find("</ul>").unwrap()];
+    assert_eq!(choose.matches("<li").count(), 5, "{choose}");
+    assert!(choose.contains(r#"href="/categories/singles-yugioh?q=pika&amp;inStock=true""#), "the search is kept: {choose}");
+}
+
+/// The Filters button counts what narrows the results, not the words or the sort.
+#[tokio::test]
+async fn the_filters_button_counts_filters_only() {
+    let pilot = Pilot::new().await;
+    let count = |html: &str| {
+        let button = &html[html.find(r#"id="search-filter-trigger""#).unwrap()..];
+        text(&format!("<button {}", &button[..button.find("</button>").unwrap()]))
+    };
+    for (address, says) in [
+        ("/search?q=pika&sort=newest", "Filters"),
+        ("/search?q=pika&inStock=true", "Filters 1 active"),
+        ("/categories/singles-x1?q=pika&priceMin=5&dimension.dim_grade=chc_10", "Filters 3 active"),
+    ] {
+        let (_, _, html) = pilot.send(get(address, None)).await;
+        assert_eq!(count(&html).trim(), says, "{address}");
+    }
 }
 
 #[tokio::test]
