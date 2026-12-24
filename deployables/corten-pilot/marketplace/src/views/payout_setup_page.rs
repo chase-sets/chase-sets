@@ -22,9 +22,6 @@ use crate::{
     text::{MoneyMsg, Pilot},
 };
 
-const PRIMARY: Button = Button { variant: ButtonVariant::Primary, size: ButtonSize::Md };
-const OUTLINE: Button = Button { variant: ButtonVariant::Outline, size: ButtonSize::Md };
-const GHOST: Button = Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md };
 
 fn date_time(t: MoneyMsg, at: &str) -> String {
     parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
@@ -143,11 +140,11 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a SetupScreen) -> im
             </div>
             <p class={Row}>
                 if screen.has_provider {
-                    <a class={OUTLINE} href={url::PayoutSetup { place: Place::of(other, screen.return_to.clone()) }}>
+                    <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::PayoutSetup { place: Place::of(other, screen.return_to.clone()) }}>
                         {other_words}
                     </a>
                 }
-                <a class={GHOST} href={url::Money::default()}>{p.payout_account_back()}</a>
+                <a class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }} href={url::Money::default()}>{p.payout_account_back()}</a>
             </p>
         </header>
         <div class={Page}>
@@ -166,12 +163,12 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a SetupScreen) -> im
                     match standing.next {
                         Next::Payout => {
                             <p class={Row}>
-                                <a class={PRIMARY} href={url::Money::default()}>{p.payout_account_ready_action()}</a>
+                                <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={url::Money::default()}>{p.payout_account_ready_action()}</a>
                             </p>
                         }
                         Next::Support => {
                             <p class={Row}>
-                                <a class={OUTLINE} href={url::SupportList::default()}>{p.payout_account_support()}</a>
+                                <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::SupportList::default()}>{p.payout_account_support()}</a>
                             </p>
                         }
                         Next::Nothing => {}
@@ -187,10 +184,10 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a SetupScreen) -> im
                     <form method="post" action={&here}>
                         <input type="hidden" name={f.intent} value={REFRESH}>
                         <input type="hidden" name={f.mode} value={mode}>
-                        <button type="submit" class={OUTLINE} id="payout-refresh">{p.payout_account_check_again()}</button>
+                        <button type="submit" class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} id="payout-refresh">{p.payout_account_check_again()}</button>
                     </form>
                     if screen.offers_support && standing.next != Next::Support {
-                        <a class={GHOST} href={url::SupportList::default()}>{p.payout_account_support()}</a>
+                        <a class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }} href={url::SupportList::default()}>{p.payout_account_support()}</a>
                     }
                 </div>
                 if screen.has_provider && screen.publishable_key.is_some() {
@@ -296,8 +293,8 @@ pub fn ConnectSurface<'a>(
                                 <strong>{p.payout_account_form_failed()}</strong>
                                 <p ref={error_text}></p>
                                 <p class={Row}>
-                                    <a class={OUTLINE} href={retry}>{p.payout_account_try_again()}</a>
-                                    <a class={GHOST} href={url::SupportList::default()}>{p.payout_account_support()}</a>
+                                    <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={retry}>{p.payout_account_try_again()}</a>
+                                    <a class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }} href={url::SupportList::default()}>{p.payout_account_support()}</a>
                                 </p>
                             </Alert>
                         </div>
@@ -307,7 +304,7 @@ pub fn ConnectSurface<'a>(
                                 <p ref={step_up_text}>{p.payout_account_form_confirm_note()}</p>
                                 <p class={Row}>
                                     if let Some(back) = &back {
-                                        <a class={PRIMARY} href={back}>{p.payout_account_form_sign_in()}</a>
+                                        <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={back}>{p.payout_account_form_sign_in()}</a>
                                     }
                                 </p>
                             </Alert>
@@ -351,8 +348,8 @@ pub fn PayoutSetupAccessRequired<'a>(p: Pilot, back: &'a str) -> impl Render {
             <p class={Muted}>{p.payout_account_access_note()}</p>
         </header>
         <p class={(Row, Ways)}>
-            <a class={PRIMARY} href={&sign_in}>{p.payout_account_access_switch()}</a>
-            <a class={OUTLINE} href={url::AccountHome::default()}>{p.payout_account_access_view()}</a>
+            <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={&sign_in}>{p.payout_account_access_switch()}</a>
+            <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::AccountHome::default()}>{p.payout_account_access_view()}</a>
         </p>
     }
 }

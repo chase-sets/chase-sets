@@ -44,9 +44,6 @@ pub struct PayoutFormId;
 pub struct AdjustmentDialogId;
 
 const NONE: [(&str, &str); 0] = [];
-const PRIMARY: Button = Button { variant: ButtonVariant::Primary, size: ButtonSize::Md };
-const OUTLINE: Button = Button { variant: ButtonVariant::Outline, size: ButtonSize::Md };
-const GHOST: Button = Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md };
 
 /// An amount the API sent, in the request's locale (`formatMoney`), or as sent when it is not money.
 fn money_display(t: MoneyMsg, amount: &str, currency: &str) -> MoneyDisplay {
@@ -175,7 +172,7 @@ pub fn PayoutPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a PayoutScreen) -> impl R
     html! {
         <header class={Header}>
             <h1 class={Title}>{t.detail_payout_title(&payout.display_reference)}</h1>
-            <a class={OUTLINE} href={url::Money::default()}>{p.money_payout_back()}</a>
+            <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::Money::default()}>{p.money_payout_back()}</a>
         </header>
         <div class={Narrow}>
             <Alert variant={variant} emphasis={AlertEmphasis::Soft}>
@@ -188,9 +185,9 @@ pub fn PayoutPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a PayoutScreen) -> impl R
                     <p>{p.money_look_wait()}</p>
                     <p class={Row}>
                         if screen.may_setup {
-                            <a class={OUTLINE} href={payout_account()}>{p.money_look_account()}</a>
+                            <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={payout_account()}>{p.money_look_account()}</a>
                         }
-                        <a class={OUTLINE} href={url::SupportList::default()}>{p.money_look_support()}</a>
+                        <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::SupportList::default()}>{p.money_look_support()}</a>
                     </p>
                 }
             </Alert>
@@ -243,7 +240,7 @@ pub fn PayoutPreparing(p: Pilot) -> impl Render {
     html! {
         <header class={Header}>
             <h1 class={Title}>{p.money_payout_preparing()}</h1>
-            <a class={OUTLINE} href={url::Money::default()}>{p.money_payout_back()}</a>
+            <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::Money::default()}>{p.money_payout_back()}</a>
         </header>
         <p class={Muted} role="status">{p.money_payout_preparing_note()}</p>
     }
@@ -272,7 +269,7 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Ren
                 <p class={Muted}>{p.money_description()}</p>
             </div>
             if screen.may.setup {
-                <a class={OUTLINE} href={url::PayoutSetup::default()}>{t.page_manage_payout_account()}</a>
+                <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::PayoutSetup::default()}>{t.page_manage_payout_account()}</a>
             }
         </header>
         <section aria-label={p.money_figures()}>
@@ -413,11 +410,11 @@ fn Request<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Render {
                     </Field>
                     <div class={Row}>
                         // A quick amount sends the form without the typed amount's check.
-                        <button type="submit" class={OUTLINE} name={f.quick_amount} value="minimum" formnovalidate>
+                        <button type="submit" class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} name={f.quick_amount} value="minimum" formnovalidate>
                             {p.money_request_minimum(&money(t, &quick.minimum_amount, currency))}
                         </button>
                         if full {
-                            <button type="submit" class={OUTLINE} name={f.quick_amount} value="available" formnovalidate>
+                            <button type="submit" class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} name={f.quick_amount} value="available" formnovalidate>
                                 {p.money_request_all(&money(t, &quick.full_available_amount, currency))}
                             </button>
                         }
@@ -426,7 +423,7 @@ fn Request<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Render {
                         <input class={Input {}} type="text" value={note} {..e.control(f.note).hint()}>
                     </Field>
                     <div class={Row}>
-                        <button type="submit" class={PRIMARY}>{p.money_request_review()}</button>
+                        <button type="submit" class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }}>{p.money_request_review()}</button>
                     </div>
                 </form>
             } else {
@@ -437,7 +434,7 @@ fn Request<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Render {
                     }
                     if screen.setup_incomplete() && screen.may.setup {
                         <p class={Row}>
-                            <a class={PRIMARY} href={url::PayoutSetup::default()}>{t.page_finish_payout_setup()}</a>
+                            <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={url::PayoutSetup::default()}>{t.page_finish_payout_setup()}</a>
                         </p>
                     }
                 </Alert>
@@ -498,7 +495,7 @@ fn Confirm<'a>(t: MoneyMsg, p: Pilot, currency: &'a str, confirmation: &'a Confi
                             <input type="hidden" name={f.note} value={note}>
                         }
                         {SubmitKey::field(f.attempt)}
-                        <button type="submit" class={PRIMARY}>{p.money_confirm_confirm()}</button>
+                        <button type="submit" class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }}>{p.money_confirm_confirm()}</button>
                     </form>
                 }
                 <form method="post" action={url::Money::default()}>
@@ -507,9 +504,9 @@ fn Confirm<'a>(t: MoneyMsg, p: Pilot, currency: &'a str, confirmation: &'a Confi
                     if let Some(note) = &confirmation.note {
                         <input type="hidden" name={f.note} value={note}>
                     }
-                    <button type="submit" class={OUTLINE}>{p.money_confirm_edit()}</button>
+                    <button type="submit" class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}>{p.money_confirm_edit()}</button>
                 </form>
-                <a class={GHOST} href={url::Money::default()}>{p.money_confirm_cancel()}</a>
+                <a class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }} href={url::Money::default()}>{p.money_confirm_cancel()}</a>
             </div>
             <FeeTerms p={p} />
         </section>
@@ -569,18 +566,18 @@ fn BlockedRow<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen, row: &'a Block
             </div>
             <div class={Row}>
                 if failed && screen.may.setup {
-                    <a class={OUTLINE} href={payout_account()}>{p.money_look_account()}</a>
+                    <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={payout_account()}>{p.money_look_account()}</a>
                 }
                 if !failed && screen.may.reconcile {
                     <form method="post" action={url::Money::default()}>
                         <input type="hidden" name={f.intent} value={&row.next_action}>
-                        <button type="submit" class={OUTLINE}>{p.money_look_check()}</button>
+                        <button type="submit" class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}>{p.money_look_check()}</button>
                     </form>
                 }
-                <a class={OUTLINE} href={&open} aria-label={p.money_payouts_open_named(&row.reference)}>
+                <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={&open} aria-label={p.money_payouts_open_named(&row.reference)}>
                     {p.money_payouts_open()}
                 </a>
-                <a class={GHOST} href={url::SupportList::default()}>{p.money_look_support()}</a>
+                <a class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }} href={url::SupportList::default()}>{p.money_look_support()}</a>
             </div>
         </li>
     }
@@ -600,7 +597,7 @@ fn PayoutRow<'a>(t: MoneyMsg, p: Pilot, payout: &'a Payout) -> impl Render {
                 </p>
                 <p class={Muted}>{&when}</p>
             </div>
-            <a class={OUTLINE} href={&open} aria-label={p.money_payouts_open_named(&payout.display_reference)}>
+            <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={&open} aria-label={p.money_payouts_open_named(&payout.display_reference)}>
                 {p.money_payouts_open()}
             </a>
         </li>
@@ -708,8 +705,8 @@ fn AdjustmentDialog<'a>(t: MoneyMsg, p: Pilot, adjustment: &'a WalletAdjustment)
                 }
             </dl>
             <div class={DialogFooter {}}>
-                <a class={GHOST} href={url::SupportList::default()}>{p.money_look_support()}</a>
-                <a ref={close} class={OUTLINE} href={url::Money::default()}>{p.money_correction_close()}</a>
+                <a class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }} href={url::SupportList::default()}>{p.money_look_support()}</a>
+                <a ref={close} class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::Money::default()}>{p.money_correction_close()}</a>
             </div>
         </dialog>
     }
