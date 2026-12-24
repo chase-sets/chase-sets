@@ -355,6 +355,8 @@ fn PolicyCard<'a>(
         })
         .collect();
     let change = setup(following, offers, Some(policy));
+    // New terms can only name open offers, and one they leave out could never be accepted again.
+    let waits = offers.iter().any(|o| o.status == "paused" && change.kept.contains(&o.offer_id.as_str()));
     let elsewhere = on.partial() && change.kept.iter().any(|kept| offers.iter().all(|o| o.offer_id != *kept));
     let changes = match status {
         "paused" => (p.automatic_prices_turn_on_again(), p.automatic_prices_turn_back_on()),
@@ -384,12 +386,14 @@ fn PolicyCard<'a>(
                             <button class={outline()} type="submit" disabled={held}>{p.automatic_prices_pause()}</button>
                         </form>
                     }
-                    if elsewhere {
+                    if elsewhere && !waits {
                         <a class={outline()} href={On::List(&all).open(Some(id))}>{changes.1}</a>
                     }
                     <AskFirst id={&dialog} label={p.automatic_prices_stop()} />
                 </RecordActions>
-                if !elsewhere && !change.offers.is_empty() {
+                if waits {
+                    <p class={Hint}>{p.automatic_prices_resume_first()}</p>
+                } else if !elsewhere && !change.offers.is_empty() {
                     <Fold title={changes.0} note={None} open={change.refused}>
                         <PolicyForm p={p} setup={&change} on={on} held={held} />
                     </Fold>

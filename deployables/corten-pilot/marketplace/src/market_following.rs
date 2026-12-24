@@ -250,6 +250,14 @@ async fn preview(
     if selected.is_empty() || current.as_ref().is_some_and(|p| p.status() == "stopped") {
         return refuse(Problem::Invalid);
     }
+    // An offer stays bound to its policy, so one left out of the new terms could never be accepted.
+    let left_out = |id: &str| {
+        offers.iter().any(|o| o.offer_id == id && matches!(o.status.as_str(), "submitted" | "paused"))
+            && selected.iter().all(|o| o.offer_id != id)
+    };
+    if current.as_ref().and_then(|p| p.authority.as_ref()).is_some_and(|a| a.offers.iter().any(|o| left_out(&o.offer_id))) {
+        return refuse(Problem::Invalid);
+    }
     let ids: Vec<&str> = selected.iter().map(|o| o.offer_id.as_str()).collect();
     let versions = match caller.offer_policies(&ids).await {
         Ok(list) => list.offer_versions,
