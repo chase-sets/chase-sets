@@ -202,7 +202,9 @@ fn Head<'a>(t: AccountMsg, p: Pilot, account: &'a PublicAccount, name: &'a str) 
             <div class={Names}>
                 <h1 id="account-name" class={Title}>{name}</h1>
                 if account.badges.iter().any(|b| b == "trusted-seller") {
-                    <span class={Badge { tone: BadgeTone::Info, emphasis: BadgeEmphasis::Soft }}>{t.badges_trusted_seller()}</span>
+                    <span class={Badge { tone: BadgeTone::Info, emphasis: BadgeEmphasis::Soft }}>
+                        {t.badges_trusted_seller()}
+                    </span>
                 }
                 if let Some(founder) = &founder {
                     <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>{founder}</span>
@@ -370,7 +372,12 @@ fn Reviews<'a>(reviews: ReviewsMsg, p: Pilot, screen: &'a AccountScreen, name: &
                     </ReviewList>
                 }
                 if account.reviews.total > REVIEWS_PER_PAGE {
-                    <Pager p={p} page={screen.page} pages={screen.pages()} href={|page| screen.feedback_href(screen.role, page)} />
+                    <Pager
+                        p={p}
+                        page={screen.page}
+                        pages={screen.pages()}
+                        href={|page| screen.feedback_href(screen.role, page)}
+                    />
                 }
             } else {
                 <EmptyState title={p.account_no_reviews()}><p>{p.account_no_reviews_about()}</p></EmptyState>

@@ -266,59 +266,59 @@ pub fn PaymentSetup<'a>(t: PaymentMethodsMsg, p: Pilot, setup: &'a SetupSession)
         html! { <a class={ghost()} href={url::PaymentMethods::default()}>{p.payment_methods_cancel()}</a> }
     };
     html! {
-            <div class={Setup}>
-                match stripe {
-                    Some((secret, key)) => {
-                        <p>{p.payment_methods_secure()}</p>
-                        <div class={(Provider, StripePaper {})} data-theme="light" aria-busy="true">
-                            <div ref={skeleton} class={Skeleton} aria-hidden="true"></div>
-                            <div
-                                ref={fields}
-                                class={Fields}
-                                on:connect={js::mount(target, parts, key, secret, t.step_stripe_could_not_load(), signal)}
-                            ></div>
-                        </div>
-                        <noscript><p>{t.step_stripe_can_only_load_in_the()}</p></noscript>
-                        <div ref={error} hidden>
-                            <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
-                                <strong>{p.payment_methods_not_added()}</strong>
-                                <p ref={error_text}></p>
-                            </Alert>
-                        </div>
-                        <div ref={processing} role="status" hidden>
-                            <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}>
-                                <strong>{p.payment_methods_adding()}</strong>
-                            </Alert>
-                        </div>
+        <div class={Setup}>
+            match stripe {
+                Some((secret, key)) => {
+                    <p>{p.payment_methods_secure()}</p>
+                    <div class={(Provider, StripePaper {})} data-theme="light" aria-busy="true">
+                        <div ref={skeleton} class={Skeleton} aria-hidden="true"></div>
+                        <div
+                            ref={fields}
+                            class={Fields}
+                            on:connect={js::mount(target, parts, key, secret, t.step_stripe_could_not_load(), signal)}
+                        ></div>
+                    </div>
+                    <noscript><p>{t.step_stripe_can_only_load_in_the()}</p></noscript>
+                    <div ref={error} hidden>
+                        <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
+                            <strong>{p.payment_methods_not_added()}</strong>
+                            <p ref={error_text}></p>
+                        </Alert>
+                    </div>
+                    <div ref={processing} role="status" hidden>
+                        <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}>
+                            <strong>{p.payment_methods_adding()}</strong>
+                        </Alert>
+                    </div>
+                    <RecordActions>
+                        <button
+                            ref={save}
+                            type="button"
+                            class={primary()}
+                            disabled
+                            on:click={js::save(parts, &after, t.step_the_secure_processor_could_not_complete(), t.step_stripe_is_still_loading(), p.payment_methods_saving(), p.payment_methods_saving())}
+                        >
+                            {t.save()}
+                        </button>
+                        {cancel()}
+                    </RecordActions>
+                }
+                None => {
+                    if let Some(redirect) = &setup.processor_redirect_url {
+                        <p>{p.payment_methods_secure_elsewhere()}</p>
                         <RecordActions>
-                            <button
-                                ref={save}
-                                type="button"
-                                class={primary()}
-                                disabled
-                                on:click={js::save(parts, &after, t.step_the_secure_processor_could_not_complete(), t.step_stripe_is_still_loading(), p.payment_methods_saving(), p.payment_methods_saving())}
-                            >
-                                {t.save()}
-                            </button>
+                            <a class={primary()} href={redirect.as_str()}>{p.payment_methods_secure_continue()}</a>
                             {cancel()}
                         </RecordActions>
-                    }
-                    None => {
-                        if let Some(redirect) = &setup.processor_redirect_url {
-                            <p>{p.payment_methods_secure_elsewhere()}</p>
-                            <RecordActions>
-                                <a class={primary()} href={redirect.as_str()}>{p.payment_methods_secure_continue()}</a>
-                                {cancel()}
-                            </RecordActions>
-                        } else {
-                            <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
-                                <strong>{p.payment_methods_not_added()}</strong>
-                                <p>{t.step_stripe_could_not_load()}</p>
-                            </Alert>
-                            <RecordActions>{cancel()}</RecordActions>
-                        }
+                    } else {
+                        <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
+                            <strong>{p.payment_methods_not_added()}</strong>
+                            <p>{t.step_stripe_could_not_load()}</p>
+                        </Alert>
+                        <RecordActions>{cancel()}</RecordActions>
                     }
                 }
-            </div>
+            }
+        </div>
     }
 }
