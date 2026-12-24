@@ -16,6 +16,7 @@ import { createPostgresEventStore, withPgTransaction, type PgTransactionalPool }
 import { module as inventoryModule } from "@chase-sets/inventory";
 import {
   createInventoryExternalChannelSaleRecorderForPool,
+  readSoldStockCosts,
   type RecordExternalChannelSale,
 } from "@chase-sets/inventory/server";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
@@ -30,6 +31,7 @@ import { answerOrderToCheck } from "../read-model/orders-to-check";
 import { tcgplayerSellerPortalUrl } from "../../outbound-sync/domain/staged-hold";
 import type { HistoricalOrder, OrderShipping } from "../domain/history";
 import { historySummary } from "../read-model/history-summary";
+import { createSaleEarnings } from "../../sale-earnings/api/runtime";
 import {
   composeTcgplayerOrderInbound,
   historyAbsorptionPullId,
@@ -1382,6 +1384,67 @@ describeDb("TCGplayer connector sale interpretation", () => {
     expect(await sales()).toHaveLength(2);
     expect(await ordersToCheck()).toEqual({ count: 0, orders: [] });
     expect((await pools.channels.query("SELECT answer FROM channel_order_attention")).rows).toEqual([{ answer: null }]);
+  });
+  it("sale earnings: joins the recorded sale to its stock's corrected cost and leaves cancelled and older orders out", async () => {
+    const at = historyClock(2 * 3_600_000);
+    await enableAutomaticSales(at(0));
+    await readHistory(at, 10, [
+      soldOrder("SOLD", at(5), { fees: 250, refund: 0 }),
+      soldOrder("GONE", at(6), { status: "cancelled" }),
+      soldOrder("OLDER", at(-40 * 86_400), { status: "completed", fees: 250 }),
+    ]);
+    await runtime().interpretConnection("connection-1");
+    expect(await sales()).toHaveLength(1);
+    const earnings = createSaleEarnings(pools.channels, {
+      readSoldStockCosts: (accountId, sold) => readSoldStockCosts(pools.inventory, accountId, sold),
+      readOrderPostage: async ({ orders }) => orders.map(() => 501),
+    });
+    const read = (days: 30 | 90, accountId = "account-1") =>
+      earnings.read({ tenantId: context.tenantId, accountId, days, offset: 0 });
+
+    // The stock came in without a cost, so the sale is named as incomplete and left out of the total.
+    expect(await read(30)).toMatchObject({
+      orderCount: 1,
+      completeCount: 0,
+      missing: { total: 0, fees: 0, postage: 0, cost: 1 },
+      earned: "0.00",
+      items: [{ orderNumber: "SOLD", cost: null, earned: "12.49", missing: ["cost"], uncostedItemId: "item-1" }],
+    });
+
+    const store = createPostgresEventStore({ pool: pools.inventory });
+    const [received] = await store.readStream({ streamId: "inventory.item-item-1" });
+    const receipt = (unitCents: string) => ({
+      quantity: 10,
+      status: "actual",
+      currencyCode: "USD",
+      totalCents: String(Number(unitCents) * 10),
+      allocation: [{ quantity: 10, unitCents }],
+    });
+    await store.appendToStream({
+      streamId: "inventory.receipt-cost-item-1",
+      expectedVersion: "no_stream",
+      context,
+      events: ["900", "300"].map((unitCents) => ({
+        eventType: "inventory.receipt.cost-corrected",
+        payload: { itemId: "item-1", receiptId: received!.eventId, reason: "invoice", receipt: receipt(unitCents) },
+      })),
+    });
+    // Two cards at the last corrected cost of $3.00 each.
+    expect(await read(30)).toMatchObject({
+      completeCount: 1,
+      gross: "20.00",
+      fees: "2.50",
+      postage: "5.01",
+      cost: "6.00",
+      earned: "6.49",
+      estimated: false,
+    });
+    // An order from before automatic sales took no stock here, so there is no cost to record for it.
+    expect((await read(90)).items).toMatchObject([
+      { orderNumber: "SOLD", missing: [] },
+      { orderNumber: "OLDER", missing: ["cost"], uncostedItemId: null },
+    ]);
+    expect(await read(90, "account-2")).toMatchObject({ orderCount: 0, items: [] });
   });
   it("claims one exact founder page, survives lost post/report, and commits stock and sale economics exactly once", async () => {
     const startedAt = Date.now();
