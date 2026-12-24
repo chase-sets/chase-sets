@@ -204,8 +204,14 @@ test("admits only production launchers of their own generated bundle without a t
     "deployables/service: node dist/main.js",
   ]);
 
-  // Without the service bundler as the package's build, nothing shows where the dist files come from.
-  for (const build of [undefined, "node ./own-build.mjs", `node ../../${bundler} service && node ./own-build.mjs`]) {
+  // Without the service bundler building this very package, nothing shows where the dist files come from.
+  for (const build of [
+    undefined,
+    "node ./own-build.mjs",
+    `node ../../${bundler}`,
+    `node ../../${bundler} another-service`,
+    `node ../../${bundler} service && node ./own-build.mjs`,
+  ]) {
     writeFileSync(
       path.join(root, "deployables/service/package.json"),
       manifest({ build, "bootstrap:production": "node --enable-source-maps dist/bootstrap.js" }),

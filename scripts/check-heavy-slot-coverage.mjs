@@ -7,7 +7,6 @@ import { GIT_LISTING_MAX_BUFFER } from "./lib/git-listing.mjs";
 
 const repoRoot = fileURLToPath(new URL("../", import.meta.url));
 const guardFile = "scripts/lib/heavy-slot.mjs";
-const serviceBundler = "scripts/bundle-node-service.mjs";
 const reviewedCheapNodeEntrypoints = new Set([
   // Reads YAML and writes a deterministic JSON inventory; it does not build, test or bundle.
   "scripts/workflow-inventory.mjs",
@@ -198,12 +197,10 @@ function configFromVitestArguments(root, packageDirectory, argumentsList, tracke
   return candidates.length === 1 ? candidates[0] : null;
 }
 
-function buildsServiceBundle(root, buildCommand, packageDirectory, tracked) {
-  if (typeof buildCommand !== "string" || /[&|;]/.test(buildCommand)) return false;
-  const tokens = tokenize(buildCommand);
-  if (tokens[0] !== "node") return false;
-  const script = nodeScriptFrom(tokens, 0);
-  return script !== null && resolveTrackedModule(root, packageDirectory, script, tracked) === serviceBundler;
+// The bundler writes deployables/<service>/dist for the service it is given, so only that package may rely on it.
+function buildsOwnServiceBundle(buildCommand, packageDirectory) {
+  const service = /^deployables\/([^/]+)$/.exec(packageDirectory)?.[1];
+  return service !== undefined && buildCommand === `node ../../scripts/bundle-node-service.mjs ${service}`;
 }
 
 function deriveFromScript(root, scriptName, command, packageDirectory, tracked, entrypoints, unresolved, bundled) {
@@ -467,7 +464,7 @@ export function checkHeavySlotCoverage(root = repoRoot) {
   for (const packageFile of files.filter((file) => path.posix.basename(file) === "package.json")) {
     const packageJson = JSON.parse(readFileSync(path.join(root, packageFile), "utf8"));
     const packageDirectory = path.posix.dirname(packageFile) === "." ? "" : path.posix.dirname(packageFile);
-    const bundled = buildsServiceBundle(root, packageJson.scripts?.build, packageDirectory, tracked);
+    const bundled = buildsOwnServiceBundle(packageJson.scripts?.build, packageDirectory);
     for (const [scriptName, command] of Object.entries(packageJson.scripts ?? {})) {
       if (typeof command === "string") {
         deriveFromScript(root, scriptName, command, packageDirectory, tracked, entrypoints, unresolved, bundled);
