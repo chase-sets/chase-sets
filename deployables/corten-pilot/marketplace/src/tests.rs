@@ -25030,7 +25030,8 @@ async fn the_imports_page_lists_batches_and_offers_the_upload_form() {
     );
     // A batch is named by its source and date and says where it stands in words, never by its codes.
     let ready = text(recent_row(&html, "imb_1"));
-    assert!(ready.contains("Chase Sets CSV") && ready.contains("Ready to import"), "{ready}");
+    assert!(ready.contains("Chase Sets CSV") && ready.contains("Checked"), "{ready}");
+    assert!(!ready.contains("Ready to import"), "the list cannot know that its rows can be imported now: {ready}");
     assert!(text(recent_row(&html, "imb_done")).contains("Imported"), "{html}");
     for code in ["ready-to-commit", "committed", "imb_1"] {
         assert!(!shown.contains(code), "{code}: {shown}");
@@ -25127,7 +25128,9 @@ async fn a_batch_shows_its_rows_the_rows_that_need_the_seller_and_commit() {
     assert!(!shown.contains("inv_done") && !shown.contains("lst_done"), "by name, not by id: {shown}");
     let (_, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_held"), Some("seller"))).await;
     assert!(!html.contains("/commit\""), "Commit follows Inventory, not the accepted count: {html}");
-    assert!(!text(&html).contains("ready to import."), "held stock is not ready even when every row is accepted");
+    let held = text(&html);
+    assert!(!held.contains("ready to import.") && !held.contains("Ready to import"), "held stock is not ready: {held}");
+    assert!(held.contains("Checked"), "it says the check is done: {held}");
 
     let (_, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_big"), Some("seller"))).await;
     assert!(html.contains(r#"href="/account/inventory/imports/imb_big?offset=100""#), "the next 100: {html}");
