@@ -159,7 +159,9 @@ describe("unlisted stock MCP tools", () => {
     });
     expect(f.services.listReviewItems).toHaveBeenCalledWith({ accountId, view: "ready", limit: 50, offset: 0 });
     // Items are read after the revision, so ones that changed in between are refused when it is sent back.
-    expect(f.services.read.mock.invocationCallOrder[0]).toBeLessThan(f.services.listReviewItems.mock.invocationCallOrder[0]!);
+    expect(f.services.read.mock.invocationCallOrder[0]).toBeLessThan(
+      f.services.listReviewItems.mock.invocationCallOrder[0]!,
+    );
     expect(await f.tool("marketplace.start-unlisted-stock-review", { accountId })).toEqual(summary);
     expect(f.services.start).toHaveBeenCalledWith(accountId);
     await f.tool("marketplace.set-unlisted-stock-prices", { accountId, revision: 2, prices });
