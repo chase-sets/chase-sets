@@ -3,26 +3,6 @@
 version = 4
 
 [[package]]
-name = "android_system_properties"
-version = "0.1.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "204ddd8b860c1ff4b89d3cef1d23180caa4d0c34d34c9c2b009bc441ffb94d0f"
-dependencies = [
- "libc",
-]
-
-[[package]]
-name = "async-trait"
-version = "0.1.92"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
-]
-
-[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -47,25 +27,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
-name = "base64ct"
-version = "1.8.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
-
-[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
-
-[[package]]
-name = "block-buffer"
-version = "0.10.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3078c7629b62d3f0439517fa394996acacc5cbc91c5a20d8c658e77abd503a71"
-dependencies = [
- "generic-array",
-]
 
 [[package]]
 name = "block-buffer"
@@ -81,12 +46,6 @@ name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
-
-[[package]]
-name = "byteorder"
-version = "1.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
 
 [[package]]
 name = "bytes"
@@ -123,2875 +82,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06"
 dependencies = [
  "cfg-if",
- "cpufeatures 0.3.1",
+ "cpufeatures",
  "rand_core",
 ]
 
 [[package]]
-name = "chase-sets-account-appeal-interest-runner"
+name = "chase-sets-ses-email"
 version = "0.1.0"
 dependencies = [
- "chase-sets-projection-runner",
- "chase-sets-reported-content-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-account-appeal-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-auth-identity-account-capability-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-auth-identity-account-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-auth-identity-invitation-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-auth-identity-membership-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-auth-identity-user-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-auth-session-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-authenticity-case-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-bounded-context-runtime"
-version = "0.1.0"
-dependencies = [
- "chase-sets-event-core-postgres-read-model",
-]
-
-[[package]]
-name = "chase-sets-catalog-admin-blueprint-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-catalog-admin-component-runner",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-catalog-admin-category-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-catalog-admin-component-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-catalog-admin-item-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-catalog-admin-blueprint-runner",
- "chase-sets-catalog-admin-component-runner",
- "chase-sets-catalog-item-runner",
- "chase-sets-catalog-reference-data-runner",
- "chase-sets-projection-runner",
- "icu_collator",
- "icu_locale_core",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-catalog-alias-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-catalog-attention-dismissal-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-catalog-blueprint-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-catalog-category-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-catalog-component-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-catalog-dimension-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-catalog-display-template-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-catalog-field-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-catalog-item-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-catalog-measure-resolution-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-catalog-measures-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-catalog-mirror"
-version = "0.1.0"
-dependencies = [
- "ryu-js",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "chase-sets-catalog-product-contents-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-catalog-provider-scope-mapping-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-catalog-reference-data-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-catalog-scope-registry-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-catalog-source-observation-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-catalog-reference-data-runner",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-channel-fulfillment-item-facts-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-channel-market-evidence-erasure-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-channel-publication-facts-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-channel-tracking-writeback-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-channels-connection-health-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-channels-connection-runner",
- "chase-sets-projection-runner",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-channels-connection-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-channels-desired-state-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
  "chrono",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-channels-ebay-setup-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-channels-connection-runner",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-channels-observation-retry-runner"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "bytes",
- "chase-sets-projection-runner",
- "chrono",
- "icu_collator",
- "icu_locale_core",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-channels-sync-run-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-checkout-cart-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "ryu-js",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-checkout-catalog-item-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-catalog-mirror",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-checkout-inventory-supply-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "ryu-js",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-checkout-listing-options-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-checkout-offer-standing-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "ryu-js",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-checkout-payment-affordance-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "ryu-js",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-checkout-payment-summary-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "ryu-js",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-checkout-sell-list-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-checkout-seller-accounts-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "chase-sets-review-scoring-facts",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "unicode-normalization",
- "url",
-]
-
-[[package]]
-name = "chase-sets-checkout-session-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-collections-catalog-product-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-catalog-mirror",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-collections-saved-list-picker-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-collections-saved-list-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-collections-saved-list-shared-page-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-collections-saved-list-valuation-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-commercial-terms-account-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-commercial-terms-attention-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-commercial-terms-founders-window-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-customer-feedback-attention-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-customer-feedback-case-reaction-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-customer-feedback-case-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-customer-feedback-csat-analytics-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-customer-feedback-csat-invitation-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "chrono",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-customer-feedback-csat-outcome-fact-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-discovery-category-projection"
-version = "0.1.0"
-dependencies = [
- "chase-sets-discovery-projection-slugs",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "chase-sets-discovery-category-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-bounded-context-runtime",
- "chase-sets-discovery-category-projection",
- "chase-sets-projection-runner",
- "chrono",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-discovery-feed-row-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-bounded-context-runtime",
- "chase-sets-discovery-google-shopping-feed-row-projection",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-discovery-google-shopping-feed-row-projection"
-version = "0.1.0"
-dependencies = [
- "ryu-js",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "url",
-]
-
-[[package]]
-name = "chase-sets-discovery-item-detail-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-discovery-projection-slugs",
- "chase-sets-discovery-search-projection",
- "chase-sets-projection-runner",
- "chrono",
- "icu_collator",
- "icu_locale_core",
- "indexmap",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-discovery-listing-photo-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "chrono",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-discovery-market-projection-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-discovery-feed-row-runner",
- "chase-sets-discovery-projection-slugs",
- "chase-sets-projection-runner",
- "chase-sets-review-scoring-facts",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-discovery-offer-standing"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "chase-sets-discovery-offer-standing-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-discovery-offer-standing",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-discovery-product-alert-notification-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "chrono",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-discovery-product-alert-page-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-discovery-projection-slugs"
-version = "0.1.0"
-dependencies = [
- "unicode-normalization",
-]
-
-[[package]]
-name = "chase-sets-discovery-saved-list-picker-projection"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "chase-sets-discovery-saved-list-picker-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-bounded-context-runtime",
- "chase-sets-discovery-saved-list-picker-projection",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-discovery-search-projection"
-version = "0.1.0"
-dependencies = [
- "chase-sets-discovery-projection-slugs",
- "icu_collator",
- "icu_locale_core",
- "icu_properties",
- "indexmap",
- "ryu-js",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "unicode-normalization",
-]
-
-[[package]]
-name = "chase-sets-discovery-search-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-bounded-context-runtime",
- "chase-sets-discovery-search-projection",
- "chase-sets-projection-runner",
- "chrono",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-event-core-postgres-read-model"
-version = "0.1.0"
-
-[[package]]
-name = "chase-sets-fulfillment-account-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-fulfillment-channel-record-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-fulfillment-fraud-source-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-fulfillment-order-source-runner",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-fulfillment-group-admission-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-fulfillment-order-source-runner",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-fulfillment-order-observation-runner"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "chase-sets-fulfillment-channel-record-runner",
- "chase-sets-projection-runner",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-fulfillment-order-source-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "sha2 0.11.3",
- "tokio-postgres",
-]
-
-[[package]]
-name = "chase-sets-fulfillment-return-shipment-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-fulfillment-shipment-email-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "chrono",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-fulfillment-shipment-page-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-fulfillment-support-return-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-fulfillment-order-source-runner",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-fulfillment-tracking-outcome-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-identity-account-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-identity-account-state"
-version = "0.1.0"
-dependencies = [
- "chase-sets-reported-content-facts",
- "serde_json",
-]
-
-[[package]]
-name = "chase-sets-identity-api-key-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-identity-consent-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-identity-founder-claim-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-identity-founder-number-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-identity-account-state",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-identity-founders-cohort-worker"
-version = "0.1.0"
-dependencies = [
- "chase-sets-bounded-context-runtime",
- "chase-sets-event-core-postgres-read-model",
- "serde_json",
-]
-
-[[package]]
-name = "chase-sets-identity-invitation-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-identity-membership-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-identity-profile-redaction-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-identity-account-state",
- "chase-sets-projection-runner",
- "chase-sets-reported-content-facts",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-identity-shipping-address-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-identity-user-preferences-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-identity-user-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "icu_collator",
- "icu_locale_core",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-inventory-catalog-item-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "ryu-js",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-inventory-channel-allocation-projection"
-version = "0.1.0"
-dependencies = [
- "ryu-js",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "chase-sets-inventory-channel-allocation-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-inventory-channel-allocation-projection",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-inventory-fulfillment-workflow-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-inventory-hold-collision-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "ryu-js",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-inventory-hold-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "ryu-js",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-inventory-import-retention-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "chrono",
-]
-
-[[package]]
-name = "chase-sets-inventory-item-ledger-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "ryu-js",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-inventory-item-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "ryu-js",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-inventory-order-reservation-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-inventory-recovered-item-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "ryu-js",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-inventory-reservation-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "ryu-js",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-inventory-restock-decision-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "ryu-js",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-inventory-storage-location-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "ryu-js",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-inventory-turnaround-publication-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "ryu-js",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-inventory-turnaround-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "ryu-js",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-managed-postgres"
-version = "0.1.0"
-dependencies = [
- "percent-encoding",
- "rustls",
- "tokio-postgres",
- "tokio-postgres-rustls",
- "url",
-]
-
-[[package]]
-name = "chase-sets-marketplace-account-page-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-marketplace-offer-runner",
- "chase-sets-projection-runner",
- "chase-sets-review-scoring-facts",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-marketplace-catalog-item-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-catalog-mirror",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-marketplace-collections-pause-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-marketplace-inventory-supply-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-marketplace-listing-moderation-runner",
- "chase-sets-projection-runner",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-marketplace-listing-moderation-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "chase-sets-reported-content-facts",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-marketplace-listing-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-marketplace-offer-runner",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-marketplace-managed-offer-request-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-marketplace-managed-offer-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-marketplace-offer-payment-authorization-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-marketplace-offer-policy-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-marketplace-offer-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-marketplace-review-account-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "unicode-normalization",
- "url",
-]
-
-[[package]]
-name = "chase-sets-marketplace-review-hold-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-marketplace-review-moderation-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "chase-sets-reported-content-facts",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-marketplace-review-notice-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "chrono",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-marketplace-review-opportunity-publication-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-marketplace-review-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-marketplace-review-hold-runner",
- "chase-sets-projection-runner",
- "chase-sets-review-scoring-facts",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-marketplace-review-source-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-marketplace-review-support-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-marketplace-review-sweeps-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-marketplace-review-moderation-runner",
- "chase-sets-marketplace-review-source-runner",
- "chase-sets-marketplace-review-support-runner",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-marketplace-seller-availability-sweeps-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-marketplace-seller-metrics-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "chrono",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-native-fresh-policy-window"
-version = "0.1.0"
-dependencies = [
- "time",
-]
-
-[[package]]
-name = "chase-sets-notification-source-facts-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "chrono",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-ordering-account-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-ordering-inventory-supply-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-ordering-marketplace-supply-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-ordering-order-page-runner",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-ordering-money-timeline-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-ordering-offer-acceptance-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-ordering-order-page-runner",
- "chase-sets-projection-runner",
- "serde",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-ordering-order-email-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "chrono",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-ordering-order-outcome-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-ordering-support-cancellation-runner",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-ordering-order-page-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-ordering-postage-policy-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-ordering-review-opportunity-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-ordering-support-cancellation-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-payments-account-risk-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-payments-dispute-evidence-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-payments-fraud-alert-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "chrono",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-payments-order-input-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-payments-payment-email-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "chrono",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-payments-payment-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-payments-refund-email-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "chrono",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-payments-refund-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-payments-wallet-funding-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-platform-feedback-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-platform-operations-cohort-sweep-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-event-core-postgres-read-model",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-platform-operations-gmv-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-platform-policy-projection-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-bounded-context-runtime",
- "chase-sets-projection-runner",
- "ryu-js",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-platform-runtime"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "time",
-]
-
-[[package]]
-name = "chase-sets-platform-worker"
-version = "0.1.0"
-dependencies = [
- "chase-sets-account-appeal-interest-runner",
- "chase-sets-account-appeal-runner",
- "chase-sets-auth-identity-account-capability-runner",
- "chase-sets-auth-identity-account-runner",
- "chase-sets-auth-identity-invitation-runner",
- "chase-sets-auth-identity-membership-runner",
- "chase-sets-auth-identity-user-runner",
- "chase-sets-auth-session-runner",
- "chase-sets-authenticity-case-runner",
- "chase-sets-bounded-context-runtime",
- "chase-sets-catalog-admin-blueprint-runner",
- "chase-sets-catalog-admin-category-runner",
- "chase-sets-catalog-admin-component-runner",
- "chase-sets-catalog-admin-item-runner",
- "chase-sets-catalog-alias-runner",
- "chase-sets-catalog-attention-dismissal-runner",
- "chase-sets-catalog-blueprint-runner",
- "chase-sets-catalog-category-runner",
- "chase-sets-catalog-component-runner",
- "chase-sets-catalog-dimension-runner",
- "chase-sets-catalog-display-template-runner",
- "chase-sets-catalog-field-runner",
- "chase-sets-catalog-item-runner",
- "chase-sets-catalog-measure-resolution-runner",
- "chase-sets-catalog-measures-runner",
- "chase-sets-catalog-product-contents-runner",
- "chase-sets-catalog-provider-scope-mapping-runner",
- "chase-sets-catalog-reference-data-runner",
- "chase-sets-catalog-scope-registry-runner",
- "chase-sets-catalog-source-observation-runner",
- "chase-sets-channel-fulfillment-item-facts-runner",
- "chase-sets-channel-market-evidence-erasure-runner",
- "chase-sets-channel-publication-facts-runner",
- "chase-sets-channel-tracking-writeback-runner",
- "chase-sets-channels-connection-health-runner",
- "chase-sets-channels-connection-runner",
- "chase-sets-channels-desired-state-runner",
- "chase-sets-channels-ebay-setup-runner",
- "chase-sets-channels-observation-retry-runner",
- "chase-sets-channels-sync-run-runner",
- "chase-sets-checkout-cart-runner",
- "chase-sets-checkout-catalog-item-runner",
- "chase-sets-checkout-inventory-supply-runner",
- "chase-sets-checkout-listing-options-runner",
- "chase-sets-checkout-offer-standing-runner",
- "chase-sets-checkout-payment-affordance-runner",
- "chase-sets-checkout-payment-summary-runner",
- "chase-sets-checkout-sell-list-runner",
- "chase-sets-checkout-seller-accounts-runner",
- "chase-sets-checkout-session-runner",
- "chase-sets-collections-catalog-product-runner",
- "chase-sets-collections-saved-list-picker-runner",
- "chase-sets-collections-saved-list-runner",
- "chase-sets-collections-saved-list-shared-page-runner",
- "chase-sets-collections-saved-list-valuation-runner",
- "chase-sets-commercial-terms-account-runner",
- "chase-sets-commercial-terms-attention-runner",
- "chase-sets-commercial-terms-founders-window-runner",
- "chase-sets-customer-feedback-attention-runner",
- "chase-sets-customer-feedback-case-reaction-runner",
- "chase-sets-customer-feedback-case-runner",
- "chase-sets-customer-feedback-csat-analytics-runner",
- "chase-sets-customer-feedback-csat-invitation-runner",
- "chase-sets-customer-feedback-csat-outcome-fact-runner",
- "chase-sets-discovery-category-runner",
- "chase-sets-discovery-feed-row-runner",
- "chase-sets-discovery-item-detail-runner",
- "chase-sets-discovery-listing-photo-runner",
- "chase-sets-discovery-market-projection-runner",
- "chase-sets-discovery-offer-standing-runner",
- "chase-sets-discovery-product-alert-notification-runner",
- "chase-sets-discovery-product-alert-page-runner",
- "chase-sets-discovery-saved-list-picker-runner",
- "chase-sets-discovery-search-runner",
- "chase-sets-event-core-postgres-read-model",
- "chase-sets-fulfillment-account-runner",
- "chase-sets-fulfillment-channel-record-runner",
- "chase-sets-fulfillment-fraud-source-runner",
- "chase-sets-fulfillment-group-admission-runner",
- "chase-sets-fulfillment-order-observation-runner",
- "chase-sets-fulfillment-order-source-runner",
- "chase-sets-fulfillment-return-shipment-runner",
- "chase-sets-fulfillment-shipment-email-runner",
- "chase-sets-fulfillment-shipment-page-runner",
- "chase-sets-fulfillment-support-return-runner",
- "chase-sets-fulfillment-tracking-outcome-runner",
- "chase-sets-identity-account-runner",
- "chase-sets-identity-api-key-runner",
- "chase-sets-identity-consent-runner",
- "chase-sets-identity-founder-claim-runner",
- "chase-sets-identity-founder-number-runner",
- "chase-sets-identity-founders-cohort-worker",
- "chase-sets-identity-invitation-runner",
- "chase-sets-identity-membership-runner",
- "chase-sets-identity-profile-redaction-runner",
- "chase-sets-identity-shipping-address-runner",
- "chase-sets-identity-user-preferences-runner",
- "chase-sets-identity-user-runner",
- "chase-sets-inventory-catalog-item-runner",
- "chase-sets-inventory-channel-allocation-runner",
- "chase-sets-inventory-fulfillment-workflow-runner",
- "chase-sets-inventory-hold-collision-runner",
- "chase-sets-inventory-hold-runner",
- "chase-sets-inventory-import-retention-runner",
- "chase-sets-inventory-item-ledger-runner",
- "chase-sets-inventory-item-runner",
- "chase-sets-inventory-order-reservation-runner",
- "chase-sets-inventory-recovered-item-runner",
- "chase-sets-inventory-reservation-runner",
- "chase-sets-inventory-restock-decision-runner",
- "chase-sets-inventory-storage-location-runner",
- "chase-sets-inventory-turnaround-publication-runner",
- "chase-sets-inventory-turnaround-runner",
- "chase-sets-marketplace-account-page-runner",
- "chase-sets-marketplace-catalog-item-runner",
- "chase-sets-marketplace-collections-pause-runner",
- "chase-sets-marketplace-inventory-supply-runner",
- "chase-sets-marketplace-listing-moderation-runner",
- "chase-sets-marketplace-listing-runner",
- "chase-sets-marketplace-managed-offer-request-runner",
- "chase-sets-marketplace-managed-offer-runner",
- "chase-sets-marketplace-offer-payment-authorization-runner",
- "chase-sets-marketplace-offer-policy-runner",
- "chase-sets-marketplace-offer-runner",
- "chase-sets-marketplace-review-account-runner",
- "chase-sets-marketplace-review-hold-runner",
- "chase-sets-marketplace-review-moderation-runner",
- "chase-sets-marketplace-review-notice-runner",
- "chase-sets-marketplace-review-opportunity-publication-runner",
- "chase-sets-marketplace-review-runner",
- "chase-sets-marketplace-review-source-runner",
- "chase-sets-marketplace-review-support-runner",
- "chase-sets-marketplace-review-sweeps-runner",
- "chase-sets-marketplace-seller-availability-sweeps-runner",
- "chase-sets-marketplace-seller-metrics-runner",
- "chase-sets-notification-source-facts-runner",
- "chase-sets-ordering-account-runner",
- "chase-sets-ordering-inventory-supply-runner",
- "chase-sets-ordering-marketplace-supply-runner",
- "chase-sets-ordering-money-timeline-runner",
- "chase-sets-ordering-offer-acceptance-runner",
- "chase-sets-ordering-order-email-runner",
- "chase-sets-ordering-order-outcome-runner",
- "chase-sets-ordering-order-page-runner",
- "chase-sets-ordering-postage-policy-runner",
- "chase-sets-ordering-review-opportunity-runner",
- "chase-sets-ordering-support-cancellation-runner",
- "chase-sets-payments-account-risk-runner",
- "chase-sets-payments-dispute-evidence-runner",
- "chase-sets-payments-fraud-alert-runner",
- "chase-sets-payments-order-input-runner",
- "chase-sets-payments-payment-email-runner",
- "chase-sets-payments-payment-runner",
- "chase-sets-payments-refund-email-runner",
- "chase-sets-payments-refund-runner",
- "chase-sets-payments-wallet-funding-runner",
- "chase-sets-platform-feedback-runner",
- "chase-sets-platform-operations-cohort-sweep-runner",
- "chase-sets-platform-operations-gmv-runner",
- "chase-sets-platform-policy-projection-runner",
- "chase-sets-platform-runtime",
- "chase-sets-pricing-catalog-input-runner",
- "chase-sets-pricing-economics-override-runner",
- "chase-sets-pricing-forecast-ledger-runner",
- "chase-sets-pricing-fulfillment-input-runner",
- "chase-sets-pricing-inventory-input-runner",
- "chase-sets-pricing-market-estimate-runner",
- "chase-sets-pricing-market-input-runner",
- "chase-sets-pricing-market-rollups-runner",
- "chase-sets-pricing-market-trades-runner",
- "chase-sets-pricing-order-input-runner",
- "chase-sets-pricing-recommendation-runner",
- "chase-sets-pricing-repricing-evaluation-runner",
- "chase-sets-pricing-repricing-halt-runner",
- "chase-sets-pricing-repricing-policy-runner",
- "chase-sets-pricing-repricing-signal-runner",
- "chase-sets-pricing-shipping-evidence-runner",
- "chase-sets-projection-runner",
- "chase-sets-public-doc-review-runner",
- "chase-sets-public-presence-waitlist-email-runner",
- "chase-sets-public-presence-waitlist-runner",
- "chase-sets-reported-content-runner",
- "chase-sets-risk-alert-runner",
- "chase-sets-seller-compliance-sales-runner",
- "chase-sets-settlement-account-risk-runner",
- "chase-sets-settlement-coverage-command-runner",
- "chase-sets-settlement-fulfillment-source-runner",
- "chase-sets-settlement-liability-runner",
- "chase-sets-settlement-payment-source-runner",
- "chase-sets-settlement-payout-email-runner",
- "chase-sets-settlement-payout-hold-migration-runner",
- "chase-sets-settlement-payout-readiness-runner",
- "chase-sets-settlement-payout-runner",
- "chase-sets-settlement-protection-coverage-runner",
- "chase-sets-settlement-support-hold-facts-runner",
- "chase-sets-settlement-support-hold-runner",
- "chase-sets-settlement-wallet-sweeps-runner",
- "chase-sets-stripe",
- "chase-sets-support-affected-line-amount-runner",
- "chase-sets-support-cleanup-locator-runner",
- "chase-sets-support-hold-collision-runner",
- "chase-sets-support-order-source-runner",
- "chase-sets-support-request-email-runner",
- "chase-sets-support-request-page-runner",
- "chase-sets-support-return-label-runner",
- "chase-sets-support-shipment-source-runner",
- "getrandom 0.4.4",
- "libc",
- "serde_json",
- "tokio",
- "url",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "chase-sets-pricing-catalog-input-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "unicode-normalization",
- "url",
-]
-
-[[package]]
-name = "chase-sets-pricing-economics-override-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-pricing-forecast-ledger-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-pricing-fulfillment-input-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-pricing-inventory-input-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-pricing-market-estimate-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "ryu-js",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-pricing-market-input-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-pricing-market-rollups-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-pricing-market-trades-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-pricing-order-input-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-pricing-recommendation-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-pricing-repricing-evaluation-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-event-core-postgres-read-model",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-pricing-repricing-halt-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-pricing-repricing-policy-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-pricing-repricing-signal-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "chrono",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-pricing-shipping-evidence-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-projection-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-bounded-context-runtime",
- "chase-sets-event-core-postgres-read-model",
- "chase-sets-managed-postgres",
- "chase-sets-platform-runtime",
- "chrono",
- "ryu-js",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "tokio-postgres",
-]
-
-[[package]]
-name = "chase-sets-public-doc-review-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-public-presence-waitlist-email-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "chrono",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-public-presence-waitlist-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "chrono",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-reported-content-facts"
-version = "0.1.0"
-dependencies = [
- "serde_json",
-]
-
-[[package]]
-name = "chase-sets-reported-content-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "chase-sets-reported-content-facts",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-review-scoring-facts"
-version = "0.1.0"
-dependencies = [
- "serde_json",
-]
-
-[[package]]
-name = "chase-sets-risk-alert-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "chrono",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-seller-compliance-sales-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-settlement-account-risk-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "chase-sets-review-scoring-facts",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-settlement-clearance-window"
-version = "0.1.0"
-dependencies = [
- "chase-sets-native-fresh-policy-window",
- "serde_json",
-]
-
-[[package]]
-name = "chase-sets-settlement-coverage-command-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-settlement-fulfillment-source-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-settlement-liability-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "chase-sets-stripe",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-settlement-payment-source-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "chase-sets-settlement-account-risk-runner",
- "chase-sets-settlement-coverage-command-runner",
- "chase-sets-settlement-fulfillment-source-runner",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-settlement-payout-email-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "chrono",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-settlement-payout-hold-migration-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-settlement-payout-readiness-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-settlement-payout-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-settlement-protection-coverage-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-settlement-support-hold-facts-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-settlement-support-hold-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-settlement-wallet-sweeps-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "chase-sets-settlement-clearance-window",
- "chase-sets-settlement-fulfillment-source-runner",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "chase-sets-stripe"
-version = "0.1.0"
-dependencies = [
+ "hmac",
  "reqwest",
  "serde_json",
-]
-
-[[package]]
-name = "chase-sets-support-affected-line-amount-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
+ "sha2",
  "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-support-cleanup-locator-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-support-hold-collision-runner"
-version = "0.1.0"
-dependencies = [
- "chase-sets-projection-runner",
- "chrono",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-support-order-source-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-support-request-email-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "chrono",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-support-request-page-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-support-return-label-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
-]
-
-[[package]]
-name = "chase-sets-support-shipment-source-runner"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chase-sets-projection-runner",
- "chase-sets-support-request-page-runner",
- "serde_json",
- "tokio",
- "tokio-postgres",
- "url",
 ]
 
 [[package]]
@@ -3000,9 +104,7 @@ version = "0.4.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
- "iana-time-zone",
  "num-traits",
- "windows-link",
 ]
 
 [[package]]
@@ -3013,30 +115,9 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
 name = "const-oid"
-version = "0.9.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c2459377285ad874054d797f3ccebf984978aa39129f6eafde5cdc8315b612f8"
-
-[[package]]
-name = "const-oid"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
-
-[[package]]
-name = "core-foundation-sys"
-version = "0.8.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
-
-[[package]]
-name = "cpufeatures"
-version = "0.2.17"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280"
-dependencies = [
- "libc",
-]
 
 [[package]]
 name = "cpufeatures"
@@ -3045,16 +126,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
 dependencies = [
  "libc",
-]
-
-[[package]]
-name = "crypto-common"
-version = "0.1.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a"
-dependencies = [
- "generic-array",
- "typenum",
 ]
 
 [[package]]
@@ -3076,53 +147,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "der"
-version = "0.7.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7c1832837b905bbfb5101e07cc24c8deddf52f93225eee6ead5f4d63d53ddcb"
-dependencies = [
- "const-oid 0.9.6",
- "der_derive",
- "flagset",
- "zeroize",
-]
-
-[[package]]
-name = "der_derive"
-version = "0.7.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8034092389675178f570469e6c3b0465d3d30b4505c294a6550db47f3c17ad18"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "deranged"
-version = "0.5.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
-
-[[package]]
-name = "digest"
-version = "0.10.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
-dependencies = [
- "block-buffer 0.10.4",
- "crypto-common 0.1.7",
-]
-
-[[package]]
 name = "digest"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
 dependencies = [
- "block-buffer 0.12.1",
- "const-oid 0.10.3",
- "crypto-common 0.2.2",
+ "block-buffer",
+ "const-oid",
+ "crypto-common",
  "ctutils",
 ]
 
@@ -3134,48 +166,14 @@ checksum = "c6232dd377dcc64799954cbd3a9bb882e9cdc1308ccd87b1c098f1fb2eaf82a8"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn",
 ]
-
-[[package]]
-name = "equivalent"
-version = "1.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
-
-[[package]]
-name = "errno"
-version = "0.3.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
-dependencies = [
- "libc",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "fallible-iterator"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4443176a9f2c162692bd3d352d745ef9413eec5782a80d8fd6f8a1ac692a07f7"
 
 [[package]]
 name = "find-msvc-tools"
 version = "0.1.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
-
-[[package]]
-name = "flagset"
-version = "0.4.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b7ac824320a75a52197e8f2d787f6a38b6718bb6897a35142d749af3c0e8f4fe"
-
-[[package]]
-name = "foldhash"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "form_urlencoded"
@@ -3193,7 +191,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b1f9e3d69d39e4862ffed03ed071a76f9a13ba1d9109d355b0f0aa6b15e393c4"
 dependencies = [
  "futures-core",
- "futures-sink",
 ]
 
 [[package]]
@@ -3201,12 +198,6 @@ name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92d699e522242e69e3003b94ecc1f960f3a5e015aa7c5d7486e65ad01dd94f5e"
-
-[[package]]
-name = "futures-sink"
-version = "0.3.34"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1944426bf7d03f1d14f708785e4b33efd750b36d48a157b836b3efc15ede8e1d"
 
 [[package]]
 name = "futures-task"
@@ -3221,20 +212,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc"
 dependencies = [
  "futures-core",
- "futures-sink",
  "futures-task",
  "pin-project-lite",
  "slab",
-]
-
-[[package]]
-name = "generic-array"
-version = "0.14.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a"
-dependencies = [
- "typenum",
- "version_check",
 ]
 
 [[package]]
@@ -3246,7 +226,7 @@ dependencies = [
  "cfg-if",
  "js-sys",
  "libc",
- "wasi 0.11.1+wasi-snapshot-preview1",
+ "wasi",
  "wasm-bindgen",
 ]
 
@@ -3265,18 +245,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "hashbrown"
-version = "0.17.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
-
-[[package]]
 name = "hmac"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
 dependencies = [
- "digest 0.11.3",
+ "digest",
 ]
 
 [[package]]
@@ -3388,55 +362,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "iana-time-zone"
-version = "0.1.65"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e31bc9ad994ba00e440a8aa5c9ef0ec67d5cb5e5cb0cc7f8b744a35b389cc470"
-dependencies = [
- "android_system_properties",
- "core-foundation-sys",
- "iana-time-zone-haiku",
- "js-sys",
- "log",
- "wasm-bindgen",
- "windows-core",
-]
-
-[[package]]
-name = "iana-time-zone-haiku"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f"
-dependencies = [
- "cc",
-]
-
-[[package]]
-name = "icu_collator"
-version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "24cb0205c419b2036da3f9082964905d6849b3f2130dd4a517940c45899a544b"
-dependencies = [
- "icu_collator_data",
- "icu_collections",
- "icu_locale_core",
- "icu_locale_fallback",
- "icu_normalizer",
- "icu_properties",
- "icu_provider",
- "smallvec",
- "utf16_iter",
- "utf8_iter",
- "zerovec",
-]
-
-[[package]]
-name = "icu_collator_data"
-version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "183f47e821a327661c1ebe152f61d5b6c2000010d228cadbbf226e0e2b8c2634"
-
-[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3458,31 +383,10 @@ checksum = "25d29b57c17c6528d0dc4c2141cfa2d08200465acb537a3909c8b9b8a4a984c0"
 dependencies = [
  "displaydoc",
  "litemap",
- "serde",
  "tinystr",
  "writeable",
  "zerovec",
 ]
-
-[[package]]
-name = "icu_locale_fallback"
-version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "406e9ae5b95d8aa37db6293405931b766a6172d1848daee22d70eb44aa78a43c"
-dependencies = [
- "icu_locale_core",
- "icu_locale_fallback_data",
- "icu_provider",
- "potential_utf",
- "tinystr",
- "zerovec",
-]
-
-[[package]]
-name = "icu_locale_fallback_data"
-version = "2.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3632ebbd0c5c3637ba1a40bdf8288f2cb9d2268e73441a69d5fc73d7cfbaa87c"
 
 [[package]]
 name = "icu_normalizer"
@@ -3495,9 +399,6 @@ dependencies = [
  "icu_properties",
  "icu_provider",
  "smallvec",
- "utf16_iter",
- "utf8_iter",
- "write16",
  "zerovec",
 ]
 
@@ -3536,8 +437,6 @@ checksum = "413099315636c588ee8f011190b329b971a09a8fae9d157e01dcae8379468514"
 dependencies = [
  "displaydoc",
  "icu_locale_core",
- "serde",
- "stable_deref_trait",
  "writeable",
  "yoke",
  "zerofrom",
@@ -3564,16 +463,6 @@ checksum = "cb68373c0d6620ef8105e855e7745e18b0d00d3bdb07fb532e434244cdb9a714"
 dependencies = [
  "icu_normalizer",
  "icu_properties",
-]
-
-[[package]]
-name = "indexmap"
-version = "2.14.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
-dependencies = [
- "equivalent",
- "hashbrown",
 ]
 
 [[package]]
@@ -3606,28 +495,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
-name = "libredox"
-version = "0.1.25"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "61ff90caf6077a803a240f62fdbe88645a890bbca49ef8174c3cb0404362171d"
-dependencies = [
- "libc",
-]
-
-[[package]]
 name = "litemap"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
-
-[[package]]
-name = "lock_api"
-version = "0.4.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
-dependencies = [
- "scopeguard",
-]
 
 [[package]]
 name = "log"
@@ -3642,16 +513,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
-name = "md-5"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98"
-dependencies = [
- "cfg-if",
- "digest 0.11.3",
-]
-
-[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3664,15 +525,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20521a903f02b0a573cd6840e9d0a5a0cc043d361fe924092cd70f8556cc9c4a"
 dependencies = [
  "libc",
- "wasi 0.11.1+wasi-snapshot-preview1",
+ "wasi",
  "windows-sys 0.61.2",
 ]
-
-[[package]]
-name = "num-conv"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "521739c6d2bac4aa25192232afe6841231376b2b26d4d9fae5ecf8ca5772e441"
 
 [[package]]
 name = "num-traits"
@@ -3684,51 +539,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "objc2-core-foundation"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536"
-dependencies = [
- "bitflags",
-]
-
-[[package]]
-name = "objc2-system-configuration"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7216bd11cbda54ccabcab84d523dc93b858ec75ecfb3a7d89513fa22464da396"
-dependencies = [
- "objc2-core-foundation",
-]
-
-[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
-
-[[package]]
-name = "parking_lot"
-version = "0.12.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a"
-dependencies = [
- "lock_api",
- "parking_lot_core",
-]
-
-[[package]]
-name = "parking_lot_core"
-version = "0.9.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1"
-dependencies = [
- "cfg-if",
- "libc",
- "redox_syscall",
- "smallvec",
- "windows-link",
-]
 
 [[package]]
 name = "percent-encoding"
@@ -3737,61 +551,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
-name = "phf"
-version = "0.13.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c1562dc717473dbaa4c1f85a36410e03c047b2e7df7f45ee938fbef64ae7fadf"
-dependencies = [
- "phf_shared",
- "serde",
-]
-
-[[package]]
-name = "phf_shared"
-version = "0.13.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e57fef6bc5981e38c2ce2d63bfa546861309f875b8a75f092d1d54ae2d64f266"
-dependencies = [
- "siphasher",
-]
-
-[[package]]
 name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
-
-[[package]]
-name = "postgres-protocol"
-version = "0.6.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "66fa7b6325c7a79f4910bff926c57c858fd5fcd64ce0d8e8da19ab0719466ce0"
-dependencies = [
- "base64 0.23.1",
- "byteorder",
- "bytes",
- "fallible-iterator",
- "hmac",
- "md-5",
- "memchr",
- "rand",
- "sha2 0.11.3",
- "stringprep",
-]
-
-[[package]]
-name = "postgres-types"
-version = "0.2.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3902ad2ac8331c9df9985aeeb2f8b194fbbdae9d9ad5f00c33e9cf6aa1536a08"
-dependencies = [
- "bytes",
- "chrono",
- "fallible-iterator",
- "postgres-protocol",
- "serde_core",
- "serde_json",
-]
 
 [[package]]
 name = "potential_utf"
@@ -3799,16 +562,8 @@ version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d83eb9bc6d8e5cf568e7a1101d60ee05e81ed50ea106026f3d18deeb046d7661"
 dependencies = [
- "serde_core",
- "writeable",
  "zerovec",
 ]
-
-[[package]]
-name = "powerfmt"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
 
 [[package]]
 name = "proc-macro2"
@@ -3917,15 +672,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "redox_syscall"
-version = "0.5.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d"
-dependencies = [
- "bitflags",
-]
-
-[[package]]
 name = "reqwest"
 version = "0.12.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4031,25 +777,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
-name = "ryu-js"
-version = "1.0.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1f232fd0249f55adbe7f15bee58bbbd3d40708000b84e6482066d2ba599e08a9"
-
-[[package]]
-name = "scopeguard"
-version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
-
-[[package]]
 name = "serde"
 version = "1.0.229"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
 dependencies = [
  "serde_core",
- "serde_derive",
 ]
 
 [[package]]
@@ -4069,7 +802,7 @@ checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn",
 ]
 
 [[package]]
@@ -4078,8 +811,6 @@ version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
- "foldhash",
- "indexmap",
  "itoa",
  "memchr",
  "serde",
@@ -4101,24 +832,13 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.10.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
-dependencies = [
- "cfg-if",
- "cpufeatures 0.2.17",
- "digest 0.10.7",
-]
-
-[[package]]
-name = "sha2"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
- "cpufeatures 0.3.1",
- "digest 0.11.3",
+ "cpufeatures",
+ "digest",
 ]
 
 [[package]]
@@ -4126,22 +846,6 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
-
-[[package]]
-name = "signal-hook-registry"
-version = "1.4.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8688983a5d291cd2220e0f2823aa7b29a2c221ae7066b5815408ea3a3808a34"
-dependencies = [
- "errno",
- "libc",
-]
-
-[[package]]
-name = "siphasher"
-version = "1.0.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
 name = "slab"
@@ -4166,48 +870,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "spki"
-version = "0.7.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d91ed6c858b01f942cd56b37a94b3e0a1798290327d1236e4d9cf4eaca44d29d"
-dependencies = [
- "base64ct",
- "der",
-]
-
-[[package]]
 name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
-name = "stringprep"
-version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b4df3d392d81bd458a8a621b8bffbd2302a12ffe288a9d931670948749463b1"
-dependencies = [
- "unicode-bidi",
- "unicode-normalization",
- "unicode-properties",
-]
-
-[[package]]
 name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
-
-[[package]]
-name = "syn"
-version = "2.0.119"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297"
-dependencies = [
- "proc-macro2",
- "quote",
- "unicode-ident",
-]
 
 [[package]]
 name = "syn"
@@ -4237,7 +909,7 @@ checksum = "901704edd0dfe137f1987838ee4f259e4e063c31371bdb423f7ae38ec6f77f02"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn",
 ]
 
 [[package]]
@@ -4257,37 +929,7 @@ checksum = "a34eeede7ab47a68da2c8682932c532f95f05d48040854615b1abea0beb3f2a1"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
-]
-
-[[package]]
-name = "time"
-version = "0.3.55"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134"
-dependencies = [
- "deranged",
- "num-conv",
- "powerfmt",
- "serde_core",
- "time-core",
- "time-macros",
-]
-
-[[package]]
-name = "time-core"
-version = "0.1.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e1c906769ad99c88eaa54e728060edef082f8e358ff32030cb7c7d315e81109"
-
-[[package]]
-name = "time-macros"
-version = "0.2.32"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e689342a48d2ea927c87ea50cabf8594854bf940e9310208848d680d668ed85"
-dependencies = [
- "num-conv",
- "time-core",
+ "syn",
 ]
 
 [[package]]
@@ -4297,7 +939,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "abc840c238154d58f9e86b2792261edfde565a17696e1cda1a449de27979801a"
 dependencies = [
  "displaydoc",
- "serde_core",
  "zerovec",
 ]
 
@@ -4306,27 +947,6 @@ name = "tinyvec"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
-
-[[package]]
-name = "tls_codec"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0de2e01245e2bb89d6f05801c564fa27624dbd7b1846859876c7dad82e90bf6b"
-dependencies = [
- "tls_codec_derive",
- "zeroize",
-]
-
-[[package]]
-name = "tls_codec_derive"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d2e76690929402faae40aebdda620a2c0e25dd6d3b9afe48867dfd95991f4bd"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
 
 [[package]]
 name = "tokio"
@@ -4338,7 +958,6 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
- "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",
@@ -4352,47 +971,7 @@ checksum = "78773a2a397f451582ce068015985c33193cf6dea8b74d2a639fe457b2f07b0e"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
-]
-
-[[package]]
-name = "tokio-postgres"
-version = "0.7.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe2abe36f278f336bb3c4204c0e700afe15769872a68df39d4c1351e33a2cf69"
-dependencies = [
- "async-trait",
- "byteorder",
- "bytes",
- "fallible-iterator",
- "futures-channel",
- "futures-util",
- "log",
- "parking_lot",
- "percent-encoding",
- "phf",
- "pin-project-lite",
- "postgres-protocol",
- "postgres-types",
- "rand",
- "socket2",
- "tokio",
- "tokio-util",
- "whoami",
-]
-
-[[package]]
-name = "tokio-postgres-rustls"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4c2ad44aa0ae96db89c4742212ed41645b2f597311ff6e1945542a4d9fadc2fb"
-dependencies = [
- "rustls",
- "sha2 0.11.3",
- "tokio",
- "tokio-postgres",
- "tokio-rustls",
- "x509-cert",
+ "syn",
 ]
 
 [[package]]
@@ -4402,20 +981,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
 dependencies = [
  "rustls",
- "tokio",
-]
-
-[[package]]
-name = "tokio-util"
-version = "0.7.20"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e464cf451ba96ebfc6f9b6542f17ee8b8956e33f1e40d9690624e59d7a7f8a4b"
-dependencies = [
- "bytes",
- "futures-core",
- "futures-sink",
- "libc",
- "pin-project-lite",
  "tokio",
 ]
 
@@ -4493,31 +1058,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
-name = "unicode-bidi"
-version = "0.3.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c1cb5db39152898a79168971543b1cb5020dff7fe43c8dc468b0885f5e29df5"
-
-[[package]]
 name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
-
-[[package]]
-name = "unicode-normalization"
-version = "0.1.25"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5fd4f6878c9cb28d874b009da9e8d183b5abc80117c40bbd187a1fde336be6e8"
-dependencies = [
- "tinyvec",
-]
-
-[[package]]
-name = "unicode-properties"
-version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "993ad287eb20e8ba755312801cfe1413e0f25d604075863acaddca10b04c1833"
 
 [[package]]
 name = "untrusted"
@@ -4538,12 +1082,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "utf16_iter"
-version = "1.0.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c8232dd3cdaed5356e0f716d285e4b40b932ac434100fe9b7e0e8e935b9e6246"
-
-[[package]]
 name = "utf8_iter"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4559,12 +1097,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
-name = "version_check"
-version = "0.9.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
-
-[[package]]
 name = "want"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4578,33 +1110,6 @@ name = "wasi"
 version = "0.11.1+wasi-snapshot-preview1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
-
-[[package]]
-name = "wasi"
-version = "0.14.7+wasi-0.2.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "883478de20367e224c0090af9cf5f9fa85bed63a95c1abf3afc5c083ebc06e8c"
-dependencies = [
- "wasip2",
-]
-
-[[package]]
-name = "wasip2"
-version = "1.0.4+wasi-0.2.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b67efb37e106e55ce722a510d6b5f9c17f083e5fc79afc2badeb12cc313d9487"
-dependencies = [
- "wit-bindgen",
-]
-
-[[package]]
-name = "wasite"
-version = "1.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "66fe902b4a6b8028a753d5424909b764ccf79b7a209eac9bf97e59cda9f71a42"
-dependencies = [
- "wasi 0.14.7+wasi-0.2.4",
-]
 
 [[package]]
 name = "wasm-bindgen"
@@ -4648,7 +1153,7 @@ dependencies = [
  "bumpalo",
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn",
  "wasm-bindgen-shared",
 ]
 
@@ -4691,76 +1196,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "whoami"
-version = "2.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "626c4bac6755d76ffc12cb01b2eac751db1996b9e0041de9aa02c8c211ddc82c"
-dependencies = [
- "libc",
- "libredox",
- "objc2-system-configuration",
- "wasite",
- "web-sys",
-]
-
-[[package]]
-name = "windows-core"
-version = "0.62.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb"
-dependencies = [
- "windows-implement",
- "windows-interface",
- "windows-link",
- "windows-result",
- "windows-strings",
-]
-
-[[package]]
-name = "windows-implement"
-version = "0.60.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "053e2e040ab57b9dc951b72c264860db7eb3b0200ba345b4e4c3b14f67855ddf"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "windows-interface"
-version = "0.59.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f316c4a2570ba26bbec722032c4099d8c8bc095efccdc15688708623367e358"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "windows-link"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
-
-[[package]]
-name = "windows-result"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
-dependencies = [
- "windows-link",
-]
-
-[[package]]
-name = "windows-strings"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
-dependencies = [
- "windows-link",
-]
 
 [[package]]
 name = "windows-sys"
@@ -4845,34 +1284,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
-name = "wit-bindgen"
-version = "0.57.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
-
-[[package]]
-name = "write16"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d1890f4022759daae28ed4fe62859b1236caebfc61ede2f63ed4e695f3f6d936"
-
-[[package]]
 name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
-
-[[package]]
-name = "x509-cert"
-version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1301e935010a701ae5f8655edc0ad17c44bad3ac5ce8c39185f75453b720ae94"
-dependencies = [
- "const-oid 0.9.6",
- "der",
- "spki",
- "tls_codec",
-]
 
 [[package]]
 name = "yoke"
@@ -4893,7 +1308,7 @@ checksum = "ec8ebde2db3681e8c9980cc27822030e68752690ddfa9473e739aeb4dbde6d71"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn",
  "synstructure",
 ]
 
@@ -4914,7 +1329,7 @@ checksum = "f75b4683f6c7f45248d4d64056a24298c6281e0993356d7d1b4a1a962ef10d4a"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn",
  "synstructure",
 ]
 
@@ -4923,20 +1338,6 @@ name = "zeroize"
 version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
-dependencies = [
- "zeroize_derive",
-]
-
-[[package]]
-name = "zeroize_derive"
-version = "1.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c50655cbb0fe3fc43170059e702f1ce5e19b84cec58dc87b037a09935c2f328"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
 
 [[package]]
 name = "zerotrie"
@@ -4947,7 +1348,6 @@ dependencies = [
  "displaydoc",
  "yoke",
  "zerofrom",
- "zerovec",
 ]
 
 [[package]]
@@ -4956,7 +1356,6 @@ version = "0.11.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f58a2799cfe9a1670c7ea8edbd52ef8edb93cb37a7f83bf31ba9e35d9dae6a40"
 dependencies = [
- "serde",
  "yoke",
  "zerofrom",
  "zerovec-derive",
@@ -4970,7 +1369,7 @@ checksum = "c3743ddbf47738d929cd1ae2e199d40d0162979dfe31aef8ae646d2bf00bf97a"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.10",
+ "syn",
 ]
 
 [[package]]
