@@ -9,6 +9,7 @@ use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
 use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
 use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
 use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as seller_availability;
+use chase_sets_platform_operations_cohort_sweep_runner::postgres as cohorts;
 use chase_sets_platform_operations_gmv_runner::postgres as gmv;
 use chase_sets_pricing_forecast_ledger_runner::postgres as forecasts;
 use chase_sets_pricing_market_estimate_runner::postgres as market_estimates;
@@ -93,6 +94,7 @@ jobs! {
     "customer-feedback.attention-digest" => feedback::run_digest, AttentionDigest;
     "platform-operations.support-request-deadline-sweep" => support::run_deadlines, Deadlines;
     "platform-operations.gmv-reconciliation" => gmv::run_gmv_reconciliation, GmvReconciliation, FURTHER;
+    "platform-operations.seller-compliance-cohort-sweep" => cohorts::run_cohort_sweep, CohortSweep;
     "channels.connector-liveness-sweep" => connection_health::run_connector_liveness, ConnectorLiveness;
     "channels.ebay-account-deletion-receipt-expiry" => ebay_receipts::run_receipt_expiry, ReceiptExpiry;
     "retention-sweeps" => retention::run_retention_sweeps, RetentionSweeps, FURTHER;

@@ -1,0 +1,14 @@
+{
+  "dir": "bounded-contexts/platform-operations/features/seller-compliance-cohorts/read-model/cohort-sweep-runner",
+  "holds": "The cohort sweep runner holds the seller compliance cohort's upserts, its transition and failure inserts and the sweep's checkpoint, and binds the job to the shared runner.",
+  "manifest": "82d576607f46a441263f5631818f66b05c812ea67eaece024cd17c5648ca30ea",
+  "consumers": {
+    "examples/platform_operations_cohort_sweep_runner_parity.rs": "00da8204cef9d956d8c35d589e4da5d639d06ef128a38e891058a0117d9ee874",
+    "src/history.rs": "be5bd16017a81bfafdec0ce1fe9461bdbb46ff6a446e0ddb042ccb22b3bf32a3",
+    "src/lib.rs": "c177cfea03c34a136a32fb07a4b7c629db64edc1860cc5fe723798e9e521c86d",
+    "src/policy.rs": "1d985ef712ba7383134be3922c674f0b9a4e7f15f5c33d10c592b7698c865b3a",
+    "src/postgres.rs": "bd4da981fcf308d6369e5785bcdd7cc48f4f9bb9c0cd05eaf2f150fdfc66f332",
+    "src/tests.rs": "69c4fca66cd3ec74538104124caab4b0b8a534d413394975abd84d2e6c234f30",
+    "src/window.rs": "bd566cb1c04dbee8b4e7818f636747f597222af0909448794ed98b4b26163bfe"
+  }
+}

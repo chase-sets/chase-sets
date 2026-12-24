@@ -2148,6 +2148,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-platform-operations-cohort-sweep-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-event-core-postgres-read-model",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-platform-operations-gmv-runner"
 version = "0.1.0"
 dependencies = [
@@ -2342,6 +2354,7 @@ dependencies = [
  "chase-sets-payments-refund-runner",
  "chase-sets-payments-wallet-funding-runner",
  "chase-sets-platform-feedback-runner",
+ "chase-sets-platform-operations-cohort-sweep-runner",
  "chase-sets-platform-operations-gmv-runner",
  "chase-sets-platform-policy-projection-runner",
  "chase-sets-platform-runtime",
