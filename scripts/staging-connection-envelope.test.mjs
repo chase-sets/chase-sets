@@ -138,7 +138,7 @@ describe("staging aggregate direct backend envelope", () => {
       // Every quiesce stops waiting before a draining worker's 180 s grace ends, so its
       // Job can start beside that fleet's relays, dispatchers and admitted host pass.
       drains: { advisory: 17, bootstrap: 17 },
-      productionDrains: { bootstrap: 5 },
+      productionDrains: { bootstrap: 10 },
       trigger: 315,
       limit: 394,
       workerMaxConcurrentStarts: 2,
@@ -156,11 +156,11 @@ describe("staging aggregate direct backend envelope", () => {
       productionRelayListenerContexts: ["public-presence"],
       productionDispatchers: { steady: 1, rolling: 2 },
       // Production's single admitted holder replaces its two starting workers' sessions.
-      nonLockProductionPhases: { steady: 42, rolling: 48, bootstrap: 64 },
-      productionPhases: { steady: 44, rolling: 52, bootstrap: 66 },
-      productionHeadroom: { steady: 50, rolling: 42, bootstrap: 28 },
-      productionRollingTriggerHeadroom: 23,
-      productionListenerExpansion: { additionalRollingDemand: 6, rolling: 58, fitsTrigger: true, fitsLimit: true },
+      nonLockProductionPhases: { steady: 47, rolling: 53, bootstrap: 69 },
+      productionPhases: { steady: 49, rolling: 57, bootstrap: 71 },
+      productionHeadroom: { steady: 45, rolling: 37, bootstrap: 23 },
+      productionRollingTriggerHeadroom: 18,
+      productionListenerExpansion: { additionalRollingDemand: 6, rolling: 63, fitsTrigger: true, fitsLimit: true },
     });
     // Base 573d1a15 had a per-URL bootstrap maximum of four; even with
     // phase exclusion, 40 pooled + 8 waiters + (21 * 4 + 1 lock) = 133.
@@ -386,17 +386,17 @@ describe("staging aggregate direct backend envelope", () => {
 
   it("counts an admitted host pass by the widest shared group each worker hands the host", () => {
     const input = loadStagingConnectionEnvelopeInputs();
-    // Read from the rendered worker values. Staging's widest groups are market and market-trades: six sources, the
-    // target and control. Production lists only single-source groups, so a pass is one source plus those two.
+    // Read from the rendered worker values. The widest groups both workers list are market and market-trades: six
+    // sources, the target and control.
     expect(input.nativeProjectionGroups).toBe(
-      "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,policy-market,listing-catalog,account-page,review-account,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub",
+      "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,policy-market,listing-catalog,account-page,review-account,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub,scope-registry,postage-policy,policy-ordering,ordering-supply,ordering-account,review-opp,money-timeline,payment-page,policy-payments,dispute-evidence,payment-orders,refunds,wallet-funding,payments-risk,waitlist,policy-presence,payout-readiness,coverage,payouts,support-hold,policy-settle,settle-risk,item-facts,channel-connect,sync-run,policy-channels,fulfill-account,channel-record,shipment-page,return-shipment,policy-ops,account-appeal,terms-attention,support-orders,return-label,ops-feedback,evidence-locator,support-page,affected-line,doc-review,risk-alert,reported-content,appeal-interest,compliance-sales",
     );
     expect(nativeHostPassSessions(input.nativeProjectionGroups, true)).toBe(8);
     expect(nativeHostPassSessions("market-trades", true)).toBe(8);
     expect(input.productionNativeProjectionGroups).toBe(
-      "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row",
+      "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,policy-market,listing-catalog,account-page,review-account,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub",
     );
-    expect(nativeHostPassSessions(input.productionNativeProjectionGroups, true)).toBe(3);
+    expect(nativeHostPassSessions(input.productionNativeProjectionGroups, true)).toBe(8);
     // Category, search, picker and a single-source group: a source, the target and control.
     expect(nativeHostPassSessions("", true)).toBe(3);
     expect(nativeHostPassSessions("allocation", true)).toBe(3);

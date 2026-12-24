@@ -22,6 +22,7 @@ import {
   doksWorkerPickerHostEnv,
   doksProductionNativeProjectionGroups,
   doksProductionWorkerNativeGroupsEnv,
+  doksStagingNativeJobs,
   doksStagingNativeProjectionGroups,
   doksStagingWorkerNativeGroupsEnv,
   doksWorkerCategoryHostEnv,
@@ -34,6 +35,7 @@ import {
   syncPlatformHelmValues,
 } from "./render-platform-helm-values.mjs";
 import { PROVIDER_WEBHOOK_PATHS } from "./provider-webhook-paths.mjs";
+import { loadNativeJobs } from "../deployables/platform-worker/src/native-jobs.ts";
 import {
   contextEnvironmentToken,
   hostContexts,
@@ -773,12 +775,55 @@ describe("render platform Helm values", () => {
       ...doksWorkerPickerHostEnv,
       ...doksStagingWorkerNativeGroupsEnv,
     ]);
-    // Staging lists Inventory's censused single-source groups, parents first, on one Inventory binding, then
+    // Both environments list Inventory's censused single-source groups, parents first, on one Inventory binding, then
     // Identity's on a direct Identity binding and Catalog's on the Catalog binding the host always has, then
     // Auth's, Commercial Terms', Collections', Checkout's and Customer Feedback's with the bindings they add, then
-    // Discovery's, Marketplace's, Authenticity's and Pricing's read models with the last five bindings.
-    // Production lists the Inventory, Identity, Catalog and feed row groups.
+    // Discovery's, Marketplace's, Authenticity's and Pricing's read models with five more bindings.
+    // Staging then lists the read models left in eight contexts, which add Channels and Public Presence.
     expect(doksStagingWorkerNativeGroupsEnv).toEqual([
+      {
+        name: "WORKER_NATIVE_PROJECTION_GROUPS",
+        value:
+          "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,policy-market,listing-catalog,account-page,review-account,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub,scope-registry,postage-policy,policy-ordering,ordering-supply,ordering-account,review-opp,money-timeline,payment-page,policy-payments,dispute-evidence,payment-orders,refunds,wallet-funding,payments-risk,waitlist,policy-presence,payout-readiness,coverage,payouts,support-hold,policy-settle,settle-risk,item-facts,channel-connect,sync-run,policy-channels,fulfill-account,channel-record,shipment-page,return-shipment,policy-ops,account-appeal,terms-attention,support-orders,return-label,ops-feedback,evidence-locator,support-page,affected-line,doc-review,risk-alert,reported-content,appeal-interest,compliance-sales",
+      },
+      { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
+      { name: "BOOTSTRAP_DATABASE_URL_IDENTITY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_IDENTITY" },
+      { name: "BOOTSTRAP_DATABASE_URL_AUTH", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_AUTH" },
+      {
+        name: "BOOTSTRAP_DATABASE_URL_COMMERCIAL_TERMS",
+        secret: true,
+        secretKey: "BOOTSTRAP_DATABASE_URL_COMMERCIAL_TERMS",
+      },
+      { name: "BOOTSTRAP_DATABASE_URL_CHECKOUT", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_CHECKOUT" },
+      { name: "BOOTSTRAP_DATABASE_URL_MARKETPLACE", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_MARKETPLACE" },
+      { name: "BOOTSTRAP_DATABASE_URL_PAYMENTS", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_PAYMENTS" },
+      {
+        name: "BOOTSTRAP_DATABASE_URL_CUSTOMER_FEEDBACK",
+        secret: true,
+        secretKey: "BOOTSTRAP_DATABASE_URL_CUSTOMER_FEEDBACK",
+      },
+      ...[
+        "BOOTSTRAP_DATABASE_URL_ORDERING",
+        "BOOTSTRAP_DATABASE_URL_FULFILLMENT",
+        "BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS",
+        "BOOTSTRAP_DATABASE_URL_AUTHENTICITY",
+        "BOOTSTRAP_DATABASE_URL_PRICING",
+        "BOOTSTRAP_DATABASE_URL_CHANNELS",
+        "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE",
+      ].map((name) => ({ name, secret: true, secretKey: name })),
+      // Then the scheduled jobs of Marketplace, Settlement and Pricing that the host can run.
+      {
+        name: "WORKER_NATIVE_JOBS",
+        value:
+          "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer",
+      },
+    ]);
+    expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
+    // Staging hands the host every group production does, in the same order, before any of its own.
+    expect(doksStagingNativeProjectionGroups.slice(0, doksProductionNativeProjectionGroups.length)).toEqual(
+      doksProductionNativeProjectionGroups,
+    );
+    expect(doksProductionWorkerNativeGroupsEnv).toEqual([
       {
         name: "WORKER_NATIVE_PROJECTION_GROUPS",
         value:
@@ -807,20 +852,6 @@ describe("render platform Helm values", () => {
         "BOOTSTRAP_DATABASE_URL_AUTHENTICITY",
         "BOOTSTRAP_DATABASE_URL_PRICING",
       ].map((name) => ({ name, secret: true, secretKey: name })),
-    ]);
-    expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
-    // Staging hands the host every group production does, in the same order, before its own.
-    expect(doksStagingNativeProjectionGroups.slice(0, doksProductionNativeProjectionGroups.length)).toEqual(
-      doksProductionNativeProjectionGroups,
-    );
-    expect(doksProductionWorkerNativeGroupsEnv).toEqual([
-      {
-        name: "WORKER_NATIVE_PROJECTION_GROUPS",
-        value:
-          "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row",
-      },
-      { name: "BOOTSTRAP_DATABASE_URL_INVENTORY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY" },
-      { name: "BOOTSTRAP_DATABASE_URL_IDENTITY", secret: true, secretKey: "BOOTSTRAP_DATABASE_URL_IDENTITY" },
     ]);
     expect(baselineWorker.env.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
     // Staging and production hand the Saved List picker to the host, binding Collections directly.
@@ -854,6 +885,11 @@ describe("render platform Helm values", () => {
     const previewWorkerEnv = buildPlatformHelmPreviewValues().components["platform-worker"].env;
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_DISCOVERY_PICKER_HOST")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
+    // Only staging hands the host scheduled jobs.
+    expect(new Set(doksStagingNativeJobs).size).toBe(doksStagingNativeJobs.length);
+    expect([...previewWorkerEnv, ...productionWorker.env].some((entry) => entry.name === "WORKER_NATIVE_JOBS")).toBe(
+      false,
+    );
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
@@ -864,16 +900,19 @@ describe("render platform Helm values", () => {
   it.each([
     ["staging", buildPlatformHelmStagingValues],
     ["production", buildPlatformHelmProductionValues],
-  ])("binds every context the %s worker's listed native groups read or write", (_environment, build) => {
+  ])("binds every context the %s worker's listed native groups and jobs read or write", (_environment, build) => {
     const { env } = build().components["platform-worker"];
     const value = (name) => env.find((entry) => entry.name === name)?.value;
     const groups = value("WORKER_NATIVE_PROJECTION_GROUPS").split(",");
     expect(groups.filter((name) => !isNativeSharedGroupName(name))).toEqual([]);
     // A listed group whose binding is missing would stay on TypeScript, which looks healthy from a release.
     const picker = value("WORKER_DISCOVERY_PICKER_HOST") === "native";
-    const required = ["catalog", "discovery", ...hostContexts(picker, groups)].map(
+    const jobs = loadNativeJobs(value("WORKER_NATIVE_JOBS"), value("WORKER_DISCOVERY_CATEGORY_HOST"));
+    const required = ["catalog", "discovery", ...hostContexts(picker, groups, jobs)].map(
       (context) => `BOOTSTRAP_DATABASE_URL_${contextEnvironmentToken(context)}`,
     );
+    // The jobs add no binding of their own, so handing them back leaves the groups' host as it was.
+    expect(hostContexts(picker, groups, jobs)).toEqual(hostContexts(picker, groups));
     const isBinding = ({ name }) => name.startsWith("BOOTSTRAP_DATABASE_URL_");
     // Every worker already has the bindings its own TypeScript steps use.
     const everywhere = buildPlatformHelmValues({ repoRoot }).components["platform-worker"].env.filter(isBinding);

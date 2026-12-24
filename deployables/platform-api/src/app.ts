@@ -245,6 +245,8 @@ import {
   readMarketplaceChannelInboundClampSource,
   readMarketplaceInventoryDraftListingConsumer,
   readMarketplaceOfferAcceptanceTerms,
+  readSellerListingPhotos,
+  type ListingPhotoDelivery,
 } from "@chase-sets/marketplace/server";
 
 export type BuildPlatformApiOptions = Readonly<{
@@ -288,7 +290,10 @@ export type BuildPlatformApiOptions = Readonly<{
 export function createPlatformApiHost(
   options: Parameters<typeof createApiHost>[2] &
     Readonly<{
-      hostPorts?: Readonly<{ registrationAdmission?: Partial<RegistrationAdmissionHostConfig> }>;
+      hostPorts?: Readonly<{
+        registrationAdmission?: Partial<RegistrationAdmissionHostConfig>;
+        listingPhotoDelivery?: ListingPhotoDelivery;
+      }>;
       runtimeProfile?: PlatformApiRuntimeProfile;
       controlPlane?: PlatformControlPlane;
       workSignalStore?: ProjectionWakeStatusWorkSignalStore;
@@ -598,6 +603,12 @@ export function createPlatformApiHost(
       ...(channelSaleRecorder ? { channelSaleRecorder } : {}),
       ...(inventoryPool
         ? { channelSkuReads: createInventoryChannelSkuReadPort(() => runtime?.services.inventory) }
+        : {}),
+      ...(marketplacePool
+        ? {
+            sellerListingPhotos: (accountId: string) =>
+              readSellerListingPhotos(marketplacePool, options.hostPorts?.listingPhotoDelivery, accountId),
+          }
         : {}),
       storageLocationAuthority: createStorageLocationAuthorityBinding(inventoryPool),
       ...(inventoryPool

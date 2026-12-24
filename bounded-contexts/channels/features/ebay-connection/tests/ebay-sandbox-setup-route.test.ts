@@ -84,6 +84,43 @@ describe("eBay sales routes", () => {
   });
 });
 
+describe("new eBay listing routes", () => {
+  const path = "/ebay/connections/synthetic-connection/new-listings";
+  const target = { accountId: "acc_owner", connectionId: "synthetic-connection" };
+  const post = {
+    method: "POST",
+    body: JSON.stringify({ listings: "ready" }),
+    headers: { "content-type": "application/json" },
+  };
+  function listingHarness(permissions?: string[]) {
+    const test = harness(permissions);
+    const newListings = vi.spyOn(test.services.ebayNewListings, "newListings");
+    return { ...test, newListings };
+  }
+  it("requires management access before reading or listing", async () => {
+    const test = listingHarness(["channels.view"]);
+    expect((await test.app.request(path)).status).toBe(403);
+    expect((await test.app.request(path, post)).status).toBe(403);
+    expect(test.newListings).not.toHaveBeenCalled();
+  });
+  it("lists for the signed-in account and says when there was nothing to list", async () => {
+    const test = listingHarness();
+    const nothing = { count: 0, items: [] };
+    const view = { needs: null, ready: nothing, waiting: nothing, refused: nothing, problems: [], withoutPhoto: 0 };
+    test.newListings.mockResolvedValue(view);
+    const read = await test.app.request(path);
+    expect(read.headers.get("Cache-Control")).toBe("no-store");
+    expect(await read.json()).toEqual(view);
+    expect(test.newListings).toHaveBeenLastCalledWith(target);
+    expect((await test.app.request(path, post)).status).toBe(200);
+    expect(test.newListings).toHaveBeenLastCalledWith(target, { value: { listings: "ready" }, context: testContext });
+    test.newListings.mockRejectedValue(new EbaySetupError("generation-conflict"));
+    const refused = await test.app.request(path, post);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: { code: "generation-conflict" } });
+  });
+});
+
 describe("eBay existing offer routes", () => {
   const path = "/ebay/connections/synthetic-connection/listing-matches";
   const post = {
