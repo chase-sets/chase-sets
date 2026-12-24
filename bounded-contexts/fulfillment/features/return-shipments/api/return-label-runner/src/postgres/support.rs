@@ -74,7 +74,8 @@ pub(crate) const CLAIM: &str = r#"WITH due AS (
 pub(crate) const FINISH: &str = "UPDATE fulfillment_support_return_label_work SET due_at = NULL
      WHERE support_request_id = $1 AND operation = $2 AND attempts = $3";
 /// `postponeSupportReturnLabelWork`
-pub(crate) const POSTPONE: &str = "UPDATE fulfillment_support_return_label_work SET due_at = now() + make_interval(mins => $4)
+pub(crate) const POSTPONE: &str =
+    "UPDATE fulfillment_support_return_label_work SET due_at = now() + make_interval(mins => $4)
      WHERE support_request_id = $1 AND operation = $2 AND attempts = $3";
 /// `loadSupportReturnLabelSource`, with the remedy that `loadReturnShipmentLinkageSource`
 /// reads. The rest of what that reads, this statement has matched already.
@@ -515,7 +516,10 @@ async fn source(handler: &Handler<'_>, case: &Case<'_>) -> Result<Option<Source>
         return Ok(None);
     };
     let text = |at: usize| row.try_get::<_, String>(at).map_err(|_| Error::State);
-    let maybe = |at: usize| row.try_get::<_, Option<String>>(at).map_err(|_| Error::State);
+    let maybe = |at: usize| {
+        row.try_get::<_, Option<String>>(at)
+            .map_err(|_| Error::State)
+    };
     let json = |at: usize| row.try_get::<_, Value>(at).map_err(|_| Error::State);
     Ok(Some(Source {
         order: text(0)?,

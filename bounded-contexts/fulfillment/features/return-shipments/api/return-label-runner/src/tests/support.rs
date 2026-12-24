@@ -51,8 +51,7 @@ const DAMAGED: Case<'static> = Case {
 };
 
 fn of(source: Source) -> Directive<'static> {
-    Directive::of(&DAMAGED, source)
-        .unwrap_or_else(|unready| panic!("{}", unready.0))
+    Directive::of(&DAMAGED, source).unwrap_or_else(|unready| panic!("{}", unready.0))
 }
 
 fn unready(case: &Case<'_>, source: Source) -> &'static str {
@@ -127,7 +126,10 @@ fn the_seller_pays_for_its_own_fault_and_nothing_is_asked_for_an_unknown_flow() 
     assert_eq!(unready(&case("order-late"), source()), "flow-unsupported");
     let policy = include_str!("../../../../domain/support-return-label-policy.ts");
     assert_eq!(policy.matches("return \"seller\"").count(), 1);
-    assert_eq!(policy.matches("\",\n").count() + policy.matches("\",\r\n").count(), 4);
+    assert_eq!(
+        policy.matches("\",\n").count() + policy.matches("\",\r\n").count(),
+        4
+    );
 }
 
 #[test]
@@ -199,8 +201,12 @@ fn only_the_case_s_own_remedy_and_lines_authorize_a_return() {
     };
     assert!(authorized(|_| {}));
     assert!(!authorized(|s| s.remedy = None));
-    assert!(!authorized(|s| s.remedy = Some(("sup_2".into(), "return-to-seller".into()))));
-    assert!(!authorized(|s| s.remedy = Some(("sup_1".into(), "no-return".into()))));
+    assert!(!authorized(
+        |s| s.remedy = Some(("sup_2".into(), "return-to-seller".into()))
+    ));
+    assert!(!authorized(
+        |s| s.remedy = Some(("sup_1".into(), "no-return".into()))
+    ));
     assert!(!authorized(|s| s.lines = json!([])));
     assert!(!authorized(|s| s.lines = json!(["oli_1", " "])));
     assert!(!authorized(|s| s.lines = json!(["oli_1", "oli_1"])));
@@ -214,15 +220,22 @@ fn a_return_of_another_case_is_not_this_one_s() {
         change(&mut request);
         of(source).is_of(&Return::started(&(kind, request)).unwrap())
     };
-    for field in ["remedyId", "supportRequestId", "orderId", "outboundShipmentId"] {
+    for field in [
+        "remedyId",
+        "supportRequestId",
+        "orderId",
+        "outboundShipmentId",
+    ] {
         let other = |request: &mut Value| request[field] = "other".into();
         assert_eq!(is_of(&other, source()), Ok(false), "{field}");
     }
-    let lines = |lines: Value| {
-        move |request: &mut Value| request["affectedOrderLineIds"] = lines.clone()
-    };
+    let lines =
+        |lines: Value| move |request: &mut Value| request["affectedOrderLineIds"] = lines.clone();
     assert_eq!(is_of(&lines(json!(["oli_1"])), source()), Ok(false));
-    assert_eq!(is_of(&lines(json!(["oli_1", "oli_3"])), source()), Ok(false));
+    assert_eq!(
+        is_of(&lines(json!(["oli_1", "oli_3"])), source()),
+        Ok(false)
+    );
     assert_eq!(is_of(&lines(json!("oli_1")), source()), Err(Refused));
     // One from before its lines were recorded must be authorized again.
     assert_eq!(is_of(&lines(json!([])), source()), Ok(true));
@@ -242,7 +255,9 @@ fn a_request_the_incumbent_refuses_is_refused() {
     };
     assert!(refused(|s| s.lines = json!(["oli_1", " oli_1 "])));
     assert!(refused(|s| s.seller = " ".into()));
-    assert!(refused(|s| s.plan = plan(json!([{ "mailpieceClass": "parcel" }]))));
+    assert!(refused(
+        |s| s.plan = plan(json!([{ "mailpieceClass": "parcel" }]))
+    ));
     assert!(refused(|s| {
         let mut flat = parcel("ground-parcel");
         flat["heightInches"] = 0.into();
@@ -389,8 +404,8 @@ mod sql {
 
     #[test]
     fn the_work_statements_are_the_incumbent_s() {
-        let work =
-            include_str!("../../../../read-model/support-return-label-work.ts").replace("\r\n", "\n");
+        let work = include_str!("../../../../read-model/support-return-label-work.ts")
+            .replace("\r\n", "\n");
         for sql in [FINISH, POSTPONE] {
             assert!(work.contains(sql), "{sql}");
         }
@@ -414,8 +429,14 @@ mod sql {
         assert_eq!((kept.trace_id, kept.trace_state), (None, None));
         stored["trace"] = json!({ "traceId": "t", "spanId": "s", "traceState": "a=b" });
         let kept = context(&stored).unwrap();
-        assert_eq!((kept.trace_id.as_deref(), kept.span_id.as_deref()), (Some("t"), Some("s")));
-        assert_eq!((kept.parent_span_id, kept.trace_state.as_deref()), (None, Some("a=b")));
+        assert_eq!(
+            (kept.trace_id.as_deref(), kept.span_id.as_deref()),
+            (Some("t"), Some("s"))
+        );
+        assert_eq!(
+            (kept.parent_span_id, kept.trace_state.as_deref()),
+            (None, Some("a=b"))
+        );
         stored["audit"]["forAccountId"] = Value::Null;
         assert!(context(&stored).is_none());
         assert!(context(&json!([])).is_none());

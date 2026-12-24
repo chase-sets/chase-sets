@@ -100,7 +100,12 @@ fn payer(flow: Option<&str>) -> Result<&'static str, Unready> {
 /// for a letter the size of its envelope.
 fn package(plan: Option<&Value>) -> Result<(Value, &'static str), Unready> {
     let packages = plan.and_then(|plan| plan.get("packages")?.as_array());
-    let class = |package: &Value| package.get("mailpieceClass").and_then(Value::as_str).map(str::to_owned);
+    let class = |package: &Value| {
+        package
+            .get("mailpieceClass")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
     let selected = packages.and_then(|all| {
         all.iter()
             .find(|package| class(package).as_deref() == Some("parcel"))
@@ -176,7 +181,8 @@ impl<'a> Directive<'a> {
     /// Whether a return that exists is the one this case asks for. A return from before
     /// its lines were recorded must be authorized again.
     pub fn is_of(&self, state: &Return) -> Result<bool, Refused> {
-        let same = |field: &str, own: &str| Ok(text(&state.request, field)?.as_deref() == Some(own));
+        let same =
+            |field: &str, own: &str| Ok(text(&state.request, field)?.as_deref() == Some(own));
         if !(same("remedyId", &self.remedy)?
             && same("supportRequestId", self.case.support)?
             && same("orderId", &self.source.order)?
@@ -197,7 +203,10 @@ impl<'a> Directive<'a> {
         if lines.is_empty() {
             return Ok(self.authorized());
         }
-        Ok(lines.len() == self.lines.len() && lines.iter().all(|line| self.lines.iter().any(|own| own == line)))
+        Ok(lines.len() == self.lines.len()
+            && lines
+                .iter()
+                .all(|line| self.lines.iter().any(|own| own == line)))
     }
 
     /// `RequestReturnShipment`
@@ -212,7 +221,12 @@ impl<'a> Directive<'a> {
         if lines.is_empty() || lines.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(Refused);
         }
-        let sizes = ["weightOunces", "lengthInches", "widthInches", "heightInches"];
+        let sizes = [
+            "weightOunces",
+            "lengthInches",
+            "widthInches",
+            "heightInches",
+        ];
         let sized = |name| self.package[name].as_f64().is_some_and(|size| size > 0.0);
         if !sizes.into_iter().all(sized) {
             return Err(Refused);
