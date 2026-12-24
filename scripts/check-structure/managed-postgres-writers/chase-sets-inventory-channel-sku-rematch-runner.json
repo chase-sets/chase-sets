@@ -1,0 +1,14 @@
+{
+  "dir": "bounded-contexts/inventory/features/channel-sku-links/api/channel-sku-rematch-runner",
+  "holds": "The Inventory channel SKU rematch runner works out again which Product a reopened TCGplayer SKU is, from the facts already read, and binds the job to the shared runner.",
+  "manifest": "2929942638e471e55515c217d1a8db1e0826ecbdd5f1f7ad7feaa742bcebe539",
+  "consumers": {
+    "examples/inventory_channel_sku_rematch_parity.rs": "3b4ab94224805c5cff5c02ceaadb8f8c64918ffaf2264dd1231481443e09f60d",
+    "src/lib.rs": "01483e616f9a70709248b271e146fa1612bb08e070ed4f361a3b286283ec86b5",
+    "src/postgres.rs": "8ad8ee178cfbf3b8ed9eb11d9a7da13feecd111b8f15d0f25a7db0d6c22634e5",
+    "src/resolution.rs": "f0203886c3a8a058dfaf6d789a6ae373ef5849190bd6a634baf4115c7d5378fc",
+    "src/selection.rs": "f61fdd5b0407c4c738026d2eed71ad69fb0fe2d4770ab163acfade72c8ad67ef",
+    "src/tests.rs": "a0365cfeb7479dc062ef99d86a8d6632695447b1ded90bf70f216fbd5c0a2a62",
+    "src/vocabulary.rs": "d03ca249a0d40ed3b62c81aa27c4e98264f74246ba724ec528268fa687035abc"
+  }
+}
