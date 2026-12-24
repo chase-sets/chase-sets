@@ -158,7 +158,7 @@ export const identityEnglishTranslations = {
     "Active accounts can buy, sell, and receive marketplace updates.",
   "identity.features.accounts.ui.accountProfilePage.commercial.identity":
     "Used for buyer confidence, seller attribution, and order records.",
-  "identity.features.accounts.ui.accountProfilePage.legal.name": "Legal Name",
+  "identity.features.accounts.ui.accountProfilePage.legal.name": "Legal name",
   "identity.features.accounts.ui.accountProfilePage.marketplace.name": "Marketplace name",
   "identity.features.accounts.ui.accountProfilePage.publicNameGuidance":
     "Your Marketplace name is public. Follow the Community Guidelines.",

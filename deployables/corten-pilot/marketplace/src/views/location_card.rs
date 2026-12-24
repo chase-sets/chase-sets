@@ -6,7 +6,9 @@ use platform::ui::{
 
 use super::{
     Draft, Fold, WriteForm,
-    place_card::{Kind, PlaceCard, PlaceField, PlaceFields, PlaceGroup, PlaceLines, country_name, written},
+    form_fields::{FormField, FormFields, FormGroup, Kind},
+    place_lines::{PlaceLines, country_name, written},
+    record_card::RecordCard,
 };
 use crate::{
     api::Location,
@@ -54,8 +56,8 @@ pub fn LocationFields<'a, I: Id + Copy>(t: Msg, p: Pilot, form_id: I, draft: &'a
         (t.page_ship_from_email(), f.ship_from_email, &i.ship_from_email, Kind::Email, "email", false),
     ];
     html! {
-        <PlaceFields>
-            <PlaceField
+        <FormFields>
+            <FormField
                 label={name}
                 name={f.name}
                 value={&i.name}
@@ -65,7 +67,7 @@ pub fn LocationFields<'a, I: Id + Copy>(t: Msg, p: Pilot, form_id: I, draft: &'a
                 hint={None}
                 errors={&e}
             />
-            <PlaceField
+            <FormField
                 label={code}
                 name={f.ship_from_code}
                 value={&i.ship_from_code}
@@ -75,7 +77,7 @@ pub fn LocationFields<'a, I: Id + Copy>(t: Msg, p: Pilot, form_id: I, draft: &'a
                 hint={Some(p.locations_code_hint())}
                 errors={&e}
             />
-            <PlaceField
+            <FormField
                 label={description}
                 name={f.description}
                 value={&i.description}
@@ -85,10 +87,10 @@ pub fn LocationFields<'a, I: Id + Copy>(t: Msg, p: Pilot, form_id: I, draft: &'a
                 hint={None}
                 errors={&e}
             />
-        </PlaceFields>
-        <PlaceGroup title={p.locations_ships_from()}>
+        </FormFields>
+        <FormGroup title={p.locations_ships_from()}>
             for (label, name, value, kind, auto, required) in address {
-                <PlaceField
+                <FormField
                     label={label}
                     name={name}
                     value={value}
@@ -99,7 +101,7 @@ pub fn LocationFields<'a, I: Id + Copy>(t: Msg, p: Pilot, form_id: I, draft: &'a
                     errors={&e}
                 />
             }
-        </PlaceGroup>
+        </FormGroup>
     }
 }
 
@@ -226,7 +228,7 @@ pub fn LocationCard<'a>(
         }
     };
     html! {
-        <PlaceCard name={&location.name} retired={location.is_archived} badges={badges}>
+        <RecordCard name={&location.name} retired={location.is_archived} badges={badges}>
             if let Some(description) = location.description.as_deref().filter(|d| !d.trim().is_empty()) {
                 <p class={Muted}>{description}</p>
             }
@@ -245,6 +247,6 @@ pub fn LocationCard<'a>(
                     <ArchiveForm t={t} p={p} viewer={viewer} id={id} draft={archive} enabled={enabled} />
                 </Fold>
             }
-        </PlaceCard>
+        </RecordCard>
     }
 }

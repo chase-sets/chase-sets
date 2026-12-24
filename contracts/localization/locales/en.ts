@@ -7551,7 +7551,7 @@ export const englishTranslations = {
   "identity.features.accounts.ui.accountProfilePage.contactSupport": "Contact support",
   "identity.features.accounts.ui.accountProfilePage.displayNameRejected": "Edit your Marketplace name",
   "identity.features.accounts.ui.accountProfilePage.draftKept": "Your draft is still here. Edit it and try again.",
-  "identity.features.accounts.ui.accountProfilePage.legal.name": "Legal Name",
+  "identity.features.accounts.ui.accountProfilePage.legal.name": "Legal name",
   "identity.features.accounts.ui.accountProfilePage.manage.ship.from.locations": "Manage ship-from locations",
   "identity.features.accounts.ui.accountProfilePage.manage.shipping.addresses": "Manage shipping addresses",
   "identity.features.accounts.ui.accountProfilePage.manage.time.away.and.order.capacity": "Manage time away & order capacity",

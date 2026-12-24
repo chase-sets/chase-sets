@@ -65,6 +65,8 @@ The EasyPost adapter creates shipments from sender and recipient addresses plus 
 
 USPS label refunds are modeled as label void requests. A voided label moves the shipment back to awaiting a label while preserving provider refund metadata on the shipment read model.
 
+EasyPost does not refund USPS First-Class letters and flats ([USPS support and FAQs](https://support.easypost.com/hc/en-us/articles/17409498201869-USPS-Support-and-FAQs)), and a test label can only be refunded within a minute of buying it. On TCGplayer and eBay orders a seller can still give up a label the carrier refuses. The page first says its postage does not come back, the wallet is not credited, and the postage still counts in what the sale earned.
+
 Rebuy after void must use the original Fulfillment shipment `shipping_plan_snapshot`; do not re-evaluate the active Ordering postage policy for the shipment. If the original snapshot required parcel, signature, or insurance, the rebuy path must continue enforcing those requirements even after operators activate a newer Admin postage policy.
 
 EasyPost can complete USPS refunds asynchronously after the void request. EasyPost's [shipping refund](https://docs.easypost.com/docs/shipments/shipping-refund) and [event](https://docs.easypost.com/docs/events) docs describe USPS refund processing as delayed and `refund.successful` as the Event created when a non-instantaneous refund completes. Fulfillment launch proof therefore needs both the synchronous void result and the later EasyPost refund lifecycle callback. The EasyPost adapter normalizes `refund.*` webhook events, including `refund.successful`, into `refund-status` rows in `fulfillment_postage_provider_events`; the launch gate is not satisfied by `label_refund_status` alone.

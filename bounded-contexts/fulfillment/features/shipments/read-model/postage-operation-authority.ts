@@ -531,7 +531,14 @@ export type ChannelLabelVoidRequest = Readonly<{
   orderReferences: readonly string[];
   /** The seller's request that asked for it: money it returns is recorded in its tenant, under its actor. */
   requestedBy: Readonly<{ tenantId: string; userId: string }>;
+  /** The seller agreed to give the label up even if its postage is not refunded. */
+  withoutRefund?: boolean;
 }>;
+
+/** Whether a label the carrier will not take back is given up anyway. Nothing was paid for a test label. */
+export function givesUpRefusedLabel(providerMode: string, request: Pick<ChannelLabelVoidRequest, "withoutRefund">) {
+  return providerMode !== "production" || request.withoutRefund === true;
+}
 
 const channelLabelVoidTarget = (purchaseOperationId: string) => `void:${purchaseOperationId}`;
 
@@ -540,10 +547,45 @@ export function channelLabelVoidDigest(purchaseOperationId: string) {
   return createHash("sha256").update(`channel-postage-void/v1\n${purchaseOperationId}`).digest("hex");
 }
 
+/** Closes a given-up label's purchase and the holds of the orders it was combined with, so each can have a new label. */
+async function closeGivenUpLabel(
+  db: PgQueryable,
+  input: Readonly<{
+    voided: Pick<PostageOperationAuthority, "tenant_id" | "seller_account_id" | "subject_id">;
+    request: ChannelLabelVoidRequest;
+    now: string;
+  }>,
+) {
+  const { voided, request, now } = input;
+  await db.query(
+    `UPDATE fulfillment_postage_label_operations
+     SET status = 'failed-safe', closed_reason = 'label-voided',
+         claim_token = NULL, claim_expires_at = NULL, lifecycle_generation = lifecycle_generation + 1,
+         completed_at = COALESCE(completed_at, $6::timestamptz), updated_at = $6::timestamptz
+     WHERE tenant_id = $1 AND seller_account_id = $2
+       AND subject_kind = 'channel-fulfillment-record' AND operation_kind = 'purchase-usps-label'
+       AND ((operation_id = $3 AND status = 'effect-applied')
+         OR (subject_id = ANY($4::text[]) AND status IN ('reserved', 'effect-applied')
+           AND request_json->>'batch' = $5 AND request_json->>'combinedInto' = $7))`,
+    [
+      voided.tenant_id,
+      voided.seller_account_id,
+      request.purchaseOperationId,
+      request.recordIds.slice(1),
+      request.batch,
+      now,
+      voided.subject_id,
+    ],
+  );
+}
+
 /**
  * Starts voiding a bought channel label, or returns the void it already has. Null when the label is
  * not bought or its package was marked shipped. Runs in a transaction: the purchase's row lock makes
  * this and `lockShippableChannelLabel` take turns, so a label is never both voided and shipped.
+ *
+ * The carrier answers once. When it already refused, the label is given up here if this request
+ * agrees to that, without asking the carrier again.
  */
 export async function startChannelLabelVoid(
   db: PgQueryable,
@@ -581,6 +623,8 @@ export async function startChannelLabelVoid(
     request: input.request,
     now: input.now,
   });
+  if (operation.status === "failed-safe" && givesUpRefusedLabel(operation.provider_mode, input.request))
+    await closeGivenUpLabel(db, { voided: operation, request: input.request, now: input.now });
   return operation;
 }
 
@@ -611,44 +655,26 @@ export async function lockShippableChannelLabel(
 }
 
 /**
- * Records that the carrier took a label back and, in the same transaction, closes its purchase and
- * the holds of the orders it was combined with, so each order can have a new label.
+ * Records the carrier's answer about a label the seller gives up and, in the same transaction, closes
+ * its purchase and the holds of the orders it was combined with. `refused` is a carrier that will not
+ * take the label back or refund it: the void ends there, and the label is given up all the same.
  */
 export async function recordChannelLabelVoided(
   db: PgQueryable,
-  input: Readonly<{ claim: ClaimedPostageOperation; providerResult: unknown; now: string }>,
+  input: Readonly<{ claim: ClaimedPostageOperation; refused?: boolean; providerResult: unknown; now: string }>,
 ) {
   const { claim, now } = input;
-  const request = claim.request_json as ChannelLabelVoidRequest;
   const voided = await transitionPostageOperation(db, {
     claim,
     from: "reserved",
-    to: "provider-succeeded",
+    to: input.refused ? "failed-safe" : "provider-succeeded",
     providerInvoked: true,
     providerResult: input.providerResult,
+    ...(input.refused ? { closedReason: "provider-refund-rejected", completedAt: now } : {}),
     now,
   });
   if (!voided) return null;
-  await db.query(
-    `UPDATE fulfillment_postage_label_operations
-     SET status = 'failed-safe', closed_reason = 'label-voided',
-         claim_token = NULL, claim_expires_at = NULL, lifecycle_generation = lifecycle_generation + 1,
-         completed_at = COALESCE(completed_at, $6::timestamptz), updated_at = $6::timestamptz
-     WHERE tenant_id = $1 AND seller_account_id = $2
-       AND subject_kind = 'channel-fulfillment-record' AND operation_kind = 'purchase-usps-label'
-       AND ((operation_id = $3 AND status = 'effect-applied')
-         OR (subject_id = ANY($4::text[]) AND status IN ('reserved', 'effect-applied')
-           AND request_json->>'batch' = $5 AND request_json->>'combinedInto' = $7))`,
-    [
-      claim.tenant_id,
-      claim.seller_account_id,
-      request.purchaseOperationId,
-      request.recordIds.slice(1),
-      request.batch,
-      now,
-      claim.subject_id,
-    ],
-  );
+  await closeGivenUpLabel(db, { voided, request: claim.request_json as ChannelLabelVoidRequest, now });
   return voided as ClaimedPostageOperation;
 }
 

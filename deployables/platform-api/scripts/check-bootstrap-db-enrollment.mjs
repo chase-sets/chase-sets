@@ -107,7 +107,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
     ],
   },
   "authoritative-seed-resume-core.db.test.ts": {
-    executionUnit: "test:db:3",
+    executionUnit: "test:db:1",
     databaseSuffix: "platform_api_authoritative_seed_resume_core",
     cases: [
       {
@@ -197,7 +197,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
     ],
   },
   "bootstrap-lock-contention.db.test.ts": {
-    executionUnit: "test:db:3",
+    executionUnit: "test:db:1",
     databaseSuffix: "platform_api_bootstrap_lock_contention",
     cases: [
       {
@@ -309,7 +309,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
     ],
   },
   "bootstrap-shared-seed-command.db.test.ts": {
-    executionUnit: "test:db:4",
+    executionUnit: "test:db:2",
     databaseSuffix: "platform_api_bootstrap_shared_seed_command",
     cases: [
       {
@@ -319,7 +319,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
     ],
   },
   "inventory-seed-resume.db.test.ts": {
-    executionUnit: "test:db:3",
+    executionUnit: "test:db:1",
     databaseSuffix: "platform_api_inventory_seed_resume",
     cases: [
       {
@@ -399,7 +399,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
     ],
   },
   "authoritative-seed-resume-recovery.db.test.ts": {
-    executionUnit: "test:db:3",
+    executionUnit: "test:db:1",
     databaseSuffix: "platform_api_authoritative_seed_resume_recovery",
     cases: [
       {
@@ -413,7 +413,7 @@ export const bootstrapDbEnrollmentManifest = Object.freeze({
     ],
   },
   "settlement-label-postage-deferral.db.test.ts": {
-    executionUnit: "test:db:4",
+    executionUnit: "test:db:2",
     databaseSuffix: "platform_api_settlement_postage_deferral",
     cases: [
       {
