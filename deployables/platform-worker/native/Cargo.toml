@@ -239,6 +239,8 @@ url = { version = "2", optional = true }
 chase-sets-bounded-context-runtime = { path = "../../../infrastructure/bounded-context-runtime/native" }
 chase-sets-identity-founders-cohort-worker = { path = "../../../bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker" }
 chase-sets-platform-runtime = { path = "../../../infrastructure/platform-runtime/native" }
+chase-sets-settlement-liability-runner = { path = "../../../bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner", features = ["native-postgres"], optional = true }
+chase-sets-stripe = { path = "../../../infrastructure/stripe-connect/native", optional = true }
 serde_json = "1"
 
 # A Windows development machine serves the host on owner-only named pipes.
@@ -247,5 +249,3 @@ windows-sys = { version = "0.61", optional = true, features = ["Win32_Foundation
 
 [dev-dependencies]
 chase-sets-event-core-postgres-read-model = { path = "../../../infrastructure/event-core-postgres/native-read-model" }
-chase-sets-settlement-liability-runner = { path = "../../../bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner", features = ["native-postgres"], optional = true }
-chase-sets-stripe = { path = "../../../infrastructure/stripe-connect/native", optional = true }
