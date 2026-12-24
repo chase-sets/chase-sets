@@ -69,7 +69,8 @@ pub(crate) const SELLERS: &str = "SELECT seller_account_id FROM (
 pub(crate) const COHORT: &str = "SELECT seller_account_id AS \"sellerAccountId\", state, disclosure_band AS band, version, policy_version AS \"policyVersion\", entry_effective_at AS \"entryEffectiveAt\", exit_effective_at AS \"exitEffectiveAt\", window_start AS \"windowStart\", window_end AS \"windowEnd\", qualifying_count AS \"qualifyingCount\", qualifying_gross_cents AS \"qualifyingGrossCents\", unclassifiable_count AS \"unclassifiableCount\", next_reevaluation_at AS \"nextReevaluationAt\", updated_at AS \"updatedAt\" FROM platform_operations_seller_compliance_cohorts WHERE seller_account_id = $1 FOR UPDATE";
 pub(crate) const LEDGER: &str = "SELECT DISTINCT ON (kind) kind, transition_version AS version, effective_at, observed_at, policy_version, target_state, target_band FROM platform_operations_seller_compliance_cohort_transitions WHERE seller_account_id = $1 ORDER BY kind, transition_version DESC";
 /// `listSellerCompletedSalesPage` without its pages, and the columns read of them.
-pub(crate) const SALES: &str = "SELECT payment_id, order_id, sale_state, occurred_at, currency_code,
+pub(crate) const SALES: &str =
+    "SELECT payment_id, order_id, sale_state, occurred_at, currency_code,
             shipping_charge_cents, marketplace_sales_fee_cents, seller_item_net_cents,
             refunded_order_total_cents, order_refund_cap_cents, cancelled_at IS NOT NULL,
             capture_anomalies, refund_anomalies, reconciliation_mismatches,
@@ -404,13 +405,13 @@ struct Recorded<'a> {
 
 impl Recorded<'_> {
     /// `writeSellerComplianceCohort`, whose reads the caller has made and locked.
-    async fn write(
-        &self,
-        handler: &Handler<'_>,
-        evaluation: &Evaluation,
-    ) -> Result<bool, Failed> {
-        if self.cohort.is_some_and(|cohort| cohort.updated_at > self.at)
-            || self.ledger.is_some_and(|ledger| ledger.observed_at > self.at)
+    async fn write(&self, handler: &Handler<'_>, evaluation: &Evaluation) -> Result<bool, Failed> {
+        if self
+            .cohort
+            .is_some_and(|cohort| cohort.updated_at > self.at)
+            || self
+                .ledger
+                .is_some_and(|ledger| ledger.observed_at > self.at)
         {
             return Ok(false);
         }
@@ -478,8 +479,16 @@ impl Recorded<'_> {
         for (index, (kind, at)) in transitions.iter().enumerate() {
             let version = step(index + 1)?;
             let id = format!("{}:{version}:{kind}", self.seller);
-            let state = if *kind == window::EXITED { "outside" } else { "member" };
-            let band = if *kind == window::BAND_CHANGED { band } else { "none" };
+            let state = if *kind == window::EXITED {
+                "outside"
+            } else {
+                "member"
+            };
+            let band = if *kind == window::BAND_CHANGED {
+                band
+            } else {
+                "none"
+            };
             let transition: [&(dyn ToSql + Sync); 9] = [
                 &id,
                 &self.seller,
@@ -500,7 +509,11 @@ impl Recorded<'_> {
 fn names(standing: Standing) -> (&'static str, &'static str) {
     (
         if standing.member { "member" } else { "outside" },
-        if standing.disclosed { "disclosure" } else { "none" },
+        if standing.disclosed {
+            "disclosure"
+        } else {
+            "none"
+        },
     )
 }
 

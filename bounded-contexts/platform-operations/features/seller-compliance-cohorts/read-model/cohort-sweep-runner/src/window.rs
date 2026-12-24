@@ -593,7 +593,10 @@ pub fn transitions(
     let kinds = if prior.member != now.member {
         if now.member {
             let band = now.disclosed.then_some((BAND_CHANGED, evaluation.band));
-            [(ENTERED, evaluation.entry)].into_iter().chain(band).collect()
+            [(ENTERED, evaluation.entry)]
+                .into_iter()
+                .chain(band)
+                .collect()
         } else {
             vec![(EXITED, evaluation.exit)]
         }

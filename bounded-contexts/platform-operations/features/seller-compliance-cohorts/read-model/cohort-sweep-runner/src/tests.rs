@@ -1,4 +1,6 @@
-use crate::history::{CREATED, Event, Incomplete, POLICY_KEY, PREFIX, REVISED, Record, Refusal, read, select};
+use crate::history::{
+    CREATED, Event, Incomplete, POLICY_KEY, PREFIX, REVISED, Record, Refusal, read, select,
+};
 use crate::policy::{Decoded, Malformed, Policy, decode};
 use crate::window::*;
 use crate::{Stop, locale_compare};
@@ -55,7 +57,11 @@ fn a_policy_decodes_as_the_incumbent_reads_it() {
         ("qualifyingTransactionCount", json!(1.5), false),
         ("qualifyingTransactionCount", json!("1"), false),
         ("qualifyingGrossCents", json!(300), true),
-        ("qualifyingGrossCents", json!("0000000000000000000000300"), true),
+        (
+            "qualifyingGrossCents",
+            json!("0000000000000000000000300"),
+            true,
+        ),
         ("qualifyingGrossCents", json!("301"), false),
         ("qualifyingGrossCents", json!("-1"), false),
         ("qualifyingGrossCents", json!(-1), false),
@@ -69,16 +75,40 @@ fn a_policy_decodes_as_the_incumbent_reads_it() {
         ("lookbackMonths", json!(61), false),
         ("comparisonIsInclusive", json!(1), false),
         ("saleUnit", json!("order"), false),
-        ("qualifyingGrossBasis", json!("item-gross-plus-shipping"), true),
+        (
+            "qualifyingGrossBasis",
+            json!("item-gross-plus-shipping"),
+            true,
+        ),
         ("refundTreatment", json!("exclude"), false),
-        ("postCaptureCancellationTreatment", json!("exclude-if-fully-refunded"), true),
+        (
+            "postCaptureCancellationTreatment",
+            json!("exclude-if-fully-refunded"),
+            true,
+        ),
         ("mixedLineTreatment", json!(true), false),
-        ("unclassifiableTreatment", json!("count-unclassifiable"), true),
+        (
+            "unclassifiableTreatment",
+            json!("count-unclassifiable"),
+            true,
+        ),
         ("classificationRules", json!([]), false),
         ("classificationRules", json!([[]]), false),
-        ("classificationRules", json!([{ "source": "sku", "value": "card" }]), false),
-        ("classificationRules", json!([{ "source": "productId", "value": "" }]), false),
-        ("classificationRules", json!([{ "source": "gradedCard", "value": "PSA" }]), true),
+        (
+            "classificationRules",
+            json!([{ "source": "sku", "value": "card" }]),
+            false,
+        ),
+        (
+            "classificationRules",
+            json!([{ "source": "productId", "value": "" }]),
+            false,
+        ),
+        (
+            "classificationRules",
+            json!([{ "source": "gradedCard", "value": "PSA" }]),
+            true,
+        ),
     ] {
         let decoded = decode(&with(&[(key, value.clone())]));
         assert_eq!(decoded.is_ok(), reads, "{key} {value}");
@@ -89,7 +119,12 @@ fn a_policy_decodes_as_the_incumbent_reads_it() {
 #[test]
 fn only_an_activated_policy_must_be_whole() {
     let object = raw();
-    for key in object.as_object().unwrap().keys().filter(|key| *key != "activated") {
+    for key in object
+        .as_object()
+        .unwrap()
+        .keys()
+        .filter(|key| *key != "activated")
+    {
         let open = [(key.as_str(), Value::Null)];
         assert_eq!(decode(&with(&open)), Err(Malformed), "{key}");
         let inert = [open[0].clone(), ("activated", json!(false))];
@@ -180,7 +215,15 @@ fn a_history_must_be_whole() {
         &|event| event.payload["status"] = json!("draft"),
         &|event| event.payload["effectiveFrom"] = Value::Null,
         &|event| event.payload["effectiveUntil"] = json!("2025-01-01T00:00:00.000Z"),
-        &|event| drop(event.payload.as_object_mut().unwrap().remove("effectiveUntil")),
+        &|event| {
+            drop(
+                event
+                    .payload
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("effectiveUntil"),
+            )
+        },
         &|event| drop(event.payload.as_object_mut().unwrap().remove("value")),
     ]
     .iter()
@@ -188,7 +231,10 @@ fn a_history_must_be_whole() {
     {
         assert_eq!(one(change), Err(Incomplete), "{index}");
     }
-    let gap = [event(1, "a", 1, 1, json!({})), event(2, "a", 3, 2, json!({}))];
+    let gap = [
+        event(1, "a", 1, 1, json!({})),
+        event(2, "a", 3, 2, json!({})),
+    ];
     assert_eq!(read(gap), Err(Incomplete));
 }
 
@@ -196,10 +242,16 @@ fn history(events: Vec<Event>) -> Vec<Record> {
     read(events).unwrap()
 }
 
+type Chosen = (String, String, Vec<(String, bool)>);
+
 /// The selected event, when its policy took over and those before it, on a day of June 2025.
-fn chosen(records: &[Record], day: i64) -> Option<(String, String, Vec<(String, bool)>)> {
+fn chosen(records: &[Record], day: i64) -> Option<Chosen> {
     let tick = at("2025-06-01T00:00:00.000Z") + (day - 1) * DAY_MS;
-    let known: Vec<Record> = records.iter().filter(|r| r.recorded_at <= tick).cloned().collect();
+    let known: Vec<Record> = records
+        .iter()
+        .filter(|r| r.recorded_at <= tick)
+        .cloned()
+        .collect();
     let selection = select(&known, tick, None).unwrap()?;
     let version: Value = serde_json::from_str(&selection.version).unwrap();
     let short = |at: i64| iso(at).unwrap()[..10].to_owned();
@@ -216,11 +268,25 @@ fn the_first_activation_reaches_back_and_a_revision_does_not() {
     let records = history(vec![
         event(1, "a", 1, 1, json!({ "value": { "activated": false } })),
         event(2, "a", 2, 5, json!({})),
-        event(3, "a", 3, 9, json!({ "effectiveUntil": "2025-06-20T00:00:00.000Z" })),
-        event(4, "a", 4, 9, json!({ "effectiveUntil": "2025-06-15T00:00:00.000Z" })),
+        event(
+            3,
+            "a",
+            3,
+            9,
+            json!({ "effectiveUntil": "2025-06-20T00:00:00.000Z" }),
+        ),
+        event(
+            4,
+            "a",
+            4,
+            9,
+            json!({ "effectiveUntil": "2025-06-15T00:00:00.000Z" }),
+        ),
     ]);
     let picked = |event: &str, from: &str, prior: &[(&str, bool)]| {
-        let prior = prior.iter().map(|(from, active)| ((*from).to_owned(), *active));
+        let prior = prior
+            .iter()
+            .map(|(from, active)| ((*from).to_owned(), *active));
         Some((event.to_owned(), from.to_owned(), prior.collect()))
     };
     assert_eq!(chosen(&records, 2), None);
@@ -241,7 +307,10 @@ fn the_latest_document_wins_and_a_tie_goes_to_the_larger_id() {
     ]);
     assert_eq!(chosen(&records, 1).unwrap().0, "evt_2");
     assert_eq!(chosen(&records, 3).unwrap().0, "evt_3");
-    let odd = history(vec![event(1, "b", 1, 1, json!({})), event(2, "\u{e9}", 1, 1, json!({}))]);
+    let odd = history(vec![
+        event(1, "b", 1, 1, json!({})),
+        event(2, "\u{e9}", 1, 1, json!({})),
+    ]);
     let tick = at("2025-06-02T00:00:00.000Z");
     let refused = Refusal::Stop(Stop::Collation);
     assert_eq!(select(&odd, tick, None).unwrap_err(), refused);
@@ -321,14 +390,20 @@ fn a_seller_enters_discloses_leaves_and_returns() {
     let sales = || vec![sale("2025-05-12", 200), sale("2025-05-10", 100)];
     let entered = found(input(sales(), "2025-05-13T00:00:00.000Z", None));
     assert_eq!(entered.standing, DISCLOSED);
-    assert_eq!((entered.entry, entered.band), (day("2025-05-10"), day("2025-05-12")));
+    assert_eq!(
+        (entered.entry, entered.band),
+        (day("2025-05-10"), day("2025-05-12"))
+    );
     assert_eq!((entered.qualifying, entered.gross), (2, 300));
     let window = (day("2025-04-13").unwrap(), day("2025-05-13").unwrap());
     assert_eq!(entered.window, Some(window));
     // The first sale's own window ends before the run that holds both does.
     assert_eq!(entered.next, day("2025-06-10"));
     let named = transitions(OUTSIDE, None, &entered, at("2025-05-13T00:00:00.000Z"));
-    let dated = [(ENTERED, entered.entry.unwrap()), (BAND_CHANGED, entered.band.unwrap())];
+    let dated = [
+        (ENTERED, entered.entry.unwrap()),
+        (BAND_CHANGED, entered.band.unwrap()),
+    ];
     assert_eq!(named, Ok(dated.to_vec()));
 
     let previous = Previous {
@@ -338,10 +413,16 @@ fn a_seller_enters_discloses_leaves_and_returns() {
         transition: day("2025-05-12"),
     };
     let lowered = found(input(sales(), "2025-06-11T00:00:00.000Z", Some(previous)));
-    assert_eq!((lowered.standing, lowered.entry), (MEMBER, day("2025-05-10")));
+    assert_eq!(
+        (lowered.standing, lowered.entry),
+        (MEMBER, day("2025-05-10"))
+    );
     assert_eq!(lowered.band, day("2025-06-10").map(|at| at + 1));
     let left = found(input(sales(), "2025-07-01T00:00:00.000Z", Some(previous)));
-    assert_eq!((left.standing, left.entry, left.next), (OUTSIDE, None, None));
+    assert_eq!(
+        (left.standing, left.entry, left.next),
+        (OUTSIDE, None, None)
+    );
     assert_eq!(left.exit, day("2025-06-12").map(|at| at + 1));
 
     // A return is dated at the sale that brought it about, after the exit.
@@ -355,7 +436,10 @@ fn a_seller_enters_discloses_leaves_and_returns() {
     };
     let back = found(input(back, "2025-08-04T00:00:00.000Z", Some(outside)));
     assert_eq!(back.standing, DISCLOSED);
-    assert_eq!((back.entry, back.band), (day("2025-08-03"), day("2025-08-03")));
+    assert_eq!(
+        (back.entry, back.band),
+        (day("2025-08-03"), day("2025-08-03"))
+    );
     // The incumbent dates nothing without an instant to look after.
     let undated = Previous {
         entry: None,
@@ -395,7 +479,10 @@ fn a_sale_counts_as_the_policy_treats_it() {
     assert_eq!(counted(&shipping, &|_| {}), (1, 150, 0));
     let refunds = [("refundTreatment", json!("count-refunded"))];
     assert_eq!(counted(&refunds, &refunded), (1, 100, 0));
-    let part = [("postCaptureCancellationTreatment", json!("exclude-if-fully-refunded"))];
+    let part = [(
+        "postCaptureCancellationTreatment",
+        json!("exclude-if-fully-refunded"),
+    )];
     assert_eq!(counted(&part, &cancelled), (1, 100, 0));
     let mix = [("mixedLineTreatment", json!("count-mixed"))];
     assert_eq!(counted(&mix, &mixed), (1, 100, 0));
@@ -409,22 +496,77 @@ fn a_sale_counts_as_the_policy_treats_it() {
 #[test]
 fn a_rule_matches_a_line_as_the_incumbent_s_does() {
     for (source, value, line, matches) in [
-        ("catalogItemId", "card", json!({ "catalogItemId": "card" }), true),
-        ("catalogItemId", "card", json!({ "productId": "card" }), false),
-        ("selectedOptionId", "opt", json!({ "selectedOptions": ["a", "opt"] }), true),
-        ("selectedOptionId", "opt", json!({ "selectedOptions": [{ "optionId": "opt" }] }), true),
-        ("selectedOptionId", "opt", json!({ "selectedOptions": [{ "id": "opt" }] }), true),
-        ("selectedOptionId", "opt", json!({ "selectedOptions": [{ "value": "opt" }] }), true),
-        ("selectedOptionId", "opt", json!({ "selectedOptions": [null, 1, []] }), false),
-        ("selectedOptionId", "opt", json!({ "selectedOptions": "opt" }), false),
+        (
+            "catalogItemId",
+            "card",
+            json!({ "catalogItemId": "card" }),
+            true,
+        ),
+        (
+            "catalogItemId",
+            "card",
+            json!({ "productId": "card" }),
+            false,
+        ),
+        (
+            "selectedOptionId",
+            "opt",
+            json!({ "selectedOptions": ["a", "opt"] }),
+            true,
+        ),
+        (
+            "selectedOptionId",
+            "opt",
+            json!({ "selectedOptions": [{ "optionId": "opt" }] }),
+            true,
+        ),
+        (
+            "selectedOptionId",
+            "opt",
+            json!({ "selectedOptions": [{ "id": "opt" }] }),
+            true,
+        ),
+        (
+            "selectedOptionId",
+            "opt",
+            json!({ "selectedOptions": [{ "value": "opt" }] }),
+            true,
+        ),
+        (
+            "selectedOptionId",
+            "opt",
+            json!({ "selectedOptions": [null, 1, []] }),
+            false,
+        ),
+        (
+            "selectedOptionId",
+            "opt",
+            json!({ "selectedOptions": "opt" }),
+            false,
+        ),
         ("gradedCard", "graded", json!({ "gradedCard": {} }), true),
         ("gradedCard", "true", json!({ "gradedCard": 0 }), true),
-        ("gradedCard", "graded", json!({ "gradedCard": false }), false),
+        (
+            "gradedCard",
+            "graded",
+            json!({ "gradedCard": false }),
+            false,
+        ),
         ("gradedCard", "graded", json!({ "gradedCard": null }), false),
         ("gradedCard", "graded", json!({}), false),
         ("gradedCard", "PSA", json!({ "gradedCard": "PSA" }), true),
-        ("gradedCard", "PSA", json!({ "gradedCard": { "gradingCompany": "PSA" } }), true),
-        ("gradedCard", "PSA", json!({ "gradedCard": { "gradingCompany": "BGS" } }), false),
+        (
+            "gradedCard",
+            "PSA",
+            json!({ "gradedCard": { "gradingCompany": "PSA" } }),
+            true,
+        ),
+        (
+            "gradedCard",
+            "PSA",
+            json!({ "gradedCard": { "gradingCompany": "BGS" } }),
+            false,
+        ),
         ("gradedCard", "PSA", json!({ "gradedCard": true }), false),
         ("productId", "card", json!("card"), false),
     ] {
@@ -433,7 +575,11 @@ fn a_rule_matches_a_line_as_the_incumbent_s_does() {
         let mut input = input(vec![sale], "2025-05-13T00:00:00.000Z", None);
         let rules = json!([{ "source": source, "value": value }]);
         input.policy = policy(&[("classificationRules", rules)]);
-        assert_eq!(found(input).qualifying == 1, matches, "{source} {value} {line}");
+        assert_eq!(
+            found(input).qualifying == 1,
+            matches,
+            "{source} {value} {line}"
+        );
     }
 }
 
@@ -458,13 +604,19 @@ fn a_transition_is_dated_in_order_after_the_ledger_s_last() {
         (Some(2), Some(1), None),
         (Some(1), Some(2), Some(1)),
     ] {
-        assert_eq!(transitions(OUTSIDE, ledger, &evaluation(entry, band), 8), refused);
+        assert_eq!(
+            transitions(OUTSIDE, ledger, &evaluation(entry, band), 8),
+            refused
+        );
     }
     let both = transitions(OUTSIDE, Some(1), &evaluation(Some(2), Some(2)), 2);
     assert_eq!(both, Ok(vec![(ENTERED, 2), (BAND_CHANGED, 2)]));
     let band = transitions(MEMBER, Some(1), &evaluation(None, Some(2)), 2);
     assert_eq!(band, Ok(vec![(BAND_CHANGED, 2)]));
-    assert_eq!(transitions(DISCLOSED, Some(9), &evaluation(None, None), 2), Ok(vec![]));
+    assert_eq!(
+        transitions(DISCLOSED, Some(9), &evaluation(None, None), 2),
+        Ok(vec![])
+    );
 }
 
 fn fnv(text: &str) -> u64 {
@@ -510,7 +662,9 @@ fn the_port_follows_the_incumbent_files() {
         ),
         (
             "policy-history-reader.ts",
-            include_str!("../../../../../../../infrastructure/platform-policy/policy-history-reader.ts"),
+            include_str!(
+                "../../../../../../../infrastructure/platform-policy/policy-history-reader.ts"
+            ),
             0x8505_1824_bfbd_ebe0,
         ),
     ] {
@@ -551,7 +705,11 @@ mod sql {
         let shared = |sql: &str| {
             let from = sql.find("FROM platform_operations_seller_compliance_sales\n     WHERE seller_account_id = $1").unwrap();
             let lines = sql[from..].split('\n').map(str::trim);
-            lines.take(7).filter(|line| !line.contains("$4")).map(str::to_owned).collect::<Vec<_>>()
+            lines
+                .take(7)
+                .filter(|line| !line.contains("$4"))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
         };
         let page = shared(&sales);
         assert_eq!(shared(SALES), page[..shared(SALES).len()]);
@@ -572,7 +730,10 @@ mod sql {
         assert!(schedule.valid());
         assert!(schedule.name.starts_with(schedule.target));
         let worker = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
-        assert!(worker.contains(&format!("createScheduledJobRunner(\"{}\", 60_000,", schedule.name)));
+        assert!(worker.contains(&format!(
+            "createScheduledJobRunner(\"{}\", 60_000,",
+            schedule.name
+        )));
         assert_eq!(INTERVAL_MS, 60_000);
         assert!(worker.contains("runTick({ limit: 100 })"));
     }

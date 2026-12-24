@@ -146,7 +146,10 @@ impl Case<'_> {
             }
         };
         Some(Input {
-            sales: list("sales")?.iter().map(|s| Case(s).sale()).collect::<Option<_>>()?,
+            sales: list("sales")?
+                .iter()
+                .map(|s| Case(s).sale())
+                .collect::<Option<_>>()?,
             policy: self.policy("policy")??,
             revision: self.at("revisionEffectiveAt")?,
             prior: list("priorPolicies")?
@@ -191,13 +194,18 @@ impl Case<'_> {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
     let mut input = Vec::new();
-    io::stdin().take(LARGEST as u64 + 1).read_to_end(&mut input)?;
+    io::stdin()
+        .take(LARGEST as u64 + 1)
+        .read_to_end(&mut input)?;
     let data: Option<Value> = (input.len() <= LARGEST)
         .then(|| serde_json::from_slice(&input).ok())
         .flatten();
     let receipt = match data {
         Some(Value::Array(cases)) => cases.iter().map(|case| Case(case).evaluated()).collect(),
-        Some(data) => probe(&data).await.unwrap_or_else(|| "fixture refused".into()).into(),
+        Some(data) => probe(&data)
+            .await
+            .unwrap_or_else(|| "fixture refused".into())
+            .into(),
         None => Value::from("fixture refused"),
     };
     serde_json::to_writer(io::stdout().lock(), &receipt)?;

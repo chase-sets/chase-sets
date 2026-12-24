@@ -124,7 +124,11 @@ pub fn read(events: impl IntoIterator<Item = Event>) -> Result<Vec<Record>, Inco
         let from = from.ok_or(Incomplete)?;
         let until = match payload.get("effectiveUntil").ok_or(Incomplete)? {
             Value::Null => None,
-            until => Some(date(until).filter(|until| *until > from).ok_or(Incomplete)?),
+            until => Some(
+                date(until)
+                    .filter(|until| *until > from)
+                    .ok_or(Incomplete)?,
+            ),
         };
         let value = payload.get("value").ok_or(Incomplete)?.clone();
         let last = versions.insert(document.clone(), event.version);
@@ -195,9 +199,10 @@ pub fn select(
     let mut records: Vec<&Record> = last.into_values().collect();
     records.sort_by_key(|record| record.position);
     // The first activation admits the approved history from its own start.
-    let first = records.iter().copied().find(|record| {
-        record.active && record.value.get("activated") != Some(&Value::Bool(false))
-    });
+    let first = records
+        .iter()
+        .copied()
+        .find(|record| record.active && record.value.get("activated") != Some(&Value::Bool(false)));
     let starts_at = |record: &Record| match first {
         Some(first) if first.event == record.event => record.from,
         _ => record.starts_at(),
@@ -239,13 +244,15 @@ pub fn select(
     for at in boundaries {
         let record = selected_at(at).map_err(Refusal::Stop)?;
         let event = |record: Option<&Record>| record.map(|record| record.event.clone());
-        if timeline.last().is_none_or(|last| event(last.1) != event(record)) {
+        if timeline
+            .last()
+            .is_none_or(|last| event(last.1) != event(record))
+        {
             timeline.push((at, record));
         }
     }
-    let read = |record: &Record| {
-        decode(&record.value).map_err(|_| Refusal::Decode(record.identity()))
-    };
+    let read =
+        |record: &Record| decode(&record.value).map_err(|_| Refusal::Decode(record.identity()));
     let selected = selected_at(tick).map_err(Refusal::Stop)?;
     let current = selected.map(|r| Ok((r, read(r)?))).transpose()?;
     let revision = timeline.pop().map(|segment| segment.0);
@@ -259,7 +266,9 @@ pub fn select(
     let (Some(policy), Some(revision)) = (decoded.policy, revision) else {
         return Ok(None);
     };
-    let lookbacks = prior.iter().filter_map(|(_, d)| d.as_ref()?.lookback_months);
+    let lookbacks = prior
+        .iter()
+        .filter_map(|(_, d)| d.as_ref()?.lookback_months);
     let longest = lookbacks.fold(policy.lookback_months, i64::max);
     Ok(Some(Selection {
         version: record.identity(),
