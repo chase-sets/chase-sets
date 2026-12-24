@@ -9,6 +9,8 @@ const methods = {
   createItem: "item-create",
   adjustItem: "item-adjust",
   reduceItem: "item-adjust",
+  readIntakeCards: "item-read",
+  intakeStock: "stock-intake",
   ensureListingStock: "listing-stock-ensure",
   recordOfflineSale: "item-adjust",
   createHold: "hold-create",

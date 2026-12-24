@@ -31,6 +31,15 @@ describe("issue-7169-c1-boundary-recovery: production composition", () => {
           context,
         ),
       () =>
+        services.items.intakeStock(
+          {
+            accountId: "acc_test" as never,
+            storageLocationId: "loc_test",
+            lines: [{ catalogItemId: "cat_test", selectedOptions: [], quantity: 1 }],
+          },
+          context,
+        ),
+      () =>
         services.items.ensureListingStock(
           { accountId: "acc_test" as never, catalogItemId: "cat_test", selectedOptions: [], quantity: 1 },
           context,

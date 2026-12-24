@@ -1,10 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createTestDatabaseSnapshot,
+  type TestDatabaseSnapshot,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import {
   bootstrapContextDatabase,
@@ -33,7 +30,6 @@ import {
 import type { PromotionAliasCandidate } from "../../../features/source-observations/api/provider-promotion-alias-planner";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
-const catalogContextNames = ["catalog"] as const;
 
 function requireDatabaseBaseUrl(): string {
   if (!databaseBaseUrl) {
@@ -50,6 +46,7 @@ const context: EventStoreContext = {
   },
 };
 
+let snapshot: TestDatabaseSnapshot | undefined;
 let pool: PgTransactionalPool;
 let services: CatalogServices;
 let subscriptionRunners: ReturnType<typeof resolveModuleSubscriptions>;
@@ -90,19 +87,16 @@ async function proposeAndDrain(candidate: CatalogAliasCandidate, actor = "usr_1"
 
 describe("Catalog Alias persistence (DB-backed)", () => {
   beforeAll(async () => {
-    const databaseUrls = createMultiContextTestDatabaseUrls(
+    snapshot = await createTestDatabaseSnapshot(
       requireDatabaseBaseUrl(),
-      catalogContextNames,
+      "catalog",
       "catalog_alias_persistence",
+      (fresh) => bootstrapContextDatabase(catalogModule, fresh),
     );
-    await ensureMultiContextTestDatabases(requireDatabaseBaseUrl(), databaseUrls);
-    const pools = createMultiContextTestPools(databaseUrls);
-    pool = pools.catalog;
   });
 
   beforeEach(async () => {
-    await resetMultiContextTestSchemas({ catalog: pool });
-    await bootstrapContextDatabase(catalogModule, pool);
+    pool = await snapshot!.restore();
     services = createCatalogServices(pool);
     subscriptionRunners = resolveModuleSubscriptions([
       {
@@ -116,7 +110,7 @@ describe("Catalog Alias persistence (DB-backed)", () => {
   });
 
   afterAll(async () => {
-    await closeMultiContextTestPools({ catalog: pool });
+    await snapshot?.close();
   });
 
   it("persists source-observation alias candidates idempotently by hash", async () => {
