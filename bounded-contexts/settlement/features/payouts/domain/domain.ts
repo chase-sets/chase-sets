@@ -92,6 +92,8 @@ export type RecordPayoutProviderReferencesCommand = Readonly<{
 
 export type CompletePayoutCommand = Readonly<{
   type: "CompletePayout";
+  /** The provider payout reported as paid. Recorded when none is on record; another one than on record is refused. */
+  providerPayoutReference?: string | null;
   providerStatus?: string | null;
   completedAt: string;
 }>;
@@ -196,6 +198,8 @@ export type PayoutEvent =
   | PayoutCompletedEvent
   | PayoutFailedEvent;
 
+export const PAYOUT_COMPLETION_NAMES_ANOTHER_PROVIDER_PAYOUT = "This completion names another provider payout.";
+
 export const decidePayout: AggregateDecider<PayoutState, PayoutCommand, PayoutEvent> = (state, command) => {
   switch (command.type) {
     case "RequestPayout": {
@@ -295,14 +299,37 @@ export const decidePayout: AggregateDecider<PayoutState, PayoutCommand, PayoutEv
       assert(state.requestedAmount !== null, "Payout must include a requested amount before completion.");
       assert(state.feeAmount !== null, "Payout must include a fee amount before completion.");
       assert(state.netAmount !== null, "Payout must include a net amount before completion.");
+      const completedAt = ensureIsoTimestamp(command.completedAt, "Payout completion must record a timestamp.");
+      const reported = normalizeOptionalText(command.providerPayoutReference);
+      assert(
+        reported === null || state.providerPayoutReference === null || reported === state.providerPayoutReference,
+        PAYOUT_COMPLETION_NAMES_ANOTHER_PROVIDER_PAYOUT,
+      );
+      // A bank return names the provider payout, so a paid payout keeps the one it was paid with.
+      const reference: PayoutEvent[] =
+        reported !== null && state.providerPayoutReference === null
+          ? [
+              {
+                type: "settlement.payout.provider-references-recorded",
+                data: {
+                  payoutId: state.payoutId,
+                  providerTransferReference: null,
+                  providerPayoutReference: reported,
+                  providerStatus: null,
+                  recordedAt: completedAt,
+                },
+              },
+            ]
+          : [];
       if (state.status === "completed") {
-        return [];
+        return reference;
       }
       assert(
         state.status === "requested" || state.status === "in-transit",
         "Only requested or in-transit payouts can complete.",
       );
       return [
+        ...reference,
         {
           type: "settlement.payout.completed",
           data: {
@@ -314,7 +341,7 @@ export const decidePayout: AggregateDecider<PayoutState, PayoutCommand, PayoutEv
             feeAmount: state.feeAmount,
             netAmount: state.netAmount,
             notificationEmail: state.notificationEmail,
-            completedAt: ensureIsoTimestamp(command.completedAt, "Payout completion must record a timestamp."),
+            completedAt,
           },
         },
       ];

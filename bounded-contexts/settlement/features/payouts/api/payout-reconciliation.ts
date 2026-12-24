@@ -104,6 +104,7 @@ export function createPayoutReconciliation(
     | "commandHandler"
     | "recordOperation"
     | "recordPayoutProviderReferences"
+    | "completePayoutFromProvider"
     | "loadCommittedPayoutFunds"
     | "failPayoutAndReverseWallet"
   >,
@@ -112,6 +113,7 @@ export function createPayoutReconciliation(
     commandHandler,
     recordOperation,
     recordPayoutProviderReferences,
+    completePayoutFromProvider,
     loadCommittedPayoutFunds,
     failPayoutAndReverseWallet,
   } = primitives;
@@ -155,25 +157,17 @@ export function createPayoutReconciliation(
         });
         return { received: true, ignored: true };
       }
-      const completedAt = new Date().toISOString();
-      const result = await commandHandler({
-        streamId: `settlement.payout-${payout.payout_id}`,
-        command: {
-          type: "CompletePayout",
+      const completion = await completePayoutFromProvider(
+        {
+          payoutId: payout.payout_id,
+          accountId: payout.account_id,
+          providerPayoutReference: params.providerPayoutReference,
           providerStatus: providerPayout.providerStatus,
-          completedAt,
+          completedAt: new Date().toISOString(),
         },
         context,
-      });
-      if (result.newEvents.length > 0) {
-        await recordOperation({
-          kind: "payout-completed",
-          accountId: payout.account_id,
-          payoutId: payout.payout_id,
-          providerPayoutReference: params.providerPayoutReference,
-        });
-      }
-      return { received: true, ignored: result.newEvents.length === 0 };
+      );
+      return { received: true, ignored: !completion.changed };
     }
 
     if (["failed", "canceled", "cancelled"].includes(providerPayout.providerStatus)) {
@@ -444,17 +438,17 @@ export function createPayoutReconciliation(
       );
 
       if (["paid", "succeeded", "completed"].includes(providerPayout.providerStatus)) {
-        const completedAt = new Date().toISOString();
-        const result = await commandHandler({
-          streamId: `settlement.payout-${payout.payout_id}`,
-          command: {
-            type: "CompletePayout",
+        const completion = await completePayoutFromProvider(
+          {
+            payoutId: payout.payout_id,
+            accountId: payout.account_id,
+            providerPayoutReference: providerPayout.providerPayoutReference,
             providerStatus: providerPayout.providerStatus,
-            completedAt,
+            completedAt: new Date().toISOString(),
           },
           context,
-        });
-        return { received: true, ignored: result.newEvents.length === 0 };
+        );
+        return { received: true, ignored: !completion.changed };
       }
 
       const result = await commandHandler({

@@ -175,6 +175,74 @@ describe("settlement payout domain", () => {
     },
   );
 
+  describe("completion that names its provider payout", () => {
+    const at = "2026-04-02T00:01:00.000Z";
+    const step = (state: typeof initialPayoutState, command: Parameters<typeof decidePayout>[1]) =>
+      decidePayout(state, command).reduce(evolvePayout, state);
+    const requested = () =>
+      step(initialPayoutState, {
+        type: "RequestPayout",
+        payoutId: "pyo_1" as never,
+        accountId: "acc_seller" as never,
+        requestedAmount: "25.00",
+        feeAmount: "1.00",
+        netAmount: "24.00",
+        currencyCode: "usd",
+        requestedAt: "2026-04-02T00:00:00.000Z",
+      });
+    const complete = (state: typeof initialPayoutState, providerPayoutReference: string | null) =>
+      decidePayout(state, { type: "CompletePayout", providerPayoutReference, completedAt: at });
+
+    it("records a provider payout that was not on record before it completes", () => {
+      const events = complete(requested(), "po_1");
+
+      expect(events.map((event) => event.type)).toEqual([
+        "settlement.payout.provider-references-recorded",
+        "settlement.payout.completed",
+      ]);
+      const completed = events.reduce(evolvePayout, requested());
+      expect(completed).toMatchObject({ status: "completed", providerPayoutReference: "po_1" });
+      // The bank can now return it.
+      expect(
+        decidePayout(completed, { type: "FailPayout", providerPayoutReference: "po_1", failedAt: at }),
+      ).toMatchObject([{ type: "settlement.payout.failed" }]);
+    });
+
+    it("records the provider payout of a payout that completed without one", () => {
+      const completed = step(requested(), { type: "CompletePayout", completedAt: at });
+      expect(completed.providerPayoutReference).toBeNull();
+
+      const events = complete(completed, "po_1");
+
+      expect(events).toMatchObject([
+        {
+          type: "settlement.payout.provider-references-recorded",
+          data: { providerPayoutReference: "po_1", providerTransferReference: null },
+        },
+      ]);
+      const recorded = events.reduce(evolvePayout, completed);
+      expect(recorded).toMatchObject({ status: "completed", providerPayoutReference: "po_1" });
+      expect(complete(recorded, "po_1")).toEqual([]);
+    });
+
+    it.each(["requested", "completed"] as const)(
+      "does not complete for another provider payout than the one on record (%s)",
+      (status) => {
+        let state = step(requested(), {
+          type: "RecordPayoutProviderReferences",
+          providerPayoutReference: "po_1",
+          recordedAt: at,
+        });
+        if (status === "completed") state = step(state, { type: "CompletePayout", completedAt: at });
+
+        expect(() => complete(state, "po_other")).toThrow("This completion names another provider payout.");
+        expect(complete(state, null).map((event) => event.type)).toEqual(
+          status === "completed" ? [] : ["settlement.payout.completed"],
+        );
+      },
+    );
+  });
+
   it("rejects completion after failure", () => {
     const failedState = [
       {

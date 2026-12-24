@@ -29,6 +29,7 @@ import {
 import {
   decidePayout,
   evolvePayout,
+  PAYOUT_COMPLETION_NAMES_ANOTHER_PROVIDER_PAYOUT,
   payoutMonthStreamId,
   planPayoutMonthFailure,
   type PayoutCommand,
@@ -234,6 +235,61 @@ export function createPayoutPrimitives(
       version: result.version,
       payout: requirePayoutSnapshot(result.state, result.version),
     };
+  }
+
+  /**
+   * Completes a payout the provider reports paid, keeping the provider payout it was paid with. A report that names
+   * another provider payout than the one on record changes nothing and goes to review.
+   */
+  async function completePayoutFromProvider(
+    params: Readonly<{
+      payoutId: string;
+      accountId: string;
+      providerPayoutReference: string;
+      providerStatus?: string | null;
+      completedAt: string;
+      providerEventId?: string;
+      occurredAt?: string;
+    }>,
+    context: EventStoreContext,
+  ): Promise<{ changed: boolean; needsReview: boolean }> {
+    const operation = {
+      accountId: params.accountId,
+      payoutId: params.payoutId,
+      providerPayoutReference: params.providerPayoutReference,
+      ...(params.providerEventId ? { providerEventId: params.providerEventId } : {}),
+      ...(params.occurredAt ? { occurredAt: params.occurredAt } : {}),
+    };
+    let result;
+    try {
+      result = await commandHandler({
+        streamId: `settlement.payout-${params.payoutId}`,
+        command: {
+          type: "CompletePayout",
+          providerPayoutReference: params.providerPayoutReference,
+          providerStatus: params.providerStatus ?? null,
+          completedAt: params.completedAt,
+        },
+        context,
+      });
+    } catch (error) {
+      if (
+        !(error instanceof SettlementDomainError) ||
+        error.message !== PAYOUT_COMPLETION_NAMES_ANOTHER_PROVIDER_PAYOUT
+      ) {
+        throw error;
+      }
+      await recordOperation({
+        ...operation,
+        kind: "payout-review-required",
+        reason: "Provider reports another payout paid for this payout; operator review is required.",
+      });
+      return { changed: false, needsReview: true };
+    }
+    if (result.newEvents.some((event) => event.type === "settlement.payout.completed")) {
+      await recordOperation({ ...operation, kind: "payout-completed" });
+    }
+    return { changed: result.newEvents.length > 0, needsReview: false };
   }
 
   async function getCommittedPayoutLedgerEntry(accountId: string, ledgerEntryId: LedgerEntryId) {
@@ -581,6 +637,7 @@ export function createPayoutPrimitives(
     ...aggregates,
     recordOperation,
     recordPayoutProviderReferences,
+    completePayoutFromProvider,
     loadCommittedPayoutFunds,
     requireAtomicPayoutAppend,
     activePayoutBaselineIds,
