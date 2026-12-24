@@ -101,6 +101,11 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "platform-operations",
     intervalKey: "supportRequestDeadlineSweepIntervalMs",
   }),
+  // Channels: pauses a connection whose connector has stopped polling and lets it go on once it polls again.
+  "channels.connector-liveness-sweep": Object.freeze({
+    targetContextName: "channels",
+    intervalKey: "channelsConnectorLivenessSweepIntervalMs",
+  }),
   // Every context and the control plane: deletes the rows each no longer keeps.
   // It runs hourly, as DEFAULT_RETENTION_SWEEP_RUNNER_INTERVAL_MS has it.
   "retention-sweeps": Object.freeze({
