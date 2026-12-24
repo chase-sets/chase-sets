@@ -733,6 +733,7 @@
     "hold_hint": "Stock on hold can’t be sold until you release it.",
     "count_one": "{count} item",
     "count_other": "{count} items",
+    "expires_in_days": "Expires in {count} days",
     "why_order_cancelled": "The order was cancelled",
     "why_checkout_cancelled": "The buyer left checkout",
     "why_checkout_expired": "The buyer ran out of time at checkout",

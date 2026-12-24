@@ -110,17 +110,17 @@ fn when(t: InventoryMsg, at: &str) -> String {
 }
 
 /// How long an active hold has left (`countdownLabel`), as of this answer.
-fn countdown(t: InventoryMsg, expires: &str) -> Option<String> {
+fn countdown(t: InventoryMsg, p: Pilot, expires: &str) -> Option<String> {
     let at = parse_timestamp(expires)?;
     let left = at.duration_since(SystemTime::now()).unwrap_or(Duration::ZERO);
     if left.is_zero() {
         return Some(t.item_expired().to_owned());
     }
     let minutes = left.as_secs().div_ceil(60);
-    Some(if minutes < 60 {
-        t.item_expires_in_minutes(minutes).to_string()
-    } else {
-        t.item_expires_in_hours(minutes.div_ceil(60)).to_string()
+    Some(match minutes {
+        0..60 => t.item_expires_in_minutes(minutes).to_string(),
+        60..2880 => t.item_expires_in_hours(minutes.div_ceil(60)).to_string(),
+        _ => p.inventory_expires_in_days(minutes.div_ceil(1440)).to_string(),
     })
 }
 
@@ -500,7 +500,7 @@ fn HoldCard<'a>(
     let active = hold.status == "active";
     let order = source_order(hold.source_ref.as_ref());
     let own = said(t, p, &hold.reason);
-    let left = if active { hold.expires_at.as_deref().and_then(|at| countdown(t, at)) } else { None };
+    let left = if active { hold.expires_at.as_deref().and_then(|at| countdown(t, p, at)) } else { None };
     html! {
         <li
             data-active={active.then_some("")}
@@ -525,19 +525,21 @@ fn HoldCard<'a>(
                 if let Some(left) = &left {
                     <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>{left}</span>
                 }
-                if let Some(order) = order {
+            </p>
+            if let Some(notes) = hold.notes.as_deref().filter(|n| !n.trim().is_empty()) {
+                <p>{notes}</p>
+            }
+            <p class={Hint}>{format!("{}{}", t.item_created(), when(t, &hold.created_at))}</p>
+            if let Some(order) = order {
+                <p class={Row}>
                     <a
                         class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }}
                         href={url::Sale { id: order, after: Default::default() }}
                     >
                         {t.item_view_order(order)}
                     </a>
-                }
-            </p>
-            if let Some(notes) = hold.notes.as_deref().filter(|n| !n.trim().is_empty()) {
-                <p>{notes}</p>
+                </p>
             }
-            <p class={Hint}>{format!("{}{}", t.item_created(), when(t, &hold.created_at))}</p>
             if active && hold.purpose == "manual" && screen.can_manage {
                 <ReleaseForm t={t} m={m} viewer={viewer} screen={screen} hold={&hold.hold_id} drafts={drafts} />
             }
