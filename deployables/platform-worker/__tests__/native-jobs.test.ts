@@ -131,6 +131,7 @@ describe("native scheduled jobs", () => {
       customerFeedbackAttentionTeamRecipientUserIds: ["usr_a", "usr_b"],
       supportRequestDeadlineSweepIntervalMs: null,
       channelsConnectorLivenessSweepIntervalMs: null,
+      gmvReconciliationIntervalMs: null,
     };
     expect(nativeJobSchedules([RESTORES, STARTS], intervals)).toEqual([{ name: RESTORES, intervalMs: 60_000 }]);
     const at = (interval: number) =>

@@ -4738,6 +4738,7 @@ pub struct ShipmentList {
 pub struct ShipmentCard {
     pub shipment_id: String,
     pub display_reference: String,
+    pub seller_display_name: Option<String>,
     pub tracking_identifier: Option<String>,
     pub status: String,
     pub total_quantity: u64,

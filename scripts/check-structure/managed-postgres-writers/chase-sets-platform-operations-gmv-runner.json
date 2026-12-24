@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/platform-operations/features/insights-dashboards/read-model/gmv-reconciliation-runner",
+  "holds": "The GMV reconciliation runner holds the insert of one reconciliation run and the two monthly totals it compares, and binds the job to the shared runner.",
+  "manifest": "ce55117e7857def24f6ee2b5d9e2e623bde1cfd6b1f71210e1c0c8c099dfbff6",
+  "consumers": {
+    "examples/platform_operations_gmv_reconciliation_runner_parity.rs": "46f6a78e558e756e17636d6b10809e48d0edfd380fdf8dfcf7e16e7773924232",
+    "src/lib.rs": "475135908ea83f5a28df06766930efb4d89d001e5871f0d7e80a0ad017807ef3",
+    "src/postgres.rs": "fee7f10b5dbdb1637080609b0433f4b0bc7fbacb6d1cc4554a0029d64b570369",
+    "src/tests.rs": "6175ea6af1951ab60943eee2e3aa92e64080ff1801e865f53971735e32633ab1"
+  }
+}
