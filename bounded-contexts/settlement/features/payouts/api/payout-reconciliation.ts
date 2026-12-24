@@ -237,21 +237,25 @@ export function createPayoutReconciliation(
     context: EventStoreContext,
   ): Promise<{ received: boolean; ignored: boolean }> {
     const operations = await listSettlementProviderOperationsForPayout(deps.db, payout.payout_id);
+    const transferOperation = providerOperationByKind(operations, "platform-transfer-create");
     const providerTransferReference =
-      payout.provider_transfer_reference ??
-      providerOperationByKind(operations, "platform-transfer-create")?.provider_object_reference ??
-      null;
-    if (providerTransferReference) {
+      payout.provider_transfer_reference ?? transferOperation?.provider_object_reference ?? null;
+    const requireReview = async (reason: string) => {
       await recordOperation({
-        kind: "money-movement-webhook-ignored",
+        kind: "payout-review-required",
         accountId: payout.account_id,
         payoutId: payout.payout_id,
         providerTransferReference,
-        reason: "A transfer is on record for a payout that failed or was never debited; operator review is required.",
+        reason,
       });
       return { received: true, ignored: true };
+    };
+    const alreadySettled = funds.status === "failed" && !funds.heldByWallet;
+    // A transfer without a reference may still have gone through, so its money is not given back here.
+    if (providerTransferReference || (transferOperation && !alreadySettled)) {
+      return requireReview("A payout that must not be sent has a transfer on record.");
     }
-    if (funds.status === "failed" && !funds.heldByWallet) {
+    if (alreadySettled) {
       return { received: true, ignored: true };
     }
 
@@ -268,6 +272,9 @@ export function createPayoutReconciliation(
       },
       context,
     );
+    if ((await loadCommittedPayoutFunds(payout.payout_id, payout.account_id)).heldByWallet) {
+      return requireReview("A failed payout still holds wallet money that could not be matched to its debit.");
+    }
     return { received: true, ignored: false };
   }
 

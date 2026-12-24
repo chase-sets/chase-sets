@@ -990,6 +990,24 @@ export function createPayoutRequestLifecycle(
         };
       }
 
+      // Reconciliation may have closed this payout if the request stalled, so check again before money leaves.
+      // A refund always records the failure first.
+      if ((await repository.load(`settlement.payout-${payoutId}`)).state.status !== "requested") {
+        const closed = await failPayoutAndReverseWallet(
+          {
+            payoutId,
+            accountId: params.accountId,
+            failureReason: "Payout was not sent.",
+            providerStatus: "failed",
+            netAmount,
+            feeAmount,
+            currencyCode,
+          },
+          context,
+        );
+        return { payoutId, version: closed.version, payout: closed.payout };
+      }
+
       const transferIdempotencyKey = `settlement:payout:${payoutId}:transfer`;
       const transferOperationKey = `payout:${payoutId}:transfer`;
       await recordSettlementProviderOperationPending(deps.db, {
