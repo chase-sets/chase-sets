@@ -244,9 +244,20 @@ describe("seller channel picks", () => {
         inputs.map((product) => ({ ...product, condition: "", printing, language })),
       );
     variant("", "");
-    expect(await (await app().request(base + "/ready")).json()).toMatchObject({ orderCount: 1, blockedCount: 0 });
+    expect(await (await app().request(base + "/ready")).json()).toMatchObject({
+      orderCount: 1,
+      readyCount: 1,
+      readyQuantity: 2,
+      blockedCount: 0,
+    });
+    // One order is never both ready and waiting for a fix.
     variant(null, "");
-    expect(await (await app().request(base + "/ready")).json()).toMatchObject({ blockedCount: 1 });
+    expect(await (await app().request(base + "/ready")).json()).toMatchObject({
+      orderCount: 1,
+      readyCount: 0,
+      readyQuantity: 0,
+      blockedCount: 1,
+    });
     variant("", null);
     expect(await (await app().request(base + "/ready")).json()).toMatchObject({ blockedCount: 1 });
   });
@@ -847,6 +858,8 @@ describe("seller channel picks", () => {
         quantity: 0,
         orderCount: 0,
         blockedCount: 0,
+        readyCount: 0,
+        readyQuantity: 0,
         nextCursor: null,
       });
   });
@@ -866,7 +879,7 @@ describe("seller channel picks", () => {
     const replay = vi.spyOn(store, "readStream");
     const page = await reader.listReady(scoped);
     if (!page || "error" in page || !page.nextCursor) throw new Error("Missing page boundary");
-    expect(page).toMatchObject({ orderCount: 91, blockedCount: 91, quantity: 182 });
+    expect(page).toMatchObject({ orderCount: 91, blockedCount: 91, quantity: 182, readyCount: 0, readyQuantity: 0 });
     expect(page.items).toHaveLength(50);
     expect(page.blocked).toHaveLength(50);
     expect(query).toHaveBeenCalledTimes(1);

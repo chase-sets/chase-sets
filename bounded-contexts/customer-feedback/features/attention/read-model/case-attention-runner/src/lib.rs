@@ -10,6 +10,7 @@ use serde_json::Value;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
+pub mod digest;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 #[cfg(test)]

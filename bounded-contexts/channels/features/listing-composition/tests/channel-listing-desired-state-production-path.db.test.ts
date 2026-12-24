@@ -27,6 +27,7 @@ import {
 import { buildChannelListingStateProjectionHandlers } from "../read-model/state-projection";
 import { syntheticProfile } from "./test-support";
 import { createConnectionHarness, testContext } from "../../connections/tests/test-support";
+import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import { deriveClaimedOperationOutcomes } from "../../tcgplayer-csv/domain/lifecycle";
 import { canonicalManualClaimLeasePolicySnapshotDigest } from "../../tcgplayer-csv/domain/validation";
 
@@ -433,6 +434,7 @@ describeDb("channel-listing-desired-state-production-path", () => {
       capturedAt: "2026-09-09T12:01:00Z",
       capturedAtSource: "operator-declared",
     });
+    await linkTcgplayerRow(connectionId, "listing-boundary", "product:90000801");
     const composed = await rootServices.tcgplayerCsv.composeTcgplayerSyncRun(
       {
         runId: "run-boundary",
@@ -793,6 +795,7 @@ async function createClampPauseHarness() {
         capturedAt: "2026-09-09T12:01:00Z",
         capturedAtSource: "operator-declared",
       });
+      await linkTcgplayerRow(connectionId, listingId, "product:90000801");
       const composed = await rootServices.tcgplayerCsv.composeTcgplayerSyncRun(
         {
           runId: "run-clamp",
@@ -961,6 +964,21 @@ function transport(origin: StoredOrigin) {
       recordedAt: new Date(origin.recorded_at).toISOString(),
     },
   });
+}
+
+/** Projects the seller's TCGplayer link for a listing whose desired state is recorded; the export has no Condition. */
+async function linkTcgplayerRow(connectionId: string, listingId: string, externalKey: string): Promise<void> {
+  const linked = await pools.channels.query(
+    `INSERT INTO channels_channel_listing_links
+     (connection_id,listing_id,channel_listing_id,external_listing_id,publish_state,updated_at,last_stream_version)
+     SELECT $1,$2,payload->>'channelListingId',$3,'pending',recorded_at,0 FROM event_store_events
+     WHERE event_type='channels.channel-listing.desired-state-changed'
+       AND payload->>'connectionId'=$1 AND payload->>'listingId'=$2 LIMIT 1
+     ON CONFLICT (connection_id,listing_id) DO UPDATE SET external_listing_id=EXCLUDED.external_listing_id
+     RETURNING 1`,
+    [connectionId, listingId, tcgplayerExternalListingId(externalKey, null)],
+  );
+  expect(linked.rows).toHaveLength(1);
 }
 
 async function projectLinkEvents(

@@ -10,6 +10,7 @@ import {
   NATIVE_JOBS,
   nativeJobVariable,
   validNativeJobInterval,
+  validNativeJobRecipients,
   type NativeJobName,
   type NativeJobSchedule,
 } from "./native-jobs";
@@ -25,6 +26,7 @@ import {
   sharedGroupIndexingVariable,
   sharedGroupAppends,
   sharedGroupAppliesInline,
+  sharedGroupUnhandledEventTypes,
   sharedGroupCreatesZeroTaxOrders,
   sharedGroupReacts,
   sharedGroupReadsIndexing,
@@ -206,6 +208,7 @@ export function sharedGroupBinding(
   const reacts = sharedGroupReacts(name);
   const further = sharedGroupFurtherContexts(name);
   const inline = sharedGroupAppliesInline(name);
+  const unhandled = sharedGroupUnhandledEventTypes(name);
   const found = projectionGroups.filter(
     (group) =>
       group.targetContextName === registered.targetContextName && group.projectionName === registered.projectionName,
@@ -238,6 +241,7 @@ export function sharedGroupBinding(
     order: subscription.order,
     ...(cascadeBudget === undefined ? {} : { cascadeBudget }),
     eventTypes: Object.freeze([...subscription.eventTypes]),
+    ...(unhandled.length ? { unhandledEventTypes: unhandled } : {}),
     ...(subscription.streamPrefixes ? { streamPrefixes: Object.freeze([...subscription.streamPrefixes]) } : {}),
     ...(reacts ? { handlerKind: "reaction" as const } : {}),
     ...(inline ? { inlineApply: true as const } : {}),
@@ -418,13 +422,17 @@ function sharedGroups(names: readonly string[] | undefined): readonly NativeShar
   return groups as readonly NativeSharedGroupName[];
 }
 
-/** Registered scheduled jobs, each once and at an interval the host accepts; anything else is refused. */
+/** Registered scheduled jobs, each once and with an interval and recipients the host accepts; anything else is refused. */
 function scheduledJobs(jobs: readonly NativeJobSchedule[] | undefined): readonly NativeJobSchedule[] {
   const listed = jobs ?? [];
   const names = listed.map((job) => job.name);
   if (
     !listed.every(
-      (job, i) => isNativeJobName(job.name) && names.indexOf(job.name) === i && validNativeJobInterval(job.intervalMs),
+      (job, i) =>
+        isNativeJobName(job.name) &&
+        names.indexOf(job.name) === i &&
+        validNativeJobInterval(job.intervalMs) &&
+        validNativeJobRecipients(job),
     )
   )
     refused();
@@ -534,10 +542,11 @@ export function categoryHostEnvironment(
     }
   }
   scheduledJobs(jobs);
-  for (const { name, intervalMs, socket: path } of jobs) {
+  for (const { name, intervalMs, recipients, socket: path } of jobs) {
     if (!commitWakes) refused();
     env[nativeJobVariable(name, "SOCKET")] = path;
     env[nativeJobVariable(name, "INTERVAL_MS")] = String(intervalMs);
+    if (recipients) env[nativeJobVariable(name, "RECIPIENTS")] = recipients.join(",");
     env[nativeJobVariable(name, "WAKES")] = commitWakes(NATIVE_JOBS[name].targetContextName) ? "on" : "off";
   }
   // The host serves each service only with both its socket and its bindings, and

@@ -230,7 +230,7 @@ pub mod url {
     pub use consents::Consents;
     pub use desk::Desk;
     pub use desk_offers::DeskOffers;
-    pub use ebay::{EbayConnect, EbayMatches, EbayOrders};
+    pub use ebay::{EbayConnect, EbayMatches, EbayNewListings, EbayOrders};
     pub use guest_claims::GuestClaim;
     pub use guest_payments::{GuestPayment, GuestPaymentStatus};
     pub use home::{FakeCdnAsset, Home, Sitemap, SitemapPage, SocialSignIn};
@@ -1495,6 +1495,17 @@ pub mod url {
             pub id: &'a str,
             #[route(query)]
             pub place: crate::ebay_matches::Place,
+        }
+
+        /// What the seller has for sale here and eBay does not. A post asks Channels to list it there.
+        #[route(
+            "/account/channels/ebay/{id}/new-listings",
+            get = crate::ebay_new_listings::page,
+            post = crate::ebay_new_listings::list,
+            no_store
+        )]
+        pub struct EbayNewListings<'a> {
+            pub id: &'a str,
         }
 
         /// The seller's answer for one of a connection's orders to check.

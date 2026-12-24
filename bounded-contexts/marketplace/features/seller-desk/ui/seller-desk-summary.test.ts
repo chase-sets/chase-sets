@@ -187,6 +187,21 @@ describe("resolveAttentionSummary", () => {
     expect(resolveAttentionSummary(item)).toBe(expected);
   });
 
+  it.each([
+    ["channel-packages-to-ship", 3, "Labeled packages to mark shipped: 3"],
+    ["channel-orders-ready", 1204, "TCGplayer and eBay orders ready to ship: 1,204"],
+    ["channel-orders-blocked", 1, "TCGplayer and eBay orders to fix before they can ship: 1"],
+  ])("renders the %s count of a seller's sales-channel orders", (code, count, expected) => {
+    const item = buildSellerAttentionItem({
+      source: "fulfillment-channel-orders",
+      entityId: code,
+      severity: "warning",
+      summary: { code, params: { count } },
+      observedAt: "2026-12-23T12:00:00.000Z",
+    });
+    expect(resolveAttentionSummary(item)).toBe(expected);
+  });
+
   it("falls back to a neutral label for an unknown code", () => {
     const item = buildSellerAttentionItem({
       source: "listing-action",
@@ -244,6 +259,7 @@ describe("labels", () => {
         observedAt: "2026-09-10T12:00:00Z",
       });
     expect(attentionActionLabel(item("fulfillment-ship-by"))).toBe("Pack shipment");
+    expect(attentionActionLabel(item("fulfillment-channel-orders"))).toBe("Open shipping");
     expect(attentionActionLabel(item("offer-response"))).toBe("Review offer");
     expect(attentionActionLabel(item("inventory-resolution"))).toBe("Resolve import");
     expect(attentionActionLabel(item("channel-action"))).toBe("Open manual sync");
@@ -253,6 +269,7 @@ describe("labels", () => {
   it("names the source for the degraded marker", () => {
     expect(attentionSourceLabel("settlement-blocked-payout")).toBe("Blocked payouts");
     expect(attentionSourceLabel("channel-action")).toBe("Channel action");
+    expect(attentionSourceLabel("fulfillment-channel-orders")).toBe("TCGplayer and eBay orders");
     expect(attentionSourceLabel("pricing-repricing")).toBe("Repricing");
   });
 });

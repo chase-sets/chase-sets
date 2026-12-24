@@ -245,9 +245,9 @@ async function sellerStateEvidence(page, account, theme, js) {
   await visit(page, "/account/inventory/locations", 502);
   await expect(page.getByRole("main").locator("h1")).toHaveCount(1);
   await expect(page.getByRole("heading", { level: 1, name: "Something went wrong" })).toBeVisible();
-  await expect(
-    page.getByText("The platform API did not answer. Try again in a moment.", { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByText("Chase Sets did not respond. Try again in a moment.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Try again", exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Browse items", exact: true })).toBeVisible();
   if (js) await capture(page, "locations-error", theme);
 
   await account("batches_dark");
@@ -567,6 +567,18 @@ async function seller(width, theme, js, forcedColors = "none") {
     await account("shipper");
     await visit(page, "/account/sales/shipments/shp_full/packing");
     await checkStickyActions(page, ["Finish packing"]);
+  }
+  // The shipping home with orders to ship, then with batches to finish and one order to fix.
+  for (const [name, who] of [
+    ["shipping", "shipper"],
+    ["shipping-finish", "to_finish"],
+  ]) {
+    await account(who);
+    await visit(page, "/account/sales/shipments");
+    const work = page.getByRole("region", { name: "TCGplayer and eBay orders" });
+    await expect(work.getByRole("link").first()).toBeInViewport();
+    if (js) await audit(page, work, theme);
+    await capture(page, name, theme, js);
   }
   await context.close();
   console.log("Seller workbench:", width, theme, js ? "touch and keyboard" : "no script");

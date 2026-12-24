@@ -188,58 +188,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-        run: |
-          set -euo pipefail
-          missing=()
-          for name in \
-            AWS_ACCESS_KEY_ID \
-            AWS_SECRET_ACCESS_KEY \
-            DIGITALOCEAN_ACCESS_TOKEN \
-            TF_VAR_platform_internal_auth_secret \
-            TF_VAR_platform_admin_email \
-            TF_VAR_platform_admin_password \
-            TF_VAR_discord_invite_url \
-            TF_VAR_stripe_secret_key \
-            TF_VAR_stripe_publishable_key \
-            TF_VAR_stripe_webhook_secret \
-            TF_VAR_stripe_connect_webhook_secret \
-            TF_VAR_easypost_api_key
-          do
-            if [ -z "${!name:-}" ]; then
-              missing+=("$name")
-            fi
-          done
-
-          if [ "${#missing[@]}" -gt 0 ]; then
-            printf 'Missing required staging configuration: %s\n' "${missing[*]}" >&2
-            exit 1
-          fi
-
-          if [ "${TF_VAR_observability_enabled:-true}" != "false" ] && [ -z "${TF_VAR_observability_otlp_headers:-}" ]; then
-            echo "Staging observability requires OBSERVABILITY_OTLP_HEADERS secret or OBSERVABILITY_ENABLED=false." >&2
-            exit 1
-          fi
-
-          if [ "${TF_VAR_notification_email_provider:-}" = "amazon-ses" ]; then
-            ses_missing=()
-            for name in \
-              TF_VAR_ses_aws_region \
-              TF_VAR_ses_aws_access_key_id \
-              TF_VAR_ses_aws_secret_access_key \
-              TF_VAR_ses_from_email \
-              TF_VAR_ses_configuration_set_name \
-              TF_VAR_ses_source_arn
-            do
-              if [ -z "${!name:-}" ]; then
-                ses_missing+=("$name")
-              fi
-            done
-
-            if [ "${#ses_missing[@]}" -gt 0 ]; then
-              printf 'Missing required staging SES configuration: %s\n' "${ses_missing[*]}" >&2
-              exit 1
-            fi
-          fi
+        run: node ./scripts/deployment-configuration.mjs --environment staging
 
       - name: Gate staging refresh provider and set-matrix preflight
         env:

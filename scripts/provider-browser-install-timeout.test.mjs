@@ -348,7 +348,9 @@ ${setup.slice(0, end + boundary.length)}`;
     expect(install.run).toBe("node scripts/provider-browser-install-timeout.mjs");
     expect(job["continue-on-error"]).toBeUndefined();
     expect(install["continue-on-error"]).toBeUndefined();
-    expect(job.steps.find((step) => step.name === "Installed-boundary controls").if).toBeUndefined();
+    // Both steps share one selection, so the controls can never run without the installation, or be skipped alone.
+    expect(install.if).toBe("needs['change-scope'].outputs.provider_browser_boundary != 'false'");
+    expect(job.steps.find((step) => step.name === "Installed-boundary controls").if).toBe(install.if);
     expect(job.steps.find((step) => step.name === "Remove owned provider browser boundary").if).toBe("always()");
     const f = fixture();
     await vi.advanceTimersByTimeAsync(599_999);
