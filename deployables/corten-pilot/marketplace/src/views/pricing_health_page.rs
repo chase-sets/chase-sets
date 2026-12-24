@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 
 use corten::{
+    Href,
     i18n::{Currency, DateStyle, Decimal, TimeStyle, parse_timestamp},
     prelude::*,
 };
@@ -1206,13 +1207,11 @@ fn Grade<'a>(w: Words, goals: &'a [HealthGoal], grade: &'a HealthGrade) -> impl 
                     <td>
                         <CellLabel>{p.health_grade_error()}</CellLabel>
                         <span>
-                            match (v.brier, v.base_rate_brier) {
-                                (Some(error), Some(base)) => {
-                                    {p.health_grade_error_value(pilot::HealthGradeErrorValue { error: &w.number(error, 4), base: &w.number(base, 4) })}
-                                }
-                                (Some(error), None) => {w.number(error, 4)},
-                                _ => {p.health_not_available()},
-                            }
+                            {match (v.brier, v.base_rate_brier) {
+                                (Some(error), Some(base)) => p.health_grade_error_value(pilot::HealthGradeErrorValue { error: &w.number(error, 4), base: &w.number(base, 4) }).to_string(),
+                                (Some(error), None) => w.number(error, 4),
+                                _ => w.missing(),
+                            }}
                         </span>
                     </td>
                 }
