@@ -428,7 +428,8 @@ fn an_acceptance_that_does_not_follow_exactly_its_parts_is_poison() {
     ] {
         assert_eq!(read_back(&stream(events)), Err(Stop::Poison), "{damage}");
     }
-    let changes: [(&str, fn(&mut Stored)); 4] = [
+    type Change = fn(&mut Stored);
+    let changes: [(&str, Change); 4] = [
         ("stream", |part| part.fact.stream.push('2')),
         ("version", |part| part.fact.version = 0),
         ("tenant", |part| part.tenant = "tnt_2".into()),
