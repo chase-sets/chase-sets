@@ -1,9 +1,9 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { readGitText } from "./lib/git-listing.mjs";
+import { gitListingOptions } from "./lib/git-listing.mjs";
 import {
   shouldRunProviderBrowserBoundary,
   touchesProviderBrowserBoundary,
@@ -52,7 +52,11 @@ describe("provider browser boundary scope", () => {
   });
 
   it("selects every boundary source, the toolchain pins, the workflow and the selector", () => {
-    const sources = readGitText({ cwd: repoRoot, args: ["ls-files", "--", "scripts/provider-object-disposition"] })
+    const sources = execFileSync(
+      "git",
+      ["ls-files", "--", "scripts/provider-object-disposition"],
+      gitListingOptions({ cwd: repoRoot, encoding: "utf8" }),
+    )
       .split(/\r?\n/)
       .filter((file) => file && !file.endsWith(".md"));
     expect(sources.length).toBeGreaterThan(50);
