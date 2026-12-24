@@ -9,7 +9,7 @@ use platform::ui::{
     table::{CellLabel, Table, TableLayout},
 };
 
-use super::product_picture;
+use super::{Fold, product_picture};
 use crate::{
     app::url,
     picks::{List, PickInput, Ready, Row, Screen},
@@ -163,12 +163,11 @@ fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput, can_support: bool
                         <div class={Field}>
                             <strong>{orders_named(t, &saved.references)}</strong>
                             if saved.references.len() > 2 {
-                                <details>
-                                    <summary>{t.picks_saved_all()}</summary>
+                                <Fold title={t.picks_saved_all()} note={None} open={false}>
                                     <ul class={References}>
                                         for reference in &saved.references { <li>{t.picks_order(reference)}</li> }
                                     </ul>
-                                </details>
+                                </Fold>
                             }
                         </div>
                         <button type="submit" class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}>

@@ -248,7 +248,7 @@ pub fn CreateItemForm<'a>(
                         </label>
                         {e.message(f.storage_location_id)}
                     </div>
-                    <div class={Three}>
+                    <div class={Two}>
                         <div class={Field}>
                             <label class={Field}>
                                 <span class={Label}>{t.list_total_quantity()}</span>
@@ -273,17 +273,6 @@ pub fn CreateItemForm<'a>(
                                 value={&create.cost_amount}
                                 placeholder="4.25"
                                 inputmode="decimal"
-                            >
-                        </label>
-                        <label class={Field}>
-                            <span class={Label}>{t.list_acquisition_cost_currency_code()}</span>
-                            <input
-                                type="text"
-                                name={f.acquisition_cost_currency_code}
-                                value={&create.cost_currency}
-                                placeholder="USD"
-                                maxlength="3"
-                                autocapitalize="characters"
                             >
                         </label>
                     </div>
@@ -500,7 +489,7 @@ fn ItemRow<'a>(t: InventoryMsg, p: Pilot, item: &'a InventoryItem, screen: &'a I
     html! {
         <tr>
             <td class={Item}>
-                <span class={Strong}>{label(item)}</span>
+                <a class={(Strong, Name)} href={&open}>{label(item)}</a>
                 if let Some(code) = &item.language_code {
                     <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{language(t, code)}</span>
                 }
@@ -521,9 +510,8 @@ fn ItemRow<'a>(t: InventoryMsg, p: Pilot, item: &'a InventoryItem, screen: &'a I
             <td class={Number} data-label={t.list_available()}>{item.available_quantity}</td>
             <td data-label={t.list_acquisition_cost_2()}>{cost(t, item)}</td>
             <td class={Actions}>
-                <a class={outline()} href={&open}>{t.list_open()}</a>
                 if item.available_quantity > 0 {
-                    <a class={ghost()} href={&listing}>{t.list_create_listing()}</a>
+                    <a class={outline()} href={&listing}>{t.list_create_listing()}</a>
                 }
                 if screen.can_record_sale {
                     <a

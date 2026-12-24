@@ -81,13 +81,6 @@
   align-items: center;
   justify-content: space-between;
 }
-.packages summary {
-  cursor: pointer;
-  display: list-item;
-  min-height: 2.75rem;
-  line-height: 2.75rem;
-  font-weight: 600;
-}
 .confirm {
   display: flex;
   flex-wrap: wrap;

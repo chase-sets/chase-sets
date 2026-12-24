@@ -19,7 +19,7 @@ use corten::{
     prelude::*,
 };
 
-use super::{EmptyState, inventory_page::Picker, listing_new_page::handlers as picker};
+use super::{EmptyState, Fold, inventory_page::Picker, listing_new_page::handlers as picker};
 use crate::{
     api::{ConnectorShadow, ImportBatch, ImportBatchDetail, ImportRow, segment},
     app::url,
@@ -316,10 +316,9 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
                 }
             }
             if !screen.upload.ebay_conflict && shadow.is_none() {
-                <details class={Fold}>
-                    <summary>{t.import_resume_title()}</summary>
+                <Fold title={t.import_resume_title()} note={None} open={false}>
                     <p class={Muted}>{t.import_resume_description()}</p>
-                </details>
+                </Fold>
             }
         </div>
     }
@@ -450,8 +449,7 @@ fn UploadForm<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen) -> impl Re
                     <p class={(Hint, EbayHint)}>{t.page_ebay_hint()}</p>
                 </div>
                 // Open when it holds rows, so a refused paste is in view and its fix link lands on it.
-                <details class={Paste} open={!u.csv_text.is_empty()}>
-                    <summary>{p.imports_paste_rows()}</summary>
+                <Fold title={p.imports_paste_rows()} note={None} open={!u.csv_text.is_empty()}>
                     <label class={Field}>
                         <span class={Label}>{t.page_csv_rows_input()}</span>
                         <textarea
@@ -466,7 +464,7 @@ fn UploadForm<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen) -> impl Re
                         </textarea>
                     </label>
                     <p class={Hint}>{p.imports_file_or_rows()}</p>
-                </details>
+                </Fold>
                 <div class={Actions}>
                     <button
                         type="submit"
@@ -532,9 +530,14 @@ fn Review<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen, detail: &'a cr
                     </div>
                     <form method="post" action={url::ImportCommit { batch: &batch.batch_id }}>
                         {SubmitKey::field(CommitFields::FIELDS.attempt)}
+                        // Rows that need the seller come first: while there are any, Fix rows is the
+                        // page's one filled button and this is the lesser choice beside it.
                         <button
                             type="submit"
-                            class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }}
+                            class={Button {
+                                variant: if open.is_empty() { ButtonVariant::Primary } else { ButtonVariant::Outline },
+                                size: ButtonSize::Md,
+                            }}
                             disabled={screen.writes_wait()}
                         >
                             {t.page_commit_accepted_rows()}
@@ -675,6 +678,10 @@ fn Row<'a>(t: ImportsMsg, p: Pilot, row: &'a ImportRow, batch: &'a ImportBatch, 
                     for message in &row.validation_errors {
                         <span class={Small}>{message}</span>
                     }
+                    // A problem with no Fix beside it is one this page cannot put right.
+                    if !resolve && !matches!(row.status.as_str(), "accepted" | "committed") {
+                        <span class={Small}>{p.imports_row_fix_in_file()}</span>
+                    }
                 } else if row.committed_inventory_item_id.is_none() && row.committed_listing_id.is_none() {
                     <span class={Small}>{t.page_no_outcome_yet()}</span>
                 } else {
@@ -736,6 +743,10 @@ fn LiveCheck<'a>(
         (p.imports_shadow_held_label(), held, "warning"),
         (p.imports_shadow_errors(), batch.rejected_count.saturating_sub(held), "danger"),
     ];
+    let errors = batch.rejected_count.saturating_sub(held);
+    // The listings are open when the address asks for them or is on one of their later pages.
+    let listed = screen.listings_open || screen.offset > 0;
+    let listings_title = p.imports_shadow_listings(&batch.total_count.to_string()).to_string();
     let shown = detail.rows.len() as u64;
     let previous = (screen.offset > 0).then(|| listings_href(&batch.batch_id, screen.offset.saturating_sub(100)));
     let next = (screen.offset + shown < batch.total_count).then(|| listings_href(&batch.batch_id, screen.offset + 100));
@@ -814,9 +825,24 @@ fn LiveCheck<'a>(
                 </p>
             </div>
         }
+        if done && live && errors > 0 {
+            <div class={Notice} data-tone="danger" data-check="errors">
+                <p class={Strong}>{p.imports_shadow_errors_title(errors)}</p>
+                <p class={Muted}>{p.imports_shadow_errors_hint()}</p>
+                if !listed {
+                    <p>
+                        <a
+                            class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
+                            href={listings_href(&batch.batch_id, screen.offset)}
+                        >
+                            {p.imports_shadow_errors_show()}
+                        </a>
+                    </p>
+                }
+            </div>
+        }
         if done && batch.total_count > 0 {
-            <details class={Fold} open={screen.listings_open || screen.offset > 0}>
-                <summary>{p.imports_shadow_listings(&batch.total_count.to_string())}</summary>
+            <Fold title={&listings_title} note={None} open={listed}>
                 <table class={Table}>
                     <thead>
                         <tr>
@@ -846,7 +872,7 @@ fn LiveCheck<'a>(
                         }
                     </nav>
                 }
-            </details>
+            </Fold>
         }
     }
 }

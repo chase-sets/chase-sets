@@ -135,9 +135,28 @@
   width: 100%;
   box-sizing: border-box;
 }
-.three {
+.two {
   display: grid;
   gap: var(--space-3);
+}
+/* An item's name opens it. It is a link that reads as the name: the text colour, underlined when
+   pointed at or focused. */
+.name {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  color: var(--color-text);
+  text-decoration: none;
+}
+.name:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+@media (hover: hover) {
+  .name:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
 }
 .matches {
   display: grid;
@@ -283,8 +302,8 @@
   display: grid;
 }
 @media (--md) {
-  .three {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+  .two {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .table thead {
     position: static;
@@ -328,6 +347,9 @@
   .table td.item > :not(.chips) {
     display: block;
     width: fit-content;
+  }
+  .table td.item > .name {
+    min-height: 0;
   }
   .table th {
     color: var(--color-text-secondary);

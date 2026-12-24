@@ -100,7 +100,7 @@
   grid-template-columns: repeat(2, minmax(5rem, 6rem));
 }
 .references {
-  margin: var(--space-2) 0 0;
+  margin: 0;
   padding-inline-start: var(--space-5);
 }
 /* Progress stays in view above the bottom bar while the picker works down a long list. */

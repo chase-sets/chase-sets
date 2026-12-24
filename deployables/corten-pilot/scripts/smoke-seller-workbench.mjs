@@ -468,16 +468,9 @@ async function seller(width, theme, js, forcedColors = "none") {
       { message: "one visible first checkbox above the bottom bar" },
     )
     .toBe(true);
+  // The tiles choose the status, so the search has no second control for it and keeps the tile's choice.
+  await expect(page.locator("[data-listings-search] select")).toHaveCount(0);
   if (width < 600) {
-    const clippedOptions = await page.locator("[data-listings-search] select").evaluate((select) => {
-      const style = getComputedStyle(select);
-      const ctx = new OffscreenCanvas(1, 1).getContext("2d");
-      ctx.font = style.font;
-      // Leave a native dropdown arrow's width after padding.
-      const room = select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 16;
-      return [...select.options].filter((o) => ctx.measureText(o.text).width > room).map((o) => o.text);
-    });
-    assert.deepEqual(clippedOptions, [], "status options should fit without clipping");
     // Query and measure in one browser task: a live patch detaches the previous list.
     const targets = await page.evaluate(() => {
       const controls = [...document.querySelectorAll("main :is(input, select, button, summary, a)")].filter((el) =>
@@ -495,13 +488,31 @@ async function seller(width, theme, js, forcedColors = "none") {
     });
     assert.deepEqual(targets, { picks: 2, health: 4, short: [] }, "phone controls on the current listings page");
   }
-  const settings = page.locator("details:has(> summary #time-away-title)");
+  const settings = page.locator("[data-time-away] details");
   await settings.locator("summary").click();
   await expect(page.getByLabel("Maximum open orders")).toBeVisible();
   await settings.locator("summary").click();
   const bulk = page.locator("form").filter({ has: page.locator('[value="bulk-pause-listings"]') });
+  const picks = bulk.locator('[name="listingIds"]');
   await expect(bulk.locator("button")).toHaveCount(3);
   await expect(bulk.getByRole("button")).toHaveCount(0);
+  await expect(bulk.getByText("Check listings to pause or withdraw them together.")).toBeVisible();
+  // Select all is the script's. Without one it is not drawn, so there is no box that does nothing.
+  const all = bulk.getByRole("checkbox", { name: "Select all on this page" });
+  await expect(all).toHaveCount(js ? 1 : 0);
+  if (js) {
+    await all.check();
+    await expect(picks.nth(0)).toBeChecked();
+    await expect(picks.nth(1)).toBeChecked();
+    await expect(bulk.locator("output")).toHaveText("2 selected");
+    await picks.nth(1).uncheck();
+    assert.equal(await all.evaluate((box) => box.indeterminate), true, "Select all is part checked");
+    await picks.nth(1).check();
+    await expect(all).toBeChecked();
+    await all.uncheck();
+    await expect(picks.nth(0)).not.toBeChecked();
+    await expect(bulk.getByRole("button")).toHaveCount(0);
+  }
   await page.locator('input[value="lst_active"]').check();
   await expect(bulk.getByRole("button")).toHaveCount(3);
   const reset = page.getByRole("button", { name: "Clear selection" });
@@ -528,17 +539,19 @@ async function seller(width, theme, js, forcedColors = "none") {
   assert.ok(box.y + box.height <= dockTop, "empty-list guidance above the navigation");
   await capture(page, "listings-empty-match", theme, js);
   await page.getByRole("link", { name: "Clear filters", exact: true }).click();
-  await expect(bulk.getByRole("checkbox")).toHaveCount(2);
+  await expect(picks).toHaveCount(2);
   await visit(page, "/account/listings?status=paused&search=Base%20Set&offset=300");
   await bulk.getByRole("link", { name: "Back to first page" }).click();
   await expect(page).toHaveURL(/\/account\/listings\?status=paused&search=Base%20Set$/);
   await visit(page, "/account/listings?search=Base%20Set&offset=100");
-  await page.getByRole("link", { name: "Paused listings", exact: true }).click();
+  await health.getByRole("link", { name: "Paused", exact: true }).click();
   await expect(page).toHaveURL(/\/account\/listings\?status=paused&search=Base%20Set$/);
-  await expect(page.getByRole("link", { name: "Paused listings", exact: true })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
+  await expect(health.getByRole("link", { name: "Paused", exact: true })).toHaveAttribute("aria-current", "page");
+  // A search from here keeps the tile's status.
+  await page.getByRole("searchbox", { name: "Search by title" }).fill("Charizard");
+  await page.locator("[data-listings-search]").getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page).toHaveURL(/\/account\/listings\?status=paused&search=Charizard$/);
+  await page.goBack();
   await page.goBack();
   await expect(page).toHaveURL(/offset=100/);
   // The link covers its whole tile, so a held press on the count has to open it too. A live redraw can
@@ -619,7 +632,17 @@ async function seller(width, theme, js, forcedColors = "none") {
     await account(who);
     await visit(page, "/account/sales/shipments");
     const work = page.getByRole("region", { name: "TCGplayer and eBay orders" });
-    await expect(work.getByRole("link").first()).toBeInViewport();
+    // The most urgent come first: a shipment with a problem is above the channel orders.
+    const problems = page.getByRole("region", { name: /^Problems \(/ });
+    if (await problems.count()) {
+      await expect(problems.getByRole("heading").first()).toBeInViewport();
+      const [first, then] = [await problems.boundingBox(), await work.boundingBox()];
+      assert.ok(first.y < then.y, `problems come before the channel orders at ${width}`);
+      const more = problems.locator("details > summary").first();
+      await expect(more.locator("svg")).toBeVisible();
+    } else {
+      await expect(work.getByRole("link").first()).toBeInViewport();
+    }
     if (js) await audit(page, work, theme);
     await capture(page, name, theme, js);
   }
@@ -671,6 +694,22 @@ async function largeCatalog(page, width, theme, js) {
       return { encodedDocumentBytes: load.encodedBodySize, domReadyMs: Math.round(load.domContentLoadedEventEnd) };
     }),
   );
+}
+
+// Buying labels, printing them with their packing slips and the pick list, at a phone's width and
+// a desk's.
+function labelScreens(width) {
+  if (width !== 390 && width !== 1280) return [];
+  const batch = (end) => `batch=123e4567-e89b-42d3-a456-426614174${end}`;
+  return [
+    ["labels", "shipper", sales + "/postage"],
+    ["labels-review", "shipper", sales + "/postage"],
+    ["labels-bought", "shipper", `${sales}/postage?${batch("000")}`],
+    ["labels-print", "shipper", `${sales}/postage/documents?${batch("555")}`],
+    ["labels-void", "shipper", `${sales}/postage/documents?${batch("666")}`],
+    ["labels-shipped", "shipper", `${sales}/postage/documents?${batch("333")}`],
+    ["pick-list", "shipper", sales + "/pick-list"],
+  ];
 }
 
 // The screens whose status or next step sits in a raised panel: text reads in both themes, and
@@ -744,6 +783,7 @@ async function panels(width, theme) {
     ["shipment-ready", "shipper", sales + "/shp_rtd"],
     ["shipment-problem", "shipper", sales + "/shp_ex"],
     ["shipment-sold", "shipper", sales + "/shp_done"],
+    ...labelScreens(width),
     ["sell-list-photos", "lister", "/account/sell-list", "A photo of the front"],
     ["create", "lister", "/account/listings/new"],
     ["create-photos", "lister", create + "inv_bare", "Photos needed"],
@@ -786,6 +826,12 @@ async function panels(width, theme) {
         return middle(search.getBoundingClientRect()) - middle(search.nextElementSibling.getBoundingClientRect());
       });
       assert.ok(Math.abs(apart) < 8, `the search and account share a row on ${name} at ${width}: ${apart}`);
+    }
+    if (name === "labels-review") {
+      await page.getByRole("button", { name: "Review labels", exact: true }).click();
+      const weights = page.locator("summary").filter({ hasText: "Package weights" });
+      await weights.click();
+      await expect(page.getByRole("button", { name: "Update total", exact: true })).toBeVisible();
     }
     if (name === "shipment-ready") await foldedAction(page);
     if (name === "shipment-label") await foldedAddress(page);

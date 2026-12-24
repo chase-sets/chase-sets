@@ -1,5 +1,6 @@
-/* Mobile first: one column; a listing's facts beside it from 64rem. Every control is at least
-   --control-height tall, and nothing is wider than the screen. */
+/* Mobile first: one column; a listing's facts beside it from 48rem, and in columns of their own
+   from 64rem. Every control is at least --control-height tall, and nothing is wider than the
+   screen. */
 .header {
   display: flex;
   flex-wrap: wrap;
@@ -58,44 +59,13 @@
   letter-spacing: -0.04em;
   font-variant-numeric: tabular-nums;
 }
-.eyebrow svg,
-.controls summary svg {
+.eyebrow svg {
   flex: none;
   width: 1rem;
   color: var(--color-primary);
 }
 .controls {
   margin-bottom: var(--space-4);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-}
-.controls > summary {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  min-height: var(--control-height);
-  font: 600 0.9375rem/1.4 var(--font-display);
-  cursor: pointer;
-  list-style: none;
-}
-.controls > summary::-webkit-details-marker {
-  display: none;
-}
-.controls summary svg:last-child {
-  margin-left: auto;
-}
-.controls[open] summary svg:last-child {
-  rotate: 180deg;
-}
-.controls .tinted {
-  margin: var(--space-2);
-  margin-top: 0;
-}
-.controls summary span:first-of-type {
-  flex: 1 1 13rem;
 }
 .panel:has(.status-rail) {
   gap: var(--space-2);
@@ -160,9 +130,6 @@
   text-underline-offset: 0.2em;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .controls summary svg:last-child {
-    transition: rotate var(--motion-base) var(--motion-ease);
-  }
   .status-rail > div {
     transition: background-color var(--motion-base) var(--motion-ease);
   }
@@ -233,10 +200,6 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
-}
-.tinted {
-  background: var(--color-surface-2);
-  gap: var(--space-6);
 }
 .panel {
   margin-block-end: var(--space-6);
@@ -330,6 +293,39 @@
   display: grid;
   gap: var(--space-3);
   min-width: 0;
+}
+/* What the boxes are for and what the pay figure leaves out, said once for every row. */
+.above {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  min-width: 0;
+}
+.above .hint:last-child {
+  margin-inline-start: auto;
+}
+/* Select all is the script's: it is drawn once the script has counted the boxes, and not for a
+   page with no listings. Its box lines up with the rows' boxes below it. */
+.all {
+  display: none;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 2.75rem;
+  padding-inline-start: var(--space-4);
+  font-weight: 600;
+  cursor: pointer;
+}
+.all input {
+  width: 1.375rem;
+  height: 1.375rem;
+  margin: 0;
+}
+.bulk[data-picked] .all {
+  display: flex;
+}
+.bulk:has(> [data-empty]) .above {
+  display: none;
 }
 .listing {
   display: grid;
@@ -462,14 +458,6 @@
   .controls {
     margin-bottom: var(--space-3);
   }
-  .controls > summary {
-    padding: var(--space-2);
-    gap: var(--space-1);
-    font-size: 0.875rem;
-  }
-  .controls summary span:first-of-type {
-    flex-basis: 7rem;
-  }
   .section {
     gap: var(--space-2);
   }
@@ -482,11 +470,7 @@
     padding: var(--space-2);
     gap: var(--space-2);
   }
-  .search-form .grid {
-    grid-template-columns: minmax(0, 1fr) minmax(7.5rem, 38%);
-    gap: var(--space-2);
-  }
-  .search-form .field :is(input, select) {
+  .search-form .field input {
     padding-inline: var(--space-2);
   }
   .search-form .row > * {
@@ -548,12 +532,6 @@
   .header .actions > a {
     padding-inline: var(--space-2);
   }
-  .controls summary svg:first-child {
-    display: none;
-  }
-  .controls summary span:first-of-type {
-    flex-basis: 6rem;
-  }
 }
 @media (23rem <= width < 48rem) {
   .metrics.status-rail {
@@ -567,27 +545,6 @@
 }
 .pages {
   justify-content: space-between;
-}
-.disclosure {
-  display: grid;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-}
-.disclosure[data-tone="info"] {
-  border-color: var(--color-info);
-}
-.disclosure > summary {
-  display: grid;
-  gap: var(--space-1);
-  min-height: var(--control-height);
-  align-content: center;
-  cursor: pointer;
-}
-.disclosure[open] > summary {
-  margin-block-end: var(--space-3);
 }
 @media (--md) {
   .grid {
@@ -607,6 +564,22 @@
     justify-content: flex-end;
   }
 }
+@media (--md) {
+  /* The search and its buttons on one line. */
+  .search-form {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+  }
+  /* A row is its box, its title, its facts and Open, side by side. */
+  .listing {
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
+    contain-intrinsic-size: auto 8rem;
+  }
+  .listing > .lines,
+  .listing > .open {
+    grid-column: auto;
+  }
+}
 @media (48rem <= width < 64rem) {
   .status-rail > div {
     grid-template-columns: minmax(0, 1fr);
@@ -623,27 +596,13 @@
   .panel:has(.status-rail) .tight p {
     font-size: 0.875rem;
   }
-  .search-form {
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: end;
-  }
-  .search-form .grid {
-    grid-template-columns: minmax(0, 1.5fr) minmax(10rem, 1fr);
-  }
   .listing {
+    grid-template-columns: auto minmax(0, 2fr) minmax(0, 3fr) auto;
     align-items: center;
   }
   .lines {
     grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.5fr) minmax(0, 1fr);
     align-items: start;
-  }
-  .listing {
-    grid-template-columns: auto minmax(0, 2fr) minmax(0, 3fr) auto;
-    contain-intrinsic-size: auto 8rem;
-  }
-  .listing > .lines,
-  .listing > .open {
-    grid-column: auto;
   }
   .lines > div {
     grid-template-columns: minmax(0, 1fr);

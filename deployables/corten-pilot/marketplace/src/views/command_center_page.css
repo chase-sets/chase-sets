@@ -78,6 +78,14 @@
 .more > summary::-webkit-details-marker {
   display: none;
 }
+/* The arrow says this one opens more, where the buttons beside it act or leave the page. */
+.more > summary svg {
+  flex: none;
+  width: 1rem;
+}
+.more[open] > summary svg {
+  rotate: 180deg;
+}
 .more-actions {
   display: grid;
   gap: var(--space-3);

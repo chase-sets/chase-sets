@@ -28,6 +28,7 @@ use platform::ui::{
     progress::{Progress, ProgressSize, ProgressTone},
 };
 
+use super::Fold;
 use crate::{
     app::url,
     picks::Ready,
@@ -355,8 +356,7 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
             }
             if !preview.packages.is_empty() {
                 // First of the form's buttons, so Enter in a weight updates the total, never buys.
-                <details class={Packages} open={weighed > 0}>
-                    <summary>{t.postage_weigh()}": "{weights}</summary>
+                <Fold title={t.postage_weigh()} note={Some(weights.as_str())} open={weighed > 0}>
                     <div class={Weigh}>
                         <p class={Muted}>{t.postage_weigh_help()}</p>
                         <button
@@ -382,11 +382,10 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
                             </button>
                         </div>
                     </div>
-                </details>
+                </Fold>
             }
             if !combined.is_empty() {
-                <details class={Packages}>
-                    <summary>{t.postage_combined_packages()}</summary>
+                <Fold title={t.postage_combined_packages()} note={None} open={false}>
                     <ul class={Lines}>
                         for package in &combined {
                             <li class={Together}>
@@ -402,11 +401,10 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
                             </li>
                         }
                     </ul>
-                </details>
+                </Fold>
             }
             if !preview.packages.is_empty() {
-                <details class={Packages}>
-                    <summary>{t.postage_packages()}</summary>
+                <Fold title={t.postage_packages()} note={None} open={false}>
                     <ul class={Lines}>
                         for package in &preview.packages {
                             <li>
@@ -414,7 +412,7 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
                             </li>
                         }
                     </ul>
-                </details>
+                </Fold>
             }
             for id in &preview.record_ids { <input type="hidden" name={f.order} value={id}> }
             for id in &preview.separate { <input type="hidden" name={f.separate} value={id}> }
@@ -513,6 +511,7 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
         .collect();
     let funding = batch.notices.iter().find(|notice| notice.code == "funding-insufficient");
     let rest = t.postage_review_rest(retry.len() as u64).to_string();
+    let labels = t.postage_labels(&bought.len().to_string()).to_string();
     // Beside the bar, how the rest of the batch stands, so a long batch reads without a script.
     let counts: Vec<String> = [
         ("waiting", batch.waiting_count),
@@ -611,8 +610,7 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
             </form>
         }
         if !bought.is_empty() {
-            <details class={Packages} open={all}>
-                <summary>{t.postage_labels(&bought.len().to_string())}</summary>
+            <Fold title={&labels} note={None} open={all}>
                 <ul class={Lines}>
                     for package in bought {
                         <li>
@@ -628,7 +626,7 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
                         </li>
                     }
                 </ul>
-            </details>
+            </Fold>
         }
         <div class={Tools}>
             if batch.bought_count > 0 {

@@ -23,7 +23,7 @@ use corten::prelude::*;
 use corten_ui::PrintButton;
 use platform::ui::button::{Button, ButtonSize, ButtonVariant};
 
-use super::channels_page::provider_word;
+use super::{Fold, channels_page::provider_word};
 use crate::{
     app::url,
     batch_documents::{ChannelState, Documents, LeftReason, Notice, Sheet, ShipInput, Slip, SlipOrder, SlipOrderChannel},
@@ -168,13 +168,13 @@ pub fn BatchDocumentsPage<'a>(
                             }
                         </div>
                     }
-                    <details
-                        class={Each}
+                    <Fold
+                        title={t.postage_docs_each_label()}
+                        note={None}
                         open={documents.sheets.is_empty()
                             || documents.to_mark_shipped_count > 0
                             || documents.packages.iter().any(|slip| slip.void_note.is_some())}
                     >
-                        <summary>{t.postage_docs_each_label()}</summary>
                         <ol class={Labels}>
                             for slip in &documents.packages {
                                 <li id={slip.package_id.as_deref().map(LabelRowId)}>
@@ -212,30 +212,37 @@ pub fn BatchDocumentsPage<'a>(
                                             </form>
                                         }
                                         if can_ship && slip.can_void {
-                                            <details class={(Each, Void)}>
-                                                <summary>{t.postage_docs_void()}</summary>
-                                                <p class={Muted}>
-                                                    {if slip.test_label { t.postage_docs_void_hint_test() } else { t.postage_docs_void_hint() }}
-                                                </p>
-                                                <form
-                                                    method="post"
-                                                    action={url::PostageDocumentAction { package: package_id, action: "void" }}
-                                                >
-                                                    <input type="hidden" name="batch" value={&documents.attempt}>
-                                                    <button
-                                                        class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
-                                                        type="submit"
-                                                    >
-                                                        {t.postage_docs_void_confirm()}
-                                                    </button>
-                                                </form>
-                                            </details>
+                                            <div class={Void}>
+                                                <Fold title={t.postage_docs_void()} note={None} open={false}>
+                                                    <div class={VoidBody}>
+                                                        <p class={Muted}>
+                                                            {if slip.test_label {
+                                                                t.postage_docs_void_hint_test()
+                                                            } else {
+                                                                t.postage_docs_void_hint()
+                                                            }}
+                                                        </p>
+                                                        <form
+                                                            method="post"
+                                                            action={url::PostageDocumentAction { package: package_id, action: "void" }}
+                                                        >
+                                                            <input type="hidden" name="batch" value={&documents.attempt}>
+                                                            <button
+                                                                class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                                                                type="submit"
+                                                            >
+                                                                {t.postage_docs_void_confirm()}
+                                                            </button>
+                                                        </form>
+                                                    </div>
+                                                </Fold>
+                                            </div>
                                         }
                                     }
                                 </li>
                             }
                         </ol>
-                    </details>
+                    </Fold>
                 </section>
                 <section class={Panel}>
                     <h2>{t.postage_docs_slips()}</h2>
@@ -266,15 +273,22 @@ pub fn BatchDocumentsPage<'a>(
                         <p>{t.postage_docs_ship_ready(to_ship.len() as u64)}</p>
                         <p class={Muted}>{t.postage_docs_ship_hint()}</p>
                         <form class={ShipForm} method="post" action={&here}>
-                            <details class={Each} open={matches!(notice, Some(Notice::NoneChosen))}>
-                                <summary>{t.postage_docs_ship_choose()}</summary>
-                                for (id, slip) in &to_ship {
-                                    <label class={Choice}>
-                                        <input type="checkbox" name={ShipInput::FIELDS.package} value={*id} checked>
-                                        <span>{package_name(t, slip, documents.package_count)}</span>
-                                    </label>
-                                }
-                            </details>
+                            <div class={Chosen}>
+                                <Fold
+                                    title={t.postage_docs_ship_choose()}
+                                    note={None}
+                                    open={matches!(notice, Some(Notice::NoneChosen))}
+                                >
+                                    <div>
+                                        for (id, slip) in &to_ship {
+                                            <label class={Choice}>
+                                                <input type="checkbox" name={ShipInput::FIELDS.package} value={*id} checked>
+                                                <span>{package_name(t, slip, documents.package_count)}</span>
+                                            </label>
+                                        }
+                                    </div>
+                                </Fold>
+                            </div>
                             <button class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}} type="submit">
                                 {t.postage_mark_shipped()}
                             </button>

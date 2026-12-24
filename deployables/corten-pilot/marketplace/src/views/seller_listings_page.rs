@@ -33,9 +33,9 @@ use super::product_options::options;
 use crate::{
     api::{FeeLockRow, ListingPage, ListingRow, SellerMetrics, StatusCounts},
     app::url,
-    seller_listings::{Filters, ListingsForm, ListingsScreen, Place, REASONS, STATUSES},
+    seller_listings::{Filters, ListingsForm, ListingsScreen, Place, REASONS},
     text::{ListingRecoveryMsg, Pilot, SellerListingsMsg},
-    views::ListingRecoveryNotice,
+    views::{Fold, ListingRecoveryNotice},
 };
 
 corten::script::script!(pub mod handlers = "seller_listings_page.js");
@@ -80,25 +80,15 @@ fn when(t: SellerListingsMsg, at: Option<&str>) -> String {
     }
 }
 
-/// What a sale pays after its fee, and how much of the price the seller puts toward the buyer's
-/// shipping and order protection, each on its own line.
-fn fee_lines(t: SellerListingsMsg, p: Pilot, row: &ListingRow) -> Vec<String> {
-    if row.marketplace_sales_fee_unit_amount.is_none() && row.seller_net_unit_amount.is_none() {
-        return vec![t.list_fee_quote_unavailable().to_owned()];
+/// What one sale pays, in a few words: the list says once, above its rows, what that figure leaves
+/// out, and the listing's own page has the fee and what the seller puts toward shipping.
+fn pay_line(t: SellerListingsMsg, p: Pilot, row: &ListingRow) -> String {
+    let net = row.seller_net_unit_amount.as_deref().and_then(platform::money::decimal);
+    let currency = row.price_currency_code.as_deref().and_then(|c| Currency::parse(c.trim()));
+    match (net, currency) {
+        (Some(net), Some(currency)) => p.seller_listings_net_each(&t.money(net, currency).to_string()).to_string(),
+        _ => t.list_fee_quote_unavailable().to_owned(),
     }
-    let currency = row.price_currency_code.as_deref();
-    let bps = row.shipping_allowance_percentage_bps.unwrap_or_default();
-    let mut lines = vec![
-        p.seller_listings_net_after_fee(crate::text::pilot::SellerListingsNetAfterFee {
-            net: &money(t, row.seller_net_unit_amount.as_deref(), currency),
-            fee: &money(t, row.marketplace_sales_fee_unit_amount.as_deref(), currency),
-        })
-        .to_string(),
-    ];
-    if bps > 0 {
-        lines.push(t.list_buyer_shipping_credit_summary(&t.percent(Decimal::new(i128::from(bps), 4), 2).to_string()).to_string());
-    }
-    lines
 }
 
 /// Which terms priced the listing (`termsSource`).
@@ -245,23 +235,17 @@ pub fn SellerListingsPage<'a>(
                     </div>
                 }
             </div>
-            <details class={Controls} open={show_controls}>
-                <summary>
-                    <Icon glyph={glyphs::SETTINGS} />
-                    <span id="time-away-title">{t.list_time_away_and_order_capacity()}</span>
-                    <span
-                        class={Badge { tone: if available { BadgeTone::Success } else { BadgeTone::Warning }, emphasis: BadgeEmphasis::Soft }}
-                    >
-                        {if available {t.list_listings_available()} else {t.list_listings_unavailable()}}
-                    </span>
-                    <Icon glyph={glyphs::CHEVRON_DOWN} />
-                </summary>
-                <div class={(Card, Tinted)}>
+            <div class={Controls} data-time-away>
+                <Fold
+                    title={t.list_time_away_and_order_capacity()}
+                    note={Some(if available {t.list_listings_available()} else {t.list_listings_unavailable()})}
+                    open={show_controls}
+                >
                     <AvailabilityPart t={t} screen={screen} />
                     <AwayWindowPart t={t} screen={screen} />
                     <CapacityPart t={t} screen={screen} />
-                </div>
-            </details>
+                </Fold>
+            </div>
             if screen.metrics.is_none() {
                 <div class={Banner} data-tone="warning">
                     <p class={Strong}>{t.list_seller_reliability()}</p>
@@ -275,7 +259,7 @@ pub fn SellerListingsPage<'a>(
                 aria-labelledby="current-title"
             >
                 <h2 id="current-title" class={PartTitle}>{t.list_current_listings()}</h2>
-                <FilterForm t={t} filters={filters} />
+                <FilterForm t={t} p={p} filters={filters} />
                 <BulkForm t={t} p={p} screen={screen} />
             </section>
             if let Some(metrics) = &screen.metrics {
@@ -625,11 +609,12 @@ fn Health<'a>(t: SellerListingsMsg, counts: &'a StatusCounts, filters: &'a Filte
                 <p class={Muted}>{t.list_track_active_supply_drafts_and_sellable()}</p>
             </div>
             <dl class={(Metrics, StatusRail)}>
-                for (status, label, count, hint) in [
-                    ("active", t.list_active_listings(), counts.active, t.list_visible_to_buyers()),
-                    ("draft", t.list_draft_listings(), counts.draft, t.list_not_visible_yet()),
-                    ("paused", t.list_paused_listings(), counts.paused, t.list_paused_listings_detail()),
-                    ("withdrawn", t.list_withdrawn_listings(), counts.withdrawn, t.list_withdrawn_listings_detail()),
+                // The heading says these are listings; each tile says only which.
+                for (status, count, hint) in [
+                    ("active", counts.active, t.list_visible_to_buyers()),
+                    ("draft", counts.draft, t.list_not_visible_yet()),
+                    ("paused", counts.paused, t.list_paused_listings_detail()),
+                    ("withdrawn", counts.withdrawn, t.list_withdrawn_listings_detail()),
                 ] {
                     <div>
                         <dt>
@@ -638,7 +623,7 @@ fn Health<'a>(t: SellerListingsMsg, counts: &'a StatusCounts, filters: &'a Filte
                                 aria-current={(filters.status == Some(status)).then_some("page")}
                                 aria-describedby={format!("listing-status-{status}")}
                             >
-                                {label}
+                                {filter_label(t, Some(status))}
                                 <Icon glyph={glyphs::CHEVRON_RIGHT} />
                             </a>
                         </dt>
@@ -684,9 +669,10 @@ fn Reliability<'a>(t: SellerListingsMsg, metrics: &'a SellerMetrics) -> impl Ren
     }
 }
 
-/// The filters (a GET form) and the applied ones as chips, each a link without it.
+/// The search (a GET form, which keeps the status the tiles above it chose) and the applied filters
+/// as chips, each a link without it.
 #[component(css = SellerListingsPage)]
-fn FilterForm<'a>(t: SellerListingsMsg, filters: &'a Filters) -> impl Render {
+fn FilterForm<'a>(t: SellerListingsMsg, p: Pilot, filters: &'a Filters) -> impl Render {
     let f = Place::FIELDS;
     let all = url::SellerListings { place: Place::default() };
     let applied = filters.status.is_some() || !filters.search.is_empty();
@@ -699,30 +685,15 @@ fn FilterForm<'a>(t: SellerListingsMsg, filters: &'a Filters) -> impl Render {
             aria-label={t.list_filters()}
             data-listings-search
         >
-            <div class={Grid}>
-                <label class={Field}>
-                    <span class={Label}>{t.list_search_by_title()}</span>
-                    <input
-                        type="search"
-                        name={f.search}
-                        value={&filters.search}
-                        placeholder={t.list_search_by_title_placeholder()}
-                    >
-                </label>
-                <label class={Field}>
-                    <span class={Label}>{t.list_status()}</span>
-                    <select name={f.status}>
-                        <option value="all" selected={filters.status.is_none()}>{t.list_status_filter_all()}</option>
-                        for status in STATUSES {
-                            <option value={status} selected={filters.status == Some(status)}>
-                                {filter_label(t, Some(status))}
-                            </option>
-                        }
-                    </select>
-                </label>
-            </div>
+            if let Some(status) = filters.status {
+                <input type="hidden" name={f.status} value={status}>
+            }
+            <label class={Field}>
+                <span class={Label}>{t.list_search_by_title()}</span>
+                <input type="search" name={f.search} value={&filters.search} placeholder={t.list_search_by_title_placeholder()}>
+            </label>
             <p class={Row}>
-                <button class={primary()} type="submit">{t.list_apply_filters()}</button>
+                <button class={primary()} type="submit">{p.seller_listings_search()}</button>
                 <a class={outline()} href={all}>{t.list_clear_filters()}</a>
             </p>
         </form>
@@ -742,11 +713,15 @@ fn FilterForm<'a>(t: SellerListingsMsg, filters: &'a Filters) -> impl Render {
 }
 
 /// The listings in the bulk form, and its bar: how many are checked (with the script), Pause
-/// selected, Withdraw selected and Clear selection (the form's reset).
+/// selected, Withdraw selected and Clear selection (the form's reset). Above the rows, what the
+/// boxes are for and what the pay figure leaves out, and Select all on this page. That box is the
+/// script's: it is outside the rows a live change draws again, checks the boxes that are in the page
+/// when it is pressed, and is not drawn at all until the script has counted once (`data-picked`),
+/// so without a script there is no box that does nothing.
 #[component(css = SellerListingsPage)]
 fn BulkForm<'a>(t: SellerListingsMsg, p: Pilot, screen: &'a ListingsScreen) -> impl Render {
     let f = ListingsForm::FIELDS;
-    let (form, count) = refs();
+    let (form, count, all) = refs();
     html! {
         <form
             ref={form}
@@ -754,11 +729,19 @@ fn BulkForm<'a>(t: SellerListingsMsg, p: Pilot, screen: &'a ListingsScreen) -> i
             class={Bulk}
             method="post"
             action={screen.action.clone()}
-            on:change={handlers::picked(form, count, t.js().list_bulk_selected())}
-            on:reset={handlers::cleared(form, count, t.js().list_bulk_selected())}
-            on:connect={handlers::picked(form, count, t.js().list_bulk_selected())}
+            on:change={handlers::picked(event, form, count, all, t.js().list_bulk_selected())}
+            on:reset={handlers::cleared(form, count, all, t.js().list_bulk_selected())}
+            on:connect={handlers::counted(form, count, all, t.js().list_bulk_selected())}
         >
             {SubmitKey::field(f.attempt)}
+            <div class={Above}>
+                <label class={All}>
+                    <input ref={all} type="checkbox">
+                    <span>{p.seller_listings_select_all()}</span>
+                </label>
+                <p class={Hint}>{p.seller_listings_bulk_hint()}</p>
+                <p class={Hint}>{p.seller_listings_net_note()}</p>
+            </div>
             <Rows t={t} p={p} page={&screen.page} filters={&screen.filters} />
             <div class={Bar}>
                 <output ref={count} class={Strong}></output>
@@ -891,9 +874,7 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
                             {t.list_price_incomplete()}
                         }
                     </span>
-                    for line in fee_lines(t, p, row) {
-                        <span class={Hint}>{&line}</span>
-                    }
+                    <span class={Hint}>{pay_line(t, p, row)}</span>
                 </dd>
             </div>
             <div>
@@ -924,18 +905,14 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
 /// The fee lock report, folded (`ProgressiveDisclosure`).
 #[component(css = SellerListingsPage)]
 fn FeeReport<'a>(t: SellerListingsMsg, p: Pilot, fees: &'a [FeeLockRow]) -> impl Patch {
+    let count = if fees.len() == 1 {
+        p.seller_listings_one_fee_lock().to_owned()
+    } else {
+        t.list_fee_lock_records_summary(fees.len()).to_string()
+    };
     html! {
-        <details id={FeeReportId} class={Disclosure} data-tone={if fees.is_empty() { "neutral" } else { "info" }}>
-            <summary>
-                <h2 class={PartTitle}>{t.list_fee_lock_report()}</h2>
-                <span class={Hint}>
-                    if fees.len() == 1 {
-                        {p.seller_listings_one_fee_lock()}
-                    } else {
-                        {t.list_fee_lock_records_summary(fees.len())}
-                    }
-                </span>
-            </summary>
+        <div id={FeeReportId}>
+        <Fold title={t.list_fee_lock_report()} note={Some(count.as_str())} open={false}>
             if fees.is_empty() {
                 <p class={Strong}>{t.list_no_fee_locks()}</p>
                 <p class={Muted}>{t.list_fee_lock_report_empty()}</p>
@@ -993,6 +970,7 @@ fn FeeReport<'a>(t: SellerListingsMsg, p: Pilot, fees: &'a [FeeLockRow]) -> impl
                     }
                 </ul>
             }
-        </details>
+        </Fold>
+        </div>
     }
 }

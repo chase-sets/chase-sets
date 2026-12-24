@@ -13,10 +13,13 @@ use corten::{
 };
 use platform::{
     buttons::{outline, primary},
-    ui::badge::{Badge, BadgeEmphasis, BadgeTone},
+    ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        steps::{Step, StepState, Steps, StepsLayout},
+    },
 };
 
-use super::EmptyState;
+use super::{EmptyState, Fold};
 use crate::{
     api::{
         AutomaticSales, ChannelConnection, ChannelPublication, ChannelPublicationSummary, EbaySetupList, IngestReceipt,
@@ -448,11 +451,12 @@ pub fn ExtensionPairingPanel<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Patc
                 if resume && !panel.offers_pairing() {
                     <p class={Muted}>{p.extension_pairing_resume()}</p>
                 }
-                <details>
-                    <summary>{p.extension_pairing_how()}</summary>
-                    <p>{p.extension_pairing_how_browser()}</p>
-                    <p>{p.extension_pairing_how_time()}</p>
-                </details>
+                <Fold title={p.extension_pairing_how()} note={None} open={false}>
+                    <div class={FoldBody}>
+                        <p>{p.extension_pairing_how_browser()}</p>
+                        <p>{p.extension_pairing_how_time()}</p>
+                    </div>
+                </Fold>
             </div>
         </section>
     }
@@ -554,13 +558,14 @@ pub fn AutomaticSalesPanel<'a>(p: Pilot, panel: &'a SalesPanel) -> impl Patch {
                             }
                         </form>
                         <p>{p.automatic_sales_explain()}</p>
-                        <details>
-                            <summary>{p.automatic_sales_how()}</summary>
-                            <p>{p.automatic_sales_how_reads()}</p>
-                            <p>{p.automatic_sales_how_start()}</p>
-                            <p>{p.automatic_sales_how_interval()}</p>
-                            <p>{p.automatic_sales_how_off()}</p>
-                        </details>
+                        <Fold title={p.automatic_sales_how()} note={None} open={false}>
+                            <div class={FoldBody}>
+                                <p>{p.automatic_sales_how_reads()}</p>
+                                <p>{p.automatic_sales_how_start()}</p>
+                                <p>{p.automatic_sales_how_interval()}</p>
+                                <p>{p.automatic_sales_how_off()}</p>
+                            </div>
+                        </Fold>
                         if sales.enabled || sales.open_gaps > 0 {
                             <SalesReads p={p} sales={sales} />
                         }
@@ -717,16 +722,19 @@ fn OrderCheck<'a>(t: ChannelsMsg, p: Pilot, panel: &'a SalesPanel, order: &'a Or
 
 #[component(css = ChannelsPage)]
 fn MarketChecks<'a>(p: Pilot, checks: &'a crate::api::MarketCoverage) -> impl Render {
+    let coverage = p
+        .channels_market_coverage(pilot::ChannelsMarketCoverage {
+            fresh: p.number(checks.fresh),
+            total: p.number(checks.total),
+            hours: p.number(checks.window_hours),
+        })
+        .to_string();
     html! {
         if checks.total == 0 {
             <p class={Muted}>{p.channels_market_empty()}</p>
         } else {
-            <details>
-                <summary>
-                    {p.channels_market_coverage(pilot::ChannelsMarketCoverage {
-                        fresh: p.number(checks.fresh), total: p.number(checks.total), hours: p.number(checks.window_hours)
-                    })}
-                </summary>
+            <Fold title={&coverage} note={None} open={false}>
+                <div class={FoldBody}>
                 <p class={Strong}>
                     match checks.latest_minutes {
                         None => { {p.channels_market_none()} }
@@ -746,7 +754,8 @@ fn MarketChecks<'a>(p: Pilot, checks: &'a crate::api::MarketCoverage) -> impl Re
                 }
                 if checks.unmatched > 0 { <p>{p.channels_market_unmatched(p.number(checks.unmatched))}</p> }
                 <p class={Muted}>{p.channels_market_explain()}</p>
-            </details>
+                </div>
+            </Fold>
         }
     }
 }
@@ -878,10 +887,9 @@ fn EbaySetupPart<'a>(
                 }
                 if !blocked && !empty && !needs_access {
                     if current.is_some() {
-                        <details class={Fold} open={setup.editing}>
-                            <summary>{t.ebay_setup_change()}</summary>
+                        <Fold title={t.ebay_setup_change()} note={None} open={setup.editing}>
                             <EbaySetupForm t={t} setup={setup} connection_id={connection_id} here={here} />
-                        </details>
+                        </Fold>
                     } else {
                         <EbaySetupForm t={t} setup={setup} connection_id={connection_id} here={here} />
                     }
@@ -1068,14 +1076,13 @@ fn EbayConsentCard<'a>(t: ChannelsMsg, screen: &'a EbayScreen, here: &'a str) ->
                     </li>
                 }
             </ul>
-            <details class={Fold} open={unexplained}>
-                <summary>{t.ebay_permissions()}</summary>
+            <Fold title={t.ebay_permissions()} note={None} open={unexplained}>
                 <ul class={Scopes}>
                     for scope in &screen.scopes {
                         <li>{scope}</li>
                     }
                 </ul>
-            </details>
+            </Fold>
             if screen.state == EbayState::Reauthorize { <p class={Muted}>{t.ebay_stays_paused()}</p> }
             <EbayAuthorizeForm t={t} connection_id={live} publication={screen.publication} here={here} />
         </div>
@@ -1264,10 +1271,9 @@ pub fn EbayPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a EbayScreen, place: &'a
                 }
                 if screen.authorization_available {
                     if settled {
-                        <details class={Fold}>
-                            <summary>{t.ebay_reauthorize()}</summary>
+                        <Fold title={t.ebay_reauthorize()} note={None} open={false}>
                             <EbayConsentCard t={t} screen={screen} here={&here} />
-                        </details>
+                        </Fold>
                     } else {
                         <EbayConsentCard t={t} screen={screen} here={&here} />
                     }
@@ -1570,6 +1576,7 @@ pub fn EbayNewListingsPage<'a>(
 ) -> impl Patch {
     let here = url::EbayNewListings { id };
     let f = NewListingsForm::FIELDS;
+    let problems = listings.map(|listings| p.ebay_new_problems(listings.blocked()).to_string()).unwrap_or_default();
     html! {
         <section id={EbayNewListingsId} class={Page}>
             <header class={Header}>
@@ -1610,8 +1617,7 @@ pub fn EbayNewListingsPage<'a>(
                         </p>
                         <p class={Muted}>{p.ebay_new_fees()}</p>
                         if listings.ready.count > 1 {
-                            <details class={Fold}>
-                                <summary>{p.ebay_new_one_at_a_time()}</summary>
+                            <Fold title={p.ebay_new_one_at_a_time()} note={None} open={false}>
                                 <div class={FoldBody}>
                                     <ul class={Cards} role="list">
                                         for item in &listings.ready.items {
@@ -1631,7 +1637,7 @@ pub fn EbayNewListingsPage<'a>(
                                     </ul>
                                     <EbayNewListingsFirst p={p} group={&listings.ready} />
                                 </div>
-                            </details>
+                            </Fold>
                         } else {
                             for item in &listings.ready.items {
                                 <div class={Card}><EbayNewListing p={p} item={item} /></div>
@@ -1688,14 +1694,13 @@ pub fn EbayNewListingsPage<'a>(
                     </div>
                 }
                 if listings.blocked() > 0 {
-                    <details class={Fold}>
-                        <summary>{p.ebay_new_problems(listings.blocked())}</summary>
+                    <Fold title={&problems} note={None} open={false}>
                         <div class={FoldBody}>
                             for group in &listings.problems {
                                 <EbayNewListingsProblem p={p} id={id} group={group} />
                             }
                         </div>
-                    </details>
+                    </Fold>
                 }
             } else {
                 <div class={Banner} data-tone="warning" role="alert"><p>{p.ebay_new_failed()}</p></div>
@@ -1922,8 +1927,7 @@ fn EbayLegacyPanel<'a>(
                     </form>
                 }
                 if staying > 0 {
-                    <details class={Fold}>
-                        <summary>{t.ebay_matches_legacy_staying()}</summary>
+                    <Fold title={t.ebay_matches_legacy_staying()} note={None} open={false}>
                         <div class={FoldBody}>
                             for row in legacy.rows.iter().filter(|r| r.adopt_key.is_none()) {
                                 <section class={Card}>
@@ -1933,7 +1937,7 @@ fn EbayLegacyPanel<'a>(
                                 </section>
                             }
                         </div>
-                    </details>
+                    </Fold>
                 }
             }
         </section>
@@ -2170,13 +2174,18 @@ fn ShippedMessageForm<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, detail:
                         <input type="checkbox" name={f.shipped_message_enabled} value="on" checked={shown.enabled}>
                         {t.publication_settings_shipped_message_toggle()}
                     </label>
-                    <details open={screen.shipped_sent.is_some()}>
-                        <summary>{t.publication_settings_shipped_message_edit()}</summary>
-                        <textarea class={(Control, Area)} name={f.shipped_message_template} rows="3" maxlength="400">
-                            {&shown.template}
-                        </textarea>
-                        <p class={Muted}>{t.publication_settings_shipped_message_preview("{trackingLink}")}</p>
-                    </details>
+                    <Fold
+                        title={t.publication_settings_shipped_message_edit()}
+                        note={None}
+                        open={screen.shipped_sent.is_some()}
+                    >
+                        <div class={FoldBody}>
+                            <textarea class={(Control, Area)} name={f.shipped_message_template} rows="3" maxlength="400">
+                                {&shown.template}
+                            </textarea>
+                            <p class={Muted}>{t.publication_settings_shipped_message_preview("{trackingLink}")}</p>
+                        </div>
+                    </Fold>
                     <button type="submit" class={primary()}>{t.publication_settings_shipped_message_save()}</button>
                     <button type="submit" name={f.reset} value="default" class={outline()}>
                         {t.publication_settings_shipped_message_reset()}
@@ -2290,8 +2299,7 @@ fn PublicationSettingsForm<'a>(
                         >
                     </label>
                     <p id="publication-price-increase-hint" class={Muted}>{t.publication_settings_price_increase_hint()}</p>
-                    <details class={Fold} open={screen.sent.is_some()}>
-                        <summary>{t.publication_settings_more()}</summary>
+                    <Fold title={t.publication_settings_more()} note={None} open={screen.sent.is_some()}>
                         <div class={Choices}>
                             <label class={Field}>
                                 <span class={Strong}>{t.publication_settings_category_allowlist()}</span>
@@ -2346,7 +2354,7 @@ fn PublicationSettingsForm<'a>(
                                 <input type="hidden" name={f.description_footer} value={&shown.description_footer}>
                             }
                         </div>
-                    </details>
+                    </Fold>
                     <p class={Row}><button type="submit" class={primary()}>{t.publication_settings_save()}</button></p>
                 </fieldset>
             </form>
@@ -2586,6 +2594,18 @@ fn refused_words(t: ChannelsMsg, reason: Option<&str>) -> &'static str {
 /// The states a run is still in progress in (`channelSyncRunStates` before the terminal ones).
 const OPEN_RUN_STATES: [&str; 3] = ["composed", "claimed", "awaiting-verification"];
 
+/// Which of a manual sync's four steps a run in `state` is on (Channels' `resolveManualSyncActions`):
+/// the file is prepared, then downloaded, then uploaded to TCGplayer, then the upload is confirmed
+/// with TCGplayer's export. With no run, or one that is over, the next sync starts at the first.
+fn sync_step(state: &str) -> usize {
+    match state {
+        "composed" => 1,
+        "claimed" => 2,
+        "awaiting-verification" => 3,
+        _ => 0,
+    }
+}
+
 /// A connection's manual TCGplayer sync (`ManualSyncPanelView`): the run's state, inbound
 /// coverage, the counts and when to finish by, and the actions Channels allows, each a form; an export's
 /// ingest posts the file. A reader sees the panel without its forms. Automatic sync through the
@@ -2593,7 +2613,8 @@ const OPEN_RUN_STATES: [&str; 3] = ["composed", "claimed", "awaiting-verificatio
 /// behind a disclosure: open while a run is in progress, while Channels raises attention on the
 /// run (listings it could not pause, an unknown outcome), while a sync that is over still holds
 /// listings paused and to show a write's answer, and closed otherwise. Its forms are in the page
-/// either way, so they work without a script.
+/// either way, so they work without a script. The disclosure starts with the sync's steps in order,
+/// the one the run is on marked, and that step's button is the panel's main one.
 #[component(css = ChannelsPage)]
 fn ManualSync<'a>(
     t: ChannelsMsg,
@@ -2615,8 +2636,32 @@ fn ManualSync<'a>(
     let f = ManualSyncForm::FIELDS;
     let g = IngestForm::FIELDS;
     let can = |action: &str| manage && panel.allows(action);
+    let at = sync_step(state);
+    let steps = [
+        p.channels_sync_step_prepare(),
+        p.channels_sync_step_download(),
+        p.channels_sync_step_upload(),
+        p.channels_sync_step_confirm(),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(step, label)| Step {
+        label,
+        description: None,
+        link: None,
+        state: match step.cmp(&at) {
+            std::cmp::Ordering::Less => StepState::Done(p.steps_done()),
+            // Channels holds the step until the listings it could not pause are paused.
+            std::cmp::Ordering::Equal if recovery => StepState::Blocked(p.steps_blocked()),
+            std::cmp::Ordering::Equal => StepState::Current,
+            std::cmp::Ordering::Greater => StepState::Todo(p.steps_not_started()),
+        },
+    })
+    .collect::<Vec<_>>();
+    // Confirming starts with TCGplayer's Staged export; once one is in, checking it is the step.
+    let export_first = can("verify") && panel.verification_candidate.is_none();
     html! {
-        <section class={(Section, Card)} aria-labelledby="manual-sync">
+        <section class={Section} aria-labelledby="manual-sync">
             <div class={Row}>
                 <h2 id="manual-sync" class={PartTitle}>{t.manual_sync_title()}</h2>
                 if recovery {
@@ -2631,10 +2676,9 @@ fn ManualSync<'a>(
                     <span class={Badge { tone: run_tone(state), emphasis: BadgeEmphasis::Soft }}>{run_state_word(t, state)}</span>
                 }
             </div>
-            <details class={Fold} open={unfolded}>
-                <summary>{t.manual_sync_fallback_summary()}</summary>
+            <Fold title={t.manual_sync_fallback_summary()} note={None} open={unfolded}>
                 <div class={FoldBody}>
-                    <p class={Muted}>{t.manual_sync_description()}</p>
+                    <Steps label={p.channels_sync_steps()} layout={StepsLayout::Row} steps={&steps} />
                     if recovery {
                         <div class={Banner} data-tone="warning" role="status">
                             <p class={Strong}>{t.manual_sync_recovery_title()}</p>
@@ -2743,6 +2787,7 @@ fn ManualSync<'a>(
                                         intent="retry-clamp"
                                         label={t.manual_sync_action_retry_clamp()}
                                         run={run}
+                                        next={true}
                                     />
                                 }
                                 if can("download") {
@@ -2755,6 +2800,7 @@ fn ManualSync<'a>(
                                             t.manual_sync_action_download()
                                         }}
                                         run={run}
+                                        next={true}
                                     />
                                 }
                                 if can("record-validation-cancellation") {
@@ -2763,10 +2809,17 @@ fn ManualSync<'a>(
                                         intent="validation-cancelled"
                                         label={t.manual_sync_action_cancel()}
                                         run={run}
+                                        next={false}
                                     />
                                 }
                                 if can("release") {
-                                    <RunForm to={&write} intent="release" label={t.manual_sync_action_release()} run={run} />
+                                    <RunForm
+                                        to={&write}
+                                        intent="release"
+                                        label={t.manual_sync_action_release()}
+                                        run={run}
+                                        next={false}
+                                    />
                                 }
                             }
                         </div>
@@ -2813,7 +2866,14 @@ fn ManualSync<'a>(
                                         <span class={Muted}>{hint}</span>
                                         <input class={Control} type="file" name={g.export} accept=".csv,text/csv" required>
                                     </label>
-                                    <p class={Row}><button type="submit" class={outline()}>{action}</button></p>
+                                    <p class={Row}>
+                                        <button
+                                            type="submit"
+                                            class={if surface == "staged" && export_first { primary() } else { outline() }}
+                                        >
+                                            {action}
+                                        </button>
+                                    </p>
                                 </form>
                             }
                         }
@@ -2862,7 +2922,7 @@ fn ManualSync<'a>(
                         }
                     }
                 </div>
-            </details>
+            </Fold>
         </section>
     }
 }
@@ -2927,28 +2987,30 @@ fn StagedStatus<'a>(t: ChannelsMsg, id: &'a str, status: &'a crate::api::SellerS
                         </a>
                     </p>
                 }
-                <details>
-                    <summary>{t.manual_sync_staged_details()}</summary>
-                    <p class={Muted}>{t.manual_sync_staged_limit()}</p>
-                    for hold in status.holds.iter().skip(if status.kind == "held" { 1 } else { 0 }) {
-                        <p><strong>{hold.held_listings}</strong> {hold.summary} {hold.next_action}</p>
-                    }
-                </details>
+                <Fold title={t.manual_sync_staged_details()} note={None} open={false}>
+                    <div class={FoldBody}>
+                        <p class={Muted}>{t.manual_sync_staged_limit()}</p>
+                        for hold in status.holds.iter().skip(if status.kind == "held" { 1 } else { 0 }) {
+                            <p><strong>{hold.held_listings}</strong> {hold.summary} {hold.next_action}</p>
+                        }
+                    </div>
+                </Fold>
             </div>
         </section>
     }
 }
 
-/// A run's bodiless write, made at the revision the panel was drawn with.
+/// A run's bodiless write, made at the revision the panel was drawn with. The one that is the run's
+/// `next` step is the panel's main button.
 #[component(css = ChannelsPage)]
-fn RunForm<'a>(to: &'a str, intent: &'static str, label: &'a str, run: &'a SyncRun) -> impl Render {
+fn RunForm<'a>(to: &'a str, intent: &'static str, label: &'a str, run: &'a SyncRun, next: bool) -> impl Render {
     let f = ManualSyncForm::FIELDS;
     html! {
         <form class={Inline} method="post" action={to}>
             <input type="hidden" name={f.intent} value={intent}>
             <input type="hidden" name={f.run_id} value={&run.run_id}>
             <input type="hidden" name={f.expected_revision} value={run.revision}>
-            <button type="submit" class={outline()}>{label}</button>
+            <button type="submit" class={if next { primary() } else { outline() }}>{label}</button>
         </form>
     }
 }
