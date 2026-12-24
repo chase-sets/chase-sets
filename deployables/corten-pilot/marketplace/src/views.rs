@@ -434,8 +434,15 @@ pub const GUEST_CLAIM: &[Component] = &[PaymentPage, platform::auth::passkey::CO
 
 /// The account's saved payment methods (`/account/payment-methods`), with Add's secure step and the
 /// Stripe.js loader it imports.
-pub const PAYMENT_METHODS: &[Component] =
-    &[PaymentMethodsPage, payment_methods_page::PaymentSetup, stripe_paper::StripePaper, payment_page::stripe::COMPONENT];
+pub const PAYMENT_METHODS: &[Component] = &[
+    platform::ui::dialog::Dialog,
+    EmptyState,
+    RecordCard,
+    PaymentMethodsPage,
+    payment_methods_page::PaymentSetup,
+    stripe_paper::StripePaper,
+    payment_page::stripe::COMPONENT,
+];
 
 /// The account's support (`/account/support`) and a Support Request's participant page
 /// (`/account/support/{id}`), with corten-ui's `CheckboxGroup` on the affected items and

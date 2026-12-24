@@ -1665,7 +1665,7 @@ const PM_REAUTH: &str = "00000000-0000-4000-8000-000000000401";
 const PM_OK: &str = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
 
 /// The account's saved payment methods, as Payments answers them: `spm_card` is the ready default,
-/// `spm_bank` needs setup, `spm_gone` was removed (`card_none` has none). A setup starts as
+/// `spm_bank` needs setup, `spm_spare` is ready, `spm_gone` was removed (`card_none` has none). A setup starts as
 /// `spr_1` with a SetupIntent's secret; `spr_saved` saved a card, `spr_wait` has not been told,
 /// `spr_unknown` is not the account's and `spr_down` has no answer. A change to `spm_missing` is
 /// not found; any change applied answers with a receipt at 61.
@@ -1688,6 +1688,7 @@ fn payment_methods(session: &str, method: &Method, path: &str, body: &str) -> Op
             vec![
                 method_of("spm_card", "card", "ready", true),
                 method_of("spm_bank", "bank-account", "setup-required", false),
+                method_of("spm_spare", "card", "ready", false),
                 method_of("spm_gone", "card", "removed", false),
             ]
         };
@@ -25317,20 +25318,29 @@ async fn saved_payment_methods_are_cards_each_with_its_own_writes() {
     let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
     assert!(csp.contains("https://js.stripe.com"), "Add's secure step may load Stripe.js: {csp}");
     assert!(csp.contains("trusted-types corten default"), "{csp}");
-    assert!(html.contains("Saved payment methods") && html.contains("Synthetic spm_card"), "{html}");
+    let shown = text(&html).replace("&#39;", "'");
+    assert!(shown.contains("Synthetic spm_card Default Type Card Added Oct 20, 2026 Remove"), "{shown}");
     assert!(
-        html.contains(">Setup Required<") && html.contains("Bank account"),
-        "a readiness in words, a kind by its label: {html}"
+        shown.contains(
+            "Synthetic spm_bank Can't be used Type Bank account Added Oct 20, 2026 We can't use this one right now. Remove it and add it again, or choose another at checkout. Remove"
+        ),
+        "one the provider cannot charge says what to do: {shown}"
     );
-    assert!(html.contains(">Default<"), "{html}");
-    // The default has Remove only; the other has Set default and Remove; a removed one has neither.
+    assert!(shown.contains("Synthetic spm_spare Type Card Added Oct 20, 2026 Make default Remove"), "{shown}");
+    assert!(!shown.contains("spm_gone"), "a removed one is not shown: {shown}");
+    // Remove asks first. The default has Remove only, as does one that cannot be used; the other has both.
+    assert!(html.contains(r#"command="show-modal" commandfor="remove-payment-method-spm_card""#), "{html}");
+    assert!(shown.contains("Remove Synthetic spm_card?"), "{shown}");
     assert!(!html.contains(r#"name="intent" value="default"><input type="hidden" name="account_id" value="acc_seller"><input type="hidden" name="instrument_id" value="spm_card">"#), "{html}");
-    assert_eq!(html.matches(r#"name="instrument_id" value="spm_bank""#).count(), 2, "{html}");
+    assert_eq!(html.matches(r#"name="instrument_id" value="spm_bank""#).count(), 1, "{html}");
+    assert_eq!(html.matches(r#"name="instrument_id" value="spm_spare""#).count(), 2, "{html}");
     assert_eq!(html.matches(r#"name="instrument_id" value="spm_card""#).count(), 1, "{html}");
     assert!(!html.contains(r#"value="spm_gone""#), "{html}");
-    assert!(html.contains(r#"value="reconcile""#) && html.contains(r#"value="add""#), "Refresh and Add: {html}");
+    assert!(
+        html.contains(r#"value="reconcile""#) && html.contains(r#"value="add""#),
+        "asking the provider again, and Add: {html}"
+    );
     assert!(html.matches("data-submit").count() >= 4, "each write its own attempt: {html}");
-    assert!(html.contains(r#"href="/account/cart""#), "Back to Buy Cart is the pilot's cart: {html}");
     assert!(!html.contains("payment_setup.mount"), "no setup yet: {html}");
 
     let (_, _, html) = pilot.send(get(PAYMENT_METHODS, Some("card_reader"))).await;
@@ -25340,7 +25350,8 @@ async fn saved_payment_methods_are_cards_each_with_its_own_writes() {
     );
 
     let (_, _, html) = pilot.send(get(PAYMENT_METHODS, Some("card_none"))).await;
-    assert!(html.contains("No saved payment methods") && html.contains("Add payment method"), "{html}");
+    assert!(text(&html).contains("No saved payment methods Save a card or bank account now"), "{html}");
+    assert!(html.contains(r#"value="add""#) && !html.contains(r#"value="reconcile""#), "nothing to check yet: {html}");
 }
 
 #[tokio::test]
@@ -25355,7 +25366,8 @@ async fn add_answers_with_stripes_secure_step_and_the_answer_is_never_kept() {
         "{html}"
     );
     assert!(html.contains("payment_setup.save(") && html.contains("/account/payment-methods?setupReferenceId=spr_1"), "{html}");
-    assert!(html.contains("Save payment method"), "{html}");
+    assert!(html.contains("Save payment method") && text(&html).contains("Stripe handles your payment details."), "{html}");
+    assert!(html.contains(r#"href="/account/payment-methods">Cancel</a>"#), "the step can be left: {html}");
     // The step's script fetches the Stripe.js loader it imports with it (todd-skelton/corten#307).
     let preloads: Vec<&str> =
         html.split(r#"<link rel="modulepreload" href=""#).skip(1).filter_map(|tag| tag.split('"').next()).collect();
@@ -25373,16 +25385,21 @@ async fn add_answers_with_stripes_secure_step_and_the_answer_is_never_kept() {
 async fn set_default_and_remove_go_to_the_page_read_after_their_receipt() {
     let pilot = Pilot::new().await;
     let (status, headers, _) =
-        pilot.send(post(PAYMENT_METHODS, "payer", &method_form("default", "spm_bank", PM_OK), false)).await;
+        pilot.send(post(PAYMENT_METHODS, "payer", &method_form("default", "spm_spare", PM_OK), false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     let to = headers[header::LOCATION].to_str().unwrap().to_owned();
     assert!(to.starts_with("/account/payment-methods?afterWrite=") && to.contains("done=default"), "{to}");
-    let sent = payment_method_calls(&pilot).into_iter().find(|c| c.path.ends_with("/spm_bank/default")).expect("the change");
+    let sent = payment_method_calls(&pilot).into_iter().find(|c| c.path.ends_with("/spm_spare/default")).expect("the change");
     assert_eq!(serde_json::from_str::<Value>(&sent.body).unwrap(), json!({ "accountId": "acc_seller", "attemptId": PM_OK }));
 
     let (status, _, html) = pilot.send(get(&to, Some("payer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("Payment method change saved."), "{html}");
+    // The stand-in still answers with the old default, as a read that has not caught up does.
+    assert!(html.contains("Your change was saved. It can take a moment to show here."), "{html}");
+    let (_, _, html) = pilot.send(get(&format!("{PAYMENT_METHODS}?done=default:spm_card"), Some("payer"))).await;
+    assert!(html.contains("Your default payment method was changed."), "{html}");
+    let (_, _, html) = pilot.send(get(&format!("{PAYMENT_METHODS}?done=remove:spm_gone"), Some("payer"))).await;
+    assert!(html.contains("The payment method was removed."), "{html}");
     let read = payment_method_calls(&pilot).into_iter().rfind(|c| c.method == Method::GET).unwrap();
     assert!(read.headers.contains_key("chase-sets-read-after-write"), "the read waits for the change");
 
@@ -25398,21 +25415,22 @@ async fn an_unconfirmed_change_keeps_its_attempt_and_asks_to_check_again() {
     let (status, _, html) =
         pilot.send(post(PAYMENT_METHODS, "payer", &method_form("remove", "spm_card", PM_UNCONFIRMED), false)).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{html}");
-    assert!(html.contains("We could not confirm that change yet."), "{html}");
+    assert!(text(&html).replace("&#39;", "'").contains("We couldn't confirm your last change."), "{html}");
     assert!(
         html.contains(&format!(r#"name="attempt" value="{PM_UNCONFIRMED}""#)) && html.contains(">Check again<"),
         "the same attempt: {html}"
     );
+    assert_eq!(html.matches(" disabled").count(), 1, "only the same change waits for the answer: {html}");
     assert!(html.contains(r#"name="instrument_id" value="spm_bank""#), "the other forms are still drawn: {html}");
 }
 
 #[tokio::test]
-async fn a_change_payments_refuses_says_so_and_one_out_of_date_offers_only_reload() {
+async fn a_change_payments_refuses_says_so_and_one_out_of_date_is_drawn_anew() {
     let pilot = Pilot::new().await;
     let (status, _, html) =
         pilot.send(post(PAYMENT_METHODS, "payer", &method_form("default", "spm_bank", PM_REFUSED), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
-    assert!(html.contains("That payment method change was not made."), "{html}");
+    assert!(text(&html).replace("&#39;", "'").contains("That change wasn't made."), "{html}");
 
     let (status, _, html) =
         pilot.send(post(PAYMENT_METHODS, "payer", &method_form("default", "spm_missing", PM_OK), false)).await;
@@ -25421,12 +25439,8 @@ async fn a_change_payments_refuses_says_so_and_one_out_of_date_offers_only_reloa
     let (status, _, html) =
         pilot.send(post(PAYMENT_METHODS, "payer", &method_form("remove", "spm_bank", PM_CONFLICT), false)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
-    assert!(html.contains("This page is out of date for that change.") && html.contains(">Reload<"), "{html}");
-    assert_eq!(
-        html.matches(r#"name="instrument_id" value="spm_bank""#).count(),
-        1,
-        "Remove is Reload, Set default is still a form: {html}"
-    );
+    assert!(text(&html).replace("&#39;", "'").contains("This page was out of date, so your last change wasn't made."), "{html}");
+    assert!(!html.contains(PM_CONFLICT), "the page is read again, with new attempts: {html}");
 
     let (status, headers, _) =
         pilot.send(post(PAYMENT_METHODS, "payer", &method_form("remove", "spm_bank", PM_REAUTH), false)).await;
@@ -25440,7 +25454,8 @@ async fn a_form_for_another_account_or_without_an_attempt_is_refused_before_paym
     let other = "intent=remove&account_id=acc_other&attempt=3f2504e0-4f89-41d3-9a0c-0305e82c3301&instrument_id=spm_card";
     let (status, _, html) = pilot.send(post(PAYMENT_METHODS, "payer", other, false)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
-    assert!(html.contains("The signed-in account changed.") && html.contains(">Reload<"), "{html}");
+    assert!(text(&html).replace("&#39;", "'").contains("You're signed in to a different account now"), "{html}");
+    assert!(!html.contains("acc_other"), "the forms are this account's: {html}");
     let (status, _, _) =
         pilot.send(post(PAYMENT_METHODS, "payer", &method_form("remove", "spm_card", "not-an-attempt"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -25448,12 +25463,12 @@ async fn a_form_for_another_account_or_without_an_attempt_is_refused_before_paym
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "no payment method");
     let (status, _, html) = pilot.send(post(PAYMENT_METHODS, "payer", &method_form("delete", "spm_card", PM_OK), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(html.contains("Choose a payment method action."), "{html}");
+    assert!(text(&html).replace("&#39;", "'").contains("That change wasn't made."), "{html}");
     assert!(payment_method_calls(&pilot).iter().all(|c| c.method == Method::GET), "only the page's reads");
 }
 
 #[tokio::test]
-async fn refresh_asks_the_provider_again_and_draws_the_page() {
+async fn checking_for_changes_asks_the_provider_again_and_draws_the_page() {
     let pilot = Pilot::new().await;
     let (status, headers, _) = pilot.send(post(PAYMENT_METHODS, "payer", "intent=reconcile", false)).await;
     assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, PAYMENT_METHODS));
@@ -25467,23 +25482,27 @@ async fn a_setup_the_page_comes_back_from_is_saved_or_read_again_until_its_time(
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/account/payment-methods?setupReferenceId=spr_saved", Some("payer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("Payment method saved"), "{html}");
+    assert!(html.contains("Your payment method was saved."), "{html}");
     assert!(!html.contains("data-corten-read-again"), "{html}");
 
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     let (_, _, html) =
         pilot.send(get(&format!("/account/payment-methods?setupReferenceId=spr_wait&until={}", now + 290), Some("payer"))).await;
     assert!(
-        html.contains("Setup pending") && html.contains(r#"data-corten-read-again="2""#),
+        html.contains("Saving your payment method") && html.contains(r#"data-corten-read-again="2""#),
         "read again while Stripe is not done: {html}"
     );
     let (_, _, html) =
         pilot.send(get(&format!("/account/payment-methods?setupReferenceId=spr_down&until={}", now + 290), Some("payer"))).await;
-    assert!(html.contains("Setup pending") && html.contains("data-corten-read-again"), "no answer is not a refusal: {html}");
+    assert!(
+        html.contains("Saving your payment method") && html.contains("data-corten-read-again"),
+        "no answer is not a refusal: {html}"
+    );
 
     let (_, _, html) = pilot.send(get("/account/payment-methods?setupReferenceId=spr_wait", Some("payer"))).await;
     assert!(
-        html.contains("Setup pending") && !html.contains("data-corten-read-again"),
+        text(&html).replace("&#39;", "'").contains("Your payment method isn't saved yet")
+            && !html.contains("data-corten-read-again"),
         "Payments' return address: no watch: {html}"
     );
     let (_, _, html) = pilot
@@ -25493,7 +25512,7 @@ async fn a_setup_the_page_comes_back_from_is_saved_or_read_again_until_its_time(
 
     let (status, _, html) = pilot.send(get("/account/payment-methods?setupReferenceId=spr_unknown", Some("payer"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("Payment method update failed") && !html.contains("Setup pending"), "{html}");
+    assert!(text(&html).replace("&#39;", "'").contains("We couldn't find the payment method you were adding."), "{html}");
 }
 
 #[tokio::test]
