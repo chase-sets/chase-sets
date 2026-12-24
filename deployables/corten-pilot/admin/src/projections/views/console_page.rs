@@ -8,7 +8,10 @@ use corten::{
     i18n::{DateStyle, Decimal, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::ui::stats::{Stat, StatTone, Stats as KitStats, StatsSurface};
+use platform::{
+    buttons::{outline, primary},
+    ui::stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+};
 
 use super::{detail_sheet, ids};
 use crate::{
@@ -19,7 +22,7 @@ use crate::{
         url,
     },
     text::Ops,
-    views::{LiveStatus, LiveWords, PageHeader, link_to},
+    views::{LiveStatus, LiveWords, PageHeader, link_to, small},
 };
 
 /// The states the State filter offers, in admin-web's order.
@@ -128,15 +131,15 @@ pub fn ConsolePage<'a>(t: Ops, req: &'a Req, screen: &'a Screen, filters: &'a ur
         <div class={Actions}>
             if viewer.can(OPERATE) {
                 <form method="post" action={&refresh}>
-                    <button type="submit" class={Button}>{t.projections_refresh()}</button>
+                    <button type="submit" class={primary()}>{t.projections_refresh()}</button>
                 </form>
             }
-            <a class={(Button, Secondary)} href={&reference}>{t.projections_reference()}</a>
+            <a class={outline()} href={&reference}>{t.projections_reference()}</a>
             if let Some(href) = &catalog {
-                <a class={(Button, Secondary)} href={href}>{t.projections_catalog()}</a>
+                <a class={outline()} href={href}>{t.projections_catalog()}</a>
             }
             if let Some(href) = &identity {
-                <a class={(Button, Secondary)} href={href}>{t.projections_identity()}</a>
+                <a class={outline()} href={href}>{t.projections_identity()}</a>
             }
         </div>
         if followed {
@@ -295,9 +298,9 @@ pub(crate) fn Nothing<'a>(title: &'a str, description: &'a str) -> impl Render {
 pub(crate) fn LinkButton<'a>(href: &'a str, label: &'a str, compact: bool) -> impl Render {
     html! {
         if compact {
-            <a class={(Button, Secondary, Compact)} href={href}>{label}</a>
+            <a class={small::outline()} href={href}>{label}</a>
         } else {
-            <a class={(Button, Secondary)} href={href}>{label}</a>
+            <a class={outline()} href={href}>{label}</a>
         }
     }
 }
@@ -370,8 +373,8 @@ pub(crate) fn FiltersForm<'a>(t: Ops, console: &'a Snapshot, filters: &'a url::F
                 </select>
             </label>
             <div class={FilterActions}>
-                <button type="submit" class={Button}>{t.projections_apply_filters()}</button>
-                <a class={(Button, Secondary)} href={&clear}>{t.projections_clear_filters()}</a>
+                <button type="submit" class={primary()}>{t.projections_apply_filters()}</button>
+                <a class={outline()} href={&clear}>{t.projections_clear_filters()}</a>
             </div>
         </form>
         if !applied.is_empty() {
@@ -443,9 +446,9 @@ fn RepairQueue<'a>(t: Ops, rows: Vec<&'a RepairItem>, filters: &'a url::Filters)
                                     <td data-label={head[2]} class={Words}>{&item.detail}</td>
                                     <td data-label={head[3]}>
                                         <span class={RowActions}>
-                                            <a class={(Button, Secondary, Compact)} href={&details}>{t.projections_details()}</a>
+                                            <a class={small::outline()} href={&details}>{t.projections_details()}</a>
                                             if let Some(href) = &reference {
-                                                <a class={(Button, Secondary, Compact)} href={href}>
+                                                <a class={small::outline()} href={href}>
                                                     {t.projections_group_reference()}
                                                 </a>
                                             }
@@ -540,7 +543,7 @@ fn Operations<'a>(t: Ops, rows: Vec<&'a Operation>, filters: &'a url::Filters) -
                                     <td data-label={head[2]} class={Words}>{&target}</td>
                                     <td data-label={head[3]}>{when(t, Some(&operation.updated_at))}</td>
                                     <td data-label={head[4]}>
-                                        <a class={(Button, Secondary, Compact)} href={&details}>{t.projections_details()}</a>
+                                        <a class={small::outline()} href={&details}>{t.projections_details()}</a>
                                     </td>
                                 </tr>
                             }

@@ -7,30 +7,6 @@
 .actions form {
   margin: 0;
 }
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--control-height);
-  padding: var(--control-py) var(--control-px);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font: 600 1rem/1 var(--font-body);
-  text-decoration: none;
-  cursor: pointer;
-}
-.secondary {
-  background: var(--color-secondary);
-  color: var(--color-secondary-foreground);
-  border-color: var(--color-border-strong);
-}
-.compact {
-  min-height: 2.5rem;
-  padding: 0 var(--space-3);
-  font-size: 0.875rem;
-}
 .health {
   display: grid;
   gap: var(--space-3);
@@ -255,12 +231,5 @@
     text-align: start;
     text-transform: uppercase;
     color: var(--color-text-secondary);
-  }
-}
-
-/* Below the wide breakpoint, a 44px touch target, as admin-web's controls are; wider, the compact size stays. */
-@media not (--wide) {
-  .compact {
-    min-height: var(--control-height-sm);
   }
 }

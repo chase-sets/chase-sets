@@ -10,6 +10,7 @@ use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
 use crate::{
     providers::{Connection, Section, Snapshot},
     text::Ops,
+    views::small,
 };
 
 fn capability(o: Ops, value: &str) -> String {
@@ -200,7 +201,7 @@ fn Line<'a>(o: Ops, req: &'a Req, row: &'a Connection) -> impl Render {
             <td>
                 <CellLabel>{o.pc_action()}</CellLabel>
                 match open {
-                    Some(href) => { <a class={Button} href={href}>{o.pc_open_provider()}</a> }
+                    Some(href) => { <a class={small::primary()} href={href}>{o.pc_open_provider()}</a> }
                     None => { <span class={Muted}>{o.pc_read_only()}</span> }
                 }
             </td>

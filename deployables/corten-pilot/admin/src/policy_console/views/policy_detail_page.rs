@@ -4,7 +4,10 @@
 //! stacks on a phone, a row a block of labelled lines). The revision form's times are drawn in
 //! `zone`, named under each field, and the form sends it back.
 use corten::{form::DrawZone, prelude::*};
-use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
+use platform::{
+    buttons::{outline, primary},
+    ui::table::{CellLabel, Table as KitTable, TableLayout},
+};
 
 use super::{status, when};
 use crate::{
@@ -47,7 +50,7 @@ pub fn PolicyDetailPage<'a>(o: Ops, here: &'a Here, zone: &'a DrawZone, screen: 
                 <h1 class={Words}>{&overview.policy_key}</h1>
                 <p class={(Muted, Words)}>{&overview.schema_summary}</p>
             </header>
-            <a class={(Button, Secondary)} href={RUNBOOK}>{o.policy_detail_publication_runbook()}</a>
+            <a class={outline()} href={RUNBOOK}>{o.policy_detail_publication_runbook()}</a>
             <div class={Panels}>
                 <section class={Card} aria-labelledby="policy-current">
                     <h2 class={Heading} id="policy-current">{o.policy_detail_current_title()}</h2>
@@ -122,7 +125,7 @@ pub fn PolicyDetailPage<'a>(o: Ops, here: &'a Here, zone: &'a DrawZone, screen: 
                                 <small>{zone.name()}</small>
                             </label>
                         </div>
-                        <button class={Button} type="submit">{o.policy_detail_revise_submit()}</button>
+                        <button class={primary()} type="submit">{o.policy_detail_revise_submit()}</button>
                     </form>
                 </section>
             }

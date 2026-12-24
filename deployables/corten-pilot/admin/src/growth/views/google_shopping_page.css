@@ -135,38 +135,6 @@
   font: inherit;
   font-weight: 400;
 }
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  justify-self: start;
-  min-height: 2.75rem;
-  padding: 0 var(--space-4);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font: inherit;
-  font-weight: 600;
-  text-decoration: none;
-  cursor: pointer;
-}
-.button:disabled {
-  cursor: not-allowed;
-  opacity: 0.6;
-}
-.secondary {
-  border-color: var(--color-border-strong);
-  background: var(--color-background);
-  color: var(--color-text);
-}
-.small.button {
-  min-height: 2.25rem;
-  margin: 0;
-  padding: 0 var(--space-3);
-  font-size: 0.875rem;
-  color: var(--color-text);
-}
 .pills {
   display: flex;
   flex-wrap: wrap;
@@ -279,12 +247,5 @@
   }
   .table tbody tr:not(:last-child) {
     border-bottom: 1px solid var(--color-border);
-  }
-}
-
-/* Below the wide breakpoint, a 44px touch target, as admin-web's controls are; wider, the compact size stays. */
-@media not (--wide) {
-  .small.button {
-    min-height: var(--control-height-sm);
   }
 }

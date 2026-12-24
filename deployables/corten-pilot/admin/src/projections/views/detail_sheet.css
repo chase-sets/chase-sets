@@ -53,21 +53,6 @@
 .repairs form {
   margin: 0;
 }
-.secondary {
-  background: var(--color-secondary);
-  color: var(--color-secondary-foreground);
-  border-color: var(--color-border-strong);
-}
-.danger {
-  background: var(--color-danger);
-  border-color: var(--color-danger);
-  color: var(--color-danger-contrast);
-}
-@media (hover: hover) {
-  .danger:hover:not(:disabled) {
-    background: var(--color-danger-hover);
-  }
-}
 .rows {
   display: grid;
   margin: var(--space-4) 0;

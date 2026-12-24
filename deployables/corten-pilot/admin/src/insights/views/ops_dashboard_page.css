@@ -70,21 +70,6 @@
   font: inherit;
   font-weight: 400;
 }
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  justify-self: start;
-  min-height: 2.75rem;
-  padding: 0 var(--space-4);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
 .chart {
   display: block;
   width: 100%;
@@ -163,4 +148,7 @@
   .table tbody tr:not(:last-child) {
     border-bottom: 1px solid var(--color-border);
   }
+}
+.range > button {
+  justify-self: start;
 }

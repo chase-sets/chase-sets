@@ -7,10 +7,13 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::ui::{
-    stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
-    table::{CellLabel, Table as KitTable, TableLayout},
-    visually_hidden::VisuallyHidden,
+use platform::{
+    buttons::primary,
+    ui::{
+        stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+        table::{CellLabel, Table as KitTable, TableLayout},
+        visually_hidden::VisuallyHidden,
+    },
 };
 
 use super::{date, usd};
@@ -166,7 +169,7 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
                             }
                         </select>
                     </label>
-                    <button class={Button} type="submit">{o.projections_apply_filters()}</button>
+                    <button class={primary()} type="submit">{o.projections_apply_filters()}</button>
                 </form>
                 <p class={Muted}>
                     {o.oe_window_range(crate::text::ops::OeWindowRange { from: &date(o, &s.from), to: &date(o, &s.to) }).to_string()}

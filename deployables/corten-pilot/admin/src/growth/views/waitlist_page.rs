@@ -6,6 +6,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    buttons::{outline, primary},
     search::{SearchBox, SearchGlyph},
     ui::{
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
@@ -67,7 +68,7 @@ pub fn WaitlistPage<'a>(t: Gro, screen: &'a WaitlistScreen) -> impl Render {
                     <p class={Muted}>{t.admin_description()}</p>
                 </div>
                 <div class={Actions}>
-                    <a class={(Button, Secondary)} href={export}>{t.admin_export()}</a>
+                    <a class={outline()} href={export}>{t.admin_export()}</a>
                 </div>
             </header>
             <dl class={KitStats { surface: StatsSurface::Cards }}>
@@ -124,7 +125,7 @@ pub fn WaitlistPage<'a>(t: Gro, screen: &'a WaitlistScreen) -> impl Render {
                             }
                         </select>
                     </label>
-                    <button type="submit" class={Button}>{t.admin_apply_filters()}</button>
+                    <button type="submit" class={primary()}>{t.admin_apply_filters()}</button>
                 </form>
             </section>
             <section class={Card} aria-labelledby="wl-signups">
