@@ -25076,9 +25076,13 @@ async fn an_offer_whose_read_has_not_caught_up_says_it_is_preparing_and_reads_ag
 const HEALTH_SCREEN: &str = "/account/desk/pricing-health";
 
 /// Pricing health, as the stand-in answers it: two policies, the first with a stored verdict in
-/// USD, two goals, a completed and a running candidate, and one disclosed grade. `rpp_busy` is
-/// computing; `rpp_gone` is not found; `rpp_down` fails on Pricing's side. Compute and Compare
-/// are accepted; `canCompute` is Pricing's word for `pricer` only; Apply goal is refused for a body hash of `stale` and applied otherwise.
+/// USD, two goals, a completed and a running candidate, and a disclosed and an undisclosed grade.
+/// `rpp_2` has no check yet; `rpp_busy` is computing its first; `rpp_euro` sells in two currencies;
+/// `rpp_floor`'s goal would price below its floor, `rpp_used`'s is the one in use, `rpp_halted` cannot
+/// change prices and `rpp_rules` has more than one rule. `rpp_gone` is not found; `rpp_down` fails on
+/// Pricing's side. Compute and Compare are accepted; `canCompute` is Pricing's word for `pricer` only.
+/// Apply goal is refused for a body hash of `stale`, gets no answer at revision 7, and is applied
+/// otherwise.
 fn pricing_health(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let path = uri.path();
     if !path.starts_with("/api/marketplace/account/pricing-health") {
@@ -25089,7 +25093,7 @@ fn pricing_health(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
     let currency = json!({
         "listedValueAmount": "1250.00", "modeledValueAmount": "1180.50", "modeledValueDeltaAmount": "-69.50",
         "coverage": { "listingCount": 8, "listingTotal": 10, "unitCount": 12, "unitTotal": 15, "listingRatio": 0.8, "unitRatio": 0.8,
-            "missingReasons": { "no-curve": 2 }, "boundStatusCount": 1 },
+            "missingReasons": { "no-curve": 1, "stale-curve": 1 }, "boundStatusCount": 1 },
         "curveAge": { "newestAgeDays": 1, "oldestAgeDays": 6.5, "staleCount": 1 },
         "expectedWait": { "medianDays": 4.25, "p90Days": 21 },
         "expectedSales": { "listingCount": 2.4142, "valueAmount": "210.00" },
@@ -25099,25 +25103,48 @@ fn pricing_health(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
             "economicsUnavailableReasons": {}, "costBasisSourceKinds": {} },
         "capitalTurn": { "value": 0.0123, "cycleDays": 30, "dailyReturnHurdle": null, "dailyReturnHurdleSourceKinds": {}, "unavailableReason": null },
     });
-    let candidate = |goal: &str, status: &str, run: &str| {
+    let candidate = |id: &str, goal: &str, run: &str| {
         json!({
-            "goalId": goal, "goalVersion": 1, "dryRunId": run, "status": status, "requestedAt": "2026-10-29T08:00:00.000Z",
-            "completedAt": null, "bodyHash": format!("cand_{run}"), "targetPolicyId": "rpp_1", "targetRevision": 4, "listingCount": 10,
-            "raised": 3, "lowered": 2, "held": 5, "heldReasons": { "floor-binding": 2 }, "value": { "USD": "1300.00" },
+            "goalId": goal, "goalVersion": 1, "dryRunId": run, "status": "completed", "requestedAt": "2026-10-29T08:00:00.000Z",
+            "completedAt": "2026-10-29T08:01:00.000Z", "bodyHash": if id == "rpp_used" { "hash_4".to_owned() } else { format!("cand_{run}") },
+            "targetPolicyId": id, "targetRevision": 4, "listingCount": 10, "raised": 3, "lowered": 2, "held": 5,
+            "heldReasons": { "pause-requested": 0, "notify-only": 0, "within-tolerance": 4, "hopeless-forecast-hold": 1 }, "value": { "USD": "1300.00" },
             "medianWaitDays": { "USD": 3.5 }, "p90WaitDays": { "USD": null }, "boundStatusCount": { "USD": 1 }, "coverage": { "USD": 0.8 },
-            "profitPerDay": { "USD": 12.75 }, "capitalTurn": null, "economicsSet": null, "flags": {},
-            "parameters": { "percentile": 65 }, "currencyCode": "USD", "floor": { "kind": "percent-of-cost", "value": 10 }, "guardrails": [],
+            "profitPerDay": { "USD": 12.75 }, "capitalTurn": null, "economicsSet": null,
+            "flags": if id == "rpp_floor" { json!({ "floor-binding": 2, "evidence-floor-binding": 1 }) } else { json!({}) },
+            "parameters": { "percentile": 65 }, "currencyCode": "USD",
+            "floor": { "mode": "cost-basis-plus-margin", "marginPercent": 10, "absoluteFallbackAmount": "1.00" },
+            "guardrails": [
+                { "kind": "market-evidence-floor", "percentOfEstimate": 80 },
+                { "kind": "shipping-threshold-snap", "enabled": false },
+                { "kind": "hopeless-forecast-hold" },
+            ],
         })
     };
+    // A check that has not finished has no figures yet.
+    let running = |id: &str, goal: &str, run: &str| {
+        let mut candidate = candidate(id, goal, run);
+        candidate["status"] = json!("running");
+        candidate["completedAt"] = Value::Null;
+        candidate["heldReasons"] = json!({});
+        for figure in ["listingCount", "raised", "lowered", "held", "value", "medianWaitDays", "p90WaitDays", "boundStatusCount", "coverage", "profitPerDay"] {
+            candidate[figure] = Value::Null;
+        }
+        candidate
+    };
     let data = |id: &str| {
+        let checked = !matches!(id, "rpp_2" | "rpp_busy");
+        let currencies = if id == "rpp_euro" { json!({ "EUR": currency, "USD": currency }) } else { json!({ "USD": currency }) };
         json!({
             "policies": [target("rpp_1"), target("rpp_2")],
             "target": target(id),
-            "health": if id == "rpp_1" { json!({ "capturedAt": "2026-10-29T08:00:00.000Z", "population": { "listingCount": 10, "unitCount": 15 },
-                "currencies": { "USD": currency }, "uncategorized": { "listingCount": 0, "unitCount": 0, "reasons": {} } }) } else { Value::Null },
-            "run": if id == "rpp_1" { json!({ "dryRunId": "dry_7", "requestedAt": "2026-10-29T07:59:00.000Z", "completedAt": "2026-10-29T08:00:00.000Z", "bodyHash": "hash_4" }) } else { Value::Null },
-            "grades": [{ "goalId": "fixed-percentile", "goalVersion": 1, "closedOn": "2026-10-01", "forecastKind": "sell-within", "model": "curve-v2",
-                "horizonDays": 30, "status": "disclosed", "values": { "soldShare": 0.42, "expectedShare": 0.4, "brier": 0.1834, "baseRateBrier": 0.25 } }],
+            "health": if checked { json!({ "capturedAt": "2026-10-29T08:00:00.000Z", "population": { "listingCount": 10, "unitCount": 15 },
+                "currencies": currencies, "uncategorized": { "listingCount": 0, "unitCount": 0, "reasons": {} } }) } else { Value::Null },
+            "run": if checked { json!({ "dryRunId": "dry_7", "requestedAt": "2026-10-29T07:59:00.000Z", "completedAt": "2026-10-29T08:00:00.000Z", "bodyHash": "hash_4" }) } else { Value::Null },
+            "grades": [{ "goalId": "fixed-percentile", "goalVersion": 1, "closedOn": "2026-10-01", "forecastKind": "curve", "model": "curve-v2",
+                "horizonDays": 30, "status": "disclosed", "values": { "soldShare": 0.42, "expectedShare": 0.4, "brier": 0.1834, "baseRateBrier": 0.25 } },
+                { "goalId": "hold-value", "goalVersion": 1, "closedOn": "2026-10-01", "forecastKind": "buyer-choice", "model": "choice-v1",
+                "horizonDays": 7, "status": "undisclosed", "values": null }],
             "computing": id == "rpp_busy",
             "goals": [
                 { "goalId": "fixed-percentile", "goalVersion": 1, "lifecycle": "selectable", "parameterSchema": {}, "parameters": { "percentile": 65 },
@@ -25125,10 +25152,20 @@ fn pricing_health(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
                 { "goalId": "next-gen", "goalVersion": 2, "lifecycle": "selectable", "parameterSchema": {}, "parameters": { "k": 2 },
                   "requiredCurveFeatures": ["storeWinShare"], "requiresEconomics": false },
             ],
-            "comparison": [candidate("fixed-percentile", "completed", "dry_c1"), candidate("next-gen", "running", "dry_c2")],
-            "recommendation": { "kind": "switch", "goalId": "fixed-percentile", "goalVersion": 1, "currency": "USD", "delta": 1.5, "waitDelta": -2,
-                "raised": 3, "lowered": 2, "held": 5 },
-            "branch": "comparison",
+            "comparison": if checked && id != "rpp_rules" {
+                json!([candidate(id, "fixed-percentile", "dry_c1"), running(id, "next-gen", "dry_c2")])
+            } else {
+                json!([])
+            },
+            "recommendation": match id {
+                "rpp_2" | "rpp_busy" => json!({ "kind": "compute-verdict" }),
+                "rpp_halted" => json!({ "kind": "halted" }),
+                "rpp_floor" => json!({ "kind": "attention", "currency": "USD", "reason": "floor-binding", "count": 2, "affectedListedValue": 90 }),
+                "rpp_used" => json!({ "kind": "no-change" }),
+                _ => json!({ "kind": "switch", "goalId": "fixed-percentile", "goalVersion": 1, "currency": "USD", "delta": 1.5, "waitDelta": -2,
+                    "raised": 3, "lowered": 2, "held": 5 }),
+            },
+            "branch": if id == "rpp_rules" { "advanced-editor" } else { "comparison" },
             "canCompute": session == "pricer",
         })
     };
@@ -25142,6 +25179,9 @@ fn pricing_health(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
         ("POST", p) if p.ends_with("/compare") => (StatusCode::ACCEPTED, Json(json!({ "runs": [] }))).into_response(),
         ("POST", p) if p.ends_with("/apply-goal") && body.contains("\"targetBodyHash\":\"stale\"") => {
             (StatusCode::CONFLICT, Json(json!({ "error": { "code": "goal_apply_refused", "reason": "policy_changed" } }))).into_response()
+        }
+        ("POST", p) if p.ends_with("/apply-goal") && body.contains("\"targetRevision\":7") => {
+            refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Down.")
         }
         // A goal's revise Pricing records and has not installed, and one a later request replaced.
         ("POST", p) if p.ends_with("/apply-goal") && body.contains("\"targetRevision\":9") => (
@@ -25157,7 +25197,7 @@ fn pricing_health(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
         ("POST", p) if p.ends_with("/apply-goal") => Json(json!({
             "policyId": "rpp_1", "previousRevision": 4, "revision": 5, "bodyHash": "hash_5", "dryRunId": "dry_c1", "goalId": "fixed-percentile",
             "goalVersion": 1, "parameters": { "percentile": 65 }, "state": {}, "movement": { "raised": 3, "lowered": 2, "held": 5 },
-            "alerts": { "floorBinding": 1, "evidenceFloorBinding": 0 },
+            "alerts": { "floorBinding": 0, "evidenceFloorBinding": 0 },
             "requestKey": "apply-goal:dry_c1", "requestedRevision": 5, "installedRevision": 5, "status": "applied",
         })).into_response(),
         _ => return None,
@@ -25178,45 +25218,55 @@ async fn pricing_health_shows_a_policys_verdict_its_goals_compared_and_the_platf
     let words = text(&html);
     for expected in [
         "Pricing Health",
-        "Active policy",
         "Everyday",
-        "Stored snapshot, not live results",
-        "10 listings; 15 units",
-        "dry_7",
-        "$1,250.00",
-        "$1,180.50",
-        "-$69.50",
-        "8 / 10 listings (80%); 12 / 15 units (80%)",
-        "No Curve",
-        "Newest 1 days; oldest 6.5 days; stale 1 listings",
-        "Median 4.25 days; P90 21 days",
-        "2.41 listings; $210.00",
-        "1 listings; 1 units; $40.00",
-        "Unavailable USD/day; cycle Unavailable days",
-        "No Economics",
-        "1.23%",
-        "Stale curves at capture",
-        "Price at the 65th market percentile",
-        "Choose the market price at percentile 65.",
-        "Market-evidence pricing goal",
-        "Uses these registered curve features: Store Win Share. Parameters: k: 2.",
-        "Switch to Price at the 65th market percentile: USD 1.5/day, median wait -2 days; raised 3, lowered 2, held 5",
-        "rpp_1 / 4",
-        "USD 3.5",
-        "USD 80%",
-        "USD 12.75",
-        "Raised: 3; Lowered: 2; Held: 5",
-        "Floor Binding: 2",
-        "Running",
-        "fixed-percentile v1 / sell-within / 30 days / curve-v2",
-        "42%",
-        "0.1834",
+        // What to do next, from Pricing's recommendation.
+        "What to do next Consider “Price at the 65th market percentile”",
+        "It’s forecast to make $1.50 more a day. Typical wait to sell: 2 days shorter. Price changes: 3 up, 2 down, 5 unchanged.",
+        "Compare goals below",
+        // The figures, each with what it covers.
+        "Listed now $1,250.00 10 listings, 15 items",
+        "At this policy’s prices $1,180.50 $69.50 less than now",
+        "Forecast sales, next 7 days $210.00 About 2.4 of 8 listings",
+        "Typical wait to sell 4.3 days Slowest tenth: 21 days or more",
+        "Slow to sell 2 listings 3 items, $95.00",
+        "Unlikely to sell soon 1 listing 1 item, $40.00",
+        "Market data is out of date for 1 listing",
+        "Forecasts cover 8 of 10 listings. Left out: no market forecast yet (1), market data out of date (1).",
+        "Profit per day isn’t shown: costs and fees aren’t known for these listings.",
+        // How they were worked out.
+        "Items with a forecast 12 of 15 (80%)",
+        "Newest: 1 day. Oldest: 6.5 days.",
+        "Return on your money per day 1.23%",
+        "Daily return you’re aiming for Not available",
+        "Check ID dry_7",
+        // The goals, beside the policy as it is.
+        "Your policy now Stock value $1,180.50",
+        "Price at the 65th market percentile Stock value $1,300.00 Typical wait to sell 3.5 days Forecast profit per day $12.75",
+        "Market-evidence pricing goal Checking prices",
+        "Why prices stay the same Kept the current price: no sale is forecast within the horizon (1), Within tolerance (4)",
+        // The question before a switch.
+        "Switch to “Price at the 65th market percentile”? “Everyday” will use this goal to price 10 listings.",
+        "Your price floor stays the same: Cost basis plus 10%, or $1.00 without a cost basis.",
+        "Your other limits stay on: never below 80% of the market estimate, keep the price when no sale is forecast.",
+        "Policy fingerprint hash_4",
+        // The platform's forecasts.
+        "Market demand curve-v2 Period 30 days, ended Oct 1, 2026 Forecast to sell 40% Sold 42%",
+        "0.1834 (guessing the average: 0.25)",
+        "Hold Value Version 1 Forecast Buyer choice choice-v1",
+        "Not enough finished sales to measure yet.",
     ] {
         assert!(words.contains(expected), "{expected}: {words}");
     }
+    // The figures' own names stay in Pricing: nothing here is a code or a signal's number.
+    for code in ["S1 ", "P90", "no-curve", "No Curve", "Floor Binding", "{", "hopeless"] {
+        assert!(!words.contains(code), "{code}: {words}");
+    }
     assert!(html.contains(r#"<option value="rpp_1" selected>Everyday</option>"#), "{html}");
     assert!(html.contains(r#"value="compute""#) && html.contains(r#"value="compare""#));
-    // Apply goal on the completed candidate only, with the exact values Pricing checks.
+    let compare = html.find(r#"data-pricing-health-goals"#).expect("the goals");
+    assert!(html[..compare].contains(r##"href="#pricing-goals""##), "the next step goes to the goals: {html}");
+    assert!(html.contains(r#"id="pricing-goals""#), "{html}");
+    // Switch goal on the finished candidate only, with the exact values Pricing checks.
     assert_eq!(main_content_of(&html).matches(r#"command="show-modal""#).count(), 1, "{html}");
     for field in [
         r#"name="dryRunId" value="dry_c1""#,
@@ -25227,7 +25277,6 @@ async fn pricing_health_shows_a_policys_verdict_its_goals_compared_and_the_platf
     ] {
         assert!(html.contains(field), "{field}: {html}");
     }
-    assert!(words.contains("Policy rpp_1, current revision 4, body hash hash_4."), "{words}");
     assert!(html.contains(r#"href="/account/desk/repricing""#), "Back is the pilot's desk");
     assert!(!html.contains("http-equiv=\"refresh\""), "not computing");
 
@@ -25235,23 +25284,74 @@ async fn pricing_health_shows_a_policys_verdict_its_goals_compared_and_the_platf
     let (status, _, html) = pilot.send(get(HEALTH_SCREEN, Some("price_reader"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Everyday") && !html.contains(r#"value="compute""#), "{html}");
+    assert!(!html.contains(r#"value="apply""#) && !html.contains(r#"command="show-modal" commandfor="apply"#), "{html}");
     let (status, _, _) = pilot.send(post(HEALTH_SCREEN, "price_reader", "intent=compute&policyId=rpp_1", false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // Computing reads itself again; a policy Pricing does not know is a 404; its failure is the page with Retry.
-    let (_, _, html) = pilot.send(get("/account/desk/pricing-health?policyId=rpp_busy", Some("pricer"))).await;
-    assert!(html.contains("Computing verdict.") && html.contains(r#"http-equiv="refresh" content="2""#), "{html}");
-    assert!(html.contains(r#"value="compute" disabled"#) && html.contains("No verdict for this policy revision yet"));
-    let (status, _, _) = pilot.send(get("/account/desk/pricing-health?policyId=rpp_gone", Some("pricer"))).await;
+    // A policy with no check says so, and what a check is for; one that is being checked reads itself again.
+    let at = |policy: &str| format!("{HEALTH_SCREEN}?policyId={policy}");
+    let (_, _, html) = pilot.send(get(&at("rpp_2"), Some("pricer"))).await;
+    let shown = text(&html);
+    assert!(shown.contains("This policy hasn’t been checked yet") && shown.contains("Checking doesn’t change any price."), "{shown}");
+    assert!(!shown.contains("What to do next") && !shown.contains("Your policy now"), "{shown}");
+    assert!(shown.contains("Price at the 65th market percentile Choose the market price at percentile 65."), "{shown}");
+    assert!(shown.contains("Uses these registered curve features: Store Win Share. Parameters: k: 2."), "{shown}");
+    let (_, _, html) = pilot.send(get(&at("rpp_busy"), Some("pricer"))).await;
+    let shown = text(&html);
+    assert!(shown.contains("Checking prices This page updates by itself."), "{shown}");
+    assert!(!shown.contains("last finished check") && !shown.contains("hasn’t been checked yet"), "{shown}");
+    assert!(html.contains(r#"http-equiv="refresh" content="2""#) && html.contains(r#"value="compute" disabled"#), "{html}");
+
+    // A policy Pricing does not know is a 404; its failure is the page with Reload.
+    let (status, _, _) = pilot.send(get(&at("rpp_gone"), Some("pricer"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _, html) = pilot.send(get("/account/desk/pricing-health?policyId=rpp_down", Some("pricer"))).await;
+    let (status, _, html) = pilot.send(get(&at("rpp_down"), Some("pricer"))).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert!(
-        html.contains("Pricing Health is unavailable")
-            && html.contains("Retry")
+        text(&html).contains("Pricing health isn’t available right now")
+            && text(&html).contains("Reload page")
             && html.contains(r#"href="/account/desk/pricing-health?policyId=rpp_down""#),
         "{html}"
     );
+}
+
+/// A goal Pricing would refuse is not offered: the page says why instead.
+#[tokio::test]
+async fn pricing_health_offers_only_a_goal_the_policy_can_switch_to() {
+    let pilot = Pilot::new().await;
+    for (policy, next, why) in [
+        (
+            "rpp_floor",
+            "2 listings are held at your price floor This policy would price lower, but your floor stops it.",
+            "Can’t switch: 2 listings would hit your price floor. Edit policy",
+        ),
+        ("rpp_used", "No change needed Nothing in this check calls for a different goal.", "Your choice In use"),
+        (
+            "rpp_halted",
+            "Repricing is halted No policy changes prices until you release the halt. Go to repricing policies",
+            "Can’t switch while repricing is halted.",
+        ),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("{HEALTH_SCREEN}?policyId={policy}"), Some("pricer"))).await;
+        assert_eq!(status, StatusCode::OK, "{policy}");
+        let shown = text(&html);
+        assert!(shown.contains(next), "{policy}: {next}: {shown}");
+        assert!(shown.contains(why), "{policy}: {why}: {shown}");
+        assert!(!html.contains(r#"value="apply""#), "{policy} offers no switch: {html}");
+        // The goal in use is the policy: it is not listed twice.
+        assert_eq!(shown.contains("Your policy now"), policy != "rpp_used", "{policy}: {shown}");
+    }
+    // More than one rule: no goal can price it, so there is nothing to compare or to do next.
+    let (_, _, html) = pilot.send(get(&format!("{HEALTH_SCREEN}?policyId=rpp_rules"), Some("pricer"))).await;
+    let shown = text(&html);
+    assert!(shown.contains("This policy has more than one rule") && !shown.contains("What to do next"), "{shown}");
+    assert!(!html.contains(r#"value="compare""#) && !html.contains(r#"value="apply""#), "{html}");
+    // Two currencies are two sets of figures, and a comparison names each.
+    let (_, _, html) = pilot.send(get(&format!("{HEALTH_SCREEN}?policyId=rpp_euro"), Some("pricer"))).await;
+    let shown = text(&html);
+    assert!(shown.contains("Each currency has its own totals. They’re never added together."), "{shown}");
+    assert!(shown.contains("EUR Listed now €1,250.00") && shown.contains("USD Listed now $1,250.00"), "{shown}");
+    assert!(shown.contains("EUR: €1,180.50 USD: $1,180.50"), "{shown}");
 }
 
 #[tokio::test]
@@ -25277,7 +25377,7 @@ async fn pricing_health_computes_compares_and_applies_a_goal_and_says_what_was_r
     let (status, _, html) = pilot.send(post(HEALTH_SCREEN, "pricer", apply, false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        text(&html).contains("Pricing goal applied Revision 5 created. Raised 3, lowered 2, held 5; floor-binding alerts: 1."),
+        text(&html).contains("Goal switched Saved as policy version 5. Price changes the next time it runs: 3 up, 2 down, 5 unchanged."),
         "{html}"
     );
     let sent = pilot.stand.calls.lock().unwrap().iter().rev().find(|c| c.path.ends_with("/apply-goal")).map(|c| c.body.clone());
@@ -25286,35 +25386,41 @@ async fn pricing_health_computes_compares_and_applies_a_goal_and_says_what_was_r
         json!({ "dryRunId": "dry_c1", "targetRevision": 4, "targetBodyHash": "hash_4", "candidateBodyHash": "cand_dry_c1",
             "goalId": "fixed-percentile", "goalVersion": 1, "parameters": { "percentile": 65 } })
     );
-    // A policy that changed since the comparison: marketplace's words, on the page again.
+    // A policy that changed since the comparison: nothing changed, and what to do.
     let (status, _, html) =
         pilot.send(post(HEALTH_SCREEN, "pricer", &apply.replace("targetBodyHash=hash_4", "targetBodyHash=stale"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&html).contains("This goal wasn’t applied, and your policy hasn’t changed."), "{html}");
+    // One that got no clear answer may have been applied: the page does not say it was not.
+    let (status, _, html) =
+        pilot.send(post(HEALTH_SCREEN, "pricer", &apply.replace("targetRevision=4", "targetRevision=7"), false)).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    let shown = text(&html);
     assert!(
-        html.contains("This goal could not be applied. The policy or preview may have changed; refresh and compare again."),
-        "{html}"
+        shown.contains("We couldn’t confirm whether this goal was applied. Check the policy before you try again.")
+            && !shown.contains("wasn’t applied"),
+        "{shown}"
     );
-    // A goal Pricing records and has not installed, and one a later request replaced: marketplace's
-    // words, and nothing said applied.
+    // A goal Pricing records and has not installed, and one a later request replaced: nothing says
+    // it was switched.
     let (status, _, html) =
         pilot.send(post(HEALTH_SCREEN, "pricer", &apply.replace("targetRevision=4", "targetRevision=9"), false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
     assert!(
-        shown.contains("Pricing goal request is pending Request 10 is recorded. The installed policy is unchanged.")
-            && !shown.contains("Pricing goal applied"),
+        shown.contains("Your change hasn’t taken effect yet Policy version 10 is waiting.") && !shown.contains("Goal switched"),
         "{html}"
     );
     let (status, _, html) =
         pilot.send(post(HEALTH_SCREEN, "pricer", &apply.replace("targetRevision=4", "targetRevision=8"), false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Pricing goal request was replaced Request 9 was replaced by request 10."), "{html}");
+    assert!(text(&html).contains("A newer change replaced this one Policy version 9 was replaced by version 10"), "{html}");
     // A form that is not what the page wrote is refused before Pricing sees it.
     let calls = pilot.stand.calls.lock().unwrap().len();
     let (status, _, html) =
         pilot.send(post(HEALTH_SCREEN, "pricer", &apply.replace("goalVersion=1", "goalVersion=0"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(html.contains("The verdict could not be started."), "{html}");
+    assert!(text(&html).contains("This goal wasn’t applied, and your policy hasn’t changed."), "{html}");
     assert!(!pilot.stand.calls.lock().unwrap()[calls..].iter().any(|c| c.path.ends_with("/apply-goal")));
 }
 
