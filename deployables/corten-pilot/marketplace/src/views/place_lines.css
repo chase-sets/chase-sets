@@ -1,0 +1,8 @@
+.lines {
+  display: grid;
+  gap: 0.125rem;
+  color: var(--color-text-secondary);
+  font-size: 0.875rem;
+  font-style: normal;
+  overflow-wrap: anywhere;
+}

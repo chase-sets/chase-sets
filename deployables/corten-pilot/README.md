@@ -93,9 +93,9 @@ port task. Where a problem goes:
 | `marketplace/` | Accept a team invitation, `/invite/{id}` (`?token=`, `?credentialMethod=`), with a passkey or a password |
 | `marketplace/` | The account's own page, `/account` |
 | `marketplace/` | The user's security page, `/account/security` |
-| `marketplace/` | The user's sessions, `/account/sessions` and `/account/sessions/{id}` |
+| `marketplace/` | Where the user is signed in, `/account/sessions` and `/account/sessions/{id}` |
 | `marketplace/` | The account's team, `/account/team` |
-| `marketplace/` | The user's consent history, `/account/consents` |
+| `marketplace/` | The policies the user agreed to, `/account/consents` |
 | `marketplace/` | The account's reviews, `/account/reviews`, `/account/reviews/received`, `/account/reviews/written`, `/account/reviews/{id}` |
 | `marketplace/` | An item's page, `/items/{slug}`. marketplace-web's JSON route `/items/{id}/market-history` is not served: its panel fetches it after load and on a range change, while the pilot keeps the range in the address (`range=`), reads the Sales tab's history with the page, and redraws it on each `item:{id}` change through the page's live parts, so nothing calls it |
 | `marketplace/` | A listing's page, `/listings/{slug}`, with its Product JSON-LD from its Google Shopping payload on the production marketplace |

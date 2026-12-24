@@ -335,6 +335,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/fulfillment/features/channel-fulfillment/integrations/order-observation-runner",
   "bounded-contexts/fulfillment/features/channel-fulfillment/integrations/tracking-outcome-runner",
   "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner",
+  "bounded-contexts/fulfillment/features/return-shipments/api/return-label-runner",
   "bounded-contexts/fulfillment/features/return-shipments/integrations/support/support-return-source-runner",
   "bounded-contexts/fulfillment/features/return-shipments/read-model/return-shipment-runner",
   "bounded-contexts/fulfillment/features/shipments/integrations/source/fraud-source-runner",
@@ -469,6 +470,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/settlement/features/wallets/read-model/clearance-window-backend",
   "infrastructure/bounded-context-runtime/native",
   "infrastructure/bounded-context-runtime/native-projection-runner",
+  "infrastructure/easypost-postage/native",
   "infrastructure/event-core-postgres/native",
   "infrastructure/event-core-postgres/native-catalog-mirror",
   "infrastructure/event-core-postgres/native-read-model",
@@ -512,7 +514,6 @@ const schedulerOwnedArtifacts = new Set([
   "scripts/run-workspaces.mjs",
   "scripts/run-workspaces.test.mjs",
   "scripts/workspace-test-duration-hints-v1.json",
-  "scripts/fixtures/workspace-unit-duration-replay-v1.json",
 ]);
 const deploymentScriptPatterns = [
   /^Dockerfile\.corten-(?:app|admin|marketplace|public)(?:\.dockerignore)?$/,
