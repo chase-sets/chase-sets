@@ -22,6 +22,7 @@ import {
   doksWorkerPickerHostEnv,
   doksProductionNativeProjectionGroups,
   doksProductionWorkerNativeGroupsEnv,
+  doksStagingNativeProjectionGroups,
   doksStagingWorkerNativeGroupsEnv,
   doksWorkerCategoryHostEnv,
   doksStagingWorkerEnvOverrides,
@@ -808,7 +809,20 @@ describe("render platform Helm values", () => {
       ].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
     expect(new Set(doksProductionNativeProjectionGroups).size).toBe(doksProductionNativeProjectionGroups.length);
-    expect(doksStagingWorkerNativeGroupsEnv).toEqual(doksProductionWorkerNativeGroupsEnv);
+    // Staging lists production's groups first, in the same order and on the same bindings, then its own step.
+    expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
+    expect(doksStagingNativeProjectionGroups.slice(0, doksProductionNativeProjectionGroups.length)).toEqual(
+      doksProductionNativeProjectionGroups,
+    );
+    expect(doksStagingNativeProjectionGroups.slice(doksProductionNativeProjectionGroups.length).join(",")).toBe(
+      "scope-registry,postage-policy,policy-ordering,ordering-supply,ordering-account,review-opp,money-timeline,payment-page,policy-payments,dispute-evidence,payment-orders,refunds,wallet-funding,payments-risk",
+    );
+    const [stagingList, ...stagingBindings] = doksStagingWorkerNativeGroupsEnv;
+    expect(stagingList).toEqual({
+      name: "WORKER_NATIVE_PROJECTION_GROUPS",
+      value: doksStagingNativeProjectionGroups.join(","),
+    });
+    expect(stagingBindings).toEqual(doksProductionWorkerNativeGroupsEnv.slice(1));
     expect(baselineWorker.env.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
     // Staging and production hand the Saved List picker to the host, binding Collections directly.
     expect(doksWorkerPickerHostEnv).toEqual([

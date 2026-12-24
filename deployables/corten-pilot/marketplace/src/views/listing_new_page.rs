@@ -11,7 +11,7 @@
 //! (`NewListingParts`) are patched, and the photo input, outside them, keeps its files.
 use corten::{i18n::Currency, prelude::*};
 
-use super::on_marketplace;
+use super::{on_marketplace, product_options::options_text};
 use crate::{
     api::{EvidenceReadiness, SupplyItem, TermsPreview},
     app::url,
@@ -61,7 +61,7 @@ fn money(t: ListingNewMsg, amount: Option<&str>, currency: &str) -> String {
 
 /// An inventory item as the select shows it (`inventoryLabel`).
 fn inventory_label(t: ListingNewMsg, item: &SupplyItem) -> String {
-    let summary = item.product_summary.as_ref().map(|s| s.replace(" | ", ", "));
+    let summary = options_text(item.product_summary.as_deref());
     let measure = item.product_measure_snapshot.is_none().then(|| t.page_shipping_measure_missing().to_owned());
     let available = Some(t.page_quantity_available(item.available_quantity).to_string());
     [
@@ -244,6 +244,7 @@ fn ProductPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> 
     let f = ListingFields::FIELDS;
     let e = screen.errors.within(ListingFormId);
     let d = &screen.draft;
+    let stocked = !d.inventory_item_id.is_empty();
     html! {
         <div id={ProductId} class={Column}>
             <CatalogPicker t={t} p={p} screen={screen} />
@@ -283,11 +284,17 @@ fn ProductPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> 
                         min="1"
                         step="1"
                         inputmode="numeric"
-                        required
+                        placeholder={stocked.then(|| p.seller_listings_all_in_stock())}
+                        required={!stocked}
                     >
                 </label>
             </div>
-            <p class={Hint}>{t.page_quantity_cap_exposure_copy()}</p>
+            <p class={Hint}>
+                {t.page_quantity_cap_exposure_copy()}
+                if stocked {
+                    " " {p.seller_listing_all_in_stock_hint()}
+                }
+            </p>
             if !screen.has_stock_location {
                 <fieldset class={Group}>
                     <legend class={Label}>{t.page_ship_from()}</legend>

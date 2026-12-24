@@ -1,6 +1,6 @@
 //! Starting a payment (Payments' `account-payment-new`): the header with Back to purchases, the
-//! payment summary (folded above the page on a phone, beside it from 64rem) with the seller's
-//! evidence at acceptance, the form (payment method and wallet credit, Continue to payment), every
+//! payment summary (folded above the page on a phone, beside it from 64rem) with the photos the
+//! seller's offer was accepted on, the form (payment method and wallet credit, Continue to payment), every
 //! method's quote, and the purchases. On a phone Continue to payment is also in a bar at the bottom
 //! with the total. While Payments withholds the wallet until the buyer accepts the current terms,
 //! the card says so above the form, with Review Terms of Service and Accept Terms of Service (or,
@@ -8,11 +8,12 @@
 //! the page.
 use corten::{i18n::Currency, prelude::*};
 
+use super::order_page::{display_reference, status_words};
 use crate::{
     api::{FeeQuote, PaymentOrder},
     app::url,
     payment_start::{ACCEPT_TERMS, StartForm, StartPlace, StartScreen, amount},
-    text::PaymentStartMsg,
+    text::{OrdersMsg, PaymentStartMsg},
     views::on_marketplace,
 };
 
@@ -40,9 +41,16 @@ fn method(t: PaymentStartMsg, category: &str) -> &'static str {
 
 /// The page.
 #[component(css)]
-pub fn PaymentStartPage<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
+pub fn PaymentStartPage<'a>(t: PaymentStartMsg, orders: OrdersMsg, screen: &'a StartScreen) -> impl Render {
     let fee = &screen.quote.marketplace_checkout_fee;
     let total_due = money(t, &fee.total_amount);
+    // The wallet alone is a choice in the form, not a method to compare with the others.
+    let quotes = screen
+        .quote
+        .payment_method_quotes
+        .iter()
+        .filter(|quote| quote.payment_method_category != "platform-credit")
+        .collect::<Vec<_>>();
     html! {
         <div class={Page}>
             <header class={Header}>
@@ -62,24 +70,22 @@ pub fn PaymentStartPage<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl
             </details>
             <div class={Flow}>
                 <div class={Main}>
-                    <div class={Banner} role="note">
-                        <p class={Strong}>{t.transparent_totals()}</p>
-                        <p>{t.transparent_totals_description()}</p>
-                    </div>
                     <StartCard t={t} screen={screen} />
-                    <section class={Section} aria-labelledby="start-quotes-title">
-                        <h2 id="start-quotes-title" class={PartTitle}>{t.payment_method_fee_preview()}</h2>
-                        <ul class={Quotes}>
-                            for quote in &screen.quote.payment_method_quotes {
-                                <Quote t={t} quote={quote} />
-                            }
-                        </ul>
-                    </section>
+                    if !quotes.is_empty() {
+                        <section class={Section} aria-labelledby="start-quotes-title">
+                            <h2 id="start-quotes-title" class={PartTitle}>{t.payment_method_fee_preview()}</h2>
+                            <ul class={Quotes}>
+                                for quote in quotes {
+                                    <Quote t={t} quote={quote} />
+                                }
+                            </ul>
+                        </section>
+                    }
                     <section class={Section} aria-labelledby="start-purchases-title">
-                        <h2 id="start-purchases-title" class={PartTitle}>{t.purchases_2()}</h2>
+                        <h2 id="start-purchases-title" class={PartTitle}>{t.purchases()}</h2>
                         <ul class={Rows}>
                             for order in &screen.orders {
-                                <Purchase t={t} order={order} />
+                                <Purchase t={t} orders={orders} order={order} />
                             }
                         </ul>
                     </section>
@@ -90,11 +96,10 @@ pub fn PaymentStartPage<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl
             </div>
             <div class={Bar} role="group" aria-label={t.continue_to_payment()}>
                 <p class={BarTotal}>
-                    <span class={Muted}>{t.final_totals_before_payment()}</span>
+                    <span class={Muted}>{t.total_due()}</span>
                     <span class={Strong}>{&total_due}</span>
                 </p>
                 <button type="submit" class={(Button, Wide)} form={StartFormId}>{t.continue_to_payment()}</button>
-                <a class={(Button, Secondary, Wide)} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
             </div>
         </div>
     }
@@ -108,7 +113,6 @@ fn StartCard<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
     let chosen = &screen.chosen;
     let count = screen.orders.len();
     let label = if count == 1 { t.purchase_singular() } else { t.purchase_plural() };
-    let wallet = screen.wallet.as_ref();
     let withheld = screen.wallet_withheld();
     // What Payments applies of the wallet's most and what that leaves, not the balance: a hold or
     // withholding applies less (marketplace's `maxBalanceCreditAmount` and `externalAfterMax`).
@@ -117,10 +121,14 @@ fn StartCard<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
     let credit_only_off = withheld || external_after_max > 0;
     // A wallet that may not pay pays nothing, whatever the form was drawn with.
     let mode = if usable { chosen.balance_credit_mode.as_str() } else { "none" };
-    let wallet_says = match wallet {
-        _ if withheld => t.wallet_external_only().to_owned(),
-        Some(_) if usable => t.maximum_leaves_external_payment(&money(t, &amount(external_after_max))).to_string(),
-        _ => t.no_wallet_balance_is_available_for().to_owned(),
+    let wallet_says = if withheld {
+        t.wallet_external_only().to_owned()
+    } else if !usable {
+        t.no_wallet_balance_is_available_for().to_owned()
+    } else if external_after_max == 0 {
+        t.wallet_covers_all().to_owned()
+    } else {
+        t.maximum_leaves_external_payment(&money(t, &amount(external_after_max))).to_string()
     };
     let withheld_says = screen.terms_reason().map_or(t.wallet_catching_up(), |reason| reason.message.as_str());
     // The page read after the write it carries, which its forms and Refresh wallet status keep.
@@ -128,20 +136,9 @@ fn StartCard<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
     let refresh = url::BuyerPaymentNew {
         place: StartPlace { order_ids: Some(screen.order_ids.join(",")), after_write: screen.after_write.clone() },
     };
-    let custom_says = match wallet {
-        Some(w) => t
-            .wallet_available_custom_description(crate::text::payment_start_msg::WalletAvailableCustomDescription {
-                amount: &w.available_balance_amount,
-                currency: &w.currency_code.to_ascii_uppercase(),
-            })
-            .to_string(),
-        None => t.apply_available_wallet_balance_to_this().to_owned(),
-    };
     html! {
-        <section class={Card} aria-labelledby="start-setup-title">
-            <p><span class={Badge} data-tone="accent">{t.payment_setup_2()}</span></p>
-            <h2 id="start-setup-title" class={Strong}>{t.ready_to_initialize_payment()}</h2>
-            <p class={Muted}>
+        <section class={Card} aria-label={t.payment_setup()}>
+            <p>
                 {t.payment_covers_purchases(crate::text::payment_start_msg::PaymentCoversPurchases { count: &count.to_string(), purchase_label: label })}
             </p>
             if withheld {
@@ -185,112 +182,104 @@ fn StartCard<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
                         <option value="bank-account" selected={chosen.payment_method_category == "bank-account"}>
                             {t.bank_account()}
                         </option>
-                        <option
-                            value="platform-credit"
-                            disabled={credit_only_off}
-                            selected={chosen.payment_method_category == "platform-credit"}
-                        >
-                            {t.platform_credit_only()}
-                        </option>
+                        if screen.wallet_shown() {
+                            <option
+                                value="platform-credit"
+                                disabled={credit_only_off}
+                                selected={chosen.payment_method_category == "platform-credit"}
+                            >
+                                {t.platform_credit_only()}
+                            </option>
+                        }
                     </select>
                     <span id="start-method-says" class={Muted}>{t.marketplace_checkout_fee_description()}</span>
                 </label>
-                <label class={Field}>
-                    <span class={Label}>{t.wallet_balance()}</span>
-                    <select name={f.balance_credit_mode} aria-describedby="start-wallet-says">
-                        <option value="none" selected={mode == "none"}>{t.do_not_use_balance()}</option>
-                        <option value="max" disabled={!usable} selected={mode == "max"}>
-                            {t.use_up_to_amount(&money(t, &amount(max_credit)))}
-                        </option>
-                        <option value="custom" disabled={!usable} selected={mode == "custom"}>
-                            {t.use_a_custom_amount()}
-                        </option>
-                    </select>
-                    <span id="start-wallet-says" class={Muted}>{&wallet_says}</span>
-                </label>
-                <label class={Field}>
-                    <span class={Label}>{t.custom_wallet_amount()}</span>
-                    <input
-                        name={f.requested_balance_credit_amount}
-                        value={&chosen.requested_balance_credit_amount}
-                        placeholder="0.00"
-                        inputmode="decimal"
-                        disabled={!usable}
-                        aria-describedby="start-custom-says"
-                    >
-                    <span id="start-custom-says" class={Muted}>{&custom_says}</span>
-                </label>
+                if screen.wallet_shown() {
+                    <label class={Field}>
+                        <span class={Label}>{t.wallet_balance()}</span>
+                        <select name={f.balance_credit_mode} aria-describedby="start-wallet-says">
+                            <option value="none" selected={mode == "none"}>{t.do_not_use_balance()}</option>
+                            <option value="max" disabled={!usable} selected={mode == "max"}>
+                                {t.use_up_to_amount(&money(t, &amount(max_credit)))}
+                            </option>
+                            <option value="custom" disabled={!usable} selected={mode == "custom"}>
+                                {t.use_a_custom_amount()}
+                            </option>
+                        </select>
+                        <span id="start-wallet-says" class={Muted}>
+                            if let Some(wallet) = &screen.wallet {
+                                {t.available_balance()} " " {money(t, &wallet.available_balance_amount)} ". "
+                            }
+                            {&wallet_says}
+                        </span>
+                    </label>
+                } else {
+                    <p class={Muted}>{&wallet_says}</p>
+                }
+                // Only a wallet that may pay takes an amount.
+                if usable {
+                    <label class={Field}>
+                        <span class={Label}>{t.custom_wallet_amount()}</span>
+                        <input
+                            name={f.requested_balance_credit_amount}
+                            value={&chosen.requested_balance_credit_amount}
+                            placeholder="0.00"
+                            inputmode="decimal"
+                            aria-describedby="start-custom-says"
+                        >
+                        <span id="start-custom-says" class={Muted}>
+                            {t.wallet_available_custom_description(&money(t, &amount(max_credit)))}
+                        </span>
+                    </label>
+                }
                 <button type="submit" class={(Button, Wide)}>{t.continue_to_payment()}</button>
             </form>
         </section>
     }
 }
 
-/// The payment summary (`PriceBreakdown`, `OrderProtectionModule` and the seller's evidence at
-/// acceptance).
+/// The payment summary: what the total due is made of, how the page's quote would pay it when there
+/// is a wallet to pay with, and the photos the seller's offer was accepted on.
 #[component(css = PaymentStartPage)]
 fn Summary<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
     let fee = &screen.quote.marketplace_checkout_fee;
     let totals = &screen.totals;
+    let charged = platform::money::cents(&fee.processor_amount).is_some_and(|cents| cents > 0);
     let evidence = screen.orders.iter().flat_map(|o| o.listing_evidence.iter()).collect::<Vec<_>>();
     html! {
         <section class={(Card, SummaryCard)} aria-label={t.checkout_summary()}>
             <dl class={Breakdown}>
                 <div>
                     <dt>{t.purchases()}</dt>
-                    <dd>{screen.orders.len().to_string()}</dd>
+                    <dd>{money(t, &amount(totals.total - totals.tax))}</dd>
                 </div>
-                <div>
-                    <dt>{t.marketplace_sales_fee()}</dt>
-                    <dd>{money(t, &amount(totals.sales_fee))}</dd>
-                </div>
-                <div>
-                    <dt>{t.seller_payout()}</dt>
-                    <dd>{money(t, &amount(totals.payout))}</dd>
-                </div>
-                <div>
-                    <dt>{t.sales_tax()}</dt>
-                    <dd>{money(t, &amount(totals.tax))}</dd>
-                </div>
-                <div>
-                    <dt>{t.marketplace_checkout_fee()}</dt>
-                    <dd>{money(t, &fee.marketplace_checkout_fee_amount)}</dd>
-                </div>
-                if let Some(wallet) = &screen.wallet {
+                if totals.tax > 0 {
                     <div>
-                        <dt>{t.available_balance()}</dt>
-                        <dd>{&wallet.available_balance_amount} " " {wallet.currency_code.to_ascii_uppercase()}</dd>
+                        <dt>{t.sales_tax()}</dt>
+                        <dd>{money(t, &amount(totals.tax))}</dd>
                     </div>
                 }
                 <div>
-                    <dt>{t.wallet_credit_applied()}</dt>
-                    <dd>{money(t, &amount(if screen.wallet_withheld() { 0 } else { screen.wallet_credit().0 }))}</dd>
-                </div>
-                <div>
-                    <dt>{t.payment_method_charge(method(t, &fee.payment_method_category))}</dt>
-                    <dd>{money(t, &fee.processor_amount)}</dd>
+                    <dt>{t.marketplace_checkout_fee()}</dt>
+                    <dd>{money(t, &fee.marketplace_checkout_fee_amount)}</dd>
                 </div>
                 <div class={Total}>
                     <dt>{t.total_due()}</dt>
                     <dd>{money(t, &fee.total_amount)}</dd>
                 </div>
+                if screen.wallet_shown() {
+                    <div>
+                        <dt>{t.wallet_credit_applied()}</dt>
+                        <dd>{money(t, &amount(if screen.wallet_withheld() { 0 } else { screen.wallet_credit().0 }))}</dd>
+                    </div>
+                    if charged {
+                        <div>
+                            <dt>{t.payment_method_charge(method(t, &fee.payment_method_category))}</dt>
+                            <dd>{money(t, &fee.processor_amount)}</dd>
+                        </div>
+                    }
+                }
             </dl>
-            <p class={Muted}>{t.secure_payment()}</p>
-            <h3 class={Strong}>{t.checkout_confidence()}</h3>
-            <ul class={Protections}>
-                <li>
-                    <p class={Strong}>{t.secure_payment()}</p>
-                    <p class={Muted}>{t.payment_details_are_collected_by_the()}</p>
-                </li>
-                <li>
-                    <p class={Strong}>{t.buyer_protection()}</p>
-                    <p class={Muted}>{t.the_secure_form_can_use_wallets()}</p>
-                </li>
-                <li>
-                    <p class={Strong}>{t.payment_setup()}</p>
-                    <p class={Muted}>{t.the_next_step_initializes_a_managed()}</p>
-                </li>
-            </ul>
             if !evidence.is_empty() {
                 <h3 class={Strong}>{t.seller_evidence_at_acceptance()}</h3>
                 for line in evidence {
@@ -333,34 +322,26 @@ fn Quote<'a>(t: PaymentStartMsg, quote: &'a FeeQuote) -> impl Render {
         <li class={Card}>
             <p><span class={Badge} data-tone={tone}>{method(t, &quote.payment_method_category)}</span></p>
             <p class={Strong}>{t.marketplace_checkout_fee_amount(&money(t, &quote.marketplace_checkout_fee_amount))}</p>
-            <p class={Muted}>
-                if reduced {
-                    {t.reduction_from_card(&money(t, &quote.marketplace_checkout_fee_reduction_amount))}
-                } else {
-                    {t.base_card_checkout_fee()}
-                }
-            </p>
+            if reduced {
+                <p class={Muted}>{t.reduction_from_card(&money(t, &quote.marketplace_checkout_fee_reduction_amount))}</p>
+            }
             <p class={Muted}>{t.final_payment(&money(t, &quote.total_amount))}</p>
         </li>
     }
 }
 
-/// One of the purchases: its reference and status, its total and seller payout, and Open purchase.
+/// One of the purchases: its reference and status, its total, and Open purchase.
 #[component(css = PaymentStartPage)]
-fn Purchase<'a>(t: PaymentStartMsg, order: &'a PaymentOrder) -> impl Render {
+fn Purchase<'a>(t: PaymentStartMsg, orders: OrdersMsg, order: &'a PaymentOrder) -> impl Render {
     html! {
         <li class={(Card, Line)}>
             <div class={Tight}>
-                <p class={Strong}>{t.purchase()}{&order.order_id}</p>
-                <p><span class={Badge} data-tone="accent">{&order.status}</span></p>
+                <p class={Strong}>{t.purchase()}{display_reference(&order.order_id)}</p>
+                <p><span class={Badge} data-tone="accent">{status_words(orders, &order.status)}</span></p>
             </div>
             <div class={Tight}>
                 <p class={Muted}>{t.total()}</p>
                 <p class={Strong}>{money(t, &order.total_amount)}</p>
-            </div>
-            <div class={Tight}>
-                <p class={Muted}>{t.seller_payout()}</p>
-                <p>{money(t, &order.seller_payout_amount)}</p>
             </div>
             <p>
                 <a class={(Button, Secondary)} href={url::Purchase { id: &order.order_id, after: Default::default() }}>
@@ -379,12 +360,12 @@ pub fn PaymentStartMissing(t: PaymentStartMsg) -> impl Render {
             <header class={Header}>
                 <div class={Tight}>
                     <p class={Eyebrow}>{t.secure_checkout()}</p>
-                    <h1 class={Title}>{t.start_payment()}</h1>
+                    <h1 class={Title}>{t.purchase_not_found()}</h1>
                 </div>
                 <a class={(Button, Secondary)} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
             </header>
             <div class={Banner} data-tone="warning" role="status">
-                <p class={Strong}>{t.purchase_not_found()}</p>
+                <p>{t.purchase_not_found_description()}</p>
             </div>
         </div>
     }

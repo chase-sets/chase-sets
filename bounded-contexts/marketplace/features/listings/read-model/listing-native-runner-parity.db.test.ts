@@ -591,6 +591,7 @@ it.skipIf(!config)(
             itemLanguageCode: "en",
             productMeasureSnapshot: { productId: "prd_1", stale: true },
             gradedCard: { grader: "PSA", grade: 10, certificationNumber: "old" },
+            followsStock: true,
           }),
         );
         await listing("lst_2", "created", {
@@ -613,7 +614,11 @@ it.skipIf(!config)(
           evidence: "x",
         });
         await listing("lst_3", "created", created("lst_3", { accountId: "acc_t", catalogItemId: "cat_b" }));
-        await listing("lst_3", "created", created("lst_3", { accountId: "acc_t", itemTitle: "Again", evidence: [] }));
+        await listing(
+          "lst_3",
+          "created",
+          created("lst_3", { accountId: "acc_t", itemTitle: "Again", evidence: [], followsStock: true }),
+        );
         const behind = await append(
           "marketplace",
           listingStream("other"),
@@ -655,10 +660,17 @@ it.skipIf(!config)(
           );
         const stale = await listing("lst_3", "price-updated", priced("1.00"));
         await listing("lst_1", "quantity-cap-updated", { ...priced(null), quantityCap: 5 });
-        await listing("lst_2", "quantity-cap-updated", { ...priced(null), quantityCap: 2, purchaseLimits: null });
+        // A cap change that does not say keeps lst_1 offering everything in stock.
+        await listing("lst_2", "quantity-cap-updated", {
+          ...priced(null),
+          quantityCap: 2,
+          followsStock: true,
+          purchaseLimits: null,
+        });
         await listing("lst_3", "quantity-cap-updated", {
           ...priced(null, { shippingAllowancePercentageBps: 0 }),
           quantityCap: 9,
+          followsStock: false,
           purchaseLimits: { maxUnitsPerOrder: 4 },
         });
         await listing("lst_2", "purchase-limits-updated", {
@@ -688,6 +700,7 @@ it.skipIf(!config)(
           inventory_capacity_recovery_block: "evidence",
           price_amount: 11.01,
           quantity_cap: 5,
+          follows_stock: true,
           max_units_per_order: 1,
           max_units_per_customer_account: 2,
           graded_card: { certificationNumber: "12345", grade: 10 },
@@ -697,12 +710,22 @@ it.skipIf(!config)(
             { photoId: "ph_3", sortOrder: 3 },
           ],
         });
-        expect(await page("lst_2")).toMatchObject({ status: "paused", pause_reason: null, graded_card: null });
-        expect(await page("lst_3")).toMatchObject({ status: "withdrawn", price_amount: 12.5, max_units_per_order: 4 });
+        expect(await page("lst_2")).toMatchObject({
+          status: "paused",
+          pause_reason: null,
+          graded_card: null,
+          follows_stock: true,
+        });
+        expect(await page("lst_3")).toMatchObject({
+          status: "withdrawn",
+          price_amount: 12.5,
+          max_units_per_order: 4,
+          follows_stock: false,
+        });
         // Each patch is the seller's page as it then stood, its amounts as text.
         expect(await change(first, "listing:lst_1")).toMatchObject({
           op: "upsert",
-          value: { status: "draft", price_amount: "12.50", evidence: [{ altText: "old" }, {}] },
+          value: { status: "draft", price_amount: "12.50", follows_stock: true, evidence: [{ altText: "old" }, {}] },
         });
         expect(await change(behind, "listing:lst_1")).toMatchObject({ value: { item_title: "Card" } });
         expect(await patchKeys(replaced)).toEqual(["listing:lst_1"]);

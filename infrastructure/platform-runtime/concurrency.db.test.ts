@@ -311,6 +311,62 @@ describe("platform runtime Postgres concurrency guards", () => {
     expect(reclaimed?.claimOwnerId).toBe("worker_b");
   });
 
+  it("resumes a job as often as its worker is stopped, and still quarantines one whose workers crash", async () => {
+    const store = createPostgresDurableJobStore<JobPayload, JobProgress, JobResult>(pools.platform, durableJobTables, {
+      maxAttempts: 2,
+      retryBackoffBaseMs: 0,
+      retryBackoffMaxMs: 0,
+    });
+    const jobId = "job_interrupted";
+    const makeEligible = () =>
+      pools.platform.query(
+        `UPDATE ${durableJobTables.jobsTable}
+         SET claimed_until = CASE WHEN status = 'running' THEN now() - interval '1 second' END,
+             next_eligible_at = now() - interval '1 second'
+         WHERE job_id = $1`,
+        [jobId],
+      );
+    await store.enqueue({ jobId, jobKind: "import", payload: { task: "sync" }, progress: { completed: 0 } });
+
+    for (let stop = 1; stop <= 4; stop += 1) {
+      const claim = await store.claimNext({ claimOwnerId: "worker_a", claimTtlMs: 30_000 });
+      expect(claim).toMatchObject({ jobId, attemptCount: 1, progress: { completed: stop - 1 } });
+      await store.updateProgress({
+        jobId,
+        claimOwnerId: "worker_a",
+        claimTtlMs: 30_000,
+        progress: { completed: stop },
+        result: { ok: true },
+      });
+      await expect(store.handOffClaim({ jobId, claimOwnerId: "worker_b" })).resolves.toBe(false);
+      await expect(store.handOffClaim({ jobId, claimOwnerId: "worker_a" })).resolves.toBe(true);
+      const queued = await store.get(jobId);
+      expect(queued).toMatchObject({
+        status: "queued",
+        claimOwnerId: null,
+        claimedUntil: null,
+        attemptCount: 0,
+        progress: { completed: stop },
+        result: { ok: true },
+      });
+      // A write the stopped worker already sent settles before another worker may claim the job.
+      expect(new Date(queued!.nextEligibleAt).getTime()).toBeGreaterThan(Date.now());
+      await expect(store.claimNext({ claimOwnerId: "worker_b", claimTtlMs: 30_000 })).resolves.toBeNull();
+      await makeEligible();
+    }
+
+    for (const claimOwnerId of ["worker_c", "worker_d"]) {
+      await expect(store.claimNext({ claimOwnerId, claimTtlMs: 30_000 })).resolves.toMatchObject({ claimOwnerId });
+      await makeEligible();
+      await expect(store.handOffClaim({ jobId, claimOwnerId })).resolves.toBe(false);
+    }
+    await expect(store.claimNext({ claimOwnerId: "worker_e", claimTtlMs: 30_000 })).resolves.toBeNull();
+    await expect(store.get(jobId)).resolves.toMatchObject({
+      status: "failed",
+      errorMessage: "Durable job retry attempts exhausted.",
+    });
+  });
+
   it("delays stale poison durable jobs, quarantines them at the cap, and lets younger jobs proceed", async () => {
     const store = createPostgresDurableJobStore<JobPayload, JobProgress, JobResult>(pools.platform, durableJobTables, {
       maxAttempts: 2,
