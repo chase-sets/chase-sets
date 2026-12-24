@@ -5473,7 +5473,7 @@ async fn a_scopes_running_review_job_can_be_cancelled_and_a_cancelled_one_says_w
     // Only the job still running offers Cancel.
     assert!(html.contains(&format!(r#"<form method="post" action="{}">"#, action("job_run"))), "{html}");
     assert!(html.contains("Cancel job") && html.matches("/review-jobs/").count() == 1, "{html}");
-    assert!(html.contains("Cancelled with 1 done and 2 left. Start a new job to do the rest."), "{html}");
+    assert!(html.contains("Cancelled: 1 processed, 2 left. A new job continues with what is left."), "{html}");
     assert!(html.contains("Cancelling a sync batch does not stop these jobs."), "{html}");
 
     let (status, headers, _) = pilot.send(post(&action("job_run"), "", false)).await;

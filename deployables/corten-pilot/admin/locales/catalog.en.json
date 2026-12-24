@@ -1409,7 +1409,7 @@
   "scope_detail.candidate_review_jobs.counts.pending": "No outcome counts yet.",
   "scope_detail.candidate_review_jobs.counts.unavailable": "No outcome counts recorded.",
   "scope_detail.candidate_review_jobs.cancel": "Cancel job",
-  "scope_detail.candidate_review_jobs.cancelled": "Cancelled with {done} done and {left} left. Start a new job to do the rest.",
+  "scope_detail.candidate_review_jobs.cancelled": "Cancelled: {done} processed, {left} left. A new job continues with what is left.",
   "scope_detail.candidate_review_jobs.failure.title": "Job failed",
   "scope_detail.candidate_review_jobs.failure.unknown": "No error details were recorded.",
   "scope_detail.candidate_review_jobs.catalog_items.none": "None",

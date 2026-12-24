@@ -3410,7 +3410,7 @@ export const englishTranslations = {
   "catalog.features.sourceObservations.ui.providerDetail.units.scopes": "Import scopes",
   "catalog.features.sourceObservations.ui.providerDetail.units.title": "Participating units",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.cancel": "Cancel job",
-  "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.cancelled": "Cancelled with {done} done and {left} left. Start a new job to do the rest.",
+  "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.cancelled": "Cancelled: {done} processed, {left} left. A new job continues with what is left.",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.catalogItems.none": "None",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.column.catalogItems": "Linked Catalog Items",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.column.counts": "Outcome",

@@ -29,7 +29,7 @@ export const catalogSourceObservationsScopeDetailEnglishTranslations = {
     "No outcome counts recorded.",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.cancel": "Cancel job",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.cancelled":
-    "Cancelled with {done} done and {left} left. Start a new job to do the rest.",
+    "Cancelled: {done} processed, {left} left. A new job continues with what is left.",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.failure.title": "Job failed",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.failure.unknown":
     "No error details were recorded.",
