@@ -90,6 +90,8 @@ The job differs in these ways:
 - A pass starts no new half after 20 seconds and is stopped at 40. The next one
   goes on where it left off, which may be a connection's second half, or after
   the connection it was stopped at. The incumbent has no such limit.
+- When the lease is lost or a commit fails after a half's work, the next pass goes
+  on with what follows that half, and the lost work waits for the round.
 - The hundred orders of a connection commit together, as the incumbent's do, so
   they must fit in what is left of the pass.
 - A stored value of a type its column's writer never writes fails the pass at that
@@ -141,9 +143,8 @@ schema. It also compares the schedule rows and the row count of every table, and
 covers the waits, names and locations above, reads that follow an accepted order,
 refused lines, the limit of a hundred orders, failed passes, commit wakes, a
 handover in both directions and a round of more than two pages with a connection
-that keeps failing. The fixture does
-not reach the time limits; the crate's unit tests cover where a cut-short pass
-goes on.
+that keeps failing. The fixture does not reach the time limits; the crate's unit
+tests cover where a cut-short pass goes on.
 
 Cutover still needs the runbook's readiness fingerprint, a census of stored facts
 and a handback rehearsal, and a check that no stream is blocked.

@@ -922,6 +922,6 @@ const RECEIPTS = [
   `l-handback=ran 20 20 1 | processed 1 | l1 active: Umbreon${CARD} unlinked location-1; l2 active: Entei${CARD} unlinked location-1; l2 cancelled`,
   `m-first=ran 40 40 2 | processed 2 | m00-1 active: Umbreon${CARD} unlinked location-1`,
   `m-round=ran 40 40 0, ran 40 40 2, ran 8 8 2, ran 40 40 0 | processed 0, processed 2, processed 2, processed 0 | m20-1 active: Umbreon${CARD} unlinked location-1; m33-1 active: Umbreon${CARD} unlinked location-1`,
-  `m-failed=item refused, ran 40 40 2, ran 10 10 0 | failed, processed 2, processed 0 | a_new-2 active: Umbreon${CARD} unlinked location-1; m21-2 active: Umbreon${CARD} unlinked location-1`,
-  `m-mended=ran 40 40 2 | processed 2 | m01-2 active: Umbreon${CARD} unlinked location-1`,
+  `m-failed=item refused, ran 40 40 2, ran 40 40 2, ran 6 6 0 | failed, processed 2, processed 2, processed 0 | a_new-2 active: Umbreon${CARD} unlinked location-1; m01-2 active: Umbreon${CARD} unlinked location-1; m21-2 active: Umbreon${CARD} unlinked location-1`,
+  `m-mended=ran 40 40 2 | processed 2 | b-2 active: Umbreon${CARD} unlinked location-1`,
 ];
