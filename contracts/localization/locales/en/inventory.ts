@@ -11,7 +11,7 @@ export const inventoryEnglishTranslations = {
   "inventory.recovery.editing": "Inventory changes are ready.",
   "inventory.recovery.submitting": "Submitting Inventory change.",
   "inventory.recovery.confirming": "Confirming the original Inventory result. No change will be resubmitted.",
-  "inventory.recovery.succeeded": "The original Inventory change is confirmed.",
+  "inventory.recovery.succeeded": "Your inventory change is saved.",
   "inventory.recovery.reauth": "Sign in with the original account to confirm this Inventory change.",
   "inventory.recovery.failedSafe": "Inventory recovery storage is unavailable. No change was sent.",
   "inventory.recovery.ambiguous":
@@ -85,8 +85,7 @@ export const inventoryEnglishTranslations = {
   "inventory.features.inventoryItems.ui.offlineSaleForm.channel.other": "Other",
   "inventory.features.inventoryItems.ui.offlineSaleForm.channel.placeholder": "Choose a sale channel",
   "inventory.features.inventoryItems.ui.offlineSaleForm.close": "Close record sale",
-  "inventory.features.inventoryItems.ui.offlineSaleForm.completed":
-    "Completed: {count} units recorded as sold. Authoritative available quantity: {available}.",
+  "inventory.features.inventoryItems.ui.offlineSaleForm.completed": "Sold {count}. {available} still available.",
   "inventory.features.inventoryItems.ui.offlineSaleForm.honor.confirmation":
     "I understand that affected orders will enter seller-cannot-fulfill support, buyers will be refunded, and account reputation may be affected.",
   "inventory.features.inventoryItems.ui.offlineSaleForm.honor.offline": "Honor this offline sale",
@@ -94,14 +93,13 @@ export const inventoryEnglishTranslations = {
   "inventory.features.inventoryItems.ui.offlineSaleForm.order.commitments": "Order commitments",
   "inventory.features.inventoryItems.ui.offlineSaleForm.result.pending":
     "Verifying the recorded sale against current Inventory availability.",
-  "inventory.features.inventoryItems.ui.offlineSaleForm.partial":
-    "Recorded {applied} units. {refused} units were not recorded.",
+  "inventory.features.inventoryItems.ui.offlineSaleForm.partial": "Sold {applied}. {refused} could not be recorded.",
   "inventory.features.inventoryItems.ui.offlineSaleForm.price.per.item": "Sale price per item (optional)",
   "inventory.features.inventoryItems.ui.offlineSaleForm.protect.orders": "Protect existing orders",
   "inventory.features.inventoryItems.ui.offlineSaleForm.quantity": "Quantity sold",
-  "inventory.features.inventoryItems.ui.offlineSaleForm.refused": "No units were recorded. {count} units were refused.",
+  "inventory.features.inventoryItems.ui.offlineSaleForm.refused": "Nothing was sold. {count} could not be recorded.",
   "inventory.features.inventoryItems.ui.offlineSaleForm.result.unverified":
-    "The sale result could not be verified. Reload this item and try again.",
+    "We couldn't confirm how many are left. Reload before recording another sale.",
   "inventory.features.inventoryItems.ui.offlineSaleForm.sheet.description":
     "Record a sale for {item} without leaving Inventory.",
   "inventory.features.inventoryItems.ui.offlineSaleForm.submit": "Record sale",
@@ -162,15 +160,14 @@ export const inventoryEnglishTranslations = {
   "inventory.features.inventoryItems.ui.inventoryItemDetailPage.stock.ledger": "Stock Ledger",
   "inventory.features.inventoryItems.ui.inventoryItemDetailPage.total.quantity": "Total quantity:",
   "inventory.features.inventoryItems.ui.inventoryItemDetailPage.view.order": "View order {orderId}",
-  "inventory.features.inventoryItems.ui.inventoryItemListPage.acquisition.cost": "Acquisition cost",
-  "inventory.features.inventoryItems.ui.inventoryItemListPage.acquisition.cost.2": "Acquisition Cost",
-  "inventory.features.inventoryItems.ui.inventoryItemListPage.acquisition.cost.currency.code":
-    "Acquisition cost currency",
+  "inventory.features.inventoryItems.ui.inventoryItemListPage.acquisition.cost": "Cost per item",
+  "inventory.features.inventoryItems.ui.inventoryItemListPage.acquisition.cost.2": "Cost per item",
+  "inventory.features.inventoryItems.ui.inventoryItemListPage.acquisition.cost.currency.code": "Cost currency",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.acquisition.cost.currency.not.recorded":
     "{amount} (currency not recorded)",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.actions": "Actions",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.available": "Available",
-  "inventory.features.inventoryItems.ui.inventoryItemListPage.catalog.item": "Catalog item",
+  "inventory.features.inventoryItems.ui.inventoryItemListPage.catalog.item": "Card or product",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.catalog.item.id": "Catalog item",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.catalog.item.lookup.failed":
     "Catalog item lookup failed.",
@@ -180,35 +177,36 @@ export const inventoryEnglishTranslations = {
     "The saved product options no longer match this catalog item. Choose the catalog item again to set its options.",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.choose.the.visible.catalog.item":
     "Choose the catalog item from the visible search results.",
-  "inventory.features.inventoryItems.ui.inventoryItemListPage.create.inventory.item": "Create Inventory Item",
-  "inventory.features.inventoryItems.ui.inventoryItemListPage.create.inventory.item.2": "Create inventory item",
+  "inventory.features.inventoryItems.ui.inventoryItemListPage.create.inventory.item": "Add stock",
+  "inventory.features.inventoryItems.ui.inventoryItemListPage.create.inventory.item.2": "Add stock",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.create.listing": "Create listing",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.create.your.first.inventory.item.to":
-    "Create your first inventory item to start tracking availability.",
-  "inventory.features.inventoryItems.ui.inventoryItemListPage.current.inventory.items": "Current Inventory Items",
+    "Add what you have in stock, then list it for sale.",
+  "inventory.features.inventoryItems.ui.inventoryItemListPage.current.inventory.items": "Your stock",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.enter.a.catalog.item.id.to":
     "Search or paste a catalog item to load product options.",
+  "inventory.features.inventoryItems.ui.inventoryItemListPage.empty.page": "There is no more stock on this page.",
+  "inventory.features.inventoryItems.ui.inventoryItemListPage.first.page": "Back to first page",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.held": "Held",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.inventory": "Inventory",
-  "inventory.features.inventoryItems.ui.inventoryItemListPage.inventory.item": "Inventory Item",
+  "inventory.features.inventoryItems.ui.inventoryItemListPage.inventory.item": "Item",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.loading.catalog.item": "Loading catalog item...",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.location": "Location",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.manage.locations": "Manage locations",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.manage.private.seller.stock.availability.and":
-    "Manage private seller stock, availability, and operational locations.",
-  "inventory.features.inventoryItems.ui.inventoryItemListPage.need.a.location.first": "Need a location first?",
+    "What you have in stock, where it is, and how much is free to sell.",
+  "inventory.features.inventoryItems.ui.inventoryItemListPage.need.a.location.first": "Add a location",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.no.active.catalog.items.matched":
     "No active catalog items matched that search.",
-  "inventory.features.inventoryItems.ui.inventoryItemListPage.no.inventory.items.yet": "No inventory items yet",
+  "inventory.features.inventoryItems.ui.inventoryItemListPage.no.inventory.items.yet": "Nothing in stock yet",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.not.set": "Not set",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.open": "Open",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.select.a.location": "Select a location",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.search.by.title.or.paste.catalog":
-    "Search by title or paste a catalog item ID, then select the matching item.",
+    "Search by name, then choose the match to set its options.",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.search.for.a.catalog.item.then":
     "Search for a catalog item, then choose it to configure product options.",
-  "inventory.features.inventoryItems.ui.inventoryItemListPage.search.or.paste.catalog.item":
-    "Search or paste catalog item",
+  "inventory.features.inventoryItems.ui.inventoryItemListPage.search.or.paste.catalog.item": "Card or product name",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.searching.catalog.items": "Searching catalog items...",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.seller": "Seller",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.storage.location": "Storage location",
