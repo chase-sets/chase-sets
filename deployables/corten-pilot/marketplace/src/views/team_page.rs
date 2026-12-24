@@ -119,7 +119,7 @@ pub fn TeamPage<'a>(t: TeamMsg, p: Pilot, viewer: &'a Viewer, screen: &'a TeamSc
                 for member in &people {
                     <MemberCard
                         p={p}
-                        member={*member}
+                        member={member}
                         you={member.user_id == viewer.actor.user_id}
                         only_owner={screen.only_owner(member)}
                         may={may}
@@ -131,14 +131,14 @@ pub fn TeamPage<'a>(t: TeamMsg, p: Pilot, viewer: &'a Viewer, screen: &'a TeamSc
         if !pending.is_empty() {
             <RecordList id="team-invitations" title={p.account_pages_team_invitations()} about={None}>
                 for invitation in &pending {
-                    <InvitationCard p={p} invitation={*invitation} may={may} said={&screen.said} />
+                    <InvitationCard p={p} invitation={invitation} may={may} said={&screen.said} />
                 }
             </RecordList>
         }
         if !removed.is_empty() {
             <RecordList id="team-removed" title={p.account_pages_team_removed()} about={None}>
                 for member in &removed {
-                    <RemovedCard p={p} member={*member} may={may} said={&screen.said} />
+                    <RemovedCard p={p} member={member} may={may} said={&screen.said} />
                 }
             </RecordList>
         }

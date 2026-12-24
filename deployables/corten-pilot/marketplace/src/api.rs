@@ -5376,11 +5376,6 @@ impl Invitation {
             && time::OffsetDateTime::parse(&self.expires_at, &Rfc3339).is_ok_and(|expires| expires <= now);
     }
 
-    /// Its status as it stands now: a lapsed invitation is expired before Identity records it.
-    pub fn effective_status(&self) -> &str {
-        if self.lapsed { "expired" } else { &self.status }
-    }
-
     /// Pending and not lapsed: the only invitation Identity sends again.
     pub fn open(&self) -> bool {
         self.status == "pending" && !self.lapsed

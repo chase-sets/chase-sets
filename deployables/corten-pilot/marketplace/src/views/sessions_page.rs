@@ -83,7 +83,7 @@ fn SessionFacts<'a>(p: Pilot, viewer: &'a Viewer, session: &'a SessionRecord) ->
             <Fact name={p.account_pages_sessions_method()} value={&sign_in_method(p, &session.authentication_method)} />
             <Fact name={p.account_pages_sessions_account()} value={session.account()} />
             if let Some((name, at)) = &until {
-                <Fact name={*name} value={at} />
+                <Fact name={name} value={at} />
             }
         </FactList>
     }
