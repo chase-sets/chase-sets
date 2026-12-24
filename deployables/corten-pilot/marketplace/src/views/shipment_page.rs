@@ -87,7 +87,7 @@ pub(super) fn speed(p: Pilot, value: &str) -> &str {
 }
 
 /// A postage service's words.
-fn service<'a>(t: ShipmentsMsg, p: Pilot, value: &'a str) -> &'a str {
+fn service(t: ShipmentsMsg, p: Pilot, value: &str) -> &str {
     if value.eq_ignore_ascii_case("first") {
         return p.shipment_letter_service();
     }
@@ -1102,7 +1102,7 @@ fn ActionButton(variant: ButtonVariant, action: ShipmentAction, label: &'static 
     html! {
         <button
             type="submit"
-            class={Button { variant: variant, size: ButtonSize::Md }}
+            class={Button { variant, size: ButtonSize::Md }}
             name={ActionInput::FIELDS.intent}
             value={action_value(action)}
         >
