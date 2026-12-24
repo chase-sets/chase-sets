@@ -457,10 +457,12 @@ report it as a revocation or as an eBay account deletion. A closed account canno
 connect eBay again.
 
 A blocked `channel-ebay-account-closure` stream means the data may still be there.
-Its error names the cause. `unavailable store` means the running release has no
-route to a store that must confirm the change; `unknown or old consumer store
-incarnation` means that store was replaced. Fix the cause and retry the stream
-through the normal blocked-stream procedure. Do not delete the rows by hand.
+Its error names the cause. `unavailable store` means this worker has no route to a
+store that must confirm the change. An older worker says so during a rollout: retry
+the stream through the normal blocked-stream procedure once every worker runs the
+new release. If it blocks again, or the error is `unknown or old consumer store
+incarnation`, that store was replaced. A retry cannot fix that, so ask engineering
+for a repair. Do not delete the rows by hand.
 
 A closure that waits for another change to the connection, or for a database that
 is down, is retried by itself and blocks no stream. If it keeps failing, its
