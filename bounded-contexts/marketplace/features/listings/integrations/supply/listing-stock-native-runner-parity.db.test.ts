@@ -894,6 +894,18 @@ it.skipIf(!config)(
         note("g-after", await probe());
         console.info("f: replay and an operator's rebuild raise nothing");
 
+        // A value no command writes stops the native group and quarantines nothing.
+        await moved("K", { added: 1 });
+        note("s", await probe());
+        expect((await quarantine(native)).poison).toEqual([]);
+        await inventory.query(
+          `UPDATE event_store_events SET payload=payload||'{"quantityDelta":1}' WHERE stream_id=$1 AND jsonb_typeof(payload->'quantityDelta')='object'`,
+          [item("K")],
+        );
+        await both("s-corrected");
+        expect(await offers("K")).toEqual(["6=3+2+1"]);
+        console.info("s: a value this port does not bind stalls without a quarantine");
+
         // What the incumbent refuses quarantines the fact's stream on both sides: a
         // founder without a free agreement, a suspended seller, a listing without a
         // price and fee locks that do not cover the cap.
@@ -935,16 +947,6 @@ it.skipIf(!config)(
         expect(await generation(native)).toEqual(await generation(inc));
         await parity();
         console.info("e: replay with blocked streams settles the same on both");
-
-        // A value no command writes stops the native group and quarantines nothing.
-        await moved("K", { added: 1 });
-        await supplies().catch(() => undefined);
-        const reaction = async () =>
-          (await quarantine(native)).poison.filter((row) => row.projection_name === projection);
-        const quarantinedBefore = await reaction();
-        note("s", await probe());
-        expect(await reaction()).toEqual(quarantinedBefore);
-        console.info("s: a value this port does not bind");
       });
       console.info("receipts", JSON.stringify(receipts));
       expect(receipts).toEqual([]);
