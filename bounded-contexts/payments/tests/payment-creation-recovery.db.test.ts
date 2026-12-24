@@ -4,11 +4,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { Hono } from "hono";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { GOVERNED_RETURN_ORIGIN, requireProviderWrite } from "@chase-sets/evidence-window-provider-write";
@@ -50,7 +47,7 @@ vi.mock("../../checkout/support/request-support/checkout-confirmation", async (i
   createCheckoutPaymentThroughPayments: payThroughPayments,
 }));
 
-const contexts = ["payments", "settlement", "control"] as const;
+type StoreName = "payments" | "settlement" | "control";
 const accountId = "acc_synthetic_creation" as AccountId;
 const orderId = "ord_synthetic_creation" as OrderId;
 const source = { sourceContext: "checkout", sourceReferenceId: "chk_synthetic_creation" };
@@ -96,22 +93,22 @@ function barrier<T = void>() {
 }
 
 describe("Payment creation recovery over Payments and Settlement stores", () => {
-  let pools: Readonly<Record<(typeof contexts)[number], PgTransactionalPool>>;
+  let snapshots: MultiContextTestSnapshots<StoreName> | undefined;
+  let pools: Readonly<Record<StoreName, PgTransactionalPool>>;
   let projectedWallet: number;
 
   beforeAll(async () => {
     const url = process.env.TEST_DATABASE_URL;
     if (!url) throw new Error("TEST_DATABASE_URL is required for Payment creation recovery DB proof.");
-    const urls = createMultiContextTestDatabaseUrls(url, contexts, "payment_creation_recovery");
-    await ensureMultiContextTestDatabases(url, urls);
-    pools = createMultiContextTestPools(urls);
+    snapshots = await createMultiContextTestSnapshots(url, "payment_creation_recovery", {
+      payments: (pool) => bootstrapContextDatabase(paymentsModule, pool),
+      settlement: (pool) => bootstrapContextDatabase(settlementModule, pool),
+      control: (pool) => pool.query(platformControlPlaneSchemaSql),
+    });
   });
 
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await bootstrapContextDatabase(paymentsModule, pools.payments);
-    await bootstrapContextDatabase(settlementModule, pools.settlement);
-    await pools.control.query(platformControlPlaneSchemaSql);
+    pools = await snapshots!.restore();
     await pools.payments.query(
       `INSERT INTO payments_order_inputs (
         order_id, buyer_account_id, seller_account_id, total_amount, marketplace_sales_fee_amount,
@@ -136,9 +133,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
   });
 
   afterEach(() => vi.unstubAllGlobals());
-  afterAll(async () => {
-    if (pools) await closeMultiContextTestPools(pools);
-  });
+  afterAll(async () => snapshots?.close());
 
   function wallets() {
     return settlementModule.createServices(pools.settlement, {}).wallets;

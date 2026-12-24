@@ -7,11 +7,8 @@ import {
   type EvidenceWindowById,
 } from "@chase-sets/platform-runtime/control-plane";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import {
   createPostgresEventStore,
@@ -45,28 +42,27 @@ if (!databaseBaseUrl && process.env.CI) {
   throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
 }
 const describeDb = databaseBaseUrl ? describe : describe.skip;
-const contextNames = ["ordering"] as const;
 
 describeDb("ordering purchase limits db", () => {
-  let pools: Readonly<Record<(typeof contextNames)[number], PgTransactionalPool>>;
+  let snapshots: MultiContextTestSnapshots<"ordering"> | undefined;
+  let pools: Readonly<Record<"ordering", PgTransactionalPool>>;
   let orderingDatabaseUrl: string;
 
   beforeAll(async () => {
-    const databaseUrls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, contextNames, "ordering_purchase_limits");
-    orderingDatabaseUrl = databaseUrls.ordering;
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, databaseUrls);
-    pools = createMultiContextTestPools(databaseUrls);
+    snapshots = await createMultiContextTestSnapshots(databaseBaseUrl!, "ordering_purchase_limits", {
+      ordering: async (pool) => {
+        await pool.query(orderingModule.schemaSql);
+        await pool.query(eventCorePostgresSchemaSql);
+      },
+    });
+    orderingDatabaseUrl = snapshots.databaseUrls.ordering;
   });
 
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await pools.ordering.query(orderingModule.schemaSql);
-    await pools.ordering.query(eventCorePostgresSchemaSql);
+    pools = await snapshots!.restore();
   });
 
-  afterAll(async () => {
-    await closeMultiContextTestPools(pools);
-  });
+  afterAll(async () => snapshots?.close());
 
   afterEach(() => {
     vi.useRealTimers();

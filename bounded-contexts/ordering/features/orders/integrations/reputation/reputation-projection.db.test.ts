@@ -32,11 +32,8 @@ import {
   type ReviewOpportunityChangedV1,
 } from "@chase-sets/event-core/review-opportunity-facts";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as orderingModule } from "../../../../index";
 import { buildOrderingReputationProjectionHandlers } from "./reputation-projection";
@@ -49,7 +46,7 @@ if (!databaseBaseUrl && process.env.CI) {
   throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
 }
 const describeDb = databaseBaseUrl ? describe : describe.skip;
-const contextNames = ["ordering", "marketplace", "fulfillment", "platform-operations"] as const;
+type StoreName = "ordering" | "marketplace" | "fulfillment" | "platform-operations";
 
 let sequence = 0;
 
@@ -88,30 +85,32 @@ async function insertOrderPage(pool: PgTransactionalPool, orderId: string) {
 }
 
 describeDb("ordering reputation projection SQL persistence boundary", () => {
-  let pools: Readonly<Record<(typeof contextNames)[number], PgTransactionalPool>>;
+  let snapshots: MultiContextTestSnapshots<StoreName> | undefined;
+  let pools: Readonly<Record<StoreName, PgTransactionalPool>>;
 
   beforeAll(async () => {
-    const databaseUrls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, contextNames, "ordering_reputation");
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, databaseUrls);
-    pools = createMultiContextTestPools(databaseUrls);
+    snapshots = await createMultiContextTestSnapshots(databaseBaseUrl!, "ordering_reputation", {
+      ordering: async (pool) => {
+        await pool.query(orderingModule.schemaSql);
+        await pool.query(eventSubscriptionSchemaSql);
+      },
+      marketplace: async (pool) => {
+        await pool.query(marketplaceModule.schemaSql);
+        await pool.query(eventSubscriptionSchemaSql);
+      },
+      fulfillment: (pool) => pool.query(eventCorePostgresSchemaSql),
+      "platform-operations": (pool) => pool.query(eventCorePostgresSchemaSql),
+    });
   });
 
   beforeEach(async () => {
     sequence = 0;
-    await resetMultiContextTestSchemas(pools);
-    await pools.ordering.query(orderingModule.schemaSql);
-    await pools.ordering.query(eventSubscriptionSchemaSql);
-    await pools.marketplace.query(marketplaceModule.schemaSql);
-    await pools.marketplace.query(eventSubscriptionSchemaSql);
-    await pools.fulfillment.query(eventCorePostgresSchemaSql);
-    await pools["platform-operations"].query(eventCorePostgresSchemaSql);
+    pools = await snapshots!.restore();
   });
 
   afterEach(() => vi.useRealTimers());
 
-  afterAll(async () => {
-    await closeMultiContextTestPools(pools);
-  });
+  afterAll(async () => snapshots?.close());
 
   it("composes buyer delivery from only this order's mirrored shipments without changing stored status", async () => {
     const pool = pools.ordering;
@@ -607,7 +606,7 @@ describeDb("ordering reputation projection SQL persistence boundary", () => {
       } as EventStoreContext;
       const { marketplace, ordering, runtime, drain } = createRuntime();
       const append = async (
-        source: (typeof contextNames)[number],
+        source: StoreName,
         streamId: string,
         eventType: string,
         payload: JsonObject,
