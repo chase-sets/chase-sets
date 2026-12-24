@@ -9,7 +9,6 @@ import {
   ebayOrderRetryMs,
   nextEbayOrderWindow,
   planEbayOrderLine,
-  type EbayOrderLine,
   type EbayOrderLineDetail,
   type EbayOrderLineState,
   type EbayOrderProgress,
@@ -17,7 +16,7 @@ import {
   type EbaySaleLink,
   type StoredEbayOrderLine,
 } from "../domain/orders";
-import type { EbayOrderTotals } from "../domain/totals";
+import type { EbayReadOrder } from "../domain/totals";
 import { ebayOrderCheckReasonSql, type EbayOrderCheckReason } from "./check-reason";
 
 type Connection = Readonly<{ accountId: string; connectionId: string }>;
@@ -223,11 +222,7 @@ const lineKey = (line: Readonly<{ orderId: string; lineItemId: string }>) =>
   JSON.stringify([line.orderId, line.lineItemId]);
 
 /** Applies what eBay reported. Only lines that sold managed stock are kept, with what their whole order came to. */
-export async function saveEbayOrders(
-  db: PgQueryable,
-  job: EbayOrderReadJob,
-  orders: readonly Readonly<{ orderId: string; totals: EbayOrderTotals; lines: readonly EbayOrderLine[] }>[],
-) {
+export async function saveEbayOrders(db: PgQueryable, job: EbayOrderReadJob, orders: readonly EbayReadOrder[]) {
   await holdEbayOrderRead(db, job);
   const observed = orders.flatMap((order) => order.lines);
   const links = (

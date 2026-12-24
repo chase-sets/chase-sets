@@ -8,11 +8,11 @@ export type ChannelSale = Readonly<{
   quantity: number;
   gross: number | null;
   fees: number | null;
-  refund: number;
+  refund: number | null;
 }>;
 
 /** What is not known about a sale, in the order a seller can act on it. */
-export const earningsParts = ["total", "fees", "postage", "cost"] as const;
+export const earningsParts = ["total", "refund", "fees", "postage", "cost"] as const;
 export type EarningsPart = (typeof earningsParts)[number];
 
 /** What the cards of a sale cost. Null cents: at least one card's cost is not known. */
@@ -58,14 +58,14 @@ export function saleCost(
 
 export function saleEarnings(sale: ChannelSale, postage: number | null, cost: SaleCost): SaleEarnings {
   const { gross, fees, refund } = sale;
-  const known = { total: gross, fees, postage, cost: cost.cents };
+  const known = { total: gross, refund, fees, postage, cost: cost.cents };
   return {
     ...sale,
     postage,
     cost: cost.cents,
-    earned: gross === null ? null : gross - refund - (fees ?? 0) - (postage ?? 0) - (cost.cents ?? 0),
+    earned: gross === null ? null : gross - (refund ?? 0) - (fees ?? 0) - (postage ?? 0) - (cost.cents ?? 0),
     missing: earningsParts.filter((part) => known[part] === null),
-    estimated: cost.estimated || refund > 0,
+    estimated: cost.estimated || (refund ?? 0) > 0,
     uncostedItemId: cost.uncostedItemId,
   };
 }

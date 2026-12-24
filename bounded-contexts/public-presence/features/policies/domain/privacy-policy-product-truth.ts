@@ -466,7 +466,7 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
       {
         ref: `${ebayOrders}/domain/totals.ts#order-totals`,
         token: "export type EbayOrderTotals = Readonly<{",
-        after: 10,
+        after: 9,
       },
       {
         ref: `${ebayOrders}/read-model/store.ts#managed-lines`,

@@ -54,6 +54,10 @@ describe("what a sale earned", () => {
       },
     );
     expect(saleEarnings(sale({ gross: null }), 501, known)).toMatchObject({ earned: null, missing: ["total"] });
+    // A refund nobody could read is missing, and the sale waits outside the total.
+    const unread = saleEarnings(sale({ refund: null }), 501, known);
+    expect(unread).toMatchObject({ refund: null, earned: 669, missing: ["refund"], estimated: false });
+    expect(summarizeEarnings([unread])).toMatchObject({ completeCount: 0, refund: 0, missing: { refund: 1 } });
   });
 
   it("can be a loss, and is an estimate once part of it was refunded", () => {
@@ -82,7 +86,7 @@ describe("what a sale earned", () => {
       saleEarnings(sale({ orderNumber: "SHOP-2" }), null, known),
     ]);
     expect(total).toMatchObject({ orderCount: 2, completeCount: 1, gross: 2150, cost: 700, earned: 669 });
-    expect(total.missing).toEqual({ total: 0, fees: 0, postage: 1, cost: 0 });
+    expect(total.missing).toEqual({ total: 0, refund: 0, fees: 0, postage: 1, cost: 0 });
   });
 });
 
@@ -153,15 +157,15 @@ describe("the earnings read", () => {
 
   it("lists eBay and TCGplayer sales together, newest first, each with its own label", async () => {
     const line = { itemId: "item-2", eventId: "evt-2", complete: true };
-    const totals = { gross: 1900, fees: 252, refund: 0, quantity: 1, lineCount: 1 };
+    const totals = { gross: 1900, fees: 252, refund: 0, quantity: 1 };
     const ebay = [
       { order_id: "11-2", sold_at: new Date("2026-12-02T10:00:00Z"), quantity: 1, totals, lines: [line] },
-      // One more line of this order sold stock kept elsewhere.
+      // Two more units of this order sold stock kept elsewhere.
       {
         order_id: "11-1",
         sold_at: new Date("2026-11-30T10:00:00Z"),
         quantity: 1,
-        totals: { ...totals, quantity: 3, lineCount: 2 },
+        totals: { ...totals, refund: null, quantity: 3 },
         lines: [line],
       },
       // Read before order totals were kept.
@@ -178,9 +182,16 @@ describe("the earnings read", () => {
     }).read({ tenantId: "tnt_1", accountId: "acc_1", days: 30, offset: 0 });
     expect(view.items).toMatchObject([
       { channel: "ebay", orderNumber: "11-2", soldAt: "2026-12-02T10:00:00.000Z", earned: "5.48", missing: [] },
-      { channel: "tcgplayer", orderNumber: "SHOP-1", cost: "7.00", missing: ["postage"] },
-      { channel: "ebay", orderNumber: "11-1", quantity: 3, postage: "4.00", cost: null, missing: ["cost"] },
-      { channel: "ebay", orderNumber: "11-0", quantity: 1, earned: null, missing: ["total", "fees", "cost"] },
+      { channel: "tcgplayer", orderNumber: "SHOP-1", refund: "0.00", cost: "7.00", missing: ["postage"] },
+      { channel: "ebay", orderNumber: "11-1", quantity: 3, refund: null, cost: null, missing: ["refund", "cost"] },
+      {
+        channel: "ebay",
+        orderNumber: "11-0",
+        quantity: 1,
+        refund: null,
+        earned: null,
+        missing: ["total", "refund", "fees", "cost"],
+      },
     ]);
     expect(view).toMatchObject({ orderCount: 4, completeCount: 1, earned: "5.48" });
     expect(readOrderPostage.mock.calls[0]![0].orders.map((asked) => Object.values(asked))).toEqual([
@@ -191,6 +202,7 @@ describe("the earnings read", () => {
       ["conn-ebay", "ebay", "11-0"],
     ]);
   });
+
   it("without Inventory and Fulfillment, says those parts are not known", async () => {
     const view = await createSaleEarnings(database([order()]) as never, {}).read({
       tenantId: "tnt_1",

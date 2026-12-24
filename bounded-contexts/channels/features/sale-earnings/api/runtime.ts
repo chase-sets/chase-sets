@@ -58,7 +58,7 @@ export type SaleEarningsView = Readonly<{
 export type SaleEarningsItem = Omit<SaleEarnings, "gross" | "refund" | "fees" | "postage" | "cost" | "earned"> &
   Readonly<{
     gross: string | null;
-    refund: string;
+    refund: string | null;
     fees: string | null;
     postage: string | null;
     cost: string | null;

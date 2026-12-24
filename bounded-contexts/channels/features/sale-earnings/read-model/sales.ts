@@ -44,7 +44,7 @@ export async function readSoldOrders(
       lines: lines[index]!,
     }),
   );
-  return [...tcgplayer, ...(await readEbayOrders(db, accountId, days, limit))]
+  return [...tcgplayer, ...(await readEbayOrders(db, accountId, connections.ebay, days, limit))]
     .sort((left, right) => Date.parse(right.sale.soldAt) - Date.parse(left.sale.soldAt))
     .slice(0, limit);
 }
@@ -61,9 +61,11 @@ type EbayRow = {
 async function readEbayOrders(
   db: PgQueryable,
   accountId: string,
+  connections: readonly string[],
   days: number,
   limit: number,
 ): Promise<readonly SoldOrder[]> {
+  if (!connections.length) return [];
   const { rows } = await db.query<EbayRow>(
     `SELECT order_id,min(sold_at) AS sold_at,coalesce(sum(quantity),0)::int AS quantity,
             (array_agg(order_totals) FILTER (WHERE order_totals IS NOT NULL))[1] AS totals,
@@ -73,10 +75,10 @@ async function readEbayOrders(
               'complete',committed_sale->'appliedQuantity' = committed_sale->'requestedQuantity'
                 AND detail IS DISTINCT FROM 'quantity-changed') END ORDER BY line_item_id) AS lines
        FROM channels_ebay_order_lines
-      WHERE account_id=$1 AND sold_at >= now() - make_interval(days => $2)
+      WHERE connection_id=ANY($4::text[]) AND account_id=$1 AND sold_at >= now() - make_interval(days => $2)
       GROUP BY connection_id,order_id HAVING NOT bool_or(cancelled)
       ORDER BY min(sold_at) DESC,order_id LIMIT $3`,
-    [accountId, days, limit],
+    [accountId, days, limit, connections],
   );
   return rows.map(({ order_id, sold_at, quantity, totals, lines }) => ({
     sale: {
@@ -86,10 +88,10 @@ async function readEbayOrders(
       quantity: totals?.quantity ?? quantity,
       gross: totals?.gross ?? null,
       fees: totals?.fees ?? null,
-      refund: totals?.refund ?? 0,
+      refund: totals?.refund ?? null,
     },
-    // Another line of the order sold stock kept elsewhere, so what the whole order cost is not known.
-    lines: totals?.lineCount === lines.length ? lines : [...lines, null],
+    // The order sold units these lines do not hold, from stock kept elsewhere, so its whole cost is not known.
+    lines: totals?.quantity === quantity ? lines : [...lines, null],
   }));
 }
 

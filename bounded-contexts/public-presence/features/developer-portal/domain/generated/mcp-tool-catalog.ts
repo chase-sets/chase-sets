@@ -113,15 +113,19 @@ export const mcpToolCatalog = [
           type: "object",
           description: "How many of the sales left out of the totals lack each part. One sale can lack several.",
           additionalProperties: false,
-          required: ["total", "fees", "postage", "cost"],
+          required: ["total", "refund", "fees", "postage", "cost"],
           properties: {
             total: {
               type: "integer",
               description: "Sales whose order total is not known.",
             },
+            refund: {
+              type: "integer",
+              description: "Sales whose refunds are not known.",
+            },
             fees: {
               type: "integer",
-              description: "Sales whose marketplace fees are not known.",
+              description: "Sales whose TCGplayer or eBay fees are not known.",
             },
             postage: {
               type: "integer",
@@ -135,7 +139,8 @@ export const mcpToolCatalog = [
         },
         gross: {
           type: "string",
-          description: "What buyers paid for the complete sales, in US dollars.",
+          description:
+            "Order totals of the complete sales before refunds, in US dollars. eBay's leave out the sales tax eBay collects.",
         },
         refund: {
           type: "string",
@@ -143,7 +148,7 @@ export const mcpToolCatalog = [
         },
         fees: {
           type: "string",
-          description: "Marketplace fees on the complete sales, in US dollars.",
+          description: "Fees TCGplayer and eBay reported on the complete sales, in US dollars.",
         },
         postage: {
           type: "string",
@@ -203,15 +208,16 @@ export const mcpToolCatalog = [
               },
               gross: {
                 type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
-                description: "What the buyer paid, in US dollars.",
+                description:
+                  "The order total before refunds, in US dollars. For eBay, items and delivery after discounts, without the sales tax eBay collects.",
               },
               refund: {
-                type: "string",
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
                 description: "What was refunded, in US dollars.",
               },
               fees: {
                 type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
-                description: "Marketplace fees, in US dollars.",
+                description: "The fees TCGplayer or eBay reported on the order, in US dollars.",
               },
               postage: {
                 type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
@@ -232,7 +238,7 @@ export const mcpToolCatalog = [
                 items: {
                   type: "string",
                   description: "Part.",
-                  enum: ["total", "fees", "postage", "cost"],
+                  enum: ["total", "refund", "fees", "postage", "cost"],
                 },
               },
               estimated: {

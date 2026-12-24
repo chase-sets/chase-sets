@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { grant } from "../../ebay-connection/tests/setup-fixtures";
-import { readEbayOrders, readOpenEbayOrders } from "../api/provider";
+import { earningsPeriods } from "../../sale-earnings/api/runtime";
+import { readChangedEbayOrders, readEbayOrders, readOpenEbayOrders } from "../api/provider";
 import { createEbayOrderRuntime } from "../api/runtime";
 import {
   afterEbayOrderWindow,
@@ -106,7 +107,16 @@ describe("what an eBay order came to", () => {
     ]);
 
   it("is items and delivery after discounts, with eBay's fee", () => {
-    expect(totals()).toEqual({ gross: 2250, fees: 298, refund: 0, quantity: 3, lineCount: 2 });
+    expect(totals()).toEqual({ gross: 2250, fees: 298, refund: 0, quantity: 3 });
+  });
+  it.each([
+    ["a delivery discount", { deliveryDiscount: usd("-1.25"), total: usd("21.25") }, 2125],
+    ["a delivery discount without its sign", { deliveryDiscount: usd("1.25"), total: usd("21.25") }, 2125],
+    ["a price lowered after the sale", { adjustment: usd("-3.00"), total: usd("19.50") }, 1950],
+    ["a price raised after the sale", { adjustment: usd("3.00"), total: usd("25.50") }, 2550],
+    ["an adjustment eBay's total does not agree with", { adjustment: usd("3.00"), total: usd("19.50") }, null],
+  ])("counts %s", (_name, over, gross) => {
+    expect(totals({ pricingSummary: price(over) }).gross).toBe(gross);
   });
   it("leaves tax out whether or not eBay's total holds it", () => {
     const tax = usd("1.80");
@@ -118,8 +128,6 @@ describe("what an eBay order came to", () => {
     ["prices that do not add up", { pricingSummary: price({ total: usd("30.00") }) }],
     ["another currency", { pricingSummary: price({ priceSubtotal: { value: "20.00", currency: "GBP" } }) }],
     ["a payment that has not arrived", { orderPaymentStatus: "PENDING" }],
-    ["a refund it cannot read", { paymentSummary: { refunds: [{ refundStatus: "REFUNDED" }] } }],
-    ["a refund eBay names but does not list", { orderPaymentStatus: "FULLY_REFUNDED" }],
   ])("is unknown with %s", (_name, over) => {
     expect(totals(over)).toMatchObject({ gross: null, fees: 298, refund: 0 });
   });
@@ -127,11 +135,58 @@ describe("what an eBay order came to", () => {
     expect(totals({ totalMarketplaceFee: undefined }).fees).toBeNull();
     expect(totals({ totalMarketplaceFee: usd("0.00") }).fees).toBe(0);
   });
-  it("counts a refund once, wherever eBay lists it, and never one that failed", () => {
-    const refund = (value: string, refundStatus = "REFUNDED") => ({ amount: usd(value), refundStatus });
-    const order = { paymentSummary: { refunds: [refund("5.00"), refund("9.00", "FAILED")] } };
-    const line = { lineItems: [{ refunds: [refund("5.00")] }, {}] };
-    for (const over of [order, line, { ...order, ...line }]) expect(totals(over)).toMatchObject({ refund: 500 });
+  it("does not count units when a line's quantity cannot be read", () => {
+    expect(readEbayOrderTotals(ebayOrder("11-1"), [{ quantity: 2 }, { quantity: null }]).quantity).toBeNull();
+  });
+
+  const paid = (value: string, name: Record<string, unknown> = {}) => ({ amount: usd(value), ...name });
+  const done = { refundStatus: "REFUNDED" };
+  const failed = { refundStatus: "FAILED" };
+  const one = { refundId: "r-1" };
+  const two = { refundId: "r-2" };
+  const refunded = (whole: unknown, ...lines: unknown[]) =>
+    totals({ paymentSummary: { refunds: whole }, lineItems: lines.map((refunds) => ({ refunds })) });
+  it.each<[string, number, unknown, ...unknown[]]>([
+    ["listed only on the order", 500, [paid("5.00", done)], [], []],
+    ["listed only on a line", 500, [], [paid("5.00")], []],
+    ["listed on two lines", 800, [], [paid("5.00", one)], [paid("3.00", one)]],
+    ["listed in both", 500, [paid("5.00", { ...one, ...done })], [paid("5.00", one)]],
+    [
+      "listed in both under eBay's reference",
+      500,
+      [paid("5.00", { refundReferenceId: "ref-1", ...done })],
+      [paid("5.00", { refundReferenceId: "ref-1" })],
+    ],
+    ["split over the lines", 800, [paid("8.00", { ...one, ...done })], [paid("5.00", one)], [paid("3.00", one)]],
+    ["that also returned delivery", 900, [paid("9.00", { ...one, ...done })], [paid("5.00", one)]],
+    ["for the order beside another for a line", 700, [paid("5.00", { ...one, ...done })], [paid("2.00", two)]],
+    ["written as a negative amount", 500, [paid("-5.00", done)]],
+    ["that failed", 0, [paid("9.00", failed)], []],
+    ["that failed and is repeated on its line", 0, [paid("9.00", { ...one, ...failed })], [paid("9.00", one)]],
+    [
+      "beside one that failed",
+      200,
+      [paid("9.00", { ...one, ...failed }), paid("2.00", { ...two, ...done })],
+      [paid("9.00", one)],
+      [paid("2.00", two)],
+    ],
+  ])("counts a refund once: %s", (_name, refund, whole, ...lines) => {
+    expect(refunded(whole, ...lines)).toMatchObject({ gross: 2250, refund });
+  });
+  it.each<[string, unknown, ...unknown[]]>([
+    ["in both lists without a name", [paid("5.00", done)], [paid("5.00")]],
+    ["in both lists, named in only one", [paid("5.00", { ...one, ...done })], [paid("2.00")]],
+    ["that failed, unnamed, beside one on a line", [paid("9.00", failed)], [paid("9.00", one)]],
+    ["larger on its lines than on the order", [paid("5.00", { ...one, ...done })], [paid("6.00", one)]],
+    ["without an amount", [done]],
+    ["without an amount on its line", [], [one]],
+    ["in another currency", [{ amount: { value: "5.00", currency: "GBP" }, ...done }]],
+    ["in something that is not a list", { amount: usd("5.00") }],
+  ])("does not guess a refund %s", (_name, whole, ...lines) => {
+    expect(refunded(whole, ...lines)).toMatchObject({ gross: 2250, refund: null });
+  });
+  it.each(["FULLY_REFUNDED", "PARTIALLY_REFUNDED"])("does not call %s without a listed refund zero", (status) => {
+    expect(totals({ orderPaymentStatus: status })).toMatchObject({ gross: 2250, refund: null });
   });
 });
 
@@ -272,6 +327,10 @@ describe("which orders are read next", () => {
   });
   it("waits longer after each failure, up to an hour", () => {
     expect([1, 2, 3, 7, 50].map((failures) => ebayOrderRetryMs(failures) / minute)).toEqual([1, 2, 4, 60, 60]);
+  });
+  it("finds late changes for as long as earnings show the sale, and never brings back one already cleared", () => {
+    expect(ebayOrderReading.changedBackMs).toBeGreaterThanOrEqual(Math.max(...earningsPeriods) * day);
+    expect(ebayOrderReading.changedBackMs).toBeLessThan(180 * day);
   });
 });
 
@@ -539,6 +598,24 @@ describe("reading a window from eBay", () => {
     await expect(read(pages({ total: 10001, orders: orders(200) }))).rejects.toMatchObject({
       problem: "too-many-orders",
     });
+  });
+  it("finds older orders eBay changed in it, and leaves out those sold too long ago", async () => {
+    const soldAt = (orderId: string, creationDate: string) => ebayOrder(orderId, { creationDate });
+    const transport = pages({
+      total: 2,
+      orders: [soldAt("recent", "2026-11-05T00:00:00.000Z"), soldAt("old", "2026-11-04T23:59:59.999Z")],
+    });
+    const found = await readChangedEbayOrders(
+      transport,
+      grant("synthetic-token"),
+      window,
+      at("2026-11-05T00:00:00Z"),
+      AbortSignal.timeout(5000),
+    );
+    expect(found.map((order) => order.orderId)).toEqual(["recent"]);
+    expect(new URL(String(transport.mock.calls[0]![0])).searchParams.get("filter")).toBe(
+      "lastmodifieddate:[2026-12-19T00:00:00.000Z..2026-12-20T00:00:00.000Z]",
+    );
   });
   it.each([
     [401, "access-denied"],

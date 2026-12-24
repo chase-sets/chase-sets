@@ -16,7 +16,7 @@ import {
 const saleEarningsPermissions = ["orders.view", "inventory.view", "payouts.view"] as const;
 
 const saleChannels = ["tcgplayer", "ebay"] as const;
-const earningsParts = ["total", "fees", "postage", "cost"] as const;
+const earningsParts = ["total", "refund", "fees", "postage", "cost"] as const;
 
 const saleEarningsOutputSchema = objectSchema(
   {
@@ -32,14 +32,17 @@ const saleEarningsOutputSchema = objectSchema(
       required: earningsParts,
       properties: {
         total: integerProperty("Sales whose order total is not known."),
-        fees: integerProperty("Sales whose marketplace fees are not known."),
+        refund: integerProperty("Sales whose refunds are not known."),
+        fees: integerProperty("Sales whose TCGplayer or eBay fees are not known."),
         postage: integerProperty("Sales with no recorded postage."),
         cost: integerProperty("Sales with a card whose cost is not known."),
       },
     },
-    gross: stringProperty("What buyers paid for the complete sales, in US dollars."),
+    gross: stringProperty(
+      "Order totals of the complete sales before refunds, in US dollars. eBay's leave out the sales tax eBay collects.",
+    ),
     refund: stringProperty("Refunds on the complete sales, in US dollars."),
-    fees: stringProperty("Marketplace fees on the complete sales, in US dollars."),
+    fees: stringProperty("Fees TCGplayer and eBay reported on the complete sales, in US dollars."),
     postage: stringProperty("Postage bought for the complete sales, in US dollars."),
     cost: stringProperty("What the cards of the complete sales cost, in US dollars."),
     earned: stringProperty("What the complete sales earned after all of these, in US dollars. It can be negative."),
@@ -68,9 +71,16 @@ const saleEarningsOutputSchema = objectSchema(
         orderNumber: stringProperty("The channel's order number."),
         soldAt: stringProperty("When the order was placed."),
         quantity: integerProperty("Units sold."),
-        gross: nullableProperty({ type: "string", description: "What the buyer paid, in US dollars." }),
-        refund: stringProperty("What was refunded, in US dollars."),
-        fees: nullableProperty({ type: "string", description: "Marketplace fees, in US dollars." }),
+        gross: nullableProperty({
+          type: "string",
+          description:
+            "The order total before refunds, in US dollars. For eBay, items and delivery after discounts, without the sales tax eBay collects.",
+        }),
+        refund: nullableProperty({ type: "string", description: "What was refunded, in US dollars." }),
+        fees: nullableProperty({
+          type: "string",
+          description: "The fees TCGplayer or eBay reported on the order, in US dollars.",
+        }),
         postage: nullableProperty({ type: "string", description: "Postage bought, in US dollars." }),
         cost: nullableProperty({ type: "string", description: "What the cards cost, in US dollars." }),
         earned: nullableProperty({

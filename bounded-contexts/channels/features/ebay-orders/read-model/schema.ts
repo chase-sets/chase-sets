@@ -80,14 +80,13 @@ export const ebayOrderSchemaMigrations: readonly BcSchemaMigration[] = [
     statements: [
       // The same on every line of an order. The daily re-read of the last 30 days fills it for older lines.
       `ALTER TABLE channels_ebay_order_lines ADD COLUMN IF NOT EXISTS order_totals jsonb`,
-      `CREATE INDEX CONCURRENTLY IF NOT EXISTS channels_ebay_order_lines_account_idx ON channels_ebay_order_lines(account_id,sold_at)`,
     ],
   },
 ];
 
 export const ebayOrderRetentionSweeps: readonly BcRetentionSweep[] = [
   {
-    // Inventory keeps the sale itself; a line only has to outlast the monthly re-read.
+    // Inventory keeps the sale itself; a line only has to outlast every read that can still find its order.
     name: "settled-ebay-order-lines",
     tableName: "channels_ebay_order_lines",
     predicateSql:

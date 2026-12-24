@@ -35,7 +35,7 @@ import {
   type EbayShipmentJob,
 } from "../read-model/shipped";
 import { saveEbayOpenOrders } from "../read-model/shipping";
-import { readEbayOrders, readEbayShipTo, readOpenEbayOrders, tellEbayShipped } from "./provider";
+import { readChangedEbayOrders, readEbayOrders, readEbayShipTo, readOpenEbayOrders, tellEbayShipped } from "./provider";
 
 type Target = Readonly<{ accountId: string; connectionId: string }>;
 // One pass stays inside its schedule, and one window stays inside the claim on it.
@@ -116,7 +116,12 @@ export function createEbayOrderRuntime(deps: {
     let progress = job.progress;
     if (window) {
       try {
-        const orders = await read(job, (transport, grant, signal) => readEbayOrders(transport, grant, window, signal));
+        const orders = await read(job, async (transport, grant, signal) => {
+          const created = await readEbayOrders(transport, grant, window, signal);
+          if (window.kind === "new") return created;
+          const soldSince = new Date(job.now.getTime() - ebayOrderReading.changedBackMs);
+          return [...created, ...(await readChangedEbayOrders(transport, grant, window, soldSince, signal))];
+        });
         await withPgTransaction(deps.db, (db) => saveEbayOrders(db, job, orders));
         progress = afterEbayOrderWindow(progress, window, job.now);
       } catch (error) {

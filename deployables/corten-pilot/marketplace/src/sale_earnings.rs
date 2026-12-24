@@ -49,21 +49,29 @@ pub struct Earnings {
 #[derive(Deserialize)]
 struct Missing {
     total: u64,
+    /// An API from before eBay sales does not count it.
+    #[serde(default)]
+    refund: u64,
     fees: u64,
     postage: u64,
     cost: u64,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Channel {
+    /// An API from before eBay sales names no channel.
+    #[default]
     Tcgplayer,
     Ebay,
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Sale {
+    #[serde(default)]
     channel: Channel,
     order_number: String,
     sold_at: String,
@@ -126,6 +134,7 @@ fn missing_parts(t: Pilot, sale: &Sale) -> String {
         .iter()
         .filter_map(|part| match part.as_str() {
             "total" => Some(t.earnings_part_total()),
+            "refund" => Some(t.earnings_part_refund()),
             "fees" => Some(t.earnings_part_fees()),
             "postage" => Some(t.earnings_part_postage()),
             "cost" => Some(t.earnings_part_cost()),
@@ -139,6 +148,7 @@ fn sold(t: Pilot, sale: &Sale) -> String {
     let channel = match sale.channel {
         Channel::Tcgplayer => t.earnings_tcgplayer(),
         Channel::Ebay => t.earnings_ebay(),
+        Channel::Other => t.earnings_other_channel(),
     };
     t.earnings_sold(pilot::EarningsSold { channel, date: &date(t, &sale.sold_at), quantity: sale.quantity }).to_string()
 }
@@ -158,6 +168,7 @@ pub fn EarningsPage<'a>(t: Pilot, earnings: &'a Earnings) -> impl Render {
     let missing = &earnings.missing;
     let reasons: Vec<String> = [
         (missing.total, t.earnings_missing_total(missing.total).to_string()),
+        (missing.refund, t.earnings_missing_refund(missing.refund).to_string()),
         (missing.fees, t.earnings_missing_fees(missing.fees).to_string()),
         (missing.postage, t.earnings_missing_postage(missing.postage).to_string()),
         (missing.cost, t.earnings_missing_cost(missing.cost).to_string()),

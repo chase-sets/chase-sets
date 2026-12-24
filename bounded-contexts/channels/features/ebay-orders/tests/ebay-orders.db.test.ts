@@ -27,15 +27,15 @@ type Order = ReturnType<typeof ebayOrder>;
 const sold = (orderId: string, minutes: number, changes: Parameters<typeof ebayOrder>[1] = {}) =>
   ebayOrder(orderId, { creationDate: minutesAgo(minutes).toISOString(), ...changes });
 
-/** eBay's order list, holding whatever `orders` holds when it is asked: by creation date, or all not shipped. */
+/** eBay's order list, holding whatever `orders` holds when it is asked: by either date, or all not shipped. */
 const ebay = (orders: Order[]) =>
   vi.fn(async (input: Parameters<typeof fetch>[0]) => {
     const filter = new URL(String(input)).searchParams.get("filter")!;
     const [, from, to] = /\[(.+?)\.\.(.+?)\]/u.exec(filter) ?? [];
+    const date = (order: Order) =>
+      String((filter.startsWith("lastmodifieddate") && order.lastModifiedDate) || order.creationDate);
     const found = orders.filter((order) =>
-      from && to
-        ? String(order.creationDate) >= from && String(order.creationDate) <= to
-        : order.orderFulfillmentStatus !== "FULFILLED",
+      from && to ? date(order) >= from && date(order) <= to : order.orderFulfillmentStatus !== "FULFILLED",
     );
     return Response.json({ total: found.length, orders: found });
   });
@@ -331,6 +331,31 @@ describe("eBay sales", () => {
     await shop.later();
     await shop.service.readDueOrders();
     expect((await read()).items).toMatchObject([{ ...whole, refund: "4.50", earned: "0.41", estimated: true }, mixed]);
+  });
+
+  it("finds a refund made long after the sale in the daily read", async () => {
+    const daysAgo = (days: number) => minutesAgo(days * 24 * 60);
+    const order = sold("late-refund", 45 * 24 * 60);
+    const shop = await seller([order]);
+    await shop.db.query("UPDATE channels_ebay_sale_links SET counted_from=$1,sales_from=$1", [daysAgo(50)]);
+    const refund = async () =>
+      (
+        await shop.db.query<{ refund: number }>(
+          "SELECT (order_totals->>'refund')::int AS refund FROM channels_ebay_order_lines WHERE order_id='late-refund'",
+        )
+      ).rows;
+    await shop.service.readDueOrders();
+    expect(await refund()).toEqual([{ refund: 0 }]);
+
+    const amount = { value: "4.50", currency: "USD" };
+    order.paymentSummary = { refunds: [{ refundId: "r-1", amount, refundStatus: "REFUNDED" }] };
+    order.lastModifiedDate = daysAgo(3).toISOString();
+    await shop.db.query(
+      "UPDATE channels_ebay_order_reads SET due_at=now(),read_through=now(),recheck_started_at=now()-interval '1 day'",
+    );
+    await shop.service.readDueOrders();
+    expect(await refund()).toEqual([{ refund: 450 }]);
+    expect(shop.recorder).toHaveBeenCalledOnce();
   });
 
   it("hands a paid order to shipping once, without the buyer's address, until eBay has it shipped", async () => {
