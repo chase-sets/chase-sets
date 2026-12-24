@@ -6142,7 +6142,12 @@ async fn anyone_reads_an_item_with_its_best_listing_and_its_market() {
     let page = text(&html);
     assert!(page.contains("Pokemon Card Single Charizard Base Set 4/102"), "{page}");
     // Nothing chosen and three buyable listings: the first is the best available one.
-    assert!(page.contains("Lowest ask $389.00 All active listings Available 4 Listings 3 listings Sellers 2 sellers"), "{page}");
+    // The market in one strip, because the card under it leads with the best listing's price.
+    assert!(page.contains("Lowest price $389.00 Available 4 Listings 3 Sellers 2"), "{page}");
+    assert!(!html.contains("Continue on marketplace"), "the page links to itself: {html}");
+    // Where nothing under it leads with a price, the summary says what its own price covers.
+    let (_, _, watch) = pilot.send(get(&format!("{ITEM_PAGE}?market=watch"), None)).await;
+    assert!(text(&watch).contains("Lowest price $389.00 All active listings Available 4"), "{watch}");
     assert!(
         html.contains(r#"<p class="item-detail__price"><span class="numeric-value__amount">$389.00</span></p>"#),
         "the market summary styles only its price: {html}"
@@ -6287,7 +6292,7 @@ async fn selling_shows_the_best_offer_first_and_the_viewers_own_as_theirs() {
     let pilot = Pilot::new().await;
     let (_, _, html) = pilot.send(get("/items/charizard?market=sell", Some("buyer"))).await;
     let page = text(&html);
-    assert!(page.contains("Best offer $380.00 All offers Requested 4 Offers 2 offers Accounts 2 accounts"), "{page}");
+    assert!(page.contains("Best offer $380.00 Requested 4 Offers 2 Accounts 2"), "{page}");
     assert!(page.contains("Best offer $380.00 Top Loader"), "the rail: {page}");
     assert!(page.contains("$350.00 Your offer You"), "{page}");
     assert!(page.contains("You cannot accept your own offer."), "{page}");
@@ -6475,7 +6480,7 @@ async fn the_rail_buys_the_listing_shown_or_the_product_chosen() {
     let page = text(&html);
     assert!(page.contains("Buy best available listing Add listing to Buy Cart"), "{page}");
     // The product form, folded under the listing.
-    assert!(page.contains("Selected product Save the selected product for Buy Cart review."), "{page}");
+    assert!(page.contains("Buy from any seller Add it without choosing a listing. Buy Cart matches it with a seller."), "{page}");
     assert!(page.contains("3 listings match this selection."), "{page}");
     assert!(page.contains("Add product to Buy Cart Buy best match"), "{page}");
     assert_eq!(drawn_attempt(&html).len(), 36, "each form draws an attempt");
@@ -6492,7 +6497,8 @@ async fn the_rail_buys_the_listing_shown_or_the_product_chosen() {
     // (A dimension given two options is a filter with no option: marketplace chooses no product.)
     let (_, _, html) =
         pilot.send(get(&format!("{ITEM_PAGE}?dimension.dim_form=chc_raw&dimension.dim_form=chc_graded"), Some("buyer"))).await;
-    assert!(text(&html).contains("Choose every required product option before buying"), "{html}");
+    let page = text(&html);
+    assert!(page.contains("Choose every option first. Then you can buy, sell, watch or make an offer."), "{html}");
     assert!(!html.contains("/items/charizard/cart"), "{html}");
     let (_, _, html) = pilot.send(get(&format!("{ITEM_PAGE}?market=sell"), Some("buyer"))).await;
     assert!(!html.contains("/items/charizard/cart"), "{html}");
@@ -6714,7 +6720,7 @@ async fn make_offer_is_checked_then_checkout_start_for_the_offer() {
     let pilot = Pilot::new().await;
     let (_, _, html) = pilot.send(get(ITEM_PAGE, Some("buyer"))).await;
     assert!(html.contains(r#"action="/items/charizard/offer""#), "{html}");
-    assert!(text(&html).contains("Make an offer Offer your price and quantity for the selected product."), "{html}");
+    assert!(text(&html).contains("Make an offer Name your price. A seller with a matching item can accept it."), "{html}");
     assert!(text(&html).contains("Current lowest listing is $389.00."), "{html}");
     assert!(html.contains(r#"name="currency" minlength="3" maxlength="3" autocapitalize="characters" placeholder="ISO 4217" required value="USD""#), "{html}");
 
@@ -7173,7 +7179,7 @@ async fn a_watch_alert_marketplace_would_not_take_is_refused_in_its_own_form() {
     let body = watch_body("listing", "5", "USD").replace(&crate::api::segment(OFFERED), "cat_charizard%3A%3Aother");
     let (status, _, html) = pilot.send(post(WATCH, "watcher", &body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Choose every required product option"), "{html}");
+    assert!(text(&html).contains("Choose every option first."), "{html}");
     // An account that may not have alerts (a buyer without accounts.view) is told so.
     let (status, _, html) = pilot.send(post(WATCH, "buyer", &watch_body("listing", "5", "USD"), false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
