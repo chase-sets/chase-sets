@@ -362,86 +362,10 @@ export const doksProductionWorkerNativeGroupsEnv = [
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
-// Staging hands the host the same groups, then the next batch, which moves up to production's list once its production
-// census is clean and its staging handoff is checked: the read models left in Catalog, Ordering, Payments, Public
-// Presence, Settlement, Channels, Fulfillment and Platform Operations. Their censuses came back clean in staging by
-// 2026-12-23. The groups that also queue notifications or other work, append events or feed channel publication are left
-// out, and so is Customer Feedback's CSAT outcome group: a pass of its nine sources would be wider than any listed one.
-export const doksStagingNativeProjectionGroups = [
-  ...doksProductionNativeProjectionGroups,
-  "scope-registry",
-  "postage-policy",
-  "policy-ordering",
-  "ordering-supply",
-  "ordering-account",
-  "review-opp",
-  "money-timeline",
-  "payment-page",
-  "policy-payments",
-  "dispute-evidence",
-  "payment-orders",
-  "refunds",
-  "wallet-funding",
-  "payments-risk",
-  "waitlist",
-  "policy-presence",
-  "payout-readiness",
-  "coverage",
-  "payouts",
-  "support-hold",
-  "policy-settle",
-  "settle-risk",
-  "item-facts",
-  "channel-connect",
-  "sync-run",
-  "policy-channels",
-  "fulfill-account",
-  "channel-record",
-  "shipment-page",
-  "return-shipment",
-  "policy-ops",
-  "account-appeal",
-  "terms-attention",
-  "support-orders",
-  "return-label",
-  "ops-feedback",
-  "evidence-locator",
-  "support-page",
-  "affected-line",
-  "doc-review",
-  "risk-alert",
-  "reported-content",
-  "appeal-interest",
-  "compliance-sales",
-];
-// Staging also hands the host the scheduled jobs of Marketplace, Settlement and Pricing it can run. On 2026-12-23
-// staging's host bindings had the worker's session settings, and each job's listing took under 50 ms. They run in the
-// databases the groups above already bind, and in Settlement, which every worker binds.
-export const doksStagingNativeJobs = [
-  "marketplace.seller-availability-restore-sweep",
-  "marketplace.seller-away-window-start-sweep",
-  "marketplace.review-window-sweep",
-  "marketplace.review-opportunity-reminder-sweep",
-  "marketplace.review-opportunity-publication",
-  "marketplace.review-opportunity-backfill",
-  "settlement.spend-hold-sweep",
-  "settlement.seller-funds-release",
-  "settlement.account-linkage-closer",
-  "pricing.market-rollups-closer",
-];
-export const doksStagingWorkerNativeGroupsEnv = [
-  ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
-    entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
-      ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") }
-      : entry,
-  ),
-  ...["BOOTSTRAP_DATABASE_URL_CHANNELS", "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE"].map((name) => ({
-    name,
-    secret: true,
-    secretKey: name,
-  })),
-  { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
-];
+// Staging hands the host the same groups. It listed 44 more, with ten scheduled jobs, for part of 2026-12-24, but its
+// worker then ran out of CPU and a release waited too long for search. The cutover runbook lists them and says what must
+// hold before they return.
+export const doksStagingWorkerNativeGroupsEnv = doksProductionWorkerNativeGroupsEnv;
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
 // before the native host gets its own 85 s drain. The grace covers that sequence
