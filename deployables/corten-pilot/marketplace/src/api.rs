@@ -36,9 +36,10 @@ pub struct Location {
 }
 
 /// A ship-from address (`AddressSnapshot`), exactly the fields a write may send: the Inventory
-/// API refuses any other key.
+/// API refuses any other key. A location saved before it needed one has an empty address, which must
+/// not fail the read of every location.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct Address {
     pub name: String,
     pub company: Option<String>,
@@ -422,7 +423,7 @@ pub fn source_order(source: Option<&serde_json::Value>) -> Option<&str> {
     source?.get("orderId")?.as_str()
 }
 
-/// What Adjust Quantity sends (`InventoryAdjustItemRequest`), the fields its form has.
+/// What Change quantity sends (`InventoryAdjustItemRequest`), the fields its form has.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdjustCommand {
@@ -440,7 +441,7 @@ pub struct Adjusted {
     pub message: Option<String>,
 }
 
-/// What Create Hold sends: a manual hold.
+/// What Hold stock sends: a manual hold.
 #[derive(Clone, Debug, Serialize)]
 pub struct HoldCommand {
     pub quantity: u64,
@@ -8657,6 +8658,12 @@ pub struct WalletEntry {
     pub description: Option<String>,
     pub posted_at: String,
     pub adjustment_display_reference: Option<String>,
+    /// `credit` (money in) or `debit` (money out); `amount` is never negative.
+    pub direction: String,
+    /// The order, payment or payout it came from, when it came from one.
+    pub order_id: Option<String>,
+    pub payment_id: Option<String>,
+    pub payout_id: Option<String>,
 }
 
 /// A payout (`SettlementPayoutRow`), the fields the money page shows and its rules read.
@@ -11679,8 +11686,10 @@ pub struct ManualSyncPanel {
     pub inbound_coverage: InboundCoverage,
     pub run: Option<SyncRun>,
     /// `compose`, `download`, `retry-clamp`, `record-upload-attempt`,
-    /// `record-validation-cancellation`, `release`, `ingest-live`, `ingest-staged`, `verify`.
+    /// `record-validation-cancellation`, `release`, `ingest-live`, `ingest-staged`, `verify`, `resume-listings`.
     pub actions: Vec<String>,
+    /// A sync that is over still holds listings paused here.
+    pub listings_paused: bool,
     pub requested_listing_count: u64,
     pub composed_listing_count: u64,
     /// `ready`, `unknown` or `recovery`.
@@ -11798,6 +11807,8 @@ pub trait ManualSyncCalls {
     async fn manual_sync(&self, id: &str) -> Result<ManualSyncPanel, ApiError>;
     /// Compose a Staged batch from the claimed publication work.
     async fn compose_manual_sync(&self, id: &str) -> Result<(), ApiError>;
+    /// Put back on sale what earlier syncs left paused: the panel after it, which says if any still are.
+    async fn resume_paused_listings(&self, id: &str) -> Result<ManualSyncPanel, ApiError>;
     /// A run's bodiless write: `retry-clamp`, `release` or `validation-cancelled`.
     async fn manual_sync_step(&self, id: &str, run: RunAt<'_>, step: &str) -> Result<(), ApiError>;
     async fn record_upload_attempt(&self, id: &str, run: RunAt<'_>, file_name: &str) -> Result<(), ApiError>;
@@ -11836,6 +11847,11 @@ impl ManualSyncCalls for Caller<'_> {
     async fn compose_manual_sync(&self, id: &str) -> Result<(), ApiError> {
         let path = format!("{}/compose", manual_sync_path(id));
         self.write::<serde_json::Value>(self.request(Method::POST, &path, CHANNELS)).await.map(|_| ())
+    }
+
+    async fn resume_paused_listings(&self, id: &str) -> Result<ManualSyncPanel, ApiError> {
+        let path = format!("{}/resume-listings", manual_sync_path(id));
+        Ok(self.write(self.request(Method::POST, &path, CHANNELS)).await?.0)
     }
 
     async fn manual_sync_step(&self, id: &str, run: RunAt<'_>, step: &str) -> Result<(), ApiError> {

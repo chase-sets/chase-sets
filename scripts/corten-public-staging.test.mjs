@@ -61,7 +61,8 @@ describe("Corten public staging, first slice", () => {
       // Then for Inventory's other single-source groups: the production worker lists all ten.
       // Then for the native Identity, Catalog and feed row groups: the production worker lists them and binds Identity.
       // Then for giving the worker production's tax-provider requirement (#13447).
-      "values.production.yaml": "af5838587cfab592f3cc7f15485198f88b54592ac14ae46878e248eac1758e44",
+      // Then for the read models left in Catalog, Ordering, Payments, Settlement, Fulfillment and Platform Operations.
+      "values.production.yaml": "2deddc192265f7821b0a5be7b214179054a8f7f947af9b69d4f00fc5b25efc22",
     })) {
       expect(
         createHash("sha256")

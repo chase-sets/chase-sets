@@ -322,11 +322,21 @@ async function seller(width, theme, js, forcedColors = "none") {
     await sellerStateEvidence(page, account, theme, js);
   }
   await visit(page, "/account/inventory/locations");
-  await checkSectionPanel(page, "Create Location");
-  await checkSectionPanel(page, "Current Locations");
+  await expect(page.getByRole("region", { name: "Your locations" }).getByRole("listitem").first()).toBeVisible();
   if (js) await capture(page, "locations", theme);
+  const adding = page.locator("details", { has: page.locator("#create-form") });
+  await expect(adding.getByLabel("Name", { exact: true })).toBeHidden();
+  await adding.locator("summary").click();
+  await expect(adding.getByLabel("Name", { exact: true })).toBeVisible();
+  await expect(adding.getByRole("group", { name: "Ships from" }).getByLabel("Address line 1")).toBeVisible();
+  if (js) await capture(page, "location-add", theme);
+  await adding.locator("summary").click();
+  const editing = page.locator("main li details").first();
+  await editing.locator("summary").click();
+  await expect(editing.getByRole("button", { name: "Save changes" })).toBeVisible();
+  if (js) await capture(page, "location-edit", theme);
   await visit(page, "/account/inventory/restock-decisions");
-  await checkSectionPanel(page, "Pending decisions");
+  await checkSectionPanel(page, "Waiting for you");
   if (js) await capture(page, "restock", theme);
   await visit(page, imports);
   if (width < 600) await checkDock(page, ["Inventory", "Browse"], "Inventory");
@@ -412,7 +422,7 @@ async function seller(width, theme, js, forcedColors = "none") {
   await adjust.locator("input[name=quantityDelta]").fill("-9");
   await adjust.locator("select[name=reasonCode]").selectOption("lost");
   await adjust.locator("input[name=reason]").fill("Refused");
-  await adjust.getByRole("button", { name: "Apply adjustment" }).click();
+  await adjust.getByRole("button", { name: "Save change" }).click();
   await expect(adjust).toContainText("Adjustment would make on-hand stock negative.");
   await expect(adjust.locator("input[name=quantityDelta]")).toBeVisible();
   await expect(adjust.locator("input[name=quantityDelta]")).toHaveValue("-9");
@@ -671,10 +681,21 @@ async function panels(width, theme) {
     ["sync-download", "channeler", "/account/channels/conn_active", "Manual TCGplayer sync"],
     ["sync-uploading", "channeler", "/account/channels/conn_uploading", "Manual TCGplayer sync"],
     ["sync-confirming", "channeler", "/account/channels/conn_confirming", "Manual TCGplayer sync"],
-    ["sync-paused", "channeler", "/account/channels/conn_recovery", "Manual TCGplayer sync"],
+    ["sync-pausing", "channeler", "/account/channels/conn_recovery", "Manual TCGplayer sync"],
+    ["sync-paused", "channeler", "/account/channels/conn_left_paused", "Manual TCGplayer sync"],
+    ["sync-returning", "channeler", "/account/channels/conn_returning", "Manual TCGplayer sync"],
     ["desk", "banker", "/account/desk"],
     ["desk-empty", "empty_shop", "/account/desk"],
     ["desk-error", "lookout", "/account/desk"],
+    ["money", "banker", "/account/desk/money"],
+    ["money-reader", "payout_reader", "/account/desk/money"],
+    ["money-incomplete", "busy_banker", "/account/desk/money"],
+    ["payout-moving", "banker", "/account/desk/payouts/pyo_moving"],
+    ["payout-failed", "banker", "/account/desk/payouts/pyo_failed"],
+    ["payout-paid", "banker", "/account/desk/payouts/pyo_paid"],
+    ["payout-account", "setter", "/account/desk/settings"],
+    ["payout-account-held", "restricted_setter", "/account/desk/settings"],
+    ["payout-account-ready", "banker", "/account/desk/settings"],
     ["pricing-verdict", "pricer", "/account/desk/pricing-health"],
     ["inventory", "seller", "/account/inventory"],
     ["inventory-item", "seller", item],

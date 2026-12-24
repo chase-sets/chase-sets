@@ -1,7 +1,9 @@
-//! An inventory item's page (marketplace's `InventoryItemDetailPage`): the header with Create
-//! listing and Back to inventory, what the last write and the last sale did, the item, Record
-//! sale, Adjust Quantity, Create Hold, the hold history (a manual hold's Release) and the stock
-//! ledger with its filter as links that switch in place on a plain item read.
+//! An inventory item's page (marketplace's `InventoryItemDetailPage`): the header with the item's
+//! options, Create listing and Back to inventory, what the last write and the last sale did, how
+//! many are in stock, held and available, Record a sale, Change quantity, Hold stock, the holds
+//! (a manual hold's Release) and the stock history with its filter as links that switch in place on
+//! a plain item read. The API's codes and fixed reasons are said in words, or left out where the
+//! row's own title already says them.
 //!
 //! Every action works without JavaScript; each form is a `data-patch` form, so with a script a
 //! refused one is drawn again in place. One column on a phone; from 64rem the writes are a column
@@ -18,6 +20,7 @@ use platform::{
     surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        button::{Button, ButtonSize, ButtonVariant},
         icon::Icon,
         motion::{Effect, Motion},
     },
@@ -37,10 +40,10 @@ use crate::{
     text::{InventoryMsg, Msg, Pilot},
 };
 
-/// Adjust Quantity's form: a refused adjustment's patch replaces it.
+/// Change quantity's form: a refused adjustment's patch replaces it.
 #[derive(Id, Clone, Copy)]
 pub struct AdjustFormId;
-/// Create Hold's form.
+/// Hold stock's form.
 #[derive(Id, Clone, Copy)]
 pub struct HoldFormId;
 /// A manual hold's Release form.
@@ -107,43 +110,85 @@ fn when(t: InventoryMsg, at: &str) -> String {
 }
 
 /// How long an active hold has left (`countdownLabel`), as of this answer.
-fn countdown(t: InventoryMsg, expires: &str) -> Option<String> {
+fn countdown(t: InventoryMsg, p: Pilot, expires: &str) -> Option<String> {
     let at = parse_timestamp(expires)?;
     let left = at.duration_since(SystemTime::now()).unwrap_or(Duration::ZERO);
     if left.is_zero() {
         return Some(t.item_expired().to_owned());
     }
     let minutes = left.as_secs().div_ceil(60);
-    Some(if minutes < 60 {
-        t.item_expires_in_minutes(minutes).to_string()
-    } else {
-        t.item_expires_in_hours(minutes.div_ceil(60)).to_string()
+    Some(match minutes {
+        0..60 => t.item_expires_in_minutes(minutes).to_string(),
+        60..2880 => t.item_expires_in_hours(minutes.div_ceil(60)).to_string(),
+        _ => p.inventory_expires_in_days(minutes.div_ceil(1440)).to_string(),
     })
 }
 
-/// A movement's facts (`ledgerDescription`), joined as marketplace joins them.
-fn facts(t: InventoryMsg, entry: &LedgerEntry) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    if let Some(delta) = entry.quantity_delta {
-        parts.push(t.item_quantity_delta_summary(delta).to_string());
+/// A hold's state.
+fn state(t: InventoryMsg, status: &str) -> String {
+    match status {
+        "active" => t.item_active_hold().to_owned(),
+        "consumed" => t.item_adjustment_reason_sale_consumed().to_owned(),
+        "expired" => t.item_expired().to_owned(),
+        _ => t.item_released_hold().to_owned(),
     }
-    if let Some(held) = entry.hold_quantity {
-        parts.push(t.item_hold_quantity_summary(held).to_string());
-    }
-    if let Some(p) = entry.purpose.as_deref().filter(|p| !p.is_empty()) {
-        parts.push(purpose(t, p));
-    }
-    if let Some(code) = entry.reason_code.as_deref().filter(|c| !c.is_empty()) {
-        parts.push(reason(t, code));
-    }
-    for text in [Some(entry.reason.as_str()), entry.note.as_deref()].into_iter().flatten() {
-        if !text.trim().is_empty() {
-            parts.push(text.to_owned());
+}
+
+/// The reason Inventory recorded, in words: a seller's own text as typed, a code as what happened,
+/// and nothing for the fixed text Inventory writes when the movement's kind already says it all.
+fn said(t: InventoryMsg, p: Pilot, recorded: &str) -> Option<String> {
+    Some(match recorded.trim() {
+        ""
+        | "manual"
+        | "superseded"
+        | "Inventory item created"
+        | "Offline sale"
+        | "External channel sale"
+        | "Ordering commitment"
+        | "Checkout reservation"
+        | "Stock consumed"
+        | "Hold converted"
+        | "Hold released"
+        | "Hold expired" => return None,
+        "order-cancelled" => p.inventory_why_order_cancelled().to_owned(),
+        "checkout-cancelled" => p.inventory_why_checkout_cancelled().to_owned(),
+        "checkout-expired" => p.inventory_why_checkout_expired().to_owned(),
+        "payment-deadline" => p.inventory_why_payment_deadline().to_owned(),
+        "hold-collision" => p.inventory_why_collision().to_owned(),
+        "written-off" => p.inventory_why_written_off().to_owned(),
+        "return-restocked" => t.item_adjustment_reason_return_restocked().to_owned(),
+        "Automatic listing stock" => p.inventory_why_listing().to_owned(),
+        typed => typed.to_owned(),
+    })
+}
+
+/// Why a movement happened, each thing once: what the held stock was for, the reason chosen, the
+/// reason recorded and the note.
+fn why(t: InventoryMsg, p: Pilot, entry: &LedgerEntry) -> Vec<String> {
+    let title = kind(t, &entry.kind);
+    let mut lines: Vec<String> = Vec::new();
+    let known = [
+        entry.purpose.as_deref().filter(|code| !code.is_empty() && *code != "manual").map(|code| purpose(t, code)),
+        entry.reason_code.as_deref().filter(|code| !code.is_empty()).map(|code| reason(t, code)),
+        said(t, p, &entry.reason),
+        entry.note.as_deref().map(str::trim).filter(|note| !note.is_empty()).map(str::to_owned),
+    ];
+    for line in known.into_iter().flatten() {
+        if line != title && !lines.contains(&line) {
+            lines.push(line);
         }
     }
-    parts.push(if entry.actor == "seller" { t.item_actor_seller() } else { t.item_actor_system() }.to_owned());
-    parts.push(when(t, &entry.occurred_at));
-    parts.join(" | ")
+    lines
+}
+
+/// How much a movement added or removed, signed; or how many a hold or a returned item was for.
+fn amount(t: InventoryMsg, p: Pilot, entry: &LedgerEntry) -> Option<String> {
+    match (entry.quantity_delta, entry.hold_quantity) {
+        (Some(delta), _) if delta > 0 => Some(format!("+{}", t.number(delta))),
+        (Some(delta), _) if delta < 0 => Some(format!("\u{2212}{}", t.number(delta.unsigned_abs()))),
+        (_, Some(held)) => Some(p.inventory_count(held).to_string()),
+        _ => None,
+    }
 }
 
 /// The page.
@@ -171,18 +216,31 @@ pub fn InventoryItemPage<'a>(
                     {t.item_seller()}
                 </p>
                 <h1 class={Title}>{title}</h1>
-                <p class={Muted}>{item.item_subtitle.as_deref().unwrap_or(t.item_inventory_item_detail())}</p>
-                if let Some(code) = &item.language_code {
+                if let Some(subtitle) = &item.item_subtitle {
+                    <p class={Muted}>{subtitle}</p>
+                }
+                if item.language_code.is_some() || item.product_summary.is_some() {
                     <p class={Row}>
-                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{language(t, code)}</span>
+                        for option in options(item.product_summary.as_deref()) {
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</span>
+                        }
+                        if let Some(code) = &item.language_code {
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                {language(t, code)}
+                            </span>
+                        }
                     </p>
                 }
             </div>
             <p class={Row}>
                 if screen.can_manage && item.available_quantity > 0 {
-                    <a class={Button} href={&listing}>{t.list_create_listing()}</a>
+                    <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={&listing}>
+                        {t.list_create_listing()}
+                    </a>
                 }
-                <a class={(Button, Secondary)} href={url::Inventory::default()}>{t.item_back_to_inventory()}</a>
+                <a class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Md }} href={url::Inventory::default()}>
+                    {t.item_back_to_inventory()}
+                </a>
             </p>
         </header>
         <super::Recovery t={m} viewer={viewer} status={&screen.status} check={&again.check} again={&again.href()} list={&here} />
@@ -196,27 +254,11 @@ pub fn InventoryItemPage<'a>(
             <section class={(Section, Position)} aria-labelledby="item-summary-title">
                 <h2 id="item-summary-title" class={PartTitle}>{t.item_inventory_item_summary()}</h2>
                 <dl class={(Panel, Facts, Surface { elevation: Elevation::Elevated })} data-elevation-role="entity">
-                    <div>
-                        <dt>{t.item_catalog_item()}</dt>
-                        <dd>{&item.catalog_catalog_item_id}</dd>
-                    </div>
-                    if item.product_summary.is_some() {
-                        <div>
-                            <dt>{t.item_product()}</dt>
-                            <dd class={Chips}>
-                                for option in options(item.product_summary.as_deref()) {
-                                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
-                                        {option}
-                                    </span>
-                                }
-                            </dd>
-                        </div>
-                    }
+                    <StockPosition t={t} screen={screen} />
                     <div>
                         <dt>{t.item_location()}</dt>
                         <dd>{format!("{} ({})", item.storage_location_name, screen.item.ship_from_code)}</dd>
                     </div>
-                    <StockPosition t={t} screen={screen} />
                 </dl>
             </section>
             if screen.can_manage {
@@ -245,7 +287,7 @@ pub fn InventoryItemPage<'a>(
                             <Icon glyph={glyphs::CHEVRON_DOWN} />
                         </summary>
                         <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
-                            <AdjustForm t={t} m={m} viewer={viewer} screen={screen} drafts={drafts} />
+                            <AdjustForm t={t} p={p} m={m} viewer={viewer} screen={screen} drafts={drafts} />
                         </div>
                     </details>
                     <details class={Tool} open={drafts.hold.is_some()}>
@@ -255,7 +297,7 @@ pub fn InventoryItemPage<'a>(
                             <Icon glyph={glyphs::CHEVRON_DOWN} />
                         </summary>
                         <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
-                            <HoldForm t={t} m={m} viewer={viewer} screen={screen} drafts={drafts} />
+                            <HoldForm t={t} p={p} m={m} viewer={viewer} screen={screen} drafts={drafts} />
                         </div>
                     </details>
                 </div>
@@ -270,12 +312,12 @@ pub fn InventoryItemPage<'a>(
                     } else {
                         <ul class={Holds}>
                             for hold in &screen.item.holds {
-                                <HoldCard t={t} m={m} viewer={viewer} screen={screen} hold={hold} drafts={drafts} />
+                                <HoldCard t={t} p={p} m={m} viewer={viewer} screen={screen} hold={hold} drafts={drafts} />
                             }
                         </ul>
                     }
                 </section>
-                <Ledger t={t} screen={screen} />
+                <Ledger t={t} p={p} screen={screen} />
             </div>
         </div>
     }
@@ -290,7 +332,7 @@ fn StockPosition<'a>(t: InventoryMsg, screen: &'a ItemScreen) -> impl Render {
             <dt>{t.item_total_quantity()}</dt>
             <dd class={Number}>{item.total_quantity}</dd>
         </div>
-        <div class={Quantity}>
+        <div class={Quantity} data-held={(item.held_quantity > 0).then_some("")}>
             <dt>{t.item_held_quantity()}</dt>
             <dd class={Number}>{item.held_quantity}</dd>
         </div>
@@ -301,9 +343,16 @@ fn StockPosition<'a>(t: InventoryMsg, screen: &'a ItemScreen) -> impl Render {
     }
 }
 
-/// Adjust Quantity: a signed whole number, a reason code, the reason and a note.
+/// Change quantity: a signed whole number, a reason code, the reason and a note.
 #[component(css = InventoryItemPage)]
-pub fn AdjustForm<'a>(t: InventoryMsg, m: Msg, viewer: &'a Viewer, screen: &'a ItemScreen, drafts: &'a Drafts) -> impl Patch {
+pub fn AdjustForm<'a>(
+    t: InventoryMsg,
+    p: Pilot,
+    m: Msg,
+    viewer: &'a Viewer,
+    screen: &'a ItemScreen,
+    drafts: &'a Drafts,
+) -> impl Patch {
     let f = AdjustInput::FIELDS;
     let id = screen.item.item.item_id.as_str();
     let (input, errors) = drafts.adjust();
@@ -330,9 +379,9 @@ pub fn AdjustForm<'a>(t: InventoryMsg, m: Msg, viewer: &'a Viewer, screen: &'a I
                             value={&input.quantity_delta}
                             step="1"
                             required
-                            placeholder={t.item_1_or_5()}
                             {..e.aria(f.quantity_delta)}
                         >
+                        <span class={Hint}>{p.inventory_delta_hint()}</span>
                     </label>
                     {e.message(f.quantity_delta)}
                 </div>
@@ -361,15 +410,26 @@ pub fn AdjustForm<'a>(t: InventoryMsg, m: Msg, viewer: &'a Viewer, screen: &'a I
                     <span class={Label}>{t.item_adjustment_note()}</span>
                     <textarea name={f.note} rows="3">{&input.note}</textarea>
                 </label>
-                <p class={Row}><button class={Button} type="submit">{t.item_apply_adjustment()}</button></p>
+                <p class={Row}>
+                    <button class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} type="submit">
+                        {t.item_apply_adjustment()}
+                    </button>
+                </p>
             </div>
         </WriteForm>
     }
 }
 
-/// Create Hold: a manual hold of some of the item's stock.
+/// Hold stock: a manual hold of some of the item's stock.
 #[component(css = InventoryItemPage)]
-pub fn HoldForm<'a>(t: InventoryMsg, m: Msg, viewer: &'a Viewer, screen: &'a ItemScreen, drafts: &'a Drafts) -> impl Patch {
+pub fn HoldForm<'a>(
+    t: InventoryMsg,
+    p: Pilot,
+    m: Msg,
+    viewer: &'a Viewer,
+    screen: &'a ItemScreen,
+    drafts: &'a Drafts,
+) -> impl Patch {
     let f = HoldInput::FIELDS;
     let id = screen.item.item.item_id.as_str();
     let (input, errors) = drafts.hold();
@@ -387,6 +447,7 @@ pub fn HoldForm<'a>(t: InventoryMsg, m: Msg, viewer: &'a Viewer, screen: &'a Ite
             enabled={screen.status.writes()}
         >
             <div class={Form}>
+                <p class={Hint}>{p.inventory_hold_hint()}</p>
                 <div class={Field}>
                     <label class={Field}>
                         <span class={Label}>{t.item_hold_quantity()}</span>
@@ -414,17 +475,22 @@ pub fn HoldForm<'a>(t: InventoryMsg, m: Msg, viewer: &'a Viewer, screen: &'a Ite
                     <span class={Label}>{t.item_notes()}</span>
                     <textarea name={f.notes} rows="3">{&input.notes}</textarea>
                 </label>
-                <p class={Row}><button class={Button} type="submit">{t.item_create_hold_2()}</button></p>
+                <p class={Row}>
+                    <button class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} type="submit">
+                        {t.item_create_hold_2()}
+                    </button>
+                </p>
             </div>
         </WriteForm>
     }
 }
 
-/// A hold: its reason and quantity, purpose, time left, order, status and notes, and Release
-/// for an active manual hold.
+/// A hold: its reason and quantity, status, purpose, time left, order and notes, and Release for an
+/// active manual hold. A hold without a reason of its own is titled with its purpose.
 #[component(css = InventoryItemPage)]
 fn HoldCard<'a>(
     t: InventoryMsg,
+    p: Pilot,
     m: Msg,
     viewer: &'a Viewer,
     screen: &'a ItemScreen,
@@ -433,34 +499,47 @@ fn HoldCard<'a>(
 ) -> impl Render {
     let active = hold.status == "active";
     let order = source_order(hold.source_ref.as_ref());
-    let left = if active { hold.expires_at.as_deref().and_then(|at| countdown(t, at)) } else { None };
+    let own = said(t, p, &hold.reason);
+    let left = if active { hold.expires_at.as_deref().and_then(|at| countdown(t, p, at)) } else { None };
     html! {
         <li
             data-active={active.then_some("")}
             class={(Panel, Surface { elevation: Elevation::Tinted })}
             data-elevation-role="furniture"
         >
-            <p class={Strong}>{format!("{} ({})", hold.reason, hold.quantity)}</p>
+            <p class={(Row, Lead)}>
+                <span class={Strong}>{own.clone().unwrap_or_else(|| purpose(t, &hold.purpose))}</span>
+                <span class={Strong}>{p.inventory_count(hold.quantity)}</span>
+            </p>
             <p class={Row}>
                 <span
-                    class={Badge { tone: if hold.purpose == "manual" { BadgeTone::Neutral } else { BadgeTone::Info }, emphasis: BadgeEmphasis::Soft }}
+                    class={Badge { tone: if active { BadgeTone::Warning } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
                 >
-                    {purpose(t, &hold.purpose)}
+                    {state(t, &hold.status)}
                 </span>
+                if own.is_some() {
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                        {purpose(t, &hold.purpose)}
+                    </span>
+                }
                 if let Some(left) = &left {
                     <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>{left}</span>
                 }
-                if let Some(order) = order {
-                    <a class={(Button, Secondary, Small)} href={url::Sale { id: order, after: Default::default() }}>
-                        {t.item_view_order(order)}
-                    </a>
-                }
             </p>
-            <p class={Muted}>{if active { t.item_active_hold() } else { t.item_released_hold() }}</p>
             if let Some(notes) = hold.notes.as_deref().filter(|n| !n.trim().is_empty()) {
                 <p>{notes}</p>
             }
             <p class={Hint}>{format!("{}{}", t.item_created(), when(t, &hold.created_at))}</p>
+            if let Some(order) = order {
+                <p class={Row}>
+                    <a
+                        class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }}
+                        href={url::Sale { id: order, after: Default::default() }}
+                    >
+                        {t.item_view_order(order)}
+                    </a>
+                </p>
+            }
             if active && hold.purpose == "manual" && screen.can_manage {
                 <ReleaseForm t={t} m={m} viewer={viewer} screen={screen} hold={&hold.hold_id} drafts={drafts} />
             }
@@ -493,14 +572,19 @@ pub fn ReleaseForm<'a>(
             errors={errors}
             enabled={screen.status.writes()}
         >
-            <p class={Row}><button class={(Button, Secondary)} type="submit">{t.item_release_hold()}</button></p>
+            <p class={Row}>
+                <button class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Md }} type="submit">
+                    {t.item_release_hold()}
+                </button>
+            </p>
         </WriteForm>
     }
 }
 
-/// The stock ledger: its kinds as links (All movements first), and the movements.
+/// The stock history: its kinds as links (All first), and the movements, each with how much it
+/// changed, why, when and by whom.
 #[component(css = InventoryItemPage, js = InventoryItemPage)]
-fn Ledger<'a>(t: InventoryMsg, screen: &'a ItemScreen) -> impl Render {
+fn Ledger<'a>(t: InventoryMsg, p: Pilot, screen: &'a ItemScreen) -> impl Render {
     let (filter, row, timeline, empty) = refs();
     let id = screen.item.item.item_id.as_str();
     let selected = screen.place.kind();
@@ -520,7 +604,7 @@ fn Ledger<'a>(t: InventoryMsg, screen: &'a ItemScreen) -> impl Render {
             >
                 <a
                     id={LedgerAll}
-                    class={(Button, Secondary, Small)}
+                    class={(Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }, Choice)}
                     href={link(None)}
                     aria-current={selected.is_none().then_some("page")}
                     ref={filter.with("")}
@@ -530,7 +614,7 @@ fn Ledger<'a>(t: InventoryMsg, screen: &'a ItemScreen) -> impl Render {
                 for k in screen.kinds() {
                     <a
                         id={LedgerKind(k)}
-                        class={(Button, Secondary, Small)}
+                        class={(Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }, Choice)}
                         href={link(Some(k))}
                         aria-current={(selected == Some(k)).then_some("page")}
                         ref={filter.with(k)}
@@ -557,10 +641,24 @@ fn Ledger<'a>(t: InventoryMsg, screen: &'a ItemScreen) -> impl Render {
                             hidden={!shown}
                             data-status={if entry.kind == "hold-expired" || entry.reason == "written-off" { "issue" } else { "complete" }}
                         >
-                            <p class={Strong}>{kind(t, &entry.kind)}</p>
-                            <p class={Hint}>{facts(t, entry)}</p>
+                            <p class={(Row, Lead)}>
+                                <span class={Strong}>{kind(t, &entry.kind)}</span>
+                                if let Some(amount) = amount(t, p, entry) {
+                                    <span class={Strong}>{amount}</span>
+                                }
+                            </p>
+                            for line in why(t, p, entry) {
+                                <p class={Why}>{line}</p>
+                            }
+                            <p class={(Row, Hint)}>
+                                <span>{when(t, &entry.occurred_at)}</span>
+                                <span>{if entry.actor == "seller" { t.item_actor_seller() } else { t.item_actor_system() }}</span>
+                            </p>
                             if let Some(order) = source_order(entry.source_ref.as_ref()) {
-                                <a class={(Button, Secondary, Small)} href={url::Sale { id: order, after: Default::default() }}>
+                                <a
+                                    class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }}
+                                    href={url::Sale { id: order, after: Default::default() }}
+                                >
                                     {t.item_view_order(order)}
                                 </a>
                             }
@@ -590,10 +688,10 @@ pub fn refused_stock<'a>(
             <SaleForm t={t} p={p} action={url::StockSale { id }} draft={draft} can_honor={screen.can_honor} autofocus={false} />
         }
         if drafts.adjust.is_some() {
-            <AdjustForm t={t} m={m} viewer={viewer} screen={screen} drafts={drafts} />
+            <AdjustForm t={t} p={p} m={m} viewer={viewer} screen={screen} drafts={drafts} />
         }
         if drafts.hold.is_some() {
-            <HoldForm t={t} m={m} viewer={viewer} screen={screen} drafts={drafts} />
+            <HoldForm t={t} p={p} m={m} viewer={viewer} screen={screen} drafts={drafts} />
         }
         if let Some((hold, _)) = &drafts.release {
             <ReleaseForm t={t} m={m} viewer={viewer} screen={screen} hold={hold.as_str()} drafts={drafts} />

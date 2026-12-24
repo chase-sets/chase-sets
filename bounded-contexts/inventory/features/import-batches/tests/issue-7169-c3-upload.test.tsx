@@ -35,7 +35,7 @@ describe("issue-7169-c3-upload-recovery: real upload form", () => {
       const id = createInventoryMutationRecovery(authority, "import-create", sessionStorage).begin("draft");
       if (kind === "reauth-required") vi.mocked(inventoryApi.getMutationAttempt).mockRejectedValueOnce({ status: 401 });
       const rendered = view(kind === "different-user" ? { ...authority, actorUserId: "usr_c3_other" } : authority);
-      const expectedMessage = kind === "ambiguous" ? "uncertain" : "original account";
+      const expectedMessage = kind === "ambiguous" ? "couldn't confirm" : "account you used";
       await waitFor(() => expect(statusContaining(expectedMessage).textContent).toContain(expectedMessage));
       const submit = screen.getByRole("button", { name: "Check rows" });
       expect(submit.matches(":disabled")).toBe(true);
@@ -75,10 +75,10 @@ describe("issue-7169-c3-upload-recovery: real upload form", () => {
   it("confirms unresolved metadata again after a provider remount instead of remaining confirming", async () => {
     const id = createInventoryMutationRecovery(authority, "import-create", sessionStorage).begin("draft");
     const first = view();
-    await waitFor(() => expect(statusContaining("uncertain").textContent).toContain("uncertain"));
+    await waitFor(() => expect(statusContaining("couldn't confirm").textContent).toContain("couldn't confirm"));
     first.unmount();
     view();
-    await waitFor(() => expect(statusContaining("uncertain").textContent).toContain("uncertain"));
+    await waitFor(() => expect(statusContaining("couldn't confirm").textContent).toContain("couldn't confirm"));
     expect(inventoryApi.getMutationAttempt).toHaveBeenNthCalledWith(1, id);
     expect(inventoryApi.getMutationAttempt).toHaveBeenNthCalledWith(2, id);
     expect(screen.getByRole("button", { name: "Check rows" }).matches(":disabled")).toBe(true);
@@ -92,7 +92,7 @@ describe("issue-7169-c3-upload-recovery: real upload form", () => {
     });
     const form = rendered.container.querySelector('input[name="intent"][value="create-batch"]')!.closest("form")!;
     expect(fireEvent.submit(form)).toBe(false);
-    await waitFor(() => expect(statusContaining("No change was sent").textContent).toContain("No change was sent"));
+    await waitFor(() => expect(statusContaining("nothing was sent").textContent).toContain("nothing was sent"));
     expect(inventoryApi.getMutationAttempt).not.toHaveBeenCalled();
   });
 });

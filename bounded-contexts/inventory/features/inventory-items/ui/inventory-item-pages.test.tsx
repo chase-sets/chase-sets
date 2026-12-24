@@ -195,9 +195,9 @@ function renderStockLedger(detail: InventoryItemDetail, currentPath: string) {
     { initialEntries: ["/"] },
   );
   render(<RouterProvider router={router} />);
-  const stockLedger = screen.getByRole("heading", { name: "Stock Ledger" }).closest("section");
+  const stockLedger = screen.getByRole("heading", { name: "Stock history" }).closest("section");
   if (!stockLedger) {
-    throw new Error("Stock Ledger section not rendered");
+    throw new Error("Stock history section not rendered");
   }
   return stockLedger;
 }
@@ -249,12 +249,12 @@ describe("inventory item pages", () => {
     expect(html).toContain('<option value="damaged">Damaged</option>');
     expect(html).toContain('<option value="lost">Lost</option>');
     expect(html).toContain('<option value="found">Found</option>');
-    expect(html).toContain('<option value="correction">Correction</option>');
+    expect(html).toContain('<option value="correction">Count was wrong</option>');
     expect(html).toMatch(/<input(?=[^>]*name="reason")(?=[^>]*required)/);
     expect(html).toMatch(/<textarea[^>]*name="note"/);
   });
 
-  it("renders the localized Stock consumed label for the producer-only sale-consumed reason", () => {
+  it("renders the localized label for the producer-only sale-consumed reason", () => {
     const detail: InventoryItemDetail = {
       ...inventoryItem,
       holds: [],
@@ -283,7 +283,7 @@ describe("inventory item pages", () => {
       ],
     };
     const html = renderToString(<InventoryItemDetailPage item={detail} />);
-    expect(html).toContain("Stock consumed");
+    expect(html).toContain("Sold");
   });
 
   it("offers a list-from-inventory action when stock is available", () => {
@@ -322,7 +322,7 @@ describe("inventory item pages", () => {
     );
 
     expect(detailHtml.match(/name="intent" value="record-offline-sale"/g)).toHaveLength(1);
-    expect(detailHtml).toContain("Record offline sale");
+    expect(detailHtml).toContain("Record a sale");
     // DataTable renders one responsive representation for each breakpoint; each has the single row trigger.
     expect(listHtml.match(/Record sale/g)).toHaveLength(2);
     expect(listHtml).not.toContain("/account/inventory/items/inv_1/offline-sales");
@@ -416,7 +416,7 @@ describe("inventory item pages", () => {
     expect(html).toContain("Order");
     expect(html).toContain("/account/sales/ord_1");
     expect(html).toContain("View order ord_1");
-    expect(html).toContain("Manual");
+    expect(html).toContain("Your hold");
     expect(html.match(/name="intent" value="release-hold"/g) ?? []).toHaveLength(1);
   });
 
@@ -507,12 +507,12 @@ describe("inventory item pages", () => {
 
     expect(markedRoleCount(html, "entity")).toBe(1);
     expect(markedRoleCount(html, "furniture")).toBe(4);
-    expect(html).toContain("Inventory Item Summary");
+    expect(html).toContain(">Stock</h2>");
     expect(html).toContain("Ordering commitment");
     expect(html).toContain("Shelf audit");
     expect(html).toContain("Inventory item created");
-    expect(html).not.toContain("No holds have been created");
-    expect(html).not.toContain("No stock movements");
+    expect(html).not.toContain("Nothing is held");
+    expect(html).not.toContain("No stock changes");
     expect({
       headings: (html.match(/<h[1-6]\b/g) ?? []).length,
       forms: (html.match(/<form\b/g) ?? []).length,
@@ -532,10 +532,10 @@ describe("inventory item pages", () => {
 
     const [timelineStep, ...otherSteps] = within(stockLedger).getAllByRole("listitem");
     expect(otherSteps).toHaveLength(0);
-    expect(within(timelineStep!).getByText("Sold offline")).toBeTruthy();
-    const selectedFilter = within(stockLedger).getByRole("link", { name: "Sold offline" });
+    expect(within(timelineStep!).getByText("Sold outside Chase Sets")).toBeTruthy();
+    const selectedFilter = within(stockLedger).getByRole("link", { name: "Sold outside Chase Sets" });
     expect(selectedFilter.getAttribute("href")).toBe("/account/inventory/items/inv_1?ledgerKind=offline-sale");
-    expect(within(stockLedger).getByRole("link", { name: "All movements" }).getAttribute("href")).toBe(
+    expect(within(stockLedger).getByRole("link", { name: "All" }).getAttribute("href")).toBe(
       "/account/inventory/items/inv_1",
     );
     expect(document.body.textContent).not.toContain("offline-sale");
@@ -543,15 +543,15 @@ describe("inventory item pages", () => {
 
   it("renders its own localized Stock Ledger label for every kind in the ledger contract", () => {
     const expectedLabels = {
-      created: "Created",
-      adjusted: "Adjusted",
-      "offline-sale": "Sold offline",
-      "hold-placed": "Hold placed",
-      "hold-converted": "Hold converted",
-      "hold-consumed": "Stock consumed",
+      created: "Added to stock",
+      adjusted: "Quantity changed",
+      "offline-sale": "Sold outside Chase Sets",
+      "hold-placed": "Stock held",
+      "hold-converted": "Reserved for an order",
+      "hold-consumed": "Hold used for a sale",
       "hold-released": "Hold released",
-      "hold-expired": "Hold expired",
-      "restock-decision": "Restock decision",
+      "hold-expired": "Hold ended",
+      "restock-decision": "Return checked",
     } satisfies Record<InventoryItemLedgerEntry["kind"], string>;
     const kinds = Object.keys(expectedLabels) as InventoryItemLedgerEntry["kind"][];
     const detail: InventoryItemDetail = {
@@ -939,11 +939,11 @@ describe("inventory create-item graded submission", () => {
     await user.click(createButton());
     await screen.findByText("Storage location not found.");
     await screen.findByText(
-      "The Inventory result is uncertain. Check the original result or contact support before making another change.",
+      "We couldn't confirm your last change. Check it, or contact support, before you make another.",
       { selector: '[role="status"]' },
     );
-    expect(screen.queryByText("Submitting Inventory change.")).toBeNull();
-    expect(screen.getByRole("button", { name: "Discard recovery metadata" })).toBeTruthy();
+    expect(screen.queryByText("Saving your change.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop checking" })).toBeTruthy();
     expect(router.state.navigation.state).toBe("idle");
     expect(router.state.location.pathname).toBe("/");
     expect(fetchReceipt).toHaveBeenCalledExactlyOnceWith(

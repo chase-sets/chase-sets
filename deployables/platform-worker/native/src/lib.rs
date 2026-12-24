@@ -28,6 +28,11 @@ pub mod retention;
 #[path = "projections/durable_jobs.rs"]
 pub mod durable_jobs;
 
+/// What the wake scheduler leaves behind in the control plane.
+#[cfg(feature = "discovery-projections")]
+#[path = "projections/work_signals.rs"]
+pub mod work_signals;
+
 use chase_sets_bounded_context_runtime::{
     ApplicationLease, IdleCheckpointClock, SubscriptionHandlerFailureEvidence,
 };

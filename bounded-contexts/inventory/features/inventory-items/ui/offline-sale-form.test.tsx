@@ -109,8 +109,10 @@ describe("OfflineSaleForm", () => {
     renderOfflineSaleForm({ canHonorOffline: true });
 
     expect(document.querySelector('input[name="confirmSellerCannotFulfill"]')).toBeNull();
-    fireEvent.change(screen.getByLabelText("Order commitments"), { target: { value: "honor-offline" } });
-    expect((screen.getByLabelText(/I understand that affected orders/) as HTMLInputElement).required).toBe(true);
+    fireEvent.change(screen.getByLabelText("If an order already needs this stock"), {
+      target: { value: "honor-offline" },
+    });
+    expect((screen.getByLabelText(/I understand the affected orders/) as HTMLInputElement).required).toBe(true);
   });
 
   it("does not expose honor-offline controls to a normal inventory manager", () => {
@@ -181,7 +183,7 @@ describe("OfflineSaleForm", () => {
   it("renders partial and refused outcomes without completed wording and links every affected order", () => {
     const { rerender } = render(<OfflineSaleResult result={partialResult} authoritativeAvailableQuantity={5} />);
 
-    expect(screen.getByRole("alert").textContent).toContain("2 sold. 1 could not be recorded.");
+    expect(screen.getByRole("alert").textContent).toContain("2 recorded as sold. 1 couldn't be taken out of stock.");
     expect(screen.getByRole("link", { name: "View affected order ord_1" }).getAttribute("href")).toBe(
       "/account/sales/ord_1",
     );
@@ -189,7 +191,9 @@ describe("OfflineSaleForm", () => {
     expect(document.activeElement).toBe(screen.getByRole("alert"));
 
     rerender(<OfflineSaleResult result={{ ...partialResult, appliedQuantity: 0, refusedQuantity: 3 }} />);
-    expect(screen.getByRole("alert").textContent).toContain("Nothing was sold. 3 could not be recorded.");
+    expect(screen.getByRole("alert").textContent).toContain(
+      "This sale wasn't recorded. 3 couldn't be taken out of stock.",
+    );
     expect(screen.queryByText(/Completed:/)).toBeNull();
   });
 
@@ -207,7 +211,7 @@ describe("OfflineSaleForm", () => {
       state: "pending" as const,
       result: { ...partialResult, requestedQuantity: 2, appliedQuantity: 2, refusedQuantity: 0, collision: null },
       expected: null,
-      verification: "Verifying the recorded sale",
+      verification: "Checking how many are left.",
       role: "alert",
     },
     {
@@ -222,7 +226,7 @@ describe("OfflineSaleForm", () => {
       outcome: "partial",
       state: "fresh" as const,
       result: partialResult,
-      expected: "2 sold. 1 could not be recorded.",
+      expected: "2 recorded as sold. 1 couldn't be taken out of stock.",
       verification: null,
       role: "alert",
     },
@@ -230,15 +234,15 @@ describe("OfflineSaleForm", () => {
       outcome: "partial",
       state: "pending" as const,
       result: partialResult,
-      expected: "2 sold. 1 could not be recorded.",
-      verification: "Verifying the recorded sale",
+      expected: "2 recorded as sold. 1 couldn't be taken out of stock.",
+      verification: "Checking how many are left.",
       role: "alert",
     },
     {
       outcome: "partial",
       state: "unverified" as const,
       result: partialResult,
-      expected: "2 sold. 1 could not be recorded.",
+      expected: "2 recorded as sold. 1 couldn't be taken out of stock.",
       verification: "confirm how many are left",
       role: "alert",
     },
@@ -246,7 +250,7 @@ describe("OfflineSaleForm", () => {
       outcome: "refused",
       state: "fresh" as const,
       result: { ...partialResult, appliedQuantity: 0, refusedQuantity: 3 },
-      expected: "Nothing was sold. 3 could not be recorded.",
+      expected: "This sale wasn't recorded. 3 couldn't be taken out of stock.",
       verification: null,
       role: "alert",
     },
@@ -254,15 +258,15 @@ describe("OfflineSaleForm", () => {
       outcome: "refused",
       state: "pending" as const,
       result: { ...partialResult, appliedQuantity: 0, refusedQuantity: 3 },
-      expected: "Nothing was sold. 3 could not be recorded.",
-      verification: "Verifying the recorded sale",
+      expected: "This sale wasn't recorded. 3 couldn't be taken out of stock.",
+      verification: "Checking how many are left.",
       role: "alert",
     },
     {
       outcome: "refused",
       state: "unverified" as const,
       result: { ...partialResult, appliedQuantity: 0, refusedQuantity: 3 },
-      expected: "Nothing was sold. 3 could not be recorded.",
+      expected: "This sale wasn't recorded. 3 couldn't be taken out of stock.",
       verification: "confirm how many are left",
       role: "alert",
     },

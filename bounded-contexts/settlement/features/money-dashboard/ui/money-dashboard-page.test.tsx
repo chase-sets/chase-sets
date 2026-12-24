@@ -143,7 +143,7 @@ describe("SettlementMoneyDashboardPage", () => {
     expect(html).toContain("$44.00");
     expect(html).toContain("Jul 20, 2026");
     expect(html).toContain("1 payout needs attention");
-    expect(html).toContain("Review the recent payout failure before requesting more funds.");
+    expect(html).toContain("A payout failed recently.");
     expect(html).toContain("Retry payout");
     expect(html).toContain('href="/payments-terms#payout-fee"');
     expect(html).toContain('href="/seller-agreement#fees-and-deductions"');

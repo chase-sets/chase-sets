@@ -20,7 +20,7 @@ import {
   type CatalogMergeCandidateState,
   type CatalogMergeCandidateStatus,
 } from "../domain/catalog-merge-candidate";
-import { evolveSourceObservationWithoutSourcePayload, SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES } from "../domain/domain";
+import { SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES } from "../domain/domain";
 import {
   listSourceObservationsForCandidateMatching,
   listSourceObservationsByIds,
@@ -1571,11 +1571,7 @@ async function reviewedNormalizedEvidence(
       omitPayloadOf: SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
     });
     if (history.length === 0) return null;
-    const { revisions } = foldPromotionTargetSource(
-      prior.observationId,
-      history,
-      evolveSourceObservationWithoutSourcePayload,
-    );
+    const { revisions } = foldPromotionTargetSource(prior.observationId, history);
     const reviewedRevisions = revisions.filter(
       (revision) =>
         revision.providerKey === prior.providerKey &&

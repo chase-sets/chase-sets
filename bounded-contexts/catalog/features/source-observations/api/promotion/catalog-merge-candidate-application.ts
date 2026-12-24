@@ -18,7 +18,11 @@ import {
   type CatalogItemEvent,
   type CatalogItemState,
 } from "../../../catalog-items/domain/domain";
-import type { SourceObservationState, SourceObservationYugiohCardPrintNormalized } from "../../domain/domain";
+import {
+  SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
+  type SourceObservationState,
+  type SourceObservationYugiohCardPrintNormalized,
+} from "../../domain/domain";
 import {
   decideCatalogMergeCandidate,
   evolveCatalogMergeCandidate,
@@ -100,6 +104,7 @@ import { CatalogPromotionReferenceTargetUnresolvedError } from "./provider-refer
 import {
   foldPromotionTargetSource,
   locatedPromotionSourceTargets,
+  readPromotionTargetSourcePayload,
   type PromotionTargetDiscovery,
 } from "./promotion-target-discovery";
 import type { PromotionTargetAuthority, PromotionTargetSession } from "./promotion-target-exclusion";
@@ -1590,17 +1595,21 @@ async function resolveMemberRevisions(
 ): Promise<readonly MemberRevisions[]> {
   const revisions: MemberRevisions[] = [];
   for (const member of snapshot.membership) {
-    const history = await readCompleteStream(eventStore, { streamId: sourceObservationStreamId(member.observationId) });
+    const history = await readCompleteStream(eventStore, {
+      streamId: sourceObservationStreamId(member.observationId),
+      omitPayloadOf: SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
+    });
     if (history.length === 0) throw blocked("member-revision-missing", member.observationId);
+    const conflict = (error: unknown) =>
+      refused("member-history-conflict", `${member.observationId}: ${errorText(error)}`);
     let folded: ReturnType<typeof foldPromotionTargetSource>;
     try {
       folded = foldPromotionTargetSource(member.observationId, history);
     } catch (error) {
-      throw refused("member-history-conflict", `${member.observationId}: ${errorText(error)}`);
+      throw conflict(error);
     }
-    const revision = [...folded.revisions]
-      .reverse()
-      .find(
+    const approvedIndex = folded.revisions
+      .map(
         (candidate) =>
           candidate.providerKey === member.providerKey &&
           candidate.externalKey === member.externalKey &&
@@ -1608,9 +1617,23 @@ async function resolveMemberRevisions(
           candidate.sourceProfileKey === member.sourceProfileKey &&
           candidate.sourceProfileVersion === member.sourceProfileVersion &&
           candidate.sourceMappingFingerprint === member.sourceMappingFingerprint,
-      );
-    if (!revision?.normalized) throw blocked("member-revision-missing", member.observationId);
-    revisions.push({ approved: revision, current: folded.state });
+      )
+      .lastIndexOf(true);
+    if (!folded.revisions[approvedIndex]?.normalized) throw blocked("member-revision-missing", member.observationId);
+    const revisionAt = async (index: number): Promise<SourceObservationState> => {
+      const revision = folded.revisions[index]!;
+      // Only a Magic card's finish is read from the provider payload. See `cardVariantLabel`.
+      if (revision.normalized?.kind !== "magic-card-print") return revision;
+      try {
+        const version = folded.revisionVersions[index]!;
+        return { ...revision, sourcePayload: await readPromotionTargetSourcePayload(eventStore, history, version) };
+      } catch (error) {
+        throw conflict(error);
+      }
+    };
+    const currentIndex = folded.revisions.length - 1;
+    const approved = await revisionAt(approvedIndex);
+    revisions.push({ approved, current: currentIndex === approvedIndex ? approved : await revisionAt(currentIndex) });
   }
   return revisions;
 }
