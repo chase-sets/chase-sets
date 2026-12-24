@@ -142,9 +142,10 @@ It differs from the incumbent in these ways:
 
 - all six lists are read before the first append, where the incumbent reads each
   just before it serves it. The page group may move a page in between, so an
-  overdue case and a decision to close are looked up again in their turn: only
-  the page holds the deadline and whether a case may close. The other steps
-  decide again from the stream alone;
+  overdue case and a decision to close are looked up again in their turn: the
+  page says whether the case is still with support, and whether it may close.
+  The other steps decide again from the stream alone. A case that joins a list
+  during the pass waits for the next interval;
 - a pass starts no case once half of its 60 seconds have gone. What is left
   waits for the next interval, and always comes from the later lists, so a long
   run of silent sellers delays closes and refund releases. The incumbent serves
@@ -171,5 +172,6 @@ A case that moves between its read and its append ends the pass on both sides,
 and the next pass serves it.
 
 Before a cutover, time the six lists against the job's 15 second statement
-limit, check that a full pass fits in 30 seconds, and confirm that both runtimes' roles share a `TimeZone` and
-`DateStyle`: the reminder times are computed from the lists' rendered text.
+limit, check that a full pass fits in 30 seconds, and confirm that both
+runtimes' roles share a `TimeZone` and `DateStyle`: the reminder times are
+computed from the lists' rendered text.
