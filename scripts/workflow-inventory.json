@@ -17866,7 +17866,7 @@
           "if": null,
           "uses": null,
           "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 5,
+          "timeoutMinutes": 330,
           "environment": null,
           "permissions": {
             "actions": "write",
@@ -17902,6 +17902,15 @@
               "run": true,
               "if": "steps.candidate.outputs.admitted == 'true'",
               "outputReferences": ["steps.candidate.outputs.admitted"],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Let a waiting operator run start first",
+              "uses": null,
+              "run": true,
+              "if": "steps.guard.outcome == 'success'",
+              "outputReferences": [],
               "artifact": null
             },
             {
