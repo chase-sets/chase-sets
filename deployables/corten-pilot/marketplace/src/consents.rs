@@ -1,6 +1,6 @@
-//! The user's consent history (Identity's marketplace `account-consents` route): each agreement
-//! the user or its account gave, newest first, with when it was recorded and withdrawn, and
-//! Withdraw (behind a dialog that asks first) on a current, recorded one. Every rule is the API's:
+//! The user's agreements (Identity's marketplace `account-consents` route): each policy the user or
+//! its account agreed to, newest first, with when it was agreed to and withdrawn, and Withdraw
+//! (behind a dialog that asks first) on a current one. Every rule is the API's:
 //! which consents the user sees, who may withdraw one, that only the current one may be withdrawn.
 //!
 //! Withdraw is an Identity account-management attempt, as the shipping addresses' writes are: the
@@ -129,15 +129,15 @@ async fn render(
         Err(error) => return read_failed(req, Some(viewer), error, None),
     };
     let screen = ConsentsScreen { consents, pending, said, refused };
-    let t: ConsentsMsg = req.t();
+    let (t, p): (ConsentsMsg, Pilot) = (req.t(), req.t());
     let head = html! {
         if pending {
             <ReadAgain after={std::time::Duration::from_secs(2)} />
         }
     };
-    let view = html! { <views::ConsentsPage t={t} p={req.t()} screen={&screen} /> };
+    let view = html! { <views::ConsentsPage t={t} p={p} viewer={viewer} screen={&screen} /> };
     let page = html! {
-        <Layout req={req} viewer={Some(viewer)} title={t.route_consents_marketplace()} head={head}>{view}</Layout>
+        <Layout req={req} viewer={Some(viewer)} title={p.account_pages_agreements_document()} head={head}>{view}</Layout>
     };
     if status == StatusCode::OK { req.screen(&screen, page) } else { req.page_with_status(status, page) }
 }

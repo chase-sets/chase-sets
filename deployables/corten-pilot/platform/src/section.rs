@@ -1,14 +1,15 @@
 use crate::ui::card::{CardPanel, CardSize, CardSurface};
 use corten::prelude::*;
 
-/// A titled part of the page with a quiet surface for its content.
+/// A titled part of the page with an outlined panel for its content, which stands apart from the page in
+/// both color modes. A muted panel is the page's own color in light mode.
 /// Register `platform::ui::card::Card` in each area that renders this panel.
 #[component(css)]
 pub fn Section<'a, C: Render>(title: &'a str, children: C) -> impl Render {
     html! {
         <section class={Part}>
             <h2 class={Title}>{title}</h2>
-            <div class={(CardPanel { size: CardSize::Md, surface: CardSurface::Muted }, Body)}>{children}</div>
+            <div class={CardPanel { size: CardSize::Md, surface: CardSurface::Outline }}>{children}</div>
         </section>
     }
 }
