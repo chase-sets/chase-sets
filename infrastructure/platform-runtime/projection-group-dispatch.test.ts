@@ -12,6 +12,8 @@ import {
   type HostDatabases,
   type ProjectionBinding,
 } from "./worker";
+import { projectionPassFailure } from "./projection-dispatch";
+import { PROJECTION_HOST_UNAVAILABLE, ProjectionRequestNotRunError } from "./projection-socket";
 
 const OWNER = "native-affected-line-" + "a".repeat(32);
 const HOST_LINE = "fingerprint v1 build=abc target=platform-operations\n";
@@ -308,28 +310,27 @@ describe("multi-source group dispatch", () => {
       handlers: {},
       refreshStatus: async () => status(i),
     }));
+    const query = vi.fn(async (_sql: string, params: string[]) => {
+      const i = members.findIndex((m) => m.checkpointKey === params[0]);
+      const s = state[i]!;
+      return {
+        rows: [
+          {
+            position: String(s.position),
+            marker: s.marker === null ? null : String(s.position),
+            owner: s.owner,
+            token: String(s.token),
+          },
+        ],
+      };
+    });
     const group = {
       targetContextName: binding.targetContextName,
       projectionName: binding.projectionName,
       projectionRevision: 1,
       sourceContextNames: [...sources],
       subscriptionRunners: runners,
-      targetPool: {
-        query: async (_sql: string, params: string[]) => {
-          const i = members.findIndex((m) => m.checkpointKey === params[0]);
-          const s = state[i]!;
-          return {
-            rows: [
-              {
-                position: String(s.position),
-                marker: s.marker === null ? null : String(s.position),
-                owner: s.owner,
-                token: String(s.token),
-              },
-            ],
-          };
-        },
-      },
+      targetPool: { query },
       refreshStatus: async () => ({ storedProjectionRevision: 1, revisionSyncToken: { activeGeneration: "1" } }),
       getStatus: () => ({ subscriptions: members.map((_, i) => status(i)) }),
     } as unknown as ContextProjectionGroup;
@@ -359,7 +360,7 @@ describe("multi-source group dispatch", () => {
     };
     const publish = vi.fn(async () => true);
     const dispatch = createGroupProjectionDispatch({ projectionGroups: [group], binding: bound, port, publish, host });
-    return { state, group, fingerprint, apply, port, publish, dispatch };
+    return { state, group, query, fingerprint, apply, port, publish, dispatch };
   }
 
   it("attests the group's line and refuses a binding that is not the worker's own", () => {
@@ -399,6 +400,64 @@ describe("multi-source group dispatch", () => {
     expect(f.port.run).toHaveBeenCalledTimes(1);
     // A checkpoint that is not one of the group's members is refused.
     await expect(f.dispatch.pass({ checkpointKey: "other:ordering:v1" })).rejects.toThrow("handback");
+  });
+
+  it("explains a failed pass by its step and a fixed cause, never the error's text", async () => {
+    const database = (code: unknown) => Object.assign(new Error("Key (email)=(a@b.example) exists"), { code });
+    for (const [arrange, expected] of [
+      [(f) => f.port.attest.mockResolvedValueOnce("other"), { stage: "attest", cause: "refused" }],
+      [
+        (f) => f.port.attest.mockRejectedValueOnce(new Error(PROJECTION_HOST_UNAVAILABLE)),
+        { stage: "attest", cause: "host" },
+      ],
+      [
+        (f) => f.query.mockRejectedValueOnce(new Error("timeout exceeded when trying to connect")),
+        { stage: "before", cause: "connect" },
+      ],
+      [(f) => f.query.mockRejectedValueOnce(database("57014")), { stage: "before", cause: "database", code: "57014" }],
+      [
+        (f) => f.query.mockRejectedValueOnce(database("ECONNRESET")),
+        { stage: "before", cause: "database", code: "ECONNRESET" },
+      ],
+      // A code that is not one is left out, as its text is.
+      [(f) => f.query.mockRejectedValueOnce(database("a@b.example")), { stage: "before", cause: "error" }],
+      [(f) => f.port.run.mockResolvedValueOnce({ kind: "failed" }), { stage: "run", cause: "refused" }],
+      [(f) => f.port.run.mockRejectedValueOnce(new ProjectionRequestNotRunError()), { stage: "run", cause: "not-run" }],
+      [
+        (f) =>
+          f.port.run.mockImplementationOnce(async () => {
+            f.query.mockRejectedValueOnce(database("08006"));
+            return f.apply([9n, 9n]);
+          }),
+        { stage: "after", cause: "database", code: "08006" },
+      ],
+      [
+        (f) => f.port.run.mockImplementationOnce(async () => ({ ...f.apply([9n, 9n]), fencingToken: 0n })),
+        { stage: "confirm", cause: "refused" },
+      ],
+      [(f) => f.publish.mockResolvedValueOnce(false), { stage: "confirm", cause: "refused" }],
+    ] as readonly (readonly [(f: ReturnType<typeof fixture>) => unknown, object])[]) {
+      const f = fixture();
+      arrange(f);
+      const error = await f.dispatch.pass().then(
+        () => undefined,
+        (failure: unknown) => failure,
+      );
+      expect(projectionPassFailure(error)).toEqual(expected);
+    }
+  });
+
+  it("names the deadline when a pass runs out of time", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture();
+      f.query.mockReturnValueOnce(new Promise(() => {}));
+      const failed = f.dispatch.pass().catch((failure: unknown) => failure);
+      await vi.advanceTimersByTimeAsync(165_000);
+      expect(projectionPassFailure(await failed)).toEqual({ stage: "before", cause: "deadline" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("binds a cascading member at its subscription's chunk size and accepts up to that many refreshes", async () => {
