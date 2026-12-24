@@ -23439,8 +23439,8 @@ async fn a_review_page_offers_the_reply_only_to_the_account_reviewed_and_links_i
     assert!(html.contains(r#"name="intent" value="reply""#) && html.contains(r#"name="intent" value="report-review""#), "{html}");
     assert!(html.contains("Community guidelines") && html.contains(r#"href="http://localhost:7753/contact""#), "{html}");
 
-    let (_, _, html) = pilot.send(get(&format!("{REVIEWS}/rev_mine"), Some("review_reader"))).await;
-    assert!(html.contains(r#"href="/account/purchases/ord_rev_mine""#), "the buyer's order is a purchase: {html}");
+    let (_, _, html) = pilot.send(get(&format!("{REVIEWS}/rev_mine"), Some("review_buyer"))).await;
+    assert_eq!(hrefs(&html, "View order"), ["/account/purchases/ord_rev_mine"], "the buyer's order is a purchase: {html}");
     assert!(html.contains(r#"href="/account/reviews/written?role=buyer""#), "{html}");
     assert!(!html.contains("Respond to this review"), "only the account reviewed replies: {html}");
     assert!(!html.contains("report-review-dialog-"), "nobody reports their own review: {html}");
@@ -24268,8 +24268,8 @@ async fn a_support_case_shows_who_acts_next_and_only_the_viewers_part() {
     for (path, session) in [(SUPPORT_CASE, "case_stranger"), ("/account/support/sup_missing", "case_buyer")] {
         let (status, _, html) = pilot.send(get(path, Some(session))).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
-        let shown = text(&html).replace("&#39;", "'");
-        assert!(shown.contains("We can't find this support case"), "{shown}");
+        let shown = text(&html);
+        assert!(shown.contains("Support case not found") && !shown.contains("Page not found"), "{shown}");
         assert!(shown.contains("It may belong to another account, or the link may be incomplete."), "{shown}");
         assert!(!shown.contains("Something went wrong"), "{shown}");
         assert_eq!(hrefs(&html, "Back to support"), ["/account/support"], "{html}");

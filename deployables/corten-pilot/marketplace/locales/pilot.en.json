@@ -634,7 +634,7 @@
     "not_received": "Check your connection and try again.",
     "unidentified_title": "Your account could not load",
     "unidentified": "We could not check who you are. Try again in a moment.",
-    "case_not_found_title": "We can't find this support case",
+    "case_not_found_title": "Support case not found",
     "case_not_found": "It may belong to another account, or the link may be incomplete.",
     "case_back": "Back to support"
   },

@@ -175,14 +175,14 @@ async function cases(width, theme, { js = true, forced = false } = {}) {
   await expect(actions.getByRole("button", { name: "Decline offer" })).toHaveAccessibleDescription(
     "If you decline, the case goes to support for review.",
   );
-  await expect(actions.getByRole("button", { name: "Cancel case" })).toHaveAccessibleDescription(
+  await expect(main.getByRole("button", { name: "Cancel case" })).toHaveAccessibleDescription(
     "This ends the case with no decision, so no refund, return or replacement comes from it.",
   );
   await check(page, "case-actions", theme, js, forced);
   // A case that cannot be shown says so, with the way back to the reader's own.
   const missing = await page.goto(support + "/sup_missing");
   assert.equal(missing.status(), 404);
-  await expect(main.getByRole("heading", { level: 1, name: "We can't find this support case" })).toBeVisible();
+  await expect(main.getByRole("heading", { level: 1, name: "Support case not found" })).toBeVisible();
   await expect(main.getByRole("link", { name: "Back to support" })).toHaveAttribute("href", support);
   await check(page, "case-missing", theme, js, forced);
   await context.close();
