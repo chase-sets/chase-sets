@@ -22,7 +22,8 @@ pub const FURTHER: &[&str] = &[SETTLEMENT];
 /// The incumbent's `voidSweepLimit`.
 const BATCH: i64 = 100;
 /// No item starts later in a pass than this, so one whose every request takes its
-/// longest is still recorded before the pass ends.
+/// longest leaves the pass five seconds to record it. A pass cut off before that is
+/// safe to repeat: the next reads the refund that stands.
 pub(crate) const STARTING: Duration = Duration::from_secs(10);
 /// How often a wallet is read again when something else moved it. The incumbent's
 /// `WALLET_MAX_COMMIT_ATTEMPTS`.

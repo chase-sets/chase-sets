@@ -5,7 +5,8 @@ The opt-in `native-postgres` feature runs the worker's scheduled job
 labels that the carrier had not answered after five minutes, or had not decided after
 six hours.
 
-- A refund the carrier refuses closes the void, and the label can still be used.
+- A refund the carrier refuses closes the void. The label can still be used, unless the
+  carrier had taken the refund first: its purchase is closed by then and stays closed.
 - One the carrier takes closes the label's purchase and the holds of the orders it was
   combined with, so each order can have a new label.
 - Once the carrier has refunded a real label, its postage goes back to the seller's
