@@ -2616,8 +2616,10 @@ jobs:
     # from `secrets.*` -- so unlike preview-deploy-smoke it is safe to run
     # on fork PRs too. The `preview` label always wins: a labelled PR gets
     # the real cluster preview above instead of this job.
+    # `!cancelled()`, not `always()`: GitHub keeps an always() job running when a
+    # newer push cancels this run, and the newer run cannot start until it ends.
     if: >
-      always() &&
+      !cancelled() &&
       needs['change-scope'].result == 'success' &&
       needs['change-scope'].outputs.compose_preview_smoke_required == 'true' &&
       (needs['change-scope'].outputs.static_required != 'true' ||
