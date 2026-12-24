@@ -241,6 +241,15 @@
     z-index: -1;
     background: var(--color-background);
   }
+  /* The backdrop above covers the bar's own border, so the phone draws it on top. */
+  .mast::after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border: 1px solid var(--color-border-strong);
+    border-radius: inherit;
+    pointer-events: none;
+  }
   body[data-search-row-state="collapsed"] .mast:not(:focus-within) {
     translate: 0 calc(-100% - 1rem);
     pointer-events: none;
@@ -872,6 +881,7 @@
   color: var(--color-text-secondary);
   font-size: 0.8125rem;
   font-weight: 500;
+  line-height: 1.5rem;
 }
 /* Buy, Sell and Watch share the tile's width; Save is out of the flow. */
 .intents {
@@ -889,6 +899,10 @@
   overflow-wrap: anywhere;
   padding: var(--space-1) 0.125rem;
   font-size: 0.8125rem;
+}
+.intents > :only-child {
+  grid-column: 1 / -1;
+  justify-self: start;
 }
 .market-part .intents > .ghost {
   border: 1px solid var(--color-border);
