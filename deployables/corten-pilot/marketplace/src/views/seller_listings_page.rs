@@ -27,7 +27,7 @@ use platform::{
     },
 };
 
-use super::listing_page::options;
+use super::product_options::options;
 use crate::{
     api::{FeeLockRow, ListingPage, ListingRow, SellerMetrics, StatusCounts},
     app::url,

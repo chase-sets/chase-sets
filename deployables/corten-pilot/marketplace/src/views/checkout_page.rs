@@ -20,7 +20,7 @@
 //! each line at the offer and says No payment today, and its one control is Submit offer.
 use corten::{i18n::Currency, prelude::*, view::AttrValue};
 
-use super::{cart_item::options, on_marketplace, order_page::display_reference};
+use super::{on_marketplace, order_page::display_reference, product_options::options};
 use crate::{
     api::{FulfillmentPreview, PaymentSummary, SessionLine},
     app::url,

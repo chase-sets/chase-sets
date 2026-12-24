@@ -22,7 +22,7 @@ use platform::{
     },
 };
 
-use super::{on_marketplace, order_page::display_reference};
+use super::{on_marketplace, order_page::display_reference, product_options::options_text};
 use crate::{
     api::{CustomerRemedyStatus, RemedyState, ReturnShipping, SupportCaseRow, SupportFlowSummary},
     app::url,
@@ -529,7 +529,7 @@ fn ItemsStep<'a>(t: SupportMsg, intake: &'a Intake) -> impl Render {
                                     <span>
                                         {t.list_intake_item_label(crate::text::support_msg::ListIntakeItemLabel { title: &line.item_title, quantity: line.quantity, amount: &money(t, &line.amount, &line.currency_code) })}
                                     </span>
-                                    if let Some(summary) = &line.product_summary {
+                                    if let Some(summary) = &options_text(line.product_summary.as_deref()) {
                                         <span class={(Small, Muted)}>{summary}</span>
                                     }
                                 </span>

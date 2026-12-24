@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 
 use super::{
     on_marketplace,
+    product_options::options_text,
     save_dialog::{SaveDialog, SaveToListId},
 };
 use crate::{
@@ -240,7 +241,7 @@ pub fn breadcrumb_json_ld(t: ItemMsg, item: &Item, canonical: &str) -> Option<Va
 fn compact(summary: Option<&str>, described: &[(&str, &str)], fallback: &str) -> String {
     let values: Vec<&str> = described.iter().map(|(_, v)| v.trim()).filter(|v| !v.is_empty()).collect();
     let source = if values.is_empty() {
-        summary.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(fallback).to_owned()
+        options_text(summary).unwrap_or_else(|| fallback.to_owned())
     } else {
         values.join(" \u{b7} ")
     };

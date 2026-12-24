@@ -20,7 +20,7 @@ use platform::{
     ui::stack::{Gap, Stack as KitStack},
 };
 
-use super::{listing_page::options, on_marketplace};
+use super::{on_marketplace, product_options::options};
 use crate::{
     api::{EvidenceReadiness, FeeHistoryEntry, GalleryImage, ListingPhoto, SellerListing, TermsPreview},
     app::url,

@@ -24,8 +24,8 @@ use platform::{
 
 use super::{
     WriteForm,
-    cart_item::options,
     inventory_page::{SaleForm, SaleOutcome, language},
+    product_options::options,
 };
 use crate::{
     api::{Hold, LedgerEntry, segment, source_order},
