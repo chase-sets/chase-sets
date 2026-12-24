@@ -12980,8 +12980,8 @@ fn grant(id: &str, status: &str, name: Option<&str>, mandate: bool) -> Value {
 /// Every reason Auth's activity read can send (`AGENT_ACTIVITY_REASONS`), and one it cannot yet: the
 /// code, its outcome, the tool called and what the page says.
 const ACTIVITY_REASONS: [(&str, &str, &str, &str); 11] = [
-    ("access-removed", "denied", "tool_access", "The access it needed was removed."),
-    ("permission-not-granted", "denied", "tool_permission", "It doesn\u{2019}t have permission to do this."),
+    ("access-removed", "denied", "tool_access", "The access it needed had been removed."),
+    ("permission-not-granted", "denied", "tool_permission", "It didn\u{2019}t have permission to do this."),
     ("account-mismatch", "denied", "tool_account", "It asked for a different account."),
     ("confirmation-missing", "denied", "tool_confirmation", "The action wasn\u{2019}t confirmed."),
     ("invalid-request", "denied", "tool_request", "The request was incomplete or incorrect."),
