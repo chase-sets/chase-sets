@@ -1,11 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as pricingModule } from "../../../index";
 import {
@@ -39,7 +36,6 @@ if (!databaseBaseUrl && process.env.CI) {
   throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
 }
 const describeDb = databaseBaseUrl ? describe : describe.skip;
-const contextNames = ["pricing"] as const;
 
 // Monotonic version stamped in delivery order so the projection's stream-version
 // guards advance across an entity's lifecycle events even when these seed events
@@ -72,7 +68,8 @@ const defaultRule: RepricingRule = {
 };
 
 describeDb("pricing repricing-policy assignment resolution (#4330)", () => {
-  let pools: Readonly<Record<(typeof contextNames)[number], PgTransactionalPool>>;
+  let snapshots: MultiContextTestSnapshots<"pricing"> | undefined;
+  let pools: Readonly<Record<"pricing", PgTransactionalPool>>;
 
   it("loads a 500-product competing-ask page when only listing statistics exist at scale", async () => {
     const client = await pools.pricing.connect();
@@ -234,13 +231,9 @@ describeDb("pricing repricing-policy assignment resolution (#4330)", () => {
   );
 
   beforeAll(async () => {
-    const databaseUrls = createMultiContextTestDatabaseUrls(
-      databaseBaseUrl!,
-      contextNames,
-      "pricing_repricing_policies",
-    );
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, databaseUrls);
-    pools = createMultiContextTestPools(databaseUrls);
+    snapshots = await createMultiContextTestSnapshots(databaseBaseUrl!, "pricing_repricing_policies", {
+      pricing: (pool) => pool.query(pricingModule.schemaSql),
+    });
   });
 
   it("candidate predicate yields to an equally specific newer policy and removes replacement precedence", async () => {
@@ -263,13 +256,10 @@ describeDb("pricing repricing-policy assignment resolution (#4330)", () => {
   });
 
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await pools.pricing.query(pricingModule.schemaSql);
+    pools = await snapshots!.restore();
   });
 
-  afterAll(async () => {
-    await closeMultiContextTestPools(pools);
-  });
+  afterAll(async () => snapshots?.close());
 
   async function seedListingsAndCatalog(pool: PgTransactionalPool) {
     const catalogHandlers = buildPricingCatalogInputProjectionHandlers(pool);

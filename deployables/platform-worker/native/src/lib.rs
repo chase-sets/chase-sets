@@ -28,6 +28,11 @@ pub mod retention;
 #[path = "projections/durable_jobs.rs"]
 pub mod durable_jobs;
 
+/// The jobs that send each context's notifications.
+#[cfg(feature = "discovery-projections")]
+#[path = "projections/dispatchers.rs"]
+pub mod dispatchers;
+
 /// What the wake scheduler leaves behind in the control plane.
 #[cfg(feature = "discovery-projections")]
 #[path = "projections/work_signals.rs"]

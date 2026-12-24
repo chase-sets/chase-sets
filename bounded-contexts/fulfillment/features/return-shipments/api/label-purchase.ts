@@ -9,6 +9,7 @@ import {
   type PostageLabelProvider,
   type PostagePackage,
   type PurchasedPostageLabel,
+  type VoidedPostageLabel,
 } from "@chase-sets/postage-labels";
 import { normalizeAddressSnapshot, type AddressSnapshot } from "@chase-sets/primitives/address-snapshot";
 import { assertReturnDirective, type ReturnDirective } from "@chase-sets/primitives/platform-coverage";
@@ -36,6 +37,7 @@ import {
   type ReturnFacility,
   type ReturnFacilityDirectory,
 } from "../domain/facility-directory";
+import { problemOf, type ReturnShipmentPassProblem } from "./problem";
 import { returnShipmentStreamId } from "./runtime";
 import {
   listStaleReturnShipmentLabelOperations,
@@ -105,6 +107,8 @@ export type IssueReturnLabelResult =
 
 export type VoidReturnLabelResult =
   | Readonly<{ outcome: "voided"; returnShipmentId: string; version: number; refundStatus: string }>
+  /** The label still stands: a carrier refuses one that was used, so its parcel may be on the way. */
+  | Readonly<{ outcome: "refused"; returnShipmentId: string; reason: "refund-refused" }>
   | Readonly<{ outcome: "noop"; returnShipmentId: string; reason: string }>;
 
 export type ReturnShipmentLabelPurchaseServiceDeps = Readonly<{
@@ -199,8 +203,21 @@ export type ReturnShipmentLabelPurchaseService = Readonly<{
   reconcileStaleReturnLabelPurchases: (
     params?: Readonly<{ staleBefore?: string; staleAfterMs?: number; limit?: number }>,
     context?: EventStoreContext,
-  ) => Promise<{ checked: number; attached: number; failed: number }>;
+  ) => Promise<ReturnLabelPurchaseReconciliation>;
 }>;
+
+export type ReturnLabelPurchaseReconciliation = Readonly<{
+  checked: number;
+  attached: number;
+  failed: number;
+  problems: readonly ReturnShipmentPassProblem[];
+}>;
+
+/** Who a pass that no request asked for acts as. */
+const RECONCILIATION_CONTEXT: EventStoreContext = {
+  tenantId: "tnt_fulfillment" as never,
+  audit: { performedByUserId: "usr_fulfillment_system" as never, forAccountId: "acc_fulfillment_system" as never },
+};
 
 export function createReturnShipmentLabelPurchaseService(
   deps: ReturnShipmentLabelPurchaseServiceDeps,
@@ -232,6 +249,7 @@ export function createReturnShipmentLabelPurchaseService(
     directive: ReturnLabelDirective,
     failureReason: ReturnShipmentLabelFailureReason,
     failureDetail: string,
+    context: EventStoreContext,
   ): Promise<void> {
     // A failure fact can only be recorded once the shipment stream exists and is
     // still awaiting a label; pre-request failures are returned to the caller only.
@@ -250,17 +268,9 @@ export function createReturnShipmentLabelPurchaseService(
         metadata: metadataFor(directive, `label-failure:${failureReason}`),
         failedAt: now(),
       },
-      context: contextRef.current,
+      context,
     });
   }
-
-  // The active context for helper commands issued inside issueReturnLabel.
-  const contextRef: { current: EventStoreContext } = {
-    current: {
-      tenantId: "tnt_fulfillment" as never,
-      audit: { performedByUserId: "usr_fulfillment_system" as never, forAccountId: "acc_fulfillment_system" as never },
-    },
-  };
 
   async function attachReadyLabel(
     directive: ReturnLabelDirective,
@@ -532,7 +542,6 @@ export function createReturnShipmentLabelPurchaseService(
     directive: ReturnLabelDirective,
     context: EventStoreContext,
   ): Promise<IssueReturnLabelResult> {
-    contextRef.current = context;
     const requested = await ensureRequested(directive, context);
     if (!requested.ok) {
       return requested.result;
@@ -563,6 +572,7 @@ export function createReturnShipmentLabelPurchaseService(
         directive,
         "expired-directive",
         "The return directive expired before the label was purchased.",
+        context,
       );
       return {
         outcome: "failed",
@@ -611,7 +621,7 @@ export function createReturnShipmentLabelPurchaseService(
         const failureReason = state.labelFailureReason ?? "provider-error";
         const failureDetail = reservation.error_message ?? "The return label could not be purchased.";
         // The reconciliation fails a stale purchase without telling the return shipment.
-        if (state.labelStatus !== "failed") await recordFailureFact(directive, failureReason, failureDetail);
+        if (state.labelStatus !== "failed") await recordFailureFact(directive, failureReason, failureDetail, context);
         return { outcome: "failed", returnShipmentId, failureReason, failureDetail };
       }
       return { outcome: "in-progress", returnShipmentId };
@@ -641,7 +651,7 @@ export function createReturnShipmentLabelPurchaseService(
       const failureReason = purchaseFailureReasonFromError(error);
       const detail = errorMessage(error, "The return label could not be purchased.");
       await recordReturnShipmentLabelOperationFailed(deps.db, { operationKey, errorMessage: detail });
-      await recordFailureFact(directive, failureReason, detail);
+      await recordFailureFact(directive, failureReason, detail, context);
       return { outcome: "failed", returnShipmentId, failureReason, failureDetail: detail };
     }
 
@@ -653,6 +663,18 @@ export function createReturnShipmentLabelPurchaseService(
       updatedAt: purchased.purchasedAt,
     });
     return attachReadyLabel(directive, operationKey, purchased, context);
+  }
+
+  /**
+   * An earlier try may have reached the provider without its answer being recorded here, and a second
+   * request for the same refund may be refused. A provider that can say how the first one stands is asked that.
+   */
+  async function takeBack(
+    label: Parameters<PostageLabelProvider["voidLabel"]>[0],
+  ): Promise<Pick<VoidedPostageLabel, "refundStatus" | "refundReference" | "voidedAt">> {
+    if (!provider.refundUspsShipment) return provider.voidLabel(label);
+    const refund = await provider.refundUspsShipment({ providerShipmentId: label.providerShipmentId });
+    return { refundStatus: refund.status, refundReference: refund.refundReference, voidedAt: now() };
   }
 
   async function voidReturnLabel(
@@ -696,7 +718,7 @@ export function createReturnShipmentLabelPurchaseService(
 
     let voided;
     try {
-      voided = await provider.voidLabel({
+      voided = await takeBack({
         providerShipmentId: state.postageProviderShipmentId,
         providerLabelId: state.postageProviderLabelId,
         trackingIdentifier: state.trackingIdentifier,
@@ -707,6 +729,14 @@ export function createReturnShipmentLabelPurchaseService(
         errorMessage: errorMessage(error, "The return label void request failed."),
       });
       throw error;
+    }
+    if (voided.refundStatus.trim().toLowerCase() === "rejected") {
+      await recordReturnShipmentLabelOperationFailed(deps.db, {
+        operationKey,
+        errorMessage: "The provider rejected the return label refund.",
+        completedAt: voided.voidedAt,
+      });
+      return { outcome: "refused", returnShipmentId, reason: "refund-refused" };
     }
 
     const result = await commandHandler({
@@ -728,85 +758,31 @@ export function createReturnShipmentLabelPurchaseService(
       expectedVersion: loaded.version,
     });
 
-    const refundStatus = voided.refundStatus.trim().toLowerCase();
-    if (refundStatus === "rejected") {
-      await recordReturnShipmentLabelOperationFailed(deps.db, {
-        operationKey,
-        errorMessage: "The provider rejected the return label refund.",
-        completedAt: voided.voidedAt,
-      });
-    } else {
-      await recordReturnShipmentLabelOperationSucceeded(deps.db, {
-        operationKey,
-        providerShipmentId: state.postageProviderShipmentId,
-        providerLabelId: state.postageProviderLabelId,
-        trackingIdentifier: state.trackingIdentifier,
-        completedAt: voided.voidedAt,
-      });
-    }
+    await recordReturnShipmentLabelOperationSucceeded(deps.db, {
+      operationKey,
+      providerShipmentId: state.postageProviderShipmentId,
+      providerLabelId: state.postageProviderLabelId,
+      trackingIdentifier: state.trackingIdentifier,
+      completedAt: voided.voidedAt,
+    });
 
     return { outcome: "voided", returnShipmentId, version: result.version, refundStatus: voided.refundStatus };
   }
 
-  async function reconcileStaleReturnLabelPurchases(
-    params: Readonly<{ staleBefore?: string; staleAfterMs?: number; limit?: number }> = {},
-    context: EventStoreContext = contextRef.current,
-  ): Promise<{ checked: number; attached: number; failed: number }> {
-    const staleBefore =
-      params.staleBefore ?? new Date(Date.now() - Math.max(1, params.staleAfterMs ?? 5 * 60 * 1000)).toISOString();
-    const operations = await listStaleReturnShipmentLabelOperations(deps.db, {
-      staleBefore,
-      limit: params.limit,
-      operationKind: "purchase-label",
-    });
-    const result = { checked: operations.length, attached: 0, failed: 0 };
-    for (const operation of operations) {
-      const recovered = await recoverProviderLabel(operation);
-      if (!recovered) {
-        await recordReturnShipmentLabelOperationFailed(deps.db, {
-          operationKey: operation.operation_key,
-          errorMessage: "No purchased provider label was recoverable for the stale return-label operation.",
-        });
-        result.failed += 1;
-        continue;
-      }
-      const loaded = await repository.load(returnShipmentStreamId(operation.return_shipment_id));
-      if (loaded.state.status !== "requested") {
-        await recordReturnShipmentLabelOperationSucceeded(deps.db, {
-          operationKey: operation.operation_key,
-          providerShipmentId: recovered.providerShipmentId,
-          providerLabelId: recovered.providerLabelId,
-          trackingIdentifier: recovered.trackingIdentifier,
-          completedAt: recovered.purchasedAt,
-        });
-        result.attached += 1;
-        continue;
-      }
-      await commandHandler({
-        streamId: returnShipmentStreamId(operation.return_shipment_id),
-        command: {
-          type: "MarkReturnShipmentLabelReady",
-          carrierName: recovered.carrierName,
-          trackingIdentifier: recovered.trackingIdentifier,
-          labelProviderReference: recovered.labelReference,
-          labelDocumentUrl: recovered.labelDocumentUrl,
-          postageProviderName: recovered.providerName,
-          postageProviderMode: recovered.providerMode,
-          postageProviderShipmentId: recovered.providerShipmentId,
-          postageProviderLabelId: recovered.providerLabelId,
-          postageAmountCents: recovered.postageAmountCents,
-          estimatedPostageAmountCents: null,
-          postageCurrency: recovered.postageCurrency,
-          metadata: {
-            correlationRemedyId: loaded.state.remedyId!,
-            causationId: `${operation.operation_key}:recover`,
-            idempotencyKey: operation.idempotency_key,
-            policyVersion: loaded.state.policyVersion ?? "return-policy",
-          },
-          readyAt: recovered.purchasedAt,
-        },
-        context,
+  async function reconcileStaleReturnLabelPurchase(
+    operation: ReturnShipmentLabelOperationRecord,
+    context: EventStoreContext,
+  ): Promise<"attached" | "failed"> {
+    const recovered = await recoverProviderLabel(operation);
+    if (!recovered) {
+      await recordReturnShipmentLabelOperationFailed(deps.db, {
+        operationKey: operation.operation_key,
+        errorMessage: "No purchased provider label was recoverable for the stale return-label operation.",
       });
+      return "failed";
+    }
+    const loaded = await repository.load(returnShipmentStreamId(operation.return_shipment_id));
+    if (loaded.state.status !== "requested") {
       await recordReturnShipmentLabelOperationSucceeded(deps.db, {
         operationKey: operation.operation_key,
         providerShipmentId: recovered.providerShipmentId,
@@ -814,9 +790,65 @@ export function createReturnShipmentLabelPurchaseService(
         trackingIdentifier: recovered.trackingIdentifier,
         completedAt: recovered.purchasedAt,
       });
-      result.attached += 1;
+      return "attached";
     }
-    return result;
+    await commandHandler({
+      streamId: returnShipmentStreamId(operation.return_shipment_id),
+      command: {
+        type: "MarkReturnShipmentLabelReady",
+        carrierName: recovered.carrierName,
+        trackingIdentifier: recovered.trackingIdentifier,
+        labelProviderReference: recovered.labelReference,
+        labelDocumentUrl: recovered.labelDocumentUrl,
+        postageProviderName: recovered.providerName,
+        postageProviderMode: recovered.providerMode,
+        postageProviderShipmentId: recovered.providerShipmentId,
+        postageProviderLabelId: recovered.providerLabelId,
+        postageAmountCents: recovered.postageAmountCents,
+        estimatedPostageAmountCents: null,
+        postageCurrency: recovered.postageCurrency,
+        metadata: {
+          correlationRemedyId: loaded.state.remedyId!,
+          causationId: `${operation.operation_key}:recover`,
+          idempotencyKey: operation.idempotency_key,
+          policyVersion: loaded.state.policyVersion ?? "return-policy",
+        },
+        readyAt: recovered.purchasedAt,
+      },
+      context,
+    });
+    await recordReturnShipmentLabelOperationSucceeded(deps.db, {
+      operationKey: operation.operation_key,
+      providerShipmentId: recovered.providerShipmentId,
+      providerLabelId: recovered.providerLabelId,
+      trackingIdentifier: recovered.trackingIdentifier,
+      completedAt: recovered.purchasedAt,
+    });
+    return "attached";
+  }
+
+  async function reconcileStaleReturnLabelPurchases(
+    params: Readonly<{ staleBefore?: string; staleAfterMs?: number; limit?: number }> = {},
+    context: EventStoreContext = RECONCILIATION_CONTEXT,
+  ): Promise<ReturnLabelPurchaseReconciliation> {
+    const staleBefore =
+      params.staleBefore ?? new Date(Date.now() - Math.max(1, params.staleAfterMs ?? 5 * 60 * 1000)).toISOString();
+    const operations = await listStaleReturnShipmentLabelOperations(deps.db, {
+      staleBefore,
+      limit: params.limit,
+      operationKind: "purchase-label",
+    });
+    const counts = { attached: 0, failed: 0 };
+    const problems: ReturnShipmentPassProblem[] = [];
+    for (const operation of operations) {
+      try {
+        counts[await reconcileStaleReturnLabelPurchase(operation, context)] += 1;
+      } catch (error) {
+        // It stays pending. The purchases after it must not wait for it.
+        problems.push({ returnShipmentId: operation.return_shipment_id, detail: problemOf(error) });
+      }
+    }
+    return { checked: operations.length, ...counts, problems };
   }
 
   return { issueReturnLabel, voidReturnLabel, reconcileStaleReturnLabelPurchases };

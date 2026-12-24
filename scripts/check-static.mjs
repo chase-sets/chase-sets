@@ -16,27 +16,42 @@ const concurrentChecks = 3;
 const managedPostgresPolicyFile =
   /^scripts\/check-structure\/managed-postgres-(?:client-policy(?:\.test)?\.mjs$|writers\/)/;
 
-export function hostedPrFiles(env, root = repoRoot) {
+// The files a hosted pull request or merge group would change. An empty list means the exact candidate
+// could not be identified, and the caller then keeps the full proof.
+export function hostedCandidateFiles(env, root = repoRoot) {
   const { inspectProofCandidate } = require("./check-structure/brand-foil-proof.mjs");
   const { readGitText } = require("./lib/git-listing.mjs");
-  const { head, parents } = inspectProofCandidate(root, root);
-  if (head !== env.GITHUB_SHA || parents.length !== 2 || !/^refs\/pull\/\d+\/merge$/.test(env.GITHUB_REF)) return [];
+  const { head, mergeBase, parents } = inspectProofCandidate(root, root);
+  if (head !== env.GITHUB_SHA) return [];
+  let base;
+  if (env.GITHUB_EVENT_NAME === "pull_request") {
+    if (parents.length !== 2 || !/^refs\/pull\/\d+\/merge$/.test(env.GITHUB_REF)) return [];
+    base = parents[0];
+  } else {
+    if (!env.GITHUB_REF?.startsWith("refs/heads/gh-readonly-queue/main/")) return [];
+    // Includes the entries queued ahead that are not on main yet, so their proof inputs count too.
+    base = mergeBase;
+  }
   return readGitText({
     cwd: root,
-    args: ["diff", "--no-renames", "--name-only", "-z", parents[0], head, "--"],
+    args: ["diff", "--no-renames", "--name-only", "-z", base, head, "--"],
   })
     .split("\0")
     .filter(Boolean);
 }
 
-function aggregateOnly(link, env, readPrFiles) {
-  if (env.GITHUB_ACTIONS !== "true" || env.GITHUB_EVENT_NAME !== "pull_request" || env.GITHUB_JOB !== "static-source")
+function aggregateOnly(link, env, readCandidateFiles) {
+  if (
+    env.GITHUB_ACTIONS !== "true" ||
+    !["pull_request", "merge_group"].includes(env.GITHUB_EVENT_NAME) ||
+    env.GITHUB_JOB !== "static-source"
+  )
     return false;
   // Load the existing local proof selector only after acquiring the repository slot.
   const { deriveBrandFoilProofStepSurface, linkSurfaceMatches } = require("./verify-static-surfaces.mjs");
   const expected = "node ./scripts/check-structure.mjs && node ./scripts/check-structure/brand-foil-proof.mjs";
   if (link.forwarded || link.script !== expected) return false;
-  const files = readPrFiles(env);
+  const files = readCandidateFiles(env);
   // The proof stages a new file in a clone. Git rules can change that operation without changing JS.
   if (
     !files.length ||
@@ -123,7 +138,7 @@ export async function runStaticChecks(
     runChain = runPnpm,
     run = runCheck,
     env = process.env,
-    readPrFiles = hostedPrFiles,
+    readCandidateFiles = hostedCandidateFiles,
   } = {},
 ) {
   const args = argv[0] === "--" ? argv.slice(1) : argv;
@@ -147,8 +162,8 @@ export async function runStaticChecks(
     if (!/^[a-z0-9][a-z0-9:_-]*$/.test(name) || !/^[a-z0-9 \t:./_-]*$/i.test(forwarded)) {
       throw new Error(`Unsupported arguments in verify:static step ${name}`);
     }
-    if (name === "check:structure" && aggregateOnly(link, env, readPrFiles)) {
-      console.log("Running the full structure scan; brand foil mutation proof inputs unchanged on this PR.");
+    if (name === "check:structure" && aggregateOnly(link, env, readCandidateFiles)) {
+      console.log("Running the full structure scan; brand foil mutation proof inputs unchanged by this candidate.");
       return ["exec", "node", "./scripts/check-structure.mjs"];
     }
     return ["run", name, ...(forwarded ? forwarded.split(/\s+/) : [])];

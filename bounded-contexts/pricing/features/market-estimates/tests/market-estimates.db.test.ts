@@ -3,11 +3,8 @@ import { composeModuleSchemaSql } from "@chase-sets/bounded-context-runtime";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createPolicyRuntime, type PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as pricingModule } from "../../../index";
 import { buildPricingMarketTradesProjectionHandlers } from "../../market-trades/integrations/source/source-projection";
@@ -35,7 +32,6 @@ if (!databaseBaseUrl && process.env.CI) {
   throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
 }
 const describeDb = databaseBaseUrl ? describe : describe.skip;
-const contextNames = ["pricing"] as const;
 
 const NOW = "2026-07-16T12:00:00.000Z";
 // A product with no selected options: marketplace/ordering product ids and
@@ -65,22 +61,20 @@ function stubPolicies(value: MarketEstimatePolicyValue): PolicyRuntime {
 }
 
 describeDb("pricing market-estimates blended estimate publication (#4315)", () => {
-  let pools: Readonly<Record<(typeof contextNames)[number], PgTransactionalPool>>;
+  let snapshots: MultiContextTestSnapshots<"pricing"> | undefined;
+  let pools: Readonly<Record<"pricing", PgTransactionalPool>>;
 
   beforeAll(async () => {
-    const databaseUrls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, contextNames, "pricing_market_estimates");
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, databaseUrls);
-    pools = createMultiContextTestPools(databaseUrls);
+    snapshots = await createMultiContextTestSnapshots(databaseBaseUrl!, "pricing_market_estimates", {
+      pricing: (pool) => pool.query(composeModuleSchemaSql(pricingModule)),
+    });
   });
 
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await pools.pricing.query(composeModuleSchemaSql(pricingModule));
+    pools = await snapshots!.restore();
   });
 
-  afterAll(async () => {
-    await closeMultiContextTestPools(pools);
-  });
+  afterAll(async () => snapshots?.close());
 
   function createRuntime(pool: PgTransactionalPool) {
     const eventStore = createPostgresEventStore({ pool });

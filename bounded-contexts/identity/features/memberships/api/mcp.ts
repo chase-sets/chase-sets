@@ -7,6 +7,7 @@ import {
 } from "@chase-sets/platform-runtime/mcp";
 import {
   canAssignRole,
+  canManageRole,
   parseGrantableRoleKey,
   parseRoleKey,
   PLATFORM_ADMIN_ROLE_KEY,
@@ -78,6 +79,11 @@ function requireManageableMembership(
   }
   if (membership.role_key === PLATFORM_ADMIN_ROLE_KEY) {
     throw new Error("Platform-admin membership changes require human presence.");
+  }
+  const actorRole = parseRoleKey(actor.roleKey);
+  const memberRole = parseRoleKey(membership.role_key);
+  if (!actorRole || !memberRole || !canManageRole(actorRole, memberRole)) {
+    throw new Error("The authenticated actor cannot manage a member whose role is above their own.");
   }
 }
 
@@ -155,7 +161,7 @@ export function createMembershipMcpHandlers(
     await requireNotLastOwner(services, accounts, membership);
     const result = await services.commandHandler({
       streamId: `identity.membership-${membershipId}`,
-      command: { type: "RevokeMembership" },
+      command: { type: "RevokeMembership", assignmentAuthority: assignmentAuthority(scopedActor) },
       context: createActorEventStoreContext(scopedActor),
     });
     return mutationResult(membershipId, result);
@@ -165,7 +171,7 @@ export function createMembershipMcpHandlers(
     const { actor: scopedActor, membershipId } = await loadMembership(actor, args);
     const result = await services.commandHandler({
       streamId: `identity.membership-${membershipId}`,
-      command: { type: "ReinstateMembership" },
+      command: { type: "ReinstateMembership", assignmentAuthority: assignmentAuthority(scopedActor) },
       context: createActorEventStoreContext(scopedActor),
     });
     return mutationResult(membershipId, result);
