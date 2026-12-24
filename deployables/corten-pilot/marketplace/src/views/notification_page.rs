@@ -341,7 +341,7 @@ fn AlertCard<'a>(p: Pilot, alert: &'a ProductAlert) -> impl Render {
         </span>
     };
     html! {
-        <RecordCard name={&name} retired={false} badges={badges}>
+        <RecordCard name={name} retired={false} badges={badges}>
             <p>{&detail(p, alert)}</p>
             <RecordActions>
                 <form method="post" action={&action} data-patch>
