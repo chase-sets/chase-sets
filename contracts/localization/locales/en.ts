@@ -7945,7 +7945,7 @@ export const englishTranslations = {
   "inventory.checkoutReservation.extensionUnavailable": "Checkout reservation extension is unavailable.",
   "inventory.checkoutReservation.releaseUnavailable": "Checkout reservation release is unavailable.",
   "inventory.checkoutReservation.unavailable": "Checkout reservation is unavailable.",
-  "inventory.features.holds.api.route.only.manual.holds.can.be.released.by.sellers": "You can only release a hold you placed yourself.",
+  "inventory.features.holds.api.route.only.manual.holds.can.be.released.by.sellers": "You can only release holds that were added by hand. Holds for orders and checkouts end on their own.",
   "inventory.features.holds.readModel.schema.create.table.if.not.exists.inventory": "\nCREATE TABLE IF NOT EXISTS inventory_holds (\n  hold_id text PRIMARY KEY,\n  account_id text NOT NULL,\n  item_id text NOT NULL REFERENCES inventory_items(item_id),\n  quantity integer NOT NULL CHECK (quantity > 0),\n  reason text NOT NULL,\n  notes text NULL,\n  status text NOT NULL DEFAULT 'active',\n  created_at timestamptz NOT NULL DEFAULT now(),\n  updated_at timestamptz NOT NULL DEFAULT now(),\n  released_at timestamptz NULL,\n  last_stream_version bigint NOT NULL DEFAULT 0\n);\n\nCREATE INDEX IF NOT EXISTS inventory_holds_account_idx\n  ON inventory_holds (account_id, status, created_at DESC);\n\nCREATE INDEX IF NOT EXISTS inventory_holds_item_idx\n  ON inventory_holds (item_id, status);\n",
   "inventory.features.importBatches.api.route.ebay.listing": "Rows {first} and {second} share an eBay listing. Keep one row per item and variation, even across storage locations.",
   "inventory.features.importBatches.api.route.ebay.more": "Additional conflicts not shown: {count}.",

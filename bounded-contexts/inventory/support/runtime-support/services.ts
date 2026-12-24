@@ -86,7 +86,7 @@ export type InventoryHostPorts = Readonly<{
   stockReservationConsumerPool?: PgTransactionalPool;
   checkoutReservationAuthority?: InventoryCheckoutReservationAuthority;
   draftListingDelivery?: InventoryDraftListingDelivery;
-  importProductRollout?: Readonly<{ normalizationEnabled: boolean; stockProgressionEnabled: boolean }>;
+  importProductRollout?: Readonly<{ stockProgressionEnabled: boolean }>;
 }>;
 
 /** Typed cross-context read used by Channels' canonical outbound admission. */

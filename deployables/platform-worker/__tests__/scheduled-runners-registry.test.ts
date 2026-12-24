@@ -44,12 +44,19 @@ const pricingMaintenanceRunners = [
   "pricing.repricing-activity-digest",
   "pricing.forecast-grading",
 ].map((name) => ({ name, lease: `job:${name}`, intervalMs: 43_210 }));
+// The one-time repair of Products on legacy rejected import rows finished, so it left the registry.
+const retiredRunners = new Set([
+  "inventory.import-product-resolution-maintenance.enqueue",
+  "job:inventory.import-product-resolution-maintenance.lane-1",
+]);
 type RunnerCensus = Record<
   keyof (typeof baseline.profiles)["proof:enabled"],
   { name: string; lease: string; intervalMs: number | null }[]
 >;
 function expectedCensus(profile: "landing" | "proof" | "public", enabled = true) {
   const expected: RunnerCensus = structuredClone(baseline.profiles[`${profile}:${enabled ? "enabled" : "disabled"}`]);
+  for (const group of ["scheduled", "inventory-jobs"] as const)
+    expected[group] = expected[group].filter(({ name }) => !retiredRunners.has(name));
   if (profile !== "landing")
     expected.scheduled.unshift({
       name: "channels.ebay-account-deletion-consumer",
