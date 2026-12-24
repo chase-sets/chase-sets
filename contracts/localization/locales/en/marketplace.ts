@@ -1221,6 +1221,8 @@ export const marketplaceEnglishTranslations = {
     "Listings held at their lowest price longer than your alert limit: {count}",
   "marketplace.features.sellerDesk.summary.repricingPausedForMissingInput":
     "Listings paused from repricing because required information is missing: {count}",
+  "marketplace.features.sellerDesk.summary.repricingNotifyRequested":
+    "Listings your repricing policy could not price in the last day, so their prices did not change: {count}",
   "marketplace.features.sellerDesk.summary.repricingBudgetExhausted":
     "A repricing policy reached today's change limit. Listings waiting for tomorrow: {count}",
   "marketplace.features.sellerDesk.summary.repricingFrozen":

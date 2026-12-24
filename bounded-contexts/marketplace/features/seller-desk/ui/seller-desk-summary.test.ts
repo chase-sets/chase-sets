@@ -167,6 +167,11 @@ describe("resolveAttentionSummary", () => {
       "Listings paused from repricing because required information is missing: 12",
     ],
     [
+      "repricing-notify-requested",
+      { count: 1500 },
+      "Listings your repricing policy could not price in the last day, so their prices did not change: 1,500",
+    ],
+    [
       "repricing-budget-exhausted",
       { count: 4 },
       "A repricing policy reached today's change limit. Listings waiting for tomorrow: 4",

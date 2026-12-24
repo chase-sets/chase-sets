@@ -9223,6 +9223,7 @@ export const englishTranslations = {
   "marketplace.features.sellerDesk.summary.repricingFloorBinding": "Listings held at their lowest price longer than your alert limit: {count}",
   "marketplace.features.sellerDesk.summary.repricingFrozen": "Repricing is briefly frozen for one product and restarts on its own. Listings affected: {count}",
   "marketplace.features.sellerDesk.summary.repricingHaltEngaged": "Repricing is halted. No prices change until you release the halt.",
+  "marketplace.features.sellerDesk.summary.repricingNotifyRequested": "Listings your repricing policy could not price in the last day, so their prices did not change: {count}",
   "marketplace.features.sellerDesk.summary.repricingPausedForMissingInput": "Listings paused from repricing because required information is missing: {count}",
   "marketplace.features.sellerDesk.summary.shipByOverdue": "Shipment {reference} is past its ship-by deadline",
   "marketplace.features.sellerDesk.summary.shipBySoon": "Shipment {reference} is due to ship soon",
