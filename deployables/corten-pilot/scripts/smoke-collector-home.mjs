@@ -404,6 +404,7 @@ try {
         "only the selected publisher example should load on entry, under 50 KB",
       );
     }
+    await capture(page, "public-landing-dark-" + width, true);
     if (width === 390) {
       await expect(page.locator('#waitlist-form button[type="submit"]')).toBeInViewport({ ratio: 1 });
       await auditMain(page, "landing dark");
@@ -442,6 +443,7 @@ try {
     await page.emulateMedia({ colorScheme: "dark" });
     await expect(page.locator("html")).toHaveCSS("color-scheme", "light");
     await capture(page, "public-light-" + width);
+    await capture(page, "public-landing-light-" + width, true);
     if (width === 390) {
       await auditMain(page, "landing light");
       await page.setViewportSize({ width, height: 664 });
@@ -512,7 +514,7 @@ try {
     if (choice === "dark") await choose(history, "Light", "Dark", null);
   }
   await history.context().close();
-  for (const width of [390, 1280]) await checkOtherPages(width);
+  for (const width of [390, 1280, 320, 768]) await checkOtherPages(width);
   const noScript = await open(390, false);
   await choose(noScript, "Light", "Dark", null, false);
   await noScript.reload();
