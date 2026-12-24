@@ -266,6 +266,8 @@ describeDb("test database snapshot", () => {
         "snapshot_failed",
         async (pool) => {
           snapshotName = (await pool.query<{ name: string }>("SELECT current_database() AS name")).rows[0]?.name;
+          // Closing the pool again then fails too, and must not hide the error below.
+          await closeMultiContextTestPools({ pool });
           throw new Error("seed failed");
         },
         { copy: true },

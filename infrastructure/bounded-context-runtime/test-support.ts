@@ -405,13 +405,11 @@ export async function createTestDatabaseSnapshot(
   }
 
   try {
-    try {
-      await prepare(snapshotPool);
-    } finally {
-      await closeMultiContextTestPools({ snapshot: snapshotPool });
-    }
+    await prepare(snapshotPool);
+    await closeMultiContextTestPools({ snapshot: snapshotPool });
   } catch (error) {
     // The caller gets no snapshot to close, and needs to see why preparing it failed.
+    await closeMultiContextTestPools({ snapshot: snapshotPool }).catch(() => undefined);
     await close().catch(() => undefined);
     throw error;
   }
