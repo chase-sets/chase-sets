@@ -39,7 +39,6 @@ import {
 import { buildFulfillmentShipmentProjectionHandlers } from "../read-model/projection";
 import { buildChannelRecordProjectionHandlers } from "../../channel-fulfillment/read-model/projection";
 import { createFulfillmentShipmentRuntime } from "./runtime";
-import { createFulfillmentPostageLabelVoidReconciliationRunners } from "../../../support/runtime-support/worker-jobs";
 
 const adminDatabaseUrl = process.env.TEST_DATABASE_URL;
 if (!adminDatabaseUrl && process.env.CI)
@@ -923,14 +922,15 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
       db: pool,
     });
     const settleVoids = vi.fn(async () => ({ checked: 2, failed: 0 }));
-    const [sweep] = createFulfillmentPostageLabelVoidReconciliationRunners({
+    const sweeps = fulfillmentModule.workerJobFactories.createFulfillmentPostageLabelVoidReconciliationRunners;
+    const [sweep] = sweeps({
       services: { fulfillment: { shipments, channelFulfillment: { postage: { settleVoids } } } },
       controlPlane: {
         claimScheduledRunner: async () => true,
         recordScheduledRunnerCompleted: async () => undefined,
       },
       logger: { info: vi.fn() },
-    } as unknown as Parameters<typeof createFulfillmentPostageLabelVoidReconciliationRunners>[0]);
+    } as unknown as Parameters<typeof sweeps>[0]);
 
     await expect(sweep!.runOnce()).resolves.toMatchObject({ processed: 2 });
     expect(settleVoids).toHaveBeenCalledOnce();
