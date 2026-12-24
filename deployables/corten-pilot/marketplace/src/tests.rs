@@ -18090,10 +18090,10 @@ async fn the_repricing_page_is_for_a_seller_with_pricing_view_and_its_writes_nee
         "Cards",
         "Active",
         "Paused",
-        "3 of 250 account-wide changes today",
+        "3 of 250 changes today across your account",
         "Categories (2)",
-        "Halt all repricing",
-        "Recent dry runs",
+        "Stop all repricing",
+        "Recent previews",
     ] {
         assert!(html.contains(text), "{text}: {html}");
     }
@@ -18101,10 +18101,10 @@ async fn the_repricing_page_is_for_a_seller_with_pricing_view_and_its_writes_nee
     assert!(html.contains(r#"value="engage-halt""#), "the halt asks first, in its dialog");
     assert!(html.contains("/account/desk/repricing?create=1"), "Create repricing policy");
 
-    // A reader sees the policies (Paused by halt while the halt is engaged) and changes nothing.
+    // A reader sees the policies (Stopped with all repricing while the halt is engaged) and changes nothing.
     let (status, _, html) = pilot.send(get(REPRICING_SCREEN, Some("price_reader"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("Paused by halt") && html.contains("Repricing is halted"), "{html}");
+    assert!(html.contains("Stopped with all repricing") && html.contains("All repricing is stopped"), "{html}");
     assert!(
         !html.contains("pause-policy")
             && !html.contains("engage-halt")
@@ -18137,7 +18137,7 @@ async fn pause_and_resume_go_back_to_the_list_with_their_receipt_and_a_list_catc
     // A policy Pricing cannot find is the list again with its words.
     let (status, _, html) = pilot.send(post(REPRICING_SCREEN, "pricer", "intent=pause-policy&policyId=pol_9", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(html.contains("That change didn&#39;t go through") || html.contains("That change didn't go through"), "{html}");
+    assert!(text(&html).replace("&#39;", "'").contains("Your change wasn't made"), "{html}");
     assert!(html.contains("That policy is gone."));
 }
 
@@ -18158,34 +18158,34 @@ async fn a_policys_page_reads_the_policy_then_its_halt_changes_and_activity() {
         "Track",
         "Active",
         "All listings",
-        "3 of 250 account-wide changes today",
+        "3 of 250 changes today across your account",
         "Rule 1",
         "Graded items \u{b7} Quantity of at least 2",
-        "Lowest manual listing, then Market estimate",
-        "-2% from the anchor",
-        "Skip moves under $0.25",
+        "Lowest listing priced by hand, then Market estimate",
+        "-2% from the starting price",
+        "Skip changes under $0.25",
         "End prices in .99",
         "15% of the current price",
         "A setting this page can't show yet",
-        "Every listing in scope",
+        "Every listing in this policy",
         "Pricing goal: Price at the 40th market percentile",
-        "+5% from the anchor",
-        "Cost basis plus 10%, or $3.00 without a cost basis",
-        "30% above the anchor",
-        "Skip moves under 1.5% of the current price",
+        "+5% from the starting price",
+        "Your cost plus 10%, or $3.00 with no cost recorded",
+        "30% above the starting price",
+        "Skip changes under 1.5% of the current price",
         "Round to the nearest $0.05",
-        "Pause repricing for the listing",
+        "Pause the listing",
         "Changed \u{b7} 2",
-        "Floor-binding \u{b7} 1",
+        "Held at your floor \u{b7} 1",
         "$10.00 \u{2192} $9.80",
-        "Frozen \u{b7} 3 listings",
+        "On hold \u{b7} 3 listings",
         "Show more activity",
     ] {
         assert!(words.contains(expected), "{expected}: {words}");
     }
     assert!(!words.contains("my own words"), "a pause's reason is the seller's own text and is not shown");
-    assert!(words.contains("Your TCGplayer market reads"), "seller source label: {words}");
-    assert!(words.contains("Chase Sets market baseline"), "baseline source label: {words}");
+    assert!(words.contains("Your TCGplayer market prices"), "seller source label: {words}");
+    assert!(words.contains("Chase Sets market estimate"), "baseline source label: {words}");
     assert!(html.contains("/account/desk/repricing/pol_1?after=lst_2"), "the next page");
     assert!(html.contains("/account/desk/repricing/pol_1?filter=floor-binding"), "a filter is an address");
     assert!(
@@ -18213,14 +18213,17 @@ async fn a_policys_page_reads_the_policy_then_its_halt_changes_and_activity() {
     assert!(html.contains(r#"data-repricing-activity-filter="all""#) && html.contains("lst_2"));
     let (status, _, html) = pilot.send(get(&format!("{page}?filter=command-error"), Some("pricer"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(text(&html).replace("&#39;", "'").contains("Activity couldn't load") && text(&html).contains("Track"), "{html}");
+    assert!(
+        text(&html).replace("&#39;", "'").contains("We couldn't load the activity") && text(&html).contains("Track"),
+        "{html}"
+    );
     let (_, _, html) = pilot.send(get(&format!("{page}?after=lst_2"), Some("pricer"))).await;
     assert!(html.contains("lst_3") && !html.contains("Show more activity"));
 
     // A reader sees the policy and changes nothing; a policy that is not there is a 404.
     let (status, _, html) = pilot.send(get(page, Some("price_reader"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(text(&html).contains("Paused by halt"));
+    assert!(text(&html).contains("Stopped with all repricing"));
     assert!(
         !html.contains("pause-policy")
             && !html.contains("delete-policy")
@@ -18425,7 +18428,7 @@ async fn a_policys_writes_go_back_to_it_with_their_receipt_and_delete_goes_to_th
     let (status, _, html) = pilot.send(post(page, "pricer", "intent=resume-policy", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let words = text(&html).replace("&#39;", "'");
-    assert!(words.contains("That change didn't go through") && words.contains("That policy is gone."), "{html}");
+    assert!(words.contains("Your change wasn't made") && words.contains("That policy is gone."), "{html}");
     let (status, _, _) = pilot.send(post(page, "pricer", "intent=revise-policy", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
@@ -18509,10 +18512,13 @@ async fn a_policys_editor_posts_draw_it_again_and_save_revises_the_policy() {
     fields.extend([("body", body.as_str()), ("attempt", PENDING)]);
     let (status, _, html) = pilot.send(post(page, "pricer", &encoded(&fields), false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Request 7 is pending. Installed policy and halt are unchanged."), "{html}");
+    assert!(
+        text(&html).contains("Change 7 is waiting. Your current policy and settings stay in place until it's done."),
+        "{html}"
+    );
     assert!(html.contains(&format!(r#"{ATTEMPT_INPUT}{PENDING}""#)) && html.contains("data-repricing-tier"), "{html}");
 
-    // Open up this preset: one rule opens in the structured editor, which can go back.
+    // Change the details: one rule opens in the structured editor, which can go back.
     let mut fields = preset("open-up", "2");
     fields.push(("body", &body));
     let (status, _, html) = pilot.send(post(page, "pricer", &encoded(&fields), false)).await;
@@ -18533,7 +18539,7 @@ async fn a_policys_editor_posts_draw_it_again_and_save_revises_the_policy() {
     assert_eq!(changed["rules"][0]["directive"]["offset"]["percent"], json!(-5));
     assert!(changed["authoringIntent"].is_null() && html.contains("data-repricing-custom"), "{html}");
 
-    // Return to simple controls from what the preset wrote.
+    // Back to simple settings from what the preset wrote.
     let fields = [("intent", "simple"), ("tier", "structured"), ("body", opened.as_str())];
     let (_, _, html) = pilot.send(post(page, "pricer", &encoded(&fields), false)).await;
     assert!(html.contains(r#"data-repricing-tier="preset""#), "{html}");
@@ -18573,7 +18579,7 @@ async fn a_policys_editor_opens_up_only_a_complete_preset_and_keeps_choices_its_
         ]
     };
 
-    // Open up this preset before its floor has an amount: the preset again, saying why.
+    // Change the details before its floor has an amount: the preset again, saying why.
     let mut fields = preset("open-up", "USD", "");
     fields.extend([("scope", "all-listings"), ("body", body.as_str())]);
     let (status, _, html) = pilot.send(post(page, "pricer", &encoded(&fields), false)).await;
@@ -18631,7 +18637,7 @@ async fn a_policys_advanced_editor_changes_its_rules_and_previews_them_in_place(
         encoded(&fields)
     };
 
-    // Add rule before default copies the default with a category condition; each button changes
+    // Add a rule copies the default with a category condition; each button changes
     // the rules' shape, answered with the editor drawn again.
     let (status, _, html) = pilot.send(post(page, "pricer", &with(&[("op", "add-rule")]), false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
@@ -18714,7 +18720,10 @@ async fn a_write_pricing_does_not_install_says_so_where_it_was_posted_and_is_sen
         .send(post(REPRICING_SCREEN, "pricer", &format!("intent=pause-policy&policyId=pol_1&attempt={PENDING}"), false))
         .await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Request 7 is pending. Installed policy and halt are unchanged."), "{html}");
+    assert!(
+        text(&html).contains("Change 7 is waiting. Your current policy and settings stay in place until it's done."),
+        "{html}"
+    );
     assert!(html.contains(&format!(r#"data-repricing-request="{PENDING}""#)), "{html}");
     let sent =
         pilot.stand.calls.lock().unwrap().iter().rev().find(|c| c.path.ends_with("/pol_1/pause")).map(|c| c.headers.clone());
@@ -18723,7 +18732,7 @@ async fn a_write_pricing_does_not_install_says_so_where_it_was_posted_and_is_sen
     let (status, _, html) =
         pilot.send(post(REPRICING_SCREEN, "pricer", &format!("intent=engage-halt&attempt={REPLACED}"), false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Request 7 was replaced by request 8."), "{html}");
+    assert!(text(&html).contains("Change 7 was replaced by change 8."), "{html}");
     // A receipt whose status Pricing would not answer it with is not believed.
     let (status, _, _) = pilot
         .send(post(REPRICING_SCREEN, "pricer", &format!("intent=pause-policy&policyId=pol_1&attempt={MISPAIRED}"), false))
@@ -18733,7 +18742,10 @@ async fn a_write_pricing_does_not_install_says_so_where_it_was_posted_and_is_sen
     let page = "/account/desk/repricing/pol_1";
     let (status, _, html) = pilot.send(post(page, "pricer", &format!("intent=pause-policy&attempt={PENDING}"), false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Request 7 is pending. Installed policy and halt are unchanged."), "{html}");
+    assert!(
+        text(&html).contains("Change 7 is waiting. Your current policy and settings stay in place until it's done."),
+        "{html}"
+    );
 }
 
 #[tokio::test]
@@ -18762,8 +18774,8 @@ async fn the_editor_previews_the_compiled_preset_and_activates_only_its_own_prev
         "Create repricing policy",
         "Track the market",
         r#"<option value="USD" selected"#,
-        "Cost plus margin",
-        "Matching listings",
+        "Your cost plus a margin",
+        "Listings that match",
         "Track: 3",
     ] {
         assert!(html.contains(text), "{text}: {html}");
@@ -18796,7 +18808,7 @@ async fn the_editor_previews_the_compiled_preset_and_activates_only_its_own_prev
     assert_eq!(status, StatusCode::OK);
     for text in [
         "Prices that would change",
-        "Anchored to the lowest manual listing",
+        "Lowest listing priced by hand",
         "Kept the current price",
         "$9.80",
         "Max move",
@@ -18938,7 +18950,7 @@ async fn a_running_dry_run_is_relayed_until_it_finishes() {
     let events = pilot.events(get(&live, Some("pricer")), 4).await;
     let kinds: Vec<&str> = events.iter().map(|(event, _, _)| event.as_str()).collect();
     assert_eq!(kinds, ["patch", "patch", "end"], "{events:?}");
-    assert!(events[0].2.contains(r#"data-repricing-run="running""#) && events[0].2.contains("Preview in progress"));
+    assert!(events[0].2.contains(r#"data-repricing-run="running""#) && events[0].2.contains("Preview running"));
     assert!(events[1].2.contains(r#"data-repricing-run="completed""#));
 }
 
@@ -26030,10 +26042,10 @@ async fn pricing_health_shows_a_policys_verdict_its_goals_compared_and_the_platf
         "Your policy now Stock value $1,180.50",
         "Price at the 65th market percentile Stock value $1,300.00 Typical wait to sell 3.5 days Forecast profit per day $12.75",
         "Market-evidence pricing goal Checking prices",
-        "Why prices stay the same Kept the current price: no sale is forecast within the horizon (1), Within tolerance (4)",
+        "Why prices stay the same Kept the current price: no sale is forecast within the horizon (1), Changes too small to make (4)",
         // The question before a switch.
         "Switch to “Price at the 65th market percentile”? “Everyday” will use this goal to price 10 listings.",
-        "Your price floor stays the same: Cost basis plus 10%, or $1.00 without a cost basis.",
+        "Your price floor stays the same: Your cost plus 10%, or $1.00 with no cost recorded.",
         "Your other limits stay on: never below 80% of the market estimate, keep the price when a sale looks unlikely soon.",
         "Prices may change when each listing is next repriced, usually within a day.",
         "Policy fingerprint hash_4",
@@ -26124,8 +26136,8 @@ async fn pricing_health_offers_only_a_goal_the_policy_can_switch_to() {
         ("rpp_used", "No change needed Nothing in this check calls for a different goal.", "Your choice In use"),
         (
             "rpp_halted",
-            "Repricing is halted No policy changes prices until you release the halt. Go to repricing policies",
-            "Can’t switch while repricing is halted.",
+            "All repricing is stopped No policy changes your prices until you start repricing again. Go to repricing policies",
+            "Can’t switch while all repricing is stopped.",
         ),
     ] {
         let (status, _, html) = pilot.send(get(&format!("{HEALTH_SCREEN}?policyId={policy}"), Some("pricer"))).await;

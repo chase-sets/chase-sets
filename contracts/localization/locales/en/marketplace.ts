@@ -1213,7 +1213,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.sellerDesk.summary.listingPaused": "Your listing for {reference} is paused",
   "marketplace.features.sellerDesk.summary.listingNeedsAction": "Your listing for {reference} needs attention",
   "marketplace.features.sellerDesk.summary.repricingHaltEngaged":
-    "Repricing is halted. No prices change until you release the halt.",
+    "All repricing is stopped. No policy changes your prices until you start it again.",
   "marketplace.features.sellerDesk.summary.repricingFloorBinding":
     "Listings held at their lowest price longer than your alert limit: {count}",
   "marketplace.features.sellerDesk.summary.repricingPausedForMissingInput":
