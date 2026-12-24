@@ -1049,7 +1049,7 @@ fn BuyLabel<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, screen: &'a Shipm
 }
 
 /// An address of the label form under its one line, open when a field it needs is empty or a
-/// refused form changed it. If a needed field is emptied and the group folded again, the line says so.
+/// refused form changed it. While a needed field is empty the stylesheet keeps the fields in sight.
 #[component(css = ShipmentPage)]
 fn AddressFields<'a>(p: Pilot, title: &'a str, line: &'a str, rows: &'a [Entry], changed: bool) -> impl Render {
     let missing = rows.iter().any(|(_, _, value, required, _)| *required && value.trim().is_empty());

@@ -259,9 +259,13 @@
   font-size: 0.875rem;
   font-weight: 600;
 }
-/* A folded address with something wrong in it says so. */
+/* An address with something wrong in it says so and stays in sight when it is folded: a browser
+   refuses to send the form for a field it cannot show, and says nothing. */
 .address-group:has(:invalid) .missing {
   display: block;
+}
+.address-group:has(:invalid)::details-content {
+  content-visibility: visible;
 }
 
 @media (--md) {

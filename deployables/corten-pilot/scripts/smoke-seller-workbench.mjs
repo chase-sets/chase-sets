@@ -712,7 +712,7 @@ async function foldedAddress(page) {
   await summary.click();
   await city.fill("");
   await summary.click();
-  await expect(summary).toContainText("Some details are missing");
+  await expect(city).toBeVisible();
   await expect(summary.getByText("Some details are missing", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Buy USPS label", exact: true }).click();
   await expect(city).toBeFocused();
