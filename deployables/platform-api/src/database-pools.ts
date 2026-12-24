@@ -5,6 +5,10 @@ import {
   type ContextPoolRegistry,
   type ContextPools,
 } from "@chase-sets/platform-runtime/context-pools";
+import {
+  runWithRuntimeLifecycleTimeout,
+  type RuntimeLifecycleLogger,
+} from "@chase-sets/platform-runtime/runtime-lifecycle";
 import { createPgPool, type PgPoolOptions, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   getContextDatabaseEnvName,
@@ -166,20 +170,21 @@ export function closePlatformApiPools(pools: Readonly<Record<string, unknown>>):
 }
 
 /**
- * The failure boundary for everything before the server listens: if startup
+ * The failure boundary for everything until the server listens: if startup
  * throws or rejects, every distinct pool is ended once, and only after those
- * ends settle does the startup error propagate. A successful startup hands the
- * pools to graceful shutdown.
+ * ends settle, or time out as they do in graceful shutdown, does the startup
+ * error propagate. A successful startup hands the pools to graceful shutdown.
  */
 export async function runPlatformApiStartup<T>(
   pools: Readonly<Record<string, unknown>>,
+  logger: RuntimeLifecycleLogger,
   startup: () => Promise<T>,
 ): Promise<T> {
   try {
     return await startup();
   } catch (error) {
-    // A failed close must not replace the startup error.
-    await closePlatformApiPools(pools).catch(() => undefined);
+    // A failed close is logged; it must not replace the startup error.
+    await runWithRuntimeLifecycleTimeout("platform-api.close-pools", () => closePlatformApiPools(pools), { logger });
     throw error;
   }
 }

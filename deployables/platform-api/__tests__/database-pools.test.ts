@@ -16,6 +16,8 @@ import {
   runPlatformApiStartup,
 } from "../src/database-pools";
 import { resolveApiHostMounts } from "@chase-sets/platform-runtime/api";
+import { startGracefulHttpServer } from "@chase-sets/platform-runtime/process-lifecycle";
+import { serve } from "@hono/node-server";
 
 describe("platform api database pools", () => {
   it("binds the shared pool factory to the platform API host registry", async () => {
@@ -381,10 +383,13 @@ describe("Pending Registration lock pool", () => {
     expect(main).toContain("...(pendingRegistrationLocks ? { pendingRegistrationLocks } : {}),");
     expect(main).toContain("closePlatformApiPools(runtimePools)");
     // The first pool use and the listen call both sit inside the awaited startup boundary.
-    const boundary = main.indexOf("\nawait runPlatformApiStartup(runtimePools, async () => {\n");
+    const boundary = main.indexOf("\nawait runPlatformApiStartup(runtimePools, logger, async () => {\n");
     expect(boundary).toBeGreaterThan(main.indexOf("const runtimePools = createPlatformApiRuntimePools(config);"));
     expect(main.indexOf("\n  await bootstrapPlatformControlPlane(pools.control);\n")).toBeGreaterThan(boundary);
-    expect(main.indexOf("\n  startGracefulHttpServer({\n")).toBeGreaterThan(boundary);
+    const listen = main.indexOf("\n  const server = startGracefulHttpServer({\n");
+    expect(listen).toBeGreaterThan(boundary);
+    // Startup ends only once the server listens, so a bind error is a failed startup.
+    expect(main.slice(listen)).toMatch(/\n  }\);\n  await server\.listening;\n}\);\n/);
     expect(main).not.toMatch(/^await (?!runPlatformApiStartup\()|^startGracefulHttpServer\(|uncaughtExceptionMonitor/m);
   });
 
@@ -411,19 +416,20 @@ describe("Pending Registration lock pool", () => {
     expect(locks.end).toHaveBeenCalledTimes(1);
   });
 
+  function deferredPool(name: string, order: string[]) {
+    let settle!: () => void;
+    const settled = new Promise<void>((resolve) => (settle = resolve));
+    const end = vi.fn(async () => {
+      await settled;
+      order.push(`${name} ended`);
+    });
+    return { pool: { query: vi.fn(), connect: vi.fn(), end }, settle };
+  }
+
   it("propagates a failed startup only after each distinct pool's end settles", async () => {
     const order: string[] = [];
-    const deferredPool = (name: string) => {
-      let settle!: () => void;
-      const settled = new Promise<void>((resolve) => (settle = resolve));
-      const end = vi.fn(async () => {
-        await settled;
-        order.push(`${name} ended`);
-      });
-      return { pool: { query: vi.fn(), connect: vi.fn(), end }, settle };
-    };
-    const auth = deferredPool("auth");
-    const locks = deferredPool("locks");
+    const auth = deferredPool("auth", order);
+    const locks = deferredPool("locks", order);
     const pools = {
       auth: auth.pool,
       identity: auth.pool,
@@ -432,7 +438,7 @@ describe("Pending Registration lock pool", () => {
     };
     const failure = new Error("synthetic startup failure");
 
-    const startup = runPlatformApiStartup(pools, async () => {
+    const startup = runPlatformApiStartup(pools, {}, async () => {
       throw failure;
     }).catch((error: unknown) => {
       order.push("startup rejected");
@@ -453,10 +459,66 @@ describe("Pending Registration lock pool", () => {
     expect(locks.pool.end).toHaveBeenCalledTimes(1);
   });
 
+  it("propagates a bind error only after each distinct pool's end settles", async () => {
+    const order: string[] = [];
+    const auth = deferredPool("auth", order);
+    const locks = deferredPool("locks", order);
+    const pools = { auth: auth.pool, identity: auth.pool, pendingRegistrationLocks: locks.pool };
+    const start = (port: number) =>
+      startGracefulHttpServer({ name: "test-api", port, serve, fetch: () => new Response("ok"), signals: [] });
+    let holderPort = 0;
+    const holder = serve({ fetch: () => new Response("ok"), port: 0 }, (info) => (holderPort = info.port));
+    try {
+      await vi.waitFor(() => expect(holderPort).toBeGreaterThan(0));
+
+      const startup = runPlatformApiStartup(pools, {}, async () => {
+        await start(holderPort).listening;
+      }).catch((error: unknown) => {
+        order.push("startup rejected");
+        throw error;
+      });
+      const rejected = expect(startup).rejects.toMatchObject({ code: "EADDRINUSE", port: holderPort });
+
+      await vi.waitFor(() => expect(locks.pool.end).toHaveBeenCalledTimes(1));
+      auth.settle();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(order).toEqual(["auth ended"]);
+      locks.settle();
+      await rejected;
+      expect(order).toEqual(["auth ended", "locks ended", "startup rejected"]);
+      // A signal that arrives while the process exits closes nothing twice.
+      await closePlatformApiPools(pools);
+      expect(auth.pool.end).toHaveBeenCalledTimes(1);
+      expect(locks.pool.end).toHaveBeenCalledTimes(1);
+    } finally {
+      holder.close();
+    }
+  });
+
+  it("logs a pool that fails to close, and still propagates the startup error", async () => {
+    const { auth, locks, pools } = fakePools();
+    const closeFailure = new Error("synthetic close failure");
+    auth.end.mockRejectedValue(closeFailure);
+    const failure = new Error("synthetic startup failure");
+    const error = vi.fn();
+
+    await expect(
+      runPlatformApiStartup(pools, { error }, async () => {
+        throw failure;
+      }),
+    ).rejects.toBe(failure);
+
+    expect(locks.end).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith(
+      "Runtime lifecycle operation failed.",
+      expect.objectContaining({ operationName: "platform-api.close-pools", error: closeFailure }),
+    );
+  });
+
   it("leaves the pools open for graceful shutdown when startup succeeds", async () => {
     const { auth, locks, pools } = fakePools();
 
-    await expect(runPlatformApiStartup(pools, async () => "listening")).resolves.toBe("listening");
+    await expect(runPlatformApiStartup(pools, {}, async () => "listening")).resolves.toBe("listening");
 
     expect(auth.end).not.toHaveBeenCalled();
     expect(locks.end).not.toHaveBeenCalled();
