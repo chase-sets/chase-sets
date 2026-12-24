@@ -996,7 +996,7 @@ test.describe("marketplace critical flows", () => {
         response.request().method() === "GET" &&
         url.pathname === path &&
         url.searchParams.get("inventoryItemId") === item &&
-        url.searchParams.get("redraw") === "1"
+        url.searchParams.get("redraw") === "stock"
       );
     });
     await inventory.selectOption(item);
