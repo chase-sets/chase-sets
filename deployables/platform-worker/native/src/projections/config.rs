@@ -330,19 +330,14 @@ impl Config {
             _ => return None,
         };
         let postal = jobs.iter().any(|j| jobs::POSTAL.contains(&j.job.name()));
-        let easypost = match [
-            jobs::EASYPOST_KEY,
-            jobs::EASYPOST_MODE,
-            jobs::EASYPOST_BASE,
-        ]
-        .map(&get)
-        {
-            [Some(key), Some(mode), base] if postal => {
-                Some(EasyPost::new(&key, base.as_deref(), Mode::named(&mode)?)?)
-            }
-            [None, None, None] if !postal => None,
-            _ => return None,
-        };
+        let easypost =
+            match [jobs::EASYPOST_KEY, jobs::EASYPOST_MODE, jobs::EASYPOST_BASE].map(&get) {
+                [Some(key), Some(mode), base] if postal => {
+                    Some(EasyPost::new(&key, base.as_deref(), Mode::named(&mode)?)?)
+                }
+                [None, None, None] if !postal => None,
+                _ => return None,
+            };
         let sends = jobs.iter().any(|j| jobs::sends(j.job.name()));
         let ses = match (get(jobs::EMAIL_PROVIDER).as_deref(), jobs::SES.map(&get)) {
             (None, settings) if !sends && settings.iter().all(Option::is_none) => None,
