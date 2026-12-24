@@ -3111,10 +3111,13 @@ fn a_job_over_several_contexts_binds_and_attests_them_all() {
         .map(|bound| bound.split_once('=').unwrap().0)
         .collect();
     assert_eq!(named, job.contexts().chain(["control"]).collect::<Vec<_>>());
-    // Every context of the host's, in the order its groups and jobs name them.
+    // Every context of the host's, in the order its groups and jobs name them:
+    // this job's, and its own, Catalog, which the decision recovery goes on to.
     let mut further: Vec<_> = on.further().unwrap().iter().map(|(c, _)| *c).collect();
     further.sort_unstable();
-    assert_eq!(further, retention::FURTHER);
+    let mut every: Vec<_> = job.contexts().collect();
+    every.sort_unstable();
+    assert_eq!(further, every);
 
     const AUTH: [&str; 4] = [
         "DISCOVERY_CATEGORY_AUTH_URL",
