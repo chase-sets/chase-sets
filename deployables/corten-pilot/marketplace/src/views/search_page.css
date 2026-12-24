@@ -877,7 +877,9 @@
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr));
   gap: var(--space-4);
 }
-.shelf-head > a {
+/* Text links, in line with the words around them. */
+.shelf-head > a,
+.arrivals .intents > a {
   padding-inline: 0;
 }
 .shelf-head .muted {
@@ -900,9 +902,6 @@
 .shelf-section .card-media {
   aspect-ratio: 1;
 }
-.feature > a {
-  margin-top: auto;
-}
 .feature {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -915,6 +914,9 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface-2);
   box-shadow: var(--shadow-sm);
+}
+.feature > a {
+  margin-top: auto;
 }
 .feature > :not(.feature-icon) {
   grid-column: 2;
