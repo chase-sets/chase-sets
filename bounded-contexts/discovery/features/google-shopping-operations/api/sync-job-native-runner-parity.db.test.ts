@@ -394,6 +394,7 @@ it.skipIf(!config)(
           await onBoth("DROP FUNCTION refuse() CASCADE");
         }
         await again("e-accepted", "maintenance");
+        await again("e-accepted-diagnostics", "diagnostics");
         console.info("e: refusals");
 
         /** Runs `work` while the native job waits to store what it found. */
@@ -560,6 +561,7 @@ e-unreadable-diagnostics=database refused | failed |
 e-refused-job=job refused | failed | 0 |
 e-refused-event=job refused | failed | 0 |
 e-accepted=ran 1 1 1 | processed 1 | 1 | incremental-sync dry-run queued 0/2 by 2 e2- e1+
+e-accepted-diagnostics=ran 1 1 1 | processed 1 | 1 | incremental-sync dry-run queued 0/2 by 2 e2- e1+; diagnostics-refresh dry-run queued 0/2 by 100
 f-taken=lease lost | 0 |
 f-taken-same-interval=not due | 0 |
 f-taken-next=ran 1 1 1 | 1 | incremental-sync dry-run queued 0/2 by 2 f2- f1+
