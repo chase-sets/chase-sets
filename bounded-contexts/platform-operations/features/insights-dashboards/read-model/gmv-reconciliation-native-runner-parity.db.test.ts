@@ -425,7 +425,12 @@ it.skipIf(!config)(
         await comeDue();
         await withPgTransaction(settlement, async (held) => {
           await held.query("LOCK TABLE settlement_ledger_entry_pages IN ACCESS EXCLUSIVE MODE");
+          const began = performance.now();
           note("e-held", await probe());
+          const waited = performance.now() - began;
+          // The limit ended it, not an earlier refusal or a later one.
+          expect(waited).toBeGreaterThan(3_900);
+          expect(waited).toBeLessThan(20_000);
         });
         note("e-held-news", await news());
         await again("e-released");

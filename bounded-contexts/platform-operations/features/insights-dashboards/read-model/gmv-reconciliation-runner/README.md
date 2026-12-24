@@ -18,10 +18,12 @@ This crate selects nothing. The worker's native host runs the job when
 - The two totals are read one after the other, each within four seconds,
   connecting included. The incumbent reads both at once, with no limit of its own.
   A read that fails or takes longer records nothing, and the next interval's pass
-  reads again, as after any failure of the incumbent's.
+  reads again, as after any failure of the incumbent's. The limit is the host's
+  own: PostgreSQL may finish a read the host has given up on.
 
-Both runtimes cut the month in the reading role's `TimeZone`, so a role set to
-another zone than the worker's would move its edges.
+Both runtimes name the month in UTC and cut Settlement's entries at its edges in
+the `TimeZone` of the role that reads them, so a role set to another zone than the
+worker's would count other entries. Pricing's rollups hold dates, which no zone moves.
 
 ## Evidence and cutover
 
@@ -34,4 +36,5 @@ The host binds Platform Operations, Pricing, Settlement and the control plane. T
 target role needs INSERT on `platform_operations_gmv_reconciliation_runs`, and the
 two contexts' roles need SELECT on `pricing_platform_daily_rollups` and
 `settlement_ledger_entry_pages`. The ledger's total scans that whole table, so time
-it against the four seconds before the cutover.
+it against the four seconds before the cutover: a total that always takes longer
+would never let a run be recorded.
