@@ -60,6 +60,19 @@ export async function unmarkedChoices(region) {
       "details:not([open]):has([aria-current='page']) > summary",
       "input:checked",
     ].join(", ");
+    // Forced colors keep a fill's alpha and drop its color, so a clear link on the page and a filled
+    // one can look the same. Compare the color that shows, whatever its alpha.
+    const fill = (el) => {
+      for (let node = el; node; node = node.parentElement) {
+        const color = getComputedStyle(node).backgroundColor;
+        if (!/, 0\)$/.test(color))
+          return color
+            .match(/[\d.]+/g)
+            .slice(0, 3)
+            .join(" ");
+      }
+      return "255 255 255";
+    };
     const drawn = (el) => (el.matches(hidden) ? (el.closest("label") ?? el) : el);
     const listed = (kind) =>
       [...root.querySelectorAll(kind)].filter(
@@ -70,9 +83,9 @@ export async function unmarkedChoices(region) {
         .map((part) => {
           const s = getComputedStyle(part);
           const outline = s.outlineStyle === "none" ? "" : [s.outlineStyle, s.outlineWidth, s.outlineColor].join(" ");
-          return [outline, s.borderStyle, s.borderWidth, s.borderColor, s.textDecorationLine, s.backgroundColor].join(
-            "; ",
-          );
+          // A border that is not drawn still has a color: the text's.
+          const border = Number.parseFloat(s.borderWidth) > 0 ? [s.borderStyle, s.borderWidth, s.borderColor] : [];
+          return [outline, ...border, s.textDecorationLine, fill(part)].join("; ");
         })
         .join(" | ");
     const beside = (el, all) => {
