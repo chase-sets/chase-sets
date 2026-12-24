@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
-import { axeRules, paintedContrast } from "./forced-colors.mjs";
+import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
 const origin = process.argv[2];
@@ -67,11 +67,17 @@ async function open(javaScriptEnabled, reducedMotion, theme, forcedColors = "non
   return page;
 }
 
+async function checkChoices(page) {
+  if (!(await page.evaluate(() => matchMedia("(forced-colors: active)").matches))) return;
+  assert.deepEqual(await unmarkedChoices(page.locator("body")), [], page.url() + " marks each current choice");
+}
+
 async function visit(page, path) {
   const response = await page.goto(path, { waitUntil: "domcontentloaded" });
   assert.equal(response?.status(), 200, path);
   await recordLoadingEvidence(page, path);
   await page.evaluate(() => document.fonts.ready);
+  await checkChoices(page);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), path + " overflow");
 }
 
@@ -511,6 +517,7 @@ async function itemDetail(page, js, theme, forcedColors = "none") {
       await expect(dock).toBeHidden();
       await expect(switcher).toBeVisible();
     }
+    await checkChoices(page);
     if (js && (width === 390 || width === 1280)) {
       await auditPanel(page, detail, "Item detail " + width, theme);
       await capture(page, width === 390 ? "item-detail" : "item-detail-wide", theme);

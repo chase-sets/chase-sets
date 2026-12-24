@@ -41,3 +41,56 @@ export async function paintedContrast(region) {
       .filter(([, ratio]) => !(ratio >= 4.5));
   });
 }
+
+/**
+ * The current choices in a region that look like the ones beside them. Forced colors drop fills and
+ * shadows, so the current tab, page or option needs an outline, a border, an underline or a system
+ * fill. Text color alone does not count. A radio button that is drawn marks itself; one hidden under
+ * its label does not, so its label or the element after it must.
+ */
+export async function unmarkedChoices(region) {
+  return region.evaluate((root) => {
+    const hidden = "input[type='radio']";
+    const kinds = ["a", "button", "[role='option']", "nav summary", hidden];
+    const on = [
+      "[aria-current]:not([aria-current='false'])",
+      "li[aria-current] > a",
+      "[aria-selected='true']",
+      "[aria-pressed='true']",
+      "details:not([open]):has([aria-current='page']) > summary",
+      "input:checked",
+    ].join(", ");
+    const drawn = (el) => (el.matches(hidden) ? (el.closest("label") ?? el) : el);
+    const listed = (kind) =>
+      [...root.querySelectorAll(kind)].filter(
+        (el) => drawn(el).checkVisibility() && (kind !== hidden || getComputedStyle(el).opacity === "0"),
+      );
+    const look = (el) =>
+      (el.matches(hidden) ? [drawn(el), el.nextElementSibling ?? el] : [el])
+        .map((part) => {
+          const s = getComputedStyle(part);
+          const outline = s.outlineStyle === "none" ? "" : [s.outlineStyle, s.outlineWidth, s.outlineColor].join(" ");
+          return [outline, s.borderStyle, s.borderWidth, s.borderColor, s.textDecorationLine, s.backgroundColor].join(
+            "; ",
+          );
+        })
+        .join(" | ");
+    const beside = (el, all) => {
+      for (let box = el.parentElement, up = 0; box && up < 4; box = box.parentElement, up += 1) {
+        const other = all.find((o) => o !== el && box.contains(o) && !o.matches(on));
+        if (other) return other;
+      }
+      return null;
+    };
+    return kinds.flatMap((kind) => {
+      const all = listed(kind);
+      return all
+        .filter((el) => el.matches(on))
+        .filter((el) => {
+          const other = beside(el, all);
+          return other !== null && look(el) === look(other);
+        })
+        .map((el) => (el.textContent.trim() || el.ariaLabel || el.outerHTML).slice(0, 60));
+    });
+  });
+}
