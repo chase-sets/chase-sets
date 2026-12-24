@@ -303,8 +303,9 @@ async function openWhileWaiting(page, path, press, name, theme) {
     arrive();
   }
   await expect(main).not.toHaveAttribute("aria-busy");
+  // The route stays: it now lets everything through, and removing it while the new page's pictures
+  // are still being answered answers them twice.
   assert.equal((await line()).drawn, false, "the line goes when the page is drawn");
-  await page.unroute(next);
 }
 
 // How many lines a control's own words take: one, unless a word broke to fit.
