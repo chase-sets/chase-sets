@@ -377,14 +377,16 @@ export const channelsEnglishTranslations = {
   "channels.manualSync.movingLive.description":
     "The Chase Sets extension is checking Live now. This can take a few minutes.",
   "channels.manualSync.held.title": "Automatic TCGplayer sync is paused",
+  "channels.manualSync.held.listings.title": "Some listings are waiting to sync",
   "channels.manualSync.held.signedOut.title": "Sign in to TCGplayer to keep syncing",
   "channels.manualSync.held.signedOut.action": "Open TCGplayer",
   "channels.manualSync.held.session.title": "Reconnect the Chase Sets extension to keep syncing",
   "channels.manualSync.held.session.action": "Reconnect extension",
-  "channels.manualSync.held.basisChanged.title": "Sync paused because your Staged inventory changed",
+  "channels.manualSync.held.basisChanged.title":
+    "Some listings are waiting because your TCGplayer account or listing details changed",
   "channels.manualSync.held.tooManyListings.title": "Your inventory is too large to sync automatically",
   "channels.manualSync.held.tooManyListings.action": "Review listings",
-  "channels.manualSync.held.unconfirmed.title": "Sync paused until TCGplayer confirms a change",
+  "channels.manualSync.held.unconfirmed.title": "Some listings are waiting for TCGplayer to confirm a change",
   "channels.manualSync.staged.details": "Why is this waiting?",
   "channels.manualSync.staged.limit":
     "Automatic sync can check up to 100,000 listings, or an export of up to 16 MB. We don't change part of a larger inventory, so it waits instead.",

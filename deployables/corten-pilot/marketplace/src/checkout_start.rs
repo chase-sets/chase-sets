@@ -38,7 +38,7 @@ use serde_json::{Value, json};
 
 use crate::{
     api::{ApiError, Caller as ApiCaller, Checkout as _, CheckoutStart as _, Decisions, Entry, GuestCheckout, Started},
-    app::{GUEST_CHECKOUT, Shared, read_failed, sign_in_back_to, url},
+    app::{Shared, read_failed, sign_in_back_to, url},
     auth::{Session, Viewer},
     cart::{ANONYMOUS_CART_COOKIE, anonymous_cart},
     checkout_entry::{self, Opened},
@@ -228,7 +228,7 @@ pub enum Who {
 
 fn who(session: Option<&Session>) -> Result<(Who, Option<&Viewer>), corten::Error> {
     match session {
-        Some(Session::Account(viewer)) if viewer.actor.can(GUEST_CHECKOUT) => Ok((Who::Guest, Some(viewer))),
+        Some(Session::Account(viewer)) if viewer.guest() => Ok((Who::Guest, Some(viewer))),
         Some(Session::Account(viewer)) => Ok((Who::Account, Some(viewer))),
         Some(Session::Unavailable) => Err(corten::Error::status(StatusCode::BAD_GATEWAY)),
         None => Ok((Who::Visitor, None)),
