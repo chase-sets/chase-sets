@@ -4,8 +4,8 @@
   "manifest": "29c820103166d9c03358c612de80b7f5eb870e8b8e4a6cc52f1f0f544d743a97",
   "consumers": {
     "examples/fulfillment_order_observation_runner_parity.rs": "ed9551bdc7a247e85600d2c63ff1882fe4b153e0fee1fd49a319e175e65a66d9",
-    "src/lib.rs": "37717ca8bbcdeb460962b544e7167c64033ec49def68394480118ef9280590bb",
-    "src/postgres.rs": "cea39a97228755512e33719543da3471a8ab406973c12b473016bcc8f3692e76",
-    "src/tests.rs": "606f81a98fe0abbd0f8d0638a46c9d8156ebfca3b33b73f51c175d8a0d541704"
+    "src/lib.rs": "a8610e7e114fcac1b3ea479de3482fde52d321301f824ddf9094d8297e678675",
+    "src/postgres.rs": "cd296c19fd14db9acee1d7b876f59dbb12459004e175dcdc1a006b2d4d49023a",
+    "src/tests.rs": "ef244db82f4a7b18a43f47ee1796905a6209c03bd90a39285fa32c5095ec4dae"
   }
 }
