@@ -62,6 +62,20 @@ export function createMarketplaceManagedOfferWorkRunners({
   return runners;
 }
 
+type CreateMarketplaceUnlistedStockWorkRunnersConfig = Readonly<{}>;
+export function createMarketplaceUnlistedStockWorkRunners({
+  services,
+  controlPlane,
+}: Pick<
+  WorkerJobInput<CreateMarketplaceUnlistedStockWorkRunnersConfig>,
+  "services" | "controlPlane"
+>): readonly WorkerRunner[] {
+  const unlistedStock = (services.marketplace as MarketplaceServices | undefined)?.unlistedStock;
+  return unlistedStock
+    ? [createScheduledJobRunner("marketplace.unlisted-stock-work", 1_000, controlPlane, () => unlistedStock.run())]
+    : [];
+}
+
 type CreateMarketplaceReviewWindowSweepRunnersConfig = Readonly<{ reviewWindowSweepIntervalMs: number | null }>;
 export function createMarketplaceReviewWindowSweepRunners({
   services,

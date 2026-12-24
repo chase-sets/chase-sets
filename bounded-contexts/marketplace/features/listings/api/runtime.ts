@@ -358,6 +358,15 @@ type MarketplaceListingCoreServices = Readonly<{
     SellerOrderCapacityEvent
   >;
   createListing: MarketplaceCreateListing;
+  /**
+   * Creates the one Listing for stock nobody offers yet, following stock. Refuses with `already-listed` when the
+   * item has any Listing that is not withdrawn, and with `out-of-stock` when nothing is left to sell.
+   */
+  createListingForUnlistedStock: (
+    params: MarketplaceListingAttemptParams &
+      Readonly<{ accountId: AccountId; inventoryItemId: string; priceAmount: string; priceCurrencyCode: string }>,
+    context: EventStoreContext,
+  ) => Promise<Readonly<{ listingId: ListingId; version: number }>>;
   createBatchDraftListingFromInventorySnapshot: (
     params: Readonly<{
       accountId: string;
@@ -1308,6 +1317,17 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     );
   }
 
+  async function assertStockUnlisted(
+    registeredListingIds: readonly string[],
+    listingId: string,
+    availableQuantity: number,
+  ) {
+    const others = await loadInventoryListings(registeredListingIds.filter((registered) => registered !== listingId));
+    if (others.some(({ state }) => state.listingId !== null && state.status !== "withdrawn"))
+      throw new MarketplaceListingDomainError("already-listed", "This stock already has a Listing.");
+    if (availableQuantity < 1) throw new MarketplaceListingDomainError("out-of-stock", "Nothing is left to sell.");
+  }
+
   async function raiseListingFollowingStock(listingId: string) {
     const { state: listing } = await repository.load(`marketplace.listing-${listingId}`);
     if (listing.status !== "active" || !listing.followsStock || !listing.accountId) return;
@@ -1970,9 +1990,13 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
   async function createListingWithSource(
     params: MarketplaceCreateListingParams,
     context: EventStoreContext,
-    options: Readonly<{ creationSource?: "inventory-import-draft"; prepare?: () => Promise<void> }> = {},
+    options: Readonly<{
+      creationSource?: "inventory-import-draft";
+      prepare?: () => Promise<void>;
+      onlyIfUnlisted?: boolean;
+    }> = {},
   ): Promise<MarketplaceCreateListingResult> {
-    const { creationSource, prepare } = options;
+    const { creationSource, prepare, onlyIfUnlisted } = options;
     const attempt = attemptFor(
       "listing.create",
       params,
@@ -2013,7 +2037,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
               "Marketplace attempt identity was already used for a different command.",
             );
         }
-        return createListingOnce(params, listingId, attempt, context, creationSource);
+        return createListingOnce(params, listingId, attempt, context, creationSource, onlyIfUnlisted);
       },
     );
   }
@@ -2024,6 +2048,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     attempt: ListingAttempt | null,
     context: EventStoreContext,
     creationSource?: "inventory-import-draft",
+    onlyIfUnlisted = false,
   ): Promise<MarketplaceCreateListingResult> {
     const streamId = `marketplace.listing-${listingId}`;
     const existing = await repository.load(streamId);
@@ -2126,6 +2151,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         evidence,
       },
       async (registeredListingIds) => {
+        // Checked against the item's own registry inside the append's version guard, so two requests cannot both pass.
+        if (onlyIfUnlisted) await assertStockUnlisted(registeredListingIds, listingId, supply.available_quantity);
         const quantityCap =
           params.quantityCap ?? (await everythingInStock(registeredListingIds, listingId, supply.available_quantity));
         return { quantityCap, feeLock: quote ? feeLockFromMarketplaceTermsQuote(quantityCap, quote) : null };
@@ -2404,6 +2431,12 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     sellerAvailabilityCommandHandler,
     orderCapacityCommandHandler,
     createListing,
+    createListingForUnlistedStock: async (params, context) => {
+      const created = await createListingWithSource({ ...params, quantityCap: null }, context, {
+        onlyIfUnlisted: true,
+      });
+      return { listingId: created.listingId, version: created.version };
+    },
     createBatchDraftListingFromInventorySnapshot: async (params, context) => {
       assert(
         params.quantityCap <= params.totalQuantity,
