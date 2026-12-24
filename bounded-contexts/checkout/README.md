@@ -87,6 +87,7 @@ and the atomic retirement of the public cart merge endpoint land.
 8. Ordering creates orders grouped by seller account only after Checkout confirms a cart or buy-now session or Marketplace emits accepted offer facts.
 9. Payments initializes external money movement only after orders or accepted-offer commitments require it.
 10. A cart, buy-now or offer-intent line takes its title, subtitle, product summary and picture from Checkout's own Catalog projections. A request may still carry them for older callers; they are ignored. The cart shows the current Catalog picture and falls back to the stored one until Checkout has it.
+11. A selected-offer Sell List line has its Offer's quantity. A request may omit the quantity; one that names a different quantity is refused, as a different price or version is. Until the Offer is accepted, Sell List reads and review plans use the Offer's quantity for lines stored with another one.
 
 ## Tests
 

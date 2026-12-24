@@ -729,12 +729,21 @@ export async function listSellListLines(db: PgQueryable, sellerAccountId: string
        item_subtitle,
        selected_options,
        product_summary,
-       quantity,
+       COALESCE(offer_terms.quantity_requested, quantity) AS quantity,
        fallback_mode,
        minimum_listing_price_amount,
        created_at,
        updated_at
      FROM checkout_sell_list_line_pages
+     -- Older selected-offer lines stored the quantity their request sent. An accepted
+     -- Offer recorded without a quantity projects 1, so its page cannot correct them.
+     LEFT JOIN LATERAL (
+       SELECT selected_offer.quantity_requested
+       FROM checkout_sell_offer_pages AS selected_offer
+       WHERE checkout_sell_list_line_pages.line_type = 'selected-offer'
+         AND selected_offer.offer_id = checkout_sell_list_line_pages.offer_id
+         AND selected_offer.status <> 'accepted'
+     ) AS offer_terms ON true
      WHERE seller_account_id = $1
      ORDER BY updated_at DESC, line_id ASC`,
     [sellerAccountId],

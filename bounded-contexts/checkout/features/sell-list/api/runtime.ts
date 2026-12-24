@@ -222,7 +222,8 @@ export type AddCheckoutSellListLineInput = Readonly<{
   itemSubtitle: string | null;
   selectedOptions: readonly { dimensionId: string; optionId: string }[];
   productSummary: string | null;
-  quantity: number;
+  /** Required for a product line. A selected-offer line takes its Offer's quantity. */
+  quantity?: number | null;
   fallbackMode?: "none" | "create-listing";
   minimumListingPriceAmount?: string | null;
 }>;
@@ -418,10 +419,11 @@ export function createCheckoutSellListRuntime(deps: CheckoutSellListRuntimeDeps)
   }
 
   /**
-   * A selected-offer line's buyer, prices and versions come from Checkout's own
-   * read of the Offer match, not from the caller. A caller that names a Listing,
-   * price or version must name the ones that read returns, so a stale page is
-   * refused rather than silently committed to newer terms.
+   * A selected-offer line's buyer, quantity, prices and versions come from
+   * Checkout's own read of the Offer match, not from the caller. A caller that
+   * names a Listing, quantity, price or version must name the ones that read
+   * returns, so a stale page is refused rather than silently committed to newer
+   * terms.
    */
   async function selectedOfferTerms(
     params: Omit<AddCheckoutSellListLineInput, "attemptId" | "requestHash">,
@@ -434,6 +436,7 @@ export function createCheckoutSellListRuntime(deps: CheckoutSellListRuntimeDeps)
       listingId,
       buyerAccountId: null,
       buyerDisplayName: null,
+      quantity: params.quantity ?? 0,
       offerPriceAmount: null,
       offerPriceCurrencyCode: null,
       offerStreamVersion: null,
@@ -452,6 +455,7 @@ export function createCheckoutSellListRuntime(deps: CheckoutSellListRuntimeDeps)
 
     const supplied: readonly [unknown, unknown][] = [
       [listingId, match.listing_id],
+      [params.quantity, match.quantity_requested],
       [params.offerPriceAmount, match.price_amount],
       [params.offerPriceCurrencyCode?.toUpperCase(), match.price_currency_code.toUpperCase()],
       [params.offerStreamVersion, match.offer_stream_version],
@@ -468,6 +472,7 @@ export function createCheckoutSellListRuntime(deps: CheckoutSellListRuntimeDeps)
       listingId: match.listing_id,
       buyerAccountId: match.buyer_account_id,
       buyerDisplayName: match.buyer_display_name,
+      quantity: match.quantity_requested,
       offerPriceAmount: match.price_amount,
       offerPriceCurrencyCode: match.price_currency_code,
       offerStreamVersion: match.offer_stream_version,

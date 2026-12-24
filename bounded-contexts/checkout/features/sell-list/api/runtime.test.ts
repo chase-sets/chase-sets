@@ -804,6 +804,64 @@ describe("sell list checkout runtime readiness boundary", () => {
     expect(allEvents.some((event) => event.eventType === "checkout.sell-list.line-added")).toBe(false);
   });
 
+  it.each([
+    ["names the Offer's quantity", { quantity: 3 }],
+    ["leaves the quantity out", { quantity: null }],
+  ])("stores a selected-offer line at the Offer's quantity when the request %s", async (_label, change) => {
+    const { allEvents, eventStore } = createInMemoryEventStore();
+    const services = createCheckoutSellListRuntime({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: createDb([], [airBalloonCatalogItem], [offerMatchRow({ quantity_requested: 3 })]) as never,
+    });
+
+    await services.addLine(
+      { ...selectedOfferRequest, attemptId: "sell-list-runtime-offer-quantity", ...change },
+      context,
+    );
+
+    const added = allEvents.find((event) => event.eventType === "checkout.sell-list.line-added");
+    expect(added?.payload).toMatchObject({ offerId: "off_ready", quantity: 3 });
+  });
+
+  it.each([1, 4, 0, Number.NaN])("refuses a selected-offer line for %s units of an Offer for 3", async (quantity) => {
+    const { allEvents, eventStore } = createInMemoryEventStore();
+    const services = createCheckoutSellListRuntime({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: createDb([], [airBalloonCatalogItem], [offerMatchRow({ quantity_requested: 3 })]) as never,
+    });
+
+    await expect(
+      services.addLine({ ...selectedOfferRequest, attemptId: "sell-list-runtime-refuse-quantity", quantity }, context),
+    ).rejects.toThrow("has changed");
+    expect(allEvents.some((event) => event.eventType === "checkout.sell-list.line-added")).toBe(false);
+  });
+
+  it("still requires a quantity for a product line", async () => {
+    const { allEvents, eventStore } = createInMemoryEventStore();
+    const services = createCheckoutSellListRuntime({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: createDb([], [airBalloonCatalogItem]) as never,
+    });
+
+    await expect(
+      services.addLine(
+        {
+          ...selectedOfferRequest,
+          attemptId: "sell-list-runtime-product-quantity",
+          lineType: "product",
+          offerId: null,
+          listingId: null,
+          quantity: null,
+        },
+        context,
+      ),
+    ).rejects.toThrow(/quantity/i);
+    expect(allEvents.some((event) => event.eventType === "checkout.sell-list.line-added")).toBe(false);
+  });
+
   it("refuses a selected-offer line for an Offer matched to another seller or a guest owner", async () => {
     for (const owner of ["acc_other", "anon_cmd_guest0000000000000000"]) {
       const { allEvents, eventStore } = createInMemoryEventStore();

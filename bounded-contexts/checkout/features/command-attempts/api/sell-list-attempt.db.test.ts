@@ -14,6 +14,7 @@ import { module as checkoutModule } from "../../../index";
 import { sellListAttemptCases } from "./sell-list-attempt.test-support";
 import { listSellListLines, loadCheckoutSellListRawReview } from "../../sell-list/read-model/queries";
 import { checkoutOwnerRuntimeFixture } from "../../sell-list/api/owner-read.fixture";
+import { buildSellListReviewPlan } from "../../sell-list/api/review-plan";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is required for Sell List attempt proof.");
@@ -71,6 +72,41 @@ if (!databaseUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is requir
       await expect(listSellListLines(pools.checkout, "acc_seller")).rejects.toThrow(
         "Invalid Sell List stream version.",
       );
+    });
+    it("reads a selected-offer line at its Offer's quantity until the Offer is accepted", async () => {
+      await pools.checkout.query(
+        `INSERT INTO checkout_sell_list_line_pages (seller_account_id, line_id, line_type, offer_id, listing_id, catalog_catalog_item_id, product_id, item_title, quantity)
+         VALUES ('acc_seller', 'sll_offer', 'selected-offer', 'off_three', 'lst_three', 'cat_attempt', 'cat_attempt::', 'Synthetic Item', 7),
+                ('acc_seller', 'sll_unread', 'selected-offer', 'off_unread', 'lst_unread', 'cat_attempt', 'cat_attempt::', 'Synthetic Item', 5),
+                ('acc_seller', 'sll_product', 'product', NULL, NULL, 'cat_attempt', 'cat_attempt::', 'Synthetic Item', 4)`,
+      );
+      await pools.checkout.query(
+        `INSERT INTO checkout_sell_offer_pages (offer_id, buyer_account_id, catalog_catalog_item_id, product_id, item_title, price_amount, price_currency_code, quantity_requested, last_stream_version)
+         VALUES ('off_three', 'acc_buyer', 'cat_attempt', 'cat_attempt::', 'Synthetic Item', 10, 'USD', 3, 1)`,
+      );
+      const quantities = async () =>
+        Object.fromEntries(
+          (await listSellListLines(pools.checkout, "acc_seller")).map((line) => [line.line_id, line.quantity]),
+        );
+
+      // The line was stored with 7 before Checkout read the Offer's quantity.
+      expect(await quantities()).toEqual({ sll_offer: 3, sll_unread: 5, sll_product: 4 });
+
+      const plan = await buildSellListReviewPlan(
+        async () => null,
+        await listSellListLines(pools.checkout, "acc_seller"),
+        { lines: [{ lineId: "sll_offer", selectedOfferFeeQuoteFingerprint: "quote" }] },
+      );
+      expect(plan.lines.find((line) => line.lineId === "sll_offer")).toMatchObject({
+        quantity: 3,
+        selectedOffer: { offerId: "off_three" },
+      });
+
+      // An accepted Offer recorded without a quantity projects 1, so its page is no longer the authority.
+      await pools.checkout.query(
+        "UPDATE checkout_sell_offer_pages SET status = 'accepted', quantity_requested = 1 WHERE offer_id = 'off_three'",
+      );
+      expect(await quantities()).toEqual({ sll_offer: 7, sll_unread: 5, sll_product: 4 });
     });
     it("preserves evidence freshness for acceptance refresh in PostgreSQL, while meaningful policy drift advances it", async () => {
       const before = "2026-11-06T00:00:00.000Z";

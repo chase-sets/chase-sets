@@ -159,7 +159,8 @@ export type AddCheckoutSellListLineRequest = Readonly<{
   itemSubtitle?: string | null;
   selectedOptions: readonly CheckoutSelectedOptionInput[];
   productSummary?: string | null;
-  quantity: number;
+  /** Required for a product line. For a selected Offer, omit it or send the Offer's own; any other is refused. */
+  quantity?: number | null;
   fallbackMode?: "none" | "create-listing";
   minimumListingPriceAmount?: string | null;
 }>;
