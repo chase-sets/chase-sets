@@ -2,7 +2,7 @@
 // JavaScript and without it, against the real platform API: the items as the API lists them, the
 // catalog picker (find, choose, the product options), Create inventory item (one unit at the first
 // open location, which redirects to the pilot's item page and confirms the attempt there). On the
-// item page: Change quantity +1, Put on hold and Release it, the ledger filter, and Record sale of
+// item page: Change quantity +1, Hold stock and Release it, the ledger filter, and Record sale of
 // one unit; then Record sale of the last unit from the list, so the item it created is left with
 // nothing available. Without JavaScript: the picker as GET forms, the sale dialog drawn open, a
 // sale and an adjustment the pilot refuses (nothing is sent). Then both pages at 390 px.
@@ -229,7 +229,7 @@ async function keptLedgerScroll(page, before) {
   await adjust.locator('input[name="reason"]').fill("Corten pilot smoke");
   await Promise.all([page.waitForURL(/family=item-adjust/), adjust.locator('button[type="submit"]').click()]);
   await landed(page, "item-adjust", created, (i) => i.total_quantity === 2);
-  // Put on hold, then Release it.
+  // Hold stock, then Release it.
   const holdForm = await openTool(page, 'form[action$="/holds"]');
   await holdForm.locator('input[name="quantity"]').fill("1");
   await holdForm.locator('input[name="reason"]').fill("Corten pilot smoke hold");

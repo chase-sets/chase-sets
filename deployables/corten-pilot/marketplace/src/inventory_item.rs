@@ -1,8 +1,8 @@
 //! An inventory item's page (marketplace's `/account/inventory/items/{id}`): the item, Record
-//! sale, Change quantity, Put on hold, its holds (a manual one released from its card) and its
+//! sale, Change quantity, Hold stock, its holds (a manual one released from its card) and its
 //! stock ledger, filtered by kind.
 //!
-//! Change quantity, Put on hold and Release hold are Inventory writes confirmed as the list's are
+//! Change quantity, Hold stock and Release hold are Inventory writes confirmed as the list's are
 //! (`item-adjust`, `hold-create` and `hold-release`, see `recovery`): each form carries its attempt,
 //! the browser remembers it, and an applied write comes back to the page with its receipt and the
 //! attempt to confirm. Change quantity posts to the page's own address: an adjustment the API
@@ -116,7 +116,7 @@ impl AdjustInput {
     }
 }
 
-/// Put on hold's fields, in marketplace's names.
+/// Hold stock's fields, in marketplace's names.
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HoldInput {
@@ -410,7 +410,7 @@ pub(crate) async fn adjust(
     render(&req, &viewer, &config, &headers, &id, &ItemPlace::default(), &Check::default(), drafts, posted).await
 }
 
-/// Put on hold: the page again after an applied hold; a refused one is its form again.
+/// Hold stock: the page again after an applied hold; a refused one is its form again.
 pub(crate) async fn hold(
     req: Req,
     Caller(Seller(viewer)): Caller<Seller>,
