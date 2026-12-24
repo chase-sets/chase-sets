@@ -204,8 +204,8 @@ struct Shelf {
     unregistered: Vec<String>,
     listings: Vec<Held>,
     supply: i64,
-    /// The caps of the active listings together.
-    active: i64,
+    /// The caps of the active listings, in id order until one recovers.
+    active: Vec<i64>,
 }
 
 impl Shelf {
@@ -240,7 +240,11 @@ impl Shelf {
         }
         let on_sale = |held: &&Held| held.listing.status == Status::Active;
         Ok(Some(Self {
-            active: listings.iter().filter(on_sale).map(|h| h.listing.cap).sum(),
+            active: listings
+                .iter()
+                .filter(on_sale)
+                .map(|h| h.listing.cap)
+                .collect(),
             item: item.to_owned(),
             stream,
             version: version(&history),
@@ -258,30 +262,30 @@ impl Shelf {
             .filter(|&at| self.listings[at].listing.recovers())
             .collect();
         for at in (0..self.listings.len()).rev() {
-            if self.active <= self.supply {
+            if listing::fit(&self.active, self.supply) {
                 break;
             }
-            let listing = &self.listings[at].listing;
-            if listing.status != Status::Active {
+            if self.listings[at].listing.status != Status::Active {
                 continue;
             }
-            let cap = listing.cap;
             let paused = Decided {
                 kind: PAUSED,
                 payload: json!({ "reason": listing::CAPACITY }),
             };
             self.commit(handler, at, &[paused]).await?;
-            self.active -= cap;
+            // The last one on sale, as this goes backwards.
+            self.active.pop();
         }
         for at in waiting {
-            let cap = self.listings[at].listing.cap;
-            if self.active + cap > self.supply {
+            let mut active = self.active.clone();
+            active.push(self.listings[at].listing.cap);
+            if !listing::fit(&active, self.supply) {
                 continue;
             }
             match recovery(handler, &self.listings[at]).await? {
                 Recovers::Publish(events) => {
                     self.commit(handler, at, &events).await?;
-                    self.active += cap;
+                    self.active = active;
                 }
                 Recovers::Waits(block) => {
                     if let Some(payload) = self.listings[at].listing.blocked(block) {

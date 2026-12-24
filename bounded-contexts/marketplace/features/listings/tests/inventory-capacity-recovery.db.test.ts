@@ -177,6 +177,24 @@ describeDb("inventory capacity recovery through stored events and projections", 
     expect((await f.listings.loadListingState("lst_blocked")).status).toBe("paused");
   });
 
+  it("keeps a partly sold Listing on sale with what is left, and pauses it when nothing is", async () => {
+    const f = await fixture(pools.marketplace, 4);
+    const seen = async () => {
+      const listing = await f.listings.getSellerListing("lst_four", "acc_seller");
+      const listed = await f.listings.listSellerListings({ accountId: "acc_seller" });
+      expect(listed.items.map((item) => item.visible_quantity)).toEqual([listing?.visible_quantity]);
+      return [listing?.status, listing?.quantity_cap, listing?.visible_quantity];
+    };
+    await f.create("lst_four", 4);
+    expect(await seen()).toEqual(["active", 4, 4]);
+    await f.hold("hold_sold", 1);
+    expect(await seen()).toEqual(["active", 4, 3]);
+    await f.hold("hold_rest", 3);
+    expect(await seen()).toEqual(["paused", 4, 0]);
+    await f.release("hold_sold", "released");
+    expect(await seen()).toEqual(["active", 4, 1]);
+  });
+
   it("allocates fitting candidates deterministically after active commitments despite stale projections and concurrent callbacks", async () => {
     const f = await fixture(pools.marketplace, 6);
     await f.create("lst_a_large", 3);

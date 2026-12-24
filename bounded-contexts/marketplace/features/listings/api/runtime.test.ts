@@ -2894,6 +2894,79 @@ describe("inventory capacity recovery", () => {
     expect(f.allEvents).toHaveLength(settled);
   });
 
+  it("keeps a listing on sale while some of its quantity is left, and pauses it when none is", async () => {
+    const f = fixture(4);
+    await f.create("lst_playset", 4);
+    const settled = f.allEvents.length;
+    for (const left of [3, 1, 4]) {
+      f.setAvailable(left);
+      await f.reconcile();
+    }
+    expect(f.allEvents).toHaveLength(settled);
+    expect(await f.services.loadListingState("lst_playset")).toMatchObject({ status: "active", quantityCap: 4 });
+    f.setAvailable(0);
+    await f.reconcile();
+    expect(await f.services.loadListingState("lst_playset")).toMatchObject({
+      status: "paused",
+      pauseReason: "inventory-capacity",
+    });
+    f.setAvailable(2);
+    await f.reconcile();
+    expect(await f.services.loadListingState("lst_playset")).toMatchObject({ status: "active", quantityCap: 4 });
+  });
+
+  it("never lets listings that share an item show more than it has", async () => {
+    const f = fixture(4);
+    await f.create("lst_a", 2);
+    await f.create("lst_b", 2);
+    const standing = async () =>
+      Promise.all(["lst_a", "lst_b"].map(async (id) => (await f.services.loadListingState(id)).status));
+    f.setAvailable(3);
+    await f.reconcile();
+    expect(await standing()).toEqual(["active", "paused"]);
+    f.setAvailable(1);
+    await f.reconcile();
+    expect(await standing()).toEqual(["active", "paused"]);
+    f.setAvailable(0);
+    await f.reconcile();
+    expect(await standing()).toEqual(["paused", "paused"]);
+    f.setAvailable(1);
+    await Promise.all([f.reconcile(), f.reconcile()]);
+    expect(await standing()).toEqual(["active", "paused"]);
+    f.setAvailable(4);
+    await f.reconcile();
+    expect(await standing()).toEqual(["active", "active"]);
+  });
+
+  it("lets a seller put a partly sold listing back on sale, but not list or raise past the stock on hand", async () => {
+    const f = fixture(4);
+    await f.create("lst_sold", 4);
+    const seller = { accountId: "acc_seller", listingId: "lst_sold" };
+    const over = "Active listing quantity caps cannot exceed current sellable inventory.";
+    f.setAvailable(3);
+    await f.services.pauseListing(listingTestCommand("listing.pause", seller), context);
+    const cap = async (quantityCap: number) => {
+      const terms = await f.services.previewListingTerms({ accountId: "acc_seller", priceAmount: "10.00" });
+      const feeQuoteFingerprint = terms.fee_quote_fingerprint;
+      return f.services.updateListingQuantityCap(
+        listingTestCommand("listing.update-quantity", { ...seller, quantityCap, feeQuoteFingerprint }),
+        context,
+      );
+    };
+    await expect(cap(5)).rejects.toThrow(over);
+    await f.services.publishListing(listingTestCommand("listing.publish", seller), context);
+    expect(await f.services.loadListingState("lst_sold")).toMatchObject({ status: "active", quantityCap: 4 });
+    await expect(cap(5)).rejects.toThrow(over);
+    f.setAvailable(1);
+    await cap(2);
+    expect(await f.services.loadListingState("lst_sold")).toMatchObject({ status: "active", quantityCap: 2 });
+    f.setAvailable(0);
+    await expect(cap(1)).rejects.toThrow(over);
+
+    const fresh = fixture(1);
+    await expect(fresh.create("lst_too_many", 2)).rejects.toThrow(over);
+  });
+
   it.each(["pause", "withdraw"] as const)(
     "does not override a seller %s racing the protected recovery append",
     async (action) => {

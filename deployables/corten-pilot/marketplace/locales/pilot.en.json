@@ -599,6 +599,7 @@
   "seller_listings": {
     "one_photo": "1 photo",
     "one_fee_lock": "1 fee lock record",
+    "left_in_stock": "{quantity} left in stock",
     "select": "Select {title}",
     "pages": "Listing pages",
     "previous": "Previous page",
