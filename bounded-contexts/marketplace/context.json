@@ -475,6 +475,25 @@
       "reactionHandlerSetNames": ["marketplace-listing-moderation-reaction"]
     },
     {
+      "sourceContextName": "inventory",
+      "reactionName": "marketplace-listing-stock-reaction",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["inventory.item.adjusted", "inventory.hold.released", "inventory.hold.expired"],
+      "order": 96,
+      "reactionHandlerSetNames": ["marketplace-listing-stock-reaction"]
+    },
+    {
+      "sourceContextName": "marketplace",
+      "subscriptionName": "marketplace.self-listing-stock-reaction",
+      "reactionName": "marketplace-listing-stock-reaction",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["marketplace.listing.published"],
+      "order": 96,
+      "reactionHandlerSetNames": ["marketplace-listing-stock-reaction"]
+    },
+    {
       "sourceContextName": "pricing",
       "reactionName": "marketplace-managed-offer-reaction",
       "subscriptionVersion": 1,
@@ -546,6 +565,14 @@
       "projectionName": "marketplace-listing-moderation-reaction",
       "handlerKind": "reaction",
       "sourceContextNames": ["platform-operations"],
+      "ownedTables": [],
+      "includeInBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "marketplace-listing-stock-reaction",
+      "handlerKind": "reaction",
+      "sourceContextNames": ["inventory", "marketplace"],
       "ownedTables": [],
       "includeInBootstrap": false,
       "resetStrategy": "replay-only"

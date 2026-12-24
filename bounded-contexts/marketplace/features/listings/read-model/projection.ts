@@ -46,6 +46,7 @@ async function loadRealtimeListing(db: PgQueryable, listingId: string) {
     fee_quote_fingerprint: string | null;
     fee_locks: unknown;
     quantity_cap: number;
+    follows_stock: boolean;
     max_units_per_order: number | null;
     max_units_per_day: number | null;
     max_units_per_customer_account: number | null;
@@ -196,9 +197,10 @@ export function buildMarketplaceListingProjectionHandlers(db: PgQueryable): Proj
           evidence,
           status,
           created_at,
-          updated_at
+          updated_at,
+          follows_stock
         ) VALUES (
-          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, 'draft', $33, $33
+          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, 'draft', $33, $33, $34
         )
         ON CONFLICT (listing_id) DO UPDATE SET
           account_id = EXCLUDED.account_id,
@@ -232,7 +234,8 @@ export function buildMarketplaceListingProjectionHandlers(db: PgQueryable): Proj
           max_units_per_customer_account = EXCLUDED.max_units_per_customer_account,
           evidence_requirements = EXCLUDED.evidence_requirements,
           evidence = EXCLUDED.evidence,
-          updated_at = EXCLUDED.updated_at
+          updated_at = EXCLUDED.updated_at,
+          follows_stock = EXCLUDED.follows_stock
         WHERE marketplace_listing_pages.listing_stream_version IS NULL
            OR marketplace_listing_pages.listing_stream_version < EXCLUDED.listing_stream_version`,
         [
@@ -273,6 +276,7 @@ export function buildMarketplaceListingProjectionHandlers(db: PgQueryable): Proj
             : null,
           JSON.stringify(Array.isArray(data.evidence) ? data.evidence : []),
           event.timing.recordedAt,
+          data.followsStock === true,
         ],
       );
       await emitListingPatch(db, event, data.listingId);
@@ -461,6 +465,7 @@ export function buildMarketplaceListingProjectionHandlers(db: PgQueryable): Proj
       const listingId = event.streamId.replace("marketplace.listing-", "");
       const {
         quantityCap,
+        followsStock,
         purchaseLimits,
         marketplaceSalesFeeUnitAmount,
         sellerNetUnitAmount,
@@ -472,6 +477,7 @@ export function buildMarketplaceListingProjectionHandlers(db: PgQueryable): Proj
         feeLocks,
       } = event.data as {
         quantityCap: number;
+        followsStock?: boolean;
         purchaseLimits?: {
           maxUnitsPerOrder: number | null;
           maxUnitsPerDay: number | null;
@@ -502,7 +508,8 @@ export function buildMarketplaceListingProjectionHandlers(db: PgQueryable): Proj
               max_units_per_order = CASE WHEN $11 THEN $12 ELSE max_units_per_order END,
               max_units_per_day = CASE WHEN $11 THEN $13 ELSE max_units_per_day END,
               max_units_per_customer_account = CASE WHEN $11 THEN $14 ELSE max_units_per_customer_account END,
-              updated_at = $15
+              updated_at = $15,
+              follows_stock = COALESCE($16::boolean, follows_stock)
          WHERE listing_id = $1`,
         [
           listingId,
@@ -520,6 +527,7 @@ export function buildMarketplaceListingProjectionHandlers(db: PgQueryable): Proj
           purchaseLimits?.maxUnitsPerDay ?? null,
           purchaseLimits?.maxUnitsPerCustomerAccount ?? null,
           event.timing.recordedAt,
+          followsStock ?? null,
         ],
       );
       assertUpdatedListingRow(result, event.type, listingId);

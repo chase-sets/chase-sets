@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS marketplace_listing_pages (
   pause_reason text NULL,
   inventory_capacity_recovery_block text NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now()
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  follows_stock boolean NOT NULL DEFAULT false
 );
 
 CREATE INDEX IF NOT EXISTS marketplace_listing_pages_account_idx
@@ -147,6 +148,15 @@ CREATE TABLE IF NOT EXISTS marketplace_seller_order_capacity_pages (
 `;
 
 export const marketplaceListingSchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20261224_marketplace_listing_follows_stock",
+    description: "Record which Listings offer everything in stock. Existing Listings keep their own quantity.",
+    statements: [
+      "SET lock_timeout = '5s';",
+      `ALTER TABLE marketplace_listing_pages
+  ADD COLUMN IF NOT EXISTS follows_stock boolean NOT NULL DEFAULT false`,
+    ],
+  },
   {
     migrationId: "20261028_marketplace_inventory_capacity_recovery",
     description:

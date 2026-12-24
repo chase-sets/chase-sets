@@ -75,6 +75,12 @@ function assertClassified(commands: readonly string[]) {
 }
 
 describe("channel-only Listing creation", () => {
+  it("needs a quantity, since nothing raises a channel-only Listing", () => {
+    expect(() => decideMarketplaceListing(initialMarketplaceListingState, { ...create, followsStock: true })).toThrow(
+      "Channel-only listings need a quantity.",
+    );
+  });
+
   it("commits only a draft with a hidden complete reference pair and no native enrollment", () => {
     const { events, state } = created();
     expect(events.map((event) => event.type)).toEqual(["marketplace.listing.created"]);

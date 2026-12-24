@@ -323,6 +323,11 @@ function parseInventorySnapshot(body: Record<string, unknown>) {
   };
 }
 
+/** Left out or blank, a new Listing offers everything in stock. */
+function parseNewListingQuantity(value: unknown): number | null {
+  return value === undefined || value === null || value === "" ? null : Number(value);
+}
+
 function parseAnonymousListingDraftBody(body: Record<string, unknown>) {
   assertClosedObject(
     body,
@@ -1322,7 +1327,7 @@ export function createAccountListingRoutes(
               ...inventorySnapshot,
               priceAmount: String(body.priceAmount ?? ""),
               priceCurrencyCode: String(body.priceCurrencyCode ?? ""),
-              quantityCap: Number(body.quantityCap ?? 0),
+              quantityCap: parseNewListingQuantity(body.quantityCap),
               purchaseLimits: parsePurchaseLimits(body),
               publicationScope: body.publicationScope as "native" | "channel-only" | undefined,
               listingPhotoUploads,
@@ -1337,7 +1342,7 @@ export function createAccountListingRoutes(
               inventoryItemId: parseTypedIdBoundary(body.inventoryItemId, "inv", "inventoryItemId"),
               priceAmount: String(body.priceAmount ?? ""),
               priceCurrencyCode: String(body.priceCurrencyCode ?? ""),
-              quantityCap: Number(body.quantityCap ?? 0),
+              quantityCap: parseNewListingQuantity(body.quantityCap),
               purchaseLimits: parsePurchaseLimits(body),
               publicationScope: body.publicationScope as "native" | "channel-only" | undefined,
               listingPhotoUploads,
@@ -1822,7 +1827,8 @@ export function createAccountListingRoutes(
         {
           accountId: access.actor.accountId,
           listingId: c.req.param("id"),
-          quantityCap: Number(body.quantityCap ?? 0),
+          // Only an explicit null offers everything in stock: a caller that left the quantity out is refused.
+          quantityCap: body.quantityCap === null ? null : Number(body.quantityCap ?? 0),
           purchaseLimits:
             body.purchaseLimits && typeof body.purchaseLimits === "object" ? parsePurchaseLimits(body) : undefined,
           feeQuoteFingerprint: typeof body.feeQuoteFingerprint === "string" ? body.feeQuoteFingerprint : null,

@@ -661,7 +661,9 @@ export const marketplaceService = {
             ),
             priceAmount: stringProperty("Listing unit price in decimal currency format."),
             priceCurrencyCode: stringProperty("Seller-authored three-letter ISO-4217 listing price currency code."),
-            quantityCap: integerProperty("Maximum listed quantity."),
+            quantityCap: integerProperty(
+              "Most units to offer. Leave it out to offer everything in stock, including stock added later.",
+            ),
             purchaseLimits: listingPurchaseLimitsInputProperty,
             listingIdOverride: stringProperty("Optional deterministic listing id for idempotent handoffs."),
             idempotencyKey: idempotencyKeyProperty(),
@@ -674,7 +676,6 @@ export const marketplaceService = {
             "inventoryItemId",
             "priceAmount",
             "priceCurrencyCode",
-            "quantityCap",
             "idempotencyKey",
             "requestHash",
             "confirmationText",

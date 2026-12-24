@@ -127,6 +127,18 @@ describe("Listing recovery preparation", () => {
     },
   );
 
+  it("binds a blank quantity to everything in stock, as the command API does", () => {
+    for (const quantityCap of ["", " "]) {
+      const prepared = listingRecoveryForCommand(input("update-quantity-cap", { quantityCap }), accountId);
+      expect(prepared?.targets).toEqual([
+        {
+          id: "lst_one",
+          requestHash: hashMarketplaceRequest({ listingId: "lst_one", quantityCap: null, purchaseLimits: null }),
+        },
+      ]);
+    }
+  });
+
   it("persists only the binding, returns an opaque reference and refuses a changed replay without appending", async () => {
     const { eventStore, allEvents } = createInMemoryEventStore();
     const api = createListingRecovery(eventStore);

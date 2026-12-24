@@ -419,6 +419,50 @@
       "order": 0
     },
     {
+      "subscriptionName": "marketplace.listing-stock-reaction",
+      "handlerKind": "reaction",
+      "projectionName": "marketplace-listing-stock-reaction",
+      "sourceContextName": "inventory",
+      "targetContextName": "marketplace",
+      "subscriptionVersion": 1,
+      "checkpointKey": "marketplace-listing-stock-reaction:inventory:v1",
+      "handlers": {
+        "inventory.item.adjusted": "<function>",
+        "inventory.hold.released": "<function>",
+        "inventory.hold.expired": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 1,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["inventory.item.adjusted", "inventory.hold.released", "inventory.hold.expired"],
+      "streamPrefixes": "<undefined>",
+      "order": 96
+    },
+    {
+      "subscriptionName": "marketplace.self-listing-stock-reaction",
+      "handlerKind": "reaction",
+      "projectionName": "marketplace-listing-stock-reaction",
+      "sourceContextName": "marketplace",
+      "targetContextName": "marketplace",
+      "subscriptionVersion": 1,
+      "checkpointKey": "marketplace-listing-stock-reaction:marketplace:v1",
+      "handlers": {
+        "marketplace.listing.published": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 1,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["marketplace.listing.published"],
+      "streamPrefixes": "<undefined>",
+      "order": 96
+    },
+    {
       "subscriptionName": "marketplace.managed-offer-reaction",
       "handlerKind": "reaction",
       "projectionName": "marketplace-managed-offer-reaction",
@@ -1283,6 +1327,38 @@
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
       "order": 22
+    },
+    {
+      "subscriptionName": "marketplace.listing-stock-reaction",
+      "handlerKind": "reaction",
+      "sourceContextName": "inventory",
+      "projectionName": "marketplace-listing-stock-reaction",
+      "reactionName": "marketplace-listing-stock-reaction",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "inventory.item.adjusted": "<function>",
+        "inventory.hold.released": "<function>",
+        "inventory.hold.expired": "<function>"
+      },
+      "eventTypes": ["inventory.item.adjusted", "inventory.hold.released", "inventory.hold.expired"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "order": 96
+    },
+    {
+      "subscriptionName": "marketplace.self-listing-stock-reaction",
+      "handlerKind": "reaction",
+      "sourceContextName": "marketplace",
+      "projectionName": "marketplace-listing-stock-reaction",
+      "reactionName": "marketplace-listing-stock-reaction",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "marketplace.listing.published": "<function>"
+      },
+      "eventTypes": ["marketplace.listing.published"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "order": 96
     },
     {
       "subscriptionName": "marketplace.managed-offer-reaction",
