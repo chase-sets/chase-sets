@@ -72,6 +72,7 @@ mod repricing_policy;
 mod restock;
 mod review;
 mod reviews;
+mod sale_earnings;
 mod saving;
 mod search;
 mod security;

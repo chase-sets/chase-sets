@@ -199,16 +199,23 @@ export function tcgplayerSaleKey(
   orderNumber: string,
   line: TcgplayerSaleLine,
 ): ChannelSaleLineV1["saleKey"] {
-  if (line.productId === null || line.skuId === null) invalid();
+  const orderLineIdentity = tcgplayerOrderLineIdentity(orderNumber, line);
+  if (orderLineIdentity === null) invalid();
   return {
     version: "v1",
     providerKey: "tcgplayer",
     sellerEnvironmentLineage: JSON.stringify(["tcgplayer-connector/v1", accountId, connectionId]),
-    orderLineIdentity: JSON.stringify(["tcgplayer-order-line/v1", orderNumber, line.productId, line.skuId]),
+    orderLineIdentity,
   };
 }
 
-export function ambiguousLineIndexes(order: TcgplayerOrderObservation): ReadonlySet<number> {
+/** How a line of an order is named wherever its sale is recorded. Null when TCGplayer did not say what it is. */
+export function tcgplayerOrderLineIdentity(orderNumber: string, line: TcgplayerSaleLine): string | null {
+  if (line.productId === null || line.skuId === null) return null;
+  return JSON.stringify(["tcgplayer-order-line/v1", orderNumber, line.productId, line.skuId]);
+}
+
+export function ambiguousLineIndexes(order: Pick<TcgplayerOrderObservation, "lines">): ReadonlySet<number> {
   const keys = order.lines.map((line) => JSON.stringify([line.productId, line.skuId]));
   return new Set(
     order.lines.flatMap((line, index) =>
