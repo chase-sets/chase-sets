@@ -11,6 +11,7 @@ export function fixturePicture(address) {
   const url = new URL(address);
   // Every promoted catalog picture is the one approved face the landing page already carries.
   if (url.origin === "https://assets.chasesets.com") return { path: at("../public/static/home/bulbasaur-166.webp") };
+  if (url.origin === "https://cdn.example" && /_t\.jpg$/.test(url.pathname)) return svg("./fixtures/halo-front.svg");
   if (url.origin !== "http://localhost:7753") return null;
   const name = url.pathname.match(/^\/fake-cdn\/(halo-front|halo-back|orbit|nebula|lunar|eclipse)\.svg$/)?.[1];
   if (name) return svg(`./fixtures/${name}.svg`);
