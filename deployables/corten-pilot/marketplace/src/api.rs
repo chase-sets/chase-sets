@@ -10395,8 +10395,10 @@ pub struct HealthCandidate {
     /// What the apply confirmation shows and Apply goal sends back, as Pricing sent them.
     pub parameters: Option<serde_json::Map<String, serde_json::Value>>,
     pub currency_code: Option<String>,
-    pub floor: Option<serde_json::Value>,
+    pub floor: Option<RepricingFloor>,
     pub guardrails: Option<serde_json::Value>,
+    /// How many listings hit each of the policy's limits, by limit (`floor-binding`).
+    pub flags: BTreeMap<String, u64>,
 }
 
 /// What the page recommends (`Recommendation`).
@@ -10509,6 +10511,19 @@ pub trait PricingHealthCalls {
     /// Compute a verdict, or compare the goals, for `policy` (`compute` or `compare`).
     async fn pricing_health_command(&self, policy: &str, command: &str) -> Result<(), ApiError>;
     async fn apply_pricing_goal(&self, policy: &str, goal: &ApplyGoal) -> Result<GoalAnswer, ApiError>;
+}
+
+impl HealthCandidate {
+    /// Listings this goal would price below the seller's own floor. Pricing refuses to apply a goal
+    /// with any, or with any `below_market_limit` (`floor_binding_conflict`).
+    pub fn below_own_floor(&self) -> u64 {
+        self.flags.get("floor-binding").copied().unwrap_or(0)
+    }
+
+    /// Listings this goal would price below the limit Pricing takes from the market estimate.
+    pub fn below_market_limit(&self) -> u64 {
+        self.flags.get("evidence-floor-binding").copied().unwrap_or(0)
+    }
 }
 
 impl PricingHealthCalls for Caller<'_> {

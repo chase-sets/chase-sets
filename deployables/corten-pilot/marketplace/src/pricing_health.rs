@@ -10,7 +10,7 @@
 //! (chase-sets/chase-sets#11459). While a verdict is computing the page reads itself again every 2 s
 //! (`ReadAgain`, which marketplace's
 //! `useRevalidator` does with a script). A read that fails on Pricing's side is the page with
-//! the error and Retry (502), as marketplace's `loadFailed` is; a policy Pricing does not know is a
+//! the failure and Reload (502), as marketplace's `loadFailed` is; a policy Pricing does not know is a
 //! 404. The writes are for a seller with `pricing.manage` (`PricingManager` refuses a post
 //! otherwise); a reader sees the page without them.
 use std::time::Duration;
@@ -98,12 +98,23 @@ impl HealthForm {
 pub struct HealthScreen {
     /// Pricing's read; `None` when it failed on Pricing's side.
     pub data: Option<PricingHealth>,
-    /// What failed: the read, or a write.
-    pub error: Option<String>,
+    /// What went wrong with the write just sent.
+    pub problem: Option<Problem>,
     /// What Apply goal changed, or its request Pricing did not install.
     pub applied: Option<GoalAnswer>,
-    /// The page's address, for Retry.
+    /// The page's address, for Reload.
     pub here: String,
+}
+
+/// Why a write did not do what it was sent for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// Pricing refused the goal, or the form was not one the page wrote: nothing changed.
+    Refused,
+    /// The goal was sent and no clear answer came back: it may have been applied.
+    Unconfirmed,
+    /// A check or a comparison did not start, as far as the answer says.
+    NotStarted,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -113,25 +124,25 @@ async fn render(
     config: &Shared,
     headers: &HeaderMap,
     place: &Place,
-    error: Option<String>,
+    problem: Option<Problem>,
     applied: Option<GoalAnswer>,
     status: StatusCode,
 ) -> HtmlResult {
     let t: RepricingMsg = req.t();
     let caller = config.platform.caller(headers, config.proto, None);
-    let (data, error, status) = match caller.pricing_health(place.policy()).await {
-        Ok(data) => (Some(data), error, status),
+    let (data, status) = match caller.pricing_health(place.policy()).await {
+        Ok(data) => (Some(data), status),
         Err(read) => match read.status() {
             Some(StatusCode::NOT_FOUND) => return Err(corten::Error::status(StatusCode::NOT_FOUND)),
             Some(s) if s.is_client_error() => return read_failed(req, Some(viewer), read, None),
             _ => {
                 tracing::warn!("pricing health's read failed: {read}");
-                (None, Some(error.unwrap_or_else(|| t.health_error_description().to_owned())), StatusCode::BAD_GATEWAY)
+                (None, StatusCode::BAD_GATEWAY)
             }
         },
     };
     let computing = data.as_ref().is_some_and(|d| d.computing);
-    let screen = HealthScreen { data, error, applied, here: url::PricingHealth { place: place.clone() }.href() };
+    let screen = HealthScreen { data, problem, applied, here: url::PricingHealth { place: place.clone() }.href() };
     let head = html! {
         <meta name="robots" content="noindex">
         if computing {
@@ -140,7 +151,7 @@ async fn render(
     };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.pricing_health()} head={head}>
-            <views::PricingHealthPage t={t} screen={&screen} />
+            <views::PricingHealthPage t={t} p={req.t()} screen={&screen} />
         </Layout>
     };
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }
@@ -157,8 +168,8 @@ pub(crate) async fn page(
     render(&req, &viewer, &config, &headers, &route.place, None, None, StatusCode::OK).await
 }
 
-/// Compute verdict, Compare goals and Apply goal. A refusal is the page with marketplace's words
-/// (`goals.applyError` for a refused goal, `computeError` for the rest).
+/// Compute verdict, Compare goals and Apply goal. One that did not go through is the page again with
+/// what that means for the policy (`Problem`).
 pub(crate) async fn write(
     req: Req,
     Caller(PricingManager(viewer)): Caller<PricingManager>,
@@ -166,23 +177,21 @@ pub(crate) async fn write(
     headers: HeaderMap,
     Form(form): Form<HealthForm>,
 ) -> HtmlResult {
-    let t: RepricingMsg = req.t();
     let policy = form.policy_id.trim().to_owned();
     let place = if policy.is_empty() { Place::default() } else { Place::of(&policy) };
-    let refused = |words: &str, status| (Some(words.to_owned()), status);
     let caller = config.platform.caller(&headers, config.proto, None);
     let outcome: Result<Option<GoalAnswer>, ApiError> = match (form.intent.as_str(), policy.is_empty()) {
         (command @ ("compute" | "compare"), false) => caller.pricing_health_command(&policy, command).await.map(|()| None),
         ("apply", false) => match form.apply() {
             Some(goal) => caller.apply_pricing_goal(&policy, &goal).await.map(Some),
             None => {
-                let (error, status) = refused(t.health_compute_error(), StatusCode::UNPROCESSABLE_ENTITY);
-                return render(&req, &viewer, &config, &headers, &place, error, None, status).await;
+                let refused = Some(Problem::Refused);
+                return render(&req, &viewer, &config, &headers, &place, refused, None, StatusCode::UNPROCESSABLE_ENTITY).await;
             }
         },
         _ => {
-            let (error, status) = refused(t.health_compute_error(), StatusCode::UNPROCESSABLE_ENTITY);
-            return render(&req, &viewer, &config, &headers, &place, error, None, status).await;
+            let unknown = Some(Problem::NotStarted);
+            return render(&req, &viewer, &config, &headers, &place, unknown, None, StatusCode::UNPROCESSABLE_ENTITY).await;
         }
     };
     match outcome {
@@ -193,17 +202,14 @@ pub(crate) async fn write(
             Some(status @ (StatusCode::FORBIDDEN | StatusCode::NOT_FOUND)) => Err(corten::Error::new(error).with_status(status)),
             status => {
                 tracing::warn!("a pricing health write was refused: {error}");
-                let words = if error.code() == Some("goal_apply_refused") {
-                    t.health_goals_apply_error()
-                } else {
-                    t.health_compute_error()
+                let refused = status.is_some_and(|s| s.is_client_error());
+                let problem = match (form.intent.as_str(), refused) {
+                    ("apply", true) => Problem::Refused,
+                    ("apply", false) => Problem::Unconfirmed,
+                    _ => Problem::NotStarted,
                 };
-                let status = if status.is_some_and(|s| s.is_client_error()) {
-                    StatusCode::UNPROCESSABLE_ENTITY
-                } else {
-                    StatusCode::BAD_GATEWAY
-                };
-                render(&req, &viewer, &config, &headers, &place, Some(words.to_owned()), None, status).await
+                let status = if refused { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::BAD_GATEWAY };
+                render(&req, &viewer, &config, &headers, &place, Some(problem), None, status).await
             }
         },
     }
