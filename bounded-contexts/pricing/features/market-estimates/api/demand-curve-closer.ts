@@ -331,7 +331,7 @@ export function createDemandCurveCloser(
       else throw new Error("Demand-curve version changed concurrently.");
     }
     const last = page.candidates.at(-1);
-    const next = last && page.candidates.length === limit ? last : null;
+    const next = last && page.candidates.length >= limit ? last : null;
     if (!(await saveDemandCurveCursor(db, after, next, now)))
       throw new Error("Demand-curve cursor changed concurrently.");
     return {

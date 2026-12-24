@@ -550,7 +550,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.sellListPage.latest.confirmation.status.accepted.smart.match": "Accepted Smart Match",
   "checkout.features.sellList.ui.sellListPage.latest.confirmation.status.completed": "Completed",
   "checkout.features.sellList.ui.sellListPage.latest.confirmation.status.failed": "Failed",
-  "checkout.features.sellList.ui.sellListPage.latest.confirmation.status.handoff.recorded": "Sale review saved",
+  "checkout.features.sellList.ui.sellListPage.latest.confirmation.status.handoff.recorded": "Confirmed",
   "checkout.features.sellList.ui.sellListPage.latest.confirmation.status.kept.in.sell.list": "Kept in Sell List",
   "checkout.features.sellList.ui.sellListPage.latest.confirmation.status.mixed": "Mixed",
   "checkout.features.sellList.ui.sellListPage.latest.confirmation.status.not.attempted": "Not attempted",
@@ -828,13 +828,13 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.guestSellCheckoutPage.recovery.readiness.blocked.description":
     "Resolve item eligibility, sale action, ship-from, label, or payout readiness before seller checkout.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.eyebrow": "Seller checkout",
-  "checkout.features.sellList.ui.signedInSellCheckoutPage.title": "Review sale checkout",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.title": "Review and confirm your sale",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.description":
-    "Confirm saved seller details before the final sale step.",
+    "Check your details and payout. Nothing is sold until you confirm.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.back.to.sell.list": "Back to Sell List",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.back": "Back",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.review.sell.list": "Review Sell List",
-  "checkout.features.sellList.ui.signedInSellCheckoutPage.review.sale": "Review sale details",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.review.sale": "Confirm sale",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.fix.details": "Fix seller checkout details",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.ready": "Ready",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.standard": "Standard",
@@ -861,7 +861,8 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.signedInSellCheckoutPage.view.seller.activity": "View seller activity",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.mobile.summary": "Sale summary",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.mobile.summary.collapsed": "{count} ready line(s)",
-  "checkout.features.sellList.ui.signedInSellCheckoutPage.sticky.context": "Final sale steps come after this review.",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.sticky.context":
+    "Confirming accepts your selected offers and publishes any new listings.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.contact.title": "Contact",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.contact.description":
     "Use the seller contact details attached to this sale review.",
@@ -902,7 +903,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.signedInSellCheckoutPage.seller.readiness.title": "Seller readiness",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.seller.readiness.not.yet.assessed": "Not yet assessed",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.seller.readiness.detail":
-    "We'll check your account and shipping choices when you review the sale details.",
+    "We check your account and shipping choices when you confirm, before anything is sold.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.title": "Label",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.description":
     "Choose how label preparation should be handled after review.",
@@ -911,29 +912,32 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.preference": "Label preference",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.prepaid": "Prepare a prepaid label",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.later": "Review label later",
-  "checkout.features.sellList.ui.signedInSellCheckoutPage.terms.title": "Review",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.terms.title": "Confirm your sale",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.terms.description":
-    "Confirm the sale facts before continuing.",
+    "Accepting an offer commits you to the sale, so check the quantities and payout first.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.terms.accept":
     "I reviewed the final seller terms, payout, ship-from, and sale details",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.terms.accept.description":
-    "Offer acceptance, listing publication, labels, payout, settlement, and notifications start only after you confirm this review.",
+    "When you confirm, we accept your selected offers and publish any new listings. Labels, payout and notifications follow.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.side.effect.boundary":
-    "You are only reviewing sale details. Offers, listings, labels, payout, notifications, and seller history wait until confirmation.",
-  "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.title": "Sale review saved",
+    "This is the last step. There is no other review after you confirm.",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.title": "Sale confirmed",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.description":
-    "Your reviewed sale actions are saved. We will update labels, payout, and sales activity as they finish.",
+    "The offers below are accepted. Follow labels and payout from your sales.",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.listings.title": "Listings published",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.listings.description":
+    "No offers were accepted. Your new listings pay when they sell.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.reference": "Confirmation reference",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.support.reference": "Support reference",
-  "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.sale.title": "Sale actions",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.sale.title": "What you confirmed",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.sale.description":
-    "Accepted offers and reviewed fallback listings use the Sell List plan you confirmed.",
+    "Every item below used the quantities and prices you reviewed.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.label.title": "Next steps",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.label.description":
     "We will update labels, payout, and sales activity as they finish.",
-  "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.side.effects.title": "Support reference ready",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.side.effects.title": "If you need help",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.side.effects.description":
-    "Use this reference if any next step needs help.",
+    "Give support your reference and we can find this sale.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.recovery.access.required": "Sign in required",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.recovery.access.required.description":
     "Sign in with the seller account that started this checkout.",
@@ -1046,9 +1050,9 @@ export const checkoutEnglishTranslations = {
     "Seller checkout readiness is no longer current.",
   "checkout.routes.sellCheckoutSession.validation.review.plan.required":
     "Return to the Sell List and refresh the reviewed sale plan before confirming.",
-  "checkout.routes.sellCheckoutSession.confirmation.line.completed": "{itemTitle}: sale review recorded.",
+  "checkout.routes.sellCheckoutSession.confirmation.line.completed": "{itemTitle}: confirmed.",
   "checkout.routes.sellCheckoutSession.confirmation.line.partial":
-    "{itemTitle}: sale review recorded for part of the line; remaining quantity stays in the Sell List.",
+    "{itemTitle}: part of the quantity is confirmed. The rest stays in your Sell List.",
   "checkout.routes.sellCheckoutSession.handoff.not.attempted": "Not attempted.",
   "checkout.routes.checkoutSession.checkout.marketplace": "Checkout | Marketplace",
   "checkout.routes.checkoutSession.checkout.session.not.found": "Checkout session not found.",

@@ -1,12 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { createTestDatabaseSnapshot } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
-import {
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-} from "@chase-sets/bounded-context-runtime/test-support";
 import type { CatalogServices } from "../../../support/authoring-support/services";
 import type { CatalogItemId } from "../../../ids";
 import { seedContext as context } from "../../../support/seed-support/context";
@@ -23,11 +19,7 @@ describeDb("promotion target detachment", () => {
   let services: CatalogServices;
   let pool: PgTransactionalPool;
   const { boundary, record } = usePromotionTargetExclusionFixture(
-    async () => {
-      const urls = createMultiContextTestDatabaseUrls(baseUrl!, ["catalog"], "promotion_target_detachment");
-      await ensureMultiContextTestDatabases(baseUrl!, urls);
-      return createMultiContextTestPools(urls).catalog;
-    },
+    (prepare) => createTestDatabaseSnapshot(baseUrl!, "catalog", "promotion_target_detachment", prepare),
     (fresh) => {
       pool = fresh.pool;
       services = fresh.services;

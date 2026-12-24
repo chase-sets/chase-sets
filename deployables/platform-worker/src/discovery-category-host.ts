@@ -8,6 +8,7 @@ import type { DiscoveryLocalHost } from "./config";
 import {
   isNativeJobName,
   NATIVE_JOBS,
+  nativeJobFurtherContexts,
   nativeJobVariable,
   validNativeJobInterval,
   validNativeJobRecipients,
@@ -43,6 +44,7 @@ import {
   createProjectionReceiptPublisher,
   createScheduledRunnerDueProbe,
 } from "@chase-sets/platform-runtime/control-plane";
+import { isLoggableFailureCode } from "@chase-sets/platform-runtime/retention-sweep";
 import {
   createCategoryProjectionSocket,
   createGroupProjectionDispatch,
@@ -52,6 +54,7 @@ import {
   createProjectionSocket,
   createProjectionGroupRunnerName,
   jobHostFingerprint,
+  ProjectionRequestNotRunError,
   type CategoryHostDatabase,
   type GroupBinding,
   type GroupHostSetting,
@@ -465,7 +468,7 @@ export function previewHostUrl(url: string | undefined, inherited: Readonly<Reco
 /**
  * The host's bindings: Catalog, Discovery and control, Collections only when it
  * also serves the picker projection, the contexts each selected shared group
- * reads, writes and settles requests on, and the context each selected job works on.
+ * reads, writes and settles requests on, and every context each selected job works on.
  */
 export function categoryHostTargets(
   urls: DiscoveryCategoryHostUrls,
@@ -1242,6 +1245,7 @@ export function createNativeJobDispatch(
     build: input.host.build,
     job: name,
     targetContextName: NATIVE_JOBS[name].targetContextName,
+    furtherContextNames: nativeJobFurtherContexts(name),
     intervalMs: served.intervalMs,
     databases: input.host.databases,
   });
@@ -1273,6 +1277,13 @@ export function createNativeJobDispatch(
         const { reply, runMs } = pass.value;
         if (reply.kind === "failed") throw new Error(`Native job failed: ${name}.`);
         if (reply.kind !== "ran") return result(0);
+        for (const { item, code } of reply.failed ?? [])
+          input.logger.error("Native scheduled job item failed; it will run again when it is next due.", {
+            type: name,
+            runtime: "native",
+            item,
+            errorCode: code !== null && isLoggableFailureCode(code) ? code : null,
+          });
         // A job that runs every few seconds reports only the passes that found work.
         if (reply.due > 0 || served.intervalMs >= QUIET_JOB_INTERVAL_MS)
           input.logger.info("Native scheduled job completed.", {
@@ -1516,10 +1527,10 @@ export function createHostAdmission(
       try {
         value = await work();
       } catch (error) {
-        // Without a reply the host may still be running this pass.
+        // Without a reply the host may still be running this pass, unless it never got it.
         await serial(async () => {
           if (busy !== "pass") return;
-          if (exitedDuringPass) {
+          if (exitedDuringPass || error instanceof ProjectionRequestNotRunError) {
             await release();
             return;
           }
@@ -1842,7 +1853,7 @@ export async function startDiscoveryCategoryNative(
      */
     shared?: readonly NativeSharedGroupName[];
     /**
-     * Also hand these registered scheduled jobs to the host, each binding the
+     * Also hand these registered scheduled jobs to the host, each binding every
      * context it works on. Category must be native for this.
      */
     jobs?: readonly NativeJobSchedule[];

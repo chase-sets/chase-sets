@@ -1,6 +1,6 @@
 import type { ContextProjectionGroup, ContextSubscriptionRunner } from "@chase-sets/bounded-context-runtime";
 import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 
 import type { PlatformControlPlane } from "./control-plane";
@@ -373,28 +373,112 @@ describe("delegated projection wakes", () => {
     expect(await f.dispatch.pass()).toMatchObject({ kind: "applied" });
     expect(f.port.run).toHaveBeenCalledTimes(4);
   });
-  it("keeps the poll cadence, without failures, while caught-up polls skip the host", async () => {
-    vi.useFakeTimers();
-    try {
+  describe("while a group stays caught up", () => {
+    // Every pass attests the host once, so attestations count passes.
+    function quietGroup() {
+      vi.useFakeTimers();
       const f = selectedProjection({ dispatch: { now: () => 0 } });
       f.state.head = 9n;
       f.port.run.mockImplementation(async () => f.applied(f.state.position));
+      const readHead = vi.fn(async () => String(f.state.head) as never);
+      Object.assign(f.group.subscriptionRunners[0]!, { readSharedSourceHead: readHead });
       const onFailure = vi.fn();
+      const start = () =>
+        startProjectionDispatchPump({
+          dispatch: f.dispatch,
+          workSignalStore: f.store.store,
+          pollIntervalMs: 1000,
+          onFailure,
+          random: () => 0,
+          now: () => Date.now(),
+        });
+      const passes = () => f.port.attest.mock.calls.length;
+      return { ...f, readHead, onFailure, start, passes };
+    }
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+    it("compares only the source heads each second, and still passes every five", async () => {
+      const f = quietGroup();
+      const pump = f.start();
+      // The host pass at 0 s, and at 1 s the pass that confirms the group caught up.
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect([f.passes(), f.readHead.mock.calls.length]).toEqual([2, 0]);
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect([f.passes(), f.readHead.mock.calls.length]).toEqual([2, 4]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect([f.passes(), f.readHead.mock.calls.length]).toEqual([3, 4]);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect([f.passes(), f.readHead.mock.calls.length]).toEqual([4, 8]);
+      expect(f.port.run).toHaveBeenCalledTimes(1);
+      expect(await pump.stop()).toBe(true);
+      expect(f.onFailure).not.toHaveBeenCalled();
+    });
+    it("applies a fact that sent no wake at the next poll", async () => {
+      const f = quietGroup();
+      const pump = f.start();
+      await vi.advanceTimersByTimeAsync(2_500);
+      f.state.head = 12n;
+      f.port.run.mockImplementationOnce(async () => f.applied(12n, 3));
+      await vi.advanceTimersByTimeAsync(499);
+      expect(f.port.run).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.port.run).toHaveBeenCalledTimes(2);
+      // The pass that follows at once confirms position 12, and the heads are compared with that.
+      await vi.advanceTimersByTimeAsync(1);
+      const passes = f.passes();
+      const reads = f.readHead.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect([f.passes(), f.readHead.mock.calls.length]).toEqual([passes, reads + 3]);
+      await pump.stop();
+      expect(f.onFailure).not.toHaveBeenCalled();
+    });
+    it("finds a group that needs recovery while its sources are quiet", async () => {
+      const f = quietGroup();
+      const recover = vi.fn(async () => {
+        f.state.recovery = false;
+        return true;
+      });
       const pump = startProjectionDispatchPump({
         dispatch: f.dispatch,
         workSignalStore: f.store.store,
         pollIntervalMs: 1000,
-        onFailure,
+        onFailure: f.onFailure,
+        recover,
+        random: () => 0,
+        now: () => Date.now(),
       });
-      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(1_500);
+      f.state.recovery = true;
+      await vi.advanceTimersByTimeAsync(4_500);
+      expect(recover).toHaveBeenCalledTimes(1);
       await pump.stop();
-      expect(f.port.run).toHaveBeenCalledTimes(1);
-      // Counted as failures, these polls would back off to 1, 2, 4 and 8 s.
-      expect(f.port.attest.mock.calls.length).toBeGreaterThanOrEqual(10);
-      expect(onFailure).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
+    });
+    it.each([
+      ["cannot be read", () => Promise.reject(new Error("source down")), 0],
+      ["do not answer", () => new Promise<never>(() => {}), 5_000],
+    ])("leaves the poll to a pass when the source heads %s", async (_, read, wait) => {
+      const f = quietGroup();
+      f.readHead.mockImplementation(read);
+      const pump = f.start();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(f.passes()).toBe(2);
+      await vi.advanceTimersByTimeAsync(1_000 + wait);
+      expect(f.passes()).toBe(3);
+      // One that never answers does not hold up the worker's shutdown.
+      await vi.advanceTimersByTimeAsync(1_000);
+      await pump.stop();
+      expect(f.onFailure).not.toHaveBeenCalled();
+    });
+    it("passes every second while any source of the group is past its checkpoint", async () => {
+      const f = quietGroup();
+      f.port.run.mockResolvedValue({ kind: "contended" });
+      f.state.head = 12n;
+      const pump = f.start();
+      await vi.advanceTimersByTimeAsync(4_500);
+      expect([f.passes(), f.readHead.mock.calls.length]).toEqual([5, 0]);
+      await pump.stop();
+    });
   });
   it("keeps the poll cadence, without failures, while the host's passes are contended", async () => {
     vi.useFakeTimers();
@@ -770,6 +854,34 @@ describe("delegated projection wakes", () => {
     });
     await expect(f.dispatch.pass()).rejects.toThrow("handback required");
     expect(f.publish).toHaveBeenCalledTimes(2);
+  });
+  it("tells the worker which step of a failed pass stopped it, and why", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = selectedProjection();
+      const failures: unknown[] = [];
+      f.port.attest.mockResolvedValueOnce("other");
+      f.port.run.mockResolvedValueOnce({ kind: "failed" });
+      const recorded = vi
+        .spyOn(f.store.store, "recordCheckpointReady")
+        .mockRejectedValueOnce(Object.assign(new Error("Failing row contains (a@b.example)"), { code: "23514" }));
+      const pump = startProjectionDispatchPump({
+        dispatch: f.dispatch,
+        workSignalStore: f.store.store,
+        pollIntervalMs: 1000,
+        onFailure: (failure) => failures.push(failure),
+      });
+      await vi.advanceTimersByTimeAsync(3_100);
+      await pump.stop();
+      expect(recorded).toHaveBeenCalled();
+      expect(failures).toEqual([
+        { stage: "attest", cause: "refused" },
+        { stage: "run", cause: "refused" },
+        { stage: "readiness", cause: "database", code: "23514" },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it("hands a group that needs recovery to recover, then polls again at once", async () => {
     vi.useFakeTimers();

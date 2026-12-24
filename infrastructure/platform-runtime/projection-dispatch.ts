@@ -2,6 +2,8 @@ import { loadSubscriptionWriterReceipt, type ContextProjectionGroup } from "@cha
 import type { createProjectionReceiptPublisher } from "./control-plane";
 import {
   categoryHostFingerprint,
+  PROJECTION_HOST_UNAVAILABLE,
+  ProjectionRequestNotRunError,
   type HostDatabases,
   type HostSetting,
   type ProjectionPort,
@@ -72,8 +74,9 @@ export type GroupBinding = Readonly<{
   members: readonly ProjectionBinding[];
 }>;
 
+export const UNVERIFIED = "Unverified projection dispatch; handback required.";
 function refuse(): never {
-  throw new Error("Unverified projection dispatch; handback required.");
+  throw new Error(UNVERIFIED);
 }
 
 // One pass, including queue-free preflight, socket IPC (160 s) and durable
@@ -152,6 +155,56 @@ export function projectionRecoveryOwned(
     // reset cut off by the rollout) is restarted toward this revision.
     (rebuilding === undefined || (rebuilding !== null && rebuilding <= projectionRevision))
   );
+}
+
+/**
+ * Why a pass was not confirmed, in fixed words a log may carry: how far it got, and
+ * what stopped it there. An error's own text is never among them, since a database
+ * error can quote stored values.
+ */
+export type PassFailure = Readonly<{
+  /** `readiness` is the caller's own record of an applied pass. */
+  stage: "attest" | "before" | "lease" | "run" | "after" | "confirm" | "readiness";
+  /**
+   * `deadline`: the pass ran out of time. `refused`: a check did not hold, or (at `run`)
+   * the host reported a failed pass. `host`: the
+   * socket did not answer, or not with a valid reply. `not-run`: the host did not get
+   * the request, or refused it. `connect`: no database connection in time. `database`: a database error, with its code.
+   */
+  cause: "deadline" | "refused" | "host" | "not-run" | "connect" | "database" | "error";
+  code?: string;
+}>;
+export type PassProgress = { stage: PassFailure["stage"] };
+
+// pg-pool's two, which carry no code: no pooled client came free, or a new one did not connect.
+const CONNECT_TIMEOUTS: ReadonlySet<string> = new Set([
+  "timeout exceeded when trying to connect",
+  "Connection terminated due to connection timeout",
+]);
+const passFailures = new WeakMap<object, PassFailure>();
+
+export function describePassFailure(error: unknown, stage: PassFailure["stage"], expired = false): PassFailure {
+  if (expired) return { stage, cause: "deadline" };
+  if (!(error instanceof Error)) return { stage, cause: "error" };
+  if (error.message === UNVERIFIED) return { stage, cause: "refused" };
+  if (error instanceof ProjectionRequestNotRunError) return { stage, cause: "not-run" };
+  if (error.message === PROJECTION_HOST_UNAVAILABLE) return { stage, cause: "host" };
+  if (CONNECT_TIMEOUTS.has(error.message)) return { stage, cause: "connect" };
+  const code = (error as { code?: unknown }).code;
+  // A SQLSTATE or a Node system error name.
+  if (typeof code === "string" && /^(?:[0-9A-Z]{5}|E[A-Z]{2,20})$/u.test(code))
+    return { stage, cause: "database", code };
+  return { stage, cause: "error" };
+}
+
+/** The same error, which projectionPassFailure then explains. */
+export function explainPassFailure(error: unknown, stage: PassFailure["stage"], expired: boolean) {
+  if (error instanceof Error) passFailures.set(error, describePassFailure(error, stage, expired));
+  return error;
+}
+
+export function projectionPassFailure(error: unknown): PassFailure | undefined {
+  return error instanceof Error ? passFailures.get(error) : undefined;
 }
 
 // Local admission pressure, not a host outcome: callers defer without charging.
@@ -284,7 +337,7 @@ export function createProjectionDispatch(
       () => detached--,
       () => detached--,
     );
-    return raceAbort(work, signal, () => new Error("Unverified projection dispatch; handback required."));
+    return raceAbort(work, signal, () => new Error(UNVERIFIED));
   }
   let generation: string | undefined;
   let lastPosition = 0n;
@@ -300,13 +353,16 @@ export function createProjectionDispatch(
   }>;
   async function execute(admission: Admission) {
     const limit = deadlineSignal(PASS_LIMIT_MS);
+    const progress: PassProgress = { stage: "attest" };
     try {
-      return await executeWithin(admission, limit.signal);
+      return await executeWithin(admission, limit.signal, progress);
+    } catch (error) {
+      throw explainPassFailure(error, progress.stage, limit.signal.aborted);
     } finally {
       limit.clear();
     }
   }
-  async function executeWithin(admission: Admission, limit: AbortSignal) {
+  async function executeWithin(admission: Admission, limit: AbortSignal, progress: PassProgress) {
     const signal = AbortSignal.any([...(admission.signal ? [admission.signal] : []), drain.signal, limit]);
     if (admission.checkpointKey !== undefined && admission.checkpointKey !== binding.checkpointKey) refuse();
     function check() {
@@ -379,6 +435,7 @@ export function createProjectionDispatch(
     // these databases; a restarted or misconfigured host is refused before any read.
     if ((await port.attest(signal)) !== fingerprint) refuse();
     check();
+    progress.stage = "before";
     const before = await read(true);
     check();
     if (admission.requiredPosition !== undefined && before.position >= admission.requiredPosition)
@@ -390,17 +447,21 @@ export function createProjectionDispatch(
     )
       return { kind: "satisfied" as const, before, after: before, processed: 0 };
     if (input.leaseHeld) {
+      progress.stage = "lease";
       const held = await bounded(input.leaseHeld(signal), signal);
       check();
       if (held) return { kind: "contended" as const, before, after: before, processed: 0 };
     }
     // The run frame repeats the expectation, so a host that replaced the attested
     // one between attestation and this request refuses instead of running.
+    progress.stage = "run";
     const reply = await port.run(fingerprint, signal);
     check();
     if (reply.kind === "failed") refuse();
+    progress.stage = "after";
     const after = await read();
     check();
+    progress.stage = "confirm";
     if (reply.kind === "contended") return { kind: "contended" as const, before, after, processed: 0 };
     // A new acquisition always outranks the durable writer fence, even across a
     // dispatcher restart. Each processed event occupies its own position in

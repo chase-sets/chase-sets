@@ -1452,6 +1452,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-inventory-import-retention-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chrono",
+]
+
+[[package]]
 name = "chase-sets-inventory-item-ledger-runner"
 version = "0.1.0"
 dependencies = [
@@ -2246,6 +2254,7 @@ dependencies = [
  "chase-sets-inventory-fulfillment-workflow-runner",
  "chase-sets-inventory-hold-collision-runner",
  "chase-sets-inventory-hold-runner",
+ "chase-sets-inventory-import-retention-runner",
  "chase-sets-inventory-item-ledger-runner",
  "chase-sets-inventory-item-runner",
  "chase-sets-inventory-order-reservation-runner",
@@ -2384,6 +2393,7 @@ dependencies = [
  "bytes",
  "chase-sets-projection-runner",
  "serde_json",
+ "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
  "url",
@@ -2421,6 +2431,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "ryu-js",
  "serde_json",
+ "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
  "url",
@@ -2490,6 +2501,7 @@ name = "chase-sets-pricing-repricing-evaluation-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "chase-sets-event-core-postgres-read-model",
  "chase-sets-projection-runner",
  "serde_json",
  "tokio",

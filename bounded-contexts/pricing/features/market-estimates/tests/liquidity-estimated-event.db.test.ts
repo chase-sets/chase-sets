@@ -37,6 +37,7 @@ const describeDb = baseUrl ? describe : describe.skip;
 const catalogItemId = "cat_demand_curve_synthetic";
 const productId = `${catalogItemId}::near-mint-normal-english`;
 const at = "2026-09-01T15:00:00.000Z";
+const servedTuple = { catalogItemId, productId, condition: "Near Mint", variant: "Normal", language: "English" };
 
 function stubDemandCurvePolicies(): PolicyRuntime {
   return {
@@ -170,6 +171,19 @@ describeDb("Demand Curve immutable versions and LiquidityEstimated", () => {
     expect(await store.readStream({ streamId: demandCurveStreamId({ catalogItemId, productId }) })).toHaveLength(1);
   });
 
+  it.each([{ condition: "Lightly Played" }, { variant: "Foil" }, { language: "Japanese" }])(
+    "a provider tuple that did not build the served curve cannot end it: %o",
+    async (other) => {
+      const store = createPostgresEventStore({ pool });
+      await writeDemandCurve(pool, store, version());
+      const later = "2026-09-01T16:00:00.000Z";
+      expect(await supersedeDemandCurve(pool, { ...servedTuple, ...other }, later)).toBe(false);
+      expect(await getDemandCurve(pool, { catalogItemId, productId, asOf: later })).toMatchObject({ version: 1 });
+      expect(await supersedeDemandCurve(pool, servedTuple, later)).toBe(true);
+      expect(await getDemandCurve(pool, { catalogItemId, productId, asOf: later })).toBeNull();
+    },
+  );
+
   it.each(["supersede", "replace", "newer-verification"] as const)(
     "fences an unchanged refresh against an interleaved %s",
     async (interleaving) => {
@@ -189,7 +203,7 @@ describeDb("Demand Curve immutable versions and LiquidityEstimated", () => {
               const result = await client.query<Row>(sql, values);
               if (!interleaved && sql.includes("SELECT curve.version, curve.fingerprint, curve.superseded_at")) {
                 interleaved = true;
-                if (interleaving === "supersede") await supersedeDemandCurve(pool, { catalogItemId, productId }, later);
+                if (interleaving === "supersede") await supersedeDemandCurve(pool, servedTuple, later);
                 else
                   await writeDemandCurve(
                     pool,
@@ -277,6 +291,31 @@ describeDb("Demand Curve immutable versions and LiquidityEstimated", () => {
     expect((await pool.query(`SELECT product_id FROM pricing_demand_curve_versions`)).rows).toEqual([
       { product_id: productId },
     ]);
+  });
+
+  it("ends a full page with all of its last Product's tuples", async () => {
+    await syntheticBinding("Near Mint");
+    await pool.query(
+      `INSERT INTO pricing_external_weekly_sale_buckets
+       (provider_key,external_key,catalog_item_id,catalog_product_key,week_start,provider_condition,provider_variant,
+        provider_language,transaction_count,quantity_sold,last_capture_id,last_observed_at,updated_at)
+       SELECT 'tcgplayer','sku:'||variant,$1,product,'2026-08-31','Near Mint',variant,'English',1,1,'synthetic-capture',$3,$3
+       FROM (VALUES ($2,'Foil'),($2,'Reverse'),($2||'-next','Etched')) AS tuple(product,variant)`,
+      [catalogItemId, productId, at],
+    );
+    const page = async (after: Parameters<typeof listDemandCurveCandidates>[1]["after"]) =>
+      (
+        await listDemandCurveCandidates(pool, { since: "2026-08-01T00:00:00Z", asOf: at, limit: 1, after })
+      ).candidates.map((candidate) => candidate.variant);
+    expect(await page(null)).toEqual(["Foil", "Normal", "Reverse"]);
+    await createDemandCurveCloser({
+      pool,
+      eventStore: createPostgresEventStore({ pool }),
+      policies: stubDemandCurvePolicies(),
+    }).runDemandCurveCloser({ now: at, limit: 1 });
+    const cursor = await getDemandCurveCursor(pool);
+    expect(cursor).toMatchObject({ catalogItemId, productId });
+    expect(await page(cursor)).toEqual(["Etched"]);
   });
 
   it("skips an unknown bound condition and advances the cursor without persisting a curve", async () => {

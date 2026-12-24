@@ -53,6 +53,51 @@
 @keyframes page-content-enter {
   from { opacity: 0; translate: 0 var(--space-1); }
 }
+/* Corten marks <main> busy from the press until the next page is drawn. The old page stays up and
+   usable, so a line across the top says the next one is coming, over whichever bar or sheet was
+   pressed. It waits first: most pages arrive sooner, and a flash on each visit would be noise. */
+.page-surface[aria-busy="true"]::before {
+  content: "";
+  position: fixed;
+  z-index: 70;
+  inset: env(safe-area-inset-top, 0px) 0 auto;
+  height: 3px;
+  --wait-line: var(--color-primary);
+  --wait-track: var(--color-border);
+  background:
+    linear-gradient(var(--wait-line), var(--wait-line)) no-repeat 0 0 / 35% 100%,
+    var(--wait-track);
+  pointer-events: none;
+  animation:
+    page-wait-show 1ms linear 200ms both,
+    page-wait-sweep 1.2s ease-in-out 200ms infinite;
+}
+@keyframes page-wait-show {
+  from { opacity: 0; }
+}
+@keyframes page-wait-sweep {
+  from { background-position: -55% 0, 0 0; }
+  to { background-position: 155% 0, 0 0; }
+}
+@media (forced-colors: active) {
+  .page-surface[aria-busy="true"]::before {
+    forced-color-adjust: none;
+    --wait-line: Highlight;
+    --wait-track: Canvas;
+  }
+}
+/* Reduced motion keeps the wait before it shows, then holds still. Stripes, so it does not read as
+   a finished bar. The saved choice drops every animation (page_canvas.css), hence !important. */
+@media (prefers-reduced-motion: reduce) {
+  .page-surface[aria-busy="true"]:not([data-reduced-motion="false"] *)::before {
+    background: repeating-linear-gradient(-45deg, var(--wait-line) 0 0.5rem, var(--wait-track) 0.5rem 1rem);
+    animation: page-wait-show 1ms linear 200ms both;
+  }
+}
+.page-surface[aria-busy="true"]:is([data-reduced-motion="true"] *)::before {
+  background: repeating-linear-gradient(-45deg, var(--wait-line) 0 0.5rem, var(--wait-track) 0.5rem 1rem);
+  animation: page-wait-show 1ms linear 200ms both !important;
+}
 @media (prefers-reduced-motion: reduce) {
   .controls:not([data-reduced-motion="false"] *) :is(a[href], button, summary),
   .sheet:not([data-reduced-motion="false"] *),

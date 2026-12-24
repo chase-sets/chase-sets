@@ -53,19 +53,16 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.capacityRecovery.waiting":
     "This system pause protects held stock. The Listing will resume when enough inventory is available and publication checks pass.",
   "marketplace.features.listings.capacityRecovery.summary":
-    "Listing {reference} could not resume after inventory capacity returned. {action}",
-  "marketplace.features.listings.capacityRecovery.evidence":
-    "Review the Listing evidence checklist, correct unmet requirements, then publish this Listing.",
-  "marketplace.features.listings.capacityRecovery.away":
-    "Turn Seller Listing Availability back on, then publish this Listing.",
+    "{reference} is back in stock, but its listing is still paused. {action}",
+  "marketplace.features.listings.capacityRecovery.evidence": "Finish its evidence checklist, then publish it.",
+  "marketplace.features.listings.capacityRecovery.away": "Turn your listings back on, then publish it.",
   "marketplace.features.listings.capacityRecovery.visibility":
-    "Review the Listing's native visibility and fee enrollment before publishing.",
+    "Check that it's set to sell on Chase Sets, then publish it.",
   "marketplace.features.listings.capacityRecovery.measure":
-    "Resolve the Product's shipping measure, then publish this Listing.",
-  "marketplace.features.listings.capacityRecovery.price":
-    "Set a complete price and currency before publishing this Listing.",
+    "The product has no shipping measure yet. Try publishing it again later.",
+  "marketplace.features.listings.capacityRecovery.price": "Set its price and currency, then publish it.",
   "marketplace.features.listings.capacityRecovery.unavailable":
-    "Publication checks are unavailable. Open this Listing and retry publication when checks are available.",
+    "We couldn't check whether it can be published. Open it and try again.",
   "marketplace.marketFollowing.title": "Market-following Offers",
   "marketplace.marketFollowing.toggle": "Follow the market for selected Offers",
   "marketplace.marketFollowing.itemOnly":
@@ -194,7 +191,7 @@ export const marketplaceEnglishTranslations = {
     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
   "marketplace.app.routes.sitemap.xml.version.1.0.encoding.utf": '<?xml version="1.0" encoding="UTF-8"?>',
   "marketplace.app.seo.browse.the.chase.sets.marketplace.with":
-    "Browse the Chase Sets marketplace with server-rendered discovery results and item detail pages.",
+    "Browse trading cards, graded cards and sealed products on Chase Sets, and compare listings and open offers.",
   "marketplace.features.listings.api.listingGatePolicyRoute.authentication.context.missing":
     "Authentication context missing.",
   "marketplace.features.listings.api.listingGatePolicyRoute.authentication.context.missing.2":
@@ -532,6 +529,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.listingListPage.not.visible.yet": "Not visible yet",
   "marketplace.features.listings.ui.listingListPage.not.set": "Not set",
   "marketplace.features.listings.ui.listingListPage.seller.reliability": "Seller reliability",
+  "marketplace.features.listings.ui.listingListPage.seller.reliability.unavailable":
+    "We couldn't load these figures. Reload the page to try again.",
   "marketplace.features.listings.ui.listingListPage.seller.reliability.description":
     "Objective, event-derived signals from the last {windowDays} days -- only you can see these.",
   "marketplace.features.listings.ui.listingListPage.on.time.shipment.rate": "On-time shipment rate",
@@ -1149,21 +1148,19 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listingEvidencePolicy.ui.remove.rule": "Remove rule",
   "marketplace.features.listingEvidencePolicy.ui.create.draft": "Create draft",
   "marketplace.features.listingEvidencePolicy.ui.intent.invalid": "Choose a supported policy action.",
-  "marketplace.features.sellerDesk.eyebrow": "Seller Desk",
   "marketplace.features.sellerDesk.reason.connectorLiveness": "Connector not responding",
   "marketplace.features.sellerDesk.summary.channelActionOpen":
-    "Health reasons needing attention: {reasonCount}. First: {topReason}.",
+    "Connection problems to check: {reasonCount}. First: {topReason}.",
   "marketplace.features.sellerDesk.summary.channelDriftCount":
-    "Listings that differ from Chase Sets: {affectedListingCount}.",
+    "Listings that don't match Chase Sets: {affectedListingCount}.",
   "marketplace.features.sellerDesk.summary.channelDriftOverflow":
-    "Listings that differ from Chase Sets: more than {affectedListingCount}.",
-  "marketplace.features.sellerDesk.action.channelAttention": "Review channel attention",
-  "marketplace.features.sellerDesk.source.channelAction": "Channel action",
+    "Listings that don't match Chase Sets: more than {affectedListingCount}.",
+  "marketplace.features.sellerDesk.action.channelAttention": "Open sales channel",
+  "marketplace.features.sellerDesk.source.channelAction": "Sales channels",
   "marketplace.features.sellerDesk.title": "Seller Desk",
-  "marketplace.features.sellerDesk.description":
-    "Everything that needs you, most important first — alongside the numbers that describe your business.",
+  "marketplace.features.sellerDesk.description": "What needs you, most important first.",
   "marketplace.features.sellerDesk.meta.description":
-    "Your seller landing surface: the attention queue and KPIs, with one-click paths into whatever needs work.",
+    "See what needs you, your orders to ship, your listings and your money in one place.",
   "marketplace.features.sellerDesk.kpis.title": "At a glance",
   "marketplace.features.sellerDesk.kpis.activeListings": "Active listings",
   "marketplace.features.sellerDesk.kpis.openOrdersToShip": "Chase Sets orders to ship",
@@ -1171,15 +1168,16 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.sellerDesk.kpis.walletBalance": "Wallet balance",
   "marketplace.features.sellerDesk.kpis.unavailable": "Unavailable",
   "marketplace.features.sellerDesk.queue.title": "Needs you",
-  "marketplace.features.sellerDesk.queue.description": "Ordered by urgency, deadline, and how long each has waited.",
   "marketplace.features.sellerDesk.queue.count": "{count} to handle",
-  "marketplace.features.sellerDesk.degraded.title": "Some signals are temporarily unavailable",
+  "marketplace.features.sellerDesk.queue.more": "{count} more",
+  "marketplace.features.sellerDesk.degraded.title": "Some of your queue couldn't be checked",
   "marketplace.features.sellerDesk.degraded.description":
-    "The rest of your queue is up to date. These signals return on their own.",
-  "marketplace.features.sellerDesk.degraded.source": "{source}: {reason}",
-  "marketplace.features.sellerDesk.degraded.reasonUnknown": "temporarily unavailable",
-  "marketplace.features.sellerDesk.degraded.offerReadFailed": "Offers could not be loaded",
-  "marketplace.features.sellerDesk.degraded.listingReadFailed": "Listings could not be loaded",
+    "Something may need you in these areas. Try again in a moment.",
+  "marketplace.features.sellerDesk.degraded.retry": "Try again",
+  "marketplace.features.sellerDesk.failed.title": "We couldn't load your queue",
+  "marketplace.features.sellerDesk.failed.description":
+    "Something may need you that we can't show here. Try again in a moment.",
+  "marketplace.features.sellerDesk.partial.title": "Nothing needs you in what we could check",
   "marketplace.features.sellerDesk.empty.title": "Nothing needs you",
   "marketplace.features.sellerDesk.empty.description":
     "Your queue is clear. When an order, offer, payout, or import needs attention, it appears here.",
@@ -1193,32 +1191,40 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.sellerDesk.surfaces.payouts": "Payouts",
   "marketplace.features.sellerDesk.surfaces.inventory": "Inventory",
   "marketplace.features.sellerDesk.surfaces.turnaround": "Proceeds turnaround",
-  "marketplace.features.sellerDesk.severity.critical": "Critical",
-  "marketplace.features.sellerDesk.severity.warning": "Warning",
-  "marketplace.features.sellerDesk.severity.info": "Info",
+  "marketplace.features.sellerDesk.severity.critical": "Urgent",
+  "marketplace.features.sellerDesk.severity.warning": "Soon",
+  "marketplace.features.sellerDesk.severity.info": "When you can",
   "marketplace.features.sellerDesk.summary.shipByOverdue": "Shipment {reference} is past its ship-by deadline",
   "marketplace.features.sellerDesk.summary.shipBySoon": "Shipment {reference} is due to ship soon",
   "marketplace.features.sellerDesk.summary.shipByUpcoming": "Shipment {reference} has an upcoming ship-by deadline",
+  "marketplace.features.sellerDesk.summary.shipmentNeedsPacking": "Shipment {reference} is ready to pack",
+  "marketplace.features.sellerDesk.summary.shipmentNeedsLabel": "Shipment {reference} needs a shipping label",
+  "marketplace.features.sellerDesk.summary.shipmentReadyToDispatch":
+    "Shipment {reference} is labeled and ready to send",
+  "marketplace.features.sellerDesk.summary.shipmentException": "Shipment {reference} has a problem to fix",
   "marketplace.features.sellerDesk.summary.channelPackagesToShip": "Labeled packages to mark shipped: {count}",
   "marketplace.features.sellerDesk.summary.channelOrdersReady": "TCGplayer and eBay orders ready to ship: {count}",
   "marketplace.features.sellerDesk.summary.channelOrdersBlocked":
     "TCGplayer and eBay orders to fix before they can ship: {count}",
   "marketplace.features.sellerDesk.summary.payoutBlocked": "Payout {reference} is blocked: {reason}",
-  "marketplace.features.sellerDesk.summary.importRowsUnresolved": "Import {reference} has {count} rows to resolve",
-  "marketplace.features.sellerDesk.summary.offerAwaitingResponse": "Offer on {reference} is awaiting your response",
-  "marketplace.features.sellerDesk.summary.listingNeedsAction": "Listing {reference} needs attention ({action})",
+  "marketplace.features.sellerDesk.summary.importRowsUnresolved": "Import rows to resolve: {count}",
+  "marketplace.features.sellerDesk.summary.offerAwaitingResponse":
+    "A buyer's offer on {reference} is waiting for your answer",
+  "marketplace.features.sellerDesk.summary.listingDraft": "Your draft listing for {reference} isn't for sale yet",
+  "marketplace.features.sellerDesk.summary.listingPaused": "Your listing for {reference} is paused",
+  "marketplace.features.sellerDesk.summary.listingNeedsAction": "Your listing for {reference} needs attention",
   "marketplace.features.sellerDesk.summary.repricingHaltEngaged":
-    "Repricing is halted: no policy changes prices until you release the halt",
+    "Repricing is halted. No prices change until you release the halt.",
   "marketplace.features.sellerDesk.summary.repricingFloorBinding":
-    "{count} listings have been held at their price floor past your alert threshold",
+    "Listings held at their lowest price longer than your alert limit: {count}",
   "marketplace.features.sellerDesk.summary.repricingPausedForMissingInput":
-    "{count} listings are paused from repricing while a required input is missing",
+    "Listings paused from repricing because required information is missing: {count}",
   "marketplace.features.sellerDesk.summary.repricingBudgetExhausted":
-    "A repricing policy used today's change cap; {count} listings waited for tomorrow",
+    "A repricing policy reached today's change limit. Listings waiting for tomorrow: {count}",
   "marketplace.features.sellerDesk.summary.repricingFrozen":
-    "Repricing is briefly frozen on {count} listings of one product and resumes automatically",
+    "Repricing is briefly frozen for one product and restarts on its own. Listings affected: {count}",
   "marketplace.features.sellerDesk.summary.fallback": "An item needs your attention",
-  "marketplace.features.sellerDesk.action.shipByLink": "Pack shipment",
+  "marketplace.features.sellerDesk.action.shipByLink": "Open shipment",
   "marketplace.features.sellerDesk.action.channelOrdersLink": "Open shipping",
   "marketplace.features.sellerDesk.action.payoutLink": "Review payout",
   "marketplace.features.sellerDesk.action.resolutionLink": "Resolve import",
@@ -1229,7 +1235,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.sellerDesk.source.fulfillmentShipBy": "Shipments",
   "marketplace.features.sellerDesk.source.fulfillmentChannelOrders": "TCGplayer and eBay orders",
   "marketplace.features.sellerDesk.source.settlementBlockedPayout": "Blocked payouts",
-  "marketplace.features.sellerDesk.source.inventoryResolution": "Import resolution",
+  "marketplace.features.sellerDesk.source.inventoryResolution": "Imports",
   "marketplace.features.sellerDesk.source.offerResponse": "Offers",
   "marketplace.features.sellerDesk.source.listingAction": "Listings",
   "marketplace.features.sellerDesk.source.disputeResponse": "Disputes",

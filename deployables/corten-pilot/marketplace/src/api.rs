@@ -8982,7 +8982,8 @@ pub struct AccountPayment {
     pub saved_checkout_instrument_id: Option<String>,
     pub source_context: Option<String>,
     pub source_reference_id: Option<String>,
-    /// `pending-confirmation`, `captured`, `failed`, `cancelled` or another (in progress).
+    /// `pending-confirmation`, `captured`, `failed`, `cancelled`, `refunded`, `partially-refunded`,
+    /// `disputed` or another (in progress).
     pub status: String,
     pub failure_code: Option<String>,
     pub failure_message: Option<String>,
@@ -8991,6 +8992,9 @@ pub struct AccountPayment {
     pub captured_at: Option<String>,
     pub failed_at: Option<String>,
     pub cancelled_at: Option<String>,
+    pub refunded_at: Option<String>,
+    pub refunded_amount: String,
+    pub disputed_at: Option<String>,
     pub provider_events: Vec<ProviderEvent>,
 }
 
@@ -10458,6 +10462,14 @@ pub struct HealthWait {
     pub p90_days: Option<f64>,
 }
 
+/// A week's expected sales: each listing's chance of selling, added up, so the count is rarely whole.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HealthSales {
+    pub listing_count: Option<f64>,
+    pub value_amount: String,
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HealthRisk {
@@ -10498,7 +10510,7 @@ pub struct HealthCurrency {
     pub coverage: HealthCoverage,
     pub curve_age: HealthCurveAge,
     pub expected_wait: HealthWait,
-    pub expected_sales: HealthCount,
+    pub expected_sales: HealthSales,
     pub value_at_risk: HealthRisk,
     pub profit_per_day: HealthProfit,
     pub capital_turn: HealthTurn,

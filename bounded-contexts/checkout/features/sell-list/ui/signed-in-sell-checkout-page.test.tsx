@@ -102,8 +102,8 @@ describe("signed-in sell checkout page", () => {
     expect(markup).toContain("Not yet assessed");
     expect(markup).not.toMatch(/needs review|review required|seller account ready/i);
     expect(markup).toContain("Prepare a prepaid label");
-    expect(markup).toContain("Review sale details");
-    expect(markup).not.toContain("Review sale handoff");
+    expect(markup).toContain("Confirm sale");
+    expect(markup).not.toContain("only reviewing");
     expect(markup).toContain(
       "Offers, listings, labels, payout, notifications, and seller history wait until you confirm",
     );

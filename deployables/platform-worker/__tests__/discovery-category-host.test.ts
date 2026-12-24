@@ -10,6 +10,7 @@ import {
   HOST_CASCADE_BUDGET,
   groupHostFingerprint,
   hostCascadeBudget,
+  ProjectionRequestNotRunError,
   type ProjectionBinding,
 } from "@chase-sets/platform-runtime/worker";
 import {
@@ -2366,6 +2367,30 @@ describe("Discovery category host admission", () => {
     }
   });
 
+  it("releases at once when the host did not run the request, and admits the waiting pass", async () => {
+    const { calls, port } = leases();
+    const admission = createHostAdmission(port, "worker-a", { unansweredMs: 60_000 });
+    let fail!: (error: Error) => void;
+    const search = admittedHostPort(
+      socket(() => new Promise((_, reject) => (fail = reject))),
+      admission,
+    );
+    const category = admittedHostPort(
+      socket(async () => ({ kind: "contended" })),
+      admission,
+    );
+    const first = search.run("fp", live());
+    await vi.waitFor(() => expect(fail).toBeTypeOf("function"));
+    let ran = false;
+    const waiting = category.run("fp", live()).then(() => (ran = true));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(ran).toBe(false);
+    fail(new ProjectionRequestNotRunError());
+    await expect(first).rejects.toBeInstanceOf(ProjectionRequestNotRunError);
+    await waiting;
+    expect(calls).toEqual([acquire, "release 1", acquire, "release 2"]);
+  });
+
   it("releases an unanswered admission as soon as the host has exited", async () => {
     const { calls, port } = leases();
     const admission = createHostAdmission(port, "worker-a");
@@ -3953,6 +3978,12 @@ describe("platform-worker category host wiring", () => {
     expect(mainSource.replace(/\s+/gu, "")).toContain(
       "constsharedGroupPumps=sharedGroupDispatches.map(({name,dispatch,host})=>({name,host,pump:startProjectionDispatchPump({dispatch,",
     );
+  });
+
+  it("logs why a pass was not confirmed", () => {
+    const source = mainSource.replace(/\s+/gu, "");
+    expect(source.match(/onFailure:\(failure\)=>\{/gu)).toHaveLength(4);
+    expect(source.match(/\.pass_unconfirmed["`],\.\.\.failure,?\}\)/gu)).toHaveLength(4);
   });
 
   it("stops every dispatcher after the runner loops and before the host", () => {

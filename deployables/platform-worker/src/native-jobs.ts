@@ -1,11 +1,11 @@
 /**
  * The scheduled jobs the native host can run in place of their TypeScript
- * runners, by runner name: the context each works on, and the worker setting that
- * holds its interval or, where its context fixes one, the interval itself. The
- * host's registry is native/src/projections/jobs.rs. A job due every second also
- * has the query that finds a row while anything waits for it: the worker asks it
- * before it takes the host. A job that addresses people also names the worker
- * setting that lists them.
+ * runners, by runner name: the context each works on, any further ones, and the
+ * worker setting that holds its interval or, where the interval is fixed, the
+ * interval itself. The host's registry is native/src/projections/jobs.rs. A job
+ * due every second also has the query that finds a row while anything waits for
+ * it: the worker asks it before it takes the host. A job that addresses people
+ * also names the worker setting that lists them.
  *
  * Both runtimes take the same lease and claim the same schedule row, so while a
  * job moves between them only one runs it for each interval.
@@ -65,6 +65,31 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "pricing",
     intervalKey: "marketRollupsCloserIntervalMs",
   }),
+  // Pricing: queues one evaluation a day of every product with an assigned listing.
+  "pricing.repricing-drift-sweep": Object.freeze({
+    targetContextName: "pricing",
+    intervalKey: "marketRollupsCloserIntervalMs",
+  }),
+  // Pricing: requests each seller's digest of a closed day's repricing and compacts the facts behind it.
+  "pricing.repricing-activity-digest": Object.freeze({
+    targetContextName: "pricing",
+    intervalKey: "marketRollupsCloserIntervalMs",
+  }),
+  // Pricing: grades the forecasts behind each goal version over the cohorts a day closed.
+  "pricing.forecast-grading": Object.freeze({
+    targetContextName: "pricing",
+    intervalKey: "marketRollupsCloserIntervalMs",
+  }),
+  // Pricing: publishes a product's market price again when its sales, the policy or the day changed.
+  "pricing.market-estimates-closer": Object.freeze({
+    targetContextName: "pricing",
+    intervalKey: "marketRollupsCloserIntervalMs",
+  }),
+  // Pricing: builds a product's demand curve again when its evidence or a policy changed.
+  "pricing.demand-curve-closer": Object.freeze({
+    targetContextName: "pricing",
+    intervalKey: "marketRollupsCloserIntervalMs",
+  }),
   // Customer Feedback: tells each owner, and the team, which feedback cases need attention.
   "customer-feedback.attention-digest": Object.freeze({
     targetContextName: "customer-feedback",
@@ -75,6 +100,40 @@ export const NATIVE_JOBS = Object.freeze({
   "platform-operations.support-request-deadline-sweep": Object.freeze({
     targetContextName: "platform-operations",
     intervalKey: "supportRequestDeadlineSweepIntervalMs",
+  }),
+  // Every context and the control plane: deletes the rows each no longer keeps.
+  // It runs hourly, as DEFAULT_RETENTION_SWEEP_RUNNER_INTERVAL_MS has it.
+  "retention-sweeps": Object.freeze({
+    targetContextName: "catalog",
+    furtherContextNames: Object.freeze([
+      "auth",
+      "authenticity",
+      "channels",
+      "checkout",
+      "collections",
+      "commercial-terms",
+      "customer-feedback",
+      "discovery",
+      "fulfillment",
+      "identity",
+      "inventory",
+      "marketplace",
+      "notifications",
+      "ordering",
+      "payments",
+      "platform-operations",
+      "pricing",
+      "public-presence",
+      "settlement",
+    ] as const),
+    intervalMs: 3_600_000,
+  }),
+  // Every context that keeps durable jobs: deletes the ones that ended a week ago, and what
+  // Inventory's imports leave behind. It runs hourly, as createInfrastructureScheduledRunners has it.
+  "durable-jobs.retention": Object.freeze({
+    targetContextName: "catalog",
+    furtherContextNames: Object.freeze(["discovery", "inventory", "pricing", "settlement"] as const),
+    intervalMs: 3_600_000,
   }),
 } as const);
 
@@ -101,6 +160,12 @@ export function validNativeJobRecipients({ name, recipients }: NativeJobSchedule
   return "recipientsKey" in NATIVE_JOBS[name]
     ? recipients !== undefined && recipients.every((id) => id.length > 0 && !id.includes(","))
     : recipients === undefined;
+}
+
+/** The contexts a job works on beyond its target and the control plane, in the order the host attests them. */
+export function nativeJobFurtherContexts(name: NativeJobName): readonly string[] {
+  const job = NATIVE_JOBS[name];
+  return "furtherContextNames" in job ? job.furtherContextNames : [];
 }
 
 /** The host's environment variable for one of a job's settings. */

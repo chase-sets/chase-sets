@@ -27,16 +27,23 @@ import {
 } from "@chase-sets/event-core-postgres";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import type { JsonObject } from "@chase-sets/primitives/json";
-import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
+import {
+  createPostgresPlatformControlPlane,
+  platformControlPlaneSchemaSql,
+} from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import { module as pricingModule } from "../../../index";
+import { insertForecastLedgerEntries } from "./queries";
 
 const name = "pricing_forecast_ledger_runner_parity";
 const identity = "pricing-forecast-ledger-projection";
 const key = identity + ":pricing:v1";
 const leaseName = "projection-group:pricing." + identity;
 const eventTypes = ["pricing.repricing-policy.evaluated"];
+const grading = "pricing.forecast-grading";
+const gradingIntervalMs = 300_000;
+const dayMs = 86_400_000;
 
 const roles = [
   "forecast_ledger_source_reader",
@@ -139,25 +146,45 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
     "GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO forecast_ledger_source_reader",
   );
   // A pass only inserts entries; replay-only recovery truncates nothing.
-  // The reset clears the subscription's ledger, checkpoint and marker.
+  // The reset clears the subscription's ledger, checkpoint and marker. The
+  // grading reads sales and stock, replaces its grades and appends its facts.
   await native.query(`GRANT SELECT,INSERT ON pricing_forecast_ledger_entries TO forecast_ledger_target_writer;
+        GRANT SELECT ON pricing_market_listing_inputs,pricing_market_trades,pricing_own_sale_observations,platform_policy_documents TO forecast_ledger_target_writer;
+        GRANT SELECT,INSERT,DELETE ON pricing_forecast_grades TO forecast_ledger_target_writer;
+        GRANT SELECT,INSERT,UPDATE ON pricing_forecast_grading_inputs,event_store_streams TO forecast_ledger_target_writer;
+        GRANT SELECT,INSERT ON event_store_events TO forecast_ledger_target_writer;
+        GRANT USAGE,SELECT ON SEQUENCE event_store_events_global_position_seq TO forecast_ledger_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_cascade_progress TO forecast_ledger_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_poison_events,event_projection_blocked_streams TO forecast_ledger_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO forecast_ledger_target_writer`);
-  await control.query(
-    "GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO forecast_ledger_lease_writer",
-  );
+  await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO forecast_ledger_lease_writer;
+        GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO forecast_ledger_lease_writer`);
   return { source, native, control, inc, otherControl, passwords };
 }
 
+const pricing = (target: PgTransactionalPool) =>
+  pricingModule.createServices(createProjectionAwarePool(target), {
+    commercialTermsResolver: createNoopCommercialTermsResolver(),
+    channelConnectionIdentityReader: { resolve: async () => null },
+  });
+/** The worker's own scheduled runner of the forecast grading, over this target and control plane. */
+function incumbentGrading(target: PgTransactionalPool, control: PgTransactionalPool) {
+  const runners = pricingModule.workerJobFactories
+    .createPricingMaintenanceRunners({
+      services: { pricing: pricing(target) },
+      config: { marketRollupsCloserIntervalMs: gradingIntervalMs },
+      controlPlane: createPostgresPlatformControlPlane(control),
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+    } as never)
+    .filter((runner) => runner.name === grading);
+  expect(runners.map(({ kind, leaseName }) => ({ kind, leaseName }))).toEqual([{ kind: "job", leaseName: undefined }]);
+  return runners[0]!;
+}
 // The worker builds Pricing's own forecast ledger subscription from its
 // handler set; the runner reads its source from a separate schema here so the
 // native side can hold a read-only source role.
 function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
-  const services = pricingModule.createServices(createProjectionAwarePool(target), {
-    commercialTermsResolver: createNoopCommercialTermsResolver(),
-    channelConnectionIdentityReader: { resolve: async () => null },
-  });
+  const services = pricing(target);
   const sets = pricingModule.projectionHandlerSets!(services).filter((s) => s.projectionName === identity);
   expect(sets).toHaveLength(1);
   const set = sets[0]!;
@@ -208,10 +235,15 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
   return { runner, group: group! };
 }
 
-async function leased<T>(control: PgQueryable, owner: string, work: (context: ProjectionRunContext) => Promise<T>) {
+async function leased<T>(
+  control: PgQueryable,
+  owner: string,
+  work: (context: ProjectionRunContext) => Promise<T>,
+  lease = leaseName,
+) {
   const result = await tryRunWithRenewedLease(
     createPostgresWorkerLeasePort(control),
-    { leaseName, ownerId: owner, ttlMs: 20000, renewIntervalMs: 1500 },
+    { leaseName: lease, ownerId: owner, ttlMs: 20000, renewIntervalMs: 1500 },
     work,
   );
   if (!result.acquired) throw new Error("incumbent could not acquire the forecast ledger lease");
@@ -276,7 +308,40 @@ async function generation(db: PgQueryable) {
   ).rows[0];
 }
 
-type ProbeInput = { step?: "recover" | "rebuild"; retry?: string };
+const all = async (db: PgQueryable, sql: string) => (await db.query<Record<string, unknown>>(sql)).rows;
+/** Both runtimes take their powers from different libraries, which differ in the last bits. */
+const rounded = (value: unknown): unknown => {
+  if (typeof value === "number") return Number(value.toPrecision(12));
+  if (Array.isArray(value)) return value.map(rounded);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([member, of]) => [member, rounded(of)]));
+};
+// What the grading keeps and records. Times are the pass's own, so each is
+// compared with its neighbours.
+async function grades(db: PgQueryable) {
+  const recent = (column: string) => `${column} BETWEEN now()-interval '30 minutes' AND now() AS ${column}`;
+  return rounded({
+    inputs: await all(
+      db,
+      `SELECT goal_id,goal_version,role,closed_on::text,rules_version,input_version,${recent("graded_at")},${recent("checked_at")}
+        FROM pricing_forecast_grading_inputs ORDER BY 1,2,3,4`,
+    ),
+    grades: await all(
+      db,
+      `SELECT goal_id,goal_version,role,forecast_kind,model,horizon_days,closed_on::text,rules_version,input_version,grade,${recent("graded_at")}
+        FROM pricing_forecast_grades ORDER BY 1,2,3,4,5,6,7`,
+    ),
+    facts: await all(
+      db,
+      `SELECT to_jsonb(e)-'event_id'-'occurred_at'-'recorded_at'-'payload' AS event,payload-'gradedAt' AS payload,
+        event_id LIKE 'evt\\_%' AS own_id,(payload->>'gradedAt')::timestamptz=occurred_at AS graded,${recent("occurred_at")},${recent("recorded_at")}
+        FROM event_store_events e ORDER BY global_position`,
+    ),
+    streams: await all(db, "SELECT stream_id,current_version FROM event_store_streams ORDER BY 1"),
+  });
+}
+
+type ProbeInput = { step?: "recover" | "rebuild"; retry?: string; grading?: number };
 
 /** The file the managed client trusts under RUNNER_TEMP in CI mode. */
 const fixtureCaPath = (dir: string) => join(dir, "digitalocean-managed-postgres-ca.pem");
@@ -343,7 +408,7 @@ async function withProbe(
 
 const config = configuration();
 it.skipIf(!config)(
-  "replays stored repricing evaluations natively into the Forecast Ledger with the incumbent's rows, ledger, quarantine, replay and handback",
+  "replays stored repricing evaluations natively into the Forecast Ledger and grades its forecasts with the incumbent's rows, ledger, quarantine, grades, facts, replay and handback",
   async () => {
     if (!config) throw new Error("missing forecast ledger fixture");
     const pools = createMultiContextTestPools({ admin: config.url.href });
@@ -628,6 +693,237 @@ it.skipIf(!config)(
         expect(await rows(native)).toEqual(await rows(inc));
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
         console.info("e: replay with blocked streams settles the same on both");
+
+        // The scheduled grading of the ledger's forecasts, over entries, sales
+        // and stock of its own on each side.
+        const onBoth = async (sql: string, values: readonly unknown[] = []) => {
+          for (const db of [native, inc]) await db.query(sql, values);
+        };
+        const midnight = Math.floor(Date.now() / dayMs) * dayMs;
+        const back = (days: number) => new Date(midnight - days * dayMs).toISOString();
+        const days = (first: number, last: number) => Array.from({ length: first - last + 1 }, (_, i) => first - i);
+        type Entry = Parameters<typeof insertForecastLedgerEntries>[1][number];
+        let position = 100;
+        const add = async (
+          listingId: string,
+          on: readonly number[],
+          forecasts: unknown,
+          scope: Pick<Entry, "goalVersion" | "role"> = { goalVersion: 1, role: "incumbent" },
+          quantity: number | null = 1,
+          sides = [native, inc],
+        ) => {
+          position += 1;
+          for (const db of sides)
+            await insertForecastLedgerEntries(
+              db,
+              on.map((day) => ({
+                entryId: `w_${day}:${listingId}:${scope.role}:g_w@${scope.goalVersion}`,
+                evaluationId: `w_${day}`,
+                sellerAccountId: "acc_w",
+                catalogItemId: "ci_w",
+                productId: "p_w",
+                listingId,
+                goalId: "g_w",
+                ...scope,
+                curveVersion: 1,
+                priceAmount: "5.00",
+                quantity,
+                pricedAt: back(day),
+                forecasts: forecasts as Entry["forecasts"],
+              })),
+              String(position),
+            );
+        };
+        const ownSale = (id: string, item: string, daysAgo: number, applied = 1) =>
+          onBoth(
+            `INSERT INTO pricing_own_sale_observations
+              (sale_event_id,seller_account_id,inventory_item_id,catalog_catalog_item_id,product_id,source,offline_channel,applied_quantity,recorded_at,updated_at)
+              VALUES ($1,'acc_w',$2,'ci_w','p_w','offline','in-store',$3,$4,$4)`,
+            [id, item, applied, back(daysAgo)],
+          );
+        const graded = async (db = inc, c = otherControl) => {
+          const started = () => all(c, "SELECT last_started_at::text FROM platform_scheduled_runners");
+          const before = JSON.stringify(await started());
+          const run = () => incumbentGrading(db, c).runOnce({} as never);
+          try {
+            const { processed } = await leased(c, "grading-incumbent", run, "job:" + grading);
+            return JSON.stringify(await started()) === before ? "not due" : String(processed);
+          } catch {
+            return "threw";
+          }
+        };
+        const stored = async (db: PgQueryable) => {
+          const [counts] = await all(
+            db,
+            `SELECT (SELECT count(*) FROM pricing_forecast_grades) AS grades,
+              (SELECT count(*) FROM event_store_events WHERE event_type='pricing.forecast.graded') AS facts`,
+          );
+          return `grades ${counts!.grades} facts ${counts!.facts}`;
+        };
+        const gradingParity = async () => {
+          expect(await grades(native)).toEqual(await grades(inc));
+          const schedules = (db: PgQueryable) =>
+            all(
+              db,
+              `SELECT runner_name,interval_ms,next_run_at-last_started_at=interval_ms*interval '1 millisecond' AS on_interval
+                FROM platform_scheduled_runners ORDER BY 1`,
+            );
+          expect(await schedules(control)).toEqual(await schedules(otherControl));
+        };
+        const comeDue = async () => {
+          for (const c of [control, otherControl])
+            await c.query("UPDATE platform_scheduled_runners SET next_run_at=now()");
+        };
+        /** As if every scope was last checked more than an hour ago. */
+        const age = () =>
+          onBoth("UPDATE pricing_forecast_grading_inputs SET checked_at=checked_at-interval '61 minutes'");
+        const gradeNatively = () => probe({ grading: gradingIntervalMs });
+        const passes = async (tag: string) => {
+          await comeDue();
+          note(tag, [await gradeNatively(), await graded(), await stored(native)].join(" | "));
+          await gradingParity();
+        };
+        const members = async () =>
+          JSON.stringify(
+            (
+              await all(
+                native,
+                `SELECT concat_ws(' ',role,'v'||goal_version,forecast_kind,model,horizon_days||'d',grade->>'count') AS cohort,
+                  round((grade->>'count')::numeric*(grade->>'soldShare')::numeric) AS sold
+                  FROM pricing_forecast_grades ORDER BY role,goal_version,forecast_kind,model,horizon_days`,
+              )
+            ).map((row) => `${row.cohort}/${row.sold}`),
+          );
+        const dials = async (value?: unknown) => {
+          await onBoth("DELETE FROM platform_policy_documents");
+          if (value !== undefined)
+            await onBoth(
+              `INSERT INTO platform_policy_documents (document_id,policy_key,context_name,schema_summary,status,value,effective_from,created_at,updated_at)
+                VALUES ('dials','pricing.forecast-ledger','pricing','fixture','active',$1::text::jsonb,'2026-12-01Z','2026-12-01Z','2026-12-01Z')`,
+              [JSON.stringify(value)],
+            );
+        };
+
+        await onBoth("DELETE FROM pricing_forecast_ledger_entries");
+        // Twelve listings priced for six weeks, more than a cohort's deciles,
+        // half of them under a second kind whose model needs quoting. Of
+        // these 01 sells on the tape, 02's trade was refunded, 03 sells
+        // offline, 04's offline sale applied to nothing and 05 sells after the
+        // longest horizon. 13 stops being priced in stock, 14 out of stock
+        // within the grace of the longest horizon only, 15 changes model
+        // midway, 16 has no traced quantity, 17 starts out of stock, 18
+        // records no forecast it was priced on and 19 was never listed.
+        const listings = days(18, 1).map((n) => "lst_w" + String(19 - n).padStart(2, "0"));
+        const out = new Set(["lst_w14"]);
+        await onBoth(
+          `INSERT INTO pricing_market_listing_inputs
+            (listing_id,seller_account_id,inventory_item_id,catalog_catalog_item_id,product_id,price_amount,price_currency_code,quantity_cap,status,updated_at,last_stream_version)
+            SELECT listing_id,'acc_w','inv_'||listing_id,'ci_w','p_w',5,'USD',cap,status,now(),1
+            FROM unnest($1::text[],$2::integer[],$3::text[]) AS listing(listing_id,cap,status)`,
+          [
+            listings,
+            listings.map((listing) => (out.has(listing) ? 0 : 1)),
+            listings.map((listing) => (out.has(listing) ? "withdrawn" : "active")),
+          ],
+        );
+        for (const [index, listing] of listings.slice(0, 12).entries())
+          await add(listing, days(42, 1), {
+            curve: { medianSellDays: 3.7 * (index + 1), model: "builder-v1" },
+            ...(index % 2 === 0
+              ? { "buyer-choice": { medianSellDays: 40 / (index + 3), model: 'cohort "é", 1' } }
+              : {}),
+          });
+        const curve = (medianSellDays: number, model = "builder-v1") => ({ curve: { medianSellDays, model } });
+        await add("lst_w13", days(42, 35), curve(9));
+        await add("lst_w14", days(42, 17), curve(11.5));
+        await add("lst_w15", days(42, 24), curve(20));
+        await add("lst_w15", days(23, 1), curve(21, "builder-v2"));
+        await add("lst_w16", days(42, 1), curve(10), undefined, null);
+        await add("lst_w17", days(42, 30), curve(6), undefined, 0);
+        await add("lst_w17", days(29, 1), curve(6));
+        await add("lst_w18", days(42, 1), {});
+        await add("lst_w19", days(42, 1), curve(33));
+        const shadowed = { goalVersion: 2, role: "shadow" as const };
+        await add("lst_w01", days(42, 1), curve(12.25), shadowed);
+        await add("lst_w02", days(42, 20), curve(80), shadowed);
+        // An entry of today and one from before the window are not read.
+        await add("lst_w03", [0, 57], curve(1), { goalVersion: 3, role: "incumbent" });
+        await onBoth(
+          `INSERT INTO pricing_market_trades
+            (order_id,line_id,inventory_item_id,seller_account_id,buyer_account_id,catalog_catalog_item_id,product_id,unit_price_amount,currency_code,quantity,sale_channel,sold_at,excluded,exclusion_reason,updated_at)
+            VALUES ('ord_1','line_1','inv_lst_w01','acc_w','acc_b','ci_w','p_w',5,'USD',1,'listing',$1,false,NULL,$1),
+              ('ord_2','line_1','inv_lst_w02','acc_w','acc_b','ci_w','p_w',5,'USD',1,'listing',$1,true,'refunded',$1)`,
+          [back(30)],
+        );
+        await ownSale("sale_3", "inv_lst_w03", 20);
+        await ownSale("sale_4", "inv_lst_w04", 20, 0);
+        await ownSale("sale_5", "inv_lst_w05", 2);
+
+        const contended = async () => note("w-contended", await gradeNatively());
+        await leased(control, "another-worker", contended, "job:" + grading);
+        await passes("w-first");
+        note("w-members", await members());
+        note("w-waits", [await gradeNatively(), await graded()].join(" | "));
+
+        // Within the hour nothing is read again, whatever changed; after it an
+        // unchanged scope is only checked, and a sale regrades its own scope.
+        await ownSale("sale_6", "inv_lst_w06", 25);
+        await passes("w-hour");
+        await age();
+        await passes("w-sale");
+        await age();
+        await passes("w-unchanged");
+        await onBoth("UPDATE pricing_market_listing_inputs SET quantity_cap=0 WHERE listing_id='lst_w13'");
+        await age();
+        await passes("w-stock");
+
+        // Changed rules regrade at once; dials the policy refuses end the pass.
+        await dials({ graceDays: 0, horizonsDays: [7, 28], adoptionHorizonDays: 28 });
+        await passes("w-rules");
+        note("w-rules-members", await members());
+        await dials({ graceDays: 14 });
+        await passes("w-refused");
+        await dials();
+        await passes("w-launch-again");
+
+        // The facts were recorded and the pass ended before the cache moved:
+        // the grades come back and no fact is recorded twice.
+        for (const table of ["pricing_forecast_grades", "pricing_forecast_grading_inputs"])
+          await onBoth("DELETE FROM " + table);
+        await passes("w-recorded-already");
+
+        // During a handover one of the two runs each interval, and each goes
+        // on from what the other recorded.
+        await ownSale("sale_7", "inv_lst_w07", 25);
+        await age();
+        await comeDue();
+        note("w-handed-over", [await graded(native, control), await gradeNatively(), await graded()].join(" | "));
+        await gradingParity();
+        // The native side now holds facts the incumbent recorded.
+        for (const table of ["pricing_forecast_grades", "pricing_forecast_grading_inputs"])
+          await onBoth("DELETE FROM " + table);
+        await passes("w-recorded-by-the-other");
+        await ownSale("sale_8", "inv_lst_w08", 25);
+        await age();
+        await comeDue();
+        note("w-handed-back", [await gradeNatively(), await graded(native, control), await graded()].join(" | "));
+        await gradingParity();
+
+        // An entry whose forecast has no days joins no cohort on either side.
+        await add("lst_w20", [40], { curve: { model: "builder-v1" } });
+        await age();
+        await passes("w-no-days");
+
+        // A forecast without a model ends the native pass before it writes
+        // anything for the scope, and the scope after it is not graded. The
+        // incumbent records a fact for it that its cache then refuses.
+        await add("lst_w21", [40], { curve: { medianSellDays: 5 } }, undefined, 1, [native]);
+        await native.query("UPDATE pricing_forecast_grading_inputs SET rules_version='another'");
+        const waiting = await grades(native);
+        await comeDue();
+        note("w-no-model", await gradeNatively());
+        expect(await grades(native)).toEqual(waiting);
+        console.info("w: the forecast grading");
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each receipt is checkpoint and processed count; a refused page is a stall.
@@ -673,4 +969,25 @@ const RECEIPTS = [
   "e-steps=reset,recovery database error",
   "e-incumbent=Projection group 'pricing.pricing-forecast-ledger-projection' cannot complete rebuild with blocked streams.",
   'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+  // Due, ran and graded natively, how many the incumbent graded, and what is stored.
+  "w-contended=contended",
+  "w-first=ran 2 2 2 | 2 | grades 11 facts 11",
+  // Each cohort, its size and how many of it sold.
+  'w-members=["incumbent v1 buyer-choice cohort \\"é\\", 1 14d 6/1","incumbent v1 buyer-choice cohort \\"é\\", 1 21d 6/1","incumbent v1 buyer-choice cohort \\"é\\", 1 28d 6/2","incumbent v1 curve builder-v1 14d 16/2","incumbent v1 curve builder-v1 21d 16/1","incumbent v1 curve builder-v1 28d 16/3","incumbent v1 curve builder-v2 14d 1/0","incumbent v1 curve builder-v2 21d 1/0","shadow v2 curve builder-v1 14d 1/0","shadow v2 curve builder-v1 21d 2/1","shadow v2 curve builder-v1 28d 1/1"]',
+  "w-waits=not due | not due",
+  "w-hour=ran 2 2 0 | 0 | grades 11 facts 11",
+  "w-sale=ran 2 2 1 | 1 | grades 11 facts 19",
+  "w-unchanged=ran 2 2 0 | 0 | grades 11 facts 19",
+  "w-stock=ran 2 2 1 | 1 | grades 11 facts 27",
+  "w-rules=ran 2 2 2 | 2 | grades 7 facts 34",
+  'w-rules-members=["incumbent v1 buyer-choice cohort \\"é\\", 1 7d 6/0","incumbent v1 buyer-choice cohort \\"é\\", 1 28d 6/2","incumbent v1 curve builder-v1 7d 14/0","incumbent v1 curve builder-v1 28d 17/5","incumbent v1 curve builder-v2 7d 1/0","shadow v2 curve builder-v1 7d 1/0","shadow v2 curve builder-v1 28d 1/1"]',
+  "w-refused=grading refused | threw | grades 7 facts 34",
+  // These inputs were graded under the launch rules before.
+  "w-launch-again=ran 2 2 2 | 2 | grades 11 facts 34",
+  "w-recorded-already=ran 2 2 2 | 2 | grades 11 facts 34",
+  "w-handed-over=1 | not due | 1",
+  "w-recorded-by-the-other=ran 2 2 2 | 2 | grades 11 facts 42",
+  "w-handed-back=ran 2 2 1 | not due | 1",
+  "w-no-days=ran 2 2 1 | 1 | grades 11 facts 58",
+  "w-no-model=grading refused",
 ];

@@ -651,6 +651,9 @@ async function panels(width, theme) {
     ["unlisted", "unlisted_ready", unlisted],
     ["unlisted-done", "unlisted_done", unlisted],
     ["unlisted-banner", "unlisted_new", "/account/inventory"],
+    ["desk", "banker", "/account/desk"],
+    ["desk-empty", "empty_shop", "/account/desk"],
+    ["desk-error", "lookout", "/account/desk"],
   ]) {
     await context.addCookies([
       { name: "chase_sets_session", value: session, url: origin },

@@ -192,7 +192,7 @@ export const discoveryEnglishTranslations = {
   "discovery.features.search.ui.searchPage.add.eligible.products": "Add eligible products",
   "discovery.features.search.ui.searchPage.add.matching.to.cart": "Add matching products to Buy Cart",
   "discovery.features.search.ui.searchPage.dimension.facet.description":
-    "Narrow by product options available on matching items.",
+    "Narrow by the product options these items come in.",
   "discovery.features.search.ui.searchPage.bulk.added.description": "{failed} products could not be added.",
   "discovery.features.search.ui.searchPage.bulk.added.summary": "{added} added, {merged} merged",
   "discovery.features.search.ui.searchPage.bulk.added.title": "Buy Cart updated",
@@ -209,9 +209,10 @@ export const discoveryEnglishTranslations = {
   "discovery.features.search.ui.searchPage.close": "Close",
   "discovery.features.search.ui.searchPage.dynamic.filter.label": "{facet}: {value}",
   "discovery.features.search.ui.searchPage.english": "English",
-  "discovery.features.search.ui.searchPage.error": "Error",
+  "discovery.features.search.ui.searchPage.results.error.title": "Search results didn't load",
   "discovery.features.search.ui.searchPage.results.error.description":
-    "Search results could not load. Try again in a moment.",
+    "Your search and filters are unchanged. Try again in a moment.",
+  "discovery.features.search.ui.searchPage.results.error.retry": "Try again",
   "discovery.features.search.ui.searchPage.any.market.activity": "Any market activity",
   "discovery.features.search.ui.searchPage.facet.choices": "{facet} choices",
   "discovery.features.search.ui.searchPage.facet.option.search.empty": "No matching {facet} options",
@@ -219,17 +220,13 @@ export const discoveryEnglishTranslations = {
   "discovery.features.search.ui.searchPage.facet.option.search.placeholder": "Find {facet} option",
   "discovery.features.search.ui.searchPage.facet.option.show.less": "Show less",
   "discovery.features.search.ui.searchPage.facet.option.show.more": "Show more",
-  "discovery.features.search.ui.searchPage.field.facet.description": "Narrow by catalog attributes on matching items.",
-  "discovery.features.search.ui.searchPage.reference.facet.description":
-    "Narrow by rich catalog references on matching items.",
+  "discovery.features.search.ui.searchPage.field.facet.description": "Narrow by item details.",
+  "discovery.features.search.ui.searchPage.reference.facet.description": "Narrow by details these items share.",
   "discovery.features.search.ui.searchPage.filters": "Filters",
   "discovery.features.search.ui.searchPage.find.cards.comics.figures.sneakers.and": "Find trading cards worth chasing.",
-  "discovery.features.search.ui.searchPage.get.alerts.when.supply.matches":
-    "Get alerted when active supply matches this search.",
   "discovery.features.search.ui.searchPage.japanese": "Japanese",
   "discovery.features.search.ui.searchPage.in.stock": "In stock",
-  "discovery.features.search.ui.searchPage.in.stock.description":
-    "Show only items with buyer-visible quantity available now.",
+  "discovery.features.search.ui.searchPage.in.stock.description": "Show only items you can buy now.",
   "discovery.features.search.ui.searchPage.language": "Language",
   "discovery.features.search.ui.searchPage.language.filter.label": "Language: {language}",
   "discovery.features.search.ui.searchPage.load.more.error.description":
@@ -243,7 +240,7 @@ export const discoveryEnglishTranslations = {
   "discovery.features.search.ui.searchPage.market.only.2": "Market Only",
   "discovery.features.search.ui.searchPage.market.activity": "Market activity",
   "discovery.features.search.ui.searchPage.market.activity.description":
-    "Show only items with matching listings or offer demand.",
+    "Show only items with listings or open offers.",
   "discovery.features.search.ui.searchPage.market.activity.filter.label": "Market: {marketActivity}",
   "discovery.features.search.ui.searchPage.marketplace": "Marketplace",
   "discovery.features.search.ui.searchPage.marketplace.search": "Marketplace search",
@@ -262,15 +259,14 @@ export const discoveryEnglishTranslations = {
   "discovery.features.search.ui.searchPage.interpretation.applied": "Filters applied from your search: {filters}",
   "discovery.features.search.ui.searchPage.interpretation.dismiss": "Dismiss",
   "discovery.features.search.ui.searchPage.closest.matches.semantic.only":
-    "No text matches were found. These related items are ranked by semantic similarity.",
+    "Nothing matches those exact words. These items are related.",
   "discovery.features.search.ui.searchPage.closest.matches.with.lexicalOne":
-    "{count} text match appears first, followed by related items ranked by semantic similarity.",
+    "{count} item matches your words, followed by related items.",
   "discovery.features.search.ui.searchPage.closest.matches.with.lexicalOther":
-    "{count} text matches appear first, followed by related items ranked by semantic similarity.",
-  "discovery.features.search.ui.searchPage.mobile.categories.description":
-    "Pick a category without leaving the result list.",
+    "{count} items match your words, followed by related items.",
+  "discovery.features.search.ui.searchPage.mobile.categories.description": "Pick a category to narrow the results.",
   "discovery.features.search.ui.searchPage.mobile.filters.description":
-    "Refine results by category, price, availability, language, fields, and dimensions.",
+    "Narrow by category, price, availability, language and item details.",
   "discovery.features.search.ui.searchPage.mobile.language.description": "Limit results to a catalog language.",
   "discovery.features.search.ui.searchPage.newest": "Newest",
   "discovery.features.search.ui.searchPage.no.active.listings": "No active listings",
@@ -298,18 +294,25 @@ export const discoveryEnglishTranslations = {
   "discovery.features.search.ui.searchPage.open.filters": "Open filters",
   "discovery.features.search.ui.searchPage.search.catalog.items": "Search catalog items...",
   "discovery.features.search.ui.searchPage.search.filter.label": "Search: {search}",
-  "discovery.features.search.ui.searchPage.saved.search.recovery.description":
-    "We'll alert you when matching items are listed. Clearing filters won't lose this search.",
-  "discovery.features.search.ui.searchPage.saved.search.recovery.title": "Save this search",
-  "discovery.features.search.ui.searchPage.search.live.supply.compare.active.markets":
-    "Search live supply, compare active markets, and move from discovery to item detail with buyer confidence built in.",
+  "discovery.features.search.ui.searchPage.start.eyebrow": "Start here",
+  "discovery.features.search.ui.searchPage.start.title": "What brings you here?",
+  "discovery.features.search.ui.searchPage.start.description": "Buy, sell, or wait for the right price.",
+  "discovery.features.search.ui.searchPage.start.buy.title": "Buy",
+  "discovery.features.search.ui.searchPage.start.buy.description": "See items sellers have listed now.",
+  "discovery.features.search.ui.searchPage.start.buy.action": "Browse listings",
+  "discovery.features.search.ui.searchPage.start.sell.title": "Sell",
+  "discovery.features.search.ui.searchPage.start.sell.description": "See items buyers have open offers on.",
+  "discovery.features.search.ui.searchPage.start.sell.action": "Browse offers",
+  "discovery.features.search.ui.searchPage.start.watch.title": "Watch",
+  "discovery.features.search.ui.searchPage.watch.description":
+    "Choose Watch on an item to hear when a listing meets your price.",
+  "discovery.features.search.ui.searchPage.watch.alerts": "Your alerts",
+  "discovery.features.search.ui.searchPage.watch.prompt": "Waiting for a better price?",
   "discovery.features.search.ui.searchPage.search.pikachu.spider.man.jordan.vintage":
     "Search Charizard, Black Lotus, Dark Magician, Luffy...",
   "discovery.features.search.ui.searchPage.searching": "Searching...",
   "discovery.features.search.ui.searchPage.updating.results": "Updating results...",
   "discovery.features.search.ui.searchPage.selected.facet.values": "{count} selected",
-  "discovery.features.search.ui.searchPage.save.search": "Save search",
-  "discovery.features.search.ui.searchPage.save.this.search": "Save this search",
   "discovery.features.search.ui.searchPage.show.results": "Show results",
   "discovery.features.search.ui.searchPage.sort": "Sort",
   "discovery.features.search.ui.searchPage.sort.filter.label": "Sort: {sort}",
@@ -319,7 +322,7 @@ export const discoveryEnglishTranslations = {
   "discovery.features.search.ui.searchPage.title.a.z": "Title A-Z",
   "discovery.features.search.ui.searchPage.title.z.a": "Title Z-A",
   "discovery.features.search.ui.searchPage.try.adjusting.your.search.or.filters":
-    "Try adjusting your search or filters.",
+    "Check the spelling, use fewer words or remove a filter.",
   "discovery.features.search.ui.searchPage.verified.supply": "Verified supply",
   "discovery.features.search.ui.searchPage.verified.supply.transparent.pricing.and.item":
     "Verified supply, transparent pricing, and item-level market history help buyers move with confidence.",
@@ -360,7 +363,7 @@ export const discoveryEnglishTranslations = {
   "discovery.routes.itemDetail.best.available.price": "Best available price",
   "discovery.routes.itemDetail.best.offer.heading": "Best offer",
   "discovery.routes.itemDetail.browse.the.chase.sets.marketplace.with":
-    "Browse the Chase Sets marketplace with server-rendered discovery results and item detail pages.",
+    "Browse trading cards, graded cards and sealed products on Chase Sets, and compare listings and open offers.",
   "discovery.routes.itemDetail.buy": "Buy",
   "discovery.routes.itemDetail.buy.alert.action.description":
     "Get notified when matching supply appears at or below your target.",
@@ -646,7 +649,7 @@ export const discoveryEnglishTranslations = {
   "discovery.routes.publicAccount.this.account.is.not.available.right": "This account is not available right now.",
   "discovery.routes.publicAccount.view.listing": "View listing",
   "discovery.routes.search.browse.the.chase.sets.marketplace.with":
-    "Browse the Chase Sets marketplace with server-rendered discovery results and item detail pages.",
+    "Browse trading cards, graded cards and sealed products on Chase Sets, and compare listings and open offers.",
   "discovery.routes.search.marketplace.search": "Marketplace Search",
   "discovery.routes.search.unsupported.search.action": "Unsupported search action.",
   "discovery.support.shellSupport.layout.chase.sets": "Chase Sets",
@@ -693,8 +696,6 @@ export const discoveryEnglishTranslations = {
   "discovery.features.search.ui.searchPage.no.active.sellers.yet": "No active sellers yet",
   "discovery.features.search.ui.searchPage.offer.or.list.yours": "Offer or list yours",
   "discovery.features.search.ui.searchPage.offers.open": "Offers open",
-  "discovery.features.search.ui.searchPage.save.search.to.watch.new.supply":
-    "Save or revisit this market when verified supply appears.",
   "discovery.features.search.ui.searchPage.supply.wanted": "Supply wanted",
   "discovery.features.search.ui.searchPage.verified.marketplace.sellers": "Verified marketplace sellers",
   "discovery.features.search.ui.searchPage.view.details": "View details",
@@ -1003,7 +1004,7 @@ export const discoveryEnglishTranslations = {
     "We could not load sales history right now. Try again shortly.",
   "discovery.features.itemDetail.ui.itemDetailPage.sales": "Sales",
   "discovery.features.itemDetail.ui.itemDetailPage.no.additional.details": "No additional item details are available.",
-  "discovery.features.search.ui.searchPage.default.product.image": "Default product image",
+  "discovery.features.search.ui.searchPage.default.product.image": "No image yet",
   "discovery.features.search.ui.searchPage.desktop.search.filters": "Desktop search filters",
   "discovery.features.search.ui.searchPage.view.details.for": "View details for {title}",
   "discovery.features.search.ui.searchPage.save": "Save",

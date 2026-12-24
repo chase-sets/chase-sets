@@ -277,7 +277,7 @@ fn snapshot(policy: &Policy, letter: &[&str], signature: &[&str], subtotal: f64)
         "signatureReasons": signature,
         "insuranceRequired": insured,
         "insuranceReasons": insurance,
-        "insuredValueAmount": insured.then(|| to_fixed_2(subtotal)),
+        "insuredValueAmount": insured.then(|| js::to_fixed_2(subtotal)),
         "shippingEvidenceTier": tier,
     })
 }
@@ -394,22 +394,6 @@ pub fn money(text: &str) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// `Number.prototype.toFixed(2)` of a value at or over a threshold: the exact
-/// binary value, ties away from zero, and plain `ToString` from 1e21.
-fn to_fixed_2(value: f64) -> String {
-    if value.abs() >= 1e21 {
-        return ryu_js::Buffer::new().format_finite(value).to_owned();
-    }
-    // Rust formats the exact value too, but rounds a tie to even. A tie is an
-    // odd multiple of 1/8, so its cents never carry.
-    if (value * 8.0).abs() % 2.0 != 1.0 {
-        return format!("{value:.2}");
-    }
-    let sign = if value < 0.0 { "-" } else { "" };
-    let (whole, cents) = (value.abs().trunc(), (value.abs().fract() * 100.0).ceil());
-    format!("{sign}{whole:.0}.{cents:02.0}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -433,22 +417,6 @@ mod tests {
             ("1e999", 0.0),
         ] {
             assert_eq!(money(text), value, "{text}");
-        }
-    }
-
-    #[test]
-    fn a_tie_rounds_away_from_zero() {
-        for (value, text) in [
-            (500.0, "500.00"),
-            (500.125, "500.13"),
-            (500.375, "500.38"),
-            (500.25, "500.25"),
-            (1.005, "1.00"),
-            (612.4, "612.40"),
-            (-1.125, "-1.13"),
-            (1e21, "1e+21"),
-        ] {
-            assert_eq!(to_fixed_2(value), text);
         }
     }
 }
