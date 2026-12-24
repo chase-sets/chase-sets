@@ -27,7 +27,7 @@ use std::{
 const BATCH: i64 = 100;
 /// No operation starts later in a pass than this.
 pub(crate) const STARTING: Duration = Duration::from_secs(3);
-/// Nothing is marked as being asked for later in a pass than this, so that a slow
+/// A pass starts to mark nothing as being asked for later than this, so that a slow
 /// database spends its time before the carrier is asked and not after.
 pub(crate) const ASKING: Duration = Duration::from_secs(5);
 /// How long one attempt to store the carrier's answer may take: four round trips, each
@@ -35,6 +35,9 @@ pub(crate) const ASKING: Duration = Duration::from_secs(5);
 pub(crate) const STORING: Duration = Duration::from_secs(8);
 /// How long an attempt that the database refused is left alone.
 const AGAIN: Duration = Duration::from_millis(500);
+/// What the pass's own limit has already run when its steps begin, and the network's
+/// share. The last attempt to store an answer ends by itself and is not cut off.
+const MARGIN: Duration = Duration::from_secs(2);
 /// How long an operation is claimed for. The incumbent's minute is only a little more
 /// than a purchase may take, and a label bought under a lapsed claim is not recorded.
 pub(crate) const CLAIM_SECONDS: i32 = 120;
@@ -217,7 +220,11 @@ async fn settle(steps: &mut Steps<'_>, easypost: &EasyPost, of: &Locator) -> Res
     let taken = steps.on(FULFILLMENT, async |handler: &mut Handler<'_>| {
         take(handler, easypost, of, &at, asked_by).await
     });
-    let mut next = taken.await?;
+    let mut next = match taken.await {
+        // Rolled back, so nothing is asked and its next turn comes.
+        Err(Error::Unsettled) => return Err(Fault::Failed("too-late-to-ask".into())),
+        taken => taken?,
+    };
     if let Next::Ask(claim) = next {
         next = Next::Record(ask(steps, easypost, claim).await?);
     }
@@ -236,7 +243,7 @@ async fn settle(steps: &mut Steps<'_>, easypost: &EasyPost, of: &Locator) -> Res
 }
 
 /// Reads an operation and its shipment, and claims what can go on. A reservation that
-/// cannot be marked as being asked for by `asked_by` stays as it was.
+/// that is not reached by `asked_by` stays as it was (`Error::Unsettled`).
 async fn take<'a>(
     handler: &mut Handler<'_>,
     easypost: &EasyPost,
@@ -317,7 +324,7 @@ async fn take<'a>(
             completed: Some(at),
             ..Move::to(FAILED)
         },
-        None if Instant::now() > asked_by => return Err(Error::Database),
+        None if Instant::now() > asked_by => return Err(Error::Unsettled),
         None => Move {
             invoked: Some(true),
             ..Move::to(INVOKING)
@@ -388,7 +395,7 @@ async fn store(
     to: Move<'_>,
     at: &str,
 ) -> Result<bool, Error> {
-    let last = PostageOperations::SCHEDULE.pass_timeout - STORING - AGAIN;
+    let last = PostageOperations::SCHEDULE.pass_timeout - STORING - AGAIN - MARGIN;
     loop {
         let stored = steps
             .settle(FULFILLMENT, async |handler: &mut Handler<'_>| {

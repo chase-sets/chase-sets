@@ -82,10 +82,10 @@ It differs from the incumbent:
   pass from the others. Each pass names them.
 - It claims an operation for two minutes. The incumbent's minute can end before a slow
   purchase is recorded.
-- A statement of this job ends after two seconds, and the carrier is asked nothing that
-  was not marked as `invoking` in the pass's first five, so that a slow database does not
-  use up the time to store what the carrier answered. An operation that was not marked in
-  time stays `reserved` and is tried again. One whose mark was not confirmed may be
+- A statement of this job ends after two seconds, and a pass starts to mark nothing as
+  `invoking` after its first five, so that a slow database does not use up the time to
+  store what the carrier answered. An operation it did not mark in time stays `reserved`,
+  is named `too-late-to-ask` and is tried again. One whose mark was not confirmed may be
   `invoking` although nothing was asked, and ends with an operator.
 - Storing the carrier's answer is tried again while the pass has time, when the database
   refused it, for a lock held too long for example. The incumbent waits for the lock.
@@ -98,7 +98,8 @@ It differs from the incumbent:
 
 A pass names each operation it left, by a short code: `invocation-outcome-unknown`,
 `postage-operation-authority-mismatch`, `shipment-refused`, `shipment-unreadable`,
-`answer-unrecorded`, `operation-unknown`, `request-unreadable`, or the carrier's
+`answer-unrecorded`, `too-late-to-ask`, `record-refused`, `record-unavailable`,
+`operation-unknown`, `request-unreadable`, or the carrier's
 `carrier-unreachable`, `carrier-refused-<status>`, `carrier-unreadable` and
 `carrier-no-rate`.
 
