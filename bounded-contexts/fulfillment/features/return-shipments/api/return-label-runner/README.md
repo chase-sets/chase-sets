@@ -37,8 +37,9 @@ account with `chase_sets_easypost::keep` before the first pass.
   60 seconds, which restarts the host; the next pass asks the carrier how the refund
   stands before it asks for another. Until it ends, a pass holds back the native
   jobs that run under the same admission, which are the other of these two jobs, the
-  notification dispatchers and Pricing's long jobs, and no projection. What it did not reach is first at the next
-  interval, except that failed returns come after those never tried.
+  notification dispatchers and Pricing's long jobs, and no projection. What it did not
+  reach is first at the next interval, except that failed returns come after those
+  never tried.
 
 A pass names each item it could not settle, by return and a short code:
 `record-refused`, `record-unavailable`, `carrier-unreachable`,
