@@ -4902,6 +4902,7 @@ async fn an_empty_cart_offers_to_keep_shopping() {
     let page = text(&html);
     assert!(page.contains("Your buy cart is empty"), "{page}");
     assert!(page.contains("Know your total before you pay"), "{page}");
+    assert!(!page.contains("Review your items"), "nothing to review yet: {page}");
     assert!(
         html.contains(r#"class="empty-state__empty-state" aria-label="Your buy cart is empty" data-state="empty"#),
         "the empty cart keeps the focused empty-state treatment: {html}"

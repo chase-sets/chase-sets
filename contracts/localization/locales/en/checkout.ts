@@ -116,7 +116,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.cart.ui.cartPage.standard": "Standard",
   "checkout.features.cart.ui.cartPage.use.lower.fulfillment": "Use lower price",
   "checkout.features.cart.ui.cartPage.simple.cart.description":
-    "Review your items, then continue to checkout when everything is ready.",
+    "Everything you plan to buy, in one place.",
   "checkout.features.cart.ui.cartPage.taxes.and.shipping.calculated": "Taxes and shipping are calculated at checkout.",
   "checkout.features.cart.ui.cartPage.unavailable": "Unavailable",
   "checkout.features.cart.ui.cartPage.waiting.for.supply": "Checking availability",

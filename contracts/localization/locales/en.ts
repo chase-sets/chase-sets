@@ -4304,7 +4304,7 @@ export const englishTranslations = {
   "checkout.features.cart.ui.cartPage.seller.reputation.label": "Seller account reputation",
   "checkout.features.cart.ui.cartPage.shipping.and.tax": "Shipping and tax",
   "checkout.features.cart.ui.cartPage.shipping.measure.missing": "Can't ship yet",
-  "checkout.features.cart.ui.cartPage.simple.cart.description": "Review your items, then continue to checkout when everything is ready.",
+  "checkout.features.cart.ui.cartPage.simple.cart.description": "Everything you plan to buy, in one place.",
   "checkout.features.cart.ui.cartPage.standard": "Standard",
   "checkout.features.cart.ui.cartPage.taxes.and.shipping.calculated": "Taxes and shipping are calculated at checkout.",
   "checkout.features.cart.ui.cartPage.unavailable": "Unavailable",

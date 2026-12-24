@@ -602,7 +602,6 @@ summary.savings-title {
 }
 .cart-empty {
   max-width: 58rem;
-  margin-inline: auto;
 }
 .cart-empty > p:first-child {
   font-size: 1.125rem;
