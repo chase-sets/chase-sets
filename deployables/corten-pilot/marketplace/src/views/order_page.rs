@@ -73,7 +73,7 @@ fn tone(status: &str) -> BadgeTone {
 }
 
 /// An order's status in words, as its card shows it; a status without words is its code.
-fn status_words(p: Pilot, side: Side, status: &str) -> String {
+pub fn status_words(p: Pilot, side: Side, status: &str) -> String {
     match (status, side) {
         ("pending-reservation", _) => p.order_status_reserving(),
         ("pending-payment", Side::Buyer) => p.order_status_payment_due(),
@@ -858,7 +858,7 @@ fn Line<'a>(t: OrdersMsg, p: Pilot, side: Side, line: &'a OrderLine) -> impl Ren
 fn Sums<'a>(lines: Vec<(&'a str, String)>, total: (&'a str, String)) -> impl Render {
     html! {
         <dl class={Amounts}>
-            for (label, value) in &lines {
+            for (label, value) in lines.iter() {
                 <div>
                     <dt>{*label}</dt>
                     <dd>{value}</dd>
