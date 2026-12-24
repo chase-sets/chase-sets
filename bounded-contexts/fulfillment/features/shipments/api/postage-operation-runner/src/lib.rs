@@ -16,6 +16,7 @@ pub mod postgres;
 mod tests;
 
 /// The provider's name on every operation (`providerName`).
+#[cfg(feature = "native-postgres")]
 pub(crate) const PROVIDER: &str = "easypost";
 
 /// What a void asks the carrier to refund, and for whom (`ChannelLabelVoidRequest`).

@@ -42,9 +42,15 @@ fn a_request_is_read_whole_or_not_at_all() {
 
 fn fact(kind: &str, payload: Value) -> Fact {
     Fact {
+        id: "evt_1".into(),
+        stream: "settlement.wallet-acc_1".into(),
+        version: 1,
+        position: 1,
         kind: kind.into(),
         payload,
-        ..Fact::default()
+        recorded_at: AT.into(),
+        occurred_at: AT.into(),
+        trace_id: None,
     }
 }
 
