@@ -5,13 +5,21 @@ import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   buildPushWakeCapacityEvidence,
+  kedaScalerSessions,
   loadPushWakeCapacityInputs,
   parseSourceContextWakeRegistryEntries,
   PUSH_WAKE_CAPACITY_EVIDENCE_VERSION,
+  readApiWorkSignalPoolMax,
   readPendingRegistrationLockPoolMax,
   readSourceContextWakeRegistryShards,
+  readWorkerWorkSignalPoolMax,
   renderPushWakeCapacityMarkdown,
 } from "./push-wake-capacity-evidence.mjs";
+import {
+  buildPlatformHelmProductionValues,
+  buildPlatformHelmStagingValues,
+  buildPlatformHelmValues,
+} from "./render-platform-helm-values.mjs";
 
 const temporaryDirectories = [];
 
@@ -57,23 +65,36 @@ describe("push wake capacity evidence", () => {
       steadyState: 4,
       deployOverlap: 8,
     });
+    // The API's pool cap 6 on 2 replicas, one listener on each of KEDA's 2 workers, and
+    // KEDA's own 2 sessions; a rollout runs two generations of each.
+    expect(evidence.environments.staging.directWorkSignals).toEqual({
+      apiPoolMax: 6,
+      apiInstances: 2,
+      api: 12,
+      workerPoolMax: 1,
+      workerInstances: 2,
+      worker: 2,
+      kedaScaler: 2,
+      steadyState: 16,
+      deployOverlap: 32,
+    });
     expect(evidence.environments.staging.steadyState).toMatchObject({
-      base: 55,
+      base: 71,
       locks: 4,
-      total: 59,
+      total: 75,
       limit: 394,
-      headroom: 335,
+      headroom: 319,
     });
     // Runtime-only rolling overlap: the envelope adds worker startup pools.
     expect(evidence.environments.staging.deployOverlap).toMatchObject({
-      base: 70,
+      base: 102,
       locks: 8,
-      total: 78,
+      total: 110,
       limit: 394,
-      headroom: 316,
-      upgradeTriggerHeadroom: 237,
+      headroom: 284,
+      upgradeTriggerHeadroom: 205,
       allowance: null,
-      additionalDirectListenerContextsBeforeUpgradeTrigger: 118,
+      additionalDirectListenerContextsBeforeUpgradeTrigger: 102,
     });
     expect(evidence.terraformDefaults.doksStagingWorkerDatabasePoolMax).toBe(12);
     expect(evidence.environments.doksStaging).toMatchObject({
@@ -92,24 +113,23 @@ describe("push wake capacity evidence", () => {
         steadyStatePoolDelta: 0,
         deployOverlapPoolDelta: 0,
       },
-      steadyState: { base: 55, locks: 4, total: 59, limit: 394, headroom: 335 },
+      steadyState: { base: 71, locks: 4, total: 75, limit: 394, headroom: 319 },
       deployOverlap: {
-        base: 70,
+        base: 102,
         locks: 8,
-        total: 78,
+        total: 110,
         limit: 394,
-        headroom: 316,
+        headroom: 284,
         allowance: null,
-        additionalDirectListenerContextsBeforeUpgradeTrigger: 118,
+        additionalDirectListenerContextsBeforeUpgradeTrigger: 102,
       },
     });
     // #4655 converged production query traffic onto managed transaction pools:
     // production now uses the PgBouncer server-side allocation branch (summed
     // production pool sizes = 33) instead of direct database bindings, so
-    // apiPoolDemand/workerPoolDemand are client-side only and the pooled
-    // rolling-deploy overlap base (55) no longer moves when worker/API
-    // instances scale. Only the capped direct Auth lock pool grows with API
-    // instances: 2 per process, 4 across a rollout's two generations.
+    // apiPoolDemand/workerPoolDemand are client-side only. What still grows with
+    // instances is direct: per API process 4 waiters, 6 work-signal backends and
+    // 2 Auth locks, and per worker 1 work-signal listener.
     expect(evidence.environments.production).toMatchObject({
       apiPoolDemand: 6,
       workerPoolDemand: 8,
@@ -118,19 +138,89 @@ describe("push wake capacity evidence", () => {
       upgradeTrigger: 75,
       apiWaiterListenerDemand: 4,
       authPendingRegistrationLocks: { poolMax: 2, apiInstances: 1, steadyState: 2, deployOverlap: 4 },
-      steadyState: { base: 44, locks: 2, total: 46, limit: 94, headroom: 48 },
+      directWorkSignals: { api: 6, worker: 1, kedaScaler: 0, steadyState: 7, deployOverlap: 14 },
+      steadyState: { base: 51, locks: 2, total: 53, limit: 94, headroom: 41 },
       deployOverlap: {
-        base: 55,
+        base: 69,
         locks: 4,
-        total: 59,
+        total: 73,
         limit: 94,
-        headroom: 35,
-        upgradeTriggerHeadroom: 16,
+        headroom: 21,
+        upgradeTriggerHeadroom: 2,
         allowance: null,
-        additionalDirectListenerContextsAtCurrentTier: 17,
-        additionalDirectListenerContextsBeforeUpgradeTrigger: 8,
+        additionalDirectListenerContextsAtCurrentTier: 10,
+        additionalDirectListenerContextsBeforeUpgradeTrigger: 1,
       },
     });
+  });
+
+  it("drops below the pinned totals when either direct work-signal source is left out", () => {
+    const input = loadPushWakeCapacityInputs();
+    const totals = (overrides) => {
+      const { environments } = buildPushWakeCapacityEvidence({
+        ...input,
+        defaults: { ...input.defaults, ...overrides },
+      });
+      return Object.fromEntries(
+        ["doksStaging", "production"].map((name) => [
+          name,
+          [environments[name].steadyState.total, environments[name].deployOverlap.total],
+        ]),
+      );
+    };
+    expect(totals({})).toEqual({ doksStaging: [75, 110], production: [53, 73] });
+    expect(totals({ apiWorkSignalPoolMax: 0 })).toEqual({ doksStaging: [63, 86], production: [47, 61] });
+    expect(totals({ workerWorkSignalPoolMax: 0 })).toEqual({ doksStaging: [73, 106], production: [52, 71] });
+    expect(totals({ stagingKedaScalerSessions: 0 })).toEqual({ doksStaging: [73, 106], production: [53, 73] });
+    for (const key of [
+      "apiWorkSignalPoolMax",
+      "workerWorkSignalPoolMax",
+      "stagingKedaScalerSessions",
+      "productionKedaScalerSessions",
+    ]) {
+      expect(() => totals({ [key]: NaN }), key).toThrow("work-signal demand is unverified");
+      expect(() => totals({ [key]: undefined }), key).toThrow("work-signal demand is unverified");
+    }
+  });
+
+  it("reads each work-signal pool cap only from the construction it budgets", () => {
+    const contextPoolsSource = readFileSync(resolve("infrastructure/platform-runtime/context-pools.ts"), "utf8");
+    const api = { contextPoolsSource, directUrlBound: true, databasePoolMax: 6 };
+    expect(readApiWorkSignalPoolMax(api)).toBe(6);
+    // Without the direct URL the pool is the pooled control one.
+    expect(readApiWorkSignalPoolMax({ ...api, directUrlBound: false })).toBe(0);
+    expect(readApiWorkSignalPoolMax({ ...api, databasePoolMax: NaN })).toBeNaN();
+    expect(
+      readApiWorkSignalPoolMax({
+        ...api,
+        contextPoolsSource: contextPoolsSource.replace("workSignal: resolvePool(", "workSignal: createOtherPool("),
+      }),
+    ).toBeNaN();
+
+    const workerSource = readFileSync(resolve("deployables/platform-worker/src/database-pools.ts"), "utf8");
+    expect(readWorkerWorkSignalPoolMax(workerSource)).toBe(1);
+    expect(
+      readWorkerWorkSignalPoolMax(
+        workerSource.replace("max: WORKER_WORK_SIGNAL_LISTENER_POOL_MAX,", "max: config.pool.max,"),
+      ),
+    ).toBeNaN();
+  });
+
+  it("counts two KEDA sessions per rendered PostgreSQL trigger and none where autoscaling is off", () => {
+    const base = buildPlatformHelmValues();
+    const staging = buildPlatformHelmStagingValues();
+    expect(kedaScalerSessions(base, staging)).toBe(2);
+    expect(kedaScalerSessions(base, buildPlatformHelmProductionValues())).toBe(0);
+    expect(kedaScalerSessions(base, undefined)).toBe(0);
+    // Helm keeps the base trigger list when an environment only switches autoscaling on.
+    const enabled = { components: { "platform-worker": { autoscaling: { enabled: true } } } };
+    expect(kedaScalerSessions(base, enabled)).toBe(2);
+    const [trigger] = staging.components["platform-worker"].autoscaling.triggers;
+    const withTriggers = (triggers) => ({
+      components: { "platform-worker": { autoscaling: { enabled: true, triggers } } },
+    });
+    expect(kedaScalerSessions(base, withTriggers([trigger, trigger, { type: "cron" }]))).toBe(4);
+    expect(() => kedaScalerSessions(base, withTriggers([]))).toThrow("without a trigger list");
   });
 
   it("records the wave-2 listener tier decision without claiming live volume proof", () => {
@@ -148,45 +238,57 @@ describe("push wake capacity evidence", () => {
       "commercial-terms",
       "fulfillment",
     ]);
-    expect(evidence.expansionDecision.posture).toBe("wave-2-direct-listeners-fit-current-tier");
+    // Three more contexts fit the 94 limit but take a production rollout past its 75 trigger.
+    expect(evidence.expansionDecision.posture).toBe("hold-wave-2-direct-listeners-until-tier-or-overlap-decision");
     expect(evidence.expansionDecision.wave2DirectListenerExpansion).toMatchObject({
       additionalListenerContextCount: 3,
       additionalOverlapDemand: 6,
-      expandedOverlapDemand: 65,
+      expandedOverlapDemand: 79,
       fitsCurrentTier: true,
-      requiredDatabaseSize: null,
+      upgradeTrigger: 75,
+      fitsUpgradeTrigger: false,
+      requiredDatabaseSize: "db-s-4vcpu-8gb",
     });
     expect(evidence.volumeLoadProofPosture.posture).toBe("not-proven-by-this-ci-evidence");
 
     const markdown = renderPushWakeCapacityMarkdown(evidence);
     expect(markdown).toContain(
-      "Rolling-deploy overlap: 59/94 (base 55 + 4 Auth pending-registration direct locks; headroom 35)",
+      "Rolling-deploy overlap: 73/94 (base 69 + 4 Auth pending-registration direct locks; headroom 21)",
     );
     expect(markdown).toContain(
-      "Rolling-deploy overlap: 78/394 (base 70 + 8 Auth pending-registration direct locks; headroom 316)",
+      "Rolling-deploy overlap: 110/394 (base 102 + 8 Auth pending-registration direct locks; headroom 284)",
     );
-    expect(markdown).toContain("Tier-upgrade trigger: 315/394 (80%; headroom 237, no allowance)");
+    expect(markdown).toContain(
+      "Direct work-signal backends: 7 steady, 14 rolling (API 6 × 1, worker 1 × 1, KEDA scaler 0; two generations while rolling)",
+    );
+    expect(markdown).toContain(
+      "Direct work-signal backends: 16 steady, 32 rolling (API 6 × 2, worker 1 × 2, KEDA scaler 2; two generations while rolling)",
+    );
+    expect(markdown).toContain("Wave-2 rolling-deploy overlap: 79/94 (above the 75 tier-upgrade trigger)");
+    expect(markdown).toContain("Tier-upgrade trigger: 315/394 (80%; headroom 205, no allowance)");
     expect(markdown).toContain("Worker pool: 8 -> 12; wake max 3; standard lane 2");
     expect(markdown).toContain("Query connection mode: `transaction-pool`");
-    expect(markdown).toContain("Tier-upgrade trigger: 75/94 (80%; headroom 16, no allowance)");
-    expect(markdown).toContain("Posture: **wave-2-direct-listeners-fit-current-tier**");
+    expect(markdown).toContain("Tier-upgrade trigger: 75/94 (80%; headroom 2, no allowance)");
+    expect(markdown).toContain("Posture: **hold-wave-2-direct-listeners-until-tier-or-overlap-decision**");
     expect(markdown).toContain("Production-like volume load proof for #1363 still requires live load evidence");
   });
 
-  it("keeps the lock-only allowance and smaller budget on a four GiB staging deployment", () => {
+  it("shows that staging no longer fits a four GiB deployment, whose allowance covers only locks", () => {
     const input = loadPushWakeCapacityInputs();
     const evidence = buildPushWakeCapacityEvidence({
       ...input,
       defaults: { ...input.defaults, stagingDatabaseSize: "db-s-2vcpu-4gb" },
     });
     expect(evidence.environments.doksStaging.deployOverlap).toMatchObject({
+      total: 110,
       limit: 94,
-      upgradeTriggerHeadroom: 5,
-      additionalDirectListenerContextsBeforeUpgradeTrigger: 2,
+      fits: false,
+      upgradeTriggerHeadroom: -27,
+      additionalDirectListenerContextsBeforeUpgradeTrigger: 0,
       allowance: "Auth pending-registration direct locks",
     });
     expect(renderPushWakeCapacityMarkdown(evidence)).toContain(
-      "Tier-upgrade trigger: 75/94 (80%; non-lock headroom 5, allowance `Auth pending-registration direct locks`)",
+      "Tier-upgrade trigger: 75/94 (80%; non-lock headroom -27, allowance `Auth pending-registration direct locks`)",
     );
     expect(evidence.environments.production.deployOverlap.allowance).toBeNull();
   });
@@ -231,8 +333,8 @@ describe("push wake capacity evidence", () => {
       ...input,
       defaults: { ...input.defaults, authPendingRegistrationLockPoolMax: 3 },
     });
-    expect(threeLocks.environments.doksStaging.deployOverlap).toMatchObject({ base: 70, locks: 12, total: 82 });
-    expect(threeLocks.environments.production.deployOverlap).toMatchObject({ base: 55, locks: 6, total: 61 });
+    expect(threeLocks.environments.doksStaging.deployOverlap).toMatchObject({ base: 102, locks: 12, total: 114 });
+    expect(threeLocks.environments.production.deployOverlap).toMatchObject({ base: 69, locks: 6, total: 75 });
   });
 
   it("parses registry entries without importing TypeScript runtime code", () => {
@@ -335,6 +437,6 @@ describe("push wake capacity evidence", () => {
       databaseUrls: "not-read",
       liveEnvironmentAccess: "not-used",
     });
-    expect(evidence.expansionDecision.recommendedDatabaseSize).toBeNull();
+    expect(evidence.expansionDecision.recommendedDatabaseSize).toBe("db-s-4vcpu-8gb");
   });
 });
