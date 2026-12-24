@@ -98,7 +98,7 @@ const composedSources = {
   "infrastructure/platform-runtime/durable-job-store.ts":
     "f7c0a3c8f42a182aac99187ae3b1426a0cb662784da59ca2b778a5369414fa45",
   "infrastructure/platform-runtime/durable-job-work-units.ts":
-    "15a95d797c8138ff20098e331cba58448d7efdc4c6158eec610e229ba73899e8",
+    "9c42d5b579599b82523d55ad242777785ca697c22b22844abf70fd1596bc25db",
   "infrastructure/bounded-context-runtime/schema.ts":
     "2eaaf3d28eaf69c7f8f7323aa17cc05af533ff8ac00f66e1a8a9373804c2e016",
 } as const;

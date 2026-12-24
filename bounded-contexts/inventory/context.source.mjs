@@ -3,18 +3,6 @@ import storageLocations from "./features/storage-locations/metadata.json" with {
 export const contextManifest = {
   scheduledJobs: [
     {
-      id: "inventory.import-product-resolution-maintenance.enqueue",
-      schedule: {
-        kind: "interval",
-        intervalMs: 86400000,
-      },
-      runnerExport: "createInventoryImportProductResolutionMaintenanceEnqueueRunners",
-      group: "scheduled",
-      order: 129,
-      runtimeProfiles: ["proof", "public"],
-      lockScope: "job:inventory.import-product-resolution-maintenance.enqueue",
-    },
-    {
       id: "inventory.import-batch-jobs",
       schedule: {
         kind: "durable",
@@ -25,18 +13,6 @@ export const contextManifest = {
       order: 0,
       runtimeProfiles: ["proof", "public"],
       lockScope: "job:job:inventory.import-batch-jobs.lane-{lane}",
-    },
-    {
-      id: "inventory.import-product-resolution-maintenance",
-      schedule: {
-        kind: "durable",
-        laneCount: 1,
-      },
-      runnerExport: "createInventoryJobRunners",
-      group: "inventory-jobs",
-      order: 0,
-      runtimeProfiles: ["proof", "public"],
-      lockScope: "job:job:inventory.import-product-resolution-maintenance.lane-{lane}",
     },
     {
       id: "inventory.channel-sku-rematch",
