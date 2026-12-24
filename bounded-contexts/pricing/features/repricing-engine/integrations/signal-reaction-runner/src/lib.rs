@@ -1,8 +1,9 @@
 //! The leased passes of Pricing's repricing evaluation reaction, its replay-only
 //! recovery and the operator's blocked-stream retry. No bootstrap, wake or
 //! readiness. A competing ask that changed on Marketplace, or a market price
-//! that moved, queues one evaluation of its product as a durable job. See the
-//! README for what it does not cover.
+//! that moved, queues one evaluation of its product as a durable job. The daily
+//! drift sweep queues the same for every product with an assigned listing. See
+//! the README for what neither covers.
 use chase_sets_projection_runner::{Cascades, Fact, Replay};
 use serde_json::{Map, Value, json};
 use std::num::{NonZeroU32, NonZeroUsize};
@@ -185,6 +186,20 @@ fn unmoved(before: Option<&Value>, now: Option<&Value>) -> bool {
 }
 
 impl Trigger {
+    /// The daily drift sweep's, named by its UTC day and the product, so a day
+    /// queues each product once.
+    pub fn drift(day: &str, product: &Product, occurred_at: &str) -> Self {
+        Self {
+            kind: "daily-drift-sweep",
+            event_id: format!(
+                "daily-drift-sweep:{day}:{}:{}",
+                product.item, product.product
+            ),
+            version: Some(json!(day)),
+            occurred_at: occurred_at.into(),
+        }
+    }
+
     /// `evaluationJobId`.
     pub fn job(&self) -> String {
         format!("repricing-evaluation:{}", self.event_id)
@@ -206,6 +221,14 @@ impl Trigger {
             "trigger": trigger,
         })
     }
+}
+
+/// The `EventStoreContext` a job keeps.
+pub fn context(tenant: &str, user: &str, account: &str) -> Value {
+    json!({
+        "tenantId": tenant,
+        "audit": { "performedByUserId": user, "forAccountId": account },
+    })
 }
 
 /// The progress a queued job starts with.

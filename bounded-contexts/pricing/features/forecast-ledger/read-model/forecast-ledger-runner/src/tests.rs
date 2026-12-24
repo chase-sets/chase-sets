@@ -404,3 +404,335 @@ fn rendered_objects_stall_unless_the_evaluation_throws() {
         Err(Stop::StringOf("evaluationId"))
     );
 }
+
+#[cfg(feature = "native-postgres")]
+mod grading {
+    use super::*;
+    use crate::postgres::forecast_grading::*;
+    use crate::postgres::grade::*;
+    use crate::postgres::grade::{Entry, forecasts};
+    use chase_sets_projection_runner::postgres::job::Job;
+
+    const RUNTIME: &str = include_str!("../../../api/runtime.ts");
+    const POLICY_SOURCE: &str = include_str!("../../../domain/policy.ts");
+
+    /// A statement without the casts that give this port's binds their types.
+    fn bare(sql: &str) -> String {
+        let flat: Vec<&str> = sql.split_whitespace().collect();
+        [
+            "::text::date",
+            "::text::timestamptz",
+            "::text::jsonb",
+            "::date",
+            "::timestamptz",
+            "::jsonb",
+        ]
+        .iter()
+        .fold(flat.join(" "), |sql, cast| sql.replace(cast, ""))
+    }
+
+    /// The text of `source` from `start` through the first `end` after it.
+    fn part<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
+        let from = source.find(start).unwrap();
+        let length = source[from..].find(end).unwrap() + end.len();
+        &source[from..from + length]
+    }
+
+    #[test]
+    fn the_statements_are_the_incumbents() {
+        let queries = include_str!("../../queries.ts");
+        let shared = |name: &str| {
+            let start = format!("const {name} = `");
+            part(queries, &start, "`;")
+                .trim_start_matches(&start)
+                .trim_end_matches("`;")
+                .to_owned()
+        };
+        let source = queries
+            .replace("${scopeListingsSql}", &shared("scopeListingsSql"))
+            .replace("${realizedSalesSql}", &shared("realizedSalesSql"));
+        let source = bare(&source);
+        for sql in [
+            SCOPES, INPUT, TOUCH, VERSION, ENTRIES, SALES, STOCK, CLEAR, GRADE, RECORD,
+        ] {
+            assert!(source.contains(&format!("`{}`", bare(sql))), "{sql}");
+        }
+        assert!(RUNTIME.contains(&format!("\"{LOCK}\"")));
+    }
+
+    #[test]
+    fn the_pass_and_the_arithmetic_are_the_ones_ported() {
+        let lf = |text: &str| text.replace("\r\n", "\n");
+        let runtime = lf(RUNTIME);
+        let pinned = [
+            lf(include_str!("../../../domain/grading.ts")),
+            lf(include_str!("../../../domain/cohort.ts")),
+            lf(include_str!("../../../domain/grade-ledger.ts")),
+            lf(POLICY_SOURCE),
+            part(&runtime, "  const runForecastGrading = async", "\n  };\n").to_owned(),
+            part(&runtime, "async function appendForecastGraded", "\n}\n").to_owned(),
+        ];
+        assert_eq!(
+            pinned.map(|text| (text.len(), fnv(&text))),
+            [
+                (2582, 0x54b0_058e_dee2_0938),
+                (3040, 0x95b6_33d0_0cf5_b050),
+                (3447, 0xfd4c_a026_3f66_f808),
+                (3571, 0xbf1b_333e_74ab_112f),
+                (2687, 0x789a_dd72_955c_24a5),
+                (819, 0xb735_c62a_a9aa_03ed),
+            ],
+            "forecast grading changed: revisit the port"
+        );
+    }
+
+    #[test]
+    fn the_job_its_policy_and_its_fact_carry_the_incumbents_names() {
+        let jobs = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
+        assert!(jobs.contains(&format!("\"{}\"", ForecastGrading::SCHEDULE.name)));
+        assert!(ForecastGrading::SCHEDULE.valid());
+        assert!(POLICY_SOURCE.contains(&format!("policyKey: \"{POLICY_KEY}\"")));
+        assert!(RUNTIME.contains(&format!("\"{LOCK_KEY}\"")));
+        assert!(RUNTIME.contains(&format!("streamId: `{STREAM}${{createHash(\"sha256\")")));
+        let fact = include_str!("../../../domain/fact.ts");
+        assert!(fact.contains(&format!("forecastGradedEventType = \"{GRADED}\"")));
+        for actor in [
+            "tenantId: \"tnt_identity\"",
+            "performedByUserId: \"usr_pricing_system\"",
+            "forAccountId: \"acc_pricing_system\"",
+        ] {
+            assert!(RUNTIME.contains(actor), "{actor}");
+        }
+    }
+
+    fn rules(value: Value) -> Option<Rules> {
+        Rules::decode(&value)
+    }
+
+    #[test]
+    fn a_policy_decodes_as_the_incumbents_does() {
+        let launch = rules(json!({})).unwrap();
+        assert_eq!(launch.horizons_days, [14, 21, 28]);
+        assert_eq!(launch.grace_days, 2);
+        assert_eq!(launch.version(), "grading-v1;grace=2;horizons=14,21,28");
+        assert_eq!(launch.window_ms(), 56 * DAY_MS);
+        let chosen = rules(json!({
+            "horizonsDays": [1.0, 90],
+            "graceDays": 0,
+            "adoptedForecastKind": "buyer-choice2",
+            "adoptionHorizonDays": 90,
+            "gradeDisclosureMinimumCount": 9_007_199_254_740_991_i64,
+        }));
+        assert_eq!(
+            chosen.unwrap().version(),
+            "grading-v1;grace=0;horizons=1,90"
+        );
+        for refused in [
+            json!(null),
+            json!([]),
+            json!("x"),
+            json!({ "other": 1 }),
+            json!({ "horizonsDays": null }),
+            json!({ "horizonsDays": [] }),
+            json!({ "horizonsDays": [0, 21] }),
+            json!({ "horizonsDays": [21, 91] }),
+            json!({ "horizonsDays": [21, 21] }),
+            json!({ "horizonsDays": [28, 21] }),
+            json!({ "horizonsDays": [14.5, 21] }),
+            json!({ "horizonsDays": ["14", 21] }),
+            json!({ "graceDays": -1 }),
+            json!({ "graceDays": 14 }),
+            json!({ "graceDays": 1.5 }),
+            json!({ "graceDays": null }),
+            json!({ "adoptedForecastKind": "" }),
+            json!({ "adoptedForecastKind": "Curve" }),
+            json!({ "adoptedForecastKind": "2curve" }),
+            json!({ "adoptedForecastKind": "curve\n" }),
+            json!({ "adoptedForecastKind": 1 }),
+            json!({ "adoptionHorizonDays": 20 }),
+            json!({ "adoptionHorizonDays": "21" }),
+            json!({ "gradeDisclosureMinimumCount": 0 }),
+            json!({ "gradeDisclosureMinimumCount": 1.5 }),
+            json!({ "gradeDisclosureMinimumCount": 9_007_199_254_740_992_i64 }),
+        ] {
+            assert_eq!(rules(refused.clone()), None, "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_pass_grades_the_cohorts_that_closed_at_midnight() {
+        let pass = Pass::new("2026-12-23T00:00:00.000Z".into(), rules(json!({})).unwrap());
+        assert_eq!(
+            pass.unwrap().lock("g_1", 2, "shadow"),
+            r#"["pricing:forecast-grading","g_1",2,"shadow","2026-12-23"]"#
+        );
+        let pass = Pass::new("2026-12-22T23:59:59.999Z".into(), rules(json!({})).unwrap());
+        assert!(
+            pass.unwrap()
+                .lock("g_1", 2, "shadow")
+                .contains("2026-12-22")
+        );
+        assert!(Pass::new("soon".into(), rules(json!({})).unwrap()).is_none());
+    }
+
+    #[test]
+    fn a_forecast_needs_its_model_and_may_lack_its_days() {
+        assert_eq!(forecasts(&json!({})), Some(Vec::new()));
+        assert_eq!(
+            forecasts(&json!({ "curve": { "medianSellDays": 10, "model": "m", "more": 1 } })),
+            Some(vec![Forecast {
+                kind: "curve".into(),
+                model: "m".into(),
+                days: 10.0,
+            }])
+        );
+        for no_days in [
+            json!({ "curve": { "model": "m" } }),
+            json!({ "curve": { "medianSellDays": null, "model": "m" } }),
+        ] {
+            assert_eq!(forecasts(&no_days).unwrap()[0].days, 0.0, "{no_days}");
+        }
+        for refused in [
+            json!(null),
+            json!([]),
+            json!({ "curve": null }),
+            json!({ "curve": 10 }),
+            json!({ "curve": { "medianSellDays": 10 } }),
+            json!({ "curve": { "medianSellDays": 10, "model": 1 } }),
+            json!({ "curve": { "medianSellDays": "10", "model": "m" } }),
+        ] {
+            assert_eq!(forecasts(&refused), None, "{refused}");
+        }
+    }
+
+    fn near(found: &Value, expected: &Value) -> bool {
+        (found.as_f64().unwrap() - expected.as_f64().unwrap()).abs() < 5e-13
+    }
+
+    /// The parity app's recorded cohorts, as the incumbent's own tests read
+    /// them: a drop in quantity between two pricings is the sale it stood for.
+    #[test]
+    fn the_apps_recorded_cohorts_and_grades_are_reproduced() {
+        let oracle: Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/app-recorded-forecast-grading-oracle.json"
+        ))
+        .unwrap();
+        let oracle = &oracle["cohort"];
+        let list = |value: &Value| value.as_array().unwrap().clone();
+        let listing = |sku: &Value| format!("lst_sku_{sku}");
+        let entries: Vec<Entry> = list(&oracle["records"])
+            .iter()
+            .map(|record| Entry {
+                listing: listing(&record["sku"]),
+                priced_at: (record["day"].as_f64().unwrap() * DAY_MS as f64) as i64,
+                quantity: Some(record["quantity"].as_i64().unwrap() as i32),
+                forecasts: record["forecasts"]
+                    .as_object()
+                    .unwrap()
+                    .iter()
+                    .map(|(kind, days)| Forecast {
+                        kind: kind.clone(),
+                        model: "app".into(),
+                        days: days.as_f64().unwrap(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        let mut outcomes = Outcomes {
+            in_stock: list(&oracle["inStockSkus"]).iter().map(listing).collect(),
+            ..Outcomes::default()
+        };
+        for pair in entries.windows(2) {
+            if pair[0].listing == pair[1].listing && pair[1].quantity < pair[0].quantity {
+                let sales = outcomes.sales.entry(pair[1].listing.clone());
+                sales.or_default().push(pair[1].priced_at);
+            }
+        }
+        let window: Vec<&Entry> = entries.iter().collect();
+        let mut graded = 0;
+        for recorded in list(&oracle["cohorts"]) {
+            let horizon_days = recorded["horizonDays"].as_i64().unwrap();
+            for name in ["curve", "choice"] {
+                // The app's cohort needs every forecast under test.
+                let days = |entry: &Entry| {
+                    let of = |kind: &str| {
+                        let mut named = entry.forecasts.iter().filter(|f| f.kind == kind);
+                        named.next().map(|f| f.days).filter(|days| *days > 0.0)
+                    };
+                    of("curve").and(of("choice")).and(of(name))
+                };
+                let members = cohort(&window, days, &outcomes, horizon_days, 2);
+                let found: Vec<_> = members
+                    .iter()
+                    .map(|member| (member.listing.clone(), member.sold))
+                    .collect();
+                let expected: Vec<_> = list(&recorded["members"])
+                    .iter()
+                    .map(|member| (listing(&member["sku"]), member["sold"].as_bool().unwrap()))
+                    .collect();
+                assert_eq!(found, expected, "{name} at {horizon_days}");
+
+                let grade = grade(&members, horizon_days).unwrap();
+                let expected = &recorded["grades"][name];
+                assert_eq!(grade["count"], expected["count"]);
+                for share in ["soldShare", "expectedShare", "brier"] {
+                    assert!(near(&grade[share], &expected[share]), "{share}");
+                }
+                let sold = expected["soldShare"].as_f64().unwrap();
+                assert!(near(&grade["baseRateBrier"], &json!(sold * (1.0 - sold))));
+                let (found, expected) = (list(&grade["deciles"]), list(&expected["deciles"]));
+                assert_eq!(found.len(), expected.len());
+                for (found, expected) in found.iter().zip(&expected) {
+                    assert_eq!(found["count"], expected["count"]);
+                    for share in ["medianDays", "soldShare", "expectedShare"] {
+                        assert!(near(&found[share], &expected[share]), "{share}");
+                    }
+                }
+                graded += 1;
+            }
+        }
+        assert_eq!(graded, 6);
+        assert_eq!(grade(&[], 21), None);
+    }
+
+    #[test]
+    fn a_fact_names_its_grade_and_carries_it() {
+        let graded = Graded {
+            kind: "curve".into(),
+            model: "builder-v1".into(),
+            horizon_days: 21,
+            grade: json!({ "count": 1 }),
+        };
+        let facts = Facts {
+            goal_id: "g_1",
+            goal_version: 2,
+            role: "incumbent",
+            closed_on: "2026-12-23",
+            rules_version: "grading-v1;grace=2;horizons=14,21,28",
+            input_version: "3|9|0|d41d8|x",
+            graded_at: "2026-12-23T01:00:00.000Z",
+        };
+        // What the incumbent's createHash gives for the same names.
+        assert_eq!(
+            facts.stream(&graded),
+            "pricing.forecast-grade-876c16560c23b90254ef3a5661980d00afff16386ee3f925e82f389e9b55b9b2"
+        );
+        assert_eq!(
+            facts.payload(&graded),
+            json!({
+                "schemaVersion": 1,
+                "goalId": "g_1",
+                "goalVersion": 2,
+                "role": "incumbent",
+                "forecastKind": "curve",
+                "model": "builder-v1",
+                "horizonDays": 21,
+                "grade": { "count": 1 },
+                "closedOn": "2026-12-23",
+                "rulesVersion": "grading-v1;grace=2;horizons=14,21,28",
+                "inputVersion": "3|9|0|d41d8|x",
+                "gradedAt": "2026-12-23T01:00:00.000Z",
+            })
+        );
+    }
+}

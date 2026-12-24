@@ -61,6 +61,24 @@ async fn probe(data: Value) -> Option<String> {
         })
     };
     let owner = "forecast-ledger-native";
+    if let Some(interval) = data.get("grading") {
+        let interval = i32::try_from(interval.as_i64()?).ok()?;
+        let Endpoints {
+            target, control, ..
+        } = endpoints()?;
+        return Some(
+            match run_forecast_grading(interval, target, control, owner).await {
+                Ok(JobPass::Contended) => "contended".into(),
+                Ok(JobPass::NotDue) => "not due".into(),
+                Ok(JobPass::Ran { due, ran, acted }) => format!("ran {due} {ran} {acted}"),
+                Err(Error::Identity) => "identity refused".into(),
+                Err(Error::Lease) => "lease lost".into(),
+                Err(Error::Database) => "database refused".into(),
+                Err(Error::Drain) => "drain unconfirmed".into(),
+                Err(_) => "grading refused".into(),
+            },
+        );
+    }
     if let Some(stream) = data.get("retry").and_then(Value::as_str) {
         let receipt = match retry_fenced(endpoints()?, owner, stream).await {
             Ok(None) => "contended",

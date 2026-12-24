@@ -771,6 +771,34 @@ describe("delegated projection wakes", () => {
     await expect(f.dispatch.pass()).rejects.toThrow("handback required");
     expect(f.publish).toHaveBeenCalledTimes(2);
   });
+  it("tells the worker which step of a failed pass stopped it, and why", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = selectedProjection();
+      const failures: unknown[] = [];
+      f.port.attest.mockResolvedValueOnce("other");
+      f.port.run.mockResolvedValueOnce({ kind: "failed" });
+      const recorded = vi
+        .spyOn(f.store.store, "recordCheckpointReady")
+        .mockRejectedValueOnce(Object.assign(new Error("Failing row contains (a@b.example)"), { code: "23514" }));
+      const pump = startProjectionDispatchPump({
+        dispatch: f.dispatch,
+        workSignalStore: f.store.store,
+        pollIntervalMs: 1000,
+        onFailure: (failure) => failures.push(failure),
+      });
+      await vi.advanceTimersByTimeAsync(3_100);
+      await pump.stop();
+      expect(recorded).toHaveBeenCalled();
+      expect(failures).toEqual([
+        { stage: "attest", cause: "refused" },
+        { stage: "run", cause: "refused" },
+        { stage: "readiness", cause: "database", code: "23514" },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("hands a group that needs recovery to recover, then polls again at once", async () => {
     vi.useFakeTimers();
     try {

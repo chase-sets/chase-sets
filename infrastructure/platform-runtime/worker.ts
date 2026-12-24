@@ -31,11 +31,14 @@ import {
 import { randomUUID } from "node:crypto";
 import {
   assertDispatchesBound,
+  describePassFailure,
   dispatchFor,
   ProjectionDispatchBusyError,
   ProjectionDispatchRecoveryRequiredError,
+  projectionPassFailure,
   projectionRecoveryOwned,
   raceAbort,
+  type PassFailure,
   type ProjectionDispatch,
 } from "./projection-dispatch";
 import type { RecoveryRequest, RetryReply } from "./projection-socket";
@@ -60,6 +63,7 @@ export {
   hostCascadeBudget,
   hostProjectionName,
   jobHostFingerprint,
+  ProjectionRequestNotRunError,
   type CategoryHostDatabase,
   type GroupProjectionPort,
   type GroupProjectionReply,
@@ -691,7 +695,8 @@ export function startProjectionDispatchPump(
     dispatch: ProjectionDispatch;
     pollIntervalMs: number;
     workSignalStore: Pick<PostgresWorkSignalStore, "recordCheckpointReady">;
-    onFailure: () => void;
+    /** A pass failed, or its readiness could not be recorded; `failure` is safe to log. */
+    onFailure: (failure: PassFailure) => void;
     recover?: (signal: AbortSignal) => Promise<boolean>;
     onRecovery?: (outcome: "recovered" | "contended" | "failed", error?: unknown) => void;
   }>,
@@ -703,8 +708,10 @@ export function startProjectionDispatchPump(
   let current: Promise<void>;
   async function tick() {
     let delay = Math.max(1, options.pollIntervalMs);
+    let passed = false;
     try {
       const result = await options.dispatch.pass({ signal: controller.signal });
+      passed = true;
       if (controller.signal.aborted) return;
       if (result.kind === "applied") {
         // The dispatcher tracks this write until it settles, so stop() reports
@@ -742,7 +749,8 @@ export function startProjectionDispatchPump(
       // Queued wakes already cover this horizon; retry on the normal cadence.
       else if (!(error instanceof ProjectionDispatchBusyError)) {
         failures++;
-        options.onFailure();
+        // A pass that was refused before it began explains nothing itself.
+        options.onFailure(projectionPassFailure(error) ?? describePassFailure(error, passed ? "readiness" : "attest"));
       }
     }
     if (controller.signal.aborted) return;

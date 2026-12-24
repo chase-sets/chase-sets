@@ -857,12 +857,12 @@ struct PickerId;
 
 /// Draw again on navigation so the preference form always returns to the displayed page.
 #[component(css = HomePage)]
-pub fn HomeNav(t: HomeMsg) -> impl Render {
-    let back = platform::session::Appearance::return_to();
+pub fn HomeNav<'a>(req: &'a Req, t: HomeMsg) -> impl Render + 'a {
+    let back = platform::session::Appearance::return_to(req);
     html! {
         <nav class={(Nav, Motion { effect: Effect::Controls })}>
             <Brand t={t} id="chase-logo-nav" />
-            <AppearancePicker t={t} back={&back} current={platform::session::ColorMode::current()} saved={false} />
+            <AppearancePicker t={t} back={&back} current={platform::session::ColorMode::of(req)} saved={false} />
             <a
                 class={(Button, Primary, Small)}
                 href={crate::app::url::files::Home.at(WaitlistFormId)}

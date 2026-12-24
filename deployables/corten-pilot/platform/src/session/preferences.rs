@@ -186,7 +186,7 @@ impl Caller<'_> {
                 return None;
             }
             if let Some(zone) = saved.time_zone {
-                super::Appearance::remember_zone(zone);
+                super::Appearance::remember_zone(parts, zone);
             }
             Some(saved.appearance)
         });

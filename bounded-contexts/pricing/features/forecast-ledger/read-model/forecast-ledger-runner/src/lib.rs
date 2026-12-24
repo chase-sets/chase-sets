@@ -3,7 +3,8 @@
 //! serving change. Each stored evaluation becomes the one insert of the
 //! incumbent `buildForecastLedgerProjectionHandlers`: the entries
 //! `pricedLedgerEntries` derives from the payload, bound as the arrays
-//! node-postgres would send. See the README for what it does not cover.
+//! node-postgres would send. The scheduled job that grades those entries'
+//! forecasts is here too. See the README for what neither covers.
 use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
 use serde_json::{Map, Value};
 use std::num::{NonZeroU32, NonZeroUsize};

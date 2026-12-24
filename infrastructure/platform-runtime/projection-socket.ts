@@ -101,9 +101,23 @@ export type ProjectionPort = Readonly<{
 const PASS_DEADLINE_MS = 160_000;
 const MAX_I64 = (1n << 63n) - 1n;
 
+export const PROJECTION_HOST_UNAVAILABLE = "Projection host unavailable or invalid reply.";
 function unavailable() {
-  return new Error("Projection host unavailable or invalid reply.");
+  return new Error(PROJECTION_HOST_UNAVAILABLE);
 }
+
+/**
+ * The host did not run the request: it never received the whole line, or it
+ * answered that it refused it. Any other failure leaves open whether it ran.
+ */
+export class ProjectionRequestNotRunError extends Error {
+  constructor() {
+    super(PROJECTION_HOST_UNAVAILABLE);
+    this.name = "ProjectionRequestNotRunError";
+  }
+}
+// The host's answer to a line it does not serve, or that did not arrive within its 2 s limit.
+const REFUSED = "refused\n";
 
 /** `server` is the host:port the category host connects to for this database. */
 export type CategoryHostDatabase = Readonly<{ database: string; schema: string; role: string; server: string }>;
@@ -767,7 +781,8 @@ function hostConnection(path: string | (() => string)) {
   const endpoint = typeof path === "function" ? path : () => path;
   let busy = false;
   return async (line: string, signal: AbortSignal, { deadlineMs, replyLimit }: HostRequest) => {
-    if (busy || signal.aborted) throw unavailable();
+    // Nothing was sent.
+    if (busy || signal.aborted) throw new ProjectionRequestNotRunError();
     busy = true;
     try {
       return await new Promise<string>((resolve, reject) => {
@@ -775,16 +790,24 @@ function hostConnection(path: string | (() => string)) {
         const pipe = target.startsWith("\\\\.\\pipe\\");
         const socket = net.createConnection({ path: target, allowHalfOpen: true });
         let frame = "";
-        const fail = () => {
+        const fail = (error: Error = unavailable()) => {
           socket.destroy();
-          reject(unavailable());
+          reject(error);
         };
-        const timer = setTimeout(fail, deadlineMs);
-        signal.addEventListener("abort", fail, { once: true });
-        socket.once("error", fail);
+        const giveUp = () => fail();
+        const timer = setTimeout(giveUp, deadlineMs);
+        signal.addEventListener("abort", giveUp, { once: true });
+        // The host runs a line only once all of it has arrived, so one that could not
+        // connect or be written did not run. This process stalling past the host's 2 s
+        // limit ends that way: the host has hung up before the line is written.
+        socket.once("error", ({ syscall }: NodeJS.ErrnoException) =>
+          fail(
+            syscall === "connect" || (syscall === "write" && !pipe) ? new ProjectionRequestNotRunError() : undefined,
+          ),
+        );
         socket.once("close", () => {
           clearTimeout(timer);
-          signal.removeEventListener("abort", fail);
+          signal.removeEventListener("abort", giveUp);
           reject(unavailable());
         });
         socket.on("data", (chunk: Buffer) => {
@@ -793,6 +816,7 @@ function hostConnection(path: string | (() => string)) {
         });
         socket.once("end", () => {
           if (signal.aborted) return fail();
+          if (frame === REFUSED) return fail(new ProjectionRequestNotRunError());
           resolve(frame);
           socket.destroy();
         });
@@ -801,8 +825,8 @@ function hostConnection(path: string | (() => string)) {
         if (pipe) socket.write(line);
         else socket.end(line);
       });
-    } catch {
-      throw unavailable();
+    } catch (error) {
+      throw error instanceof ProjectionRequestNotRunError ? error : unavailable();
     } finally {
       busy = false;
     }

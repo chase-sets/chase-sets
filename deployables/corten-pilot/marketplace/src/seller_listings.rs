@@ -371,7 +371,7 @@ async fn seller_zone(req: &Req, caller: &Api<'_>) -> DrawZone {
     if here.is_known() {
         return DrawZone::from(here);
     }
-    if let Some(zone) = platform::session::Appearance::fresh_zone() {
+    if let Some(zone) = platform::session::Appearance::fresh_zone(req) {
         return DrawZone::from(Visitor::named(&zone));
     }
     match caller.user_preferences().await {
