@@ -615,6 +615,9 @@ export async function runBrowserE2eReadinessCoordinator({
         persistEvidence("starting");
       },
     });
+    console.log(
+      `[browser-e2e-readiness] ${componentNames(sandbox, target)} answer health checks; waiting for projections.`,
+    );
     const projectionSnapshots = createProjectionSnapshotReader(sandbox);
     let workerUnavailableSince = null;
     try {
@@ -643,6 +646,9 @@ export async function runBrowserE2eReadinessCoordinator({
         onObservation: (observation) => {
           timeline.record("projection-readiness", [observation]);
           persistEvidence("starting");
+          if (!observation.ready) {
+            console.log(`[browser-e2e-readiness] ${observation.name} is behind: ${observation.observation}`);
+          }
         },
       });
       console.log(
