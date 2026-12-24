@@ -55,8 +55,11 @@ describe("Corten admin staging deployment", () => {
       // Then for resolving the release record's metadata in one script shared with staging.
       // Then for checking its configuration through one tested script shared with preview and staging.
       "deploy-production": "cd752e7ff715150e46f5bb6e471727eb6dbd921995b1bbbc538d0a0d86729b43",
-      "notify-production-deploy-incident": "5dc71a8ede89c4398c474610a6649d85999bc9318febeef75fd77630035c40b7",
-      "notify-production-rollback-incident": "1e0678d269ac8786b26137cfe55aff92a8b044ba54346b8fba9ca4658a599616",
+      // Moved for naming the failed step in an incident with no known root cause.
+      // Then for filing through one tested script shared with the rollback and advisory incidents.
+      "notify-production-deploy-incident": "0bd071714dad34aef5d4c6a6d7c361f90c79ed8914cfe043ae5af8de30607b4d",
+      // Moved for filing through one tested script, which needs the repository checked out.
+      "notify-production-rollback-incident": "4759e60fa9e67fbf075b3f2549f8776bfcb45163aec23ede9030be8ea6de4850",
     };
     const headings = [...workflowText.matchAll(/^  ([a-z][a-z0-9-]*):\n/gm)];
     expect(
@@ -93,7 +96,7 @@ describe("Corten admin staging deployment", () => {
       // Then for Inventory's other single-source groups: the production worker lists all ten.
       // Then for the native Identity, Catalog and feed row groups: the production worker lists them and binds Identity.
       // Then for giving the worker production's tax-provider requirement (#13447).
-      "values.production.yaml": "3bc0c3e3837c412b24b51d5c7c9c759cee377e470b7b94d3397e30ace9b71614",
+      "values.production.yaml": "af5838587cfab592f3cc7f15485198f88b54592ac14ae46878e248eac1758e44",
     })) {
       expect(
         createHash("sha256")

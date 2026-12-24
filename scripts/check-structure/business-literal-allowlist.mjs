@@ -86,6 +86,14 @@ export const businessLiteralAllowlist = [
     ref: "#9324",
   },
   {
+    file: "bounded-contexts/channels/features/ebay-publication/read-model/new-listings.ts",
+    pattern: "interval '90 days'",
+    reason:
+      "How long Channels keeps eBay's refusal of a listing nobody came back to, in one retention sweep. No listing, stock or money changes when it passes: the card shows as ready again and can be sent at any time.",
+    owner: "channels",
+    ref: "#7321",
+  },
+  {
     file: "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/pick-orders.ts",
     pattern: "interval '14 days'",
     reason:

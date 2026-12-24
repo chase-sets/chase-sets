@@ -195,12 +195,14 @@ const engine = (target: PgTransactionalPool, sources: Sources) =>
   });
 /** The worker's own scheduled runner of the daily sweep, over this target and control plane. */
 function incumbentSweep(target: PgTransactionalPool, control: PgTransactionalPool, sources: Sources) {
-  const runners = pricingModule.workerJobFactories.createPricingMaintenanceRunners({
-    services: { pricing: engine(target, sources) },
-    config: { marketRollupsCloserIntervalMs: sweepIntervalMs },
-    controlPlane: createPostgresPlatformControlPlane(control),
-    logger: { info: () => {}, warn: () => {}, error: () => {} },
-  } as never).filter((runner) => runner.name === sweep);
+  const runners = pricingModule.workerJobFactories
+    .createPricingMaintenanceRunners({
+      services: { pricing: engine(target, sources) },
+      config: { marketRollupsCloserIntervalMs: sweepIntervalMs },
+      controlPlane: createPostgresPlatformControlPlane(control),
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+    } as never)
+    .filter((runner) => runner.name === sweep);
   expect(runners.map(({ kind, leaseName }) => ({ kind, leaseName }))).toEqual([{ kind: "job", leaseName: undefined }]);
   return runners[0]!;
 }

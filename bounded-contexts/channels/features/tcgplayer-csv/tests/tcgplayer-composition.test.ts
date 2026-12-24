@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { ClaimedOperationReservation } from "../../outbound-sync/domain/contracts";
 import type { ChannelInventorySnapshotRow } from "../domain/contracts";
-import { composeTcgplayerReservation, planStagedImportBatches } from "../domain/composition";
+import {
+  composeTcgplayerReservation,
+  planStagedImportBatches,
+  tcgplayerExternalListingId,
+} from "../domain/composition";
 import { tcgplayerCompositionProfiles } from "../domain/profile";
 import { parseTcgplayerFullExport } from "../domain/csv";
 import { composeChannelListingPublication } from "../../listing-composition/domain/compose";
@@ -60,14 +64,7 @@ describe("tcgplayer-member-outcomes-and-field-provenance", () => {
       basisSnapshotGeneration: 7,
       basisRows: [basis("product:90000001", 4, 26)],
       header: ["TCGplayer Id", "Title", "Total Quantity", "Add to Quantity", "TCG Marketplace Price"],
-      references: [
-        reference(result.delist.channelListingId, {
-          kind: "linked",
-          providerKey: "tcgplayer",
-          externalKey: "product:90000001",
-        }),
-      ],
-      conditionMappings: [],
+      externalListingIds: links([result.delist.channelListingId, "product:90000001"]),
       profile: tcgplayerProfile,
       maxRowsPerBatch: 500,
     });
@@ -88,20 +85,10 @@ describe("tcgplayer-member-outcomes-and-field-provenance", () => {
       basisSnapshotGeneration: 7,
       basisRows: [basis("product:90000001", 4, 26), basis("product:90000003", 2, 26)],
       header: ["TCGplayer Id", "Title", "Total Quantity", "Add to Quantity", "TCG Marketplace Price"],
-      references: [
-        reference("channel-listing-composed", {
-          kind: "linked",
-          providerKey: "tcgplayer",
-          externalKey: "product:90000001",
-        }),
-        reference("channel-listing-refused", { kind: "unlinked" }),
-        reference("channel-listing-noop", {
-          kind: "linked",
-          providerKey: "tcgplayer",
-          externalKey: "product:90000003",
-        }),
-      ],
-      conditionMappings: [],
+      externalListingIds: links(
+        ["channel-listing-composed", "product:90000001"],
+        ["channel-listing-noop", "product:90000003"],
+      ),
       profile: tcgplayerProfile,
       maxRowsPerBatch: 500,
     });
@@ -127,7 +114,7 @@ describe("tcgplayer-member-outcomes-and-field-provenance", () => {
     });
     expect(composed.members[1]).toMatchObject({
       memberKind: "refused",
-      refusalReason: "provider-catalog-item-reference-unlinked",
+      refusalReason: "provider-product-reference-unlinked",
     });
     expect(composed.members[2]).toMatchObject({
       memberKind: "already-satisfied",
@@ -146,124 +133,82 @@ describe("tcgplayer-member-outcomes-and-field-provenance", () => {
         basisSnapshotGeneration: 7,
         basisRows: [{ ...basis("product:90000001", 5, 26), surface: "live" }],
         header: ["TCGplayer Id", "Title", "Total Quantity", "Add to Quantity", "TCG Marketplace Price"],
-        references: [
-          reference("channel-listing-composed", {
-            kind: "linked",
-            providerKey: "tcgplayer",
-            externalKey: "product:90000001",
-          }),
-        ],
-        conditionMappings: [],
+        externalListingIds: links(["channel-listing-composed", "product:90000001"]),
         profile: tcgplayerProfile,
         maxRowsPerBatch: 500,
       }),
     ).toThrow("exact Staged snapshot");
   });
 
-  it("keeps productReference and catalogItemReference families distinct", () => {
+  it("writes only the row for the linked TCGplayer SKU and condition", () => {
     const one = { ...reservation, operations: [reservation.operations[0]!] };
-    const base = {
-      runId: "run-synthetic",
-      reservation: one,
-      basisSnapshotId: "snapshot-staged",
-      basisSnapshotGeneration: 7,
-      basisRows: [basis("product:90000001", 4, 26)],
-      header: ["TCGplayer Id", "Title", "Total Quantity", "Add to Quantity", "TCG Marketplace Price"],
-      profile: tcgplayerProfile,
-      conditionMappings: [],
-      maxRowsPerBatch: 500,
-    };
-    const catalogLinked = composeTcgplayerReservation({
-      ...base,
-      references: [
-        {
-          ...reference("channel-listing-composed", {
-            kind: "linked",
-            providerKey: "tcgplayer",
-            externalKey: "product:90000001",
-          }),
-          productReference: { kind: "unlinked" },
-        },
-      ],
-    });
-    expect(catalogLinked.members[0]?.memberKind).toBe("composed");
+    const nearMint = basis("product:90000001", 4, 26, "Near Mint");
+    const compose = (
+      externalListingId: string | null,
+      basisRows: readonly ChannelInventorySnapshotRow[],
+      externalListingIds = new Map([["channel-listing-composed", externalListingId]]),
+    ) =>
+      composeTcgplayerReservation({
+        runId: "run-synthetic",
+        reservation: one,
+        basisSnapshotId: "snapshot-staged",
+        basisSnapshotGeneration: 7,
+        basisRows,
+        header: ["TCGplayer Id", "Condition", "Total Quantity", "Add to Quantity", "TCG Marketplace Price"],
+        externalListingIds,
+        profile: tcgplayerProfile,
+        maxRowsPerBatch: 500,
+      });
 
-    const productLinked = composeTcgplayerReservation({
-      ...base,
-      references: [
-        {
-          channelListingId: "channel-listing-composed",
-          productReference: { kind: "linked", providerKey: "tcgplayer", externalKey: "sku:90000001" },
-          catalogItemReference: { kind: "unlinked" },
-        },
-      ],
-    });
-    expect(productLinked.members[0]).toMatchObject({
-      memberKind: "refused",
-      refusalReason: "provider-catalog-item-reference-unlinked",
-    });
-  });
+    const linked = tcgplayerExternalListingId("product:90000001", "Near Mint");
+    expect(compose(linked, [basis("product:90000002", 9, 26, "Lightly Played"), nearMint]).members).toEqual([
+      expect.objectContaining({
+        memberKind: "composed",
+        externalKey: "product:90000001",
+        conditionText: "Near Mint",
+        csvRow: expect.objectContaining({ "TCGplayer Id": "90000001", Condition: "Near Mint" }),
+      }),
+    ]);
 
-  it("keeps all four producer absence reasons and wrong-family identity distinct", () => {
-    const one = { ...reservation, operations: [reservation.operations[0]!] };
-    const base = {
-      runId: "run-synthetic",
-      reservation: one,
-      basisSnapshotId: "snapshot-staged",
-      basisSnapshotGeneration: 7,
-      basisRows: [basis("product:90000001", 4, 26)],
-      header: ["TCGplayer Id", "Title", "Total Quantity", "Add to Quantity", "TCG Marketplace Price"],
-      maxRowsPerBatch: 500,
-      conditionMappings: [],
-    };
-    const cases = [
+    // A lone row is not enough: another condition of the card, or an unrelated card whose SKU equals this card's
+    // product number, must not receive this listing's price and quantity.
+    const refusals = [
       {
-        profile: tcgplayerProfile,
-        catalogItemReference: { kind: "unlinked" as const },
-        productReference: { kind: "linked" as const, providerKey: "tcgplayer", externalKey: "sku:90000001" },
-        reason: "provider-catalog-item-reference-unlinked",
+        link: tcgplayerExternalListingId("product:90000001", "Lightly Played"),
+        rows: [nearMint],
+        reason: "staged-basis-row-absent",
       },
       {
-        profile: tcgplayerProfile,
-        catalogItemReference: { kind: "ambiguous" as const, candidateCount: 2 },
-        productReference: { kind: "linked" as const, providerKey: "tcgplayer", externalKey: "sku:90000001" },
-        reason: "provider-catalog-item-reference-ambiguous",
+        link: tcgplayerExternalListingId("product:90000001", null),
+        rows: [nearMint],
+        reason: "staged-basis-row-absent",
       },
       {
-        profile: { ...tcgplayerProfile, requiresProviderProductReference: true },
-        catalogItemReference: { kind: "linked" as const, providerKey: "tcgplayer", externalKey: "product:90000001" },
-        productReference: { kind: "unlinked" as const },
-        reason: "provider-product-reference-unlinked",
+        link: tcgplayerExternalListingId("product:90000002", "Near Mint"),
+        rows: [nearMint],
+        reason: "staged-basis-row-absent",
       },
-      {
-        profile: { ...tcgplayerProfile, requiresProviderProductReference: true },
-        catalogItemReference: { kind: "linked" as const, providerKey: "tcgplayer", externalKey: "product:90000001" },
-        productReference: { kind: "ambiguous" as const, candidateCount: 2 },
-        reason: "provider-product-reference-ambiguous",
-      },
-      {
-        profile: tcgplayerProfile,
-        catalogItemReference: { kind: "linked" as const, providerKey: "tcgplayer", externalKey: "sku:90000001" },
-        productReference: { kind: "linked" as const, providerKey: "tcgplayer", externalKey: "product:90000001" },
-        reason: "provider-reference-wrong-family",
-      },
+      { link: linked, rows: [nearMint, { ...nearMint, rowNumber: 3 }], reason: "condition-identity-ambiguous" },
+      { link: null, rows: [nearMint], reason: "provider-product-reference-unlinked" },
+      { link: "ebay-listing-90000001", rows: [nearMint], reason: "provider-reference-wrong-family" },
     ];
-    expect(
-      cases.map(
-        (candidate) =>
-          composeTcgplayerReservation({
-            ...base,
-            profile: candidate.profile,
-            references: [
-              {
-                channelListingId: "channel-listing-composed",
-                catalogItemReference: candidate.catalogItemReference,
-                productReference: candidate.productReference,
-              },
-            ],
-          }).members[0]?.refusalReason,
-      ),
-    ).toEqual(cases.map((candidate) => candidate.reason));
+    for (const { link, rows, reason } of refusals) {
+      const refused = compose(link, rows);
+      expect(refused.batch, reason).toBeNull();
+      expect(refused.members).toEqual([
+        expect.objectContaining({
+          memberKind: "refused",
+          refusalReason: reason,
+          csvRow: null,
+          mappingDimension: null,
+          mappingSourceKey: null,
+        }),
+      ]);
+    }
+    expect(compose(null, [nearMint], new Map()).members[0]).toMatchObject({
+      memberKind: "refused",
+      refusalReason: "provider-product-reference-unlinked",
+    });
   });
 
   it("returns zero or one batch and refuses over-cap reservation residue", () => {
@@ -276,8 +221,7 @@ describe("tcgplayer-member-outcomes-and-field-provenance", () => {
         basisSnapshotGeneration: 7,
         basisRows: [],
         header: [],
-        references: [],
-        conditionMappings: [],
+        externalListingIds: links(),
         profile: tcgplayerProfile,
         maxRowsPerBatch: 2,
       }),
@@ -292,14 +236,7 @@ describe("tcgplayer-member-outcomes-and-field-provenance", () => {
       basisSnapshotGeneration: 7,
       basisRows: [basis("product:90000001", 4, 26)],
       header: ["TCGplayer Id", "Title", "Total Quantity", "Add to Quantity", "TCG Marketplace Price"],
-      references: [
-        reference("channel-listing-composed", {
-          kind: "linked",
-          providerKey: "tcgplayer",
-          externalKey: "product:90000001",
-        }),
-      ],
-      conditionMappings: [],
+      externalListingIds: links(["channel-listing-composed", "product:90000001"]),
       profile: tcgplayerProfile,
       maxRowsPerBatch: 500,
     });
@@ -310,61 +247,7 @@ describe("tcgplayer-member-outcomes-and-field-provenance", () => {
     });
   });
 
-  it("emits one genuine condition candidate or uses its accepted provider target", () => {
-    const one = { ...reservation, operations: [reservation.operations[0]!] };
-    const input = {
-      runId: "run-condition-mapping",
-      reservation: one,
-      basisSnapshotId: "snapshot-staged",
-      basisSnapshotGeneration: 7,
-      basisRows: [basis("product:90000001", 4, 26, "Near Mint"), basis("product:90000001", 4, 26, "Lightly Played")],
-      header: ["TCGplayer Id", "Condition", "Total Quantity", "Add to Quantity", "TCG Marketplace Price"],
-      references: [
-        reference("channel-listing-composed", {
-          kind: "linked" as const,
-          providerKey: "tcgplayer",
-          externalKey: "product:90000001",
-        }),
-      ],
-      profile: tcgplayerProfile,
-      maxRowsPerBatch: 500,
-    };
-    const discovered = composeTcgplayerReservation({
-      ...input,
-      conditionMappings: [
-        {
-          channelListingId: "channel-listing-composed",
-          dimension: "condition",
-          sourceKey: "graded-condition:PSA|10",
-          targetKey: null,
-        },
-      ],
-    });
-    expect(discovered.batch).toBeNull();
-    expect(discovered.members).toEqual([
-      expect.objectContaining({
-        memberKind: "refused",
-        refusalReason: "condition-identity-ambiguous",
-        mappingDimension: "condition",
-        mappingSourceKey: "graded-condition:PSA|10",
-      }),
-    ]);
-
-    const accepted = composeTcgplayerReservation({
-      ...input,
-      conditionMappings: [
-        {
-          channelListingId: "channel-listing-composed",
-          dimension: "condition",
-          sourceKey: "graded-condition:PSA|10",
-          targetKey: "Near Mint",
-        },
-      ],
-    });
-    expect(accepted.members[0]).toMatchObject({ memberKind: "composed", conditionText: "Near Mint" });
-  });
-
-  it("owns an omitted target only as one local refusal with no CSV row or invented mapping candidate", () => {
+  it("owns an omitted target only as one local refusal with no CSV row", () => {
     const omitted = composeTcgplayerReservation({
       runId: "run-omitted-target",
       reservation: { ...reservation, operations: [reservation.operations[0]!] },
@@ -372,14 +255,7 @@ describe("tcgplayer-member-outcomes-and-field-provenance", () => {
       basisSnapshotGeneration: 7,
       basisRows: [],
       header: ["TCGplayer Id", "Total Quantity", "Add to Quantity", "TCG Marketplace Price"],
-      references: [
-        reference("channel-listing-composed", {
-          kind: "linked",
-          providerKey: "tcgplayer",
-          externalKey: "product:90000001",
-        }),
-      ],
-      conditionMappings: [],
+      externalListingIds: links(["channel-listing-composed", "product:90000001"]),
       profile: tcgplayerProfile,
       maxRowsPerBatch: 500,
     });
@@ -468,9 +344,9 @@ function basis(
   };
 }
 
-function reference(
-  channelListingId: string,
-  catalogItemReference: { kind: "linked"; providerKey: string; externalKey: string } | { kind: "unlinked" },
-) {
-  return { channelListingId, catalogItemReference, productReference: { kind: "unlinked" as const } };
+/** Each Channel Listing's linked TCGplayer SKU, for snapshots without a Condition column. */
+function links(...entries: readonly (readonly [string, string])[]): ReadonlyMap<string, string> {
+  return new Map(
+    entries.map(([channelListingId, externalKey]) => [channelListingId, tcgplayerExternalListingId(externalKey, null)]),
+  );
 }

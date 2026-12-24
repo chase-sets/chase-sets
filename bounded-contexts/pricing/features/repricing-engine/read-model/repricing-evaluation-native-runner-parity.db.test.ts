@@ -170,12 +170,14 @@ const pricing = (target: PgTransactionalPool) =>
   });
 /** The worker's own scheduled runner of the daily digest, over this target and control plane. */
 function incumbentDigest(target: PgTransactionalPool, control: PgTransactionalPool) {
-  const runners = pricingModule.workerJobFactories.createPricingMaintenanceRunners({
-    services: { pricing: pricing(target) },
-    config: { marketRollupsCloserIntervalMs: digestIntervalMs },
-    controlPlane: createPostgresPlatformControlPlane(control),
-    logger: { info: () => {}, warn: () => {}, error: () => {} },
-  } as never).filter((runner) => runner.name === digest);
+  const runners = pricingModule.workerJobFactories
+    .createPricingMaintenanceRunners({
+      services: { pricing: pricing(target) },
+      config: { marketRollupsCloserIntervalMs: digestIntervalMs },
+      controlPlane: createPostgresPlatformControlPlane(control),
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+    } as never)
+    .filter((runner) => runner.name === digest);
   expect(runners.map(({ kind, leaseName }) => ({ kind, leaseName }))).toEqual([{ kind: "job", leaseName: undefined }]);
   return runners[0]!;
 }

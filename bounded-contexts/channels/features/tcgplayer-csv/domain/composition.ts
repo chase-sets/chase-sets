@@ -3,8 +3,6 @@ import { assertChannelListingDelistDirective } from "../../listing-composition/d
 import type {
   ChannelCompositionProfile,
   ChannelListingDelistDirective,
-  ChannelReferenceRead,
-  ChannelReferenceResolution,
 } from "../../listing-composition/domain/contracts";
 import { formatTcgplayerMinorUnits, serializeCsv } from "./csv";
 import type {
@@ -22,17 +20,10 @@ export type ComposeTcgplayerReservationInput = Readonly<{
   basisSnapshotGeneration: number;
   basisRows: readonly ChannelInventorySnapshotRow[];
   header: readonly string[];
-  references: readonly ChannelReferenceRead[];
-  conditionMappings: readonly TcgplayerConditionMappingRead[];
+  /** The TCGplayer listing each Channel Listing is linked to; none when it has no link. */
+  externalListingIds: ReadonlyMap<string, string | null>;
   profile: ChannelCompositionProfile;
   maxRowsPerBatch: number;
-}>;
-
-export type TcgplayerConditionMappingRead = Readonly<{
-  channelListingId: string;
-  dimension: "condition";
-  sourceKey: string;
-  targetKey: string | null;
 }>;
 
 export type ComposedTcgplayerReservation = Readonly<{
@@ -81,16 +72,8 @@ export function composeTcgplayerReservation(input: ComposeTcgplayerReservationIn
   ) {
     throw new Error("Every composition basis row must belong to the exact Staged snapshot.");
   }
-  const references = new Map(input.references.map((reference) => [reference.channelListingId, reference]));
-  const conditionMappings = new Map(input.conditionMappings.map((mapping) => [mapping.channelListingId, mapping]));
   const members = input.reservation.operations.map((operation, ordinal) =>
-    composeOperation(
-      input,
-      operation,
-      ordinal,
-      references.get(operation.channelListingId),
-      conditionMappings.get(operation.channelListingId),
-    ),
+    composeOperation(input, operation, ordinal, input.externalListingIds.get(operation.channelListingId) ?? null),
   );
   const rows = members.flatMap((member) => (member.memberKind === "composed" ? [member.csvRow] : []));
   return {
@@ -158,8 +141,7 @@ function composeOperation(
   input: ComposeTcgplayerReservationInput,
   operation: ClaimedOutboundOperation,
   ordinal: number,
-  reference: ChannelReferenceRead | undefined,
-  conditionMapping: TcgplayerConditionMappingRead | undefined,
+  externalListingId: string | null,
 ): ChannelSyncRunMember {
   const common = {
     operationId: operation.operationId,
@@ -173,32 +155,19 @@ function composeOperation(
     payloadDigest: operation.payloadDigest,
     ordinal,
   };
-  if (!reference) return refused(common, "provider-catalog-item-reference-unlinked");
-  const referenceRefusal = validateReferences(input.profile, reference);
-  if (referenceRefusal) return refused(common, referenceRefusal);
-  const catalogReference = reference.catalogItemReference;
-  if (catalogReference.kind !== "linked") return refused(common, catalogReferenceRefusal(catalogReference));
-  if (catalogReference.providerKey !== "tcgplayer" || !/^product:[1-9]\d*$/.test(catalogReference.externalKey)) {
-    return refused(common, "provider-reference-wrong-family", catalogReference.externalKey);
-  }
-  const candidates = input.basisRows.filter((row) => row.externalKey === catalogReference.externalKey);
-  if (candidates.length === 0) return refused(common, "staged-basis-row-absent", catalogReference.externalKey);
-  const target = readTarget(operation);
-  if (target.kind === "refused") return refused(common, target.reason, catalogReference.externalKey);
-  const basis = chooseBasisRow(
-    candidates,
-    target.conditionKey,
-    input.profile.snapshotPreservedPlaceholder,
-    conditionMapping?.targetKey ?? null,
+  // Only the linked TCGplayer listing says which Staged row is this one. A Catalog product number does not: rows are
+  // keyed by TCGplayer SKU, one per condition and printing, and the two number ranges overlap.
+  if (externalListingId === null) return refused(common, "provider-product-reference-unlinked");
+  const linked = parseTcgplayerExternalListingId(externalListingId);
+  if (!linked) return refused(common, "provider-reference-wrong-family");
+  const rows = input.basisRows.filter(
+    (row) => row.externalKey === linked.externalKey && row.conditionText === linked.conditionText,
   );
-  if (!basis) {
-    return refused(
-      common,
-      "condition-identity-ambiguous",
-      catalogReference.externalKey,
-      conditionMapping?.targetKey === null ? conditionMapping : undefined,
-    );
-  }
+  if (rows.length > 1) return refused(common, "condition-identity-ambiguous", linked.externalKey);
+  const basis = rows[0];
+  if (!basis) return refused(common, "staged-basis-row-absent", linked.externalKey);
+  const target = readTarget(operation);
+  if (target.kind === "refused") return refused(common, target.reason, linked.externalKey);
   if (basis.pendingQuantityDelta !== 0) {
     return refusedFromBasis(common, "staged-pending-delta-unknown", basis);
   }
@@ -238,35 +207,12 @@ function composeOperation(
   return { ...details, memberKind: "composed", csvRow };
 }
 
-function validateReferences(
-  profile: ChannelCompositionProfile,
-  reference: ChannelReferenceRead | undefined,
-): TcgplayerLocalRefusalReason | null {
-  if (!reference) return "provider-catalog-item-reference-unlinked";
-  if (profile.requiresProviderCatalogItemReference && reference.catalogItemReference.kind !== "linked") {
-    return catalogReferenceRefusal(reference.catalogItemReference);
-  }
-  if (profile.requiresProviderProductReference && reference.productReference.kind !== "linked") {
-    return reference.productReference.kind === "ambiguous"
-      ? "provider-product-reference-ambiguous"
-      : "provider-product-reference-unlinked";
-  }
-  return null;
-}
-
-function catalogReferenceRefusal(reference: ChannelReferenceResolution): TcgplayerLocalRefusalReason {
-  return reference.kind === "ambiguous"
-    ? "provider-catalog-item-reference-ambiguous"
-    : "provider-catalog-item-reference-unlinked";
-}
-
 function readTarget(operation: ClaimedOutboundOperation):
   | Readonly<{
       kind: "target";
       quantity: number;
       priceAmountMinor: number;
       currency: string;
-      conditionKey: string | null;
     }>
   | Readonly<{ kind: "refused"; reason: "price-unresolvable" }> {
   if (operation.payload.kind === "draft") {
@@ -275,7 +221,6 @@ function readTarget(operation: ClaimedOutboundOperation):
       quantity: operation.payload.draft.quantity,
       priceAmountMinor: operation.payload.draft.price.amountMinor,
       currency: operation.payload.draft.price.currency,
-      conditionKey: operation.payload.draft.conditionKey,
     };
   }
   try {
@@ -289,30 +234,13 @@ function readTarget(operation: ClaimedOutboundOperation):
     quantity: 0,
     priceAmountMinor: delist.lastPublishedPrice.amountMinor,
     currency: delist.lastPublishedPrice.currency,
-    conditionKey: null,
   };
-}
-
-function chooseBasisRow(
-  candidates: readonly ChannelInventorySnapshotRow[],
-  conditionKey: string | null,
-  placeholder: string,
-  mappedConditionText: string | null,
-): ChannelInventorySnapshotRow | null {
-  if (candidates.length === 1) return candidates[0] ?? null;
-  const resolvedConditionText = conditionKey && conditionKey !== placeholder ? conditionKey : mappedConditionText;
-  if (resolvedConditionText) {
-    const matches = candidates.filter((row) => row.conditionText === resolvedConditionText);
-    if (matches.length === 1) return matches[0] ?? null;
-  }
-  return null;
 }
 
 function refused(
   common: RunMemberCommon,
   refusalReason: TcgplayerLocalRefusalReason,
   externalKey: string | null = null,
-  mapping: TcgplayerConditionMappingRead | undefined = undefined,
 ): ChannelSyncRunRefusedMember {
   return {
     ...common,
@@ -327,8 +255,8 @@ function refused(
     targetPriceAmountMinor: null,
     csvRow: null,
     refusalReason,
-    mappingDimension: mapping?.dimension ?? null,
-    mappingSourceKey: mapping?.sourceKey ?? null,
+    mappingDimension: null,
+    mappingSourceKey: null,
   };
 }
 
