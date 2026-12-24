@@ -80,9 +80,7 @@ const picture = await (async () => {
 // The layout on a phone.
 {
   const { ctx, page, problems } = await context({ viewport: { width: 390, height: 844 } });
-  const res = await page.goto(
-    `${base}/account/listings/new?inventoryItemId=${ITEM}&priceAmount=${price(0)}&priceCurrencyCode=USD&preview=1`,
-  );
+  const res = await page.goto(`${base}/account/listings/new?inventoryItemId=${ITEM}&priceAmount=${price(0)}&preview=1`);
   check(res?.status() === 200, `the page answers 200 (${res?.status()})`);
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   check(wide <= 0, `nothing scrolls sideways at 390 px (${wide})`);
@@ -117,8 +115,7 @@ const picture = await (async () => {
   await page.getByLabel("What are you selling?").waitFor();
   await page.goto(`${base}/account/listings/new?inventoryItemId=${ITEM}`);
   loads = 0;
-  await page.getByLabel("Price", { exact: true }).fill(price(1));
-  await page.getByLabel("Currency").fill("USD");
+  await page.getByLabel("Price in US dollars").fill(price(1));
   await page.getByRole("button", { name: "Check what you'd get" }).click();
   await page.getByText("for each one sold, after a").first().waitFor();
   check(loads === 0 && (await main(page)).includes(`$${price(1)}`), "Check what you'd get answers in place");
@@ -130,7 +127,7 @@ const picture = await (async () => {
   await page.getByRole("button", { name: "Save as draft" }).click();
   await page.getByText("Each photo must be a JPEG, PNG or WebP image.").waitFor();
   check(
-    (await page.getByLabel("Price", { exact: true }).inputValue()) === price(1),
+    (await page.getByLabel("Price in US dollars").inputValue()) === price(1),
     "a file that is not a picture is refused with the form as typed",
   );
   const input = page.locator("input[type=file]");
@@ -171,8 +168,7 @@ const picture = await (async () => {
 {
   const { ctx, page, problems } = await context({ javaScriptEnabled: false });
   await page.goto(`${base}/account/listings/new?inventoryItemId=${ITEM}`);
-  await page.getByLabel("Price", { exact: true }).fill(price(2));
-  await page.getByLabel("Currency").fill("USD");
+  await page.getByLabel("Price in US dollars").fill(price(2));
   await page.getByRole("button", { name: "Save as draft" }).click();
   await page.waitForURL(/\/account\/listings\/lst_/, { waitUntil: "commit" });
   created.push(idFrom(page.url()));

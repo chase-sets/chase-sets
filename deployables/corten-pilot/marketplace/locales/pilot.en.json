@@ -585,7 +585,9 @@
     "draft_saved": "The listing was saved as a draft and not published.",
     "open_draft": "Open the draft",
     "draft_title": "Your listing isn't on sale yet",
-    "check_title": "Check this listing"
+    "check_title": "Check this listing",
+    "price": "Price in US dollars",
+    "photos_unknown": "We can't tell which photos this needs just now. Try again before publishing."
   },
   "listing_page": {
     "status_draft_title": "Not on sale yet",

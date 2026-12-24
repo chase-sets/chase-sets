@@ -1,0 +1,83 @@
+//! Marked loopback fixture only. Never return receipt fields or diagnostics.
+use chase_sets_channels_ebay_receipt_expiry_runner::postgres::*;
+use serde_json::Value;
+use std::io::{self, Read, Write};
+use url::Url;
+
+const DB: &str = "channels_ebay_receipt_expiry_runner_parity";
+const OWNER: &str = "channels-ebay-receipt-expiry-native";
+
+fn endpoint<'a>(
+    v: &'a Value,
+    key: &str,
+    schema: &'a str,
+    role: &'a str,
+    comment: &'a str,
+) -> Option<Endpoint<'a>> {
+    let login = v.get(key)?.as_str()?;
+    let parsed = Url::parse(login).ok()?;
+    if parsed.host_str() != Some("localhost")
+        || !matches!(parsed.port(), Some(p) if p > 0 && p != 5432)
+        || parsed.path() != "/channels_ebay_receipt_expiry_runner_parity"
+        || parsed.username() != role
+    {
+        return None;
+    }
+    Some(Endpoint {
+        url: login,
+        database: DB,
+        role,
+        schema,
+        database_comment: Some(comment),
+    })
+}
+
+async fn probe(data: Value) -> Option<String> {
+    let marker = data.get("marker")?.as_str()?;
+    if marker.len() != 64 || !marker.bytes().all(|v| v.is_ascii_hexdigit()) {
+        return None;
+    }
+    let comment = format!("channels-ebay-receipt-expiry-runner-parity:{marker}");
+    let target = endpoint(
+        &data,
+        "target",
+        "ebay_receipt_expiry_native",
+        "ebay_receipt_expiry_target_writer",
+        &comment,
+    )?;
+    let control = endpoint(
+        &data,
+        "control",
+        "ebay_receipt_expiry_control",
+        "ebay_receipt_expiry_lease_writer",
+        &comment,
+    )?;
+    let interval = i32::try_from(data.get("interval")?.as_i64()?).ok()?;
+    let pass = run_receipt_expiry(interval, target, control, OWNER).await;
+    Some(match pass {
+        Ok(JobPass::Contended) => "contended".into(),
+        Ok(JobPass::NotDue) => "not due".into(),
+        Ok(JobPass::Ran { due, ran, acted }) => format!("ran {due} {ran} {acted}"),
+        Err(Error::Identity) => "identity refused".into(),
+        Err(Error::Lease) => "lease lost".into(),
+        Err(Error::Handler) => "item refused".into(),
+        Err(Error::Database) => "database refused".into(),
+        Err(Error::Drain) => "drain unconfirmed".into(),
+        Err(_) => "pass refused".into(),
+    })
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> io::Result<()> {
+    let mut input = Vec::new();
+    io::stdin().take(16385).read_to_end(&mut input)?;
+    let receipt = if input.len() <= 16384
+        && let Ok(v) = serde_json::from_slice(&input)
+    {
+        probe(v).await.unwrap_or_else(|| "fixture refused".into())
+    } else {
+        "fixture refused".into()
+    };
+    serde_json::to_writer(io::stdout().lock(), &receipt)?;
+    io::stdout().lock().write_all(b"\n")
+}

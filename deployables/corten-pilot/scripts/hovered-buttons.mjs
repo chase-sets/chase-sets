@@ -4,7 +4,7 @@
  */
 export async function unreadableWhenHovered(page, region) {
   const findings = [];
-  for (const button of await region.locator("button:enabled:visible:not([aria-hidden])").all()) {
+  for (const button of await region.locator('button:enabled:visible:not([aria-hidden="true"])').all()) {
     const label = (await button.innerText()).trim().slice(0, 40);
     if (label === "") continue;
     await button.scrollIntoViewIfNeeded();

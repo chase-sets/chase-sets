@@ -1,7 +1,7 @@
 export const checkoutEnglishTranslations = {
   "checkout.support.request.checkout.closed.until.public.launch": "Checkout is closed until public launch.",
   "checkout.routes.accountSellList.managed.offer.refresh.detail":
-    "{itemTitle}: this offer's terms changed. Refresh the match, then check its price, fees and photos. Your Sell List choice is kept.",
+    "{itemTitle}: this offer's terms are out of date. Refresh the match, then check its price, fees and photos. Your Sell List choice is kept.",
   "checkout.features.cart.api.route.authentication.context.missing": "Authentication context missing.",
   "checkout.features.cart.api.route.authentication.context.missing.2": "Authentication context missing.",
   "checkout.features.cart.api.route.authentication.context.missing.3": "Authentication context missing.",
@@ -647,7 +647,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.sellListPage.no.change": "No change",
   "checkout.features.sellList.ui.sellListPage.payout.change": "Payout change",
   "checkout.features.sellList.ui.sellListPage.registered.terms.line1":
-    "We check the sales fee again before you confirm the sale.",
+    "We check the sales fee again before the sale goes through.",
   "checkout.features.sellList.ui.sellListPage.refresh.needed": "Refresh needed",
   "checkout.features.sellList.ui.sellListPage.refresh.sell.list": "Refresh Sell List",
   "checkout.features.sellList.ui.sellListPage.ready": "Ready",

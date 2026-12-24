@@ -197,7 +197,6 @@
   min-width: 0;
 }
 .file input[type="file"] {
-  max-width: 100%;
   min-height: var(--control-height);
 }
 .history > li {

@@ -101,8 +101,7 @@ let id;
 {
   const { ctx, page, problems } = await context({ javaScriptEnabled: false });
   await page.goto(`${base}/account/listings/new?inventoryItemId=${ITEM}`);
-  await page.getByLabel("Price", { exact: true }).fill(price(0));
-  await page.getByLabel("Price currency code").fill("USD");
+  await page.getByLabel("Price in US dollars").fill(price(0));
   await page.getByRole("button", { name: "Save as draft" }).click();
   await page.waitForURL(/\/account\/listings\/lst_/, { waitUntil: "commit" });
   const to = new URL(page.url());

@@ -17,7 +17,7 @@ use crate::{
     api::{SupplyItem, TermsPreview},
     app::url,
     items,
-    listing_new::{Catalog, Intent, ListingFields, NewListingScreen, OPTION, PICTURES},
+    listing_new::{Catalog, Intent, ListingFields, NewListingScreen, OPTION, PICTURES, STOCK, USD},
     text::{ListingNewMsg, Pilot},
 };
 
@@ -45,6 +45,9 @@ pub struct ReadinessId;
 /// What the price would pay.
 #[derive(Id)]
 pub struct FeesId;
+/// The seller's own stock and the buyer limits: a redraw finds their fold by this, whatever is above it.
+#[derive(Id)]
+struct StockId;
 /// The three buttons, which the product turns on and off.
 #[derive(Id)]
 pub struct ActionsId;
@@ -64,9 +67,9 @@ const fn ghost() -> Button {
     Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }
 }
 
-/// An amount in its currency; none when either is not one.
-fn money(t: ListingNewMsg, amount: Option<&str>, currency: &str) -> Option<String> {
-    let currency = Currency::parse(currency.trim())?;
+/// An amount in dollars; none when it is not one.
+fn money(t: ListingNewMsg, amount: Option<&str>) -> Option<String> {
+    let currency = Currency::parse(USD)?;
     Some(t.money(amount.and_then(platform::money::decimal)?, currency).to_string())
 }
 
@@ -150,7 +153,9 @@ pub fn NewListingPage<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScre
                 </p>
             </div>
             <ActionsPart t={t} screen={screen} />
-            <FeesPart t={t} p={p} screen={screen} />
+            <div role="status">
+                <FeesPart t={t} p={p} screen={screen} />
+            </div>
         </form>
     }
 }
@@ -258,7 +263,7 @@ fn ProductPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> 
             <CatalogPicker t={t} p={p} screen={screen} />
             <div class={Grid}>
                 <label class={Field}>
-                    <span class={Label}>{t.page_price()}</span>
+                    <span class={Label}>{p.listing_new_price()}</span>
                     <input
                         type="text"
                         name={f.price_amount}
@@ -269,19 +274,6 @@ fn ProductPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> 
                         {..e.aria(f.price_amount)}
                     >
                     {e.message(f.price_amount)}
-                </label>
-                <label class={Field}>
-                    <span class={Label}>{t.page_price_currency_code()}</span>
-                    <input
-                        type="text"
-                        name={f.price_currency_code}
-                        value={&d.price_currency_code}
-                        placeholder={t.page_price_currency_code_placeholder()}
-                        minlength="3"
-                        maxlength="3"
-                        autocapitalize="characters"
-                        required
-                    >
                 </label>
                 <label class={Field}>
                     <span class={Label}>{t.page_quantity_cap()}</span>
@@ -339,80 +331,82 @@ fn ProductPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> 
                     </div>
                 </fieldset>
             }
-            <Fold title={t.page_advanced_inventory_and_limits()} note={None} open={stocked}>
-                <div class={Column}>
-                    <p class={Links}>
-                        <a href={url::Inventory::default()}>{t.page_inventory()}</a>
-                        <a href={url::Imports::default()}>{t.page_import()}</a>
-                        <a href={url::Locations::default()}>{t.page_locations()}</a>
-                    </p>
-                    if screen.supply.is_empty() {
-                        <p class={Hint}>{t.page_no_advanced_inventory_available()}</p>
-                    } else {
-                        <div class={Inline}>
-                            <label class={Field}>
-                                <span class={Label}>{t.page_use_existing_inventory()}</span>
-                                <select name={f.inventory_item_id} data-redraw>
-                                    <option value="" selected={d.inventory_item_id.is_empty()}>
-                                        {t.page_automatic_listing_stock()}
-                                    </option>
-                                    for item in &screen.supply {
-                                        <option value={&item.item_id} selected={item.item_id == d.inventory_item_id}>
-                                            {inventory_label(t, item)}
+            <div id={StockId}>
+                <Fold title={t.page_advanced_inventory_and_limits()} note={None} open={stocked || d.stock_open}>
+                    <div class={Column}>
+                        <p class={Links}>
+                            <a href={url::Inventory::default()}>{t.page_inventory()}</a>
+                            <a href={url::Imports::default()}>{t.page_import()}</a>
+                            <a href={url::Locations::default()}>{t.page_locations()}</a>
+                        </p>
+                        if screen.supply.is_empty() {
+                            <p class={Hint}>{t.page_no_advanced_inventory_available()}</p>
+                        } else {
+                            <div class={Inline}>
+                                <label class={Field}>
+                                    <span class={Label}>{t.page_use_existing_inventory()}</span>
+                                    <select name={f.inventory_item_id} data-redraw>
+                                        <option value="" selected={d.inventory_item_id.is_empty()}>
+                                            {t.page_automatic_listing_stock()}
                                         </option>
-                                    }
-                                </select>
+                                        for item in &screen.supply {
+                                            <option value={&item.item_id} selected={item.item_id == d.inventory_item_id}>
+                                                {inventory_label(t, item)}
+                                            </option>
+                                        }
+                                    </select>
+                                </label>
+                                <button
+                                    class={outline()}
+                                    type="submit"
+                                    name={f.redraw}
+                                    value={STOCK}
+                                    formmethod="get"
+                                    formnovalidate
+                                >
+                                    {p.listing_new_use_inventory()}
+                                </button>
+                            </div>
+                        }
+                        <div class={Grid}>
+                            <label class={Field}>
+                                <span class={Label}>{t.page_limit_per_order()}</span>
+                                <input
+                                    type="number"
+                                    name={f.max_units_per_order}
+                                    value={&d.max_units_per_order}
+                                    min="1"
+                                    step="1"
+                                    inputmode="numeric"
+                                >
                             </label>
-                            <button
-                                class={outline()}
-                                type="submit"
-                                name={f.redraw}
-                                value="1"
-                                formmethod="get"
-                                formnovalidate
-                            >
-                                {p.listing_new_use_inventory()}
-                            </button>
+                            <label class={Field}>
+                                <span class={Label}>{t.page_limit_per_day()}</span>
+                                <input
+                                    type="number"
+                                    name={f.max_units_per_day}
+                                    value={&d.max_units_per_day}
+                                    min="1"
+                                    step="1"
+                                    inputmode="numeric"
+                                >
+                            </label>
+                            <label class={Field}>
+                                <span class={Label}>{t.page_limit_per_customer()}</span>
+                                <input
+                                    type="number"
+                                    name={f.max_units_per_customer_account}
+                                    value={&d.max_units_per_customer_account}
+                                    min="1"
+                                    step="1"
+                                    inputmode="numeric"
+                                >
+                            </label>
                         </div>
-                    }
-                    <div class={Grid}>
-                        <label class={Field}>
-                            <span class={Label}>{t.page_limit_per_order()}</span>
-                            <input
-                                type="number"
-                                name={f.max_units_per_order}
-                                value={&d.max_units_per_order}
-                                min="1"
-                                step="1"
-                                inputmode="numeric"
-                            >
-                        </label>
-                        <label class={Field}>
-                            <span class={Label}>{t.page_limit_per_day()}</span>
-                            <input
-                                type="number"
-                                name={f.max_units_per_day}
-                                value={&d.max_units_per_day}
-                                min="1"
-                                step="1"
-                                inputmode="numeric"
-                            >
-                        </label>
-                        <label class={Field}>
-                            <span class={Label}>{t.page_limit_per_customer()}</span>
-                            <input
-                                type="number"
-                                name={f.max_units_per_customer_account}
-                                value={&d.max_units_per_customer_account}
-                                min="1"
-                                step="1"
-                                inputmode="numeric"
-                            >
-                        </label>
+                        <p class={Hint}>{t.page_purchase_limits_copy()}</p>
                     </div>
-                    <p class={Hint}>{t.page_purchase_limits_copy()}</p>
-                </div>
-            </Fold>
+                </Fold>
+            </div>
         </div>
     }
 }
@@ -566,8 +560,12 @@ fn ReadinessPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -
                 <PhotoChecks p={p} coverage={&readiness.coverage} requirements={&readiness.requirements} />
             } else {
                 <div class={Banner} data-tone="info">
-                    <p class={Strong}>{t.evidence_readiness_pending_title()}</p>
-                    <p>{t.evidence_readiness_select_inventory()}</p>
+                    if screen.draft.inventory_item_id.is_empty() {
+                        <p class={Strong}>{t.evidence_readiness_pending_title()}</p>
+                        <p>{t.evidence_readiness_select_inventory()}</p>
+                    } else {
+                        <p>{p.listing_new_photos_unknown()}</p>
+                    }
                 </div>
             }
         </div>
@@ -614,21 +612,22 @@ fn ActionsPart<'a>(t: ListingNewMsg, screen: &'a NewListingScreen) -> impl Patch
     }
 }
 
-/// What the price would pay, once asked for.
+/// What the price would pay, once asked for. The page keeps the status region around it, so a
+/// patch of the answer is read out.
 #[component(css = NewListingPage)]
 fn FeesPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> impl Patch {
     html! {
         <div id={FeesId}>
             if let Some(preview) = &screen.preview {
-                <Fees t={t} p={p} preview={preview} currency={&screen.draft.price_currency_code} />
+                <Fees t={t} p={p} preview={preview} />
             }
         </div>
     }
 }
 
 #[component(css = NewListingPage)]
-fn Fees<'a>(t: ListingNewMsg, p: Pilot, preview: &'a TermsPreview, currency: &'a str) -> impl Render {
-    let amount = |amount: &Option<String>| money(t, amount.as_deref(), currency);
+fn Fees<'a>(t: ListingNewMsg, p: Pilot, preview: &'a TermsPreview) -> impl Render {
+    let amount = |amount: &Option<String>| money(t, amount.as_deref());
     let contribution = preview.shipping_allowance_percentage_bps.filter(|bps| *bps > 0).map(|bps| {
         let percentage = t.percent(corten::i18n::Decimal::new(i128::from(bps), 4), 2).to_string();
         p.listing_page_contribution_text(&percentage).to_string()

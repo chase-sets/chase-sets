@@ -48,7 +48,7 @@
   "following.stop_effects": "Stop is permanent. These Offer IDs cannot resume or transfer to another policy. Continuing requires a new Offer. Already accepted Orders are unaffected.",
   "following.seller.unavailable": "This Offer is currently unavailable for acceptance. Already accepted Orders are unaffected.",
   "following.seller.held": "This Offer is held and cannot currently be accepted. Check again for current terms.",
-  "following.seller.refresh_required": "This offer's terms changed. Check the price, fees and photos in your Sell List before you accept.",
+  "following.seller.refresh_required": "This offer's terms are out of date. Check the price, fees and photos in your Sell List before you accept.",
   "price_incomplete": "Price incomplete",
   "recovery.no.payment.or.sale.changed": "No payment or sale changed while these offer details finish updating.",
   "recovery.recover.offer": "Recover offer details",

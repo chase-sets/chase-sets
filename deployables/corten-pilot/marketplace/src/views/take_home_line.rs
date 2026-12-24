@@ -8,7 +8,7 @@ use crate::text::{Pilot, pilot};
 #[component(css)]
 pub fn TakeHomeLine<'a>(p: Pilot, price: Option<&'a str>, net: Option<&'a str>, fee: Option<&'a str>) -> impl Render {
     html! {
-        <p class={Line} role="status">
+        <p class={Line}>
             if let (Some(price), Some(net), Some(fee)) = (price, net, fee) {
                 {p.listing_page_quote(pilot::ListingPageQuote { price, net, fee })}
             } else {
