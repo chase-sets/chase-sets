@@ -157,9 +157,8 @@ test.describe("marketplace buyer purchase journey", () => {
     }
 
     await page.goto(marketplaceBrowserE2eSeedContract.itemDetail.selectedProductRoutePath);
-    // The rail also holds the Make an offer disclosure, whose description mentions the selected product.
     const rail = page.locator('[aria-labelledby="rail-title"]');
-    await rail.locator("summary", { hasText: /^\s*Selected product/ }).tap();
+    await rail.locator("summary", { hasText: "Buy from any seller" }).tap();
     await rail.getByRole("button", { name: "Add product to Buy Cart", exact: true }).tap();
     await rail.getByRole("link", { name: "View buy cart", exact: true }).tap();
     await expect(page).toHaveURL(/\/account\/cart(?:\?|$)/);

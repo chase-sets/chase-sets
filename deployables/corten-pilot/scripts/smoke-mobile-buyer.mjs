@@ -454,7 +454,7 @@ async function itemDetail(page, js, theme, forcedColors = "none") {
   const dock = page.locator("#item-dock");
   await expect(detail).toHaveCount(1);
   await expect(title).toContainText("Charizard");
-  await expect(page.getByRole("heading", { name: "Market book", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Market activity", exact: true })).toBeVisible();
   await expect(page.locator("#similar-items")).toBeVisible();
   assert.equal(
     await page.evaluate(() => matchMedia("(forced-colors: active)").matches),
