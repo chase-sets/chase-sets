@@ -213,7 +213,7 @@ describe("Corten public staging, first slice", () => {
     expect(gate.run).toContain("digitalocean-registry-gc-gate.mjs assert-writable");
     expect(gate.run).toContain("/chase-sets-corten-${PILOT}:");
     expect(push.if).toBe("steps.corten_pilot_gate.outcome == 'success'");
-    expect(push.run).toContain('--cache-to "type=gha,scope=corten-${PILOT}-image,mode=max"');
+    expect(push.run).toContain("--cache-to type=inline");
     expect(build.steps.find(({ id }) => id === "corten_pilot_image").run).toContain(
       'echo "corten_${PILOT}_image=${IMAGE_REF}"',
     );
