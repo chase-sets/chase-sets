@@ -10048,8 +10048,8 @@ async fn a_purchase_whose_payment_was_started_says_it_is_being_confirmed_and_can
     assert!(shown.contains("Payment is still being confirmed"), "{shown}");
     assert!(shown.contains("A payment was started for this purchase."), "{shown}");
     assert!(!shown.contains("Cancel purchase") && !html.contains("/cancel\""), "{html}");
-    // Payments answers with the payment already started, so this goes on with it.
-    assert!(shown.contains("Continue payment") && !shown.contains("Pay now"), "{shown}");
+    // The start page cannot resume that payment, so the link promises nothing and does not lead.
+    assert!(shown.contains("Go to payment") && !shown.contains("Pay now"), "{shown}");
     assert!(html.contains(r#"href="/account/payments/new?orderIds=ord_paying""#), "{html}");
 }
 
