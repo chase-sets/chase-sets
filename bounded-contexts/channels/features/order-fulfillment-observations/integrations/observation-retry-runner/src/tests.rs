@@ -692,12 +692,18 @@ fn an_unlinked_card_says_what_the_sellers_export_calls_it() {
         )
     );
     // What the export does not name, the listing it is linked to does.
-    assert_eq!(said(&changed("Product Name", json!(7))).0, "Linked \u{b7} Neo Discovery \u{b7} 13/75");
+    assert_eq!(
+        said(&changed("Product Name", json!(7))).0,
+        "Linked \u{b7} Neo Discovery \u{b7} 13/75"
+    );
     let linked = SkuName::new(None, Some("Linked".into()));
     assert!(linked.named());
     assert_eq!(
         linked.describe(),
-        ("Linked".into(), json!({ "condition": null, "singleCard": false }))
+        (
+            "Linked".into(),
+            json!({ "condition": null, "singleCard": false })
+        )
     );
     for nameless in [None, Some(String::new())] {
         assert!(!SkuName::new(Some(&json!({ "Number": "1" })), nameless).named());

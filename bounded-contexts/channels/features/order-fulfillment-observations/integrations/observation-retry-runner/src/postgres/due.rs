@@ -3,8 +3,8 @@
 //! whose cards had their chance to be matched to stock is accepted without.
 use super::*;
 use crate::unlinked::SkuName;
-pub use chase_sets_projection_runner::postgres::job::{JobPass, Schedule};
 use chase_sets_projection_runner::postgres::job::{Job, run_job_fenced};
+pub use chase_sets_projection_runner::postgres::job::{JobPass, Schedule};
 use chrono::TimeDelta;
 use std::collections::HashMap;
 use std::num::NonZeroU32;
@@ -166,7 +166,10 @@ impl Job for OrderObservations {
     async fn due(&self, handler: &mut Handler<'_>) -> Result<Vec<Self::Item>, Error> {
         let place = self.place().clone();
         let listed = rows(handler, DUE, &[&place.after]).await?;
-        let listed = listed.iter().map(|row| get(row, 0)).collect::<Result<_, _>>()?;
+        let listed = listed
+            .iter()
+            .map(|row| get(row, 0))
+            .collect::<Result<_, _>>()?;
         Ok(self.round(place, listed))
     }
 
@@ -449,7 +452,10 @@ mod tests {
                 .collect()
         };
         assert_eq!(at(&["home", "a", "b"], &[0]), ["a", "a", "b"]);
-        assert_eq!(at(&["a", "home", "b", "home"], &[1, 3]), ["a", "a", "b", "a"]);
+        assert_eq!(
+            at(&["a", "home", "b", "home"], &[1, 3]),
+            ["a", "a", "b", "a"]
+        );
         assert_eq!(at(&["home", "home"], &[0, 1]), ["home", "home"]);
         assert_eq!(at(&["", "home"], &[1]), ["", "home"]);
     }
