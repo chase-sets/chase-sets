@@ -50,5 +50,6 @@ SELECT on `event_store_events` and its sequence and on
 
 Both runtimes evaluate every seller again whenever the event store has grown, since
 the policy's end is the store's. That costs little while no policy is activated.
-Before one is, time a full sweep: each page is one pass, a minute apart, and must
-fit in the job's sixty seconds.
+Before one is, time a full sweep. A page is one pass, a minute apart. The job starts
+no new seller after thirty seconds, so a slower page stops early and the next pass
+continues it.
