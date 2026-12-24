@@ -1,4 +1,5 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import type { FulfillmentServices } from "@chase-sets/fulfillment/server";
 import type { MarketplaceServices } from "@chase-sets/marketplace/server";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import type { createRepricingAttentionSourceFromReadModel, PricingServices } from "@chase-sets/pricing/server";
@@ -98,5 +99,21 @@ describe("Pricing attention host binding", () => {
     expect(unavailable.items.filter(({ source }) => source === sourceId)).toEqual([]);
     expect(getHalt.mock.calls).toEqual([[context.accountId], [otherSeller.accountId]]);
     expect(getHalt.mock.contexts).toEqual([repricingPolicies, repricingPolicies]);
+  });
+
+  it("reads the requesting seller's TCGplayer and eBay orders from the mounted Fulfillment services", async () => {
+    const runtime = compose("public");
+    const { postage } = (runtime.services.fulfillment as FulfillmentServices).channelFulfillment;
+    const work = vi.spyOn(postage, "work").mockResolvedValueOnce({ orderCount: 12, blockedCount: 0, toShipCount: 0 });
+    const queue = await (runtime.services.marketplace as MarketplaceServices).sellerAttentionQueue.loadQueue(context);
+    expect(queue.sources.find(({ id }) => id === "fulfillment-channel-orders")).toEqual({
+      id: "fulfillment-channel-orders",
+      status: "available",
+      itemCount: 1,
+    });
+    expect(queue.items.filter(({ source }) => source === "fulfillment-channel-orders")).toMatchObject([
+      { summary: { code: "channel-orders-ready", params: { count: 12 } } },
+    ]);
+    expect(work.mock.calls).toEqual([[context.accountId]]);
   });
 });

@@ -686,6 +686,12 @@ function setup(
         return { id, toShipCount: toShipCount(id) };
       });
   };
+  /** Like the ledger count: real labels not on a shipped package. */
+  const unshipped = async (accountId: string) =>
+    (await unfinishedBatches({ tenantId: actor.tenantId, accountId, limit: 100 })).reduce(
+      (total, batch) => total + batch.toShipCount,
+      0,
+    );
   const accepted: string[] = [];
   /** The pick queue, in acceptance order, fifty to a page. */
   const queue: PostageQueue = async (_access, cursor, exclude) => {
@@ -693,7 +699,12 @@ function setup(
     const left = accepted.filter((id) => !skipped.has(id) && !unavailable.has(id));
     const start = cursor ? Number(cursor) : 0;
     const items = left.slice(start, start + 50).map((recordId) => ({ recordId }));
-    return { orderCount: left.length, items, nextCursor: start + 50 < left.length ? String(start + 50) : null };
+    return {
+      orderCount: left.length,
+      blockedCount: 0,
+      items,
+      nextCursor: start + 50 < left.length ? String(start + 50) : null,
+    };
   };
   const provider = fakeProvider(options.mode);
   const ledger = memoryOperations(clock, async (packageId) =>
@@ -709,6 +720,7 @@ function setup(
     visible,
     unfinishedBatches,
     queue,
+    unshipped,
     operations: ledger.operations,
     provider: provider.provider,
     funding: options.funding ?? createTestModeLabelFunding(provider.provider),
@@ -2038,6 +2050,9 @@ describe("combined packages and batch documents", () => {
     ]);
     // Every label is bought, so the batch stays findable only because it has not shipped.
     expect(await unfinished()).toEqual([expect.objectContaining({ attempt: preview.attempt, toShipCount: 2 })]);
+    await accept();
+    // An order with a label is a package to ship, not an order still to label.
+    expect(await postage.work(actor.accountId)).toEqual({ orderCount: 1, blockedCount: 0, toShipCount: 2 });
 
     const input = { attempt: preview.attempt, packageIds: [letter, parcel] };
     // A double click ships it once and answers the same both times.

@@ -130,6 +130,8 @@ type Deps = Readonly<{
     input: Readonly<{ tenantId: string; accountId: string; limit: number }>,
   ) => Promise<readonly Readonly<{ id: string; toShipCount: number }>[]>;
   queue?: PostageQueue;
+  /** How many of the seller's packages have a real label and are not marked shipped yet. */
+  unshipped?: (accountId: string) => Promise<number>;
   /**
    * Plans one package for orders that share it, as each order's own package is planned, or null
    * when it cannot be planned right now. Without it no orders combine.
@@ -151,6 +153,8 @@ type Deps = Readonly<{
   /** The most label document bytes one sheet holds while it is made. */
   labelSheetBytes?: number;
 }>;
+
+export type ChannelShippingWork = Readonly<{ orderCount: number; blockedCount: number; toShipCount: number }>;
 
 type FrozenOrder = Readonly<{ recordId: string; externalOrderReference: string; version: number }>;
 
@@ -1767,6 +1771,24 @@ export function createChannelPostage(deps: Deps) {
       );
       if (!queue || "error" in queue) return queue;
       return { ...queue, unfinished: await unfinished(access, context) };
+    },
+
+    /**
+     * What the seller's whole account still has to ship: orders ready without a label, orders that
+     * need a fix first, and packages with a label not yet marked shipped. Null when it cannot be told now.
+     */
+    async work(accountId: string): Promise<ChannelShippingWork | null> {
+      if (!deps.queue || !deps.unshipped) return null;
+      const [queue, toShipCount] = await Promise.all([
+        deps.queue(
+          { accountId },
+          undefined,
+          async (recordIds) => new Set((await holding(accountId, recordIds)).keys()),
+        ),
+        deps.unshipped(accountId),
+      ]);
+      if (!queue || typeof queue.orderCount !== "number" || typeof queue.blockedCount !== "number") return null;
+      return { orderCount: queue.orderCount, blockedCount: queue.blockedCount, toShipCount };
     },
 
     /**
