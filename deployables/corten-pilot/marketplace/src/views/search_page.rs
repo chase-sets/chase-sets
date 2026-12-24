@@ -11,6 +11,7 @@ use platform::{
     search::{SearchBox, SearchGlyph},
     surface::{Elevation, Surface},
     ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
         icon::Icon,
         input::Input,
         missing_picture::MissingPicture,
@@ -1239,10 +1240,10 @@ pub fn ResultCard<'a>(
                 if !badges.is_empty() || cue.is_some() {
                     <p class={Badges}>
                         for badge in &badges {
-                            <span class={Badge}>{*badge}</span>
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{*badge}</span>
                         }
                         if let Some(cue) = &cue {
-                            <span class={Badge} data-tone="accent">{cue}</span>
+                            <span class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Soft }}>{cue}</span>
                         }
                     </p>
                 }

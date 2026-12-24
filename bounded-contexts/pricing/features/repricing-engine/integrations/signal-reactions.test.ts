@@ -19,6 +19,7 @@ function engineMock() {
       listDryRunEvents: vi.fn(async () => []),
       waitForDryRunEvents: vi.fn(async () => undefined),
       processNextDryRunJob: vi.fn(async () => 0),
+      priceUnlistedStock: vi.fn(async () => []),
       projectors: [],
     } satisfies RepricingEngineServices,
   };

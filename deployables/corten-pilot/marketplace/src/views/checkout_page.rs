@@ -37,6 +37,7 @@ use platform::{
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
     ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
         motion::{Effect, Motion},
         steps::{Step, StepState, Steps as KitSteps, StepsLayout},
         visually_hidden::VisuallyHidden,
@@ -819,7 +820,7 @@ fn SavedRows<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                         value={screen.bound_contact().map_or(a.email.as_deref().unwrap_or(""), |(_, name)| name)}
                         detail={screen.bound_contact().map_or(contact_text.as_str(), |(email, _)| email)}
                         ready={t.page_ready()}
-                        status="success"
+                        status={BadgeTone::Success}
                         edit={(!s.show_contact && !screen.guest).then(|| (edit(Edit::Contact).href(), t.page_edit_contact()))}
                     />
                 }
@@ -829,7 +830,7 @@ fn SavedRows<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                         value={&a.name}
                         detail={&place}
                         ready={t.page_ready()}
-                        status="success"
+                        status={BadgeTone::Success}
                         edit={(!s.show_delivery).then(|| (edit(Edit::Delivery).href(), t.page_edit_delivery()))}
                     />
                 }
@@ -839,7 +840,7 @@ fn SavedRows<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                         value={option}
                         detail={&summary}
                         ready={t.page_ready()}
-                        status="success"
+                        status={BadgeTone::Success}
                         edit={(!s.show_shipping).then(|| (edit(Edit::Shipping).href(), t.page_edit_shipping()))}
                     />
                 }
@@ -849,7 +850,7 @@ fn SavedRows<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                         value={&i.display_label}
                         detail={if fast { t.page_saved_payment_row_supporting_fast() } else { t.page_saved_payment_row_supporting_secure_step() }}
                         ready={if screen.payment.is_some() { t.page_ready() } else { t.page_review_required() }}
-                        status={if screen.payment.is_some() { "success" } else { "warning" }}
+                        status={if screen.payment.is_some() { BadgeTone::Success } else { BadgeTone::Warning }}
                         edit={(!s.show_payment).then(|| (edit(Edit::Payment).href(), t.page_edit_payment()))}
                     />
                 }
@@ -864,7 +865,7 @@ fn SavedRow<'a>(
     value: &'a str,
     detail: &'a str,
     ready: &'a str,
-    status: &'a str,
+    status: BadgeTone,
     edit: Option<(String, &'a str)>,
 ) -> impl Render {
     html! {
@@ -875,7 +876,7 @@ fn SavedRow<'a>(
                 <p class={Muted}>{detail}</p>
             </div>
             <div class={SavedEnd}>
-                <span class={Badge} data-tone={status}>{ready}</span>
+                <span class={Badge { tone: status, emphasis: BadgeEmphasis::Soft }}>{ready}</span>
                 if let Some((href, text)) = &edit {
                     <a class={(Button, Secondary, Small)} href={href}>{*text}</a>
                 }
@@ -1216,7 +1217,7 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen, in_disclosure: bool) -> impl 
             } else {
                 <div class={SummaryHead}>
                     <h2 class={PartTitle}>{t.page_order_summary()}</h2>
-                    <span class={Badge}>{item_count(t, screen)}</span>
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{item_count(t, screen)}</span>
                 </div>
             }
             <ul class={Items}>
@@ -1230,7 +1231,9 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen, in_disclosure: bool) -> impl 
                             if line.product_summary.is_some() {
                                 <ul class={Chips}>
                                     for option in options(line.product_summary.as_deref()) {
-                                        <li class={Chip}>{option}</li>
+                                        <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                            {option}
+                                        </li>
                                     }
                                 </ul>
                             }

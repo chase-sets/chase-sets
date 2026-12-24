@@ -153,6 +153,16 @@ The write takes one `storageLocationId`, 1 to 100 `lines` of `catalogItemId`, `s
 
 High-dollar Listing publication can fail with `validation_failed` when Marketplace requires Listing Photo evidence or account trust before activation. Draft creation remains allowed; only buyer-visible publication is blocked until the Listing and account-risk policy clears.
 
+Putting unlisted stock on sale:
+
+1. `GET /api/marketplace/account/unlisted-stock` returns how many Inventory Items are not for sale and the account's review of them, or `review: null` before the first one.
+2. `POST /api/marketplace/account/unlisted-stock` with `{}` starts a review: a worker prices every unlisted item with the seller's own pricing rules, or the market price when they have none. Read the review until `status` is `ready`. Posting again works the prices out again, unless the review is still being priced or listed. Prices the seller set, and items they left out, stay as they are.
+3. `GET /api/marketplace/account/unlisted-stock/items?view=ready&limit=50&offset=0` pages through one group of items: `ready`, `needs-price`, `left-out`, `cannot-list`, `listed` or `not-listed`. `limit` is at most 200.
+4. `POST /api/marketplace/account/unlisted-stock/prices` sets the seller's own prices, for example `{"revision":4,"prices":[{"inventoryItemId":"inv_1","priceAmount":"4.99"}]}`. Send 1 to 100 items. All of them are saved or none. A null `priceAmount` leaves the item out.
+5. `POST /api/marketplace/account/unlisted-stock/confirm` with `{"revision":5}` puts every `ready` item on sale at the prices of that revision. A worker creates and publishes the Listings; read the review until `status` is `completed`. Repeating the confirmation makes no second Listing.
+
+The reads require `listings.view` and the commands `listings.manage`. `revision` comes from the last read. `409 review-changed` means it is out of date, `409 prices-expired` that the prices are more than a day old and need another review, and `409 nothing-ready` that no item has a price. An item that is already for sale, has a draft Listing or has no available stock is not part of a review.
+
 Listing command recovery:
 
 1. With `listings.manage`, post the command to `POST /api/marketplace/account/listings/batch/prepare`. For example, use `{"intent":"bulk-pause-listings","idempotencyKey":"seller_form_attempt_0001","listingId":null,"listingIds":["lst_1","lst_2"],"fields":{}}`. Use `listingId` for a single Listing. For seller settings, send `listingId: null` and `listingIds: []`. Send the command's raw form fields in `fields`. Marketplace computes the request hashes and returns `{"reference":{"batchId":...,"mutationKind":...,"bulk":...}}` without executing the command.

@@ -205,23 +205,6 @@
 .holds .muted {
   font-size: 0.875rem;
 }
-.badge,
-.chip {
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-full);
-  background: var(--color-surface);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-.badge[data-tone="info"] {
-  background: var(--color-info-soft, var(--color-surface));
-}
-.badge[data-tone="warning"] {
-  background: var(--color-warning-soft);
-}
-.chip {
-  font-weight: 400;
-}
 .chips {
   display: flex;
   flex-wrap: wrap;

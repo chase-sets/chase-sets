@@ -161,11 +161,11 @@ async function seeTheCheck(page: Page, shot: string) {
   await withLocalMarketplace(page, server, async (origin) => {
     await page.goto(origin + checkPath);
     await expect(page.getByRole("heading", { name: "Your TCGplayer listings" })).toBeVisible();
-    await expect(page.getByText("Nothing was applied")).toBeVisible();
+    await expect(page.getByText("Nothing was changed")).toBeVisible();
     await expect(page.getByText("1 listing is held for review")).toBeVisible();
     // Nothing to apply or fix here, and the listings stay folded until asked for.
-    await expect(page.getByRole("button", { name: /commit/i })).toHaveCount(0);
-    await expect(page.getByRole("link", { name: /resolve/i })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Import ready rows" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /^Fix/ })).toHaveCount(0);
     await expect(page.getByText(held)).toBeHidden();
     await page.screenshot({ path: test.info().outputPath(shot + "-summary.png"), fullPage: true });
     await page.getByText("Show listings (4)").click();
@@ -190,12 +190,13 @@ async function seeTheCheck(page: Page, shot: string) {
     // The next check is a new batch, so the way on is the recent imports: finished, checking and incomplete.
     await page.getByRole("link", { name: "See recent imports" }).click();
     await expect(page).toHaveURL(origin + "/account/inventory/imports");
-    const row = (batch: string) => page.getByRole("row").filter({ hasText: batch });
+    const row = (batch: string) =>
+      page.getByRole("row").filter({ has: page.locator(`a[href="/account/inventory/imports/${batch}"]`) });
     await expect(row("imb_check_failed")).toContainText("Incomplete");
     await expect(row("imb_check_failed")).toContainText("Not counted");
     await expect(row("imb_check_reading")).toContainText("Checking");
     await expect(row("imb_check_reading")).toContainText("Not counted");
-    const finished = page.getByRole("row").filter({ hasText: "imb_check" }).filter({ hasNotText: "imb_check_" });
+    const finished = row("imb_check");
     await expect(finished).toContainText("Not applied");
     await expect(finished).not.toContainText("Not counted");
     // The list alone, in a viewport tall enough that the shell's fixed bars stay clear of it.

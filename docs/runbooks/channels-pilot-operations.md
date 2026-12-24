@@ -266,25 +266,26 @@ exposes the actions gated by `resolveManualSyncActions` in
 `bounded-contexts/channels/features/manual-sync/domain/contracts.ts`, keyed
 on the run's current state:
 
-1. **Compose** (`compose`, no run yet): builds a new outbound
+1. **Prepare the file** (`compose`, no run yet): builds a new outbound
    reservation into a run.
-2. **Claim and download** (`download`, run state `composed`): claims the
+2. **Pause listings and download the file** (`download`, run state
+   `composed`): claims the
    reservation as a side effect of the download call — the run lands in
    `claimed` only afterward — and downloads the CSV export, posted to
    `/account/channels/${connectionId}/manual-sync/download`.
 3. **Seller Portal Import Prices**: manual, off-platform. Upload the
    downloaded CSV in the TCGplayer Seller Portal price-import flow. Chase
    Sets has no API visibility into this step.
-4. **Record upload attempt** (`record-upload-attempt`): tell the panel the
+4. **I uploaded the file** (`record-upload-attempt`): tell the panel the
    Seller Portal import was submitted. This sets `uploadAttemptedAt` on the
    run and is irreversible for that run — see "Release, Abandon, And The
    No-Redelivery Rule" below.
 5. **Import Summary receipt**: manual, off-platform. Capture the Seller
    Portal's Import Summary (success/row-error counts) as evidence.
-6. **Verify** (`verify`, run state `awaiting-verification`): record the
+6. **Check the update** (`verify`, run state `awaiting-verification`): record the
    Import Summary outcome against the run.
-7. **Export From Staged ingest** (`ingest-staged`) / **Export From Live
-   ingest** (`ingest-live`): ingest the resulting TCGplayer export file back
+7. **Send Staged export** (`ingest-staged`) / **Send Live export**
+   (`ingest-live`): ingest the resulting TCGplayer export file back
    into Chase Sets to reconcile applied prices.
 
 Byte and row limits for downloads and ingests
@@ -304,7 +305,7 @@ defines exactly two ways a run reaches `abandoned`:
 `release` (and `recordValidationCancellation`) in
 `bounded-contexts/channels/features/manual-sync/api/runtime.ts` refuse the
 action once `uploadAttemptedAt` is set on the run — this is the
-release-before-submission rule. Once "record upload attempt" has been used,
+release-before-submission rule. Once **I uploaded the file** has been used,
 the run can only move forward through verify/ingest, never back through
 release. This is the no-redelivery rule: a run that may have reached the
 Seller Portal is never recomposed or reclaimed for redelivery; it is settled

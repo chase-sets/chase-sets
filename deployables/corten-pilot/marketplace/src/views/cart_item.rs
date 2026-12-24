@@ -10,6 +10,7 @@ use platform::{
     theme::gap_4,
     ui::motion::{Effect, Motion},
     ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
         empty_state::EmptyState,
         missing_picture::MissingPicture,
         stack::{Gap, Stack as KitStack},
@@ -372,23 +373,30 @@ pub fn CartItem<'a>(t: CartMsg, p: Pilot, line: &'a Line, paused: bool) -> impl 
                 </div>
                 <div class={Badges}>
                     if let Some(code) = l.item_language_code.as_deref().filter(|c| !c.trim().is_empty()) {
-                        <span class={(Pill, Neutral)}>{language(t, code)}</span>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{language(t, code)}</span>
                     }
-                    <span class={(Pill, ready.then_some(Success), (!ready).then_some(Warning))} data-reason>
+                    <span
+                        class={Badge { tone: if ready { BadgeTone::Success } else { BadgeTone::Warning }, emphasis: BadgeEmphasis::Soft }}
+                        data-reason
+                    >
                         {reason(t, line.reason)}
                     </span>
                     if options.is_empty() {
-                        <span class={(Pill, Neutral)}>{t.page_standard()}</span>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{t.page_standard()}</span>
                     } else {
                         for option in &options {
-                            <span class={Chip}>{*option}</span>
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{*option}</span>
                         }
                     }
                 </div>
                 if locked.is_some() {
                     <p class={Muted}>{t.page_locked_listing_summary()}</p>
                 } else if let Some(id) = preferred {
-                    <p class={Badges}><span class={(Pill, Neutral)}>{t.page_preferred_listing()}</span></p>
+                    <p class={Badges}>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                            {t.page_preferred_listing()}
+                        </span>
+                    </p>
                     <p class={Muted}>
                         if let Some(seller) = line.listing_seller(id) {
                             {t.page_preferred_listing_summary(seller)}

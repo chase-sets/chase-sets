@@ -15,6 +15,8 @@ export type ReadCompleteStreamInput = Readonly<{
    * visible next event rejects.
    */
   maxEvents?: number | undefined;
+  /** Event types whose payload the caller does not need. See `ReadStreamInput.omitPayloadOf`. */
+  omitPayloadOf?: readonly string[] | undefined;
 }>;
 
 export class EventStreamTooLongError extends Error {
@@ -60,6 +62,7 @@ export async function readCompleteStream(
       streamId: input.streamId,
       fromVersion,
       limit: EVENT_STORE_READ_PAGE_SIZE_MAX,
+      ...(input.omitPayloadOf ? { omitPayloadOf: input.omitPayloadOf } : {}),
     });
 
     if (page.length > EVENT_STORE_READ_PAGE_SIZE_MAX) {

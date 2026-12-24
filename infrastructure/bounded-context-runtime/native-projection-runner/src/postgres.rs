@@ -107,6 +107,7 @@ pub async fn truncate_owned_tables(
 }
 
 pub mod contexts;
+pub mod drain;
 mod group;
 mod group_recovery;
 pub mod job;

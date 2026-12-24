@@ -60,7 +60,7 @@
   "packing.line.saving": "Saving",
   "packing.lines": "lines",
   "packing.locked.description": "Started {timestamp}. The buyer can no longer cancel this order themselves.",
-  "packing.locked.title": "Order changes locked while packing",
+  "packing.locked.title": "Order changes are locked",
   "packing.not.recorded": "Not recorded",
   "packing.order.line.reference.label": "Order",
   "packing.package.count": "Package count",

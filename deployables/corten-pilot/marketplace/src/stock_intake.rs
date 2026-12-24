@@ -23,7 +23,7 @@ use crate::{
         ApiError, IntakeCard, IntakeChoice, IntakeCommand, IntakeLine, Inventory as _, Location, Search as _, SearchItem,
         StockIntakeCalls as _, segment,
     },
-    app::{MANAGE, Shared, read_failed, sign_in, url},
+    app::{LISTINGS_MANAGE, LISTINGS_VIEW, MANAGE, Shared, read_failed, sign_in, url},
     auth::{Seller, Viewer},
     channels::noindex,
     recovery::{Failed, Family, attempt_text, failed, valid_attempt},
@@ -220,6 +220,8 @@ pub struct IntakeScreen {
     pub notice: Option<Notice>,
     /// The seller may add stock (`inventory.manage`).
     pub manage: bool,
+    /// Cards were just added, and the seller may put them on sale.
+    pub sell: bool,
 }
 
 impl IntakeScreen {
@@ -341,6 +343,7 @@ async fn show(
         unsure: typed.unsure,
         notice,
         manage,
+        sell: place.after_write.is_some() && viewer.actor.can(LISTINGS_VIEW) && viewer.actor.can(LISTINGS_MANAGE),
         place,
     };
     let status = match &screen.notice {

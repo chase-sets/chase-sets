@@ -58,6 +58,16 @@ pub fn StockIntakePage<'a>(p: Pilot, screen: &'a IntakeScreen) -> impl Patch {
             <div role="status">
                 if let Some(said) = said(p, screen) { <p class={Warning}>{said}</p> }
             </div>
+            if screen.sell {
+                <p>
+                    <a
+                        class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
+                        href={url::UnlistedStock::default()}
+                    >
+                        {p.unlisted_stock_banner_start()}
+                    </a>
+                </p>
+            }
             if !screen.manage {
                 <p>{p.stock_intake_read_only()}</p>
             } else if screen.locations.is_empty() {

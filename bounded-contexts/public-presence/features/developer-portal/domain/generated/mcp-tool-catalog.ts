@@ -3603,6 +3603,236 @@ export const mcpToolCatalog = [
     expectedUsage: ["Use only after confirming price, quantity, seller supply, and commercial terms."],
   },
   {
+    name: "marketplace.confirm-unlisted-stock-listings",
+    title: "Confirm Unlisted Stock Listings",
+    description:
+      "Put every ready item in the review on sale at the price shown. Each Listing offers everything in stock.",
+    availability: "available",
+    serviceId: "marketplace",
+    risk: "sensitive",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["accountId", "revision", "idempotencyKey", "confirmationText"],
+      properties: {
+        accountId: {
+          type: "string",
+          description: "Authenticated account scope.",
+        },
+        revision: {
+          type: "integer",
+          description: "Revision of the review the seller approved.",
+        },
+        idempotencyKey: {
+          type: "string",
+          description:
+            "Stable unique string supplied by the agent host (for example, a UUID). Retried calls must reuse the same key so the action is applied at most once instead of repeating it.",
+        },
+        confirmationText: {
+          type: "string",
+          description: "Exact user or policy confirmation text.",
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
+        },
+      },
+    },
+    outputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["unlisted", "review"],
+      properties: {
+        unlisted: {
+          type: "object",
+          description: "Stock with units left to sell and no Listing.",
+          additionalProperties: false,
+          required: ["items", "units"],
+          properties: {
+            items: {
+              type: "integer",
+              description: "Different items in stock.",
+            },
+            units: {
+              type: "integer",
+              description: "Units of them.",
+            },
+          },
+        },
+        review: {
+          type: ["object", "null"] as unknown as McpNullableJsonSchemaType,
+          description: "The seller's current review, or null when none was started.",
+          additionalProperties: false,
+          required: ["status", "revision", "pricedAt", "pricesExpired", "views", "askingTotals"],
+          properties: {
+            status: {
+              type: "string",
+              description: "Where the review stands. Only a ready review takes prices or a confirmation.",
+              enum: ["pricing", "ready", "listing", "completed"],
+            },
+            revision: {
+              type: "integer",
+              description: "Send this back with prices and with the confirmation.",
+            },
+            pricedAt: {
+              type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+              description: "When every price was worked out.",
+            },
+            pricesExpired: {
+              type: "boolean",
+              description: "Whether the prices are more than a day old and have to be worked out again.",
+            },
+            views: {
+              type: "object",
+              description: "How many items are in each view.",
+              additionalProperties: false,
+              required: ["ready", "needs-price", "left-out", "cannot-list", "listed", "not-listed"],
+              properties: {
+                ready: {
+                  type: "object",
+                  description: "Stock in the ready view.",
+                  additionalProperties: false,
+                  required: ["items", "units"],
+                  properties: {
+                    items: {
+                      type: "integer",
+                      description: "Different items in stock.",
+                    },
+                    units: {
+                      type: "integer",
+                      description: "Units of them.",
+                    },
+                  },
+                },
+                "needs-price": {
+                  type: "object",
+                  description: "Stock in the needs-price view.",
+                  additionalProperties: false,
+                  required: ["items", "units"],
+                  properties: {
+                    items: {
+                      type: "integer",
+                      description: "Different items in stock.",
+                    },
+                    units: {
+                      type: "integer",
+                      description: "Units of them.",
+                    },
+                  },
+                },
+                "left-out": {
+                  type: "object",
+                  description: "Stock in the left-out view.",
+                  additionalProperties: false,
+                  required: ["items", "units"],
+                  properties: {
+                    items: {
+                      type: "integer",
+                      description: "Different items in stock.",
+                    },
+                    units: {
+                      type: "integer",
+                      description: "Units of them.",
+                    },
+                  },
+                },
+                "cannot-list": {
+                  type: "object",
+                  description: "Stock in the cannot-list view.",
+                  additionalProperties: false,
+                  required: ["items", "units"],
+                  properties: {
+                    items: {
+                      type: "integer",
+                      description: "Different items in stock.",
+                    },
+                    units: {
+                      type: "integer",
+                      description: "Units of them.",
+                    },
+                  },
+                },
+                listed: {
+                  type: "object",
+                  description: "Stock in the listed view.",
+                  additionalProperties: false,
+                  required: ["items", "units"],
+                  properties: {
+                    items: {
+                      type: "integer",
+                      description: "Different items in stock.",
+                    },
+                    units: {
+                      type: "integer",
+                      description: "Units of them.",
+                    },
+                  },
+                },
+                "not-listed": {
+                  type: "object",
+                  description: "Stock in the not-listed view.",
+                  additionalProperties: false,
+                  required: ["items", "units"],
+                  properties: {
+                    items: {
+                      type: "integer",
+                      description: "Different items in stock.",
+                    },
+                    units: {
+                      type: "integer",
+                      description: "Units of them.",
+                    },
+                  },
+                },
+              },
+            },
+            askingTotals: {
+              type: "array",
+              description: "What the ready items ask for in total, by currency.",
+              items: {
+                type: "object",
+                description: "One currency's total.",
+                additionalProperties: false,
+                required: ["amount", "currencyCode"],
+                properties: {
+                  amount: {
+                    type: "string",
+                    description: "Decimal amount.",
+                  },
+                  currencyCode: {
+                    type: "string",
+                    description: "Three-letter ISO-4217 currency code.",
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    permissionBoundary: {
+      scope: "account",
+      requiredPermissions: ["listings.manage"],
+      requiredScopes: ["listings:write"],
+      accountScoped: true,
+      auditPrincipal: "actor",
+    },
+    guardrails: {
+      confirmation: {
+        required: true,
+        prompt: "Confirm the exact business action before invoking this tool.",
+        matchInputField: "confirmationText",
+      },
+      idempotencyKey: "required",
+      idempotencyAuthority: "platform",
+      dryRunSupported: false,
+      notes: ["Write through the owning bounded context and emit normal domain events."],
+    },
+    expectedUsage: [
+      "Use only after the seller approved this revision's items and prices, then read the review until it completes.",
+    ],
+  },
+  {
     name: "marketplace.counter-offer",
     title: "Counter Offer",
     description: "Submit a replacement buyer offer that records the offer being countered in the MCP receipt.",
@@ -4344,6 +4574,293 @@ export const mcpToolCatalog = [
     expectedUsage: ["Use before repricing, listing maintenance, or seller workflow recommendations."],
   },
   {
+    name: "marketplace.get-unlisted-stock-review",
+    title: "Get Unlisted Stock Review",
+    description:
+      "Read how much stock has no Listing, and the seller's review of it with one page of items and their opening prices.",
+    availability: "available",
+    serviceId: "marketplace",
+    risk: "read",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["accountId"],
+      properties: {
+        accountId: {
+          type: "string",
+          description: "Authenticated account scope.",
+        },
+        view: {
+          type: "string",
+          description: "Which items to return. Ready when left out.",
+          enum: ["ready", "needs-price", "left-out", "cannot-list", "listed", "not-listed"],
+        },
+        limit: {
+          type: "integer",
+          description: "Maximum items to return, up to 200.",
+        },
+        offset: {
+          type: "integer",
+          description: "Result offset.",
+        },
+      },
+    },
+    outputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["unlisted", "review", "view", "items"],
+      properties: {
+        unlisted: {
+          type: "object",
+          description: "Stock with units left to sell and no Listing.",
+          additionalProperties: false,
+          required: ["items", "units"],
+          properties: {
+            items: {
+              type: "integer",
+              description: "Different items in stock.",
+            },
+            units: {
+              type: "integer",
+              description: "Units of them.",
+            },
+          },
+        },
+        review: {
+          type: ["object", "null"] as unknown as McpNullableJsonSchemaType,
+          description: "The seller's current review, or null when none was started.",
+          additionalProperties: false,
+          required: ["status", "revision", "pricedAt", "pricesExpired", "views", "askingTotals"],
+          properties: {
+            status: {
+              type: "string",
+              description: "Where the review stands. Only a ready review takes prices or a confirmation.",
+              enum: ["pricing", "ready", "listing", "completed"],
+            },
+            revision: {
+              type: "integer",
+              description: "Send this back with prices and with the confirmation.",
+            },
+            pricedAt: {
+              type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+              description: "When every price was worked out.",
+            },
+            pricesExpired: {
+              type: "boolean",
+              description: "Whether the prices are more than a day old and have to be worked out again.",
+            },
+            views: {
+              type: "object",
+              description: "How many items are in each view.",
+              additionalProperties: false,
+              required: ["ready", "needs-price", "left-out", "cannot-list", "listed", "not-listed"],
+              properties: {
+                ready: {
+                  type: "object",
+                  description: "Stock in the ready view.",
+                  additionalProperties: false,
+                  required: ["items", "units"],
+                  properties: {
+                    items: {
+                      type: "integer",
+                      description: "Different items in stock.",
+                    },
+                    units: {
+                      type: "integer",
+                      description: "Units of them.",
+                    },
+                  },
+                },
+                "needs-price": {
+                  type: "object",
+                  description: "Stock in the needs-price view.",
+                  additionalProperties: false,
+                  required: ["items", "units"],
+                  properties: {
+                    items: {
+                      type: "integer",
+                      description: "Different items in stock.",
+                    },
+                    units: {
+                      type: "integer",
+                      description: "Units of them.",
+                    },
+                  },
+                },
+                "left-out": {
+                  type: "object",
+                  description: "Stock in the left-out view.",
+                  additionalProperties: false,
+                  required: ["items", "units"],
+                  properties: {
+                    items: {
+                      type: "integer",
+                      description: "Different items in stock.",
+                    },
+                    units: {
+                      type: "integer",
+                      description: "Units of them.",
+                    },
+                  },
+                },
+                "cannot-list": {
+                  type: "object",
+                  description: "Stock in the cannot-list view.",
+                  additionalProperties: false,
+                  required: ["items", "units"],
+                  properties: {
+                    items: {
+                      type: "integer",
+                      description: "Different items in stock.",
+                    },
+                    units: {
+                      type: "integer",
+                      description: "Units of them.",
+                    },
+                  },
+                },
+                listed: {
+                  type: "object",
+                  description: "Stock in the listed view.",
+                  additionalProperties: false,
+                  required: ["items", "units"],
+                  properties: {
+                    items: {
+                      type: "integer",
+                      description: "Different items in stock.",
+                    },
+                    units: {
+                      type: "integer",
+                      description: "Units of them.",
+                    },
+                  },
+                },
+                "not-listed": {
+                  type: "object",
+                  description: "Stock in the not-listed view.",
+                  additionalProperties: false,
+                  required: ["items", "units"],
+                  properties: {
+                    items: {
+                      type: "integer",
+                      description: "Different items in stock.",
+                    },
+                    units: {
+                      type: "integer",
+                      description: "Units of them.",
+                    },
+                  },
+                },
+              },
+            },
+            askingTotals: {
+              type: "array",
+              description: "What the ready items ask for in total, by currency.",
+              items: {
+                type: "object",
+                description: "One currency's total.",
+                additionalProperties: false,
+                required: ["amount", "currencyCode"],
+                properties: {
+                  amount: {
+                    type: "string",
+                    description: "Decimal amount.",
+                  },
+                  currencyCode: {
+                    type: "string",
+                    description: "Three-letter ISO-4217 currency code.",
+                  },
+                },
+              },
+            },
+          },
+        },
+        view: {
+          type: "string",
+          description: "The view the items came from.",
+          enum: ["ready", "needs-price", "left-out", "cannot-list", "listed", "not-listed"],
+        },
+        items: {
+          type: "array",
+          description: "One page of the view.",
+          items: {
+            type: "object",
+            description: "One item in stock.",
+            additionalProperties: false,
+            required: [
+              "inventoryItemId",
+              "quantity",
+              "priceAmount",
+              "priceCurrencyCode",
+              "priceBasis",
+              "reason",
+              "listingId",
+            ],
+            properties: {
+              inventoryItemId: {
+                type: "string",
+                description: "Inventory item identifier.",
+              },
+              title: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Item title.",
+              },
+              subtitle: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Item subtitle.",
+              },
+              productSummary: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Condition, printing and other options.",
+              },
+              quantity: {
+                type: "integer",
+                description: "Units left to sell when the review was priced.",
+              },
+              priceAmount: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Unit price in decimal currency format.",
+              },
+              priceCurrencyCode: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Three-letter ISO-4217 currency code.",
+              },
+              priceBasis: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Where the price came from: rules, market or seller.",
+              },
+              reason: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Why the item has no price or was not listed.",
+              },
+              listingId: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "The Listing made for the item.",
+              },
+            },
+          },
+        },
+      },
+    },
+    permissionBoundary: {
+      scope: "account",
+      requiredPermissions: ["listings.view"],
+      requiredScopes: ["listings:read"],
+      accountScoped: true,
+      auditPrincipal: "actor",
+    },
+    guardrails: {
+      confirmation: {
+        required: false,
+      },
+      idempotencyKey: "not-applicable",
+      idempotencyAuthority: "platform",
+      dryRunSupported: false,
+      notes: ["Return only account-scoped data that the actor can already view."],
+    },
+    expectedUsage: ["Use to show a seller what would go on sale, at what price, before confirming."],
+  },
+  {
     name: "marketplace.list-listings",
     title: "List Listings",
     description: "List account listings and publication state.",
@@ -4676,6 +5193,477 @@ export const mcpToolCatalog = [
       notes: ["Write through the owning bounded context and emit normal domain events."],
     },
     expectedUsage: ["Use after confirming inventory, pricing, photos when required, and commercial terms."],
+  },
+  {
+    name: "marketplace.set-unlisted-stock-prices",
+    title: "Set Unlisted Stock Prices",
+    description: "Set the seller's own opening prices in a ready review, or leave items out of it.",
+    availability: "available",
+    serviceId: "marketplace",
+    risk: "sensitive",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["accountId", "revision", "prices", "idempotencyKey", "confirmationText"],
+      properties: {
+        accountId: {
+          type: "string",
+          description: "Authenticated account scope.",
+        },
+        revision: {
+          type: "integer",
+          description: "Revision of the review these prices were decided on.",
+        },
+        prices: {
+          type: "array",
+          description: "1 to 100 prices, one for each item.",
+          items: {
+            type: "object",
+            description: "One item's price.",
+            additionalProperties: false,
+            required: ["inventoryItemId", "priceAmount"],
+            properties: {
+              inventoryItemId: {
+                type: "string",
+                description: "Inventory item in the review.",
+              },
+              priceAmount: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Unit price in decimal currency format, or null to leave the item out.",
+              },
+            },
+          },
+        },
+        idempotencyKey: {
+          type: "string",
+          description:
+            "Stable unique string supplied by the agent host (for example, a UUID). Retried calls must reuse the same key so the action is applied at most once instead of repeating it.",
+        },
+        confirmationText: {
+          type: "string",
+          description: "Exact user or policy confirmation text.",
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
+        },
+      },
+    },
+    outputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["unlisted", "review"],
+      properties: {
+        unlisted: {
+          type: "object",
+          description: "Stock with units left to sell and no Listing.",
+          additionalProperties: false,
+          required: ["items", "units"],
+          properties: {
+            items: {
+              type: "integer",
+              description: "Different items in stock.",
+            },
+            units: {
+              type: "integer",
+              description: "Units of them.",
+            },
+          },
+        },
+        review: {
+          type: ["object", "null"] as unknown as McpNullableJsonSchemaType,
+          description: "The seller's current review, or null when none was started.",
+          additionalProperties: false,
+          required: ["status", "revision", "pricedAt", "pricesExpired", "views", "askingTotals"],
+          properties: {
+            status: {
+              type: "string",
+              description: "Where the review stands. Only a ready review takes prices or a confirmation.",
+              enum: ["pricing", "ready", "listing", "completed"],
+            },
+            revision: {
+              type: "integer",
+              description: "Send this back with prices and with the confirmation.",
+            },
+            pricedAt: {
+              type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+              description: "When every price was worked out.",
+            },
+            pricesExpired: {
+              type: "boolean",
+              description: "Whether the prices are more than a day old and have to be worked out again.",
+            },
+            views: {
+              type: "object",
+              description: "How many items are in each view.",
+              additionalProperties: false,
+              required: ["ready", "needs-price", "left-out", "cannot-list", "listed", "not-listed"],
+              properties: {
+                ready: {
+                  type: "object",
+                  description: "Stock in the ready view.",
+                  additionalProperties: false,
+                  required: ["items", "units"],
+                  properties: {
+                    items: {
+                      type: "integer",
+                      description: "Different items in stock.",
+                    },
+                    units: {
+                      type: "integer",
+                      description: "Units of them.",
+                    },
+                  },
+                },
+                "needs-price": {
+                  type: "object",
+                  description: "Stock in the needs-price view.",
+                  additionalProperties: false,
+                  required: ["items", "units"],
+                  properties: {
+                    items: {
+                      type: "integer",
+                      description: "Different items in stock.",
+                    },
+                    units: {
+                      type: "integer",
+                      description: "Units of them.",
+                    },
+                  },
+                },
+                "left-out": {
+                  type: "object",
+                  description: "Stock in the left-out view.",
+                  additionalProperties: false,
+                  required: ["items", "units"],
+                  properties: {
+                    items: {
+                      type: "integer",
+                      description: "Different items in stock.",
+                    },
+                    units: {
+                      type: "integer",
+                      description: "Units of them.",
+                    },
+                  },
+                },
+                "cannot-list": {
+                  type: "object",
+                  description: "Stock in the cannot-list view.",
+                  additionalProperties: false,
+                  required: ["items", "units"],
+                  properties: {
+                    items: {
+                      type: "integer",
+                      description: "Different items in stock.",
+                    },
+                    units: {
+                      type: "integer",
+                      description: "Units of them.",
+                    },
+                  },
+                },
+                listed: {
+                  type: "object",
+                  description: "Stock in the listed view.",
+                  additionalProperties: false,
+                  required: ["items", "units"],
+                  properties: {
+                    items: {
+                      type: "integer",
+                      description: "Different items in stock.",
+                    },
+                    units: {
+                      type: "integer",
+                      description: "Units of them.",
+                    },
+                  },
+                },
+                "not-listed": {
+                  type: "object",
+                  description: "Stock in the not-listed view.",
+                  additionalProperties: false,
+                  required: ["items", "units"],
+                  properties: {
+                    items: {
+                      type: "integer",
+                      description: "Different items in stock.",
+                    },
+                    units: {
+                      type: "integer",
+                      description: "Units of them.",
+                    },
+                  },
+                },
+              },
+            },
+            askingTotals: {
+              type: "array",
+              description: "What the ready items ask for in total, by currency.",
+              items: {
+                type: "object",
+                description: "One currency's total.",
+                additionalProperties: false,
+                required: ["amount", "currencyCode"],
+                properties: {
+                  amount: {
+                    type: "string",
+                    description: "Decimal amount.",
+                  },
+                  currencyCode: {
+                    type: "string",
+                    description: "Three-letter ISO-4217 currency code.",
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    permissionBoundary: {
+      scope: "account",
+      requiredPermissions: ["listings.manage"],
+      requiredScopes: ["listings:write"],
+      accountScoped: true,
+      auditPrincipal: "actor",
+    },
+    guardrails: {
+      confirmation: {
+        required: true,
+        prompt: "Confirm the exact business action before invoking this tool.",
+        matchInputField: "confirmationText",
+      },
+      idempotencyKey: "required",
+      idempotencyAuthority: "platform",
+      dryRunSupported: false,
+      notes: ["Write through the owning bounded context and emit normal domain events."],
+    },
+    expectedUsage: ["Use for items that need a price, or to change one before confirming."],
+  },
+  {
+    name: "marketplace.start-unlisted-stock-review",
+    title: "Start Unlisted Stock Review",
+    description:
+      "Work out opening prices for all stock that has no Listing. Nothing goes on sale until the review is confirmed.",
+    availability: "available",
+    serviceId: "marketplace",
+    risk: "sensitive",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["accountId", "idempotencyKey", "confirmationText"],
+      properties: {
+        accountId: {
+          type: "string",
+          description: "Authenticated account scope.",
+        },
+        idempotencyKey: {
+          type: "string",
+          description:
+            "Stable unique string supplied by the agent host (for example, a UUID). Retried calls must reuse the same key so the action is applied at most once instead of repeating it.",
+        },
+        confirmationText: {
+          type: "string",
+          description: "Exact user or policy confirmation text.",
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Confirm this exact action.",
+        },
+      },
+    },
+    outputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["unlisted", "review"],
+      properties: {
+        unlisted: {
+          type: "object",
+          description: "Stock with units left to sell and no Listing.",
+          additionalProperties: false,
+          required: ["items", "units"],
+          properties: {
+            items: {
+              type: "integer",
+              description: "Different items in stock.",
+            },
+            units: {
+              type: "integer",
+              description: "Units of them.",
+            },
+          },
+        },
+        review: {
+          type: ["object", "null"] as unknown as McpNullableJsonSchemaType,
+          description: "The seller's current review, or null when none was started.",
+          additionalProperties: false,
+          required: ["status", "revision", "pricedAt", "pricesExpired", "views", "askingTotals"],
+          properties: {
+            status: {
+              type: "string",
+              description: "Where the review stands. Only a ready review takes prices or a confirmation.",
+              enum: ["pricing", "ready", "listing", "completed"],
+            },
+            revision: {
+              type: "integer",
+              description: "Send this back with prices and with the confirmation.",
+            },
+            pricedAt: {
+              type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+              description: "When every price was worked out.",
+            },
+            pricesExpired: {
+              type: "boolean",
+              description: "Whether the prices are more than a day old and have to be worked out again.",
+            },
+            views: {
+              type: "object",
+              description: "How many items are in each view.",
+              additionalProperties: false,
+              required: ["ready", "needs-price", "left-out", "cannot-list", "listed", "not-listed"],
+              properties: {
+                ready: {
+                  type: "object",
+                  description: "Stock in the ready view.",
+                  additionalProperties: false,
+                  required: ["items", "units"],
+                  properties: {
+                    items: {
+                      type: "integer",
+                      description: "Different items in stock.",
+                    },
+                    units: {
+                      type: "integer",
+                      description: "Units of them.",
+                    },
+                  },
+                },
+                "needs-price": {
+                  type: "object",
+                  description: "Stock in the needs-price view.",
+                  additionalProperties: false,
+                  required: ["items", "units"],
+                  properties: {
+                    items: {
+                      type: "integer",
+                      description: "Different items in stock.",
+                    },
+                    units: {
+                      type: "integer",
+                      description: "Units of them.",
+                    },
+                  },
+                },
+                "left-out": {
+                  type: "object",
+                  description: "Stock in the left-out view.",
+                  additionalProperties: false,
+                  required: ["items", "units"],
+                  properties: {
+                    items: {
+                      type: "integer",
+                      description: "Different items in stock.",
+                    },
+                    units: {
+                      type: "integer",
+                      description: "Units of them.",
+                    },
+                  },
+                },
+                "cannot-list": {
+                  type: "object",
+                  description: "Stock in the cannot-list view.",
+                  additionalProperties: false,
+                  required: ["items", "units"],
+                  properties: {
+                    items: {
+                      type: "integer",
+                      description: "Different items in stock.",
+                    },
+                    units: {
+                      type: "integer",
+                      description: "Units of them.",
+                    },
+                  },
+                },
+                listed: {
+                  type: "object",
+                  description: "Stock in the listed view.",
+                  additionalProperties: false,
+                  required: ["items", "units"],
+                  properties: {
+                    items: {
+                      type: "integer",
+                      description: "Different items in stock.",
+                    },
+                    units: {
+                      type: "integer",
+                      description: "Units of them.",
+                    },
+                  },
+                },
+                "not-listed": {
+                  type: "object",
+                  description: "Stock in the not-listed view.",
+                  additionalProperties: false,
+                  required: ["items", "units"],
+                  properties: {
+                    items: {
+                      type: "integer",
+                      description: "Different items in stock.",
+                    },
+                    units: {
+                      type: "integer",
+                      description: "Units of them.",
+                    },
+                  },
+                },
+              },
+            },
+            askingTotals: {
+              type: "array",
+              description: "What the ready items ask for in total, by currency.",
+              items: {
+                type: "object",
+                description: "One currency's total.",
+                additionalProperties: false,
+                required: ["amount", "currencyCode"],
+                properties: {
+                  amount: {
+                    type: "string",
+                    description: "Decimal amount.",
+                  },
+                  currencyCode: {
+                    type: "string",
+                    description: "Three-letter ISO-4217 currency code.",
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    permissionBoundary: {
+      scope: "account",
+      requiredPermissions: ["listings.manage"],
+      requiredScopes: ["listings:write"],
+      accountScoped: true,
+      auditPrincipal: "actor",
+    },
+    guardrails: {
+      confirmation: {
+        required: true,
+        prompt: "Confirm the exact business action before invoking this tool.",
+        matchInputField: "confirmationText",
+      },
+      idempotencyKey: "required",
+      idempotencyAuthority: "platform",
+      dryRunSupported: false,
+      notes: ["Write through the owning bounded context and emit normal domain events."],
+    },
+    expectedUsage: ["Use when stock has no Listing, then read the review until it is ready."],
   },
   {
     name: "marketplace.submit-offer",

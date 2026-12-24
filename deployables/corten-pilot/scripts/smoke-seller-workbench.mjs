@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { checkSectionPanel } from "./check-section-panel.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
+import { unreadableWhenHovered } from "./hovered-buttons.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
 const origin = process.argv[2];
@@ -23,6 +24,7 @@ const visualEvidence = createVisualEvidenceRecorder({
 const imports = "/account/inventory/imports";
 const workspace = ["Shipping", "Inventory", "Listings", "Sales", "Browse"];
 const batch = imports + "/imb_1";
+const unlisted = "/account/inventory/unlisted";
 const item = "/account/inventory/items/inv_1";
 const sales = "/account/sales/shipments";
 
@@ -259,7 +261,7 @@ async function sellerStateEvidence(page, account, theme, js) {
   await visit(page, imports);
   await expect(page.getByRole("main").locator("h1")).toHaveCount(1);
   await expect(
-    page.getByText("Recent imports are temporarily unavailable. Reload this page in a moment.", { exact: true }),
+    page.getByText("Recent imports are temporarily unavailable. Check again in a moment.", { exact: true }),
   ).toBeVisible();
   if (js) await capture(page, "imports-error", theme);
 
@@ -338,16 +340,16 @@ async function seller(width, theme, js, forcedColors = "none") {
     .locator('a[href="' + batch + '"]')
     .filter({ hasText: "Open" })
     .click();
-  await expect(page.getByRole("heading", { name: "Batch summary" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Import summary" })).toBeVisible();
   await expect(art).toHaveCount(0);
   await expect(page.locator("#import-file")).toBeHidden();
-  await expect(page.getByRole("link", { name: "Resolve", exact: true })).toHaveCount(1);
-  const commit = page.getByRole("button", { name: "Commit accepted rows" });
+  await expect(page.getByRole("link", { name: "Fix", exact: true })).toHaveCount(1);
+  const commit = page.getByRole("button", { name: "Import ready rows" });
   await expect(commit).toBeVisible();
   await expect(page.getByRole("link", { name: "Upload CSV" })).toHaveAttribute("href", imports);
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
   if (js) await capture(page, "batch", theme);
-  const resolve = page.getByRole("link", { name: "Resolve rows" });
+  const resolve = page.getByRole("link", { name: "Fix rows" });
   if (width < 600) {
     const box = await resolve.boundingBox();
     const dock = await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox();
@@ -356,8 +358,8 @@ async function seller(width, theme, js, forcedColors = "none") {
   } else await resolve.click();
   const drawer = page.getByRole("dialog");
   await expect(drawer).toBeVisible();
-  await expect(drawer).toContainText("fp_row_2");
-  await expect(drawer.getByRole("button", { name: "Apply row fix" })).toBeDisabled();
+  await expect(drawer).toContainText("Row from your file");
+  await expect(drawer.getByRole("button", { name: "Save fix" })).toBeDisabled();
   if (js) await expect(page.locator("dialog:modal")).toBeVisible();
   assert.ok(await drawer.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "row picker overflow");
   if (js) await capture(page, "resolve", theme);
@@ -366,7 +368,7 @@ async function seller(width, theme, js, forcedColors = "none") {
   await drawer.locator('button[name="choose"][value="cat_etb"]').click();
   const location = drawer.locator('select[name="storageLocationId"]');
   await location.selectOption("loc_main");
-  const apply = drawer.getByRole("button", { name: "Apply row fix" });
+  const apply = drawer.getByRole("button", { name: "Save fix" });
   await expect(apply).toBeEnabled();
   await apply.scrollIntoViewIfNeeded();
   await apply.click({ trial: true });
@@ -380,7 +382,7 @@ async function seller(width, theme, js, forcedColors = "none") {
     assert.deepEqual(commands, [batch + "/rows/row_2/resolve"]);
     await visit(page, batch);
   }
-  await expect(page.getByText(/ready to commit\./)).toBeVisible();
+  await expect(page.getByText(/ready to import\./)).toBeVisible();
   await expect(commit).toBeEnabled();
   if (!js) {
     await commit.click();
@@ -389,7 +391,13 @@ async function seller(width, theme, js, forcedColors = "none") {
   }
   await visit(page, imports + "/imb_held");
   await expect(page.locator('form[action$="/commit"]')).toHaveCount(0);
-  await expect(page.getByText("Ready to commit", { exact: true })).toHaveCount(0);
+  await expect(page.getByText(/ready to import\./)).toHaveCount(0);
+  await visit(page, imports + "/imb_done");
+  await expect(page.getByRole("link", { name: "See draft listings" })).toHaveAttribute(
+    "href",
+    "/account/listings?status=draft",
+  );
+  if (js) await capture(page, "imported", theme);
   await visit(page, imports + "/imb_big");
   await expect(page.locator("tbody tr")).toHaveCount(100);
   await page.getByRole("link", { name: "Next 100 rows" }).click();
@@ -596,7 +604,7 @@ async function largeCatalog(page, width, theme, js) {
   const selection = page.locator("main input[name=listingIds]");
   await expect(selection).toHaveCount(250);
   await expect(page.getByText("Page 799 of 800", { exact: true })).toBeVisible();
-  await expect(page.getByText("160000", { exact: true })).toBeVisible();
+  await expect(page.getByText("160,000", { exact: true })).toBeVisible();
   const figures = health.locator("dd:visible");
   const clipped = await figures.evaluateAll((nodes) =>
     nodes
@@ -648,18 +656,29 @@ async function panels(width, theme) {
     new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
   );
   const page = await context.newPage();
-  for (const [name, session, path] of [
+  for (const [name, session, path, heading] of [
     ["payment", "payer", "/account/payments/pay_1"],
     ["pricing-health", "pricer", "/account/desk/pricing-health"],
     ["pricing-health-checking", "pricer", "/account/desk/pricing-health?policyId=rpp_busy"],
     ["import-check", "seller", imports + "/imb_check"],
+    ["unlisted", "unlisted_ready", unlisted],
+    ["unlisted-done", "unlisted_done", unlisted],
+    ["unlisted-banner", "unlisted_new", "/account/inventory"],
     ["inventory-empty", "stock_empty", "/account/inventory"],
     ["sales", "merchant", "/account/sales"],
     ["sales-empty", "first_sale_channels", "/account/sales"],
     ["purchases", "shopper", "/account/purchases"],
+    ["sync-download", "channeler", "/account/channels/conn_active", "Manual TCGplayer sync"],
+    ["sync-uploading", "channeler", "/account/channels/conn_uploading", "Manual TCGplayer sync"],
+    ["sync-confirming", "channeler", "/account/channels/conn_confirming", "Manual TCGplayer sync"],
+    ["sync-paused", "channeler", "/account/channels/conn_recovery", "Manual TCGplayer sync"],
     ["desk", "banker", "/account/desk"],
     ["desk-empty", "empty_shop", "/account/desk"],
     ["desk-error", "lookout", "/account/desk"],
+    ["pricing-verdict", "pricer", "/account/desk/pricing-health"],
+    ["inventory", "seller", "/account/inventory"],
+    ["inventory-item", "seller", item],
+    ["sell-list", "trader", "/account/sell-list"],
     ["shipments", "shipper", "/account/shipments"],
     ["shipment-bought", "shipper", "/account/shipments/shp_done"],
     ["shipment-pack", "shipper", sales + "/shp_wait"],
@@ -691,12 +710,138 @@ async function panels(width, theme) {
       .locator("main table")
       .evaluateAll((tables) => tables.filter((t) => t.offsetWidth > t.parentElement.clientWidth + 1).length);
     assert.equal(cut, 0, `${name} tables fit their box at ${width}`);
+    if (width >= 768) {
+      const apart = await page.locator("[data-search-row-slot]").evaluate((search) => {
+        const middle = (box) => box.top + box.height / 2;
+        return middle(search.getBoundingClientRect()) - middle(search.nextElementSibling.getBoundingClientRect());
+      });
+      assert.ok(Math.abs(apart) < 8, `the search and account share a row on ${name} at ${width}: ${apart}`);
+    }
     if (name === "shipment-ready") await foldedAction(page);
     if (name === "shipment-label") await foldedAddress(page);
     await audit(page, page.locator("main"), theme);
+    if (heading) {
+      const target = page.getByRole("heading", { name: heading });
+      await target.evaluate((node) => {
+        node.style.scrollMarginTop = "9rem";
+        node.scrollIntoView({ block: "start", behavior: "instant" });
+      });
+    }
     await capture(page, name, theme);
+    if (width >= 1024) {
+      const faint = await unreadableWhenHovered(page, page.locator("main"));
+      assert.deepEqual(faint, [], `${name} buttons read while a pointer is over them`);
+    }
   }
   await context.close();
+}
+
+// Everything in stock goes on sale from one tap on a phone, and Enter in a price only saves it.
+async function sellStock(js) {
+  const context = await browser.newContext({
+    baseURL: origin,
+    viewport: { width: 390, height: 844 },
+    javaScriptEnabled: js,
+    hasTouch: true,
+    serviceWorkers: "block",
+  });
+  const page = await context.newPage();
+  await context.addCookies([{ name: "chase_sets_session", value: "unlisted_ready", url: origin }]);
+  const intents = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname === unlisted) {
+      intents.push(new URLSearchParams(request.postData()).get("intent"));
+    }
+  });
+  await page.goto("/account/inventory");
+  await page.getByRole("link", { name: "Review prices" }).tap();
+  await expect(page).toHaveURL(unlisted);
+  const list = page.getByRole("button", { name: "Put 298 items on sale", exact: true });
+  await page.waitForLoadState();
+  await page.evaluate(() => document.fonts.ready);
+  await expect(list).toBeInViewport({ ratio: 1 });
+  const dock = await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox();
+  const box = await list.boundingBox();
+  assert.ok(
+    Math.round(box.height) >= 44 && box.y + box.height <= dock.y,
+    `One tap puts everything on sale, without scrolling: ${JSON.stringify({ js, box, dock })}`,
+  );
+  assert.deepEqual(intents, [], "Opening the page lists nothing");
+
+  const price = page.getByRole("textbox", { name: "Price for Card 0", exact: true });
+  await price.fill("5.25");
+  await price.press("Enter");
+  await expect(page.getByText("Prices saved.", { exact: true })).toBeVisible();
+  assert.deepEqual(intents, ["save"], "Enter in a price saves it and lists nothing");
+
+  await page.getByRole("textbox", { name: "Price for Card 1", exact: true }).fill("five");
+  await page.getByRole("button", { name: "Save prices", exact: true }).tap();
+  const wrong = page.getByRole("textbox", { name: "Price for Card 1", exact: true });
+  await expect(page.getByText("Some prices need fixing. Nothing was saved.", { exact: true })).toBeVisible();
+  await expect(wrong).toHaveValue("five");
+  await expect(wrong).toHaveAttribute("aria-invalid", "true");
+  await wrong.fill("4.50");
+  // It comes back to the same address, so only a form that is not this one shows that it has arrived.
+  await wrong.evaluate((field) => field.form.setAttribute("data-left", ""));
+  await list.tap();
+  await expect.poll(() => intents.at(-1)).toBe("confirm");
+  await expect(page.locator("form[data-left]")).toHaveCount(0);
+  await expect(list).toBeVisible();
+  await page.waitForLoadState();
+  await expect(page).toHaveURL(unlisted);
+
+  // Listing begins elsewhere while a price is typed, and saving it gets no answer.
+  await context.addCookies([{ name: "chase_sets_color_mode", value: "light", url: origin }]);
+  await page.goto(unlisted);
+  await price.fill("5.25");
+  await context.addCookies([{ name: "chase_sets_session", value: "unlisted_lost_listing", url: origin }]);
+  await page.getByRole("button", { name: "Save prices", exact: true }).tap();
+  await expect(page.getByRole("heading", { name: "We couldn’t confirm 1 price you changed" })).toBeVisible();
+  await expect(page.getByText("$5.25", { exact: true })).toBeVisible();
+  await page.waitForLoadState();
+  if (js) await audit(page, page.locator("main"), "light");
+  await capture(page, "unlisted-late", "light", js);
+  await context.close();
+}
+
+// Browse has its own search, so the bar hides the shared one. The account and cart then stay beside
+// the brand or the sections instead of taking a row by themselves.
+async function catalogBar() {
+  for (const width of [768, 1024]) {
+    const context = await browser.newContext({
+      baseURL: origin,
+      viewport: { width, height: 920 },
+      colorScheme: "light",
+      serviceWorkers: "block",
+    });
+    await context.route("**/*", (route) =>
+      new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+    );
+    const page = await context.newPage();
+    for (const session of ["shopper", "seller", "banker"]) {
+      await context.addCookies([
+        { name: "chase_sets_session", value: session, url: origin },
+        { name: "chase_sets_color_mode", value: "light", url: origin },
+      ]);
+      await visit(page, "/search?q=pika");
+      const search = page.locator("[data-search-row-slot]");
+      await expect(search).toBeHidden();
+      const beside = await search.evaluate((slot) => {
+        const ends = slot.nextElementSibling.getBoundingClientRect();
+        const middle = ends.top + ends.height / 2;
+        const tools = slot.parentElement;
+        return Array.from(tools.parentElement.children)
+          .filter((peer) => peer !== tools && peer.getBoundingClientRect().width)
+          .some((peer) => {
+            const box = peer.getBoundingClientRect();
+            return Math.abs(box.top + box.height / 2 - middle) < 8;
+          });
+      });
+      assert.ok(beside, `the account shares a row on Browse for ${session} at ${width}`);
+      await capture(page, "browse-bar-" + session, "light");
+    }
+    await context.close();
+  }
 }
 
 // An action besides the next one is folded until it is wanted, and opening one folds the other.
@@ -738,10 +883,12 @@ async function steadyRows() {
   });
   await page.context().addCookies([{ name: "chase_sets_session", value: "seller", url: origin }]);
   await visit(page, imports);
-  const skipped = page.getByRole("main").getByRole("link", { name: "Open", exact: true });
+  // Each batch's link reads "Open" and is named after its batch.
+  const skipped = page.getByRole("main").getByRole("link", { name: /^Open / });
   const drawn = () =>
     skipped.evaluateAll((all) => all.filter((el) => el.checkVisibility({ contentVisibilityAuto: true })).length);
   const before = await drawn();
+  assert.ok(before < (await skipped.count()), "some rows start out of view and undrawn");
   await page.evaluate(() => {
     window.faded = [];
     addEventListener("transitionrun", (event) => {
@@ -752,7 +899,7 @@ async function steadyRows() {
   await expect(async () => {
     await page.mouse.wheel(0, 300);
     assert.ok((await drawn()) > before, "scrolling draws a skipped row");
-  }).toPass({ intervals: [50] });
+  }).toPass({ intervals: [50], timeout: 10_000 });
   for (let turn = 0; turn < 10; turn++) {
     await page.mouse.wheel(0, 300);
     await page.waitForTimeout(50);
@@ -872,6 +1019,8 @@ async function liveListingFocus() {
 try {
   await liveListingFocus();
   await steadyRows();
+  for (const js of [true, false]) await sellStock(js);
+  await catalogBar();
   await seller(390, "dark", false);
   await seller(390, "dark", true, "active");
   for (const width of [390, 1280, 320, 768]) {

@@ -84,6 +84,13 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface-2);
 }
+.unlisted {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+}
 .outcome p {
   margin: 0;
 }
@@ -185,18 +192,6 @@
 }
 .small {
   font-size: 0.875rem;
-}
-.badge,
-.chip {
-  justify-self: start;
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-full);
-  background: var(--color-surface-2);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-.chip {
-  font-weight: 400;
 }
 .chips {
   display: flex;
