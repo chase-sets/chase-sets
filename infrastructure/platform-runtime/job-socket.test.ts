@@ -162,7 +162,8 @@ describe("scheduled job sockets", () => {
   });
 
   // The host gives a line 2 s to arrive. A worker short of CPU can connect and then stall for longer, so the
-  // host has answered and hung up before the line is written.
+  // host has hung up before the line is written. This one hangs up without its answer, so only the failed
+  // write can tell.
   it.skipIf(process.platform === "win32")("knows a line it wrote after the host hung up did not run", async () => {
     const root = await mkdtemp(join(tmpdir(), "job-socket-"));
     cleanups.push(() => rm(root, { recursive: true, force: true }));
@@ -176,8 +177,7 @@ describe("scheduled job sockets", () => {
           socket.on("data", (chunk) => (read += chunk.length));
           setTimeout(() => {
             parentPort.postMessage(read);
-            socket.end("refused\\n");
-            socket.destroySoon();
+            socket.destroy();
           }, 50);
         })
         .listen(workerData, () => parentPort.postMessage("listening"));`,

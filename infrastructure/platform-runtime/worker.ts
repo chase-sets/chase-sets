@@ -708,8 +708,10 @@ export function startProjectionDispatchPump(
   let current: Promise<void>;
   async function tick() {
     let delay = Math.max(1, options.pollIntervalMs);
+    let passed = false;
     try {
       const result = await options.dispatch.pass({ signal: controller.signal });
+      passed = true;
       if (controller.signal.aborted) return;
       if (result.kind === "applied") {
         // The dispatcher tracks this write until it settles, so stop() reports
@@ -747,7 +749,8 @@ export function startProjectionDispatchPump(
       // Queued wakes already cover this horizon; retry on the normal cadence.
       else if (!(error instanceof ProjectionDispatchBusyError)) {
         failures++;
-        options.onFailure(projectionPassFailure(error) ?? describePassFailure(error, "readiness"));
+        // A pass that was refused before it began explains nothing itself.
+        options.onFailure(projectionPassFailure(error) ?? describePassFailure(error, passed ? "readiness" : "attest"));
       }
     }
     if (controller.signal.aborted) return;
