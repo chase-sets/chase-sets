@@ -15,7 +15,7 @@ import {
 } from "@chase-sets/design-system";
 import { RouterForm } from "@chase-sets/design-system/react-router";
 import { t } from "@chase-sets/localization";
-import { channelSyncRunTerminalStates } from "../../tcgplayer-csv/domain/contracts";
+import { channelSyncRunTerminalStates, type TcgplayerRowRefusalReason } from "../../tcgplayer-csv/domain/contracts";
 import type {
   ManualSyncActionId,
   ManualSyncIngestReceipt,
@@ -60,7 +60,11 @@ export function ManualSyncPanelView({
           data-testid="manual-sync-recovery"
           tone="warning"
           title={t("channels.manualSync.recovery.title")}
-          description={t("channels.manualSync.recovery.description")}
+          description={
+            panel.actions.includes("retry-clamp")
+              ? t("channels.manualSync.recovery.retry")
+              : t("channels.manualSync.recovery.description")
+          }
         />
       ) : null}
       <OperationalStatusBanner
@@ -142,7 +146,7 @@ export function ManualSyncPanelView({
           <HiddenInput name="intent" value="upload-attempt" />
           <HiddenInput name="runId" value={run.runId} />
           <HiddenInput name="expectedRevision" value={String(run.revision)} />
-          <TextInput name="fileName" label={t("channels.manualSync.file.staged.label")} required />
+          <TextInput name="fileName" label={t("channels.manualSync.file.uploaded.label")} required />
           <Button type="submit">{t("channels.manualSync.action.uploadAttempt")}</Button>
         </RouterForm>
       ) : null}
@@ -156,8 +160,8 @@ export function ManualSyncPanelView({
         <OperationalStatusBanner
           data-testid="founder-export-selection-probe"
           tone="info"
-          title={t("channels.manualSync.probe.summary", selectionProbe)}
-          description={t("channels.manualSync.probe.detail", selectionProbe)}
+          title={t("channels.manualSync.probe.summary", { logicalRows: selectionProbe.logicalRows })}
+          description={selectionProbe.fileName}
         />
       ) : null}
       {outcome?.kind === "manual-sync-ingest" ? <IngestReceipt receipt={outcome.receipt} /> : null}
@@ -245,7 +249,11 @@ function ExportForm({
         label={
           surface === "live" ? t("channels.manualSync.file.live.label") : t("channels.manualSync.file.staged.label")
         }
-        description={t("channels.manualSync.file.description")}
+        description={
+          surface === "live"
+            ? t("channels.manualSync.file.live.description")
+            : t("channels.manualSync.file.staged.description")
+        }
         dropLabel={t("channels.manualSync.file.drop")}
         browseLabel={t("channels.manualSync.file.choose")}
         onFilesChange={(files) => {
@@ -285,14 +293,16 @@ function IngestReceipt({ receipt }: Readonly<{ receipt: ManualSyncIngestReceipt 
               ? "channels.manualSync.receipt.ingested.live"
               : "channels.manualSync.receipt.ingested.staged",
           )}
-          description={t("channels.manualSync.receipt.ingested.description", outcome)}
+          description={t("channels.manualSync.receipt.ingested.description", {
+            parsedRowCount: outcome.parsedRowCount,
+          })}
         />
       ) : (
         <OperationalStatusBanner
           data-testid="manual-sync-ingest-refused"
           tone="danger"
           title={t("channels.manualSync.receipt.refused.title")}
-          description={t("channels.manualSync.receipt.refused.description", { reason: outcome.reason })}
+          description={t(refusalKey(outcome.reason))}
         />
       )}
       <KeyValueList
@@ -300,14 +310,27 @@ function IngestReceipt({ receipt }: Readonly<{ receipt: ManualSyncIngestReceipt 
         density="compact"
         items={[
           { key: t("channels.manualSync.receipt.fileName"), value: probe.fileName },
-          { key: t("channels.manualSync.receipt.byteSize"), value: String(probe.byteSize) },
           { key: t("channels.manualSync.receipt.logicalRows"), value: String(probe.logicalRows) },
-          { key: t("channels.manualSync.receipt.headerSha256"), value: probe.headerSha256 },
           { key: t("channels.manualSync.receipt.observedAt"), value: probe.observedAt },
         ]}
       />
     </Stack>
   );
+}
+
+function refusalKey(reason: TcgplayerRowRefusalReason) {
+  switch (reason) {
+    case "empty-export":
+      return "channels.manualSync.receipt.refused.empty" as const;
+    case "record-limit-exceeded":
+      return "channels.manualSync.receipt.refused.tooLong" as const;
+    case "header-mismatch":
+    case "header-missing-required-column":
+    case "header-duplicate-column":
+      return "channels.manualSync.receipt.refused.columns" as const;
+    default:
+      return "channels.manualSync.receipt.refused.description" as const;
+  }
 }
 
 function VerifyForm({
@@ -339,7 +362,6 @@ function VerifyForm({
         data-testid="manual-sync-verify-snapshot"
         density="compact"
         items={[
-          { key: t("channels.manualSync.verify.snapshot"), value: candidate.snapshotId },
           { key: t("channels.manualSync.verify.capturedAt"), value: candidate.capturedAt },
           { key: t("channels.manualSync.verify.parsedRowCount"), value: String(candidate.parsedRowCount) },
         ]}
