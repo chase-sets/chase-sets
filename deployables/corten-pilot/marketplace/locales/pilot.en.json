@@ -652,7 +652,7 @@
     "buyer_total": "The buyer’s total is {amount}, with shipping and tax.",
     "buyer_refunded": "The buyer was refunded {amount}.",
     "protection": "Every order includes Order Protection. There’s no separate fee for it.",
-    "continue_payment": "Continue payment",
+    "go_to_payment": "Go to payment",
     "payments": "Payments and refunds",
     "cases_title": "Support cases",
     "cases_open": "Open",

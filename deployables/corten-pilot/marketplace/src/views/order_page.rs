@@ -723,10 +723,13 @@ fn Now<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
             }
             <div class={Row}>
                 if let Some(pay) = &pay {
-                    // A payment already started is the one this goes on with: Payments answers with it.
-                    <a class={primary()} href={pay}>
-                        {if facts.state == State::Confirming { p.order_continue_payment() } else { t.detail_pay_now() }}
-                    </a>
+                    // While a payment is being confirmed the next step is to wait. The start page does
+                    // not know that payment's choices, so this neither leads nor promises to resume it.
+                    if facts.state == State::Confirming {
+                        <a class={outline()} href={pay}>{p.order_go_to_payment()}</a>
+                    } else {
+                        <a class={primary()} href={pay}>{t.detail_pay_now()}</a>
+                    }
                 }
                 if let Some(shipments) = &shipments {
                     <a class={if follow { primary() } else { outline() }} href={shipments}>{p.order_shipments()}</a>
