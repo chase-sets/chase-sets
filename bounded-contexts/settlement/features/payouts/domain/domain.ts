@@ -318,7 +318,7 @@ export const decidePayout: AggregateDecider<PayoutState, PayoutCommand, PayoutEv
           },
         },
       ];
-    case "FailPayout":
+    case "FailPayout": {
       assert(state.payoutId !== null, "Payout must be requested first.");
       assert(state.requestedAmount !== null, "Payout must include a requested amount before failure.");
       assert(state.feeAmount !== null, "Payout must include a fee amount before failure.");
@@ -326,11 +326,14 @@ export const decidePayout: AggregateDecider<PayoutState, PayoutCommand, PayoutEv
       if (state.status === "failed") {
         return [];
       }
+      const reported = normalizeOptionalText(command.providerPayoutReference);
+      assert(
+        reported === null || state.providerPayoutReference === null || reported === state.providerPayoutReference,
+        "This failure names another provider payout.",
+      );
       // A bank can return a payout days after the provider reported it paid.
       assert(
-        state.status !== "completed" ||
-          (state.providerPayoutReference !== null &&
-            normalizeOptionalText(command.providerPayoutReference) === state.providerPayoutReference),
+        state.status !== "completed" || (reported !== null && state.providerPayoutReference !== null),
         "Completed payouts can only fail when the provider returns them.",
       );
       return [
@@ -349,6 +352,7 @@ export const decidePayout: AggregateDecider<PayoutState, PayoutCommand, PayoutEv
           },
         },
       ];
+    }
     default:
       return assertNever(command);
   }

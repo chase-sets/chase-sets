@@ -3913,6 +3913,10 @@ describe("payout relocation preserves ordered effects and transaction rollback",
         { accountId: "acc_seller" as never, amount: "12.50" },
         context,
       );
+      await expect(reportFailed(harness, payoutId, "evt_other_moving", "po_other")).rejects.toThrow(
+        "This failure names another provider payout.",
+      );
+      expect(walletEffect(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
       await reportPaid(harness, payoutId);
       harness.takeEffects();
 
@@ -3924,7 +3928,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
         ),
       ).rejects.toThrow("Completed payouts can only fail when the provider returns them.");
       await expect(reportFailed(harness, payoutId, "evt_other", "po_other")).rejects.toThrow(
-        "Completed payouts can only fail when the provider returns them.",
+        "This failure names another provider payout.",
       );
       expect(returns(harness.takeEffects(payoutId))).toEqual([]);
       expect(walletEffect(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
