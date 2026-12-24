@@ -120,11 +120,14 @@ pub struct Failed {
     pub code: Option<String>,
 }
 
-/// What a hosted job's pass did, with the items that failed without ending it.
+/// What a hosted job's pass did, with the items that failed without ending it and
+/// the amounts it measured, which the worker logs under their names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Done {
     pub pass: JobPass,
     pub failed: Vec<Failed>,
+    /// Each `<name>Amount` and its value with two decimals, four at most.
+    pub amounts: Vec<(&'static str, String)>,
 }
 
 impl From<JobPass> for Done {
@@ -132,6 +135,7 @@ impl From<JobPass> for Done {
         Self {
             pass,
             failed: Vec::new(),
+            amounts: Vec::new(),
         }
     }
 }
@@ -247,6 +251,7 @@ impl Pass<'_> {
         Ok(Done {
             pass: JobPass::Ran { due, ran, acted },
             failed,
+            amounts: Vec::new(),
         })
     }
 
