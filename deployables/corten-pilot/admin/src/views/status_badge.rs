@@ -1,13 +1,10 @@
 use corten::prelude::*;
 use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
 
-/// The kit's Badge for a status or a tag: tinted with its tone, and only outlined when it has none.
+/// The kit's Badge for a status or a tag, tinted with its tone. Neutral is tinted too: outlined, it
+/// would stand out more than the critical one beside it.
 pub const fn toned(tone: BadgeTone) -> Badge {
-    let emphasis = match tone {
-        BadgeTone::Neutral => BadgeEmphasis::Outline,
-        _ => BadgeEmphasis::Soft,
-    };
-    Badge { tone, emphasis }
+    Badge { tone, emphasis: BadgeEmphasis::Soft }
 }
 
 /// `toned`, for a page that names its tones in words (its `data-tone`, or a component's argument).
