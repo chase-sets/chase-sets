@@ -299,9 +299,18 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
         }
         <div class={Layout}>
             <div class={Main}>
-                <details class={(Card, Folded)}>
-                    <summary class={Strong}>{w.mobile_summary} " · " {&count} " · " {&total}</summary>
-                    <Summary t={t} w={w} screen={screen} total={&total} count={&count} />
+                <details class={MobileSummary}>
+                    <summary class={MobileSummaryBar}>
+                        <span class={SummaryLabel}>
+                            <span class={Strong}>{w.mobile_summary}</span>
+                            <span class={Hint}>{&count}</span>
+                        </span>
+                        <span class={(Strong, Amount)}>{&total}</span>
+                        <platform::ui::icon::Icon glyph={platform::glyphs::CHEVRON_DOWN} />
+                    </summary>
+                    <div class={MobileSummaryBody}>
+                        <Summary t={t} w={w} screen={screen} total={&total} count={&count} />
+                    </div>
                 </details>
                 <form id={SellCheckoutFormId} class={Form} method="post" novalidate={false}>
                     <input type="hidden" name="sessionId" value={&screen.session_id}>
@@ -345,6 +354,9 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
                         </label>
                         <FieldError errors={&screen.errors} name="termsAccepted" />
                         <p class={Hint}>{w.side_effect_boundary}</p>
+                        if screen.account {
+                            <p class={Hint}>{t.signed_seller_readiness_detail()}</p>
+                        }
                     </section>
                     <section class={Policies} aria-label={t.policy_label()}>
                         <p class={Row}>
@@ -473,7 +485,7 @@ fn Summary<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen, total: &'a Mone
     }
 }
 
-/// An account's sections: the saved rows, each folding its fields, and the seller readiness row.
+/// An account's sections: the saved rows, each folding its fields.
 #[component(css = SellCheckoutPage)]
 fn AccountSections<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen) -> impl Render {
     let v = &screen.values;
@@ -564,15 +576,6 @@ fn AccountSections<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen) -> impl
                     <FieldError errors={e} name="payoutMethod" />
                 </div>
             </details>
-            if !screen.posted {
-                <div class={SavedRow}>
-                    <span class={Tight}>
-                        <span class={Hint}>{t.signed_seller_readiness_title()}</span>
-                        <span class={Strong}>{t.signed_seller_readiness_not_yet_assessed()}</span>
-                        <span class={Hint}>{t.signed_seller_readiness_detail()}</span>
-                    </span>
-                </div>
-            }
             <details class={Saved} open={label_open}>
                 <summary class={SavedRow}>
                     <span class={Tight}>
@@ -825,6 +828,12 @@ pub fn confirmation_words(t: SellCheckoutMsg, confirmation: &SellListConfirmatio
 pub fn SellConfirmationPage<'a>(t: SellCheckoutMsg, s: SellListMsg, confirmation: &'a SellListConfirmation) -> impl Render {
     let summary = &confirmation.handoff_summary;
     let (title, description) = confirmation_words(t, confirmation);
+    // What the confirm did; a count of none is not a fact worth a row.
+    let counts = [
+        (s.page_latest_confirmation_accepted_offers(), summary.accepted_offer_count),
+        (s.page_latest_confirmation_listings_published(), summary.published_listing_count),
+        (s.page_latest_confirmation_status_skipped(), summary.skipped_line_count),
+    ];
     let recorded_at = parse_timestamp(&confirmation.confirmed_at)
         .map_or_else(|| confirmation.confirmed_at.clone(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string());
     html! {
@@ -886,18 +895,10 @@ pub fn SellConfirmationPage<'a>(t: SellCheckoutMsg, s: SellListMsg, confirmation
                         <dt>{s.page_latest_confirmation_recorded()}</dt>
                         <dd>{&recorded_at}</dd>
                     </div>
-                    <div>
-                        <dt>{s.page_latest_confirmation_accepted_offers()}</dt>
-                        <dd>{summary.accepted_offer_count.to_string()}</dd>
-                    </div>
-                    <div>
-                        <dt>{s.page_latest_confirmation_listings_published()}</dt>
-                        <dd>{summary.published_listing_count.to_string()}</dd>
-                    </div>
-                    if summary.skipped_line_count > 0 {
+                    for (name, count) in counts.into_iter().filter(|(_, count)| *count > 0) {
                         <div>
-                            <dt>{s.page_latest_confirmation_status_skipped()}</dt>
-                            <dd>{summary.skipped_line_count.to_string()}</dd>
+                            <dt>{name}</dt>
+                            <dd>{count.to_string()}</dd>
                         </div>
                     }
                 </dl>

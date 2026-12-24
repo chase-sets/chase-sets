@@ -23670,9 +23670,9 @@ async fn seller_checkout_shows_the_reviewed_lines_the_payout_and_one_form_from_t
     for gross in ["$95.50", "$35.50", "$60.00", "Not quoted yet"] {
         assert!(!page.contains(gross), "{gross}: {page}");
     }
-    // Seller readiness is not assessed on entry: checkout's confirm tells it, so the row has no
-    // verdict and no status.
-    assert!(page.contains("Not yet assessed"), "{page}");
+    // Seller readiness is not assessed on entry: checkout's confirm tells it, so the page says when
+    // it is checked and gives no verdict or status.
+    assert!(!page.contains("Seller readiness") && !page.contains("Not yet assessed"), "{page}");
     assert!(page.contains("We check your account and shipping choices when you confirm, before anything is sold."), "{page}");
     // This form's button is the sale itself, so the page says so and never calls it only a review.
     assert!(page.contains("Confirm sale") && page.contains("This is the last step."), "{page}");
@@ -23814,7 +23814,6 @@ async fn checkouts_reasons_for_a_seller_not_ready_fall_on_their_fields() {
         let (status, _, html) = pilot.send(post(&at, "trader", &sell_form(&[]), false)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{session}: {html}");
         assert!(text(&html).contains(words), "{session}: {html}");
-        assert!(!text(&html).contains("Not yet assessed"), "the refusal says it, not the row: {session}");
         for name in ["labelPreference", "payoutMethod"] {
             let marked = html.contains(&format!(r#"<select name="{name}" required aria-invalid="true""#));
             assert_eq!(marked, field == Some(name), "{session} {name}: {html}");

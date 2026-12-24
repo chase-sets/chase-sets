@@ -456,16 +456,6 @@ export function SignedInSellCheckoutPage({
                     )}
                   />
                 ) : null}
-                {actionState?.status !== "error" ? (
-                  <CheckoutSavedInfoRow
-                    icon="shield"
-                    label={t("checkout.features.sellList.ui.signedInSellCheckoutPage.seller.readiness.title")}
-                    value={t(
-                      "checkout.features.sellList.ui.signedInSellCheckoutPage.seller.readiness.not.yet.assessed",
-                    )}
-                    supportingText={t("checkout.features.sellList.ui.signedInSellCheckoutPage.seller.readiness.detail")}
-                  />
-                ) : null}
                 {labelSelected ? (
                   <CheckoutSavedInfoRow
                     icon="truck"
@@ -695,6 +685,9 @@ export function SignedInSellCheckoutPage({
                 />
                 <Text size="sm" tone="secondary">
                   {t("checkout.features.sellList.ui.signedInSellCheckoutPage.side.effect.boundary")}
+                </Text>
+                <Text size="sm" tone="secondary">
+                  {t("checkout.features.sellList.ui.signedInSellCheckoutPage.seller.readiness.detail")}
                 </Text>
               </CheckoutFormSection>
 

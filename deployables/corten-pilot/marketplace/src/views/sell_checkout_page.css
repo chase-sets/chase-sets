@@ -115,6 +115,9 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface);
 }
+.card > p {
+  margin: 0;
+}
 .section {
   margin: 0;
 }
@@ -178,11 +181,47 @@
 .aside {
   display: none;
 }
-.folded > summary {
-  min-height: var(--control-height);
-  display: flex;
+/* On a phone the summary folds above the form: one row with the amount, as checkout's does. */
+.mobile-summary {
+  min-width: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.mobile-summary-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: var(--space-2);
   align-items: center;
+  min-height: var(--control-height);
+  padding: var(--space-2) var(--space-4);
   cursor: pointer;
+  list-style: none;
+}
+.mobile-summary-bar::-webkit-details-marker {
+  display: none;
+}
+.mobile-summary-bar .amount {
+  font-variant-numeric: tabular-nums;
+}
+.mobile-summary-bar svg {
+  color: var(--color-primary);
+}
+.mobile-summary[open] > .mobile-summary-bar svg {
+  rotate: 180deg;
+}
+.mobile-summary-body {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border-block-start: 1px solid var(--color-border);
+}
+.summary-label {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  align-items: baseline;
+  min-width: 0;
 }
 .lines {
   display: grid;
@@ -197,6 +236,9 @@
   padding-block: var(--space-2);
   border-block-end: 1px solid var(--color-border);
   min-width: 0;
+}
+.line:last-child {
+  border-block-end: 0;
 }
 .facts {
   display: grid;
@@ -357,6 +399,9 @@
   background: var(--color-surface);
   box-shadow: 0 -0.25rem 1rem rgb(0 0 0 / 0.08);
 }
+.dock > .button {
+  flex: 1 1 100%;
+}
 /* While a field is being filled in, the bar steps out of its way. */
 .main:not(:has(.form :focus)) .dock {
   position: sticky;
@@ -366,6 +411,9 @@
 @media (min-width: 40rem) {
   .grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dock > .button {
+    flex: 0 0 auto;
   }
 }
 @media (min-width: 64rem) {
@@ -378,7 +426,7 @@
     position: sticky;
     top: var(--space-4);
   }
-  .folded,
+  .mobile-summary,
   .dock {
     display: none;
   }

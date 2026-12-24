@@ -1,6 +1,6 @@
 {
   "route.managed.offer.refresh.detail": "{itemTitle}: this Offer needs current pricing terms. Refresh the Match and review price, fees and evidence. Your Sell List selection was kept.",
-  "page.add.selected.offers.or.products": "Add selected offers or products from item pages before reviewing seller checkout.",
+  "page.add.selected.offers.or.products": "Add selected offers or products from an item's page, then review and confirm the sale here.",
   "page.browse.products": "Browse products",
   "page.buyer": "Buyer",
   "page.checkout": "Checkout",

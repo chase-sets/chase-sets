@@ -495,7 +495,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.api.route.anonymous.request.rate.limited":
     "Too many anonymous Sell List requests. Wait a few minutes and try again.",
   "checkout.features.sellList.ui.sellListPage.add.selected.offers.or.products":
-    "Add selected offers or products from item pages before reviewing seller checkout.",
+    "Add selected offers or products from an item's page, then review and confirm the sale here.",
   "checkout.features.sellList.ui.sellListPage.browse.products": "Browse products",
   "checkout.features.sellList.ui.sellListPage.buyer": "Buyer",
   "checkout.features.sellList.ui.sellListPage.checkout": "Checkout",
@@ -906,8 +906,6 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.signedInSellCheckoutPage.payout.unavailable": "Payout setup unavailable",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.payout.unavailable.description":
     "Payout readiness could not be loaded. Refresh payout setup before seller checkout.",
-  "checkout.features.sellList.ui.signedInSellCheckoutPage.seller.readiness.title": "Seller readiness",
-  "checkout.features.sellList.ui.signedInSellCheckoutPage.seller.readiness.not.yet.assessed": "Not yet assessed",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.seller.readiness.detail":
     "We check your account and shipping choices when you confirm, before anything is sold.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.title": "Label",

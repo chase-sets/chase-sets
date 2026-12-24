@@ -127,8 +127,6 @@
   "signed.payout.needs.setup.description": "Resolve payout setup before the final sale step: {requirements}.",
   "signed.payout.unavailable": "Payout setup unavailable",
   "signed.payout.unavailable.description": "Payout readiness could not be loaded. Refresh payout setup before seller checkout.",
-  "signed.seller.readiness.title": "Seller readiness",
-  "signed.seller.readiness.not.yet.assessed": "Not yet assessed",
   "signed.seller.readiness.detail": "We check your account and shipping choices when you confirm, before anything is sold.",
   "signed.label.title": "Label",
   "signed.label.description": "Choose how you want to get the shipping label.",

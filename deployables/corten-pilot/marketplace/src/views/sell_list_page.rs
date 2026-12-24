@@ -382,17 +382,21 @@ fn Review<'a>(t: SellListMsg, screen: &'a SellListScreen, continue_label: &'a st
         </form>
         <div class={Layout}>
             <div class={Main}>
-                <details class={(Card, Folded)}>
-                    <summary class={Strong}>
-                        {t.page_sale_checkout_summary()} " · " {&payout_amount}
+                <details class={MobileSummary}>
+                    <summary class={MobileSummaryBar}>
+                        <span class={Strong}>{t.page_sale_checkout_summary()}</span>
+                        <span class={(Strong, Amount)}>{&payout_amount}</span>
+                        <platform::ui::icon::Icon glyph={platform::glyphs::CHEVRON_DOWN} />
                     </summary>
-                    <Summary
-                        t={t}
-                        totals={&totals}
-                        payout={(!payout_ready).then_some(payout_value)}
-                        payout_label={payout_label}
-                        payout_amount={&payout_amount}
-                    />
+                    <div class={MobileSummaryBody}>
+                        <Summary
+                            t={t}
+                            totals={&totals}
+                            payout={(!payout_ready).then_some(payout_value)}
+                            payout_label={payout_label}
+                            payout_amount={&payout_amount}
+                        />
+                    </div>
                 </details>
                 if held_back {
                     <div class={Banner} data-tone="warning">
@@ -503,18 +507,16 @@ fn Review<'a>(t: SellListMsg, screen: &'a SellListScreen, continue_label: &'a st
                                 }}
                             </span>
                         </p>
-                        <p class={Row}>
-                            <button
-                                class={Button}
-                                type="submit"
-                                form={SellListFormId}
-                                name="intent"
-                                value="review-sell-list-checkout"
-                                disabled={!can}
-                            >
-                                {continue_label}
-                            </button>
-                        </p>
+                        <button
+                            class={Button}
+                            type="submit"
+                            form={SellListFormId}
+                            name="intent"
+                            value="review-sell-list-checkout"
+                            disabled={!can}
+                        >
+                            {continue_label}
+                        </button>
                     </div>
                 </div>
             </div>
@@ -587,7 +589,7 @@ fn Summary<'a>(
     }
 }
 
-/// A line's card: what it is, what it needs, Remove, and its offers and terms folded.
+/// A line's card: what it is, what it needs, and its actions: its offers and terms folded, then Remove.
 #[component(css = SellListPage)]
 fn LineCard<'a>(t: SellListMsg, line: &'a Line, surface: Surface, selectable: bool, held: bool) -> impl Render {
     let row = &line.row;
@@ -696,27 +698,6 @@ fn LineCard<'a>(t: SellListMsg, line: &'a Line, surface: Surface, selectable: bo
                     </div>
                 </dl>
             }
-            <div class={Row}>
-                <form method="post" action={surface.path()}>
-                    <input type="hidden" name="intent" value="remove-sell-list-line">
-                    <input type="hidden" name="lineId" value={&row.line_id}>
-                    {SubmitKey::field(LineForm::FIELDS.attempt_id)}
-                    <button class={(Button, Secondary)} type="submit" disabled={held}>{t.page_remove()}</button>
-                </form>
-                if !ready.ready && row.is_offer() {
-                    if let Some(setup) = line.setup_href() {
-                        <a class={(Button, Secondary)} href={setup}>{t.page_create_matching_listing()}</a>
-                    }
-                }
-                if !ready.ready && !row.is_offer() && offers == 0 {
-                    if let Some(setup) = line.setup_href() {
-                        <a class={(Button, Secondary)} href={setup}>{t.page_create_listing()}</a>
-                    }
-                    if let Some(inventory) = line.inventory_href() {
-                        <a class={(Button, Ghost)} href={inventory}>{t.page_add_inventory()}</a>
-                    }
-                }
-            </div>
             if let Some(fingerprint) = terms.and_then(|t| t.fee_quote_fingerprint.as_deref()) {
                 <input
                     type="hidden"
@@ -739,28 +720,51 @@ fn LineCard<'a>(t: SellListMsg, line: &'a Line, surface: Surface, selectable: bo
                     value={o.terms.fee_quote_fingerprint.as_deref().unwrap_or_default()}
                 >
             }
-            <details class={More}>
-                <summary class={(Button, Secondary)} aria-label={&review_label}>{t.page_review_offers_and_terms()}</summary>
-                <div class={(KitStack { gap: Gap::App }, gap_3(), Stack)}>
-                    <p class={Hint}>{t.page_drawer_description()}</p>
-                    if !line.picks.is_empty() {
-                        <ul class={Picks}>
-                            for pick in &line.picks {
-                                <PickOption t={t} pick={pick} selectable={selectable} />
-                            }
-                        </ul>
+            <div class={Actions}>
+                if !ready.ready && row.is_offer() {
+                    if let Some(setup) = line.setup_href() {
+                        <a class={(Button, Secondary)} href={setup}>{t.page_create_matching_listing()}</a>
                     }
-                    if let Some(review) = &line.offer_review {
-                        <OfferTerms t={t} review={review} quantity={row.quantity} />
-                        if let Some(evidence) = &review.evidence {
-                            <Evidence t={t} evidence={evidence.as_ref()} surface={surface} held={held} />
+                }
+                if !ready.ready && !row.is_offer() && offers == 0 {
+                    if let Some(setup) = line.setup_href() {
+                        <a class={(Button, Secondary)} href={setup}>{t.page_create_listing()}</a>
+                    }
+                    if let Some(inventory) = line.inventory_href() {
+                        <a class={(Button, Ghost)} href={inventory}>{t.page_add_inventory()}</a>
+                    }
+                }
+                <details class={More}>
+                    <summary class={(Button, Secondary)} aria-label={&review_label}>
+                        {t.page_review_offers_and_terms()}
+                    </summary>
+                    <div class={(KitStack { gap: Gap::App }, gap_3(), Stack)}>
+                        <p class={Hint}>{t.page_drawer_description()}</p>
+                        if !line.picks.is_empty() {
+                            <ul class={Picks}>
+                                for pick in &line.picks {
+                                    <PickOption t={t} pick={pick} selectable={selectable} />
+                                }
+                            </ul>
                         }
-                    }
-                    if !row.is_offer() {
-                        <ProductAction t={t} line={line} surface={surface} held={held} />
-                    }
-                </div>
-            </details>
+                        if let Some(review) = &line.offer_review {
+                            <OfferTerms t={t} review={review} quantity={row.quantity} />
+                            if let Some(evidence) = &review.evidence {
+                                <Evidence t={t} evidence={evidence.as_ref()} surface={surface} held={held} />
+                            }
+                        }
+                        if !row.is_offer() {
+                            <ProductAction t={t} line={line} surface={surface} held={held} />
+                        }
+                    </div>
+                </details>
+                <form method="post" action={surface.path()}>
+                    <input type="hidden" name="intent" value="remove-sell-list-line">
+                    <input type="hidden" name="lineId" value={&row.line_id}>
+                    {SubmitKey::field(LineForm::FIELDS.attempt_id)}
+                    <button class={(Button, Ghost)} type="submit" disabled={held}>{t.page_remove()}</button>
+                </form>
+            </div>
         </li>
     }
 }

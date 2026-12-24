@@ -99,7 +99,8 @@ describe("signed-in sell checkout page", () => {
     expect(markup).toContain("Ship from");
     expect(markup).toContain("100 Market Street, Wichita, KS 67202, US");
     expect(markup).toContain("Saved payout setup");
-    expect(markup).toContain("Not yet assessed");
+    expect(markup).not.toContain("Not yet assessed");
+    expect(markup).toContain("We check your account and shipping choices when you confirm, before anything is sold.");
     expect(markup).not.toMatch(/needs review|review required|seller account ready/i);
     expect(markup).toContain("Prepare a prepaid label");
     expect(markup).toContain("Confirm sale");
