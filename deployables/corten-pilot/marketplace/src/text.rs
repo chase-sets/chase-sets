@@ -12,7 +12,7 @@ pub use cart::{CartMsg, cart_msg};
 pub use channels::{ChannelsMsg, channels_msg};
 pub use checkout::{CheckoutMsg, checkout_msg};
 pub use consents::{ConsentsMsg, consents_msg};
-pub use desk::{DeskMsg, desk_msg};
+pub use desk::DeskMsg;
 pub use imports::{ImportsMsg, imports_msg};
 pub use inventory::Msg;
 pub use inventory_list::{InventoryMsg, inventory_msg};

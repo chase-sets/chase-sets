@@ -244,6 +244,7 @@ fn ProductPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> 
     let f = ListingFields::FIELDS;
     let e = screen.errors.within(ListingFormId);
     let d = &screen.draft;
+    let stocked = !d.inventory_item_id.is_empty();
     html! {
         <div id={ProductId} class={Column}>
             <CatalogPicker t={t} p={p} screen={screen} />
@@ -283,11 +284,17 @@ fn ProductPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> 
                         min="1"
                         step="1"
                         inputmode="numeric"
-                        required
+                        placeholder={stocked.then(|| p.seller_listings_all_in_stock())}
+                        required={!stocked}
                     >
                 </label>
             </div>
-            <p class={Hint}>{t.page_quantity_cap_exposure_copy()}</p>
+            <p class={Hint}>
+                {t.page_quantity_cap_exposure_copy()}
+                if stocked {
+                    " " {p.seller_listing_all_in_stock_hint()}
+                }
+            </p>
             if !screen.has_stock_location {
                 <fieldset class={Group}>
                     <legend class={Label}>{t.page_ship_from()}</legend>

@@ -165,7 +165,9 @@ const insufficientHistorySellerReliability = {
   dispute_rate: null,
 } satisfies SellerBehavioralMetricsSummary;
 
-const sellerReliabilityUnavailableCopy = t("marketplace.features.sellerDesk.degraded.title");
+const sellerReliabilityUnavailableCopy = t(
+  "marketplace.features.listings.ui.listingListPage.seller.reliability.unavailable",
+);
 
 afterEach(() => {
   cleanup();

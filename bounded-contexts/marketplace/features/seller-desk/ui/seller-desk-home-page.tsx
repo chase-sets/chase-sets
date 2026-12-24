@@ -39,11 +39,13 @@ export type SellerDeskHomePageProps = Readonly<{
 
 export function SellerDeskHomePage({ queue, kpis }: SellerDeskHomePageProps) {
   const unavailableSources = queue.sources.filter((source) => source.status === "unavailable");
+  // Nothing could be checked: an unread queue is never shown as a clear one.
+  const failed =
+    queue.items.length === 0 && unavailableSources.length > 0 && unavailableSources.length === queue.sources.length;
 
   return (
     <Page>
       <PageHeader
-        eyebrow={t("marketplace.features.sellerDesk.eyebrow")}
         title={t("marketplace.features.sellerDesk.title")}
         description={t("marketplace.features.sellerDesk.description")}
       />
@@ -73,44 +75,54 @@ export function SellerDeskHomePage({ queue, kpis }: SellerDeskHomePageProps) {
         </StatGrid>
       </PageSection>
 
-      <PageSection
-        title={t("marketplace.features.sellerDesk.queue.title")}
-        description={t("marketplace.features.sellerDesk.queue.description")}
-      >
+      <PageSection title={t("marketplace.features.sellerDesk.queue.title")}>
         <Stack gap={4}>
-          <Inline>
-            <Badge tone={queue.rollup.total > 0 ? severityTone(highestSeverity(queue)) : "success"}>
-              {t("marketplace.features.sellerDesk.queue.count", { count: queue.rollup.total })}
-            </Badge>
-          </Inline>
+          {queue.rollup.total > 0 ? (
+            <Inline>
+              <Badge tone={severityTone(highestSeverity(queue))}>
+                {t("marketplace.features.sellerDesk.queue.count", { count: queue.rollup.total })}
+              </Badge>
+            </Inline>
+          ) : null}
 
           {unavailableSources.length > 0 ? (
             <Banner
               tone="warning"
               data-seller-desk-degraded="true"
-              title={t("marketplace.features.sellerDesk.degraded.title")}
+              title={
+                failed
+                  ? t("marketplace.features.sellerDesk.failed.title")
+                  : t("marketplace.features.sellerDesk.degraded.title")
+              }
               description={
                 <Stack gap={1}>
                   <Text size="sm" tone="inherit">
-                    {t("marketplace.features.sellerDesk.degraded.description")}
+                    {failed
+                      ? t("marketplace.features.sellerDesk.failed.description")
+                      : t("marketplace.features.sellerDesk.degraded.description")}
                   </Text>
-                  {unavailableSources.map((source) => (
-                    <Text key={source.id} size="sm" tone="inherit">
-                      {t("marketplace.features.sellerDesk.degraded.source", {
-                        source: attentionSourceLabel(source.id),
-                        reason: t("marketplace.features.sellerDesk.degraded.reasonUnknown"),
-                      })}
-                    </Text>
-                  ))}
+                  {failed
+                    ? null
+                    : unavailableSources.map((source) => (
+                        <Text key={source.id} size="sm" tone="inherit">
+                          {attentionSourceLabel(source.id)}
+                        </Text>
+                      ))}
                 </Stack>
               }
             />
           ) : null}
 
-          {queue.items.length === 0 ? (
+          {failed ? null : queue.items.length === 0 ? (
             <EmptyState
-              title={t("marketplace.features.sellerDesk.empty.title")}
-              description={t("marketplace.features.sellerDesk.empty.description")}
+              title={
+                unavailableSources.length > 0
+                  ? t("marketplace.features.sellerDesk.partial.title")
+                  : t("marketplace.features.sellerDesk.empty.title")
+              }
+              description={
+                unavailableSources.length > 0 ? undefined : t("marketplace.features.sellerDesk.empty.description")
+              }
               actions={
                 <Inline>
                   <LinkButton href="/account/listings/new" tone="primary">

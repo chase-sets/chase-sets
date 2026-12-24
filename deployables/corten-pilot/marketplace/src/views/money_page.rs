@@ -44,11 +44,11 @@ fn money_display(t: MoneyMsg, amount: &str, currency: &str) -> MoneyDisplay {
     }
 }
 
-fn money(t: MoneyMsg, amount: &str, currency: &str) -> String {
+pub(super) fn money(t: MoneyMsg, amount: &str, currency: &str) -> String {
     money_display(t, amount, currency).into_text()
 }
 
-fn date(t: MoneyMsg, at: &str) -> String {
+pub(super) fn date(t: MoneyMsg, at: &str) -> String {
     parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date(at, DateStyle::Medium).to_string())
 }
 

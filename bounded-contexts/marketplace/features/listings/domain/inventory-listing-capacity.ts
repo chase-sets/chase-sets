@@ -127,6 +127,11 @@ export function activeListingsFit(listings: readonly ListedQuantity[], sellableQ
   return caps.reduce((total, cap) => total + cap, 0) <= sellableQuantity || (caps.length === 1 && sellableQuantity > 0);
 }
 
+/** What an item's active Listings leave unoffered. Below zero when they already offer more than is left. */
+export function unofferedQuantity(activeListings: readonly ListedQuantity[], sellableQuantity: number): number {
+  return activeQuantityCaps(activeListings).reduce((left, cap) => left - cap, sellableQuantity);
+}
+
 /** `offersMore` is a command that puts units on sale for the first time, and those must all be in stock. */
 export function assertActiveListingCapacity(
   listings: readonly ListedQuantity[],

@@ -48,6 +48,14 @@ export function resolveAttentionSummary(item: SellerAttentionItem): string {
       return t("marketplace.features.sellerDesk.summary.shipBySoon", params);
     case "ship-by-upcoming":
       return t("marketplace.features.sellerDesk.summary.shipByUpcoming", params);
+    case "fulfillment.command-center.needs-packing":
+      return t("marketplace.features.sellerDesk.summary.shipmentNeedsPacking", params);
+    case "fulfillment.command-center.needs-label":
+      return t("marketplace.features.sellerDesk.summary.shipmentNeedsLabel", params);
+    case "fulfillment.command-center.ready-to-dispatch":
+      return t("marketplace.features.sellerDesk.summary.shipmentReadyToDispatch", params);
+    case "fulfillment.command-center.exceptions":
+      return t("marketplace.features.sellerDesk.summary.shipmentException", params);
     case "channel-packages-to-ship":
       return t("marketplace.features.sellerDesk.summary.channelPackagesToShip", withFormattedCount(params));
     case "channel-orders-ready":
@@ -57,7 +65,7 @@ export function resolveAttentionSummary(item: SellerAttentionItem): string {
     case "payout-blocked":
       return t("marketplace.features.sellerDesk.summary.payoutBlocked", params);
     case "import-rows-unresolved":
-      return t("marketplace.features.sellerDesk.summary.importRowsUnresolved", params);
+      return t("marketplace.features.sellerDesk.summary.importRowsUnresolved", withFormattedCount(params));
     case "offer-awaiting-response":
       return t("marketplace.features.sellerDesk.summary.offerAwaitingResponse", params);
     case "listing-needs-action":
@@ -67,7 +75,14 @@ export function resolveAttentionSummary(item: SellerAttentionItem): string {
           action: inventoryCapacityRecoveryAction(params.action.slice("inventory-capacity:".length)),
         });
       }
-      return t("marketplace.features.sellerDesk.summary.listingNeedsAction", params);
+      return t(
+        params.action === "draft"
+          ? "marketplace.features.sellerDesk.summary.listingDraft"
+          : params.action === "paused"
+            ? "marketplace.features.sellerDesk.summary.listingPaused"
+            : "marketplace.features.sellerDesk.summary.listingNeedsAction",
+        params,
+      );
     case "repricing-halt-engaged":
       return t("marketplace.features.sellerDesk.summary.repricingHaltEngaged", params);
     case "repricing-floor-binding":
@@ -179,7 +194,7 @@ export function attentionSourceLabel(source: SellerAttentionSourceId): string {
 
 const COUNT_FORMAT = new Intl.NumberFormat("en-US");
 
-// Repricing counts can run into the thousands; group them ("2,341") before the
+// Counts can run into the thousands; group them ("2,341") before the
 // plain `{count}` interpolation.
 function withFormattedCount(params: SellerAttentionItem["summary"]["params"]) {
   return typeof params.count === "number" ? { ...params, count: COUNT_FORMAT.format(params.count) } : params;

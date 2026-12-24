@@ -101,7 +101,7 @@ it("renders a deferred return as status while awaiting the webhook, with no seco
 // children while collapsed and the desktop aside is only CSS-hidden.
 function summaryScopes(container: HTMLElement) {
   const mobile = container.querySelector("details");
-  const desktop = container.querySelector<HTMLElement>('aside[aria-label="Payment Summary"]');
+  const desktop = container.querySelector<HTMLElement>('aside[aria-label="Payment summary"]');
   expect(mobile).toBeTruthy();
   expect(desktop).toBeTruthy();
   return { mobile: mobile as HTMLElement, desktop: desktop! };
@@ -142,7 +142,7 @@ describe("AccountPaymentPage", () => {
     const { container } = renderPage();
     const text = container.textContent ?? "";
 
-    expect(text).toContain("Payment Summary");
+    expect(text).toContain("Payment summary");
     for (const label of sellerLabels) expect(text).not.toContain(label);
     for (const amount of sellerAmounts) expect(text).not.toContain(amount);
   });

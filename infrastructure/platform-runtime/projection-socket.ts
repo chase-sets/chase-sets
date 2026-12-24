@@ -339,25 +339,31 @@ const MAX_INTERVAL_MS = 2_147_483_647;
 
 /**
  * The exact fingerprint line a scheduled job's socket must attest: the build, the
- * job, the context it works on, the lease its TypeScript runner takes too, the
- * interval it claims its schedule for, then that context and the control plane.
+ * job, the context its schedule names, the lease its TypeScript runner takes too,
+ * the interval it claims its schedule for, then the databases of that context, of
+ * the further ones it works on and of the control plane.
  */
 export function jobHostFingerprint(
   input: Readonly<{
     build: string;
     job: string;
     targetContextName: string;
+    furtherContextNames?: readonly string[];
     intervalMs: number;
     databases: HostDatabases;
   }>,
 ) {
   const { build, job, targetContextName: target, intervalMs, databases } = input;
+  const contexts = [target, ...(input.furtherContextNames ?? [])];
   if (
     !BUILD.test(build) ||
     !JOB_NAME.test(job) ||
-    !CONTEXT.test(target) ||
-    target === "control" ||
-    !Object.hasOwn(databases, target) ||
+    contexts.some(
+      (context, i) =>
+        !CONTEXT.test(context) ||
+        ["control", ...contexts.slice(0, i)].includes(context) ||
+        !Object.hasOwn(databases, context),
+    ) ||
     !Number.isSafeInteger(intervalMs) ||
     intervalMs < 1 ||
     intervalMs > MAX_INTERVAL_MS
@@ -371,7 +377,7 @@ export function jobHostFingerprint(
       `target=${target}`,
       `lease=job:${job}`,
       `interval=${intervalMs}`,
-      namedDatabase(databases, target),
+      ...contexts.map((context) => namedDatabase(databases, context)),
       namedDatabase(databases, "control"),
     ].join(" ") + "\n";
   if (line.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(line)) throw unavailable();
@@ -690,10 +696,14 @@ export function createGroupProjectionSocket(
  * the pass had used half its time; the rest stay due) and how many `acted`, that is
  * changed something. `not-due` means its interval has not passed since the last
  * claim, by either runtime; `contended` that another worker holds its lease.
+ * `failed` names up to eight items that failed without ending the pass, each with
+ * the database's SQLSTATE if it gave one.
  */
 export type JobReply =
-  | Readonly<{ kind: "ran"; due: number; ran: number; acted: number }>
+  | Readonly<{ kind: "ran"; due: number; ran: number; acted: number; failed?: readonly FailedJobItem[] }>
   | Readonly<{ kind: "not-due" | "contended" | "failed" }>;
+
+export type FailedJobItem = Readonly<{ item: string; code: string | null }>;
 
 /** A scheduled job's socket. A job has no checkpoint, so nothing to recover, rebuild or retry. */
 export type JobPort = Readonly<{
@@ -702,7 +712,10 @@ export type JobPort = Readonly<{
   run: (fingerprint: string, signal: AbortSignal) => Promise<JobReply>;
 }>;
 
-const JOB_RAN = /^ran (0|[1-9]\d{0,8}) (0|[1-9]\d{0,8}) (0|[1-9]\d{0,8})\n$/u;
+const JOB_RAN =
+  /^ran (0|[1-9]\d{0,8}) (0|[1-9]\d{0,8}) (0|[1-9]\d{0,8})((?: [a-z][a-z0-9.-]{0,95}=(?:-|[0-9A-Z]{5})){0,8})\n$/u;
+// A pass that names eight failed items.
+const JOB_REPLY_LIMIT = 1024;
 
 function parseJobReply(frame: string): JobReply {
   if (frame === "not-due\n") return { kind: "not-due" };
@@ -710,9 +723,16 @@ function parseJobReply(frame: string): JobReply {
   if (frame === "failed\n") return { kind: "failed" };
   const match = JOB_RAN.exec(frame);
   if (!match) throw unavailable();
-  const [due, ran, acted] = match.slice(1).map(Number) as [number, number, number];
-  if (ran > due || acted > ran) throw unavailable();
-  return { kind: "ran", due, ran, acted };
+  const [due, ran, acted] = match.slice(1, 4).map(Number) as [number, number, number];
+  const failed = match[4]!
+    .split(" ")
+    .slice(1)
+    .map((named) => {
+      const [item, code] = named.split("=") as [string, string];
+      return { item, code: code === "-" ? null : code };
+    });
+  if (ran + failed.length > due || acted > ran) throw unavailable();
+  return { kind: "ran", due, ran, acted, ...(failed.length > 0 ? { failed } : {}) };
 }
 
 /** A client for one scheduled job's socket on the native host; it sends only that job's run verb. */
@@ -730,7 +750,7 @@ export function createJobSocket(path: string | (() => string), job: string): Job
       return parseJobReply(
         await request(`${job}.run ${fingerprint}`, signal, {
           deadlineMs: PASS_DEADLINE_MS,
-          replyLimit: REPLY_LIMIT,
+          replyLimit: JOB_REPLY_LIMIT,
         }),
       );
     },

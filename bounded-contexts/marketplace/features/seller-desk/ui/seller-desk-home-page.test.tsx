@@ -140,8 +140,8 @@ describe("SellerDeskHomePage", () => {
     });
     const queue = await aggregateSellerAttentionQueue([staticSource("listing-action", [item])], CONTEXT);
     render(<SellerDeskHomePage queue={queue} kpis={KPIS} />);
-    expect(screen.getByText(/Listing Lugia could not resume after inventory capacity returned/)).toBeTruthy();
-    expect(screen.getByText(/Review the Listing evidence checklist/)).toBeTruthy();
+    expect(screen.getByText(/Lugia is back in stock, but its listing is still paused/)).toBeTruthy();
+    expect(screen.getByText(/Finish its evidence checklist, then publish it/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Open listing" }).getAttribute("href")).toBe(
       "/account/listings/lst_capacity",
     );
@@ -166,7 +166,7 @@ describe("SellerDeskHomePage", () => {
     const queue = await aggregateSellerAttentionQueue([staticSource("channel-action", [item])], CONTEXT);
     render(<SellerDeskHomePage queue={queue} kpis={KPIS} />);
     expect(document.querySelectorAll('[data-seller-desk-item="channel-action:synthetic-connection"]')).toHaveLength(1);
-    expect(screen.getByText(/Health reasons needing attention: 1.*Inbound clamp recovery needs review/)).toBeTruthy();
+    expect(screen.getByText(/Connection problems to check: 1.*Some listings may still be paused/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Open manual sync" }).getAttribute("href")).toBe(
       "/account/channels/synthetic-connection",
     );
@@ -177,7 +177,7 @@ describe("SellerDeskHomePage", () => {
 
     expectJumpToSales();
     // All three headline signals are present.
-    expect(screen.getByText("Import IMP-1 has 3 rows to resolve")).toBeTruthy();
+    expect(screen.getByText("Import rows to resolve: 3")).toBeTruthy();
     expect(screen.getByText("Shipment SHP-1 is past its ship-by deadline")).toBeTruthy();
     expect(screen.getByText("Payout PO-1 is blocked: verify your bank account")).toBeTruthy();
 
@@ -278,11 +278,26 @@ describe("SellerDeskHomePage", () => {
     const banner = document.querySelector("[data-seller-desk-degraded]");
     expectJumpToSales();
     expect(banner).not.toBeNull();
-    expect(within(banner as HTMLElement).getByText("Blocked payouts: temporarily unavailable")).toBeTruthy();
+    expect(within(banner as HTMLElement).getByText("Blocked payouts")).toBeTruthy();
     // The source's own reason is internal and never reaches the seller.
     expect(banner?.textContent).not.toContain("settlement unavailable");
     // The healthy listing signal still renders.
-    expect(screen.getByText("Listing Blastoise needs attention (draft)")).toBeTruthy();
+    expect(screen.getByText("Your draft listing for Blastoise isn't for sale yet")).toBeTruthy();
+  });
+
+  it("never reads an unchecked queue as a clear one", async () => {
+    const down = throwingSource("settlement-blocked-payout", "settlement unavailable");
+    const failed = await aggregateSellerAttentionQueue([down], CONTEXT);
+    render(<SellerDeskHomePage queue={failed} kpis={KPIS} />);
+    expect(screen.getByText("We couldn't load your queue")).toBeTruthy();
+    expect(screen.queryByText("Nothing needs you")).toBeNull();
+    expect(screen.queryByText("0 to handle")).toBeNull();
+    cleanup();
+
+    const partial = await aggregateSellerAttentionQueue([down, staticSource("offer-response", [])], CONTEXT);
+    render(<SellerDeskHomePage queue={partial} kpis={KPIS} />);
+    expect(screen.getByText("Nothing needs you in what we could check")).toBeTruthy();
+    expect(screen.queryByText("Nothing needs you")).toBeNull();
   });
 
   it("lists both orders awaiting shipment and never shows a source's internal reason", async () => {

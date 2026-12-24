@@ -258,6 +258,7 @@ fn the_statements_are_the_incumbent_text() {
             : null,
           JSON.stringify(Array.isArray(data.evidence) ? data.evidence : []),
           event.timing.recordedAt,
+          data.followsStock === true,
         ],"#,
         ),
         (
@@ -312,6 +313,7 @@ fn the_statements_are_the_incumbent_text() {
           purchaseLimits?.maxUnitsPerDay ?? null,
           purchaseLimits?.maxUnitsPerCustomerAccount ?? null,
           event.timing.recordedAt,
+          followsStock ?? null,
         ],"#,
         ),
         (
@@ -497,7 +499,7 @@ fn a_created_listing_binds_every_member() {
             "marketplaceSalesFeeUnitAmount": "1.00", "sellerNetUnitAmount": "11.50",
             "shippingAllowancePercentageBps": 250, "termsScheduleId": "ts", "termsAgreementId": "ta",
             "termsResolvedAt": "t", "feeQuoteFingerprint": "fp", "feeLocks": [1],
-            "quantityCap": 4,
+            "quantityCap": 4, "followsStock": true,
             "purchaseLimits": {"maxUnitsPerOrder": 1, "maxUnitsPerDay": 2, "maxUnitsPerCustomerAccount": 3},
             "evidenceRequirements": {"r": true}, "evidence": [{"photoId": "p"}],
         }),
@@ -539,6 +541,7 @@ fn a_created_listing_binds_every_member() {
             r#"{"r":true}"#,
             r#"[{"photoId":"p"}]"#,
             AT,
+            "true",
         ])
     );
     // The patch reads the payload's listing, not the stream's.
@@ -563,7 +566,8 @@ fn a_created_listing_defaults_what_the_payload_omits() {
             (21, "500"),
             (26, "[]"),
             (32, "[]"),
-            (33, AT)
+            (33, AT),
+            (34, "false")
         ]
     );
     assert_eq!(then, Then::Patch(None));
@@ -702,7 +706,7 @@ fn a_quantity_cap_keeps_or_replaces_the_purchase_limits() {
         let (statement, then) = write(listing("quantity-cap-updated", payload));
         assert_eq!(statement.sql, QUANTITY_CAP);
         assert_eq!(then, updated());
-        assert_eq!(statement.values.len(), 15);
+        assert_eq!(statement.values.len(), 16);
         assert_eq!(statement.values[1].as_deref(), Some("7"));
         statement.values[10..14].to_vec()
     };
@@ -719,6 +723,21 @@ fn a_quantity_cap_keeps_or_replaces_the_purchase_limits() {
         limits(json!({"quantityCap": 7, "purchaseLimits": {"maxUnitsPerDay": 5}})),
         [Some("true".into()), None, Some("5".into()), None]
     );
+}
+
+#[test]
+fn a_quantity_cap_says_whether_the_listing_follows_stock_or_keeps_what_the_page_says() {
+    let follows = |payload: Value| {
+        let (statement, _) = write(listing("quantity-cap-updated", payload));
+        statement.values[15].clone()
+    };
+    assert_eq!(follows(json!({"quantityCap": 7})), None);
+    for says in [true, false] {
+        assert_eq!(
+            follows(json!({"quantityCap": 7, "followsStock": says})),
+            Some(says.to_string())
+        );
+    }
 }
 
 #[test]

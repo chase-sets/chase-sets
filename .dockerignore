@@ -332,6 +332,9 @@ infrastructure/**/target
 !bounded-contexts/inventory/features/holds/read-model/hold-runner/**/*.rs
 !bounded-contexts/inventory/features/holds/read-model/hold-runner/**/Cargo.toml
 !bounded-contexts/inventory/features/holds/read-model/hold-runner/**/Cargo.lock
+!bounded-contexts/inventory/features/import-batches/api/import-retention-runner/**/*.rs
+!bounded-contexts/inventory/features/import-batches/api/import-retention-runner/**/Cargo.toml
+!bounded-contexts/inventory/features/import-batches/api/import-retention-runner/**/Cargo.lock
 !bounded-contexts/inventory/features/inventory-items/integrations/catalog/catalog-item-runner/**/*.rs
 !bounded-contexts/inventory/features/inventory-items/integrations/catalog/catalog-item-runner/**/Cargo.toml
 !bounded-contexts/inventory/features/inventory-items/integrations/catalog/catalog-item-runner/**/Cargo.lock
@@ -770,6 +773,7 @@ bounded-contexts/inventory/features/channel-allocations/read-model/channel-alloc
 bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner/**/target
 bounded-contexts/inventory/features/hold-collisions/read-model/hold-collision-runner/**/target
 bounded-contexts/inventory/features/holds/read-model/hold-runner/**/target
+bounded-contexts/inventory/features/import-batches/api/import-retention-runner/**/target
 bounded-contexts/inventory/features/inventory-items/integrations/catalog/catalog-item-runner/**/target
 bounded-contexts/inventory/features/inventory-items/read-model/item-ledger-runner/**/target
 bounded-contexts/inventory/features/inventory-items/read-model/item-runner/**/target

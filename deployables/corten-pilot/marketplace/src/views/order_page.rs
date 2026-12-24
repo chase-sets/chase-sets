@@ -79,7 +79,7 @@ fn capitalized<'a>(words: impl Iterator<Item = &'a str>) -> String {
 }
 
 /// An order's status in words (`orderStatusWords`); a status without words is its code.
-fn status_words(t: OrdersMsg, status: &str) -> String {
+pub fn status_words(t: OrdersMsg, status: &str) -> String {
     match status {
         "pending-reservation" => t.detail_order_status_pending_reservation().to_owned(),
         "pending-payment" => t.detail_order_status_pending_payment().to_owned(),
