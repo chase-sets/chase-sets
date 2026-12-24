@@ -348,7 +348,14 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
             }
             match &screen.manual {
                 Some(panel) => {
-                    <ManualSync t={t} id={&connection.connection_id} panel={panel} said={&screen.said} manage={screen.manage} />
+                    <ManualSync
+                        t={t}
+                        p={p}
+                        id={&connection.connection_id}
+                        panel={panel}
+                        said={&screen.said}
+                        manage={screen.manage}
+                    />
                 }
                 None => {
                     <div class={Banner} data-tone="danger" role="alert">
@@ -2512,19 +2519,37 @@ fn dark_words(t: ChannelsMsg, reason: Option<&str>) -> &'static str {
     }
 }
 
-/// The states a run is still in progress in, whose lease the panel counts down
-/// (`channelSyncRunStates` before the terminal ones).
+/// Why Channels refused an export (`tcgplayerRowRefusalReasons`), in words that say what to send instead.
+fn refused_words(t: ChannelsMsg, reason: Option<&str>) -> &'static str {
+    match reason {
+        Some("empty-export") => t.manual_sync_receipt_refused_empty(),
+        Some("record-limit-exceeded") => t.manual_sync_receipt_refused_too_long(),
+        Some("header-mismatch" | "header-missing-required-column" | "header-duplicate-column") => {
+            t.manual_sync_receipt_refused_columns()
+        }
+        _ => t.manual_sync_receipt_refused_description(),
+    }
+}
+
+/// The states a run is still in progress in (`channelSyncRunStates` before the terminal ones).
 const OPEN_RUN_STATES: [&str; 3] = ["composed", "claimed", "awaiting-verification"];
 
 /// A connection's manual TCGplayer sync (`ManualSyncPanelView`): the run's state, inbound
-/// coverage, the counts and the lease, and the actions Channels allows, each a form; an export's
+/// coverage, the counts and when to finish by, and the actions Channels allows, each a form; an export's
 /// ingest posts the file. A reader sees the panel without its forms. Automatic sync through the
 /// seller's extension is the usual path, so everything under the title and the state's badge is
 /// behind a disclosure: open while a run is in progress, while Channels raises attention on the
 /// run (an inbound clamp to recover, an unknown outcome) and to show a write's answer, and closed
 /// otherwise. Its forms are in the page either way, so they work without a script.
 #[component(css = ChannelsPage)]
-fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said: &'a ManualSaid, manage: bool) -> impl Render {
+fn ManualSync<'a>(
+    t: ChannelsMsg,
+    p: Pilot,
+    id: &'a str,
+    panel: &'a ManualSyncPanel,
+    said: &'a ManualSaid,
+    manage: bool,
+) -> impl Render {
     let run = panel.run.as_ref();
     let state = run.map_or("none", |run| run.state.as_str());
     let recovery = panel.attention_reason.as_deref() == Some("recovery");
@@ -2553,7 +2578,13 @@ fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said:
                     if recovery {
                         <div class={Banner} data-tone="warning" role="status">
                             <p class={Strong}>{t.manual_sync_recovery_title()}</p>
-                            <p>{t.manual_sync_recovery_description()}</p>
+                            <p>
+                                if panel.allows("retry-clamp") {
+                                    {t.manual_sync_recovery_retry()}
+                                } else {
+                                    {t.manual_sync_recovery_description()}
+                                }
+                            </p>
                         </div>
                     }
                     <div class={Banner} data-tone={if live { "success" } else { "warning" }}>
@@ -2568,34 +2599,24 @@ fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said:
                     <dl class={Facts}>
                         <div>
                             <dt>{t.manual_sync_metric_requested()}</dt>
-                            <dd>{panel.requested_listing_count}</dd>
+                            <dd>{p.number(panel.requested_listing_count)}</dd>
                         </div>
                         <div>
                             <dt>{t.manual_sync_metric_composed()}</dt>
-                            <dd>{panel.composed_listing_count}</dd>
+                            <dd>{p.number(panel.composed_listing_count)}</dd>
                         </div>
-                        if open {
-                            <div>
-                                <dt>{t.manual_sync_metric_lease()}</dt>
-                                match panel.lease_countdown_ms {
-                                    Some(ms) => {
-                                        <dd>
-                                            {t.manual_sync_lease_value(crate::text::channels_msg::ManualSyncLeaseValue { minutes: ms / 60_000, seconds: ms % 60_000 / 1_000 })}
-                                        </dd>
-                                    }
-                                    None => { <dd>{t.manual_sync_lease_none()}</dd> }
-                                }
-                            </div>
-                        }
                         if let Some(run) = run {
-                            <div>
-                                <dt>{t.manual_sync_lease_expires_at()}</dt>
-                                <dd>{&run.lease_expires_at}</dd>
-                            </div>
+                            // Channels ends any open run whose time runs out, one waiting for its check too.
+                            if OPEN_RUN_STATES.contains(&run.state.as_str()) {
+                                <div>
+                                    <dt>{t.manual_sync_lease_expires_at()}</dt>
+                                    <dd>{sales_when(p, &run.lease_expires_at)}</dd>
+                                </div>
+                            }
                             if let Some(at) = &run.upload_attempted_at {
                                 <div>
                                     <dt>{t.manual_sync_lease_upload_attempted_at()}</dt>
-                                    <dd>{at}</dd>
+                                    <dd>{sales_when(p, at)}</dd>
                                 </div>
                             }
                         }
@@ -2619,7 +2640,7 @@ fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said:
                                 <p>{t.manual_sync_action_invalid()}</p>
                             </div>
                         }
-                        ManualSaid::Ingested(receipt) => { <Receipt t={t} receipt={receipt} /> }
+                        ManualSaid::Ingested(receipt) => { <Receipt t={t} p={p} receipt={receipt} /> }
                         ManualSaid::Nothing => {}
                     }
                     if manage {
@@ -2661,7 +2682,7 @@ fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said:
                                 <input type="hidden" name={f.run_id} value={&run.run_id}>
                                 <input type="hidden" name={f.expected_revision} value={run.revision}>
                                 <label class={Field}>
-                                    <span class={Strong}>{t.manual_sync_file_staged_label()}</span>
+                                    <span class={Strong}>{t.manual_sync_file_uploaded_label()}</span>
                                     <input class={Control} name={f.file_name} required>
                                 </label>
                                 <p class={Row}>
@@ -2669,9 +2690,21 @@ fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said:
                                 </p>
                             </form>
                         }
-                        for (surface, allowed, label, action) in [
-                            ("live", can("ingest-live"), t.manual_sync_file_live_label(), t.manual_sync_action_ingest_live()),
-                            ("staged", can("ingest-staged"), t.manual_sync_file_staged_label(), t.manual_sync_action_ingest_staged()),
+                        for (surface, allowed, label, hint, action) in [
+                            (
+                                "live",
+                                can("ingest-live"),
+                                t.manual_sync_file_live_label(),
+                                t.manual_sync_file_live_description(),
+                                t.manual_sync_action_ingest_live(),
+                            ),
+                            (
+                                "staged",
+                                can("ingest-staged"),
+                                t.manual_sync_file_staged_label(),
+                                t.manual_sync_file_staged_description(),
+                                t.manual_sync_action_ingest_staged(),
+                            ),
                         ] {
                             if allowed {
                                 <form
@@ -2683,7 +2716,7 @@ fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said:
                                     <input type="hidden" name={g.surface} value={surface}>
                                     <label class={Field}>
                                         <span class={Strong}>{label}</span>
-                                        <span class={Muted}>{t.manual_sync_file_description()}</span>
+                                        <span class={Muted}>{hint}</span>
                                         <input class={Control} type="file" name={g.export} accept=".csv,text/csv" required>
                                     </label>
                                     <p class={Row}><button type="submit" class={(Button, Secondary)}>{action}</button></p>
@@ -2700,16 +2733,12 @@ fn ManualSync<'a>(t: ChannelsMsg, id: &'a str, panel: &'a ManualSyncPanel, said:
                                         <input type="hidden" name={f.verification_snapshot_id} value={&candidate.snapshot_id}>
                                         <dl class={Facts}>
                                             <div>
-                                                <dt>{t.manual_sync_verify_snapshot()}</dt>
-                                                <dd>{&candidate.snapshot_id}</dd>
-                                            </div>
-                                            <div>
                                                 <dt>{t.manual_sync_verify_captured_at()}</dt>
-                                                <dd>{&candidate.captured_at}</dd>
+                                                <dd>{sales_when(p, &candidate.captured_at)}</dd>
                                             </div>
                                             <div>
                                                 <dt>{t.manual_sync_verify_parsed_row_count()}</dt>
-                                                <dd>{candidate.parsed_row_count}</dd>
+                                                <dd>{p.number(candidate.parsed_row_count)}</dd>
                                             </div>
                                         </dl>
                                         <label class={Field}>
@@ -2828,52 +2857,34 @@ fn RunForm<'a>(to: &'a str, intent: &'static str, label: &'a str, run: &'a SyncR
     }
 }
 
-/// What an export's ingest found (`IngestReceipt`).
+/// What an export's ingest found (`IngestReceipt`): the file, and how many rows were read or why it
+/// was refused.
 #[component(css = ChannelsPage)]
-fn Receipt<'a>(t: ChannelsMsg, receipt: &'a IngestReceipt) -> impl Render {
+fn Receipt<'a>(t: ChannelsMsg, p: Pilot, receipt: &'a IngestReceipt) -> impl Render {
     let outcome = &receipt.outcome;
     let probe = &receipt.probe;
+    let received = outcome.kind == "ingested";
     html! {
-        if outcome.kind == "ingested" {
-            <div class={Banner} data-tone="success" role="status">
-                <p class={Strong}>
-                    if receipt.surface == "live" {
-                        {t.manual_sync_receipt_ingested_live()}
-                    } else {
-                        {t.manual_sync_receipt_ingested_staged()}
-                    }
-                </p>
-                <p>
-                    {t.manual_sync_receipt_ingested_description(crate::text::channels_msg::ManualSyncReceiptIngestedDescription { snapshot_id: outcome.snapshot_id.as_deref().unwrap_or_default(), snapshot_generation: outcome.snapshot_generation.unwrap_or_default(), parsed_row_count: outcome.parsed_row_count.unwrap_or_default() })}
-                </p>
-            </div>
-        } else {
-            <div class={Banner} data-tone="danger" role="alert">
-                <p class={Strong}>{t.manual_sync_receipt_refused_title()}</p>
-                <p>{t.manual_sync_receipt_refused_description(outcome.reason.as_deref().unwrap_or_default())}</p>
-            </div>
-        }
-        <dl class={Facts}>
-            <div>
-                <dt>{t.manual_sync_receipt_file_name()}</dt>
-                <dd>{&probe.file_name}</dd>
-            </div>
-            <div>
-                <dt>{t.manual_sync_receipt_byte_size()}</dt>
-                <dd>{probe.byte_size}</dd>
-            </div>
-            <div>
-                <dt>{t.manual_sync_receipt_logical_rows()}</dt>
-                <dd>{probe.logical_rows}</dd>
-            </div>
-            <div>
-                <dt>{t.manual_sync_receipt_header_sha256()}</dt>
-                <dd>{&probe.header_sha256}</dd>
-            </div>
-            <div>
-                <dt>{t.manual_sync_receipt_observed_at()}</dt>
-                <dd>{&probe.observed_at}</dd>
-            </div>
-        </dl>
+        <div
+            class={Banner}
+            data-tone={if received { "success" } else { "danger" }}
+            role={if received { "status" } else { "alert" }}
+        >
+            <p class={Strong}>
+                match (received, receipt.surface.as_str()) {
+                    (true, "live") => { {t.manual_sync_receipt_ingested_live()} }
+                    (true, _) => { {t.manual_sync_receipt_ingested_staged()} }
+                    (false, _) => { {t.manual_sync_receipt_refused_title()} }
+                }
+            </p>
+            <p>
+                if received {
+                    {t.manual_sync_receipt_ingested_description(p.number(outcome.parsed_row_count.unwrap_or_default()))}
+                } else {
+                    {refused_words(t, outcome.reason.as_deref())}
+                }
+            </p>
+            <p>{t.manual_sync_receipt_file_name()}": "{&probe.file_name}</p>
+        </div>
     }
 }

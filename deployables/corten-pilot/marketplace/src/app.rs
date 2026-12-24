@@ -1484,7 +1484,7 @@ pub mod url {
             pub id: &'a str,
         }
 
-        /// Clamp and download CSV: Channels' Staged batch for the composed run.
+        /// Pause listings and download the file: Channels' Staged batch for the composed run.
         #[route("/account/channels/{id}/manual-sync/download", post = crate::channels::manual_sync_download)]
         pub struct ChannelManualSyncDownload<'a> {
             pub id: &'a str,

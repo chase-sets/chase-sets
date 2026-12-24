@@ -230,9 +230,17 @@
   background: var(--color-surface-2);
   color: var(--color-text);
 }
-.item[aria-current="page"] {
+.item[aria-current="page"],
+details:not([open]):has([aria-current="page"]) > .item {
   background: var(--color-primary-soft);
   color: var(--color-primary);
+}
+/* The page canvas marks the page's own link; a closed menu that holds it marks itself. */
+@media (forced-colors: active) {
+  details:not([open]):has([aria-current="page"]) > .item:not(:focus-visible) {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
 }
 /* A button that looks like the entries: Exit guest checkout, Sign Out. */
 .exit .item,

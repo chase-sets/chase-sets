@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { checkSectionPanel } from "./check-section-panel.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
+import { unreadableWhenHovered } from "./hovered-buttons.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
 const origin = process.argv[2];
@@ -649,7 +650,7 @@ async function panels(width, theme) {
     new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
   );
   const page = await context.newPage();
-  for (const [name, session, path] of [
+  for (const [name, session, path, heading] of [
     ["payment", "payer", "/account/payments/pay_1"],
     ["pricing-health", "pricer", "/account/desk/pricing-health"],
     ["pricing-health-checking", "pricer", "/account/desk/pricing-health?policyId=rpp_busy"],
@@ -661,9 +662,17 @@ async function panels(width, theme) {
     ["sales", "merchant", "/account/sales"],
     ["sales-empty", "first_sale_channels", "/account/sales"],
     ["purchases", "shopper", "/account/purchases"],
+    ["sync-download", "channeler", "/account/channels/conn_active", "Manual TCGplayer sync"],
+    ["sync-uploading", "channeler", "/account/channels/conn_uploading", "Manual TCGplayer sync"],
+    ["sync-confirming", "channeler", "/account/channels/conn_confirming", "Manual TCGplayer sync"],
+    ["sync-paused", "channeler", "/account/channels/conn_recovery", "Manual TCGplayer sync"],
     ["desk", "banker", "/account/desk"],
     ["desk-empty", "empty_shop", "/account/desk"],
     ["desk-error", "lookout", "/account/desk"],
+    ["pricing-verdict", "pricer", "/account/desk/pricing-health"],
+    ["inventory", "seller", "/account/inventory"],
+    ["inventory-item", "seller", item],
+    ["sell-list", "trader", "/account/sell-list"],
     ["shipments", "shipper", "/account/shipments"],
     ["shipment-bought", "shipper", "/account/shipments/shp_done"],
     ["shipment-pack", "shipper", sales + "/shp_wait"],
@@ -698,7 +707,18 @@ async function panels(width, theme) {
     if (name === "shipment-ready") await foldedAction(page);
     if (name === "shipment-label") await foldedAddress(page);
     await audit(page, page.locator("main"), theme);
+    if (heading) {
+      const target = page.getByRole("heading", { name: heading });
+      await target.evaluate((node) => {
+        node.style.scrollMarginTop = "9rem";
+        node.scrollIntoView({ block: "start", behavior: "instant" });
+      });
+    }
     await capture(page, name, theme);
+    if (width >= 1024) {
+      const faint = await unreadableWhenHovered(page, page.locator("main"));
+      assert.deepEqual(faint, [], `${name} buttons read while a pointer is over them`);
+    }
   }
   await context.close();
 }

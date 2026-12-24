@@ -734,6 +734,7 @@ reconciliation path after the underlying issue is fixed.
 3. Run payout reconciliation if the provider payout reference exists and the local status is stale.
 4. If Stripe reports an external account or requirement issue, ask the account operator to continue payout setup through the embedded payout setup page.
 5. Retry only after readiness shows transfer capability, payout capability, and payout destination are ready.
+6. If operations report `payout-review-required`, compare the payout with its Stripe transfer and payout before changing any balance. Reconciliation leaves these payouts alone and reports them again on each run.
 
 ## Duplicate Webhook
 
