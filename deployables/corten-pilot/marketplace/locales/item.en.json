@@ -573,8 +573,8 @@
   "saved.error.description": "Try again. Your search and Product choices are unchanged.",
   "saved.claim.error.title": "Saved List addition needs attention",
   "sell_attempt.confirming": "Confirming this Sell List action. Do not submit it again.",
-  "sell_attempt.ambiguous": "This action could not be confirmed. Other actions are disabled. Explicitly retry the same action to resolve it.",
-  "sell_attempt.partial": "This action completed only partly. Review each result before explicitly retrying.",
-  "sell_attempt.failed_safe": "This action was refused without an unconfirmed write.",
-  "sell_attempt.retry": "Retry the same action"
+  "sell_attempt.ambiguous": "This action could not be confirmed. Try it again to finish it. Nothing is done twice, and other changes wait until then.",
+  "sell_attempt.partial": "This action completed only partly. Check each result, then try again to finish the rest.",
+  "sell_attempt.failed_safe": "This action was refused. Nothing was changed.",
+  "sell_attempt.retry": "Try this action again"
 }

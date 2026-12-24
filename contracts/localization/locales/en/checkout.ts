@@ -933,6 +933,11 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.listings.title": "Listings published",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.listings.description":
     "No offers were accepted. Your new listings pay when they sell.",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.both.description":
+    "The offers below are accepted and your new listings are published. Follow labels and payout from your sales.",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.none.title": "Nothing was sold or listed",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.none.description":
+    "No offers were accepted and no listings were published. Each item below says what happened.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.reference": "Confirmation reference",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.support.reference": "Support reference",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.sale.title": "What you confirmed",
@@ -1256,9 +1261,9 @@ export const checkoutEnglishTranslations = {
   "checkout.shell.cart.label": "Buy Cart",
   "checkout.sellList.attempt.confirming": "Confirming this Sell List action. Do not submit it again.",
   "checkout.sellList.attempt.ambiguous":
-    "This action could not be confirmed. Other actions are disabled. Explicitly retry the same action to resolve it.",
+    "This action could not be confirmed. Try it again to finish it. Nothing is done twice, and other changes wait until then.",
   "checkout.sellList.attempt.partial":
-    "This action completed only partly. Review each result before explicitly retrying.",
-  "checkout.sellList.attempt.failedSafe": "This action was refused without an unconfirmed write.",
-  "checkout.sellList.attempt.retry": "Retry the same action",
+    "This action completed only partly. Check each result, then try again to finish the rest.",
+  "checkout.sellList.attempt.failedSafe": "This action was refused. Nothing was changed.",
+  "checkout.sellList.attempt.retry": "Try this action again",
 } as const;

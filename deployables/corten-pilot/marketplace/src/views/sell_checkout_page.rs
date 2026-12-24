@@ -280,7 +280,11 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
             <div class={Heading}>
                 <p class={Eyebrow}>{w.eyebrow}</p>
                 <h1 class={Title}>{w.title}</h1>
-                <p class={Muted}>{w.description}</p>
+                // A confirm not known to have finished may already have sold something, so neither this
+                // nor the summary says that nothing is sold yet.
+                if screen.attempt.is_none() {
+                    <p class={Muted}>{w.description}</p>
+                }
             </div>
             <p class={Row}>
                 <a class={(Button, Secondary)} href={back}>{w.back_to_sell_list}</a>
@@ -480,7 +484,9 @@ fn Summary<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen, total: &'a Mone
                     {if lists { t.route_estimate_basis_listings() } else { t.route_estimate_basis() }}
                 </p>
             }
-            <p class={Hint}>{reassurance}</p>
+            if screen.attempt.is_none() {
+                <p class={Hint}>{reassurance}</p>
+            }
         </div>
     }
 }
@@ -816,12 +822,13 @@ fn FieldError<'a>(errors: &'a Errors, name: &'static str) -> impl Render {
 }
 
 /// What the saved confirmation is called and says: a sale only when an offer was accepted.
-pub fn confirmation_words(t: SellCheckoutMsg, confirmation: &SellListConfirmation) -> (String, String) {
+pub fn confirmation_words(t: SellCheckoutMsg, confirmation: &SellListConfirmation) -> (&'static str, &'static str) {
     let summary = &confirmation.handoff_summary;
-    if summary.accepted_offer_count == 0 && summary.published_listing_count > 0 {
-        (t.signed_confirmation_listings_title().to_string(), t.signed_confirmation_listings_description().to_string())
-    } else {
-        (t.signed_confirmation_title().to_string(), t.signed_confirmation_description().to_string())
+    match (summary.accepted_offer_count > 0, summary.published_listing_count > 0) {
+        (true, true) => (t.signed_confirmation_title(), t.signed_confirmation_both_description()),
+        (true, false) => (t.signed_confirmation_title(), t.signed_confirmation_description()),
+        (false, true) => (t.signed_confirmation_listings_title(), t.signed_confirmation_listings_description()),
+        (false, false) => (t.signed_confirmation_none_title(), t.signed_confirmation_none_description()),
     }
 }
 
@@ -843,8 +850,8 @@ pub fn SellConfirmationPage<'a>(t: SellCheckoutMsg, s: SellListMsg, confirmation
         <header class={Header}>
             <div class={Heading}>
                 <p class={Eyebrow}>{t.signed_eyebrow()}</p>
-                <h1 class={Title}>{&title}</h1>
-                <p class={Muted}>{&description}</p>
+                <h1 class={Title}>{title}</h1>
+                <p class={Muted}>{description}</p>
             </div>
             <p class={Row}>
                 <a class={Button} href={<url::Sales as Route>::PATH}>{t.signed_view_committed_sales()}</a>
