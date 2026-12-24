@@ -3,10 +3,13 @@ import { z } from "zod";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import type { EventStore } from "@chase-sets/event-core/event-store";
-import type { StoredEvent } from "@chase-sets/event-core/storage";
+import { EVENT_STORE_READ_PAGE_SIZE_MAX, type StoredEvent } from "@chase-sets/event-core/storage";
+import type { JsonValue } from "@chase-sets/primitives/json";
 import {
   evolveSourceObservation,
+  evolveSourceObservationWithoutSourcePayload,
   initialSourceObservationState,
+  SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
   sourceObservationLinkExternalKey,
   type SourceObservationEvent,
   type SourceObservationState,
@@ -67,9 +70,12 @@ export const promotionTargetReleaseSchema = z
   })
   .strict();
 export type PromotionTargetRelease = z.infer<typeof promotionTargetReleaseSchema>;
+/** `sourcePayload` is always null here. `readPromotionTargetSourcePayload` loads the one a caller needs. */
 export type PromotionTargetSource = Readonly<{
   state: SourceObservationState;
   revisions: readonly SourceObservationState[];
+  /** The stream version that completed the revision at the same index. */
+  revisionVersions: readonly number[];
 }>;
 export type PromotionTargetDiscovery = Readonly<{
   keys: ReadonlyMap<string, PromotionTargetKey>;
@@ -256,7 +262,11 @@ export async function discoverPromotionTargets(input: {
     for (const streamId of pendingStreams) {
       if (histories.has(streamId)) continue;
       if (histories.size > 10000) throw new Error("promotion-target-discovery-budget-exceeded");
-      const history = await readCompleteStream(input.eventStore, { streamId, maxEvents: 100000 });
+      const history = await readCompleteStream(input.eventStore, {
+        streamId,
+        maxEvents: 100000,
+        omitPayloadOf: SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
+      });
       histories.set(streamId, history);
       if (streamId.startsWith("catalog.promotion-target-")) {
         if (history.length === 0) continue;
@@ -376,15 +386,13 @@ export async function discoverPromotionTargets(input: {
   return { keys, histories, sources, items, bindings };
 }
 
-export function foldPromotionTargetSource(
-  id: string,
-  history: readonly StoredEvent[],
-  evolve: typeof evolveSourceObservation = evolveSourceObservation,
-): PromotionTargetSource {
+/** Accepts a history read without its provider payloads, which can be megabytes for every old revision. */
+export function foldPromotionTargetSource(id: string, history: readonly StoredEvent[]): PromotionTargetSource {
   const codec = createPassthroughDomainEventCodec<SourceObservationEvent>();
   let state = initialSourceObservationState;
   let recordedTarget: string | null = null;
   const revisions: SourceObservationState[] = [];
+  const revisionVersions: number[] = [];
   for (const [index, stored] of history.entries()) {
     if (index === 0 && stored.eventType !== "catalog.source-observation.recorded")
       throw new Error("promotion-target-invalid-source-history");
@@ -395,7 +403,7 @@ export function foldPromotionTargetSource(
     )
       throw new Error("promotion-target-incomplete-source");
     const previous = state;
-    state = evolve(state, codec.decode(stored));
+    state = evolveSourceObservationWithoutSourcePayload(state, codec.decode(stored));
     if (state.promotedCatalogItemId) {
       if (recordedTarget && recordedTarget !== state.promotedCatalogItemId)
         throw new Error("promotion-target-conflicting-source-terminal");
@@ -409,11 +417,50 @@ export function foldPromotionTargetSource(
     if (!state.pendingSourcePayloadChunks && !state.pendingNormalizedEvidenceChunks) {
       sourceObservationTargetKeys(state);
       revisions.push(state);
+      revisionVersions.push(stored.streamVersion);
     }
   }
   if (!state.id || !state.normalized || state.pendingSourcePayloadChunks || state.pendingNormalizedEvidenceChunks)
     throw new Error("promotion-target-incomplete-source");
-  return { state, revisions };
+  return { state, revisions, revisionVersions };
+}
+
+const sourceRecordEventTypes: readonly string[] = [
+  "catalog.source-observation.recorded",
+  "catalog.source-observation.changed",
+  "catalog.source-observation.refreshed",
+] satisfies readonly SourceObservationEvent["type"][];
+
+/** The provider payload that the revision completed at `revisionVersion` was recorded with. */
+export async function readPromotionTargetSourcePayload(
+  eventStore: Pick<EventStore, "readStream">,
+  history: readonly StoredEvent[],
+  revisionVersion: number,
+): Promise<JsonValue> {
+  const header = [...history]
+    .reverse()
+    .find((event) => event.streamVersion <= revisionVersion && sourceRecordEventTypes.includes(event.eventType));
+  if (!header) throw new Error("promotion-target-invalid-source-history");
+  const { sourcePayloadChunkCount = 0, normalizedEvidenceChunkCount = 0 } = header.payload as {
+    sourcePayloadChunkCount?: number;
+    normalizedEvidenceChunkCount?: number;
+  };
+  const codec = createPassthroughDomainEventCodec<SourceObservationEvent>();
+  let state = evolveSourceObservation(initialSourceObservationState, codec.decode(header));
+  let fromVersion = header.streamVersion + 1;
+  const lastVersion = header.streamVersion + sourcePayloadChunkCount + normalizedEvidenceChunkCount;
+  while (state.pendingSourcePayloadChunks && fromVersion <= lastVersion) {
+    const page = await eventStore.readStream({
+      streamId: header.streamId,
+      fromVersion,
+      limit: Math.min(lastVersion - fromVersion + 1, EVENT_STORE_READ_PAGE_SIZE_MAX),
+    });
+    if (page.length === 0) break;
+    state = page.map(codec.decode).reduce(evolveSourceObservation, state);
+    fromVersion += page.length;
+  }
+  if (state.pendingSourcePayloadChunks) throw new Error("promotion-target-incomplete-source");
+  return state.sourcePayload;
 }
 
 export function foldPromotionTargetItem(id: string, history: readonly StoredEvent[]): CatalogItemState {
