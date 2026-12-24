@@ -3,6 +3,7 @@ import { createPgPool, type PgQueryResult, type PgTransactionalPool } from "@cha
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   closeMultiContextTestPools,
+  createTestDatabaseSnapshot,
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "./test-support";
@@ -167,6 +168,93 @@ describeDb("multi-context schema reset cold acquisition concurrency", () => {
       platformApiContextNames.map(() => resetSql),
     );
     expect(twentiethResetQueries).toEqual([resetSql]);
+  });
+});
+
+describeDb("test database snapshot", () => {
+  it.each([
+    { copy: true, preparations: 1 },
+    { copy: false, preparations: 2 },
+  ])("restores everything the previous test changed (copy: $copy)", async ({ copy, preparations }) => {
+    let prepared = 0;
+    const snapshot = await createTestDatabaseSnapshot(
+      adminDatabaseUrl!,
+      "catalog",
+      "snapshot_restore",
+      async (pool) => {
+        prepared += 1;
+        await pool.query(`
+        CREATE TABLE kept (id serial PRIMARY KEY, name text NOT NULL UNIQUE);
+        CREATE UNLOGGED TABLE kept_unlogged (name text);
+        CREATE FUNCTION answer() RETURNS int LANGUAGE sql AS 'SELECT 1';
+        INSERT INTO kept (name) VALUES ('seeded');
+        INSERT INTO kept_unlogged VALUES ('seeded');
+      `);
+      },
+      { copy },
+    );
+    const read = async (pool: PgTransactionalPool) =>
+      (
+        await pool.query(`
+          SELECT current_database() AS database, current_user::text AS role, answer() AS answer,
+            (SELECT array_agg(id || ':' || name ORDER BY id) FROM kept) AS kept,
+            (SELECT array_agg(name) FROM kept_unlogged) AS kept_unlogged,
+            (SELECT array_agg(tablename::text ORDER BY tablename)
+              FROM pg_tables WHERE schemaname = 'public' AND tableowner = current_user) AS owned_tables
+        `)
+      ).rows[0];
+
+    try {
+      const first = await snapshot.restore();
+      const before = await read(first);
+      expect(before).toMatchObject({
+        database: new URL(snapshot.databaseUrl).pathname.slice(1),
+        answer: 1,
+        kept: ["1:seeded"],
+        kept_unlogged: ["seeded"],
+        owned_tables: ["kept", "kept_unlogged"],
+      });
+      await first.query(`
+        INSERT INTO kept (name) VALUES ('from the first test');
+        ALTER TABLE kept DROP CONSTRAINT kept_name_key;
+        DROP TABLE kept_unlogged;
+        CREATE TABLE added (id int);
+        CREATE OR REPLACE FUNCTION answer() RETURNS int LANGUAGE sql AS 'SELECT 2';
+      `);
+
+      const second = await snapshot.restore();
+      expect(await read(second)).toEqual(before);
+      const inserted = await second.query("INSERT INTO kept (name) VALUES ('next') RETURNING id");
+      expect(inserted.rows).toEqual([{ id: 2 }]);
+      await expect(second.query("INSERT INTO kept (name) VALUES ('seeded')")).rejects.toMatchObject({ code: "23505" });
+      expect(prepared).toBe(preparations);
+    } finally {
+      await snapshot.close();
+    }
+  });
+
+  it("drops the snapshot and its copy on close", async () => {
+    const snapshot = await createTestDatabaseSnapshot(
+      adminDatabaseUrl!,
+      "catalog",
+      "snapshot_close",
+      (pool) => pool.query("CREATE TABLE kept (id int)"),
+      { copy: true },
+    );
+    const copyName = new URL(snapshot.databaseUrl).pathname.slice(1);
+    const snapshotName = new URL(snapshot.databaseUrl).username;
+    await snapshot.restore();
+    await snapshot.close();
+
+    const admin = createPgPool(adminDatabaseUrl!);
+    try {
+      const { rows } = await admin.query("SELECT datname FROM pg_database WHERE datname = ANY($1)", [
+        [copyName, snapshotName],
+      ]);
+      expect(rows).toEqual([]);
+    } finally {
+      await closeMultiContextTestPools({ admin });
+    }
   });
 });
 

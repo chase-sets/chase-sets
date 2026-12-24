@@ -1,27 +1,15 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import {
-  bootstrapContextDatabase,
-  createProjectionAwarePool,
-  drainLocalProjectionHandlerSets,
-} from "@chase-sets/bounded-context-runtime";
-import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
-} from "@chase-sets/bounded-context-runtime/test-support";
+import { describe, expect, it } from "vitest";
+import { drainLocalProjectionHandlerSets } from "@chase-sets/bounded-context-runtime";
+import { createTestDatabaseSnapshot } from "@chase-sets/bounded-context-runtime/test-support";
 import {
   createPostgresEventStore,
   createPostgresProjectionStore,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import type { JsonValue } from "@chase-sets/primitives/json";
-import { module as catalogModule } from "../../../index";
 import type { CatalogItemId, FieldId, ReferenceRecordId } from "../../../ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
-import { seedCatalogDatabase } from "../../../support/authoring-support/seed";
-import { createCatalogServices, type CatalogServices } from "../../../support/authoring-support/services";
+import type { CatalogServices } from "../../../support/authoring-support/services";
 import { localizedTextMapFromEnglish } from "../../../support/runtime-support/common";
 import { seedContext as context } from "../../../support/seed-support/context";
 import type { CatalogItemCommand } from "../../catalog-items/domain/domain";
@@ -65,6 +53,7 @@ import {
   requireCatalogItemPromotionObservation,
 } from "../api/source-observation-promotion-execution";
 import { resolvePromotionReferenceHierarchy } from "../api/source-observation-promotion-reference-hierarchy";
+import { useSeededCatalogDatabase } from "./seeded-catalog-database";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) {
@@ -140,25 +129,17 @@ describeDb("duplicate-prevention field rules against projected Catalog Items (db
   let services: CatalogServices;
   let deps: CatalogRuntimeDeps;
 
-  beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["catalog"], "duplicate_prevention_resolver");
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
-    pool = createMultiContextTestPools(urls).catalog;
-  });
-
-  beforeEach(async () => {
-    await resetMultiContextTestSchemas({ catalog: pool });
-    await bootstrapContextDatabase(catalogModule, pool);
-    await seedCatalogDatabase(pool, undefined, { enabledDataProfiles: ["catalog-integration-bootstrap"] });
-    services = createCatalogServices(createProjectionAwarePool(pool));
-    deps = {
-      db: pool,
-      eventStore: createPostgresEventStore({ pool }),
-      checkpointStore: createPostgresProjectionStore({ db: pool }),
-    } as CatalogRuntimeDeps;
-  });
-
-  afterAll(async () => closeMultiContextTestPools({ catalog: pool }));
+  useSeededCatalogDatabase(
+    (prepare) => createTestDatabaseSnapshot(databaseBaseUrl!, "catalog", "duplicate_prevention_resolver", prepare),
+    (fresh) => {
+      ({ pool, services } = fresh);
+      deps = {
+        db: pool,
+        eventStore: createPostgresEventStore({ pool }),
+        checkpointStore: createPostgresProjectionStore({ db: pool }),
+      } as CatalogRuntimeDeps;
+    },
+  );
 
   function observe(contract: CatalogProviderSourceObservationMappingContract, payload: JsonValue) {
     const mapped = normalizeCatalogProviderSourceObservation({
