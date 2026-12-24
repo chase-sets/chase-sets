@@ -1,4 +1,6 @@
 use super::*;
+use chase_sets_platform_worker::{durable_jobs, retention};
+use chase_sets_projection_runner::postgres::sweeps::Failed;
 use std::cell::Cell;
 use std::path::PathBuf;
 use tokio::sync::Notify;
@@ -2096,7 +2098,7 @@ fn every_registered_group_attests_within_the_limit_with_production_names() {
         line.expect(group.name);
     }
     for job in jobs::JOBS {
-        let binding = bound(vec![job.schedule.target, "control"]);
+        let binding = bound(job.contexts().chain(["control"]).collect());
         let line = job_fingerprint(&build, &job.schedule, i32::MAX, &binding);
         line.expect(job.name());
     }
@@ -2802,18 +2804,11 @@ fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
         }
         let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
         let (group, key) = rest.rsplit_once('_')?;
-        if ![
-            "CATALOG",
-            "DISCOVERY",
-            "CONTROL",
-            "MARKETPLACE",
-            "SETTLEMENT",
-            "PRICING",
-            "CUSTOMER_FEEDBACK",
-            "PLATFORM_OPERATIONS",
-        ]
-        .contains(&group)
-        {
+        let mut contexts = jobs::JOBS
+            .iter()
+            .flat_map(jobs::HostedJob::contexts)
+            .chain(["control"]);
+        if !contexts.any(|c| c.to_ascii_uppercase().replace('-', "_") == group) {
             return None;
         }
         let name = group.to_ascii_lowercase();
@@ -2834,10 +2829,12 @@ fn job_socket(index: usize) -> String {
 
 #[test]
 fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
+    use chase_sets_channels_connection_health_runner::postgres as connection_health;
     use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
     use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
+    use chase_sets_platform_operations_gmv_runner::postgres as gmv;
     use chase_sets_pricing_forecast_ledger_runner::postgres as forecasts;
     use chase_sets_pricing_market_estimate_runner::postgres as market_estimates;
     use chase_sets_pricing_market_rollups_runner::postgres as market_rollups;
@@ -2920,6 +2917,22 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <support::Deadlines as Job>::SCHEDULE.name,
                 "platform-operations.support-request-deadline-sweep.run"
+            ),
+            (
+                <gmv::GmvReconciliation as Job>::SCHEDULE.name,
+                "platform-operations.gmv-reconciliation.run"
+            ),
+            (
+                <connection_health::ConnectorLiveness as Job>::SCHEDULE.name,
+                "channels.connector-liveness-sweep.run"
+            ),
+            (
+                retention::RetentionSweeps::SCHEDULE.name,
+                "retention-sweeps.run"
+            ),
+            (
+                durable_jobs::DurableJobs::SCHEDULE.name,
+                "durable-jobs.retention.run"
             ),
         ]
     );
@@ -3019,14 +3032,70 @@ fn only_the_job_that_addresses_people_comes_with_whom() {
     assert!(job_config(&[(&other, Some("usr_a"))]).is_none());
     // They do not come without the job.
     let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::ADDRESSED, s));
-    // Nothing else here works on its context, so the binding goes too.
-    let binding = ["URL", "ROLE", "DATABASE", "SCHEMA"]
-        .map(|key| format!("DISCOVERY_CATEGORY_CUSTOMER_FEEDBACK_{key}"));
-    let off = off.iter().chain(&binding);
-    let mut edits: Vec<_> = off.map(|name| (name.as_str(), None)).collect();
+    let mut edits: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
     assert!(job_config(&edits).is_none());
     edits.push((&recipients, None));
     assert_eq!(job_config(&edits).unwrap().jobs.len(), jobs::JOBS.len() - 1);
+}
+
+/// The retention job binds every context it deletes from. It is refused without
+/// one of them, and the ones nothing else works on are refused without it.
+#[test]
+fn a_job_over_several_contexts_binds_and_attests_them_all() {
+    assert!(retention::sweeps().iter().all(|(context, sweeps)| {
+        let names: Vec<_> = sweeps.iter().map(|sweep| sweep.runner(context)).collect();
+        !names.is_empty()
+            && sweeps.iter().all(|sweep| sweep.valid())
+            && (1..names.len()).all(|i| !names[..i].contains(&names[i]))
+    }));
+    let job = jobs::JOBS
+        .iter()
+        .find(|job| job.name() == "retention-sweeps")
+        .unwrap();
+    assert_eq!(job.contexts().count(), 1 + retention::FURTHER.len());
+    let on = job_config(&[]).unwrap();
+    let binding = on.job_binding(job).unwrap();
+    let named: Vec<_> = binding
+        .split(' ')
+        .map(|bound| bound.split_once('=').unwrap().0)
+        .collect();
+    assert_eq!(named, job.contexts().chain(["control"]).collect::<Vec<_>>());
+    // Every context of the host's, in the order its groups and jobs name them.
+    let mut further: Vec<_> = on.further().unwrap().iter().map(|(c, _)| *c).collect();
+    further.sort_unstable();
+    assert_eq!(further, retention::FURTHER);
+
+    const AUTH: [&str; 4] = [
+        "DISCOVERY_CATEGORY_AUTH_URL",
+        "DISCOVERY_CATEGORY_AUTH_ROLE",
+        "DISCOVERY_CATEGORY_AUTH_DATABASE",
+        "DISCOVERY_CATEGORY_AUTH_SCHEMA",
+    ];
+    assert!(job_config(&AUTH.map(|key| (key, None))).is_none());
+}
+
+/// Its tasks are named apart, as the worker reads an item, and on contexts the
+/// job binds; those of one context follow each other, so they share a session.
+#[test]
+fn the_durable_job_retention_works_on_the_contexts_it_binds() {
+    let job = jobs::JOBS
+        .iter()
+        .find(|job| job.name() == "durable-jobs.retention")
+        .unwrap();
+    let tasks = durable_jobs::tasks();
+    let mut worked: Vec<_> = tasks.iter().map(|task| task.context).collect();
+    worked.dedup();
+    let mut bound: Vec<_> = job.contexts().collect();
+    bound.sort_unstable();
+    worked.sort_unstable();
+    assert_eq!(worked, bound);
+    let items: Vec<_> = tasks.iter().map(|task| task.item()).collect();
+    for (i, item) in items.iter().enumerate() {
+        assert!(!items[..i].contains(item), "{item}");
+        let named = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || ".-".contains(c);
+        // Room for why a task was withheld.
+        assert!(item.len() < 64 && item.chars().all(named), "{item}");
+    }
 }
 
 #[test]
@@ -3042,6 +3111,33 @@ fn job_replies_count_what_was_due_ran_and_acted() {
     assert_eq!(reply(Ok(Some(JobPass::NotDue))), "not-due\n");
     assert_eq!(reply(Ok(Some(JobPass::Contended))), "contended\n");
     assert_eq!(reply::<JobPass>(Err(Error::Drain)), "failed\n");
+
+    // Items that failed without ending the pass follow, the first eight by name.
+    let failed = |item: &str, code: Option<&str>| Failed {
+        item: item.to_owned(),
+        code: code.map(str::to_owned),
+    };
+    let mut done = Done {
+        pass: JobPass::Ran {
+            due: 12,
+            ran: 2,
+            acted: 0,
+        },
+        failed: vec![
+            failed("auth.expired-sessions", Some("57014")),
+            failed("pricing.captures", None),
+        ],
+    };
+    assert_eq!(
+        reply(Ok(Some(done.clone()))),
+        "ran 12 2 0 auth.expired-sessions=57014 pricing.captures=-\n"
+    );
+    done.failed = vec![failed("a.b", None); 10];
+    assert_eq!(
+        reply(Ok(Some(done))),
+        format!("ran 12 2 0{}\n", " a.b=-".repeat(8))
+    );
+    assert_eq!(reply(Ok(Some(Done::from(JobPass::NotDue)))), "not-due\n");
 }
 
 /// A job has no checkpoint to recover, rebuild or retry a stream from.

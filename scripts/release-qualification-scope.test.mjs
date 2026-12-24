@@ -1054,9 +1054,9 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
       // fifteen Catalog import-to-promotion React UI modules, fourteen persistent and one ruled, left with
       // admin-web. A seller's listing differences add their rules and their reads, both under
       // features/reconciliation/ and both persistent. The native eBay setup reconciliation runner added its
-      // six source and manifest files.
-      discovered: 169,
-      persistentCount: 165,
+      // six source and manifest files, and the native GMV reconciliation runner its six.
+      discovered: 175,
+      persistentCount: 171,
       ruledCount: 4,
     });
   });
