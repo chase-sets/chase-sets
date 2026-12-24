@@ -15,7 +15,7 @@ use platform::{
 };
 use serde_json::{Map, Value, json};
 
-use super::{item_detail::production, purchase_limit, set_page::long_date};
+use super::{item_detail::production, product_options::options, purchase_limit, set_page::long_date};
 use crate::{
     api::PublicListing,
     app::url,
