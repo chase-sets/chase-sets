@@ -13,6 +13,7 @@ import {
   playwrightFlakeArtifactName,
   playwrightFlakeTestFinding,
 } from "./lib/playwright-flake-report.mjs";
+import { findVitestJob, readVitestFailures } from "./lib/vitest-job-log.mjs";
 import { parseCircuitMarker } from "./release-health-merge-group-failure-signatures.mjs";
 import { unzipJsonEntries } from "./release-health-delivery-health.mjs";
 
@@ -40,6 +41,12 @@ const MAX_PLAYWRIGHT_PAGES_PER_LANE = 5;
 const MAX_PLAYWRIGHT_DOWNLOADS_PER_WINDOW = 200;
 const PLAYWRIGHT_REQUEST_CONCURRENCY = 8;
 const PLAYWRIGHT_REQUEST_TIMEOUT_MS = 30_000;
+const PLATFORM_PR_WORKFLOW = "Platform PR";
+// All Vitest evidence shares one request budget and one deadline, well inside the digest job's ten minutes.
+const MAX_VITEST_REQUESTS = 100;
+const VITEST_DEADLINE_MS = 120_000;
+const VITEST_REQUEST_CONCURRENCY = 4;
+const MAX_VITEST_LOG_BYTES = 64 * 1024 * 1024;
 const LEGACY_ISSUES = Object.freeze([
   { number: 5815, nodeId: "I_kwDORKgVcc8AAAABJeck5g" },
   { number: 6215, nodeId: "I_kwDORKgVcc8AAAABKXIaoA" },
@@ -91,6 +98,7 @@ export async function collectReleaseHealthFlakeDigest(options) {
   const [currentSource, previousSource, signatureSource] = sources;
   // After the authoritative sources, so advisory telemetry never spends the quota they need.
   const playwright = await collectPlaywrightSpecTelemetry(options, windows);
+  const vitestReruns = await collectVitestReruns(options, currentSource);
   const reasons = sources.flatMap((source) =>
     source.status === "complete" ? [] : source.reasons.map((reason) => `${source.source}:${reason}`),
   );
@@ -105,6 +113,7 @@ export async function collectReleaseHealthFlakeDigest(options) {
     currentPlaywrightReports: playwright.current,
     previousPlaywrightReports: playwright.previous,
     playwrightSpecTelemetry: playwright.telemetry,
+    vitestReruns,
     collection: {
       status: reasons.length === 0 ? "complete" : "unknown",
       reasons,
@@ -177,6 +186,7 @@ export function buildFlakeDigest(input) {
     deliverySignatureFlakes: input.signatureFlakes ?? [],
     topFlakySpecs: mergePlaywrightSpecWindows(currentPlaywright, previousPlaywright),
     playwrightSpecTelemetry: input.playwrightSpecTelemetry ?? null,
+    vitestReruns: input.vitestReruns ?? null,
     issueTitle: CANONICAL_ISSUE_TITLE,
   };
   const markdown = renderFlakeDigestMarkdown(digest);
@@ -293,6 +303,7 @@ export function renderFlakeDigestMarkdown(digest) {
     if (reasons.length > 0) lines.push(`Spec telemetry gaps: ${reasons.join(", ")}.`);
     lines.push("");
   }
+  if (digest.vitestReruns) lines.push(...renderVitestReruns(digest.vitestReruns));
   if (digest.topFlakyJobs.length === 0) {
     lines.push("Clean: no retried workflow runs in the current or previous window.");
     return lines.join("\n");
@@ -312,6 +323,32 @@ export function renderFlakeDigestMarkdown(digest) {
     lines.push("", "Clean: no job crossed the configured flake threshold.");
   }
   return lines.join("\n");
+}
+
+function renderVitestReruns({ status, reasons, candidates, rerunCommits, failedJobsRead }) {
+  const lines = [];
+  if (candidates.length > 0) {
+    lines.push(
+      "### Vitest tests that failed, then passed on the same commit",
+      "",
+      "| Test | Times | Failures in that job |",
+      "| --- | ---: | ---: |",
+    );
+    for (const { workspace, name, failures, fewestFailuresInJob } of candidates.slice(0, 20)) {
+      lines.push(
+        `| ${escapeMarkdownCell(`${workspace} ${name}`.trim())} | ${failures.length} | ${fewestFailuresInJob} |`,
+      );
+    }
+    lines.push("");
+  }
+  lines.push(
+    `Vitest rerun evidence (${status}): ${candidates.length} candidates from ${failedJobsRead} failed jobs, across ${rerunCommits} commits with a rerun. A later pass marks a test to investigate; it does not show that the test is fine.`,
+  );
+  if (reasons.length > 0) {
+    const more = reasons.length > 10 ? ` and ${reasons.length - 10} more` : "";
+    lines.push(`Vitest evidence gaps: ${reasons.slice(0, 10).join(", ")}${more}.`);
+  }
+  return [...lines, ""];
 }
 
 export function renderFlakeDigestIssueBody(digest) {
@@ -536,6 +573,119 @@ async function downloadPlaywrightReport(options, artifact) {
     return classifyPlaywrightFlakeReport(report) === "findings" ? report : null;
   } catch {
     return null;
+  }
+}
+
+// Finds tests that failed and then passed on the same commit. When a job with the same name later succeeds,
+// every test it ran passed, so only the failed job's log is read, and only commits with a rerun cost any
+// request. Like the Playwright telemetry, this cannot change the digest's completeness or classification.
+async function collectVitestReruns(options, currentSource) {
+  const reasons = currentSource.status === "complete" ? [] : ["workflow-runs-incomplete"];
+  const signal = AbortSignal.timeout(VITEST_DEADLINE_MS);
+  const candidates = new Map();
+  let requestCount = 0;
+  let failedJobsRead = 0;
+  const request = async (path, read) => {
+    if (requestCount >= MAX_VITEST_REQUESTS) throw new Error("request-cap");
+    requestCount += 1;
+    const url = new URL(`${API_BASE_URL}/repos/${options.repository}${path}`);
+    const response = await options.fetchImpl(url, { headers: githubHeaders(options.token), signal });
+    if (!response?.ok) throw new Error(`github-${response?.status ?? "unavailable"}`);
+    return read(response);
+  };
+
+  const byCommit = new Map();
+  for (const run of currentSource.values) {
+    if (run?.name !== PLATFORM_PR_WORKFLOW) continue;
+    const commit = run.head_sha ?? run.id;
+    byCommit.set(commit, [...(byCommit.get(commit) ?? []), run]);
+  }
+  const rerun = [...byCommit.values()]
+    .filter((runs) => runs.reduce((sum, { run_attempt: attempts }) => sum + attempts, 0) > 1)
+    .sort((left, right) => Date.parse(right[0].created_at) - Date.parse(left[0].created_at));
+
+  const readCommit = async (runs) => {
+    const jobs = [];
+    for (const run of runs) {
+      try {
+        jobs.push(...(await listRunJobs(request, run.id)));
+      } catch (error) {
+        reasons.push(`run-${run.id}:${boundedReason(error)}`);
+      }
+    }
+    // A rerun repeats the jobs it did not run again, under new ids but with their original times.
+    const seen = new Set();
+    for (const job of jobs) {
+      const definition = findVitestJob(job.name);
+      const execution = `${job.name} ${job.started_at}`;
+      if (!definition || job.conclusion !== "failure" || seen.has(execution)) continue;
+      seen.add(execution);
+      if (job.steps?.find(({ name }) => name === definition.step)?.conclusion !== "failure") continue;
+      const passed = jobs.find(
+        (other) =>
+          other.name === job.name &&
+          other.conclusion === "success" &&
+          Date.parse(other.started_at) >= Date.parse(job.completed_at),
+      );
+      if (!passed) continue;
+      try {
+        const log = await request(`/actions/jobs/${job.id}/logs`, (response) => {
+          if (Number(response.headers?.get?.("content-length")) > MAX_VITEST_LOG_BYTES)
+            throw new Error("log-too-large");
+          return response.text();
+        });
+        const { failures, gaps } = readVitestFailures(log, definition);
+        failedJobsRead += 1;
+        reasons.push(...gaps.map((gap) => `job-${job.id}:${gap}`));
+        for (const { workspace, name } of failures) {
+          const key = `${workspace} ${name}`;
+          const entry = candidates.get(key) ?? { workspace, name, fewestFailuresInJob: Infinity, failures: [] };
+          entry.fewestFailuresInJob = Math.min(entry.fewestFailuresInJob, failures.length);
+          entry.failures.push({ headSha: job.head_sha, job: job.name, failedJobId: job.id, passedJobId: passed.id });
+          candidates.set(key, entry);
+        }
+      } catch (error) {
+        reasons.push(`job-${job.id}:${boundedReason(error)}`);
+      }
+    }
+  };
+  await forEachConcurrently(rerun, VITEST_REQUEST_CONCURRENCY, async (runs) => {
+    try {
+      await readCommit(runs);
+    } catch (error) {
+      reasons.push(`run-${runs[0].id}:${boundedReason(error)}`);
+    }
+  });
+
+  return {
+    status: reasons.length === 0 ? "complete" : "partial",
+    reasons: reasons.sort(),
+    commits: byCommit.size,
+    rerunCommits: rerun.length,
+    failedJobsRead,
+    requestCount,
+    // One broken job can fail many tests at once, so tests that failed with few others come first.
+    candidates: [...candidates.values()].sort(
+      (a, b) =>
+        b.failures.length - a.failures.length ||
+        a.fewestFailuresInJob - b.fewestFailuresInJob ||
+        a.workspace.localeCompare(b.workspace) ||
+        a.name.localeCompare(b.name),
+    ),
+  };
+}
+
+async function listRunJobs(request, runId) {
+  const jobs = [];
+  for (let page = 1; ; page += 1) {
+    const payload = await request(
+      `/actions/runs/${runId}/jobs?filter=all&per_page=${PAGE_SIZE}&page=${page}`,
+      (response) => response.json(),
+    );
+    if (!nonNegativeInteger(payload?.total_count) || !Array.isArray(payload.jobs)) throw new Error("jobs-malformed");
+    jobs.push(...payload.jobs);
+    if (jobs.length >= payload.total_count) return jobs;
+    if (payload.jobs.length === 0) throw new Error("jobs-incomplete");
   }
 }
 
@@ -1418,8 +1568,12 @@ function formatSignedDelta(value) {
   return value > 0 ? `+${value}` : String(value);
 }
 
+// Test names come from pull requests. Break up anything the issue publisher would read as its own marker.
 function escapeMarkdownCell(value) {
-  return String(value).replaceAll("|", "\\|");
+  return String(value)
+    .replaceAll("|", "\\|")
+    .replaceAll("<!--", "<! --")
+    .replace(/#(?=#)/gu, "# ");
 }
 
 function escapeRegExp(value) {

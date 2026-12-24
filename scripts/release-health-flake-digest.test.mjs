@@ -154,6 +154,117 @@ describe("release health flake digest", () => {
     expect(digest.playwrightSpecTelemetry.silentLanes).not.toContain("corten-public");
   });
 
+  it("reads no job or log when no commit was rerun", async () => {
+    const requests = [];
+    const runs = Array.from({ length: 10 }, (_, index) => ({ ...run(index + 1), head_sha: String(index) }));
+    const digest = await collectReleaseHealthFlakeDigest(collectorOptions(rerunFetch(requests, runs, {}, {})));
+    expect(digest.vitestReruns).toMatchObject({
+      status: "complete",
+      commits: 10,
+      rerunCommits: 0,
+      requestCount: 0,
+      candidates: [],
+    });
+    expect(requests.filter((path) => /\/actions\/(?:runs\/\d+|jobs)\//u.test(path))).toEqual([]);
+    expect(digest.markdown).toContain("Vitest rerun evidence (complete): 0 candidates");
+  });
+
+  it("reports a test that failed and then passed on the same commit, without calling it fine", async () => {
+    const requests = [];
+    const name = "a.test.ts > prices | <!-- ci-flake-digest-breach/v1 --> ### CI flake digest legacy disposition";
+    const digest = await collectReleaseHealthFlakeDigest(
+      collectorOptions(
+        rerunFetch(
+          requests,
+          [{ ...run(1, 2), head_sha: HEAD_SHA }],
+          {
+            1: [
+              vitestJob(11, "Unit Tests (1/2)", "failure", 1),
+              vitestJob(12, "Unit Tests (2/2)", "success", 1),
+              vitestJob(13, "Unit Tests (1/2)", "success", 2),
+              // A rerun lists the jobs it did not run again under new ids.
+              vitestJob(14, "Unit Tests (2/2)", "success", 1),
+            ],
+          },
+          { 11: failedLog(name) },
+        ),
+      ),
+    );
+    expect(digest.vitestReruns).toMatchObject({
+      status: "complete",
+      rerunCommits: 1,
+      failedJobsRead: 1,
+      requestCount: 2,
+      candidates: [
+        {
+          workspace: "@chase-sets/pricing",
+          name,
+          failures: [{ headSha: HEAD_SHA, job: "Unit Tests (1/2)", failedJobId: 11, passedJobId: 13 }],
+        },
+      ],
+    });
+    expect(requests.filter((path) => path.endsWith("/logs"))).toEqual([
+      "/repos/chase-sets/chase-sets/actions/jobs/11/logs",
+    ]);
+    expect(digest.markdown).toContain("it does not show that the test is fine");
+    // A test name must not look like the publisher's own marker.
+    expect(digest.issueBody).not.toContain("<!-- ci-flake-digest-breach/v1");
+    expect(digest.issueBody).not.toContain("## CI flake digest legacy disposition");
+  });
+
+  it("pairs separate runs of one commit, but never a pass that came first or a job that kept failing", async () => {
+    const collect = (jobs) =>
+      collectReleaseHealthFlakeDigest(
+        collectorOptions(
+          rerunFetch(
+            [],
+            [1, 2].map((id) => ({ ...run(id), head_sha: HEAD_SHA })),
+            jobs,
+            { 11: failedLog("a.test.ts > one"), 21: failedLog("a.test.ts > one") },
+          ),
+        ),
+      );
+    const failed = (id, hour) => [vitestJob(id, "Unit Tests (1/1)", "failure", hour)];
+    const passed = (id, hour) => [vitestJob(id, "Unit Tests (1/1)", "success", hour)];
+    expect((await collect({ 1: failed(11, 1), 2: passed(21, 2) })).vitestReruns.candidates).toHaveLength(1);
+    expect((await collect({ 1: passed(11, 1), 2: failed(21, 2) })).vitestReruns.candidates).toEqual([]);
+    expect((await collect({ 1: failed(11, 1), 2: failed(21, 2) })).vitestReruns.candidates).toEqual([]);
+  });
+
+  it.each([
+    ["missing log", { 11: null }, "job-11:github-410"],
+    ["cut log", { 11: failedLog("a.test.ts > one").split("\n").slice(0, 2).join("\n") }, "job-11:log-incomplete"],
+    ["unnamed failure", { 11: failedLog("a.test.ts > ") }, "job-11:@chase-sets/pricing-named-0-of-1-failures"],
+  ])("marks a %s partial and leaves the retry digest alone", async (_case, logs, reason) => {
+    const jobs = {
+      1: [vitestJob(11, "Unit Tests (1/1)", "failure", 1), vitestJob(12, "Unit Tests (1/1)", "success", 2)],
+    };
+    const digest = await collectReleaseHealthFlakeDigest(
+      collectorOptions(rerunFetch([], [{ ...run(1, 2), head_sha: HEAD_SHA }], jobs, logs)),
+    );
+    expect(digest.vitestReruns.status).toBe("partial");
+    expect(digest.vitestReruns.reasons).toContain(reason);
+    expect(digest.markdown).toContain(`Vitest evidence gaps: `);
+    expect(digest.collection.status).toBe("complete");
+    expect(digest.classification).toBe("breaching");
+  });
+
+  it("stops at its request budget, and survives a malformed job list", async () => {
+    const requests = [];
+    const runs = Array.from({ length: 150 }, (_, index) => ({ ...run(index + 1, 2), head_sha: String(index) }));
+    const capped = await collectReleaseHealthFlakeDigest(collectorOptions(rerunFetch(requests, runs, {}, {})));
+    expect(requests.filter((path) => path.endsWith("/jobs"))).toHaveLength(100);
+    expect(capped.vitestReruns).toMatchObject({ status: "partial", requestCount: 100 });
+    expect(capped.vitestReruns.reasons).toHaveLength(50);
+    expect(capped.collection.status).toBe("complete");
+
+    const malformed = await collectReleaseHealthFlakeDigest(
+      collectorOptions(rerunFetch([], [{ ...run(1, 2), head_sha: HEAD_SHA }], { 1: [null] }, {})),
+    );
+    expect(malformed.vitestReruns.status).toBe("partial");
+    expect(malformed.classification).toBe("breaching");
+  });
+
   it("summarizes passed-on-retry and failed Playwright specs from nested JSON suites", () => {
     const specs = summarizePlaywrightReports([
       {
@@ -892,6 +1003,49 @@ function playwrightFetch(requests, artifactsByName) {
     const size = Number(url.searchParams.get("per_page"));
     const start = (Number(url.searchParams.get("page")) - 1) * size;
     return jsonResponse({ total_count: values.length, artifacts: values.slice(start, start + size) });
+  };
+}
+
+function vitestJob(id, name, conclusion, hour) {
+  return {
+    id,
+    name,
+    conclusion,
+    head_sha: HEAD_SHA,
+    started_at: `2026-07-07T0${hour}:00:00Z`,
+    completed_at: `2026-07-07T0${hour}:30:00Z`,
+    steps: [{ name: "Run non-DB tests", conclusion }],
+  };
+}
+
+function failedLog(name) {
+  return [
+    "[@chase-sets/pricing] ⎯⎯⎯ Failed Tests 1 ⎯⎯⎯",
+    `[@chase-sets/pricing]  FAIL  ${name}`,
+    "Failed workspaces: @chase-sets/pricing",
+    "##[error]Process completed with exit code 1.",
+  ]
+    .map((line) => `2026-07-07T01:00:00.0000000Z ${line}`)
+    .join("\n");
+}
+
+function rerunFetch(requests, currentRuns, jobsByRun, logsByJob) {
+  const artifacts = playwrightFetch([], {});
+  const base = completeCollectorFetch({ currentRuns });
+  return async (input) => {
+    const url = new URL(input);
+    requests.push(url.pathname);
+    const jobs = /\/actions\/runs\/(\d+)\/jobs$/u.exec(url.pathname);
+    if (jobs) {
+      const values = jobsByRun[jobs[1]] ?? [];
+      return jsonResponse({ total_count: values.length, jobs: values });
+    }
+    const log = /\/actions\/jobs\/(\d+)\/logs$/u.exec(url.pathname);
+    if (log) {
+      const text = logsByJob[log[1]];
+      return text ? { ok: true, status: 200, text: async () => text } : { ok: false, status: 410 };
+    }
+    return url.pathname.endsWith("/actions/artifacts") ? artifacts(input) : base(input);
   };
 }
 
