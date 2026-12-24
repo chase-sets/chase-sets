@@ -22,8 +22,19 @@ const BATCH: i64 = 100;
 /// longest is still recorded before the pass ends.
 pub(crate) const STARTING: Duration = Duration::from_secs(10);
 
-pub const SWEEP: Schedule = schedule("fulfillment.return-shipment-deadline-sweep");
-pub const RECONCILIATION: Schedule = schedule("fulfillment.return-label-purchase-reconciliation");
+/// Expires returns nobody shipped in time. Public so the host's registry reads its schedule.
+pub struct DeadlineSweep;
+
+impl DeadlineSweep {
+    pub const SCHEDULE: Schedule = schedule("fulfillment.return-shipment-deadline-sweep");
+}
+
+/// Settles label purchases nobody settled. Public like the other.
+pub struct PurchaseReconciliation;
+
+impl PurchaseReconciliation {
+    pub const SCHEDULE: Schedule = schedule("fulfillment.return-label-purchase-reconciliation");
+}
 
 const fn schedule(name: &'static str) -> Schedule {
     Schedule {
@@ -119,7 +130,7 @@ pub(crate) const NOT_PURCHASED: &str =
 /// the EasyPost account (`chase_sets_easypost::keep`) before the first.
 ///
 /// Of the pass it returns, `due` counts the lapsed returns it read, `ran` those it
-/// reached and `acted` those it expired. `failed` names each it could not expire.
+/// was done with and `acted` those it expired. `failed` names each it could not.
 pub async fn run_deadline_sweep(
     interval_ms: i32,
     target: Endpoint<'_>,
@@ -148,7 +159,7 @@ pub async fn run_deadline_sweep(
         }
         Ok(done.into())
     };
-    run_steps_fenced(&SWEEP, interval_ms, target, control, owner, sweep).await
+    run_steps_fenced(&DeadlineSweep::SCHEDULE, interval_ms, target, control, owner, sweep).await
 }
 
 /// One leased pass of `fulfillment.return-label-purchase-reconciliation`, for which
@@ -192,7 +203,7 @@ pub async fn run_purchase_reconciliation(
         Ok(done.into())
     };
     run_steps_fenced(
-        &RECONCILIATION,
+        &PurchaseReconciliation::SCHEDULE,
         interval_ms,
         target,
         control,
@@ -263,9 +274,11 @@ impl Tally {
 
     /// Counts what came of one item. An error ends the pass.
     fn count(&mut self, item: &str, settled: Result<bool, Fault>) -> Result<(), Error> {
-        self.ran += 1;
         match settled {
-            Ok(acted) => self.acted += u64::from(acted),
+            Ok(acted) => {
+                self.ran += 1;
+                self.acted += u64::from(acted);
+            }
             Err(Fault::Ends(error)) => return Err(error),
             Err(Fault::Failed(code)) => self.failed.push(Failed {
                 item: item.to_owned(),

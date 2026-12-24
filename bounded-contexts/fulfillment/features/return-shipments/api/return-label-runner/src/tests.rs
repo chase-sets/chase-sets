@@ -298,7 +298,7 @@ mod sql {
     #[test]
     fn the_schedules_are_the_incumbent_s_and_leave_time_to_record_the_last_refund() {
         let worker = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
-        for schedule in [SWEEP, RECONCILIATION] {
+        for schedule in [DeadlineSweep::SCHEDULE, PurchaseReconciliation::SCHEDULE] {
             assert!(schedule.valid());
             assert!(
                 worker.contains(&format!("\"{}\", 5 * 60 * 1000,", schedule.name))
