@@ -200,8 +200,10 @@ const cortenAdminBrowserPatterns = [
 ];
 // The Corten public browser tests run the kept public browser specs in deployables/corten-pilot/e2e/public
 // against the Corten pilot's public app, which serves production. A change to the pilot's public or platform code, its build inputs, those
-// specs or the dev-system target that boots it can turn them red. The specs import no support modules.
+// specs or the dev-system target that boots it can turn them red. The specs import no support modules. This is
+// the shortest of the three Corten browser jobs, so it also proves a change to the Chromium installer they share.
 const cortenPublicBrowserPatterns = [
+  /^scripts\/playwright-chromium-install\.mjs$/,
   /^deployables\/corten-pilot\/(?:public|platform)\/(?!.*\.md$)/,
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,

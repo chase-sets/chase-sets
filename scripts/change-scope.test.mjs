@@ -221,6 +221,7 @@ function expectedCortenAdminBrowser(changedFiles) {
 
 // Nor the Corten public browser flag.
 const cortenPublicBrowserPaths = [
+  /^scripts\/playwright-chromium-install\.mjs$/,
   /^deployables\/corten-pilot\/(?:public|platform)\/(?!.*\.md$)/,
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
