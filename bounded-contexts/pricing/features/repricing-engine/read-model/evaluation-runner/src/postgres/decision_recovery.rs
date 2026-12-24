@@ -25,15 +25,17 @@ pub const FURTHER: [&str; 3] = ["catalog", "inventory", MARKETPLACE];
 /// `repricingPlatformSelector`.
 pub(crate) const PLATFORM: &str = "repricing-platform-policy/pricing.repricing-engine";
 
-pub(crate) const CURSOR: &str =
-    "INSERT INTO pricing_evaluated_decision_recovery_cursor (singleton)
+pub(crate) const CURSOR: &str = "INSERT INTO pricing_evaluated_decision_recovery_cursor (singleton)
         VALUES (true) ON CONFLICT DO NOTHING";
 pub(crate) const LAST: &str = "SELECT last_request_id FROM pricing_evaluated_decision_recovery_cursor WHERE singleton FOR UPDATE";
-pub(crate) const FIRST_PAGE: &str = "SELECT request_id FROM pricing_evaluated_decisions WHERE status IN ('PREPARED', 'RECOVERING')
+pub(crate) const FIRST_PAGE: &str =
+    "SELECT request_id FROM pricing_evaluated_decisions WHERE status IN ('PREPARED', 'RECOVERING')
          ORDER BY request_id LIMIT 32";
-pub(crate) const NEXT_PAGE: &str = "SELECT request_id FROM pricing_evaluated_decisions WHERE status IN ('PREPARED', 'RECOVERING')
+pub(crate) const NEXT_PAGE: &str =
+    "SELECT request_id FROM pricing_evaluated_decisions WHERE status IN ('PREPARED', 'RECOVERING')
          AND request_id > $1 ORDER BY request_id LIMIT 32";
-pub(crate) const KEEP: &str = "UPDATE pricing_evaluated_decision_recovery_cursor SET last_request_id = $1 WHERE singleton";
+pub(crate) const KEEP: &str =
+    "UPDATE pricing_evaluated_decision_recovery_cursor SET last_request_id = $1 WHERE singleton";
 pub(crate) const FIND: &str = "SELECT evaluation_id, terminal_binding, evidence, evidence_hash, command_fingerprint, seller_account_id,
          budget_day::text, terminal_witness_token::text, status FROM pricing_evaluated_decisions WHERE request_id = $1";
 pub(crate) const TRANSITION: &str = "UPDATE pricing_evaluated_decisions SET status = $10
@@ -657,9 +659,16 @@ mod tests {
             (0, "sourceIncarnation", json!("p2")),
             (1, "key", json!("repricing-platform-policy/other")),
             (1, "sourceIncarnation", json!("p2")),
-            (1, "consumer", json!({ "storeId": "marketplace", "incarnation": "m2" })),
+            (
+                1,
+                "consumer",
+                json!({ "storeId": "marketplace", "incarnation": "m2" }),
+            ),
         ] {
-            assert!(!change(&|e| e["grants"][at][name] = value.clone()), "{at} {name}");
+            assert!(
+                !change(&|e| e["grants"][at][name] = value.clone()),
+                "{at} {name}"
+            );
         }
         assert!(!change(&|e| {
             e["grants"].as_array_mut().unwrap().pop();
@@ -697,7 +706,10 @@ mod tests {
         assert_eq!(purposes("catalog").len(), 2);
         assert_eq!(purposes("inventory"), ["pricing-own-predicate"]);
         let listing = &members(&stored, MARKETPLACE)[0];
-        assert_eq!(listing["ownerStreamId"], "predicate:[\"repricing-listing\",\"lst_1\"]");
+        assert_eq!(
+            listing["ownerStreamId"],
+            "predicate:[\"repricing-listing\",\"lst_1\"]"
+        );
         assert_eq!(listing["target"]["evidenceHash"], stored.hash.as_str());
     }
 }

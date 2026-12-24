@@ -1,4 +1,4 @@
-# Pricing repricing evaluation projection and activity digest runner
+# Pricing repricing evaluation projection, activity digest and decision recovery runner
 
 The opt-in `native-postgres` feature runs one leased pass of
 `pricing-repricing-evaluation-projection` (source and target Pricing,
@@ -103,6 +103,55 @@ and SELECT and DELETE on `pricing_repricing_listing_outcome_facts`. Its control
 role needs SELECT, INSERT and UPDATE on `platform_scheduled_runners` beside the
 lease grants.
 
+## The Evaluated Decision recovery
+
+`postgres::run_decision_recovery` is one leased pass of the scheduled job
+`pricing.evaluated-decision-recovery` on the shared runner's
+`postgres::handoffs`. It ends the Evaluated Decisions whose preparation stopped
+and gives each one's daily change back to its seller. It takes the incumbent's
+lease `job:pricing.evaluated-decision-recovery` and claims the same row in
+`platform_scheduled_runners`.
+
+A pass reads the next 32 decisions that are `PREPARED` or `RECOVERING` after the
+last one it reached, and starts over at the end. For each it checks that the
+row still is the decision its evidence proves, then takes these steps, each
+committed before the next, so either worker can go on from any of them:
+
+1. Marketplace: claim the request's witness, once the deadline has passed on
+   the database's clock and no terminal was opened.
+2. Pricing: move the decision from `PREPARED` to `RECOVERING`.
+3. Marketplace: publish the aborted terminal.
+4. Catalog, Inventory, Marketplace, then Pricing: release what the request
+   reserved there. A reservation that was never made is passed over in every
+   store but Pricing's own.
+5. Pricing: move the decision to `ABORTED` and take one from the seller's
+   changes of that day, in one transaction.
+
+A decision whose terminal was opened, whose deadline is ahead or whose store
+has another incarnation is left as it is. One that fails is named in the pass
+as `decision.<request id>`, and the pass goes on and counts as completed, as the
+incumbent's does.
+
+It differs from the incumbent in these ways:
+
+- A pass has 40 seconds and starts no decision after 20. The cursor then
+  returns to the last decision it reached, so the next pass goes on from there.
+  The incumbent has no time limit of its own.
+- The incumbent reads the evidence with its full schema and refuses a row with
+  a member of the wrong type. This job checks the evidence's hash, the members
+  and grants it needs and the terminal made from it. A row with a matching hash
+  that the schema alone refuses is recovered here once its deadline has passed.
+- The worker logs a failed decision without the reason.
+
+Its Pricing target needs SELECT, INSERT and UPDATE on
+`pricing_evaluated_decision_recovery_cursor`, and SELECT and UPDATE on
+`pricing_evaluated_decisions` and `pricing_repricing_daily_change_budgets`. In
+all four contexts it needs SELECT and UPDATE on
+`event_configuration_store_identity` (for the row lock) and
+`event_owner_stream_reservations`; in Marketplace also SELECT and UPDATE on
+`event_request_terminal_witnesses` and SELECT, INSERT and UPDATE on
+`event_request_terminals`. The control role needs what the digest's does.
+
 ## Differences from the incumbent
 
 Each of these stalls the group without writing, so it needs a handback to
@@ -140,6 +189,13 @@ and is late, an evaluation row that is missing, refused dials, a held day the
 incumbent goes on from, and handover both ways. Before the digest's cutover,
 time the compaction on the target against its 30 seconds: it locks every
 listing's outcome.
+
+`features/repricing-engine/api/evaluation-authority.db.test.ts` runs the decision
+recovery's own suite over this job when `EVALUATED_DECISION_RECOVERY_RUNNER_BINARY`
+and `EVALUATED_DECISION_RECOVERY_RUNNER_MARKER` are set, through roles that hold
+only the grants above. The passes a test stops partway stay on the incumbent, so
+the job also goes on from what those left. Before its cutover, bind Catalog,
+Inventory and Marketplace beside Pricing and time a pass that finds nothing.
 
 The cutover needs the runbook's readiness fingerprint and handback rehearsal
 like any other group. The group is required during bootstrap.

@@ -1,6 +1,5 @@
 use crate::{REPLAY, STREAM_PREFIXES, Statement, Stop, plan};
 pub use activity_digest::{ActivityDigest, run_activity_digest};
-pub use decision_recovery::{DecisionRecovery, FURTHER, run_decision_recovery};
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
@@ -11,6 +10,7 @@ use chase_sets_projection_runner::{
     postgres::{self, Handler, Projection},
     recovery::Reset,
 };
+pub use decision_recovery::{DecisionRecovery, FURTHER, run_decision_recovery};
 use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
 
 pub(crate) mod activity_digest;
