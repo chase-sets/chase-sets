@@ -406,6 +406,21 @@ fn a_registry_lists_every_listing_once_in_order() {
 }
 
 #[test]
+fn one_listing_sells_what_is_left_and_several_must_all_be_in_stock() {
+    for (caps, supply, fits) in [
+        (&[][..], 0, true),
+        (&[4], 4, true),
+        (&[4], 1, true),
+        (&[4], 0, false),
+        (&[1], -1, false),
+        (&[2, 1], 3, true),
+        (&[2, 1], 2, false),
+    ] {
+        assert_eq!(listing::fit(caps, supply), fits, "{caps:?} {supply}");
+    }
+}
+
+#[test]
 fn only_the_listings_side_makes_a_seller_away() {
     let side = |kind: &str| {
         fact(

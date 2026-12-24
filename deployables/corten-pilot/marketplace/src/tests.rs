@@ -13499,7 +13499,8 @@ fn seller_listing(id: &str) -> Value {
         "price_amount": "399.99", "price_currency_code": "USD", "marketplace_sales_fee_unit_amount": "40.00",
         "seller_net_unit_amount": "359.99", "shipping_allowance_percentage_bps": 250, "terms_schedule_id": "fs_1",
         "terms_agreement_id": null, "terms_resolved_at": "2026-10-20T12:00:00.000Z", "fee_quote_fingerprint": "fq_listing",
-        "quantity_cap": 2, "max_units_per_order": 1, "max_units_per_day": null, "max_units_per_customer_account": null,
+        "quantity_cap": 2, "visible_quantity": if draft { 2 } else { 1 },
+        "max_units_per_order": 1, "max_units_per_day": null, "max_units_per_customer_account": null,
         "status": if draft { "draft" } else { "active" },
         "evidence": evidence,
     });
@@ -13591,7 +13592,7 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
             "storage_location_name": "Main shelf", "price_amount": "399.99", "price_currency_code": "USD",
             "marketplace_sales_fee_unit_amount": "40.00", "seller_net_unit_amount": "359.99",
             "shipping_allowance_percentage_bps": 250, "terms_resolved_at": "2026-10-20T12:00:00.000Z",
-            "quantity_cap": 2, "status": status,
+            "quantity_cap": 2, "visible_quantity": if status == "active" { 1 } else { 2 }, "status": status,
             "evidence": [{ "photoId": "ph_1", "status": "active", "sortOrder": 0 }, { "photoId": "ph_0", "status": "removed", "sortOrder": 1 }],
         })
     };
@@ -13959,6 +13960,8 @@ async fn a_sellers_listing_shows_its_overview_fees_readiness_and_forms_and_only_
         "Evidence ready",
         "Active limits: order 1",
         "Seller-supplied evidence",
+        // One of the two is sold, so the page says what buyers can still take.
+        "Quantity cap 2 \u{b7} 1 left in stock",
     ] {
         assert!(page.contains(words), "{words}: {page}");
     }
@@ -14577,6 +14580,9 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
     ] {
         assert!(reads.iter().any(|r| r == read), "{read}: {reads:?}");
     }
+    // Only the listing with less in stock than it offers says how many are left.
+    assert_eq!(page.matches("left in stock").count(), 1, "{page}");
+    assert!(page.contains("1 left in stock"), "{page}");
     // Each listing opens the pilot's page, and its box is in the bulk form.
     assert_eq!(hrefs(&html, "Open"), ["/account/listings/lst_active", "/account/listings/lst_draft"]);
     assert_eq!(hrefs(&html, "Create Listing"), ["/account/listings/new"]);
