@@ -9,6 +9,7 @@ use corten::prelude::*;
 use platform::{
     numeric_value::MoneyDisplay,
     ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
         empty_state::EmptyState,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         visually_hidden::VisuallyHidden,
@@ -50,12 +51,12 @@ fn action(t: RepricingMsg, row: &Recommendation) -> String {
 }
 
 /// The status badge's tone (`statusTone`).
-fn tone(status: &str) -> &'static str {
+fn tone(status: &str) -> BadgeTone {
     match status {
-        "applied" => "success",
-        "failed" => "danger",
-        "dismissed" => "neutral",
-        _ => "info",
+        "applied" => BadgeTone::Success,
+        "failed" => BadgeTone::Destructive,
+        "dismissed" => BadgeTone::Neutral,
+        _ => BadgeTone::Info,
     }
 }
 
@@ -254,15 +255,14 @@ fn Row<'a>(t: RepricingMsg, row: &'a Recommendation, manage: bool, busy: bool, f
                 }
                 <span class={Badges}>
                     if let Some(code) = &row.catalog_item_language_code {
-                        <span class={Badge} data-tone="neutral">{language(t, code)}</span>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{language(t, code)}</span>
                     }
                     <span
-                        class={Badge}
-                        data-tone={if row.catalog_item_status.as_deref() == Some("active") { "success" } else { "neutral" }}
+                        class={Badge { tone: if row.catalog_item_status.as_deref() == Some("active") { BadgeTone::Success } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
                     >
                         {item_status}
                     </span>
-                    <span class={Badge} data-tone={tone(&row.status)}>{&row.status}</span>
+                    <span class={Badge { tone: tone(&row.status), emphasis: BadgeEmphasis::Soft }}>{&row.status}</span>
                 </span>
             </th>
             <td data-label={t.recs_action()}>

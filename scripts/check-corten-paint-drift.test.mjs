@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  checkLocalBadges,
   checkSemanticPaintFiles,
   checkSharedHoverFill,
   checkSpotlightTheme,
@@ -87,6 +88,26 @@ describe("Corten paint drift guard", () => {
     ).toEqual([
       "fill.css:5: a shared button hover must tint with background-image, not set a fill.",
       "color.css:1: a shared button hover must tint with background-image, not set a fill.",
+    ]);
+  });
+
+  it("holds the marketplace's statuses and tags to the kit's badge", () => {
+    const views = "deployables/corten-pilot/marketplace/src/views/";
+    expect(
+      checkLocalBadges({
+        [`${views}cart.css`]: ".badges {\n  display: flex;\n}\n/* .badge is the kit's */",
+        [`${views}market_nav.css`]: ".badge {\n  position: absolute;\n}",
+        "deployables/corten-pilot/platform/src/ui/badge.css": ".badge { display: inline-block; }",
+      }),
+    ).toEqual([]);
+    expect(
+      checkLocalBadges({
+        [`${views}order.css`]: '.row {\n  gap: 0;\n}\n.badge[data-tone="success"] {\n  color: green;\n}',
+        [`${views}item.css`]: ".chips > .pill { color: red; }",
+      }),
+    ).toEqual([
+      `${views}order.css:4: draw .badge with platform::ui::badge::Badge instead of a page's own rule.`,
+      `${views}item.css:1: draw .pill with platform::ui::badge::Badge instead of a page's own rule.`,
     ]);
   });
 });

@@ -10,7 +10,10 @@
 //! the form is drawn again in place). Record sale is a link to the page with the item's dialog
 //! open; the dialog is modal once it joins the page (corten-ui's `dialog::modal`).
 use corten::{i18n::Currency, prelude::*, view::AttrValue};
-use platform::surface::{Elevation, Surface};
+use platform::{
+    surface::{Elevation, Surface},
+    ui::badge::{Badge, BadgeEmphasis, BadgeTone},
+};
 
 use super::EmptyState;
 use super::{WriteForm, listing_new_page::handlers as picker, product_options::options};
@@ -462,7 +465,7 @@ fn ItemRow<'a>(t: InventoryMsg, p: Pilot, item: &'a InventoryItem, screen: &'a I
             <td class={Item}>
                 <span class={Strong}>{label(item)}</span>
                 if let Some(code) = &item.language_code {
-                    <span class={Badge}>{language(t, code)}</span>
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{language(t, code)}</span>
                 }
                 if let Some(subtitle) = &item.item_subtitle {
                     <span class={Muted}>{subtitle}</span>
@@ -470,7 +473,7 @@ fn ItemRow<'a>(t: InventoryMsg, p: Pilot, item: &'a InventoryItem, screen: &'a I
                 if item.product_summary.is_some() {
                     <span class={Chips}>
                         for option in options(item.product_summary.as_deref()) {
-                            <span class={Chip}>{option}</span>
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</span>
                         }
                     </span>
                 }
