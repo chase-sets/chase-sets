@@ -91,6 +91,7 @@ import {
   createInventoryItemGradedCardAuthority,
   createInventoryCurrentItemAuthority,
   createInventoryCutoverAuthorityForPool,
+  readSoldStockCosts,
 } from "@chase-sets/inventory/server";
 import {
   createOrderingInventoryCleanupAuthorityCapability,
@@ -112,6 +113,7 @@ import {
   type ChannelPickPorts,
   lookupShipmentBySupportId,
   lookupShipmentBySupportReference,
+  readOrderPostage,
 } from "@chase-sets/fulfillment/server";
 import {
   createPaymentsPolicyConsoleSource,
@@ -608,7 +610,17 @@ export function createPlatformApiHost(
       shipmentGroupAdmissionAuthority,
       ...(channelSaleRecorder ? { channelSaleRecorder } : {}),
       ...(inventoryPool
-        ? { channelSkuReads: createInventoryChannelSkuReadPort(() => runtime?.services.inventory) }
+        ? {
+            channelSkuReads: createInventoryChannelSkuReadPort(() => runtime?.services.inventory),
+            readSoldStockCosts: (accountId: string, sales: Parameters<typeof readSoldStockCosts>[2]) =>
+              readSoldStockCosts(inventoryPool, accountId, sales),
+          }
+        : {}),
+      ...(fulfillmentPool
+        ? {
+            readOrderPostage: (input: Parameters<typeof readOrderPostage>[1]) =>
+              readOrderPostage(fulfillmentPool, input),
+          }
         : {}),
       ...(marketplacePool
         ? {
