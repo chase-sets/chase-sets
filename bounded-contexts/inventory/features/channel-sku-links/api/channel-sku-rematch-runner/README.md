@@ -17,7 +17,8 @@ This crate selects nothing. The worker's native host runs the job when
   it out again, up to three times, when it finds under the same locks that
   something changed. Both write only what follows from the values they hold.
 - A pass takes one batch of 50, as the incumbent does, and starts no SKU after 10
-  seconds. It gives the rest of its claims back.
+  seconds. It gives the rest of its claims back. The worker asks the host for the next
+  batch about a second later; the incumbent's lane goes on at once.
 - A SKU that fails is named in the pass's outcome, with `match-refused` when
   something stored cannot be read and `match-unavailable` otherwise. The incumbent
   fails the whole run with the first error, after it has tried every SKU. Under
