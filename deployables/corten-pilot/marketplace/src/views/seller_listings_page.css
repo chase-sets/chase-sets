@@ -521,6 +521,20 @@
   .header .actions > a {
     flex: 1 1 auto;
   }
+  /* On a phone the first listing follows Select all at once. What the boxes are for and what the
+     pay figure leaves out are read after the listings, above the bar of actions. */
+  .above {
+    display: contents;
+  }
+  .above .hint {
+    order: 1;
+  }
+  .above .hint:last-child {
+    margin-inline-start: 0;
+  }
+  .bulk > .bar {
+    order: 2;
+  }
 }
 @media (width < 27rem) {
   /* The visible label already says what to type. Don't crop a duplicate hint. */
@@ -531,6 +545,15 @@
 @media (width < 23rem) {
   .header .actions > a {
     padding-inline: var(--space-2);
+  }
+  /* Two tiles to a row here, each one line: its status, then its count. */
+  .status-rail > div {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 0 var(--space-2);
+    text-align: start;
+  }
+  .status-rail a {
+    justify-content: flex-start;
   }
 }
 @media (23rem <= width < 48rem) {

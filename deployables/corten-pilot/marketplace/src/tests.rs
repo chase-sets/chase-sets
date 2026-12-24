@@ -15710,7 +15710,7 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
     // A row says what a sale pays in a few words. What that figure leaves out is said once, above
     // the rows, and the fee and the seller's share of shipping are on the listing's own page.
     assert_eq!(page.matches("What you get is after the sales fee, before shipping and order protection.").count(), 1, "{page}");
-    assert!(!page.contains("toward shipping and order protection") && !page.contains("sales fee, before shipping"), "{page}");
+    assert!(!page.contains("toward shipping and order protection"), "{page}");
     // What the boxes are for is said with or without a script. Select all is the script's: it has no
     // name, so it is never sent, and the stylesheet draws it only once the script has counted.
     assert!(page.contains("Check listings to pause or withdraw them together."), "{page}");
@@ -17737,7 +17737,9 @@ async fn the_item_page_shows_its_holds_and_ledger_and_data_clients_get_the_scree
         assert!(!page.contains(raw), "no code or fixed API text: {raw}: {page}");
     }
     assert!(html.contains(r#"surface__elevated" data-elevation-role="entity">"#), "{html}");
-    assert_eq!(html.matches(r#"surface__tinted" data-elevation-role="furniture">"#).count(), 6, "three forms and three holds");
+    assert_eq!(html.matches(r#"surface__tinted" data-elevation-role="furniture">"#).count(), 3, "the three holds");
+    // The three forms are behind the shared fold, as every other form on the stock pages is.
+    assert_eq!(html.matches(r#"<details class="fold__fold">"#).count(), 3, "{html}");
     assert!(html.contains(r#"action="/account/inventory/items/inv_1/holds/hld_manual/release""#), "{html}");
     assert!(!html.contains("hld_order/release") && !html.contains("hld_old/release"), "only an active manual hold is released");
     // Adjust Quantity posts to the page itself.
@@ -26315,7 +26317,7 @@ async fn the_imports_page_lists_batches_and_offers_the_upload_form() {
         assert!(!shown.contains(code), "{code}: {shown}");
     }
     assert!(shown.contains("Adds each row&#39;s quantity to what you have."), "each choice says what it does: {shown}");
-    assert!(!html.contains(r#"class="imports-page__paste" open"#), "pasting stays folded until it is wanted: {html}");
+    assert_eq!(fold_open(&html, "Paste rows instead"), Some(false), "pasting stays folded until it is wanted: {html}");
     assert!(html.contains(r#"action="/account/inventory/imports" enctype="multipart/form-data""#), "{html}");
     assert!(html.contains(r#"<option value="loc_main">Main shelf</option>"#), "{html}");
     assert!(html.contains(r#"href="/account/inventory/imports/template.csv" download"#), "{html}");
@@ -26536,7 +26538,7 @@ async fn an_ebay_import_conflict_points_to_the_rows_or_the_file_without_starting
     assert!(text(&html).contains("Check your eBay rows before adding stock Rows 2 and 3 have the same grader"));
     assert!(html.contains("<li>Rows 4 and 5 share an eBay listing."));
     assert!(html.contains(r##"href="#import-rows""##) && html.contains(csv));
-    assert!(html.contains(r#"class="imports-page__paste" open"#), "the rows to fix are in view: {html}");
+    assert_eq!(fold_open(&html, "Paste rows instead"), Some(true), "the rows to fix are in view: {html}");
     assert!(!html.contains("Resume an import"));
     let fields = [("attempt", attempt.as_str()), ("sourceKey", "ebay-csv"), ("csvText", "not the chosen source")];
     let (status, _, html) =
