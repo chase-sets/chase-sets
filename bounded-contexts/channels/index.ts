@@ -566,7 +566,6 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       eventStore,
       transactionalEventStore: eventStore,
       outboundSync,
-      listingComposition,
       providerRegistry: channelProviderRegistry,
       compositionProfiles,
     });
