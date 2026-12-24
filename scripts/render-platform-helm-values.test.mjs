@@ -809,17 +809,13 @@ describe("render platform Helm values", () => {
       ].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
     expect(new Set(doksProductionNativeProjectionGroups).size).toBe(doksProductionNativeProjectionGroups.length);
-    // Staging lists production's groups first, in the same order and on the same bindings, then its own steps.
+    // Staging lists production's groups first, in the same order and on the same bindings, then its own step.
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
     expect(doksStagingNativeProjectionGroups.slice(0, doksProductionNativeProjectionGroups.length)).toEqual(
       doksProductionNativeProjectionGroups,
     );
     expect(doksStagingNativeProjectionGroups.slice(doksProductionNativeProjectionGroups.length).join(",")).toBe(
-      [
-        "scope-registry,postage-policy,policy-ordering,ordering-supply,ordering-account,review-opp,money-timeline,payment-page,policy-payments,dispute-evidence,payment-orders,refunds,wallet-funding,payments-risk",
-        "payout-readiness,coverage,payouts,support-hold,policy-settle,settle-risk,fulfill-account,channel-record,shipment-page,return-shipment",
-        "policy-ops,account-appeal,terms-attention,support-orders,return-label,ops-feedback,evidence-locator,support-page,affected-line,doc-review,risk-alert,reported-content,appeal-interest,compliance-sales",
-      ].join(","),
+      "scope-registry,postage-policy,policy-ordering,ordering-supply,ordering-account,review-opp,money-timeline,payment-page,policy-payments,dispute-evidence,payment-orders,refunds,wallet-funding,payments-risk",
     );
     const [stagingList, ...stagingBindings] = doksStagingWorkerNativeGroupsEnv;
     expect(stagingList).toEqual({

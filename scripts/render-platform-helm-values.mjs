@@ -362,11 +362,10 @@ export const doksProductionWorkerNativeGroupsEnv = [
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
-// Staging hands the host the same groups, then the first two steps of the next batch: Catalog's scope registry and the
-// read models left in Ordering and Payments, then those of Settlement, Fulfillment and Platform Operations. It listed 44
-// more, with ten scheduled jobs, for part of 2026-12-24, but its worker then ran out of CPU and a release waited too
-// long for search. The cutover runbook lists the rest and says what must hold before each step. These need no database
-// binding the groups above lack.
+// Staging hands the host the same groups, then the first step of the next batch: Catalog's scope registry and the read
+// models left in Ordering and Payments. It listed 44 more, with ten scheduled jobs, for part of 2026-12-24, but its
+// worker then ran out of CPU and a release waited too long for search. The cutover runbook lists the rest and says what
+// must hold before each step. These need no database binding the groups above lack.
 export const doksStagingNativeProjectionGroups = [
   ...doksProductionNativeProjectionGroups,
   "scope-registry",
@@ -383,30 +382,6 @@ export const doksStagingNativeProjectionGroups = [
   "refunds",
   "wallet-funding",
   "payments-risk",
-  "payout-readiness",
-  "coverage",
-  "payouts",
-  "support-hold",
-  "policy-settle",
-  "settle-risk",
-  "fulfill-account",
-  "channel-record",
-  "shipment-page",
-  "return-shipment",
-  "policy-ops",
-  "account-appeal",
-  "terms-attention",
-  "support-orders",
-  "return-label",
-  "ops-feedback",
-  "evidence-locator",
-  "support-page",
-  "affected-line",
-  "doc-review",
-  "risk-alert",
-  "reported-content",
-  "appeal-interest",
-  "compliance-sales",
 ];
 export const doksStagingWorkerNativeGroupsEnv = doksProductionWorkerNativeGroupsEnv.map((entry) =>
   entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
