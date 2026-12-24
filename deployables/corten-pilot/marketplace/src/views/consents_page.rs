@@ -32,7 +32,7 @@ fn policy(t: ConsentsMsg, p: Pilot, key: &str) -> (String, Option<&'static str>)
         "privacy-policy" => (t.policy_privacy_policy(), "/privacy"),
         "seller-agreement" => (t.policy_seller_agreement(), "/seller-agreement"),
         "payments-terms" => (t.policy_payments_terms(), "/payments-terms"),
-        _ => return (humanized(key).unwrap_or_else(|| p.account_pages_agreements_other().to_owned()), None),
+        _ => return (humanized(key).unwrap_or_else(|| p.account_pages_agreements_unknown().to_owned()), None),
     };
     (name.to_owned(), Some(path))
 }

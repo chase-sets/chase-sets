@@ -654,10 +654,24 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // `addresser_new` has saved none yet.
             "addresser" | "addresser_new" => actor(&["accounts.view", "accounts.manage"]),
             // A user on its security page: its names and API keys.
-            "guard" => actor(&["security.manage"]),
+            "guard" => Json(json!({ "actor": {
+                "userId": "usr_seller", "accountId": "acc_seller", "roleKey": "seller", "sessionId": "ses_here",
+                "permissions": ["security.manage"],
+            } }))
+            .into_response(),
+            // An owner, who may open every page of its account.
+            "account_owner" => actor(&[
+                "accounts.view", "accounts.manage", "security.manage", "memberships.view", "inventory.view", "listings.view",
+            ]),
             // A member on its account's team: `teamer` may change it, `team_reader` may only see it.
             "teamer" => actor(&["memberships.view", "memberships.manage"]),
             "team_reader" => actor(&["memberships.view"]),
+            // A manager on the team, who may change it but not give or take the owner's role.
+            "team_manager" => Json(json!({ "actor": {
+                "userId": "usr_manager", "accountId": "acc_seller", "roleKey": "manager",
+                "permissions": ["memberships.view", "memberships.manage"],
+            } }))
+            .into_response(),
             // The account's reviews: one who may read and report them, and one who may only read.
             "reviewer" => actor(&["reputation.view", "reputation.manage"]),
             "review_reader" => actor(&["reputation.view"]),
@@ -11966,6 +11980,12 @@ async fn the_account_page_needs_accounts_view_to_see_and_accounts_manage_to_upda
     assert!(headers["location"].to_str().unwrap().ends_with("/sign-in?returnTo=%2Faccount"), "{headers:?}");
     let (status, _, html) = pilot.send(get(ACCOUNT_HOME, Some("watcher"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = text(&html);
+    assert!(
+        shown.contains("Marketplace name Synthetic Shop Legal Name Synthetic Legal LLC Only an owner can change these names."),
+        "the names to read, with no form: {shown}"
+    );
+    assert!(!html.contains(r#"name="display_name""#) && !shown.contains("Save changes"), "{html}");
     let body = profile_body(ATTEMPT, "Synthetic Legal LLC", "New Shop");
     let (status, _, _) = pilot.send(post(ACCOUNT_HOME, "watcher", &body, false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "an update needs accounts.manage");
@@ -11973,13 +11993,15 @@ async fn the_account_page_needs_accounts_view_to_see_and_accounts_manage_to_upda
 }
 
 #[tokio::test]
-async fn the_account_page_shows_the_profile_who_is_signed_in_and_where_to_manage_the_rest() {
+async fn the_account_page_shows_who_is_signed_in_its_names_and_the_way_to_its_other_pages() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(ACCOUNT_HOME, Some("addresser"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
     assert!(
-        shown.contains("Account Synthetic Shop Founding Account #007 Trusted Seller Profile and commercial ownership details for your active account."),
+        shown.contains(
+            "Account Synthetic Shop Signed in as seller@chasesets.test · Owner Founding Account #007 Trusted Seller Account names"
+        ),
         "an unknown badge is not shown: {shown}"
     );
     assert!(html.contains("<title>Account | Marketplace</title>"), "{html}");
@@ -11987,24 +12009,27 @@ async fn the_account_page_shows_the_profile_who_is_signed_in_and_where_to_manage
     assert!(html.contains(r#"name="name" value="Synthetic Legal LLC" required"#) && !html.contains("pattern="), "{html}");
     assert!(html.contains(r#"name="display_name" value="Synthetic Shop" required"#), "{html}");
     assert_eq!(html.matches(ATTEMPT_INPUT).count(), 1, "the update carries an attempt: {html}");
-    for (href, words) in [
-        ("/account/shipping-addresses", "Manage shipping addresses"),
-        ("/account/inventory/locations", "Manage ship-from locations"),
-        ("/account/listings", "Manage time away &amp; order capacity"),
-    ] {
-        assert!(html.contains(&format!(r#"href="{href}">{words}</a>"#)), "{href} on the pilot: {html}");
+    assert!(!shown.contains("Contact support to find out why"), "nothing to say about an active account: {shown}");
+
+    // Each of the account's pages the reader may open, with what it is for; no way to one it may not.
+    let hub =
+        |html: &str| html.split(r#"aria-labelledby="account-pages""#).nth(1).unwrap().split("</nav>").next().unwrap().to_owned();
+    let everyones = ["/account/payment-methods", "/account/shipping-addresses", "/account/consents"];
+    let permitted =
+        ["/account/security", "/account/sessions", "/account/team", "/account/inventory/locations", "/account/listings"];
+    let pages = hub(&html);
+    for href in everyones {
+        assert!(pages.contains(&format!(r#"href="{href}""#)), "{href}: {pages}");
     }
-    assert!(
-        shown.contains("Signed-In Identity Confirm the account and user before buying, selling, fulfillment, payout, or security work. Account Synthetic Shop Trusted Seller Selected account for this session User seller@chasesets.test seller@chasesets.test Membership Owner Active membership for this account"),
-        "{shown}"
-    );
-    assert!(shown.contains("Account Type Business"), "{shown}");
-    assert!(shown.contains("Status Active Active accounts can buy"), "{shown}");
-    assert!(shown.contains("Updated Oct 24, 2026"), "{shown}");
-    assert!(
-        shown.contains("Legal Name Synthetic Legal LLC Marketplace name Synthetic Shop Status Active Platform protection active"),
-        "{shown}"
-    );
+    for href in permitted {
+        assert!(!pages.contains(&format!(r#"href="{href}""#)), "{href} is not this reader's: {pages}");
+    }
+    let (_, _, html) = pilot.send(get(ACCOUNT_HOME, Some("account_owner"))).await;
+    let pages = hub(&html);
+    for href in everyones.iter().chain(&permitted) {
+        assert!(pages.contains(&format!(r#"href="{href}""#)), "{href}: {pages}");
+    }
+    assert!(text(&pages).contains("Shipping addresses Where your orders are sent."), "{pages}");
 }
 
 #[tokio::test]
@@ -12102,7 +12127,7 @@ async fn a_refused_or_conflicting_profile_says_so_and_a_page_still_catching_up_r
     let (status, _, html) = pilot.send(get(&to, Some("addresser"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Your profile is still updating. This page reads it again in a moment."), "{shown}");
+    assert!(shown.contains("Your account is still updating. This page checks again in a moment."), "{shown}");
     assert!(shown.contains("Synthetic Shop"), "the account as it was read without the receipt: {shown}");
     assert!(html.contains(r#"data-corten-read-again="2""#), "{html}");
 }
@@ -12141,7 +12166,7 @@ async fn a_profile_update_without_an_answer_is_asked_about_and_one_that_cannot_b
         text(&html)
     );
     let form = html.find(r#"action="/account""#).unwrap();
-    assert!(html[form..].split("</form>").next().unwrap().contains("disabled"), "Update Profile is held: {html}");
+    assert!(html[form..].split("</form>").next().unwrap().contains("disabled"), "the names form is held: {html}");
 }
 
 const USER_API: &str = "/api/identity/users/usr_seller";
@@ -12287,19 +12312,23 @@ async fn the_security_page_shows_the_user_its_own_keys_and_their_controls() {
     assert!(html.contains(r#"name="display_name" value="Synthetic Seller" required autocomplete="nickname""#), "{html}");
     assert!(html.contains(r#"name="given_name" value="Syn""#) && html.contains(r#"name="family_name" value="Seller""#), "{html}");
     assert!(
-        shown.contains("Enabled Methods 3 Password, Passkey, Unrecognized authentication method: Hardware Token"),
-        "an unknown method is named as Identity names it: {shown}"
+        shown.contains("Email seller@chasesets.test Ways to sign in Password, Passkey, Hardware Token"),
+        "an unknown method is shown as it reads: {shown}"
     );
-    assert!(shown.contains("API Keys 1 2 total keys tracked"), "{shown}");
     let reads: Vec<String> = pilot.stand.calls.lock().unwrap().iter().map(|c| c.path.clone()).collect();
     assert!(reads.iter().any(|c| c == KEYS_API), "Identity scopes the list itself: {reads:?}");
-    assert!(shown.contains("Shop sync (Active), Old feed (Revoked)"), "{shown}");
-    assert!(shown.contains("Updated Oct 24, 2026"), "{shown}");
+    assert!(shown.contains("Shop sync Active Starts with key_abcdefgh Replace key Revoke key"), "{shown}");
+    assert!(shown.contains("Old feed Revoked Starts with key_abcdefgh"), "{shown}");
+    assert!(!html.contains(r#"value="create-api-key""#), "nothing signs in with a key, so none is offered: {html}");
     assert_eq!(html.matches(r#"value="rotate-api-key""#).count(), 1, "only an active key rotates: {html}");
     assert_eq!(html.matches(r#"value="revoke-api-key""#).count(), 1, "{html}");
-    assert!(html.contains(r#"command="show-modal""#), "Revoke asks first: {html}");
-    assert!(shown.contains("Revoke Shop sync?"), "{shown}");
-    assert!(html.contains("/account/sessions\""), "Manage sessions is marketplace's: {html}");
+    for (asks, title) in
+        [("replace-key-dialog-key_live", "Replace Shop sync?"), ("revoke-key-dialog-key_live", "Revoke Shop sync?")]
+    {
+        assert!(html.contains(&format!(r#"command="show-modal" commandfor="{asks}""#)), "it asks first: {html}");
+        assert!(shown.contains(title), "{shown}");
+    }
+    assert!(html.contains(r#"href="/account/sessions""#), "{html}");
     assert!(!html.contains("ui-copy-button"), "nothing to copy without a secret: {html}");
 }
 
@@ -12310,12 +12339,11 @@ async fn a_new_or_rotated_key_shows_its_secret_once_in_the_writes_own_answer() {
     let (status, headers, html) = pilot.send(post(SECURITY, "guard", &body, false)).await;
     assert_eq!(status, StatusCode::OK, "answered by the page, not a redirect: {html}");
     assert!(headers["cache-control"].to_str().unwrap().contains("no-store"), "{headers:?}");
-    assert!(text(&html).contains("API key secret created"), "{}", text(&html));
+    assert!(text(&html).contains("Your new secret Copy it now."), "{}", text(&html));
     assert!(html.contains(&format!(r#"<code id="secret">{STAND_IN_SECRET}</code>"#)), "{html}");
     assert!(
-        html.contains(
-            r#"<button data-scope="ui-copy-button" type="button" class="security-page__button security-page__primary" hidden"#
-        ) && html.contains(r#"ui.copy_button.copy($t,"secret",@said,"Copied",$s)"#),
+        html.contains(r#"<button data-scope="ui-copy-button" type="button""#)
+            && html.contains(r#"ui.copy_button.copy($t,"secret",@said,"Copied",$s)"#),
         "Copy is corten-ui's, shown by its script, and copies the secret by its id: {html}"
     );
     assert!(!html.contains("data-corten-read-again"), "never reads itself again while it shows a secret");
@@ -12328,7 +12356,7 @@ async fn a_new_or_rotated_key_shows_its_secret_once_in_the_writes_own_answer() {
     let (status, headers, html) = pilot.send(post(SECURITY, "guard", &body, false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(headers["cache-control"].to_str().unwrap().contains("no-store"));
-    assert!(text(&html).contains("API key secret rotated"), "{}", text(&html));
+    assert!(text(&html).contains("Your new secret Copy it now."), "{}", text(&html));
     assert_eq!(security_writes(&pilot)[1].1, "/api/identity/api-keys/key_live/rotate");
 
     let (status, headers, _) = pilot.send(get(SECURITY, Some("guard"))).await;
@@ -12412,8 +12440,8 @@ async fn a_key_write_without_an_answer_is_asked_about_and_its_lost_secret_is_sai
     assert_eq!(status, StatusCode::OK, "the lookup says it was recorded: {html}");
     assert!(headers["cache-control"].to_str().unwrap().contains("no-store"));
     let shown = text(&html);
-    assert!(shown.contains("its secret cannot be recovered. Explicitly rotate it"), "{shown}");
-    assert!(!html.contains("<code>"), "a lookup never shows a secret: {html}");
+    assert!(shown.contains("we can&#39;t show its secret again. Replace the key to get a new one."), "{shown}");
+    assert!(!html.contains("<code"), "a lookup never shows a secret: {html}");
     let lookup = pilot
         .stand
         .calls
@@ -12456,12 +12484,13 @@ fn session_row(id: &str, user: &str, status: &str, method: &str, available: &[&s
         "session_id": id, "user_id": user, "user_display_name": if user == "usr_seller" { "Synthetic Seller" } else { "Other usr_seller" },
         "user_primary_email": format!("{user}@chasesets.test"), "account_id": "acc_seller", "account_display_name": "Synthetic Shop",
         "account_name": "Synthetic Legal LLC", "available_account_ids": available, "authentication_method": method, "status": status,
-        "expires_at": "2026-11-11T05:54:48.508Z", "updated_at": "2026-10-28T05:54:48.508Z",
+        "started_at": "2026-10-28T05:54:48.508Z", "expires_at": "2099-11-11T05:54:48.508Z", "updated_at": "2026-10-28T05:54:48.508Z",
     })
 }
 
 /// The stand-in Auth sessions: `ses_one` (active, two accounts), `ses_old` (revoked, by magic
-/// link), `ses_down` (active, one account, whose revoke fails), and `ses_else`, another user's,
+/// link), `ses_down` (active, one account, whose revoke fails), `ses_lapsed` (past its expiry, still
+/// recorded active), `ses_here` (the one `guard` is using), and `ses_else`, another user's,
 /// which Auth's list leaves out as it lists only the caller's. A read that waits for 45
 /// is still catching up; `ses_gone` is not found and `ses_else` forbidden. A revoke of `ses_one`
 /// or a switch of it to `acc_two` is done (a receipt at 42), and a revoke of the revoked `ses_old`
@@ -12470,10 +12499,14 @@ fn session_row(id: &str, user: &str, status: &str, method: &str, available: &[&s
 fn auth_sessions(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Option<Response> {
     let rest = uri.path().strip_prefix(SESSIONS_API)?;
     let failed = || refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Internal server error.");
+    let mut lapsed = session_row("ses_lapsed", "usr_seller", "active", "sms-code", &["acc_seller", "acc_two"]);
+    lapsed["expires_at"] = json!("2026-11-11T05:54:48.508Z");
     let rows = [
         session_row("ses_one", "usr_seller", "active", "password", &["acc_seller", "acc_two"]),
         session_row("ses_old", "usr_seller", "revoked", "magic-link", &["acc_seller"]),
         session_row("ses_down", "usr_seller", "active", "passkey", &["acc_seller"]),
+        lapsed,
+        session_row("ses_here", "usr_seller", "active", "password", &["acc_seller"]),
         session_row("ses_else", "usr_other", "active", "password", &["acc_seller"]),
     ];
     let sent: Value = serde_json::from_str(body).unwrap_or_default();
@@ -12545,31 +12578,47 @@ async fn the_sessions_need_security_manage() {
 }
 
 #[tokio::test]
-async fn the_list_shows_the_users_own_sessions_by_status_and_page() {
+async fn the_list_is_where_the_user_is_signed_in_now_and_every_sign_in_is_a_link_away() {
     let pilot = Pilot::new().await;
+    let read = |pilot: &Pilot| {
+        pilot.stand.calls.lock().unwrap().iter().rev().find(|c| c.path.starts_with(SESSIONS_API)).cloned().unwrap().path
+    };
     let (status, _, html) = pilot.send(get(SESSIONS, Some("guard"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
+    assert_eq!(read(&pilot), "/api/auth/sessions?limit=50&offset=0&status=active");
     let shown = text(&html);
-    assert!(html.contains("<title>Sessions | Chase Sets") || html.contains("<title>Sessions"), "{html}");
-    assert!(shown.contains("User Synthetic Seller Account Synthetic Shop Method Password Status Active"), "{shown}");
-    assert!(shown.contains("Method Magic link Status Revoked"), "{shown}");
-    assert!(html.contains(r#"href="/account/sessions/ses_one""#), "{html}");
+    assert!(html.contains("<title>Where you&#39;re signed in"), "{html}");
+    assert!(
+        shown.contains(
+            "Signed in Oct 28, 2026 This browser Signed in with Password Account Synthetic Shop Signed in until Nov 11, 2099"
+        ),
+        "{shown}"
+    );
+    assert!(
+        html.find(r#"href="/account/sessions/ses_here""#).unwrap() < html.find(r#"href="/account/sessions/ses_one""#).unwrap(),
+        "the browser being used comes first: {html}"
+    );
+    assert!(html.contains(r#"command="show-modal" commandfor="sign-out-dialog-ses_one""#), "signing out asks first: {html}");
+    assert!(!html.contains("sign-out-dialog-ses_here"), "this browser signs out from its account menu: {html}");
+    assert!(!html.contains("ses_lapsed") && !html.contains("ses_old"), "neither signs anyone in: {html}");
     assert!(!html.contains(r#"name="search""#), "no Search: Auth replaces it with the user's id");
-    let read = pilot.stand.calls.lock().unwrap().iter().rev().find(|c| c.path.starts_with(SESSIONS_API)).cloned().unwrap();
-    assert_eq!(read.path, "/api/auth/sessions?limit=50&offset=0");
+    assert!(html.contains(r#"href="/account/sessions?status=all">Show past sign-ins too</a>"#), "{html}");
 
-    let (status, _, html) = pilot.send(get(&format!("{SESSIONS}?status=active&limit=1&offset=0"), Some("guard"))).await;
+    let (status, _, html) = pilot.send(get(&format!("{SESSIONS}?status=all"), Some("guard"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    let read = pilot.stand.calls.lock().unwrap().iter().rev().find(|c| c.path.starts_with(SESSIONS_API)).cloned().unwrap();
-    assert_eq!(read.path, "/api/auth/sessions?limit=1&offset=0&status=active", "the filter and the page reach Auth");
+    assert_eq!(read(&pilot), "/api/auth/sessions?limit=50&offset=0");
     let shown = text(&html);
-    assert!(shown.contains("Status: Active"), "{shown}");
-    assert!(!shown.contains("Magic link"), "{shown}");
-    assert!(html.contains("offset=1") && html.contains("status=active"), "the pages keep the status: {html}");
-    assert!(html.contains(r#"<option value="active" selected"#), "{html}");
-    let (status, _, html) = pilot.send(get(&format!("{SESSIONS}?status=pending"), Some("guard"))).await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(!text(&html).contains("Status: "), "an unknown status is every status");
+    assert!(shown.contains("Signed out Signed in with Email link"), "{shown}");
+    assert!(shown.contains("Expired Signed in with Text message code"), "past its expiry, before Auth records it: {shown}");
+    assert!(!html.contains("sign-out-dialog-ses_lapsed") && !html.contains("sign-out-dialog-ses_old"), "{html}");
+    assert!(html.contains(r#"href="/account/sessions">Show only where"#), "{html}");
+
+    let (status, _, html) = pilot.send(get(&format!("{SESSIONS}?status=all&limit=1&offset=0"), Some("guard"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert_eq!(read(&pilot), "/api/auth/sessions?limit=1&offset=0", "the page reaches Auth");
+    assert!(html.contains("offset=1") && html.contains("status=all"), "the pages keep the status: {html}");
+    pilot.send(get(&format!("{SESSIONS}?status=pending"), Some("guard"))).await;
+    assert!(read(&pilot).ends_with("&status=active"), "a status Auth does not know is the usual list");
 }
 
 #[tokio::test]
@@ -12578,26 +12627,32 @@ async fn a_session_shows_its_details_and_offers_only_what_auth_would_do() {
     let (status, _, html) = pilot.send(get(&format!("{SESSIONS}/ses_one"), Some("guard"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Synthetic Seller session Active"), "{shown}");
-    assert!(html.contains(r#"<a href="/account/sessions">Sessions</a>"#), "the breadcrumb is this list: {html}");
+    assert!(shown.contains("Sign-in details One browser or device you signed in on."), "{shown}");
+    assert!(html.contains(r#"href="/account/sessions">All sign-ins</a>"#), "the way back to the list: {html}");
     assert!(html.contains(r#"action="/account/sessions/ses_one/switch""#), "{html}");
     assert!(
         html.contains(r#"<option value="acc_two">"#) && !html.contains(r#"<option value="acc_seller">"#),
         "only the other account: {html}"
     );
-    assert!(html.contains(r#"action="/account/sessions/ses_one/revoke""#) && html.contains(r#"command="show-modal""#), "{html}");
-    assert!(shown.contains("Revoke session for Synthetic Seller?"), "{shown}");
     assert!(
-        shown.contains("Available Accounts acc_seller, acc_two Authentication Method Password Expires At Nov 11, 2026"),
-        "{shown}"
+        html.contains(r#"action="/account/sessions/ses_one/revoke""#)
+            && html.contains(r#"command="show-modal" commandfor="sign-out-dialog""#),
+        "{html}"
     );
+    assert!(shown.contains("Sign out that browser?"), "{shown}");
+    assert!(shown.contains("Signed in with Password Account Synthetic Shop Signed in until Nov 11, 2099"), "{shown}");
 
     let (_, _, html) = pilot.send(get(&format!("{SESSIONS}/ses_down"), Some("guard"))).await;
     assert!(!html.contains("/switch"), "one account: nothing to switch to: {html}");
     assert!(html.contains("/revoke"), "{html}");
-    let (_, _, html) = pilot.send(get(&format!("{SESSIONS}/ses_old"), Some("guard"))).await;
-    assert!(!html.contains("/switch") && !html.contains("/revoke"), "a revoked session has no writes: {html}");
-    assert!(text(&html).contains("Magic link"), "{}", text(&html));
+    let (_, _, html) = pilot.send(get(&format!("{SESSIONS}/ses_here"), Some("guard"))).await;
+    assert!(!html.contains("/revoke"), "the browser being used signs out from its account menu: {html}");
+    assert!(text(&html).contains("This is the browser you&#39;re using now."), "{}", text(&html));
+    for (id, method) in [("ses_old", "Email link"), ("ses_lapsed", "Text message code")] {
+        let (_, _, html) = pilot.send(get(&format!("{SESSIONS}/{id}"), Some("guard"))).await;
+        assert!(!html.contains("/switch") && !html.contains("/revoke"), "one that has ended has no writes: {html}");
+        assert!(text(&html).contains(method), "{}", text(&html));
+    }
     let (status, _, _) = pilot.send(get(&format!("{SESSIONS}/ses_gone"), Some("guard"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _, _) = pilot.send(get(&format!("{SESSIONS}/ses_else"), Some("guard"))).await;
@@ -12615,7 +12670,7 @@ async fn a_revoke_or_switch_is_read_after_its_write_and_a_failed_one_says_what_t
     assert!(query(&to)["after_write"].contains("\"commitPosition\":\"42\""), "{to}");
     let (status, _, html) = pilot.send(get(&to, Some("guard"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("The session was revoked."), "{}", text(&html));
+    assert!(text(&html).contains("That browser is signed out."), "{}", text(&html));
     let read = pilot.stand.calls.lock().unwrap().iter().rev().find(|c| c.path == "/api/auth/sessions/ses_one").cloned().unwrap();
     assert_eq!(waits_for(&read.headers).as_deref(), Some("42"), "the session waits for the write");
 
@@ -12642,7 +12697,7 @@ async fn a_revoke_or_switch_is_read_after_its_write_and_a_failed_one_says_what_t
     let to = headers["location"].to_str().unwrap().to_owned();
     assert_eq!(query(&to)["said"], "failed", "still active after a failed revoke");
     let (_, _, html) = pilot.send(get(&to, Some("guard"))).await;
-    assert!(text(&html).contains("The change could not be confirmed."), "{}", text(&html));
+    assert!(text(&html).contains("We couldn&#39;t confirm the change."), "{}", text(&html));
     let (status, _, _) = pilot.send(post(&format!("{SESSIONS}/ses_gone/revoke"), "guard", "", false)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let writes = session_writes(&pilot);
@@ -12652,7 +12707,7 @@ async fn a_revoke_or_switch_is_read_after_its_write_and_a_failed_one_says_what_t
     let to = format!("{SESSIONS}/ses_one?after_write={}&said=revoked", receipt_at("45"));
     let (status, _, html) = pilot.send(get(&to, Some("guard"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("This session is still updating."), "{}", text(&html));
+    assert!(text(&html).contains("This sign-in is still updating."), "{}", text(&html));
     assert!(html.contains(r#"data-corten-read-again="2""#), "{html}");
 }
 
@@ -21560,21 +21615,25 @@ async fn the_consent_history_lists_the_users_consents_and_offers_withdraw_on_a_c
         calls.iter().any(|c| c == "/api/identity/consents?limit=50&offset=0&userId=usr_seller&accountId=acc_seller"),
         "the user's own, as marketplace asks: {calls:?}"
     );
-    assert!(html.contains("Consent History") && html.contains("Audit history for agreements"), "{html}");
+    let shown = text(&html);
+    assert!(html.contains("<title>Your agreements | Marketplace</title>"), "{html}");
+    assert!(shown.contains("Your agreements The policies you agreed to, and when."), "{shown}");
+    assert!(shown.contains("Terms of Service Agreed Agreed on Oct 1, 2026 Version 2026-05-01 Withdraw"), "{shown}");
+    assert!(shown.contains("Seller Agreement Agreed Agreed on Oct 1, 2026 Version 2026-06-01 Withdraw"), "{shown}");
     assert!(
-        html.contains("Terms of Service · Version 2026-05-01") && html.contains("Seller Agreement · Version 2026-06-01"),
-        "{html}"
+        shown.contains("Privacy Policy Withdrawn Agreed on Oct 1, 2026 Withdrawn on Oct 5, 2026 Version 2025-01-01"),
+        "{shown}"
     );
-    assert!(html.contains("Privacy Policy · Version 2025-01-01") && html.contains("Withdrawn"), "{html}");
-    assert!(html.contains("Unrecognized consent policy: Beta Terms · Version unavailable"), "{html}");
-    assert!(html.contains("Recorded Oct 1, 2026") && html.contains("· Withdrawn Oct 5, 2026"), "the moments: {html}");
+    assert!(shown.contains("Beta Terms Replaced Agreed on Oct 1, 2026"), "a policy the page does not know: {shown}");
+    assert!(!shown.contains("Version 1.0"), "a version that means nothing to the reader is left out: {shown}");
+    assert!(html.contains(r#"href="http://localhost:7753/terms">Read the current policy</a>"#), "{html}");
     assert!(html.contains(r#"commandfor="withdraw-consent-dialog-cns_terms""#), "{html}");
     assert!(html.contains(r#"commandfor="withdraw-consent-dialog-cns_seller""#), "{html}");
     assert!(
         !html.contains("withdraw-consent-dialog-cns_privacy_old") && !html.contains("withdraw-consent-dialog-cns_odd"),
         "only a current, recorded one: {html}"
     );
-    assert!(html.contains("Withdraw Terms of Service consent?"), "{html}");
+    assert!(shown.contains("Withdraw from the Terms of Service?"), "{shown}");
     let mut req = get(CONSENTS, Some("buyer"));
     req.headers_mut().insert(header::ACCEPT, "application/json".parse().unwrap());
     let (_, _, body) = pilot.send(req).await;
@@ -23086,7 +23145,7 @@ const LINK_API: &str = "/api/auth/invitations/acceptance-link/request";
 const REPLAYED: &str = "55555555-5555-4555-8555-555555555555";
 
 /// The account `acc_seller`'s team, as Identity lists it to a member: its owner, a revoked packer
-/// with no display name, and a pending and a cancelled invitation. A read that waits for 45 is still catching up. A write's attempt decides an answer as
+/// with no display name, a manager, and a pending and a cancelled invitation. A read that waits for 45 is still catching up. A write's attempt decides an answer as
 /// a security write's does (`NO_RECORD`, `APPLIED_BEFORE`, `CHECK_DOWN` are `indeterminate`;
 /// `REPLAYED` was recorded before). An invite to `taken@` is a conflict, to `bad@` is refused; a
 /// role change of the owner to `viewer` is refused as the last owner. The acceptance link answers
@@ -23160,12 +23219,21 @@ fn team_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Opti
                         "active",
                     ),
                     member("mbr_packer", "usr_packer", None, "packer@chasesets.test", "acc_seller", "fulfillment", "revoked"),
+                    member(
+                        "mbr_manager",
+                        "usr_manager",
+                        Some("Synthetic Manager"),
+                        "manager@chasesets.test",
+                        "acc_seller",
+                        "manager",
+                        "active",
+                    ),
                 ];
-                Json(json!({ "items": items, "total": 2, "count": 2 })).into_response()
+                Json(json!({ "items": items, "total": 3, "count": 3 })).into_response()
             }
             _ if matches!(attempt, NO_RECORD | APPLIED_BEFORE | CHECK_DOWN) => indeterminate(),
             ("PUT", "/mbr_owner/role") if sent["roleKey"] == "viewer" => {
-                refusal(StatusCode::CONFLICT, "last_owner", "An account must keep at least one active owner.")
+                (StatusCode::CONFLICT, Json(json!({ "outcome": "conflict", "code": "last-active-owner" }))).into_response()
             }
             ("PUT", "/mbr_owner/role" | "/mbr_packer/role") | ("POST", "/mbr_owner/revoke" | "/mbr_packer/reinstate") => {
                 done(rest.split('/').nth(1).unwrap_or_default(), true)
@@ -23248,22 +23316,28 @@ async fn the_team_page_needs_memberships_view_and_its_writes_memberships_manage(
 }
 
 #[tokio::test]
-async fn the_team_page_shows_only_the_accounts_members_and_invitations() {
+async fn the_team_page_shows_the_people_their_roles_and_the_invitations() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(TEAM, Some("teamer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let calls: Vec<String> = pilot.stand.calls.lock().unwrap().iter().map(|c| c.path.clone()).collect();
     assert!(calls.iter().any(|c| c == "/api/identity/memberships"), "Identity scopes the list itself: {calls:?}");
     assert!(calls.iter().any(|c| c == "/api/identity/invitations"), "{calls:?}");
-    assert!(html.contains("Synthetic Seller") && html.contains("Owner · Active"), "{html}");
-    assert!(html.contains("packer@chasesets.test") && html.contains("Fulfillment · Revoked"), "no name: the email: {html}");
-    assert!(html.contains("new@chasesets.test") && html.contains("Viewer invitation · Pending"), "{html}");
-    assert!(html.contains("Manager invitation · Cancelled"), "{html}");
-    // Recorded pending but past its expiry: shown as expired, not resent, and still cancellable.
-    assert!(html.contains("late@chasesets.test") && html.contains("Viewer invitation · Expired"), "{html}");
+    let shown = text(&html);
+    assert!(shown.contains("Synthetic Seller Owner You seller@chasesets.test Can do everything"), "{shown}");
+    assert!(shown.contains("Synthetic Manager Manager manager@chasesets.test Runs the shop"), "{shown}");
+    assert!(shown.contains("packer@chasesets.test Fulfillment Add back"), "removed, with no name: the email: {shown}");
+    assert!(shown.contains("new@chasesets.test Viewer Invited The link works until Nov 4, 2099."), "{shown}");
+    assert!(shown.contains("old@chasesets.test Cancelled"), "{shown}");
+    // Recorded pending but past its expiry: shown as expired, not sent again, and still cancellable.
+    assert!(shown.contains("late@chasesets.test Viewer Expired The link stopped working."), "{shown}");
     assert!(html.contains(r#"commandfor="cancel-invitation-dialog-ivt_lapsed""#), "{html}");
-    // The owner may be revoked (behind its dialog), the packer reinstated; only a pending invitation is resent or cancelled.
-    assert!(html.contains(r#"commandfor="revoke-member-dialog-mbr_owner""#), "{html}");
+    // The one owner stays as they are, the manager may be removed (behind a dialog) and the packer added
+    // back; only a pending invitation is sent again or cancelled.
+    assert!(shown.contains("An account needs at least one owner."), "{shown}");
+    assert!(!html.contains("revoke-member-dialog-mbr_owner"), "{html}");
+    assert!(html.contains(r#"command="show-modal" commandfor="revoke-member-dialog-mbr_manager""#), "{html}");
+    assert!(shown.contains("Remove Synthetic Manager?"), "{shown}");
     assert!(html.contains(r#"<input type="hidden" name="intent" value="reinstate"><input type="hidden" name="membership_id" value="mbr_packer">"#), "{html}");
     assert!(
         html.contains(r#"commandfor="cancel-invitation-dialog-ivt_pending""#)
@@ -23274,17 +23348,30 @@ async fn the_team_page_shows_only_the_accounts_members_and_invitations() {
         r#"<input type="hidden" name="intent" value="resend-invitation"><input type="hidden" name="invitation_id" value="#;
     assert_eq!(html.matches(resend).count(), 1, "{html}");
     assert!(html.contains(&format!(r#"{resend}"ivt_pending">"#)), "{html}");
-    assert!(
-        html.contains("Revoke Synthetic Seller&#39;s membership?") || html.contains("Revoke Synthetic Seller's membership?"),
-        "{html}"
-    );
     let mut req = get(TEAM, Some("teamer"));
     req.headers_mut().insert(header::ACCEPT, "application/json".parse().unwrap());
     let (_, _, body) = pilot.send(req).await;
     let body: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(body["data"]["memberships"].as_array().map(Vec::len), Some(2), "{body}");
+    assert_eq!(body["data"]["memberships"].as_array().map(Vec::len), Some(3), "{body}");
     assert_eq!(body["data"]["invitations"].as_array().map(Vec::len), Some(3), "{body}");
     assert_eq!(body["data"]["invitations"][2]["lapsed"], json!(true), "{body}");
+
+    let (_, _, html) = pilot.send(get(TEAM, Some("team_reader"))).await;
+    assert!(html.contains("Synthetic Manager") && !html.contains(r#"action="/account/team""#), "who may only read it: {html}");
+}
+
+#[tokio::test]
+async fn a_manager_is_not_offered_what_only_an_owner_may_do() {
+    let pilot = Pilot::new().await;
+    let owner = r#"<option value="owner""#;
+    let (_, _, html) = pilot.send(get(TEAM, Some("teamer"))).await;
+    assert!(html.contains(owner), "someone who may give any role: {html}");
+    let (status, _, html) = pilot.send(get(TEAM, Some("team_manager"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(!html.contains(owner) && html.contains(r#"<option value="manager""#), "a manager gives no role above theirs: {html}");
+    assert!(!text(&html).contains("An account needs at least one owner."), "and changes no owner: {}", text(&html));
+    assert!(html.contains("revoke-member-dialog-mbr_manager"), "they may leave: {html}");
+    assert!(text(&html).contains("Someone else on the team has to add you back."), "{}", text(&html));
 }
 
 #[tokio::test]
@@ -23334,11 +23421,14 @@ async fn an_invite_sends_its_attempt_then_asks_auth_for_the_link_and_a_replay_do
     let (_, _, html) = pilot.send(get(&to, Some("teamer"))).await;
     assert!(html.contains("Invitation saved but not emailed"), "{html}");
     assert!(
-        html.contains("The invitation could not be emailed. Use Resend on it once it appears below."),
+        html.contains("We couldn&#39;t email the invitation. Choose Send again on it once it appears below."),
         "not listed yet: {html}"
     );
     let (_, _, html) = pilot.send(get(&format!("{TEAM}?unsent=ivt_pending"), Some("teamer"))).await;
-    assert!(html.contains("The invitation to new@chasesets.test could not be emailed. Use Resend to email it."), "{html}");
+    assert!(
+        html.contains("We couldn&#39;t email the invitation to new@chasesets.test. Choose Send again to email it."),
+        "{html}"
+    );
     let (_, _, html) = pilot.send(get(&format!("{TEAM}?unsent=ivt_gone"), Some("teamer"))).await;
     assert!(!html.contains("Invitation saved but not emailed"), "a cancelled invitation has nothing to send: {html}");
     let (_, _, html) = pilot.send(get(&format!("{TEAM}?unsent=ivt_lapsed"), Some("teamer"))).await;
@@ -23409,7 +23499,7 @@ async fn a_refused_team_write_says_so_and_a_lost_answer_is_asked_about() {
     let body = format!("intent=change-role&attempt={ATTEMPT}&membership_id=mbr_owner&role_key=viewer");
     let (status, _, html) = pilot.send(post(TEAM, "teamer", &body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(html.contains("Nothing was changed"), "{html}");
+    assert!(html.contains("so make someone else an owner first."), "{html}");
     // A refused invite is drawn again with what was typed.
     let body = format!("intent=create-invitation&attempt={ATTEMPT}&email=bad%40chasesets.test&role_key=fulfillment");
     let (status, _, html) = pilot.send(post(TEAM, "teamer", &body, false)).await;
@@ -23431,22 +23521,22 @@ async fn a_refused_team_write_says_so_and_a_lost_answer_is_asked_about() {
     assert_eq!(team_writes(&pilot).len(), before, "nothing sent");
 
     // No answer that says what happened: the lookup settles it, or the page asks again with the form off.
-    let body = format!("intent=revoke&attempt={APPLIED_BEFORE}&membership_id=mbr_owner");
+    let body = format!("intent=revoke&attempt={APPLIED_BEFORE}&membership_id=mbr_manager");
     let (status, headers, _) = pilot.send(post(TEAM, "teamer", &body, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert!(headers["location"].to_str().unwrap().contains(&format!("saved={APPLIED_BEFORE}")), "{headers:?}");
-    let body = format!("intent=revoke&attempt={CHECK_DOWN}&membership_id=mbr_owner");
+    let body = format!("intent=revoke&attempt={CHECK_DOWN}&membership_id=mbr_manager");
     let (_, headers, _) = pilot.send(post(TEAM, "teamer", &body, false)).await;
     let to = headers["location"].to_str().unwrap().to_owned();
-    assert_eq!(to, format!("/account/team?check={CHECK_DOWN}&action=revoke&target=mbr_owner"));
+    assert_eq!(to, format!("/account/team?check={CHECK_DOWN}&action=revoke&target=mbr_manager"));
     let (_, _, html) = pilot.send(get(&to, Some("teamer"))).await;
     assert!(html.contains("We could not confirm your change") && html.contains("Check again"), "{html}");
-    let dialog = html.find(r#"id="revoke-member-dialog-mbr_owner""#).unwrap();
+    let dialog = html.find(r#"id="revoke-member-dialog-mbr_manager""#).unwrap();
     assert!(
         html[dialog..].split("</dialog>").next().unwrap().contains(" disabled>"),
         "the revoke it would repeat is off: {html}"
     );
-    let body = format!("intent=revoke&attempt={NO_RECORD}&membership_id=mbr_owner");
+    let body = format!("intent=revoke&attempt={NO_RECORD}&membership_id=mbr_manager");
     let (status, _, html) = pilot.send(post(TEAM, "teamer", &body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "the lookup has no record of it");
     assert!(text(&html).contains("We can&#39;t find your change. Check this page before you try again."), "{html}");

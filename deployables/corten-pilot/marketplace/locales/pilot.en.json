@@ -2063,7 +2063,7 @@
     "agreements_list": "Agreements",
     "agreements_none": "You haven't agreed to any policies yet.",
     "agreements_pending": "Your agreements are still updating. This page checks again in a moment.",
-    "agreements_other": "Another policy",
+    "agreements_unknown": "Another policy",
     "agreements_agreed": "Agreed",
     "agreements_withdrawn": "Withdrawn",
     "agreements_replaced": "Replaced",
