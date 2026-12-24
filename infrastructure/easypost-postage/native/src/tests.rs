@@ -404,7 +404,13 @@ fn a_service_is_asked_for_by_easyposts_name() {
     }
     let incumbent = include_str!("../../index.ts");
     let table = incumbent.split("const uspsServices").nth(1).unwrap();
-    let table = table.split_once("= {").unwrap().1.split_once("};").unwrap().0;
+    let table = table
+        .split_once("= {")
+        .unwrap()
+        .1
+        .split_once("};")
+        .unwrap()
+        .0;
     let names = table.lines().filter_map(|line| {
         let (asked, name) = line.trim().split_once(": ")?;
         Some((asked, name.trim_end_matches(',').trim_matches('"')))
