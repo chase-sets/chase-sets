@@ -373,7 +373,7 @@ describe("delegated projection wakes", () => {
     expect(await f.dispatch.pass()).toMatchObject({ kind: "applied" });
     expect(f.port.run).toHaveBeenCalledTimes(4);
   });
-  it("keeps the poll cadence, without failures, while caught-up polls skip the host", async () => {
+  it("polls a caught-up group less often, without failures, until it has a fact again", async () => {
     vi.useFakeTimers();
     try {
       const f = selectedProjection({ dispatch: { now: () => 0 } });
@@ -385,13 +385,62 @@ describe("delegated projection wakes", () => {
         workSignalStore: f.store.store,
         pollIntervalMs: 1000,
         onFailure,
+        random: () => 0,
       });
-      await vi.advanceTimersByTimeAsync(10_000);
-      await pump.stop();
+      // At 0, 1, 3, 7, 12 and 17 s: twice as long each time, to five seconds.
+      const polls = () => f.port.attest.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(polls()).toBe(1);
+      for (const [index, seconds] of [1, 2, 4, 5, 5].entries()) {
+        await vi.advanceTimersByTimeAsync(seconds * 1000 - 1);
+        expect(polls()).toBe(index + 1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(polls()).toBe(index + 2);
+      }
       expect(f.port.run).toHaveBeenCalledTimes(1);
-      // Counted as failures, these polls would back off to 1, 2, 4 and 8 s.
-      expect(f.port.attest.mock.calls.length).toBeGreaterThanOrEqual(10);
+      // A new fact is applied at the next poll, and the normal cadence is back.
+      f.state.head = 12n;
+      f.port.run.mockImplementationOnce(async () => f.applied(12n, 3));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(f.port.run).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(polls()).toBe(8);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(polls()).toBe(9);
+      await pump.stop();
       expect(onFailure).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("keeps the poll cadence while passes that apply nothing are still short of the head", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = selectedProjection();
+      f.state.head = 100n;
+      const group = f.group as { getStatus: typeof f.group.getStatus };
+      const getStatus = group.getStatus;
+      group.getStatus = () => {
+        const status = getStatus();
+        return {
+          ...status,
+          subscriptions: status.subscriptions.map((subscription) => ({
+            ...subscription,
+            sourceHeadGlobalPosition: String(f.state.head) as never,
+          })),
+        };
+      };
+      f.port.run.mockImplementation(async () => f.applied(f.state.position + 1n));
+      const pump = startProjectionDispatchPump({
+        dispatch: f.dispatch,
+        workSignalStore: f.store.store,
+        pollIntervalMs: 1000,
+        onFailure: vi.fn(),
+        random: () => 0,
+      });
+      await vi.advanceTimersByTimeAsync(10_500);
+      await pump.stop();
+      expect(f.port.run).toHaveBeenCalledTimes(11);
     } finally {
       vi.useRealTimers();
     }

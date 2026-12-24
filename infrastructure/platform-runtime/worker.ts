@@ -686,6 +686,12 @@ export function createNativeProjectionDispatchRetry(
   };
 }
 
+// Each poll reads the group's checkpoints, writer receipts, source heads and revision,
+// whether or not anything happened, and a worker polls every native group. A group that
+// stays caught up is polled less and less often, down to this. Its first new fact
+// restores the normal cadence, and a wake never waits for a poll.
+const IDLE_POLL_MAX_MS = 5_000;
+
 // This pump owns no lease: the socket host acquires and releases the group. A
 // group that needs recovery is handed to `recover`, which the worker wires to the
 // host's own leased reset and replay (createNativeProjectionDispatchRecovery); a
@@ -699,15 +705,22 @@ export function startProjectionDispatchPump(
     onFailure: (failure: PassFailure) => void;
     recover?: (signal: AbortSignal) => Promise<boolean>;
     onRecovery?: (outcome: "recovered" | "contended" | "failed", error?: unknown) => void;
+    /** Spreads the idle polls of groups that went quiet together; defaults to Math.random. */
+    random?: () => number;
   }>,
 ) {
+  const random = options.random ?? Math.random;
   const record = createCheckpointReadinessRecorder(options.workSignalStore);
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let failures = 0;
+  // Polls in a row that found the group caught up.
+  let idle = 0;
   let current: Promise<void>;
   async function tick() {
     let delay = Math.max(1, options.pollIntervalMs);
+    const quiet = idle;
+    idle = 0;
     let passed = false;
     try {
       const result = await options.dispatch.pass({ signal: controller.signal });
@@ -723,7 +736,17 @@ export function startProjectionDispatchPump(
         );
         failures = 0;
         if (result.processed > 0) delay = 1;
-      } else if (result.kind === "satisfied") failures = 0;
+        // A pass can stop short of the head after facts the group does not read.
+        else if (
+          result.after.snapshot.subscriptions.every(
+            (status) => BigInt(status.sourceHeadGlobalPosition) <= BigInt(status.lastGlobalPosition),
+          )
+        )
+          idle = quiet + 1;
+      } else if (result.kind === "satisfied") {
+        failures = 0;
+        idle = quiet + 1;
+      }
       // Contended: another owner holds the group or the host's admission. That is not
       // a failure, so the poll keeps its cadence. Groups that fell behind together and
       // backed off here retried in step, and most lost the admission again each time.
@@ -755,6 +778,8 @@ export function startProjectionDispatchPump(
     }
     if (controller.signal.aborted) return;
     if (failures) delay = Math.min(60_000, delay * 2 ** Math.min(6, failures - 1));
+    if (idle > 1)
+      delay = Math.max(delay, Math.min(IDLE_POLL_MAX_MS, delay * 2 ** Math.min(6, idle - 1)) * (1 - random() / 4));
     timer = setTimeout(() => {
       current = tick();
     }, delay);
