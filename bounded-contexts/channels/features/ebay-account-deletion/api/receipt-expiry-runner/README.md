@@ -16,10 +16,13 @@ This crate selects nothing. The worker's native host runs the job when
   pass that did not finish is due again a minute after it began, whether it failed,
   ran out of time or its process was lost, so neither is needed. Each pass takes
   its own cutoff.
-- A pass starts no batch after 10 seconds. A receipt another session holds ends the
-  pass once nothing else can be deleted; the incumbent asks again after a second.
-- A finished pass is due again half an hour after it began, as in the incumbent.
-  Until then a starting worker does not sweep.
+- A pass starts no batch after 10 seconds, and the next one is due a minute after
+  it began. A large backlog therefore takes several times longer than under the
+  incumbent, which deletes without a pause. A receipt another session holds ends
+  the pass once nothing else can be deleted; the incumbent asks again after a
+  second.
+- Once nothing expired is left, the next sweep is due half an hour after the pass
+  that finished began. Until then a starting worker does not sweep.
 - The incumbent logs each finished or incomplete sweep with its count and reason.
   The host reports the pass, and the worker logs its counts, or that it failed.
 
@@ -32,3 +35,6 @@ what was recorded about them and the row count of every table.
 The target role needs SELECT, UPDATE and DELETE on
 `channels_ebay_account_deletion_receipts`. UPDATE is for the row locks; no receipt
 is changed. The completions are deleted by the foreign key, under their owner.
+
+Before the job is turned on, count the receipts already expired on the target. If
+they need more than one pass, let the incumbent finish them first.
