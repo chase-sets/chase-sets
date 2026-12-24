@@ -801,7 +801,9 @@ function hostConnection(path: string | (() => string)) {
         // connect or be written did not run. This process stalling past the host's 2 s
         // limit ends that way: the host has hung up before the line is written.
         socket.once("error", ({ syscall }: NodeJS.ErrnoException) =>
-          fail(syscall === "connect" || (syscall === "write" && !pipe) ? new ProjectionRequestNotRunError() : undefined),
+          fail(
+            syscall === "connect" || (syscall === "write" && !pipe) ? new ProjectionRequestNotRunError() : undefined,
+          ),
         );
         socket.once("close", () => {
           clearTimeout(timer);

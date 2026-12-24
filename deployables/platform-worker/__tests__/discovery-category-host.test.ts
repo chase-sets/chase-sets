@@ -2371,7 +2371,10 @@ describe("Discovery category host admission", () => {
     const { calls, port } = leases();
     const admission = createHostAdmission(port, "worker-a", { unansweredMs: 60_000 });
     let fail!: (error: Error) => void;
-    const search = admittedHostPort(socket(() => new Promise((_, reject) => (fail = reject))), admission);
+    const search = admittedHostPort(
+      socket(() => new Promise((_, reject) => (fail = reject))),
+      admission,
+    );
     const category = admittedHostPort(
       socket(async () => ({ kind: "contended" })),
       admission,

@@ -143,7 +143,8 @@ describe("scheduled job sockets", () => {
     // The host answers so to a line it does not serve, and to one that did not arrive in time.
     expect(await failure((await host(() => "refused\n")).path)).toEqual(notRun);
     // Nothing listens there.
-    const gone = process.platform === "win32" ? "\\\\.\\pipe\\chase-sets-test-none" : join(tmpdir(), "no-such-job.sock");
+    const gone =
+      process.platform === "win32" ? "\\\\.\\pipe\\chase-sets-test-none" : join(tmpdir(), "no-such-job.sock");
     expect(await failure(gone)).toEqual(notRun);
     // An answer that is not one, or none, leaves open whether the job ran.
     for (const reply of ["", "refused", "refused\nrefused\n"])
