@@ -4909,8 +4909,8 @@ async fn the_cart_shows_each_line_the_total_and_the_lower_price_the_api_offers()
         assert!(form.contains(&format!(">{label}</button>")), "{form}");
     }
     assert!(forms.iter().all(|f| !f.contains("data-patch")), "the browser follows each form's redirect to marketplace: {html}");
-    // A line without a picture shows the game-neutral placeholder, not a card back.
-    assert!(html.contains(r#"src="http://localhost:7753/fake-cdn/assets/product-image-placeholder.svg""#), "{html}");
+    // A line without a picture shows the neutral outline, not a card back or another file.
+    assert!(html.contains("data-missing-picture") && !html.contains("product-image-placeholder"), "{html}");
     assert!(!html.contains("<script>"), "the page needs no inline script");
 
     let reads = cart_calls(&pilot);
@@ -8444,7 +8444,7 @@ async fn search_sends_its_terms_and_draws_results_filters_and_load_more() {
     }
     assert!(!read.contains_key("priceMax"), "a price with a leading zero is no price: {read:?}");
     assert_eq!(html.matches(r#"<li id="result-"#).count(), 24);
-    assert_eq!(html.matches(r#"class="search-page__no-image" role="img" aria-label="No image yet""#).count(), 24);
+    assert_eq!(html.matches("data-missing-picture").count(), 24);
     assert!(html.contains("Showing 24 of 30 results in All Categories"), "{html}");
     // A result links to its item with the dimension filter, Buy first when it has listings.
     assert!(html.contains(r#"href="/items/card-1?dimension.dim_grade=chc_10""#), "{html}");
@@ -8785,7 +8785,7 @@ async fn the_home_page_shows_the_featured_categories_and_the_newest_items_until_
         "home shelf links keep Corten prefetch enabled: {html}"
     );
     assert_eq!(html.matches(">View item</a>").count(), 3, "{html}");
-    assert_eq!(html.matches("No image yet").count(), 6, "missing catalog art has an intentional label: {html}");
+    assert_eq!(html.matches("No image yet").count(), 3, "missing catalog art has an intentional label: {html}");
     assert!(html.contains(r#"href="/items/card-1">View item</a>"#), "{html}");
     assert!(!html.contains(r#"href="/items/card-1" data-no-prefetch"#), "home item cards keep Corten prefetch enabled: {html}");
     // The shelf is in place of the results, and the address it stands for is the search's.
@@ -9191,8 +9191,8 @@ async fn an_accounts_page_shows_its_standing_chips_feedback_reviews_and_listings
         html.contains(r#"href="/listings/psa-8">View listing</a>"#) && html.contains(r#"href="/items/charizard">Compare</a>"#),
         "{html}"
     );
-    // Every listing card shows the game-neutral placeholder.
-    assert!(html.contains(r#"src="http://localhost:7753/fake-cdn/assets/product-image-placeholder.svg""#), "{html}");
+    // The account's listings have no pictures to show, so every card has the neutral outline.
+    assert!(html.contains("data-missing-picture") && !html.contains("product-image-placeholder"), "{html}");
 }
 
 #[tokio::test]

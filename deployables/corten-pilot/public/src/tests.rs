@@ -122,7 +122,7 @@ fn presence(path: &str, headers: &HeaderMap, body: &[u8]) -> Response {
     match path {
         "/api/public-presence/policy-values" => Json(policy_values()).into_response(),
         "/api/public-presence/promo-bar-messages" => Json(json!({ "items": [
-            { "id": "a", "title": "Earn 5% toward shipping on all orders.", "description": "Shipping credit stays visible.", "href": "/order-protection", "link_label": "Order protection", "tone": "success" },
+            { "id": "a", "title": "See how orders are protected.", "description": "What happens when a card does not arrive as described.", "href": "/order-protection", "link_label": "Order protection", "tone": "success" },
             { "id": "b", "title": "", "tone": "info" },
             { "id": "c", "title": "See your sales fee before you confirm a listing.", "description": null, "href": null, "link_label": null, "tone": "danger" },
         ] }))
@@ -718,7 +718,7 @@ async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     );
     assert!(page.contains("Join 1200+ collectors and sellers already on the list"), "{page}");
     assert!(
-        page.contains("Earn 5% toward shipping on all orders.")
+        page.contains("See how orders are protected.")
             && page.contains("See your sales fee before you confirm a listing."),
         "{page}"
     );
