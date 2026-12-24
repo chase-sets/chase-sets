@@ -11172,7 +11172,6 @@ pub struct MappingCandidate {
     pub dimension: String,
     pub source_key: String,
     pub target_key: Option<String>,
-    pub confidence_tier: String,
     /// `proposed`, `rejected` or `revoked`.
     pub review_status: String,
 }

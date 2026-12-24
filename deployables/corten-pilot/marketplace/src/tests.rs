@@ -1345,7 +1345,10 @@ fn checkout(stand: &Stand, session: &str, method: &Method, path: &str, body: &st
                 ("delivered", "declined") => "cr_declined",
                 _ => "cr_fresh",
             };
-            Json(json!({ "readiness": snapshot(id, "ready", &[], decision, true) })).into_response()
+            let mut readiness = snapshot(id, "ready", &[], decision, true);
+            // `empty`'s cart has no line of its own.
+            readiness["lineCount"] = json!(if session == "empty" { 0 } else { 2 });
+            Json(json!({ "readiness": readiness })).into_response()
         }
         "/api/marketplace/account/checkout-sessions" if body.contains(r#""entryAttemptKey":"conflict-"#) => refusal(
             StatusCode::CONFLICT,
@@ -26610,6 +26613,7 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
         | "conn_held_session"
         | "conn_held_basis"
         | "conn_held_overflow"
+        | "conn_held_incomplete"
         | "conn_held_multiple"
         | "conn_review"
         | "conn_checking"
@@ -27281,6 +27285,8 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
                 json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "changed", "heldListings": 2, "summary": "2 listings on hold. The connected seller or listing details changed.", "nextAction": "We'll check again automatically.", "reconnectId": null, "reviewListings": false }] })
             } else if id == "conn_held_overflow" {
                 json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "overflow", "heldListings": 100001, "summary": "All automatic TCGplayer inventory changes are paused. Your TCGplayer inventory is over the automatic sync limit of 100,000 listings or a 16 MiB inventory export.", "nextAction": "No action is needed.", "reconnectId": null, "reviewListings": false }] })
+            } else if id == "conn_held_incomplete" {
+                json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "incomplete", "heldListings": 4, "summary": "All automatic TCGplayer inventory changes are paused. Chase Sets couldn't verify all TCGplayer listings.", "nextAction": "No partial inventory will be used. We'll retry automatically.", "reconnectId": null, "reviewListings": false }] })
             } else if id == "conn_held_multiple" {
                 json!({ "kind": "held", "action": "none", "recoveryUrl": null, "holds": [{ "reason": "pending", "heldListings": 3, "summary": "3 listings on hold. TCGplayer has pending quantity changes.", "nextAction": "Review pending changes on TCGplayer.", "reconnectId": null, "reviewListings": false }, { "reason": "invalid", "heldListings": 1, "summary": "1 listing on hold. A listing has an invalid price or quantity.", "nextAction": "Check your listing price and quantity.", "reconnectId": null, "reviewListings": true }] })
             } else if id == "conn_held_review_listings" {
@@ -27548,8 +27554,8 @@ async fn a_connections_publication_shows_its_settings_blocked_listings_and_mappi
     assert!(!html.contains("category-unmapped") && !html.contains("a-later-reason") && !words.contains("lst_9"), "{html}");
     assert!(html.contains(r#"href="/account/listings/lst_9""#), "a held back listing opens: {html}");
     assert!(html.contains("<summary>More options</summary>") && !words.contains("Start syncing"), "{html}");
-    assert!(words.contains("Mapping results are incomplete More candidates than one page."), "{words}");
-    assert!(words.contains("Holo Rare category · proposed · low") && words.contains("Promo category · revoked · low"), "{words}");
+    assert!(words.contains("This list may be incomplete More candidates than one page."), "{words}");
+    assert!(words.contains("Holo Rare Category · needs a match") && words.contains("Promo Category · match removed"), "{words}");
     assert_eq!(html.matches(r#"value="revoke""#).count(), 1, "a revoked mapping has no Revoke: {html}");
     assert!(html.contains(r#"href="/account/channels/publication/conn_active?cursor=m2""#), "the next mappings: {html}");
     assert!(forms_on(&html), "a manager's forms are on: {html}");
@@ -27681,7 +27687,7 @@ async fn syncing_a_channel_starts_with_one_choice_that_says_what_it_does() {
         "on this channel follow",
         "Sync settings",
         "Not syncing",
-        "Mapping review",
+        "Details to match",
         "category IDs",
         "This connection is not active",
     ] {
@@ -27740,7 +27746,7 @@ async fn a_syncing_channel_shows_only_the_settings_that_apply_and_keeps_the_rest
     // This channel shows no text of the listing's: nothing to fill in, and what is stored goes back.
     assert!(!words.contains("Title prefix") && !words.contains("Description footer"), "{words}");
     assert!(html.contains(r#"<input type="hidden" name="titlePrefix" value="[CS] ">"#), "{html}");
-    for nothing in ["Not syncing", "Mapping review", "No category is allowed", "Start syncing"] {
+    for nothing in ["Not syncing", "Details to match", "No category is allowed", "Start syncing"] {
         assert!(!words.contains(nothing), "{nothing}: {words}");
     }
     // No category at all is said, and saving the form as it is turns it into every category.
@@ -27920,7 +27926,7 @@ async fn channels_lists_the_connections_by_status_and_page_and_shows_a_connectio
     let words = text(&html);
     for expected in [
         "Channel sync",
-        "TCGplayer Active Not started 2 mappings to review",
+        "TCGplayer Active Not started 2 details to match",
         "TCGplayer Active Syncing Sync settings",
         "eBay Active Not available yet Sync settings",
     ] {
@@ -29523,8 +29529,8 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
     assert!(html.contains(r#"action="/account/channels/conn_active?do=ingest" enctype="multipart/form-data""#), "{html}");
     assert!(words.contains("Send Staged export") && !words.contains("Send Live export"), "Channels' actions only: {words}");
     assert!(
-        words.contains("Staged: changes were proven")
-            && words.contains("A Staged read checks at most 100,000 listings or a 16 MiB inventory export"),
+        words.contains("Your changes are in TCGplayer Staged")
+            && words.contains("Automatic sync can check up to 100,000 listings, or an export of up to 16 MB"),
         "{words}"
     );
     assert!(!html.contains(r#"value="compose""#) && !html.contains(r#"value="release""#));
@@ -29800,20 +29806,26 @@ async fn a_manual_sync_says_what_to_do_at_each_step_and_why_a_file_was_refused()
 async fn seller_sync_states_are_plain_and_have_one_recovery_action_each() {
     let pilot = Pilot::new().await;
     for (id, title, action, href) in [
-        ("conn_held_signin", "Held: TCGplayer needs you to sign in", "Open TCGplayer", "https://seller-portal.example/"),
+        ("conn_held_signin", "Sign in to TCGplayer to keep syncing", "Open TCGplayer", "https://seller-portal.example/"),
         (
             "conn_held_session",
-            "Held: reconnect the TCGplayer connector",
-            "Reconnect connector",
+            "Reconnect the Chase Sets extension to keep syncing",
+            "Reconnect extension",
             "/account/channels/conn_reconnect",
         ),
-        ("conn_held_basis", "Held: your Staged inventory changed", "", ""),
-        ("conn_held_overflow", "Held: inventory is over the safe limit", "", ""),
-        ("conn_held_multiple", "Held: automatic inventory sync is waiting", "", ""),
-        ("conn_held_review_listings", "Held: automatic inventory sync is waiting", "Review listings", "/account/listings"),
-        ("conn_review", "Held: TCGplayer hasn&#39;t confirmed a change", "Open TCGplayer", "https://seller-portal.example/"),
-        ("conn_checking", "Held: TCGplayer hasn&#39;t confirmed a change", "", ""),
-        ("conn_moving_live", "Moving to Live: your Staged changes were proven", "", ""),
+        ("conn_held_basis", "Some listings are waiting because your TCGplayer account or listing details changed", "", ""),
+        ("conn_held_overflow", "Your inventory is too large to sync automatically", "", ""),
+        ("conn_held_incomplete", "Automatic TCGplayer sync is paused", "", ""),
+        ("conn_held_multiple", "Some listings are waiting to sync", "", ""),
+        ("conn_held_review_listings", "Some listings are waiting to sync", "Review listings", "/account/listings"),
+        (
+            "conn_review",
+            "Some listings are waiting for TCGplayer to confirm a change",
+            "Open TCGplayer",
+            "https://seller-portal.example/",
+        ),
+        ("conn_checking", "Some listings are waiting for TCGplayer to confirm a change", "", ""),
+        ("conn_moving_live", "Your changes are moving to TCGplayer Live", "", ""),
     ] {
         let (status, _, html) = pilot.send(get(&format!("/account/channels/{id}"), Some("channeler"))).await;
         assert_eq!(status, StatusCode::OK, "{id}: {html}");
@@ -29891,13 +29903,15 @@ async fn checkout_start_shows_the_listing_and_continue_for_an_account_and_sign_i
     let (status, _, html) = pilot.send(get(START_LISTING, Some("buyer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Secure checkout"), "{page}");
+    assert!(html.contains("Start checkout</h1>"), "{html}");
+    assert!(page.contains("You aren’t charged on this page."), "{page}");
     assert!(page.contains("Charizard Base Set 4/102"), "{page}");
     assert!(page.contains("$389.00"), "{page}");
     assert!(page.contains("Card Vault"), "{page}");
     assert!(html.contains(r#"<meta name="robots" content="noindex" data-corten-head>"#), "{html}");
     // Continue posts the entry to the page's own address, with a key that starts it once.
-    assert!(page.contains("Account checkout"), "{page}");
+    assert!(page.contains("Continue to checkout"), "{page}");
+    assert!(!page.contains("Continue as a guest") && !html.contains(r#"href="/sign-in?"#), "an account just continues: {page}");
     assert!(html.contains(r#"method="post" action="/checkout/buy/readiness?source=buy-now&amp;listingId=lst_vault"#), "{html}");
     assert!(html.contains(r#"name="entryAttemptKey" value="chkentry_"#), "{html}");
     assert!(html.contains(r#"name="listingId" value="lst_vault""#), "{html}");
@@ -29907,8 +29921,55 @@ async fn checkout_start_shows_the_listing_and_continue_for_an_account_and_sign_i
     let (status, _, html) = pilot.send(get(START_LISTING, None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
+    // A visitor chooses: the same form as a guest, or an account.
+    assert!(html.contains("How would you like to check out?</h1>"), "{html}");
     assert!(!page.contains("Continue to checkout"), "a visitor has no account checkout: {page}");
+    assert!(page.contains("Continue as a guest"), "{page}");
+    assert!(html.contains(r#"method="post" action="/checkout/buy/readiness?source=buy-now&amp;listingId=lst_vault"#), "{html}");
+    assert!(html.contains(r#"name="entryAttemptKey" value="chkentry_"#), "{html}");
     assert!(html.contains(r#"href="/sign-in?"#), "{html}");
+}
+
+#[tokio::test]
+async fn checkout_start_asks_for_an_account_for_an_offer_and_offers_no_checkout_of_an_empty_cart() {
+    let pilot = Pilot::new().await;
+    let offer = "/checkout/buy/readiness?source=offer-intent&productId=prd_vault&itemTitle=Charizard&quantity=2\
+                 &offerPriceAmount=24.50&offerPriceCurrencyCode=USD";
+    let (status, _, html) = pilot.send(get(offer, Some("buyer"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(html.contains("Make your offer</h1>"), "{html}");
+    assert!(page.contains("You pay only if a seller accepts and you complete checkout."), "{page}");
+    assert!(page.contains("Your offer, each $24.50") && page.contains("Quantity 2"), "{page}");
+    assert!(html.contains(r#"name="source" value="offer-intent""#), "it continues: {html}");
+
+    // A visitor, and a guest checkout already running, need an account first; neither can send one.
+    // Checkout knows a guest by role as well as by permission.
+    let guest = pilot.send(as_guest(Method::GET, offer, "")).await;
+    let by_role = pilot.send(get(offer, Some("guest_role"))).await;
+    for (status, _, html) in [pilot.send(get(offer, None)).await, guest, by_role] {
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(html.contains("Sign in to make your offer</h1>"), "{html}");
+        assert!(html.contains(r#"href="/register?returnTo="#) && !html.contains("entryAttemptKey"), "{html}");
+        assert!(!text(&html).contains("Continue as a guest"), "{html}");
+    }
+    let key = "entryAttemptKey=chkentry_01JBXQ5V7Z3N4M8K2R6T9OFFER";
+    for request in [as_guest(Method::POST, offer, key), post(offer, "guest_role", key, false)] {
+        let (status, _, html) = pilot.send(request).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{html}");
+        assert!(text(&html).contains("Sign in required"), "{html}");
+        assert!(entry_calls(&pilot).0.is_empty(), "nothing was sent for a guest's offer");
+    }
+
+    // A buyer whose cart is empty is told so, with no form to check it out.
+    for session in [None, Some("empty")] {
+        let (status, _, html) = pilot.send(get("/checkout/buy/readiness", session)).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(text(&html).contains("Your Buy Cart is empty"), "{html}");
+        assert!(!html.contains("entryAttemptKey") && !text(&html).contains("Continue as a guest"), "{html}");
+    }
+    let (_, _, html) = pilot.send(get("/checkout/buy/readiness", None)).await;
+    assert!(text(&html).contains("Items you saved to your account show up after you sign in."), "{html}");
 }
 
 #[tokio::test]
@@ -29935,12 +29996,22 @@ async fn checkout_start_for_the_cart_reads_its_readiness_and_a_refusal_shows_its
     let (status, _, html) = pilot.send(get("/checkout/buy/readiness", Some("buyer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(r#"name="source" value="cart""#), "{html}");
+    assert!(text(&html).contains("2 items"), "{html}");
+    // Items added before signing in are still in the browser's guest cart, so it is read as well.
+    let mut carried = get("/checkout/buy/readiness", Some("buyer"));
+    let cookies = format!("{}; chase_sets_anonymous_cart=anon_full", carried.headers()[header::COOKIE].to_str().unwrap());
+    carried.headers_mut().insert(header::COOKIE, cookies.parse().unwrap());
+    pilot.send(carried).await;
+    let read = pilot.stand.calls.lock().unwrap().iter().rfind(|c| c.path.ends_with("/cart/readiness")).cloned().unwrap();
+    assert_eq!(read.headers["x-checkout-anonymous-cart-id"], "anon_full");
     // A cart that changed since its readiness: the API's refusal is the page's recovery.
     let (status, _, html) = pilot.send(post("/checkout/buy/readiness", "blocked", "source=cart", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     let page = text(&html);
     assert!(page.contains("Checkout needs attention"), "{page}");
     assert!(html.contains(r#"href="/account/cart""#), "{html}");
+    // How many items the cart holds was not read, so the page does not say.
+    assert!(!page.contains("1 item"), "{page}");
 }
 
 #[tokio::test]
@@ -30017,8 +30088,7 @@ async fn checkout_start_an_entry_no_lookup_can_show_pauses_continue_and_sends_no
     let (status, _, html) = pilot.send(post(START_LISTING, "buyer", body, false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(text(&html).contains("We could not confirm whether your checkout started."), "{html}");
-    assert!(html.contains(r#"id="checkout-start-entry-result""#), "{html}");
-    assert!(html.contains(r#"checkout-start-page__large" disabled>"#), "Continue is off: {html}");
+    assert!(html.contains(r#"checkout-start-page__wide" disabled>"#), "Continue is off: {html}");
     let (sent, looked) = entry_calls(&pilot);
     assert_eq!((sent.len(), looked.len()), (1, 1), "sent once, looked up once");
 
