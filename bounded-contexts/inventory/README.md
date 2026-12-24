@@ -96,7 +96,7 @@ The producer registry is closed and owned here:
 - Operator adjustments choose `damaged`, `lost`, `found`, or `correction`.
 - Honor Offline reductions use `sold-offline`.
 - External Channel Sale reductions use the producer-only `sold-external-channel`.
-- Listing-stock top-ups and positive additive imports use `intake`.
+- Cards counted in together, listing-stock top-ups and positive additive imports use `intake`.
 - Replace imports and negative additive imports use `correction`.
 - Restocked return decisions use `return-restocked`.
 - Inventory seed corrections use `correction`.

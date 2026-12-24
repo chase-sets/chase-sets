@@ -382,6 +382,7 @@
     "bounded-contexts/inventory/features/inventory-items/read-model/ledger-projection.ts",
     "bounded-contexts/inventory/features/inventory-items/read-model/projection.ts",
     "bounded-contexts/inventory/features/inventory-items/read-model/queries.ts",
+    "bounded-contexts/inventory/features/inventory-items/read-model/stock-intake-queries.ts",
     "bounded-contexts/inventory/features/recovered-items/read-model/projection.ts",
     "bounded-contexts/inventory/features/recovered-items/read-model/queries.ts",
     "bounded-contexts/inventory/features/reservations/read-model/projection.ts",
@@ -657,7 +658,7 @@
   ],
   "unprovableForm": ["infrastructure/platform-runtime/realtime-stream-limiter.ts"],
   "unresolvedMemberRoots": {
-    "count": 296,
+    "count": 297,
     "fileCounts": {
       "bounded-contexts/auth/features/sessions/api/route.ts": 1,
       "bounded-contexts/auth/support/ucp-support/connector-oauth.ts": 1,
@@ -720,6 +721,7 @@
       "bounded-contexts/inventory/features/import-batches/api/ledger-route.ts": 3,
       "bounded-contexts/inventory/features/import-batches/api/route.ts": 4,
       "bounded-contexts/inventory/features/inventory-items/api/route.ts": 2,
+      "bounded-contexts/inventory/features/inventory-items/api/stock-intake-route.ts": 1,
       "bounded-contexts/inventory/features/recovered-items/api/route.ts": 3,
       "bounded-contexts/inventory/features/restock-decisions/api/route.ts": 2,
       "bounded-contexts/inventory/features/storage-locations/api/route.ts": 2,

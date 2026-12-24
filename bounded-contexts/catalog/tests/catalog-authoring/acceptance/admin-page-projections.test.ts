@@ -1,10 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createTestDatabaseSnapshot,
+  type TestDatabaseSnapshot,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import {
   bootstrapContextDatabase,
@@ -23,7 +20,6 @@ import { buildCatalogAdminCatalogItemProjectionHandlers } from "../../../feature
 import { buildDimensionProjectionHandlers } from "../../../features/dimensions/read-model/projection";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
-const catalogContextNames = ["catalog"] as const;
 
 function requireDatabaseBaseUrl(): string {
   if (!databaseBaseUrl) {
@@ -54,6 +50,7 @@ function l10n(en: string, values: Record<string, string> = {}) {
   };
 }
 
+let snapshot: TestDatabaseSnapshot | undefined;
 let pool: PgTransactionalPool;
 let services: CatalogServices;
 let app: ReturnType<typeof buildCatalogAuthoringTestApp>;
@@ -130,19 +127,16 @@ async function expectAdminItemPages(
 
 describe("Admin page projections", () => {
   beforeAll(async () => {
-    const databaseUrls = createMultiContextTestDatabaseUrls(
+    snapshot = await createTestDatabaseSnapshot(
       requireDatabaseBaseUrl(),
-      catalogContextNames,
+      "catalog",
       "catalog_authoring_acceptance",
+      (fresh) => bootstrapContextDatabase(catalogModule, fresh),
     );
-    await ensureMultiContextTestDatabases(requireDatabaseBaseUrl(), databaseUrls);
-    const pools = createMultiContextTestPools(databaseUrls);
-    pool = pools.catalog;
   });
 
   beforeEach(async () => {
-    await resetMultiContextTestSchemas({ catalog: pool });
-    await bootstrapContextDatabase(catalogModule, pool);
+    pool = await snapshot!.restore();
     services = createCatalogServices(pool);
     // The Product Measure reaction waits while no profile exists. No item here uses this Blueprint.
     await services.productMeasures.upsertProfile({
@@ -171,7 +165,7 @@ describe("Admin page projections", () => {
   });
 
   afterAll(async () => {
-    await closeMultiContextTestPools({ catalog: pool });
+    await snapshot?.close();
   });
 
   it("serves inline page DTOs and fans out referenced name changes", async () => {

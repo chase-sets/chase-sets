@@ -98,6 +98,10 @@ export function recoverInventoryItems(raw: InventoryItemServices, mutations: Mut
       mutations.execute("item-adjust", params.itemId, params.accountId, params, context, () =>
         raw.adjustItem(params, context),
       ),
+    intakeStock: (params, context) =>
+      mutations.execute("stock-intake", "draft", params.accountId, params, context, () =>
+        raw.intakeStock(params, context),
+      ),
     ensureListingStock: (params, context) =>
       mutations.execute("listing-stock-ensure", "listing-stock", params.accountId, params, context, () =>
         raw.ensureListingStock(params, context),
