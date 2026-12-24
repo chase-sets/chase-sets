@@ -729,8 +729,8 @@ const JOB_RAN = new RegExp(
     "((?: [a-z][A-Za-z]{0,25}Amount:-?\\d{1,12}\\.\\d{2}){0,4})\n$",
   "u",
 );
-// A pass that names eight failed items and four amounts.
-const JOB_REPLY_LIMIT = 2048;
+// The longest pass the pattern admits: eight failed items and four amounts.
+const JOB_REPLY_LIMIT = 2560;
 
 function parseJobReply(frame: string): JobReply {
   if (frame === "not-due\n") return { kind: "not-due" };

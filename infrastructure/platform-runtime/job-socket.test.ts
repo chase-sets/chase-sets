@@ -141,12 +141,17 @@ describe("scheduled job sockets", () => {
         { item: "a.b", code: "no-recipient" },
       ],
     });
-    const longest = ` ${"a".repeat(96)}=ses-refused-429-${"b".repeat(64)}`.repeat(8);
-    await expect(run(`ran 9 0 0${longest}\n`)).resolves.toMatchObject({ kind: "ran", due: 9 });
     const eight = Array.from({ length: 8 }, (_, i) => ` ${"a".repeat(95)}${i}=57014`).join("");
     await expect(run(`ran 9 0 0${eight}\n`)).resolves.toMatchObject({ kind: "ran", due: 9, ran: 0 });
     const four = ["a", "b", "c", "d"].map((name) => ` ${name.repeat(26)}Amount:-999999999999.99`).join("");
     await expect(run(`ran 9 0 0${eight}${four}\n`)).resolves.toMatchObject({ kind: "ran", due: 9 });
+    // The longest reply the pattern admits fits the limit.
+    const words = ["a", "b", "c", "d"].map((word) => word.repeat(20)).join("-");
+    const longest = ` ${"a".repeat(96)}=${words}-429-${"b".repeat(64)}`.repeat(8);
+    await expect(run(`ran 999999999 999999991 999999991${longest}${four}\n`)).resolves.toMatchObject({
+      kind: "ran",
+      due: 999_999_999,
+    });
     for (const bad of [
       "",
       "ran 1 1 1",

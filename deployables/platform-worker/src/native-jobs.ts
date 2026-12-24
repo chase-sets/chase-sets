@@ -13,7 +13,9 @@ import type { MobileMessagingConfig, NotificationEmailConfig } from "@chase-sets
  * for something wrong acts only when it finds it, so its pass is then a warning.
  *
  * Both runtimes take the same lease and claim the same schedule row, so while a
- * job moves between them only one runs it for each interval.
+ * job moves between them only one runs it for each interval. A notification
+ * dispatcher is the exception: its TypeScript runner takes neither, and each
+ * delivery is claimed in the outbox instead.
  */
 /** One context's `<context>.notification-dispatcher`: sends what its outbox holds. */
 function notificationDispatcher<
@@ -25,8 +27,10 @@ function notificationDispatcher<
     // The feed with its preferences, and the cases follow-ups are about.
     furtherContextNames: Object.freeze(furtherContextNames ?? ["notifications", "customer-feedback"]) as Further,
     intervalMs: 1_000,
+    // A pending row out of attempts is one the claim never takes, so it must not ask for a pass.
     pendingSql:
-      "SELECT 1 FROM notification_outbox WHERE (status = 'pending' AND next_attempt_at <= clock_timestamp())" +
+      "SELECT 1 FROM notification_outbox WHERE (status = 'pending' AND next_attempt_at <= clock_timestamp()" +
+      " AND attempt_count < max_attempts)" +
       " OR (status = 'sending' AND claimed_until <= clock_timestamp()) LIMIT 1",
     sends: true,
   });
