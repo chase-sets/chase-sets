@@ -475,6 +475,9 @@ fn Summary<'a>(t: SellerListingMsg, p: Pilot, listing: &'a SellerListing) -> imp
     let code = l.ship_from_code.as_deref().filter(|code| !code.trim().is_empty());
     let fees = terms(p, l.terms_agreement_id.as_deref(), l.terms_schedule_id.as_deref());
     let set = l.terms_resolved_at.as_deref().map(|at| when(t, at));
+    let net = money(t, l.seller_net_unit_amount.as_deref(), currency);
+    // What a sale pays is explained only once there is an amount to explain.
+    let priced = net.is_some();
     html! {
         <section class={Panel} aria-labelledby="listing-summary">
             <h2 id="listing-summary" class={PartTitle}>{p.listing_page_summary()}</h2>
@@ -492,12 +495,14 @@ fn Summary<'a>(t: SellerListingMsg, p: Pilot, listing: &'a SellerListing) -> imp
                 <div class={Total}>
                     <dt>{p.listing_page_you_get()}</dt>
                     <dd>
-                        <strong>{or_not_set(money(t, l.seller_net_unit_amount.as_deref(), currency))}</strong>
-                        <span class={Note}>{p.listing_page_you_get_basis()}</span>
+                        <strong>{or_not_set(net)}</strong>
+                        if priced {
+                            <span class={Note}>{p.listing_page_you_get_basis()}</span>
+                        }
                     </dd>
                 </div>
             </dl>
-            if let Some(contribution) = &contribution {
+            if let Some(contribution) = contribution.as_deref().filter(|_| priced) {
                 <p class={Hint}>{contribution}</p>
             }
             <dl class={(Facts, Rest)}>

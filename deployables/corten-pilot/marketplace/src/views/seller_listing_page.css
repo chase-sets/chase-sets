@@ -132,6 +132,7 @@
 .total dt {
   color: var(--color-text);
   font-weight: 600;
+  white-space: nowrap;
 }
 .total strong {
   font: 600 1.375rem/1.3 var(--font-display);

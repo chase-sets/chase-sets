@@ -14283,6 +14283,8 @@ async fn a_listing_that_is_paused_withdrawn_or_incomplete_says_what_can_be_done_
     assert!(page.contains("Set a price and currency We need a shipping size for this product."), "{page}");
     assert!(html.contains(r##"<a href="#price-form">Set a price and currency</a>"##), "{html}");
     assert!(page.contains("This older listing has an amount but no currency."), "{page}");
+    // With no price there is nothing to explain about what a sale pays.
+    assert!(page.contains("You get Not set For sale"), "{page}");
     assert!(!page.contains("Publish listing"), "{page}");
     // Someone who may only read sees the listing, no form and who can change it.
     let html = read("lst_active", "lookout").await;
