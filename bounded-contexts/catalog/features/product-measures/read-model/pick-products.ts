@@ -39,18 +39,46 @@ export async function readChannelPickProducts(
     ...(bySku.length ? await readBySku(db, bySku) : []),
     ...(byProduct.length ? await readByProduct(db, byProduct) : []).map((row) => {
       const link = linkOf(row);
-      // TCGplayer gives a sealed product a printing too, but it says nothing about a box.
-      return link ? { ...row, printing: row.condition ? link.printing : "", language: link.language } : row;
+      // A sealed product is given a printing too, but it says nothing about a box.
+      const printing = row.condition ? (link?.printing ?? row.printing) : "";
+      return { ...row, printing, language: link?.language ?? row.language };
     }),
   ];
+  const cards = await readSetsAndNumbers(db, [...new Set(rows.map((row) => row.catalogItemId))]);
   return rows.map((row) => ({
     ...row,
+    setName: cards.get(row.catalogItemId)?.setName ?? null,
+    number: cards.get(row.catalogItemId)?.number ?? null,
     imageUrl:
       row.imageUrl &&
       /^(?:https:\/\/assets\.(?:(?:staging|preview)\.)?chasesets\.com\/|\/fake-cdn\/)/.test(row.imageUrl)
         ? row.imageUrl
         : null,
   }));
+}
+
+/** The set each item came in and its number there. Null when Catalog has none, as with a sealed product's number. */
+async function readSetsAndNumbers(db: PgQueryable, catalogItemIds: readonly string[]) {
+  if (!catalogItemIds.length) return new Map<string, { setName: string | null; number: string | null }>();
+  const { cardNumber, set, expansion } = catalogSeedIds.fields;
+  const { rows } = await db.query<{ catalogItemId: string; setName: string | null; number: string | null }>(
+    `SELECT item.catalog_item_id AS "catalogItemId",released.name AS "setName",card.number
+     FROM catalog_items item
+     LEFT JOIN LATERAL (
+       SELECT nullif(btrim(field->>'value'),'') AS number FROM jsonb_array_elements(item.field_values) AS field
+       WHERE field->>'fieldId'=$2 LIMIT 1
+     ) card ON true
+     LEFT JOIN LATERAL (
+       SELECT nullif(btrim(reference.name),'') AS name FROM jsonb_array_elements(item.field_values) AS field
+       JOIN catalog_reference_records reference ON reference.reference_record_id=
+         coalesce(field->'value'->>'referenceId',field->'value'->>'reference_record_id')
+       WHERE field->>'fieldId'=ANY($3::text[])
+       ORDER BY array_position($3::text[],field->>'fieldId') LIMIT 1
+     ) released ON true
+     WHERE item.catalog_item_id=ANY($1::text[])`,
+    [catalogItemIds, cardNumber, [set, expansion]],
+  );
+  return new Map(rows.map((row) => [row.catalogItemId, row]));
 }
 
 const languageNames = new Intl.DisplayNames(["en"], { type: "language", fallback: "code" });

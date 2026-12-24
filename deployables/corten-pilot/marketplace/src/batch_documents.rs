@@ -56,6 +56,16 @@ impl Address {
 #[serde(rename_all = "camelCase")]
 pub struct SlipLine {
     pub item_title: String,
+    #[serde(default)]
+    pub set_name: Option<String>,
+    #[serde(default)]
+    pub number: Option<String>,
+    #[serde(default)]
+    pub condition: Option<String>,
+    #[serde(default)]
+    pub printing: Option<String>,
+    #[serde(default)]
+    pub language: Option<String>,
     pub quantity: u64,
 }
 

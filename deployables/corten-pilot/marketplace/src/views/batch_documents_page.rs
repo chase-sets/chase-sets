@@ -3,7 +3,8 @@
 //! label of that group as one PDF in package order (`Print 40 4x6 test labels`), one per hundred packages
 //! in a larger batch (`Print 100 7x3 test labels, packages 101 to 200`), with each package's
 //! own label folded under it, then the slip size and Print, then one slip per package: its number,
-//! where it goes and where from, and every order it holds with that order's lines and no prices.
+//! where it goes and where from, and every order it holds with that order's lines, each naming its
+//! card's set, number, condition, printing and language as far as they are known, and no prices.
 //! A shipped package says how marking its orders shipped on their channel went, and what is left for
 //! the seller to do; the folded list opens when something is.
 //! A test label never counts as ready: it says `Test label, not valid for shipping` beside its
@@ -23,10 +24,12 @@ use corten::prelude::*;
 use corten_ui::PrintButton;
 use platform::ui::button::{Button, ButtonSize, ButtonVariant};
 
-use super::channels_page::provider_word;
+use super::{channels_page::provider_word, pick_page::card_details};
 use crate::{
     app::url,
-    batch_documents::{ChannelState, Documents, LeftReason, Notice, Sheet, ShipInput, Slip, SlipOrder, SlipOrderChannel},
+    batch_documents::{
+        ChannelState, Documents, LeftReason, Notice, Sheet, ShipInput, Slip, SlipLine, SlipOrder, SlipOrderChannel,
+    },
     packing_slips::Format,
     text::{ChannelsMsg, Pilot, pilot},
 };
@@ -401,6 +404,15 @@ fn channel_note(t: Pilot, c: ChannelsMsg, channel: &SlipOrderChannel) -> String 
     }
 }
 
+fn slip_details(t: Pilot, line: &SlipLine) -> Option<String> {
+    card_details(
+        t,
+        line.set_name.as_deref(),
+        line.number.as_deref(),
+        [line.condition.as_deref(), line.printing.as_deref(), line.language.as_deref()],
+    )
+}
+
 /// One package's slip: every order it holds, each with its lines.
 #[component(css = BatchDocumentsPage)]
 fn PackageSlip<'a>(t: Pilot, slip: &'a Slip, total: u64) -> impl Render {
@@ -438,7 +450,12 @@ fn PackageSlip<'a>(t: Pilot, slip: &'a Slip, total: u64) -> impl Render {
                         <tbody>
                             for line in &order.lines {
                                 <tr>
-                                    <td>{&line.item_title}</td>
+                                    <td>
+                                        {&line.item_title}
+                                        if let Some(details) = slip_details(t, line) {
+                                            <div class={Details}>{details}</div>
+                                        }
+                                    </td>
                                     <td class={Qty}>{line.quantity}</td>
                                 </tr>
                             }

@@ -991,8 +991,12 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         let sent: Value = serde_json::from_str(&body).unwrap();
         assert!(sent.get("detail").is_none(), "the API draws every allocation: {sent}");
         // The second order names the case: `stale`, `down`, `legacy`, `plain` (an item with no SKU,
-        // condition or printing), `unlinked` (a card known only by its channel listing), `shared` (in another saved list) or `max` (the largest list, 50,000 rows).
+        // condition or printing), `unlinked` (a card known only by its channel listing), `shared` (in another saved list),
+        // `by-name` (this person last sorted by name) or `max` (the largest list, 50,000 rows).
         let case = sent["recordIds"][1].as_str().unwrap_or_default().to_owned();
+        assert!(sent.get("sort").is_none_or(|sort| sort == "set" || sort == "name"), "{sent}");
+        assert!(case != "legacy" || sent.get("sort").is_none(), "an API without sorts is not sent one: {sent}");
+        let sort = sent["sort"].as_str().unwrap_or(if case == "by-name" { "name" } else { "set" }).to_owned();
         if sent.get("counts").is_some() {
             assert_eq!(session, "shipper");
             if sent["revision"] == "moved" {
@@ -1028,11 +1032,11 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             return Json(json!({
                 "orderCount":2, "packageCount":2, "blockedCount":0,"quantity":50_000,"revision":"version1",
                 "status":"ready","remainingQuantity":50_000,"pickedQuantity":0,"shortageQuantity":0,
-                "nextAction":format!("Saved {saved} rows."),"rows":rows
+                "nextAction":format!("Saved {saved} rows."),"sort":sort,"rows":rows
             }))
             .into_response();
         }
-        if !matches!(case.as_str(), "legacy" | "plain" | "shared" | "unlinked") {
+        if !matches!(case.as_str(), "legacy" | "plain" | "shared" | "unlinked" | "by-name") {
             assert_eq!(sent["recordIds"], json!(["first", "second"]));
         }
         let picked = sent["counts"][0]["pickedQuantity"].as_u64().unwrap_or_default();
@@ -1047,13 +1051,19 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         }
         let mut row = json!({
             "rowId":"luffy","locationCode":"Main","bin":"A-02","itemTitle":"Monkey D. Luffy",
-            "orderReferences":["SHOP-31","SHOP-32"],
+            "setName":"Romance Dawn","number":"OP01-003","orderReferences":["SHOP-31","SHOP-32"],
             "sku":"900987650","condition":"Near Mint","printing":"Normal","language":"English",
             "quantity":3, "pickedQuantity":picked, "shortageQuantity":1,"refusedQuantity":1,
             "shortage":{"reason":"One copy is missing.","nextAction":"Review stock before packing."}
         });
         if case == "legacy" {
-            row.as_object_mut().unwrap().remove("orderReferences");
+            for later in ["orderReferences", "setName", "number"] {
+                row.as_object_mut().unwrap().remove(later);
+            }
+        }
+        if case == "unlinked" || case == "plain" {
+            row["setName"] = Value::Null;
+            row["number"] = Value::Null;
         }
         if case == "unlinked" {
             row["unlinked"] = json!(true);
@@ -1071,14 +1081,17 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             {"externalOrderReference":"SHOP-31","packageNumber":1,"quantity":2},
             {"externalOrderReference":"SHOP-32","packageNumber":1,"quantity":1}
         ]);
-        return Json(json!({
-            "orderCount":2, "packageCount":2, "blockedCount":0,"quantity":3,"revision":"version1",
+        let mut list = json!({
+            "orderCount":2, "packageCount":2, "blockedCount":0,"quantity":3,"revision":"version1","sort":sort,
             "replacesSaved":case == "shared" && sent["replace"] != true,
             "status":"short","remainingQuantity":2-picked,
             "pickedQuantity":picked,"shortageQuantity":1, "nextAction":"Review the missing copy before packing.",
             "rows":[row]
-        }))
-        .into_response();
+        });
+        if case == "legacy" {
+            list.as_object_mut().unwrap().remove("sort");
+        }
+        return Json(list).into_response();
     }
     if let Some(answer) = command_center(session, &method, uri.path(), &headers, &body) {
         return answer;
@@ -11351,6 +11364,50 @@ async fn pick_list_keeps_counts_through_search_pictures_and_shows_where_each_cop
     let (_, _, asked) = pilot.send(post(uri, "shipper", &format!("{typing}&apply=1"), false)).await;
     assert!(asked.contains("No items match") && asked.contains(r#"name="applied_query" value="not-here""#), "{asked}");
     assert!(asked.contains(r#"name="applied_view" value="pictures""#), "{asked}");
+}
+
+#[tokio::test]
+async fn pick_list_names_each_card_and_sorts_by_set_and_number_or_by_name() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/shipments/pick-list";
+    let selected = "order=first&order=second";
+    let (by_set, by_name) = (r#"<option value="set" selected>"#, r#"<option value="name" selected>"#);
+    let (status, _, html) = pilot.send(post(uri, "shipper", selected, false)).await;
+    assert_eq!(status, StatusCode::OK);
+    let card = "Romance Dawn · #OP01-003 · Near Mint · Normal · English";
+    assert!(text(&html).contains(card), "{html}");
+    assert!(text(&html).contains("Sort by") && html.contains(by_set) && !html.contains(by_name), "{html}");
+    assert!(html.contains(r#"name="applied_sort" value="set""#), "{html}");
+    // The set and the number find the card.
+    for found in ["romance", "op01-003"] {
+        let (_, _, page) = pilot.send(post(uri, "shipper", &format!("{selected}&query={found}"), false)).await;
+        assert!(page.contains(r#"name="picked""#), "{found}: {page}");
+    }
+    // Update list and Print pick list ask for the chosen sort; a plain form post is enough.
+    let chosen = format!("{selected}&query=&view=table&sort=name&applied_query=&applied_view=table&applied_sort=set&applied=1");
+    let (_, _, sorted) = pilot.send(post(uri, "shipper", &format!("{chosen}&apply=1"), false)).await;
+    assert!(sorted.contains(by_name) && sorted.contains(r#"name="applied_sort" value="name""#), "{sorted}");
+    let (_, _, print) = pilot.send(post(uri, "shipper", &format!("{chosen}&detail=all"), true)).await;
+    assert!(text(&print).contains(card) && print.contains(r#"value="name""#), "{print}");
+    // A save keeps the rows where they are, and keeps the choice not asked for yet.
+    let (_, _, saved) =
+        pilot.send(post(uri, "shipper", &format!("{chosen}&row=luffy&picked=1&missing=1&revision=version1"), false)).await;
+    assert!(saved.contains(by_name) && saved.contains(r#"name="applied_sort" value="set""#), "{saved}");
+    // Someone who only looks can sort too, and the next list opens with the sort last asked for.
+    let (_, _, view) = pilot.send(post(uri, "tracker", &format!("{chosen}&apply=1"), false)).await;
+    assert!(view.contains(by_name), "{view}");
+    let (_, _, remembered) = pilot.send(post(uri, "shipper", "order=first&order=by-name", false)).await;
+    assert!(remembered.contains(by_name) && !remembered.contains(by_set), "{remembered}");
+    // An API that cannot sort offers no choice.
+    let (_, _, legacy) = pilot.send(post(uri, "shipper", "order=first&order=legacy", false)).await;
+    assert!(!legacy.contains(r#"name="sort""#) && text(&legacy).contains("Near Mint · Normal · English"), "{legacy}");
+    // A new sort starts at the first items; a sort that is not one is left out.
+    let far = "order=first&order=max&start=49900&applied_sort=set&applied=1&apply=1";
+    let (_, _, first) = pilot.send(post(uri, "shipper", &format!("{far}&sort=name"), false)).await;
+    assert!(text(&first).contains("Items 1–100 of 50000"), "a new sort starts over");
+    let (status, _, kept) = pilot.send(post(uri, "shipper", &format!("{far}&sort=price"), false)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(text(&kept).contains("Items 49901–50000 of 50000"), "an unknown sort changes nothing");
 }
 
 #[tokio::test]
@@ -32202,7 +32259,10 @@ fn postage_api(action: &str, body: &str) -> Response {
                 "sheets":[{"size":"4x6","mode":"test","count":1,"testCount":1},{"size":"4x6","mode":"production","count":1,"testCount":0}],
                 "packages":[
                     {"number":1,"shipTo":to,"shipFrom":from,"state":"bought","labelUrl":"https://labels.test/1.pdf","testLabel":true,"orders":[
-                        {"externalOrderReference":"SHOP-51","lines":lines("Charizard ex")},
+                        {"externalOrderReference":"SHOP-51","lines":[
+                            {"itemTitle":"Charizard ex","setName":"Obsidian Flames","number":"125/197","condition":"Near Mint","printing":"Holofoil","language":"English","quantity":2},
+                            {"itemTitle":"Booster Box","setName":"Obsidian Flames","number":null,"condition":null,"printing":null,"language":"English","quantity":1}
+                        ]},
                         {"externalOrderReference":"SHOP-55","lines":lines("Pikachu")}
                     ]},
                     {"number":2,"packageId":"pkg_2","packageVersion":0,"shipTo":null,"shipFrom":null,"state":"bought","labelUrl":"https://labels.test/2.pdf","orders":[
@@ -32448,6 +32508,9 @@ async fn printing_a_label_batch_lists_labels_in_package_order_and_one_slip_per_p
     assert_eq!(page.matches("<article").count(), 2, "{page}");
     assert!(shown.contains("Order SHOP-51") && shown.contains("Charizard ex") && shown.contains("Order SHOP-55"), "{shown}");
     assert!(shown.contains("Pikachu") && shown.contains("Pat Buyer") && shown.contains("Apt 2") && shown.contains("Card Shop"));
+    // Each line says which card it is, as far as that is known; an older API's lines still print.
+    assert!(shown.contains("Charizard ex Obsidian Flames · #125/197 · Near Mint · Holofoil · English 2"), "{shown}");
+    assert!(shown.contains("Booster Box Obsidian Flames · English 1") && shown.contains("Pikachu 2"), "{shown}");
     // The second package's channel did not give its address, so only its label shows it.
     assert_eq!(shown.matches("Ship to").count(), 1, "{shown}");
     assert!(page.contains(r#"data-format="thermal-4x6""#) && shown.contains("Print packing slips"), "{page}");

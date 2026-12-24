@@ -45,6 +45,7 @@ import { PackageShippingError } from "../domain/package-shipping";
 import { buildChannelObservationHandlers, planChannelRecord } from "../integrations/observations";
 import { channelPackageStream, recordDispatchedEvent } from "../integrations/package-events";
 import { readChannelRecordSnapshot } from "../integrations/snapshot";
+import { readSlipLines } from "../read-model/card-details";
 import { readChannelPackageStates, type ChannelPackagePage } from "../read-model/package-projection";
 import type { ChannelRecordEntry } from "../read-model/pick-orders";
 import { accepted as fixture, labelPdf, ports } from "./fixtures";
@@ -527,6 +528,8 @@ function setup(
     /** Reads the addresses a channel keeps. */
     shipTo?: ChannelAddressPort["channelShipToResolver"];
     packageState?: (packageIds: readonly string[]) => Promise<ReadonlyMap<string, ChannelPackagePage>>;
+    /** Says what each card is, for the packing slips. */
+    cards?: Parameters<typeof readSlipLines>[2];
   } = {},
 ) {
   const { eventStore: store } = createInMemoryEventStore();
@@ -733,6 +736,7 @@ function setup(
     provider: provider.provider,
     funding: options.funding ?? createTestModeLabelFunding(provider.provider),
     entries,
+    slipLines: (accountId, records) => readSlipLines(records, accountId, options.cards ?? {}),
     shipTo: options.shipTo,
     shipFrom: async (id, account) => {
       const location = await resolvers.storageLocationShipFromResolver(id, account);
@@ -2041,6 +2045,41 @@ describe("combined packages and batch documents", () => {
     expect(provider.buys).toHaveLength(buys);
     expect(await postage.documents({ ...actor, locationScope: ["loc_other"] }, context, preview.attempt)).toBeNull();
     expect(await postage.documents(actor, context, randomUUID())).toBeNull();
+  });
+
+  it("says on every slip which card each line is, before and after the package ships", async () => {
+    const { accept, postage, packages, buyReal } = setup({
+      cards: {
+        channelSoldSkuResolver: (_, lines) => lines.map(() => "101"),
+        channelPickProductResolver: async (_, products) =>
+          products.map((product) => ({
+            ...product,
+            condition: "Near Mint",
+            printing: "Holofoil",
+            language: "English",
+            setName: "Neo Discovery",
+            number: "13/75",
+          })),
+      },
+    });
+    const id = await accept();
+    const { preview } = await buyReal([id]);
+    const lines = async () =>
+      ((await postage.documents(actor, context, preview.attempt)) as PostageDocuments).packages[0]!.orders[0]!.lines;
+    const card = {
+      itemTitle: "Synthetic item",
+      setName: "Neo Discovery",
+      number: "13/75",
+      condition: "Near Mint",
+      printing: "Holofoil",
+      language: "English",
+      quantity: 2,
+    };
+    expect(await lines()).toEqual([card]);
+    expect(await packages.ship(actor, context, { attempt: preview.attempt, packageIds: [id] })).toMatchObject({
+      shipped: 1,
+    });
+    expect(await lines()).toEqual([card]);
   });
 
   it("ships a whole bought batch at once, packed and with every order's channel update, and only once", async () => {

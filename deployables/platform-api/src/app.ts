@@ -62,6 +62,7 @@ import {
   listHeldChannelPickOrders,
   listReadyChannelPickOrders,
   readReadyChannelPickSales,
+  acceptedChannelSkus,
 } from "@chase-sets/channels/server";
 import { TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels";
 const TCGPLAYER_OPERATOR_CONNECTOR_REDIRECT_URI =
@@ -498,6 +499,7 @@ export function createPlatformApiHost(
       ...(catalogPool && channelsPool
         ? ({
             channelPickSaleResolver: (seller, lines) => readReadyChannelPickSales(channelsPool, seller, lines),
+            channelSoldSkuResolver: (seller, lines) => acceptedChannelSkus(seller, lines),
             channelPickReadyResolver: (seller) => listReadyChannelPickOrders(channelsPool, seller),
             channelPickProductResolver: async (accountId, products) => {
               const sold = products.filter((product) => product.providerKey === "tcgplayer");

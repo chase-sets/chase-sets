@@ -142,12 +142,16 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
         condition: "Excellent",
         printing: "Standard Art",
         language: "English",
+        setName: "Romance Dawn",
+        number: "OP01-003",
         imageUrl: null,
         evidenceVersion: null,
       },
     ]);
     await pool.query("UPDATE catalog_items SET field_values='[]' WHERE catalog_item_id=$1", [catalogItemId]);
-    expect(await readChannelPickProducts(pool, [listed])).toMatchObject([{ condition: "Excellent", printing: "" }]);
+    expect(await readChannelPickProducts(pool, [listed])).toMatchObject([
+      { condition: "Excellent", printing: "", setName: null, number: null },
+    ]);
   });
 
   it("labels a TCGplayer SKU from the seller's own link when Catalog has no reference to it", async () => {
@@ -197,12 +201,39 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
     );
     expect(new Map(labeled.map((row) => [row.sku, row]))).toEqual(
       new Map([
-        ["910001", expect.objectContaining({ ...raw, condition: "Excellent", printing: "Foil", language: "Japanese" })],
+        [
+          "910001",
+          expect.objectContaining({
+            ...raw,
+            condition: "Excellent",
+            printing: "Foil",
+            language: "Japanese",
+            setName: "Romance Dawn",
+            number: "OP01-003",
+          }),
+        ],
         [
           "910002",
-          expect.objectContaining({ ...slab, condition: "PSA Gem Mint 10", printing: "Normal", language: "English" }),
+          expect.objectContaining({
+            ...slab,
+            condition: "PSA Gem Mint 10",
+            printing: "Normal",
+            language: "English",
+            setName: "Base Set",
+            number: "4",
+          }),
         ],
-        ["910003", expect.objectContaining({ ...box, condition: "", printing: "", language: "English" })],
+        [
+          "910003",
+          expect.objectContaining({
+            ...box,
+            condition: "",
+            printing: "",
+            language: "English",
+            setName: "Romance Dawn",
+            number: null,
+          }),
+        ],
       ]),
     );
     // A SKU linked to another Product since the sale says nothing about the one that sold.

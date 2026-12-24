@@ -10,11 +10,23 @@ export type PickProduct = Readonly<{ providerKey: string; sku: string; catalogIt
 export type PickedCard =
   | (PickProduct & Readonly<{ unlinked?: undefined }>)
   | Readonly<{ providerKey: string; sku: string; catalogItemId: null; productId: null; unlinked: true }>;
+/** The card a line names, in words a seller or buyer knows. Null when it is not known. */
+export type CardDetails = Readonly<{
+  itemTitle: string;
+  setName: string | null;
+  /** Its collector number in the set, such as "13/75". */
+  number: string | null;
+  condition: string | null;
+  printing: string | null;
+  language: string | null;
+}>;
 /** A null printing or language is not confirmed yet. Blank text means the item has no such detail. */
 export type PickDetails = Readonly<{
   condition: string;
   printing: string | null;
   language: string | null;
+  setName?: string | null;
+  number?: string | null;
   imageUrl?: string | null;
   evidenceVersion?: string | null;
 }>;
@@ -30,6 +42,8 @@ export type ChannelPickPorts = Readonly<{
     sellerAccountId: string,
     lines: readonly SaleLine[],
   ) => Promise<readonly ({ sku: string; refusedQuantity: number } | null)[]>;
+  /** The SKU each accepted line sold, in any state of its order. Null when the line does not prove it. */
+  channelSoldSkuResolver: (sellerAccountId: string, lines: readonly SaleLine[]) => readonly (string | null)[];
   channelPickProductResolver: (
     sellerAccountId: string,
     products: readonly PickProduct[],
@@ -41,9 +55,18 @@ export type ChannelPickPorts = Readonly<{
 }>;
 export type HeldPickReason = "cancel-requested" | "check-sale" | "on-ebay";
 
+/** Within each location: by set and number, or by card name. */
+export const pickSorts = ["set", "name"] as const;
+export type PickSort = (typeof pickSorts)[number];
+
 export type PickCount = Readonly<{ rowId: string; pickedQuantity: number; shortageQuantity: number }>;
 // Counts name only the rows the picker changed. Rows they leave out keep their saved counts.
-export type PickSelection = Readonly<{ recordIds: readonly string[]; counts?: readonly PickCount[] }>;
+// Without a sort, the list keeps the one this person last chose.
+export type PickSelection = Readonly<{
+  recordIds: readonly string[];
+  counts?: readonly PickCount[];
+  sort?: PickSort;
+}>;
 export type PickBlock = Readonly<{
   contactSupport?: boolean;
   externalOrderReference: string;
@@ -67,7 +90,8 @@ export type PickAllocation = ReadyPickOrder &
     refusedQuantity: number;
   }>;
 export type ChannelPickRow = PickedCard &
-  Omit<PickDetails, "evidenceVersion"> &
+  Omit<PickDetails, "evidenceVersion" | "setName" | "number"> &
+  Pick<CardDetails, "setName" | "number"> &
   PickCount &
   Readonly<{
     storageLocationId: string;
@@ -88,6 +112,7 @@ export type ChannelPickList = Readonly<{
   orderCount: number;
   packageCount: number;
   rowCount: number;
+  sort: PickSort;
   remainingQuantity: number;
   rows: readonly ChannelPickRow[];
   quantity: number;

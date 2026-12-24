@@ -37,9 +37,14 @@
       "purpose": "Verify accepted readiness, SKU and committed sale shortages for a seller's selected records."
     },
     {
+      "portName": "channelSoldSkuResolver",
+      "providedBy": "platform-api",
+      "purpose": "Name the SKU each accepted line sold, so a packing slip can say which card it is."
+    },
+    {
       "portName": "channelPickProductResolver",
       "providedBy": "platform-api",
-      "purpose": "Match each accepted channel SKU to its exact Catalog product and option labels."
+      "purpose": "Match each accepted channel SKU to its exact Catalog product, option labels, set and number."
     },
     {
       "portName": "channelPickHeldResolver",
@@ -124,7 +129,7 @@
         "description": "The seller receives the saved pick list with its counts, shortages and the revision the next save must name."
       },
       "proof": {
-        "authoritativeResponse": "The route appends the counts to the selected orders' private pick-session streams, rechecking each stream and record version in one transaction, and returns the list rebuilt from those committed counts with the new revision. A save naming an older revision is refused with progress_changed so another device's counts are never replaced.",
+        "authoritativeResponse": "The route appends the counts to the selected orders' private pick-session streams, rechecking each stream and record version in one transaction, and returns the list rebuilt from those committed counts with the new revision. A save naming an older revision is refused with progress_changed so another device's counts are never replaced. A sort named in the request orders the returned list and is kept for that person's next lists in a private stream of its own, where the last choice wins and no count depends on it.",
         "tests": [
           "bounded-contexts/fulfillment/features/channel-fulfillment/tests/picks.test.ts",
           "bounded-contexts/fulfillment/features/channel-fulfillment/tests/records.db.test.ts"
