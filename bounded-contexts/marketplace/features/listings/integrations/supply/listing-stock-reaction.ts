@@ -1,4 +1,8 @@
-import { createCheckpointKey, createProjectionDependencyWaitError } from "@chase-sets/bounded-context-runtime";
+import {
+  createCheckpointKey,
+  createProjectionDependencyWaitError,
+  hasProjectionAppliedEvent,
+} from "@chase-sets/bounded-context-runtime";
 import { extractIdFromStreamId } from "@chase-sets/event-core";
 import { resolveProjectionDb, type ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
@@ -32,17 +36,20 @@ export function buildListingStockReactionHandlers(
   const onStockAdded =
     (readItemId: (data: unknown, db: PgQueryable) => Promise<string | null>): ProjectorHandlerMap[string] =>
     async (event, context) => {
-      const hasSourceProjectionApplied = context?.hasSourceProjectionApplied;
-      if (!hasSourceProjectionApplied) {
-        throw new Error(`${event.type} needs its subscription's source projection check to wait for supply.`);
-      }
-      if (!(await hasSourceProjectionApplied(marketplaceSupplyCheckpointKey))) {
+      // Marketplace's own projection, so its progress is in Marketplace's database, not in Inventory's.
+      const projectionDb = resolveProjectionDb(context, db);
+      const applied = await hasProjectionAppliedEvent(projectionDb, marketplaceSupplyCheckpointKey, {
+        id: String(event.id),
+        streamId: event.streamId,
+        globalPosition: String(event.globalPosition),
+      });
+      if (!applied) {
         throw createProjectionDependencyWaitError(
           `${SUPPLY_PROJECTION} has not applied ${event.type} ${event.id} yet.`,
           String(event.id),
         );
       }
-      const itemId = await readItemId(event.data, resolveProjectionDb(context, db));
+      const itemId = await readItemId(event.data, projectionDb);
       if (itemId) await deps.raiseListingsFollowingStock(itemId);
     };
   const onHoldEnded = onStockAdded(async (data, projectionDb: PgQueryable) => {
