@@ -9,7 +9,6 @@ use std::{
 use url::Url;
 
 const DB: &str = "discovery_embedding_enrichment_runner_parity";
-const OWNER: &str = "embedding-enrichment-native";
 
 fn endpoint<'a>(
     v: &'a Value,
@@ -74,8 +73,10 @@ async fn probe(data: Value) -> Option<String> {
         return None;
     }
     let interval = i32::try_from(data.get("interval")?.as_i64()?).ok()?;
+    // One for each process, as the host has: a lease can be taken again by its owner.
+    let owner = format!("embedding-enrichment-native-{}", std::process::id());
     Some(
-        match run_enrichment(interval, target, control, OWNER).await {
+        match run_enrichment(interval, target, control, &owner).await {
             Ok(done) => match done.pass {
                 JobPass::Contended => "contended".into(),
                 JobPass::NotDue => "not due".into(),

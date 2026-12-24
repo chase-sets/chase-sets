@@ -510,7 +510,7 @@ it.skipIf(!config)(
       }
       const receipts: string[] = [];
       const note = (tag: string, ...parts: unknown[]) => {
-        receipts.push(`${tag}=${parts.join(" | ")}`);
+        receipts.push(`${tag}=${parts.join(" | ")}`.trim());
         console.info(receipts.at(-1));
       };
       const comeDue = async () => {
@@ -744,7 +744,7 @@ it.skipIf(!config)(
           ["f-wait", refuses(429, { "retry-after": "120" })],
           ["f-wait-until", until],
           ["f-wait-too-long", refuses(429, { "retry-after": "999999" })],
-          ["f-no-time-left", refuses(500), { retryBackoffBaseMs: 40_000, retryBackoffMaxMs: 40_000 }],
+          ["f-no-time-left", refuses(500), { retryBackoffBaseMs: 45_000, retryBackoffMaxMs: 45_000 }],
           ["f-moved", refuses(307, { location: "/v1/elsewhere" })],
           ["f-flood", replies(200, JSON.stringify({ data: "x".repeat(200_000) }))],
         ] as [string, Answer, Partial<Settings>?][]) {
@@ -781,8 +781,9 @@ it.skipIf(!config)(
           ["g-rebuilt", meanwhile(rebuild)],
         ] as const) {
           await items(...titled("g1", "g2", "g3"));
-          voyage.says(answer, embeds());
+          voyage.says(answer);
           await again(tag);
+          voyage.says(embeds());
           await again(tag + "-next");
         }
         await onBoth("DROP TABLE discovery_search_items_previous");
@@ -942,4 +943,94 @@ it.skipIf(!config)(
 // what the incumbent counted; how often each asked Voyage; and the items afterwards: + embedded by this
 // model, = by another, ~ only the hash of its text, - neither. Where only the native job is asked, when it
 // is due again.
-const RECEIPTS: string[] = [];
+const RECEIPTS = `
+a-contended=contended
+a-empty=ran 0 0 0 | embedded 0 | 0 |
+a-again=not due | embedded 0 | 0 |
+a-shorter=not due
+b-texts=ran 7 7 7 totalTokensAmount=4304.00 | processed 7 embedded 7 tokens 4304 | 1 | b1+ b2+ b3+ b4+ b5+ b6+ b7+
+b-none=ran 0 0 0 | embedded 0 | 0 | b1+ b2+ b3+ b4+ b5+ b6+ b7+
+b-other-model=ran 2 0 0 voyage-4-lite:voyage-refused-401 | failed authentication 401 | 1 | b1+ b2= b3+ b4+ b5+ b6~ b7+
+b-other-model-kept=ran 2 0 0 voyage-4-lite:voyage-refused-401 | failed authentication 401 | 1 | b1+ b2= b3+ b4+ b5+ b6~ b7+
+b-other-model-replaced=ran 2 2 2 totalTokensAmount=46.00 | processed 2 embedded 2 tokens 46 | 1 | b1+ b2+ b3+ b4+ b5+ b6+ b7+
+b-changed=ran 1 1 1 totalTokensAmount=185.00 | processed 1 embedded 1 tokens 185 | 1 | b1+ b2+ b3+ b4+ b5+ b6+ b7+
+c-first=ran 2 2 2 totalTokensAmount=30.00 | processed 2 embedded 2 tokens 30 | 1 | c0- c1+ c2+ c3- c4- c5- c9-
+c-second=ran 2 2 2 totalTokensAmount=30.00 | processed 2 embedded 2 tokens 30 | 1 | c0- c1+ c2+ c3+ c4+ c5- c9-
+c-third=ran 1 1 1 totalTokensAmount=15.00 | processed 1 embedded 1 tokens 15 | 1 | c0- c1+ c2+ c3+ c4+ c5+ c9-
+c-none=ran 0 0 0 | embedded 0 | 0 | c0- c1+ c2+ c3+ c4+ c5+ c9-
+d-reversed=ran 3 3 3 totalTokensAmount=45.00 | processed 3 embedded 3 tokens 45 | 1 | d1+ d2+ d3+
+d-unnumbered=ran 3 3 3 totalTokensAmount=45.00 | processed 3 embedded 3 tokens 45 | 1 | d1+ d2+ d3+
+d-part-number=ran 3 3 3 totalTokensAmount=45.00 | processed 3 embedded 3 tokens 45 | 1 | d1+ d2+ d3+
+d-same-number=ran 3 3 3 totalTokensAmount=45.00 | processed 3 embedded 3 tokens 45 | 1 | d1+ d2+ d3+
+d-whole=ran 3 3 3 totalTokensAmount=45.00 | processed 3 embedded 3 tokens 45 | 1 | d1+ d2+ d3+
+d-no-tokens=ran 3 3 3 totalTokensAmount=0.00 | processed 3 embedded 3 tokens 0 | 1 | d1+ d2+ d3+
+d-part-token=ran 3 3 3 totalTokensAmount=7.00 | processed 3 embedded 3 tokens 7 | 1 | d1+ d2+ d3+
+d-minus-tokens=ran 3 3 3 totalTokensAmount=0.00 | processed 3 embedded 3 tokens 0 | 1 | d1+ d2+ d3+
+d-worded-tokens=ran 3 3 3 totalTokensAmount=0.00 | processed 3 embedded 3 tokens 0 | 1 | d1+ d2+ d3+
+e-unauthorized=ran 2 0 0 voyage-4-lite:voyage-refused-401 | failed authentication 401 | 1 | e1~ e2~
+e-forbidden=ran 2 0 0 voyage-4-lite:voyage-refused-403 | failed authentication 403 | 1 | e1~ e2~
+e-invalid=ran 2 0 0 voyage-4-lite:voyage-refused-400 | failed upstream 400 | 1 | e1~ e2~
+e-null=ran 2 0 0 voyage-4-lite:voyage-unreadable | failed invalid-response | 1 | e1~ e2~
+e-no-data=ran 2 0 0 voyage-4-lite:voyage-unreadable | failed invalid-response | 1 | e1~ e2~
+e-null-entry=ran 2 0 0 voyage-4-lite:voyage-unreadable | failed invalid-response | 1 | e1~ e2~
+e-too-few=ran 2 0 0 voyage-4-lite:voyage-unreadable | failed invalid-response | 1 | e1~ e2~
+e-too-short=ran 2 0 0 voyage-4-lite:voyage-unreadable | failed invalid-response | 1 | e1~ e2~
+e-worded=ran 2 0 0 voyage-4-lite:voyage-unreadable | failed invalid-response | 1 | e1~ e2~
+e-no-direction=ran 2 0 0 voyage-4-lite:voyage-unreadable | failed invalid-response | 1 | e1~ e2~
+e-too-long=ran 2 0 0 voyage-4-lite:voyage-unreadable | failed invalid-response | 1 | e1~ e2~
+e-limited=ran 2 0 0 voyage-4-lite:voyage-refused-429 | failed rate-limit 429 | 4 | e1~ e2~
+e-late=ran 2 0 0 voyage-4-lite:voyage-refused-408 | failed upstream 408 | 4 | e1~ e2~
+e-down=ran 2 0 0 voyage-4-lite:voyage-refused-503 | failed upstream 503 | 4 | e1~ e2~
+e-not-json=ran 2 0 0 voyage-4-lite:voyage-unreadable | failed upstream | 4 | e1~ e2~
+e-hung-up=ran 2 0 0 voyage-4-lite:voyage-unreachable | failed upstream | 4 | e1~ e2~
+e-silent=ran 2 0 0 voyage-4-lite:voyage-unreachable | failed timeout | 2 | e1~ e2~
+e-answered-last=ran 2 2 2 totalTokensAmount=30.00 | processed 2 embedded 2 tokens 30 | 4 | e1+ e2+
+e-told-to-wait=ran 1 1 1 totalTokensAmount=15.00 | processed 1 embedded 1 tokens 15 | 2 | e3+
+f-refused=ran 1 0 0 voyage-4-lite:voyage-refused-401 | 1 | f1~ | again in 30 s
+f-wait=ran 1 0 0 voyage-4-lite:voyage-refused-429 | 1 | f1~ | again in 120 s
+f-wait-until=ran 1 0 0 voyage-4-lite:voyage-refused-503 | 1 | f1~ | again in 90 s
+f-wait-too-long=ran 1 0 0 voyage-4-lite:voyage-refused-429 | 1 | f1~ | again in 3600 s
+f-no-time-left=ran 1 0 0 voyage-4-lite:voyage-refused-500 | 1 | f1~ | again in 45 s
+f-moved=ran 1 0 0 voyage-4-lite:voyage-refused-307 | 1 | f1~ | again in 30 s
+f-flood=ran 1 0 0 voyage-4-lite:voyage-unreadable | 1 | f1~ | again in 30 s
+f-answered=ran 1 1 1 totalTokensAmount=15.00 | 1 | f1+ | again
+f-level=ran 0 0 0 | embedded 0 | 0 | f1+
+g-changed=ran 3 3 2 totalTokensAmount=45.00 | processed 3 embedded 2 tokens 45 | 1 | g1+ g2~ g3+
+g-changed-next=ran 1 1 1 totalTokensAmount=10.00 | processed 1 embedded 1 tokens 10 | 1 | g1+ g2+ g3+
+g-embedded=ran 3 3 2 totalTokensAmount=45.00 | processed 3 embedded 2 tokens 45 | 1 | g1+ g2+ g3+
+g-embedded-next=ran 0 0 0 | embedded 0 | 0 | g1+ g2+ g3+
+g-deleted=ran 3 3 2 totalTokensAmount=45.00 | processed 3 embedded 2 tokens 45 | 1 | g1+ g3+
+g-deleted-next=ran 0 0 0 | embedded 0 | 0 | g1+ g3+
+g-rebuilt=ran 3 3 3 totalTokensAmount=45.00 | processed 3 embedded 3 tokens 45 | 1 | g1+ g2+ g3+
+g-rebuilt-next=ran 0 0 0 | embedded 0 | 0 | g1+ g2+ g3+
+g-priced=ran 3 3 3 totalTokensAmount=45.00 | processed 3 embedded 3 tokens 45 | 1 | g1+ g2+ g3+
+h-held=ran 3 2 2 h2:record-unavailable totalTokensAmount=45.00 | 1 | h1+ h2~ h3+ | again in 30 s
+h-released=ran 1 1 1 totalTokensAmount=15.00 | 1 | h1+ h2+ h3+ | again
+h-level=ran 0 0 0 | embedded 0 | 0 | h1+ h2+ h3+
+h-refused=ran 3 2 2 h2:record-refused totalTokensAmount=45.00 | 1 | h1+ h2~ h3+ | again in 30 s
+h-refused-incumbent=failed | 1 | h1+ h2~ h3~
+h-accepted=ran 1 1 1 totalTokensAmount=15.00 | 1 | h1+ h2+ h3+ | again
+h-accepted-level=ran 0 0 0 | embedded 0 | 0 | h1+ h2+ h3+
+i-taken=lease lost | 1 | i1+ i2+ | again in 3600 s
+i-taken-next=ran 0 0 0 | 0 | i1+ i2+ | again in 3600 s
+i-level=ran 0 0 0 | embedded 0 | 0 | i1+ i2+
+i-taken-refused=lease lost | 1 | i1~ i2~ | again in 3600 s
+i-crashed=gone | 1 | i1~ i2~ | again in 3600 s
+i-still-leased=contended | 0 | i1~ i2~ | again
+i-after-crash=ran 2 2 2 totalTokensAmount=30.00 | 1 | i1+ i2+ | again in 3600 s
+i-after-crash-level=ran 0 0 0 | embedded 0 | 0 | i1+ i2+
+j-native=1 | j1+ j2+
+j-incumbent=1 | j1+ j2+
+j-level=ran 0 0 0 | embedded 0 | 0 | j1+ j2+
+j-hands-over=ran 1 1 1 totalTokensAmount=15.00 | j3+ j4-
+j-incumbent-waits=embedded 0
+j-hands-back=processed 1 embedded 1 tokens 15 | j3+ j4+
+j-native-waits=not due
+j-handover-level=ran 0 0 0 | embedded 0 | 0 | j3+ j4+
+k-unreadable=database refused | failed | 0 | k1-
+k-readable=ran 1 1 1 totalTokensAmount=15.00 | processed 1 embedded 1 tokens 15 | 1 | k1+
+k-many=ran 128 128 128 totalTokensAmount=218514.00 | processed 128 embedded 128 tokens 218514 | 1 | 128+ 0= 0~ 2-
+k-rest=ran 2 2 2 totalTokensAmount=3416.00 | processed 2 embedded 2 tokens 3416 | 1 | 130+ 0= 0~ 0-
+`
+  .trim()
+  .split("\n");
