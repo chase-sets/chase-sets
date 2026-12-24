@@ -479,11 +479,26 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                             <tbody>
                                 for item in &screen.queue {
                                     <tr>
-                                        <td class={Words}><CellLabel>{t.ri_return_shipment()}</CellLabel>{&item.return_shipment_id}</td>
-                                        <td class={Words}><CellLabel>{t.ri_tracking()}</CellLabel>{item.tracking_identifier.as_deref().unwrap_or("\u{2014}")}</td>
-                                        <td><CellLabel>{t.ri_status()}</CellLabel>{&item.status}</td>
-                                        <td><CellLabel>{t.ri_delivered()}</CellLabel>{when(t, item.delivered_at.as_deref(), "\u{2014}")}</td>
-                                        <td><CellLabel>{t.ri_received()}</CellLabel>{when(t, item.received_at.as_deref(), "\u{2014}")}</td>
+                                        <td class={Words}>
+                                            <CellLabel>{t.ri_return_shipment()}</CellLabel>
+                                            {&item.return_shipment_id}
+                                        </td>
+                                        <td class={Words}>
+                                            <CellLabel>{t.ri_tracking()}</CellLabel>
+                                            {item.tracking_identifier.as_deref().unwrap_or("\u{2014}")}
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.ri_status()}</CellLabel>
+                                            {&item.status}
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.ri_delivered()}</CellLabel>
+                                            {when(t, item.delivered_at.as_deref(), "\u{2014}")}
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.ri_received()}</CellLabel>
+                                            {when(t, item.received_at.as_deref(), "\u{2014}")}
+                                        </td>
                                     </tr>
                                 }
                             </tbody>
@@ -510,9 +525,18 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                             <tbody>
                                 for item in &screen.unidentified {
                                     <tr>
-                                        <td class={Words}><CellLabel>{t.ri_custody_identifier()}</CellLabel>{&item.custody_identifier}</td>
-                                        <td><CellLabel>{t.ri_received()}</CellLabel>{when(t, Some(&item.received_at), "\u{2014}")}</td>
-                                        <td><CellLabel>{t.ri_condition()}</CellLabel>{&item.package_condition}</td>
+                                        <td class={Words}>
+                                            <CellLabel>{t.ri_custody_identifier()}</CellLabel>
+                                            {&item.custody_identifier}
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.ri_received()}</CellLabel>
+                                            {when(t, Some(&item.received_at), "\u{2014}")}
+                                        </td>
+                                        <td>
+                                            <CellLabel>{t.ri_condition()}</CellLabel>
+                                            {&item.package_condition}
+                                        </td>
                                         <td class={Words}>
                                             <CellLabel>{t.ri_reconciled_return_shipment()}</CellLabel>
                                             {item.return_shipment_id.as_deref().unwrap_or(t.ri_awaiting_reconciliation())}
@@ -532,7 +556,12 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                                                     >
                                                     <label class={Field}>
                                                         <span>{t.ri_return_shipment()}</span>
-                                                        <input type="text" name={f.return_shipment_id} required autocomplete="off">
+                                                        <input
+                                                            type="text"
+                                                            name={f.return_shipment_id}
+                                                            required
+                                                            autocomplete="off"
+                                                        >
                                                     </label>
                                                     <label class={Field}>
                                                         <span>{t.ri_reason()}</span>

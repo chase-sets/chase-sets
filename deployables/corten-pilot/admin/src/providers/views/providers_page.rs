@@ -178,7 +178,9 @@ fn Line<'a>(o: Ops, req: &'a Req, row: &'a Connection) -> impl Render {
             </td>
             <td>
                 <CellLabel>{o.pc_credential()}</CellLabel>
-                <span class={toned_by_name(tone(&row.credential_readiness))} data-tone={tone(&row.credential_readiness)}>{credential(o, &row.credential_readiness)}</span>
+                <span class={toned_by_name(tone(&row.credential_readiness))} data-tone={tone(&row.credential_readiness)}>
+                    {credential(o, &row.credential_readiness)}
+                </span>
             </td>
             <td>
                 <CellLabel>{o.pc_health()}</CellLabel>

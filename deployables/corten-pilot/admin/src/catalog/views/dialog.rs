@@ -229,7 +229,9 @@ pub fn DimensionForm<'a, I: Id + AttrValue + Copy>(
             />
             <p class={Hint}>{t.dimension_option_matching_description()}</p>
             <div class={Footer}>
-                <button type="submit" class={primary()}>{if create { t.dimension_list_create() } else { t.dimension_save_3() }}</button>
+                <button type="submit" class={primary()}>
+                    {if create { t.dimension_list_create() } else { t.dimension_save_3() }}
+                </button>
             </div>
         </form>
     }
@@ -326,7 +328,9 @@ pub fn ComponentForm<'a, I: Id + AttrValue + Copy>(
             <Input label={t.component_name()} name={f.name} value={&i.name} errors={&e} />
             <Input label={t.component_description()} name={f.description} value={&i.description} errors={&e} />
             <div class={Footer}>
-                <button type="submit" class={primary()}>{if create { t.component_list_create() } else { t.component_save() }}</button>
+                <button type="submit" class={primary()}>
+                    {if create { t.component_list_create() } else { t.component_save() }}
+                </button>
             </div>
         </form>
     }
@@ -415,7 +419,9 @@ pub fn RefTypeForm<'a, I: Id + AttrValue + Copy>(
             <TextArea label={t.ref_type_attribute_keys()} name={f.attribute_keys} value={&i.attribute_keys} errors={&e} />
             <p class={Hint}>{t.ref_type_attribute_keys_description()}</p>
             <div class={Footer}>
-                <button type="submit" class={primary()}>{if create { t.ref_type_list_create() } else { t.ref_type_save() }}</button>
+                <button type="submit" class={primary()}>
+                    {if create { t.ref_type_list_create() } else { t.ref_type_save() }}
+                </button>
             </div>
         </form>
     }
@@ -545,7 +551,9 @@ pub fn RefRecordForm<'a, I: Id + AttrValue + Copy>(
                 </div>
             </fieldset>
             <div class={Footer}>
-                <button type="submit" class={primary()}>{if create { t.ref_record_list_create() } else { t.ref_record_save() }}</button>
+                <button type="submit" class={primary()}>
+                    {if create { t.ref_record_list_create() } else { t.ref_record_save() }}
+                </button>
             </div>
         </form>
     }
@@ -604,7 +612,9 @@ pub fn TemplateForm<'a, I: Id + AttrValue + Copy>(
                 errors={&e}
             />
             <div class={Footer}>
-                <button type="submit" class={primary()}>{if create { t.template_list_create() } else { t.template_save() }}</button>
+                <button type="submit" class={primary()}>
+                    {if create { t.template_list_create() } else { t.template_save() }}
+                </button>
             </div>
         </form>
     }
@@ -630,7 +640,9 @@ pub fn BlueprintForm<'a, I: Id + AttrValue + Copy>(
             <Input label={t.blueprint_name()} name={f.name} value={&i.name} errors={&e} />
             <Input label={t.blueprint_description()} name={f.description} value={&i.description} errors={&e} />
             <div class={Footer}>
-                <button type="submit" class={primary()}>{if create { t.blueprint_list_create() } else { t.blueprint_save() }}</button>
+                <button type="submit" class={primary()}>
+                    {if create { t.blueprint_list_create() } else { t.blueprint_save() }}
+                </button>
             </div>
         </form>
     }

@@ -374,7 +374,9 @@ fn NewBatch<'a>(t: Cat, form: &'a BatchInput) -> impl Render {
                     />
                 </div>
                 <div class={Inline}>
-                    <button type="submit" class={primary()} name={f.intent} value="preview">{t.ssb_ui_page_preview_batch()}</button>
+                    <button type="submit" class={primary()} name={f.intent} value="preview">
+                        {t.ssb_ui_page_preview_batch()}
+                    </button>
                     <Labeled label={t.ssb_count_cap()} name={f.count_cap} value={&form.count_cap} kind="number" hint={None} />
                     <button type="submit" class={outline()} name={f.intent} value="count-quote">{t.ssb_count_quote()}</button>
                 </div>

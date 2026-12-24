@@ -177,7 +177,9 @@ pub fn FeedbackPage<'a>(t: Sup, p: Pilot, screen: &'a ListScreen) -> impl Render
                 <form class={Queue} method="post" action={&here}>
                     if screen.can_manage {
                         <div class={Actions}>
-                            <button type="submit" class={primary()} name={b.intent} value="bulk-review">{t.fb_bulk_review()}</button>
+                            <button type="submit" class={primary()} name={b.intent} value="bulk-review">
+                                {t.fb_bulk_review()}
+                            </button>
                             <button type="submit" class={outline()} name={b.intent} value="bulk-archive">
                                 {t.fb_bulk_archive()}
                             </button>
@@ -319,7 +321,9 @@ pub fn FeedbackItemPage<'a>(t: Sup, p: Pilot, screen: &'a ItemScreen) -> impl Re
                                 <span>{t.fb_operator_note()}</span>
                                 <textarea name={f.body} rows="4" required>{&screen.note}</textarea>
                             </label>
-                            <button type="submit" class={primary()} name={f.intent} value="record-note">{t.fb_record_note()}</button>
+                            <button type="submit" class={primary()} name={f.intent} value="record-note">
+                                {t.fb_record_note()}
+                            </button>
                         </form>
                     }
                     if entry.operator_notes.is_empty() {

@@ -178,7 +178,9 @@ pub fn WaitlistPage<'a>(t: Gro, screen: &'a WaitlistScreen) -> impl Render {
                                             <td>
                                                 <CellLabel>{t.admin_referrals()}</CellLabel>
                                                 if item.referral_count > 0 {
-                                                    <span class={toned(BadgeTone::Success)}>{t.number(item.referral_count).to_string()}</span>
+                                                    <span class={toned(BadgeTone::Success)}>
+                                                        {t.number(item.referral_count).to_string()}
+                                                    </span>
                                                 } else {
                                                     "0"
                                                 }

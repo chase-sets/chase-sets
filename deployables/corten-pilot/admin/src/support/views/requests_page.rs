@@ -113,7 +113,7 @@ fn when(t: Sup, at: Option<&str>) -> String {
 }
 
 /// A pill (`Badge`): its words and its tone.
-#[component]
+#[component(css = RequestsPage)]
 fn Tag<'a>(words: &'a str, tone: &'a str) -> impl Render {
     html! { <span class={(toned_by_name(tone), Whole)}>{words}</span> }
 }

@@ -79,7 +79,9 @@ pub fn ActivateForm<'a>(t: Msg, id: &'a str, enabled: bool, form: &'a Draft<Acti
                     <button type="button" class={outline()} command="close" commandfor={ActivateDialogId}>
                         {t.detail_confirm_cancel()}
                     </button>
-                    <button type="submit" class={Button { variant: ButtonVariant::Warning, size: ButtonSize::Md }}>{t.detail_activate()}</button>
+                    <button type="submit" class={Button { variant: ButtonVariant::Warning, size: ButtonSize::Md }}>
+                        {t.detail_activate()}
+                    </button>
                 </div>
             </dialog>
         </form>

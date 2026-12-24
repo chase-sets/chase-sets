@@ -756,7 +756,9 @@ fn ProposeDialog<'a>(t: Cat, p: Pilot, action: &'a str, back: Option<&'a (Propos
                 </label>
                 <div class={Buttons}>
                     <button type="submit" class={small::outline()}>{t.coverage_propose()}</button>
-                    <button type="submit" class={small::primary()} name={f.accept} value="1">{t.coverage_propose_and_accept()}</button>
+                    <button type="submit" class={small::primary()} name={f.accept} value="1">
+                        {t.coverage_propose_and_accept()}
+                    </button>
                 </div>
             </form>
         </CatalogDialog>
@@ -1264,7 +1266,9 @@ pub fn CandidateView<'a>(
                                 <input type="hidden" name={f.intent} value={intent.as_str()}>
                                 <input type="hidden" name={f.alias_hashes} value={&candidate.alias_hash}>
                                 if intent == "alias.accept" {
-                                    <button type="submit" class={small::primary()} disabled={!manage}>{alias_label(t, intent)}</button>
+                                    <button type="submit" class={small::primary()} disabled={!manage}>
+                                        {alias_label(t, intent)}
+                                    </button>
                                 } else {
                                     <button type="submit" class={small::outline()} disabled={!manage}>
                                         {alias_label(t, intent)}

@@ -165,7 +165,9 @@ pub fn CampaignPage<'a>(t: Gro, analytics: &'a Analytics) -> impl Render {
                                             </td>
                                             <td>
                                                 <CellLabel>{t.admin_campaign_analytics_game_coverage_covered()}</CellLabel>
-                                                <span class={toned(if row.covered { BadgeTone::Success } else { BadgeTone::Neutral })}>
+                                                <span
+                                                    class={toned(if row.covered { BadgeTone::Success } else { BadgeTone::Neutral })}
+                                                >
                                                     {if row.covered {
                                                         t.admin_campaign_analytics_game_coverage_covered_yes()
                                                     } else {
