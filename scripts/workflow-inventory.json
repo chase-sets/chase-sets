@@ -6666,7 +6666,6 @@
       "name": "Seed Platform E2E Chromium Cache",
       "triggers": ["push"],
       "permissions": {
-        "actions": "read",
         "contents": "read"
       },
       "concurrency": {
@@ -10848,7 +10847,6 @@
           "timeoutMinutes": 25,
           "environment": null,
           "permissions": {
-            "actions": "read",
             "contents": "read",
             "pull-requests": "read"
           },
