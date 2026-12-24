@@ -495,7 +495,7 @@ describe("staging aggregate direct backend envelope", () => {
       productionPhases: { bootstrap: 61 },
     });
     expect(enforceStagingConnectionEnvelope({ ...input, scenarioQuiesceTimeoutSeconds: 194 })).toMatchObject({
-      drains: { advisory: 17, bootstrap: 17 },
+      drains: { advisory: 19, bootstrap: 19 },
     });
     // The incumbent production worker's default 30 s grace ends inside the 45 s
     // quiesce, but a longer one does not.
