@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { completionExitCode, reconcileProductionCatalogCompletion } from "./reconcile";
 import type { ProductionCatalogCompletionManifest } from "./manifest";
+import { renderCompletionSummary } from "./summary";
 import { completeManifest, fixtureAfterCutoff, fixtureBeforeCutoff } from "./__fixtures__/manifest";
 
 const generatedAt = "2026-08-03T00:00:00.000Z";
@@ -150,6 +151,32 @@ describe("reconcileProductionCatalogCompletion", () => {
     expect(report.result).toBe("complete");
     expect(report.blockers).toEqual([]);
     expect(report.mergeCandidates).toMatchObject({ total: 2, disposed: 1, referenceOnly: 1, unresolved: 0 });
+  });
+
+  it("does not wait for a candidate a repeat import replaced, whatever conflicts it still records", () => {
+    const manifest = completeManifest();
+    const replaced = {
+      candidateId: "cand-replaced",
+      scopeRecordId: "scope-1",
+      status: "stale" as const,
+      blockingConflictCount: 1,
+      duplicatePreventionBlocked: true,
+    };
+    const report = reconcile({
+      ...manifest,
+      mergeCandidates: [...manifest.mergeCandidates, { ...replaced, superseded: true }],
+    });
+    expect(report.result).toBe("complete");
+    expect(report.blockers).toEqual([]);
+    expect(report.mergeCandidates).toMatchObject({ total: 2, disposed: 1, superseded: 1, unresolved: 0 });
+    expect(renderCompletionSummary(report)).toContain("1/2 disposed, 0 reference only, 1 superseded, 0 unresolved");
+
+    const stale = reconcile({ ...manifest, mergeCandidates: [...manifest.mergeCandidates, replaced] });
+    expect(stale.blockers.map((blocker) => blocker.code)).toEqual([
+      "blocked-promotion",
+      "duplicate-prevention-block",
+      "unresolved-merge-candidate",
+    ]);
   });
 
   it("fails on blocking merge conflicts and duplicate-prevention blocks", () => {
