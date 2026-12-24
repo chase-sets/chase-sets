@@ -1,4 +1,5 @@
 use corten::{form::Within, prelude::*, view::Id};
+use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
 
 use super::{Draft, WriteForm};
 use crate::{api::Location, app::url, auth::Viewer, form::LocationInput, recovery::Family, text::Msg};
@@ -263,13 +264,14 @@ pub fn LocationCard<'a>(
 ) -> impl Render {
     let id = location.storage_location_id.as_str();
     let description = location.description.as_deref().unwrap_or(t.page_no_description());
-    let (tone, state) = if location.is_archived { (Warning, t.page_archived()) } else { (Accent, t.page_active()) };
+    let (tone, state) =
+        if location.is_archived { (BadgeTone::Warning, t.page_archived()) } else { (BadgeTone::Success, t.page_active()) };
     html! {
         <li class={Card}>
             <div class={Head}>
                 <p class={Name}>{&location.name}</p>
                 <p class={Muted}>{description}</p>
-                <span class={(Pill, tone)}>{state}</span>
+                <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{state}</span>
             </div>
             <UpdateForm t={t} viewer={viewer} id={id} draft={update} enabled={enabled} />
             if !location.is_archived {

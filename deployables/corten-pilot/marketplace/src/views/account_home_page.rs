@@ -8,6 +8,7 @@ use corten::{
     i18n::{DateStyle, parse_timestamp},
     prelude::*,
 };
+use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
 
 use super::on_marketplace;
 use crate::{
@@ -108,7 +109,7 @@ fn Named<'a>(name: &'a str, badges: &'a [String]) -> impl Render {
         <span class={Named}>
             <span>{name}</span>
             for badge in badges {
-                <span class={Badge} title={badge}>{badge}</span>
+                <span class={Badge { tone: BadgeTone::Info, emphasis: BadgeEmphasis::Soft }} title={badge}>{badge}</span>
             }
         </span>
     }

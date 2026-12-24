@@ -562,6 +562,11 @@
   box-shadow: var(--shadow-md);
   overflow: clip;
 }
+@media (forced-colors: active) {
+  .collection {
+    border: 1px solid CanvasText;
+  }
+}
 .scene,
 .gallery {
   position: relative;
@@ -1168,6 +1173,11 @@
   border-radius: 2rem;
   content: "";
   rotate: 20deg;
+}
+@media (forced-colors: active) {
+  .section[data-section="open_offers"] .card::after {
+    display: none;
+  }
 }
 .section[data-section="open_offers"] .card-title {
   max-width: 18ch;

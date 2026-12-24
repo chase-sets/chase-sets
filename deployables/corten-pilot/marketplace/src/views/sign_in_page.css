@@ -179,17 +179,7 @@
   display: contents;
 }
 /* "Recommended", beside the passkey's copy. */
-.badge {
-  display: inline-flex;
-  align-items: center;
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-pill, 999px);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-.row:has(> .badge) {
+.recommended {
   justify-content: flex-start;
   flex-wrap: nowrap;
   align-items: flex-start;

@@ -16,7 +16,10 @@ use corten::{
 
 use platform::{
     numeric_value::MoneyDisplay,
-    ui::steps::{Step, StepState, Steps, StepsLayout},
+    ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        steps::{Step, StepState, Steps, StepsLayout},
+    },
 };
 
 use super::on_marketplace;
@@ -63,13 +66,13 @@ fn status_label(t: MoneyMsg, code: &str) -> String {
 }
 
 /// A payout's status (`payoutStatusLabel`) and its badge's tone (`payoutStatusTone`).
-fn payout_status(t: MoneyMsg, status: &str) -> (String, &'static str) {
+fn payout_status(t: MoneyMsg, status: &str) -> (String, BadgeTone) {
     match status {
-        "requested" => (t.page_requested().to_owned(), "neutral"),
-        "in-transit" => (t.page_on_the_way().to_owned(), "accent"),
-        "completed" => (t.page_paid().to_owned(), "success"),
-        "failed" => (t.page_needs_attention().to_owned(), "danger"),
-        other => (other.to_owned(), "neutral"),
+        "requested" => (t.page_requested().to_owned(), BadgeTone::Neutral),
+        "in-transit" => (t.page_on_the_way().to_owned(), BadgeTone::Primary),
+        "completed" => (t.page_paid().to_owned(), BadgeTone::Success),
+        "failed" => (t.page_needs_attention().to_owned(), BadgeTone::Destructive),
+        other => (other.to_owned(), BadgeTone::Neutral),
     }
 }
 
@@ -83,12 +86,12 @@ fn kind(t: MoneyMsg, kind: &str) -> &'static str {
 }
 
 /// An adjustment's status (`walletAdjustmentAccountStatusLabel` and its tone).
-fn adjustment_status(t: MoneyMsg, status: &str) -> (&'static str, &'static str) {
+fn adjustment_status(t: MoneyMsg, status: &str) -> (&'static str, BadgeTone) {
     match status {
-        "requested" | "approved" => (t.adjustment_status_under_review(), "warning"),
-        "rejected" => (t.adjustment_status_not_applied(), "neutral"),
-        "posted" => (t.adjustment_status_posted(), "success"),
-        _ => (t.adjustment_status_reversed(), "neutral"),
+        "requested" | "approved" => (t.adjustment_status_under_review(), BadgeTone::Warning),
+        "rejected" => (t.adjustment_status_not_applied(), BadgeTone::Neutral),
+        "posted" => (t.adjustment_status_posted(), BadgeTone::Success),
+        _ => (t.adjustment_status_reversed(), BadgeTone::Neutral),
     }
 }
 
@@ -619,12 +622,12 @@ fn FeeTerms(t: MoneyMsg) -> impl Render {
 #[component(css = MoneyPage)]
 fn BlockedRow<'a>(t: MoneyMsg, row: &'a BlockedPayout, reconcile: bool) -> impl Render {
     let f = MoneyInput::FIELDS;
-    let tone = if row.kind == "failed" { "danger" } else { "warning" };
+    let tone = if row.kind == "failed" { BadgeTone::Destructive } else { BadgeTone::Warning };
     html! {
         <li class={(Card, Line)} data-blocked-payout={&row.payout_id}>
             <div class={Tight}>
                 <p class={Strong}>{&row.reference}</p>
-                <p><span class={Badge} data-tone={tone}>{kind(t, &row.kind)}</span></p>
+                <p><span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{kind(t, &row.kind)}</span></p>
                 <p class={Muted}>{status_label(t, &row.block_reason)}</p>
             </div>
             <div class={Row}>
@@ -656,7 +659,7 @@ fn PayoutRow<'a>(t: MoneyMsg, p: Pilot, payout: &'a Payout) -> impl Render {
             <div class={Tight}>
                 <p class={Row}>
                     <span class={Strong}>{&payout.display_reference}</span>
-                    <span class={Badge} data-tone={tone}>{&status}</span>
+                    <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{&status}</span>
                 </p>
                 <p>{t.payout_net_payout()}": "<span class={Number}>{money_display(t, &payout.net_amount, currency)}</span></p>
                 <p class={Muted}>{date_time(t, &payout.updated_at)}</p>
@@ -717,7 +720,7 @@ fn EntryRow<'a>(t: MoneyMsg, entry: &'a WalletEntry) -> impl Render {
         (_, Some(description)) if !description.is_empty() => description.clone(),
         (kind, _) => kind.to_owned(),
     };
-    let tone = if entry.funds_status == "available" { "success" } else { "warning" };
+    let tone = if entry.funds_status == "available" { BadgeTone::Success } else { BadgeTone::Warning };
     let breakdown =
         (entry.kind == "adjustment").then_some(entry.adjustment_display_reference.as_deref()).flatten().filter(|r| !r.is_empty());
     html! {
@@ -726,7 +729,7 @@ fn EntryRow<'a>(t: MoneyMsg, entry: &'a WalletEntry) -> impl Render {
                 <p class={Strong}>{&activity}</p>
                 <p class={Row}>
                     <span class={Number}>{money_display(t, &entry.amount, &entry.currency_code)}</span>
-                    <span class={Badge} data-tone={tone}>{&entry.funds_status}</span>
+                    <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{&entry.funds_status}</span>
                 </p>
                 <p class={Muted}>{t.page_posted()}" "{date(t, &entry.posted_at)}</p>
             </div>
@@ -746,9 +749,9 @@ fn EntryRow<'a>(t: MoneyMsg, entry: &'a WalletEntry) -> impl Render {
 fn AdjustmentDialog<'a>(t: MoneyMsg, p: Pilot, adjustment: &'a WalletAdjustment) -> impl Render {
     let (status, tone) = adjustment_status(t, &adjustment.status);
     let direction = if adjustment.direction == "credit" {
-        (t.adjustment_direction_credit(), "success")
+        (t.adjustment_direction_credit(), BadgeTone::Success)
     } else {
-        (t.adjustment_direction_debit(), "danger")
+        (t.adjustment_direction_debit(), BadgeTone::Destructive)
     };
     let currency = adjustment.currency_code.as_str();
     let close = refs();
@@ -767,13 +770,13 @@ fn AdjustmentDialog<'a>(t: MoneyMsg, p: Pilot, adjustment: &'a WalletAdjustment)
             </div>
             <p id="adjustment-description" class={Muted}>{t.page_wallet_adjustment_description()}</p>
             <p class={Row}>
-                <span class={Badge} data-tone={tone}>{status}</span>
+                <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{status}</span>
                 <span class={Strong}>{&adjustment.display_reference}</span>
             </p>
             <dl class={Breakdown}>
                 <div>
                     <dt>{t.page_direction()}</dt>
-                    <dd><span class={Badge} data-tone={direction.1}>{direction.0}</span></dd>
+                    <dd><span class={Badge { tone: direction.1, emphasis: BadgeEmphasis::Soft }}>{direction.0}</span></dd>
                 </div>
                 <div>
                     <dt>{t.page_amount()}</dt>
