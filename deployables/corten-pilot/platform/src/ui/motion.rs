@@ -27,7 +27,8 @@ pub fn Motion(effect: Effect) -> impl ClassList {
     }
 }
 
-/// Shared page transition and history behavior for a layout's stable `<main>` element.
+/// Shared page transition and history behavior for a layout's stable `<main>` element, and the line
+/// that says a page is on its way while Corten marks that element busy.
 #[component(css = Motion)]
 pub fn PageTransition() -> impl ClassList {
     PageSurface

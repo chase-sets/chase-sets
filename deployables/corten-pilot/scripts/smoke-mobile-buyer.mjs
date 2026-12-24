@@ -229,6 +229,53 @@ async function assertCheckoutForcedColors(page, actionName) {
   assert(Number.parseFloat(focusStyle.outlineWidth) > 0, "checkout forced-colors focus outline has width");
 }
 
+// Holds the next page back, which is the only honest loading picture: the page that was left stays up
+// and usable, and the line across the top says the next one is coming.
+async function openWhileWaiting(page, path, press, name, theme) {
+  let arrive;
+  const held = new Promise((done) => (arrive = done));
+  const next = (url) => url.origin === origin && url.pathname === path;
+  await page.route(next, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  const main = page.locator("main");
+  const line = () =>
+    main.evaluate((el) => {
+      const style = getComputedStyle(el, "::before");
+      return {
+        drawn: style.content !== "none",
+        opacity: Number(style.opacity),
+        top: style.top,
+        fills: Math.abs(Number.parseFloat(style.width) - document.documentElement.clientWidth) <= 1,
+        delay: style.animationDelay.split(", ")[0],
+        sweeps: style.animationName.includes("page-wait-sweep"),
+      };
+    });
+  try {
+    assert.equal((await line()).drawn, false, "no line while nothing is on its way");
+    await press();
+    await expect(main).toHaveAttribute("aria-busy", "true");
+    await expect.poll(async () => (await line()).opacity).toBe(1);
+    const reduced = await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
+    assert.deepEqual(await line(), {
+      drawn: true,
+      opacity: 1,
+      top: "0px",
+      fills: true,
+      delay: "0.2s",
+      sweeps: !reduced,
+    });
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "waiting overflow");
+    await capture(page, name, theme);
+  } finally {
+    arrive();
+  }
+  await expect(main).not.toHaveAttribute("aria-busy");
+  assert.equal((await line()).drawn, false, "the line goes when the page is drawn");
+  await page.unroute(next);
+}
+
 async function storefront(page, js, theme) {
   await visit(page, "/");
   await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
@@ -312,7 +359,8 @@ async function storefront(page, js, theme) {
   await expect(trigger).toBeInViewport({ ratio: 1 });
   await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
   const detail = first.locator("h3 a");
-  await detail.click();
+  if (js) await openWhileWaiting(page, "/items/luna-plush", () => detail.click(), "item-loading", theme);
+  else await detail.click();
   await page.waitForURL((url) => url.pathname === "/items/luna-plush");
   await expect(page.locator("h1")).toHaveText("Luna plush");
   await expect(page.locator(".market-nav__search-slot input")).toBeVisible();
@@ -1529,6 +1577,9 @@ try {
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
       "browse forced-colors overflow",
     );
+    const opened = page.locator("#result-1 h3 a");
+    const path = await opened.evaluate((el) => new URL(el.href).pathname);
+    await openWhileWaiting(page, path, () => opened.click(), "item-loading", "light");
     await itemDetail(page, true, "light", "active");
     await page.context().addCookies([{ name: "chase_sets_session", value: "buyer", url: origin }]);
     await visit(page, "/account/cart");
