@@ -798,7 +798,8 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.skip.domainNoOp": "No change needed",
   "pricing.features.repricingPolicies.ui.activity.skip.policyPreconditionFailed":
     "The policy changed or was stopped during the check",
-  "pricing.features.repricingPolicies.ui.activity.skip.spiralBreakerFrozen": "Price held after repeated moves the same way",
+  "pricing.features.repricingPolicies.ui.activity.skip.spiralBreakerFrozen":
+    "Price held after repeated moves the same way",
   "pricing.features.repricingPolicies.ui.activity.skip.resumeHysteresis":
     "Waiting for prices to stay available before it goes back on sale",
   "pricing.features.repricingPolicies.ui.activity.skip.repauseCooldown":
