@@ -68,7 +68,7 @@ fn package_line(t: Pilot, order: &str, code: &str, cents: i64) -> String {
 }
 
 /// A batch's orders as a seller scans them: up to three by reference, then how many more.
-fn orders(t: Pilot, references: &[String]) -> String {
+pub(super) fn orders(t: Pilot, references: &[String]) -> String {
     if references.len() <= 3 {
         return t.postage_orders(&references.join(", ")).to_string();
     }

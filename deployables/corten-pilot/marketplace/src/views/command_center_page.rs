@@ -1,6 +1,6 @@
 //! The seller's command center, after Fulfillment's `fulfillment-command-center-page.tsx`: the
-//! heading, what the last action did, then each bucket with shipments in it, in the API's order,
-//! or that nothing needs the seller. Each shipment is a card with its title, status, summary and
+//! heading, what the last action did, what the sales-channel orders need, then each bucket with
+//! shipments in it, in the API's order, or that nothing needs the seller. Each shipment is a card with its title, status, summary and
 //! any exception, its one next action, the others under More actions, and Open shipment.
 //!
 //! Every action is a form, so the page works without a script; the script remembers each form's
@@ -13,14 +13,19 @@ use platform::{
     ui::stack::{Gap, StackStart},
 };
 
-use super::packing_page::{handlers, status_label};
+use super::{
+    batch_documents_page::ShipPackagesId,
+    packing_page::{handlers, status_label},
+    postage_page::orders,
+};
 use crate::{
     api::{CommandCenterBucket, CommandCenterItem, ShipmentAction},
-    app::url,
+    app::{FULFILLMENT_MANAGE, url},
     auth::Viewer,
     command_center::{ActionInput, CenterScreen, Place},
     packing::Outcome,
-    text::{Pilot, ShipmentsMsg},
+    postage::{Unfinished, Work},
+    text::{Pilot, ShipmentsMsg, pilot},
 };
 
 /// The word an action is posted as (`ShipmentActionName`).
@@ -105,6 +110,9 @@ fn item_title(t: ShipmentsMsg, item: &CommandCenterItem) -> String {
 #[component(css)]
 pub fn CommandCenterPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, screen: &'a CenterScreen) -> impl Render {
     let writes = screen.outcome.writes();
+    let work = screen.channel.as_ref().filter(|work| work.any());
+    // Ready orders carry these two themselves, where the seller is told about them.
+    let links = work.is_none_or(|work| work.order_count == 0);
     html! {
         <div class={Page}>
             <platform::section::PageHeader
@@ -112,11 +120,22 @@ pub fn CommandCenterPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, scre
                 title={t.center_title()}
                 description={t.center_description()}
             />
-            <div class={Actions}>
-                <a class={Secondary} href={url::PickList}>{p.picks_title()}</a>
-                <a class={Secondary} href={url::Postage{batch:None}}>{p.postage_title()}</a>
-            </div>
+            if links {
+                <div class={Actions}>
+                    <a class={Secondary} href={url::PickList}>{p.picks_title()}</a>
+                    <a class={Secondary} href={url::Postage{batch:None}}>{p.postage_title()}</a>
+                </div>
+            }
             <CenterStatus t={t} p={p} viewer={viewer} screen={screen} />
+            if screen.channel.is_none() {
+                <div class={(Banner, Warning)} role="status">
+                    <p class={Strong}>{p.channel_work_unknown()}</p>
+                    <p class={Muted}>{p.channel_work_unknown_next()}</p>
+                </div>
+            }
+            if let Some(work) = work {
+                <ChannelWork p={p} work={work} manages={viewer.actor.can(FULFILLMENT_MANAGE)} />
+            }
             match &screen.center {
                 None => {
                     <div class={(Banner, Info)} role="status">
@@ -125,10 +144,13 @@ pub fn CommandCenterPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, scre
                     </div>
                 }
                 Some(center) if center.total_needing_attention == 0 => {
-                    <div class={Empty}>
-                        <p class={Strong}>{t.center_empty_title()}</p>
-                        <p class={Muted}>{t.center_empty_description()}</p>
-                    </div>
+                    // Only when the channel orders are known to need nothing either.
+                    if screen.channel.is_some() && work.is_none() {
+                        <div class={Empty}>
+                            <p class={Strong}>{t.center_empty_title()}</p>
+                            <p class={Muted}>{t.center_empty_description()}</p>
+                        </div>
+                    }
                 }
                 Some(center) => {
                     for bucket in center.buckets.iter().filter(|b| b.count > 0) {
@@ -137,6 +159,77 @@ pub fn CommandCenterPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, scre
                 }
             }
         </div>
+    }
+}
+
+/// What the sales-channel orders need, in the order a seller finishes a day: bought packages to mark
+/// shipped, batches with labels still to buy or check, orders ready to ship, then those to fix.
+#[component(css = CommandCenterPage)]
+fn ChannelWork<'a>(p: Pilot, work: &'a Work, manages: bool) -> impl Render {
+    let (to_ship, to_buy): (Vec<&Unfinished>, Vec<&Unfinished>) =
+        work.unfinished.iter().partition(|batch| batch.to_ship_count > 0);
+    html! {
+        <section class={Bucket} aria-labelledby="channel-orders">
+            <h2 id="channel-orders" class={SectionTitle}>{p.channel_work_title()}</h2>
+            <ul class={Cards}>
+                for batch in to_ship { <BatchCard p={p} batch={batch} manages={manages} /> }
+                for batch in to_buy { <BatchCard p={p} batch={batch} manages={manages} /> }
+                if work.order_count > 0 {
+                    <li class={Card}>
+                        <p class={CardTitle}>{p.channel_work_ready(work.order_count)}</p>
+                        <p class={Muted}>{p.channel_work_units(work.quantity)}</p>
+                        <div class={Actions}>
+                            <a class={Primary} href={url::PickList}>{p.channel_work_pick()}</a>
+                            if manages {
+                                <a class={Secondary} href={url::Postage{batch:None}}>{p.postage_title()}</a>
+                            }
+                        </div>
+                    </li>
+                }
+                if work.blocked_count > 0 {
+                    <li class={Card}>
+                        <p class={CardTitle}>{p.channel_work_blocked(work.blocked_count)}</p>
+                        <p class={Muted}>{p.channel_work_blocked_next()}</p>
+                        <div class={Actions}>
+                            <a class={Secondary} href={url::PickList}>{p.channel_work_fix()}</a>
+                        </div>
+                    </li>
+                }
+                if work.needs_owner {
+                    <li class={Card}><p class={CardTitle}>{p.picks_needs_owner()}</p></li>
+                }
+            </ul>
+        </section>
+    }
+}
+
+/// A label batch to finish: its orders, how far it got, and its next step.
+#[component(css = CommandCenterPage)]
+fn BatchCard<'a>(p: Pilot, batch: &'a Unfinished, manages: bool) -> impl Render {
+    let ship = manages && batch.to_ship_count > 0;
+    html! {
+        <li class={Card}>
+            <p class={CardTitle}>{orders(p, &batch.orders)}</p>
+            <p class={Muted}>
+                {p.channel_work_bought(pilot::ChannelWorkBought{bought:batch.bought_count,total:batch.package_count})}
+            </p>
+            if batch.checking_count > 0 {
+                <p class={Muted}>{p.postage_checking_count(batch.checking_count)}</p>
+            }
+            <div class={Actions}>
+                if ship {
+                    <a
+                        class={Primary}
+                        href={url::PostageDocuments{batch:Some(&batch.attempt),format:None}.at(ShipPackagesId)}
+                    >
+                        {p.postage_to_ship(batch.to_ship_count)}
+                    </a>
+                    <a class={Secondary} href={url::Postage{batch:Some(&batch.attempt)}}>{p.postage_open_batch()}</a>
+                } else {
+                    <a class={Primary} href={url::Postage{batch:Some(&batch.attempt)}}>{p.postage_open_batch()}</a>
+                }
+            </div>
+        </li>
     }
 }
 
