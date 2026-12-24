@@ -33,6 +33,7 @@ use crate::{
     text::{CheckoutMsg, PaymentMsg, Pilot},
 };
 use platform::{
+    buttons::{outline, primary},
     ink_foil::{AmountConclusion, AmountList},
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
@@ -187,11 +188,11 @@ pub fn CheckoutRecovery<'a>(t: CheckoutMsg, kind: Recovery, sign_in: &'a str) ->
             }
             <p class={Row}>
                 if kind == Recovery::AccessRequired {
-                    <a class={Button} href={url::Search::default()}>{t.recovery_browse_marketplace()}</a>
-                    <a class={(Button, Secondary)} href={sign_in}>{t.route_sign_in_to_continue()}</a>
+                    <a class={primary()} href={url::Search::default()}>{t.recovery_browse_marketplace()}</a>
+                    <a class={outline()} href={sign_in}>{t.route_sign_in_to_continue()}</a>
                 } else {
-                    <a class={Button} href={url::Cart::default()}>{t.recovery_view_buy_cart()}</a>
-                    <a class={(Button, Secondary)} href={url::Search::default()}>{t.recovery_browse_marketplace()}</a>
+                    <a class={primary()} href={url::Cart::default()}>{t.recovery_view_buy_cart()}</a>
+                    <a class={outline()} href={url::Search::default()}>{t.recovery_browse_marketplace()}</a>
                 }
             </p>
         </section>
@@ -222,13 +223,13 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                         </p>
                     }
                 </div>
-                <a class={(Button, Secondary)} href={url::Cart::default()}>{t.page_back_to_cart()}</a>
+                <a class={outline()} href={url::Cart::default()}>{t.page_back_to_cart()}</a>
             </header>
             if empty {
                 <section class={(Panel, Lost)}>
                     <p class={Strong}>{t.page_your_cart_is_empty()}</p>
                     <p class={Muted}>{t.page_add_a_product_before_starting_checkout()}</p>
-                    <p><a class={Button} href={url::Search::default()}>{t.page_browse_marketplace()}</a></p>
+                    <p><a class={primary()} href={url::Search::default()}>{t.page_browse_marketplace()}</a></p>
                 </section>
             } else {
                 <PhoneSummary title={t.page_order_summary()} note={Some(items.as_str())} amount={shown_total(t, screen)}>
@@ -261,7 +262,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                                 <p role="status">{t.page_confirmation_ambiguous_description()}</p>
                                 <p>
                                     <a
-                                        class={(Button, Secondary)}
+                                        class={outline()}
                                         href={url::BuyCheckout { id: &screen.session.session_id, place: Place::default() }}
                                     >
                                         {t.page_confirmation_ambiguous_refresh()}
@@ -401,7 +402,7 @@ fn PageNotice<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                 <p class={Strong}>{title}</p>
                 <p>{description}</p>
                 if matches!(screen.notice, Some(Notice::CartReview(_))) {
-                    <p><a class={(Button, Secondary)} href={url::Cart::default()}>{t.page_review_buy_cart()}</a></p>
+                    <p><a class={outline()} href={url::Cart::default()}>{t.page_review_buy_cart()}</a></p>
                 }
             </div>
         }
@@ -637,7 +638,7 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, pm: PaymentMsg, screen: &'a Screen) -> i
             }
             <PaymentPart t={t} pm={pm} screen={screen} />
             <div class={CommitRow}>
-                <a class={(Button, Secondary)} href={url::Cart::default()}>{t.page_back_to_cart()}</a>
+                <a class={outline()} href={url::Cart::default()}>{t.page_back_to_cart()}</a>
                 <Commit t={t} screen={screen} in_form />
             </div>
             <section class={Policies} aria-label={t.policy_label()}>
@@ -676,7 +677,7 @@ fn PaymentPart<'a>(t: CheckoutMsg, pm: PaymentMsg, screen: &'a Screen) -> impl R
                 <p class={Strong}>{t.page_wallet_unavailable()}</p>
                 <p>{t.page_wallet_unavailable_description()}</p>
                 <p>
-                    <button type="submit" class={(Button, Secondary)} name={f.intent} value="retry-wallet-balance" formnovalidate>
+                    <button type="submit" class={outline()} name={f.intent} value="retry-wallet-balance" formnovalidate>
                         {t.page_retry_wallet()}
                     </button>
                 </p>
@@ -871,7 +872,7 @@ fn SavedRow<'a>(
             <div class={SavedEnd}>
                 <span class={Badge { tone: status, emphasis: BadgeEmphasis::Soft }}>{ready}</span>
                 if let Some((href, text)) = &edit {
-                    <a class={(Button, Secondary, Small)} href={href}>{*text}</a>
+                    <a class={outline()} href={href}>{*text}</a>
                 }
             </div>
         </li>
@@ -897,7 +898,7 @@ fn Commit<'a>(t: CheckoutMsg, screen: &'a Screen, in_form: bool) -> impl Render 
         if screen.offer {
             <button
                 type="submit"
-                class={(Button, Wide)}
+                class={(primary(), Wide)}
                 form={form}
                 name={f.intent}
                 value="confirm-checkout"
@@ -908,17 +909,17 @@ fn Commit<'a>(t: CheckoutMsg, screen: &'a Screen, in_form: bool) -> impl Render 
             </button>
         } else if screen.contact_unavailable() {
             // Nothing can be confirmed until the guest's contact can be read (`contactUnavailable`).
-            <button type="submit" class={(Button, Wide)} form={form} name={f.intent} value="confirm-checkout" disabled>
+            <button type="submit" class={(primary(), Wide)} form={form} name={f.intent} value="confirm-checkout" disabled>
                 {t.page_pay_now()}
             </button>
         } else if !screen.can_confirm {
-            <a class={(Button, Wide)} href={url::Cart::default()}>{t.page_review_buy_cart()}</a>
+            <a class={(primary(), Wide)} href={url::Cart::default()}>{t.page_review_buy_cart()}</a>
         } else if let Some(verify) = &screen.verify_email {
-            <a class={(Button, Wide)} href={verify.as_str()}>{t.page_verify_email_to_pay()}</a>
+            <a class={(primary(), Wide)} href={verify.as_str()}>{t.page_verify_email_to_pay()}</a>
         } else if screen.needs_quote {
             <button
                 type="submit"
-                class={(Button, Wide)}
+                class={(primary(), Wide)}
                 form={form}
                 name={f.intent}
                 value="refresh-checkout-preview"
@@ -930,7 +931,7 @@ fn Commit<'a>(t: CheckoutMsg, screen: &'a Screen, in_form: bool) -> impl Render 
         } else {
             <button
                 type="submit"
-                class={(Button, Wide, PayOnly)}
+                class={(primary(), Wide, PayOnly)}
                 form={form}
                 name={f.intent}
                 value="confirm-checkout"
@@ -941,7 +942,7 @@ fn Commit<'a>(t: CheckoutMsg, screen: &'a Screen, in_form: bool) -> impl Render 
             </button>
             <button
                 type="submit"
-                class={(Button, Wide, StaleOnly)}
+                class={(primary(), Wide, StaleOnly)}
                 form={form}
                 name={f.intent}
                 value="refresh-checkout-preview"
@@ -1008,7 +1009,7 @@ fn Contact<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                     <p id={ContactEmailErrorId} class={FieldError} role="alert">{error}</p>
                 }
                 if let Some(href) = screen.contact_sign_in.as_deref().filter(|_| problem == Some(ContactProblem::SignInRequired)) {
-                    <a class={(Button, Secondary)} href={href}>{t.page_contact_sign_in()}</a>
+                    <a class={outline()} href={href}>{t.page_contact_sign_in()}</a>
                 }
                 if problem == Some(ContactProblem::RetryLater) {
                     <div class={Banner} data-tone="warning" role="status">
@@ -1092,7 +1093,7 @@ fn Confirmation<'a>(t: CheckoutMsg, screen: &'a Screen, payment: &'a str, copy: 
                 </div>
             } else {
                 <p>
-                    <a class={(Button, Wide)} href={crate::checkout::payment_href(screen.guest, payment, None)}>
+                    <a class={(primary(), Wide)} href={crate::checkout::payment_href(screen.guest, payment, None)}>
                         {copy.action}
                     </a>
                 </p>
@@ -1176,7 +1177,7 @@ pub fn BuyConfirmationPage<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Confirmatio
                         </div>
                     }
                 </dl>
-                <p><a class={(Button, Wide)} href={&screen.payment_href}>{copy.action}</a></p>
+                <p><a class={(primary(), Wide)} href={&screen.payment_href}>{copy.action}</a></p>
                 <ul class={Protections}>
                     <li>
                         <p class={Strong}>{t.page_buyer_protection()}</p>

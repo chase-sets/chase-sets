@@ -7,9 +7,12 @@
 //! while the read after accepting catches up, Refresh wallet status). No script: the forms post to
 //! the page.
 use corten::{i18n::Currency, prelude::*};
-use platform::ui::{
-    badge::{Badge, BadgeEmphasis, BadgeTone},
-    phone_summary::PhoneSummary,
+use platform::{
+    buttons::{outline, primary},
+    ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        phone_summary::PhoneSummary,
+    },
 };
 
 use super::order_page::{display_reference, status_words};
@@ -63,7 +66,7 @@ pub fn PaymentStartPage<'a>(t: PaymentStartMsg, p: Pilot, screen: &'a StartScree
                     <h1 class={Title}>{t.start_payment()}</h1>
                     <p class={Muted}>{t.review_the_purchases_created_by_checkout()}</p>
                 </div>
-                <a class={(Button, Secondary)} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
+                <a class={outline()} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
             </header>
             <PhoneSummary title={t.total_due()} note={None} amount={&total_due}>
                 <Summary t={t} screen={screen} />
@@ -99,7 +102,7 @@ pub fn PaymentStartPage<'a>(t: PaymentStartMsg, p: Pilot, screen: &'a StartScree
                     <span class={Muted}>{t.total_due()}</span>
                     <span class={Strong}>{&total_due}</span>
                 </p>
-                <button type="submit" class={(Button, Wide)} form={StartFormId}>{t.continue_to_payment()}</button>
+                <button type="submit" class={(primary(), Wide)} form={StartFormId}>{t.continue_to_payment()}</button>
             </div>
         </div>
     }
@@ -150,14 +153,14 @@ fn StartCard<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
                     <p>{t.wallet_catching_up()}</p>
                 }
                 <div class={Actions}>
-                    <a class={(Button, Secondary)} href={on_marketplace("/terms")}>{t.terms_review()}</a>
+                    <a class={outline()} href={on_marketplace("/terms")}>{t.terms_review()}</a>
                     if screen.pending {
-                        <a class={(Button, Secondary)} href={&refresh}>{t.wallet_refresh()}</a>
+                        <a class={outline()} href={&refresh}>{t.wallet_refresh()}</a>
                     } else {
                         <form method="post" action={&action}>
                             <input type="hidden" name={f.order_ids} value={screen.order_ids.join(",")}>
                             <input type="hidden" name={f.intent} value={ACCEPT_TERMS}>
-                            <button type="submit" class={Button}>{t.terms_accept()}</button>
+                            <button type="submit" class={primary()}>{t.terms_accept()}</button>
                         </form>
                     }
                 </div>
@@ -232,7 +235,7 @@ fn StartCard<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
                         </span>
                     </label>
                 }
-                <button type="submit" class={(Button, Wide)}>{t.continue_to_payment()}</button>
+                <button type="submit" class={(primary(), Wide)}>{t.continue_to_payment()}</button>
             </form>
         </section>
     }
@@ -348,7 +351,7 @@ fn Purchase<'a>(t: PaymentStartMsg, p: Pilot, order: &'a PaymentOrder) -> impl R
                 <p class={Strong}>{money(t, &order.total_amount)}</p>
             </div>
             <p>
-                <a class={(Button, Secondary)} href={url::Purchase { id: &order.order_id, after: Default::default() }}>
+                <a class={outline()} href={url::Purchase { id: &order.order_id, after: Default::default() }}>
                     {t.open_purchase()}
                 </a>
             </p>
@@ -366,7 +369,7 @@ pub fn PaymentStartMissing(t: PaymentStartMsg) -> impl Render {
                     <p class={Eyebrow}>{t.secure_checkout()}</p>
                     <h1 class={Title}>{t.purchase_not_found()}</h1>
                 </div>
-                <a class={(Button, Secondary)} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
+                <a class={outline()} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
             </header>
             <div class={Banner} data-tone="warning" role="status">
                 <p>{t.purchase_not_found_description()}</p>

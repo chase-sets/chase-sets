@@ -70,30 +70,6 @@
   color: var(--color-text-secondary);
 }
 
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--control-height);
-  padding: var(--control-py) var(--control-px);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font: inherit;
-  font-weight: 600;
-  text-decoration: none;
-  text-align: center;
-  cursor: pointer;
-}
-.secondary {
-  border-color: var(--color-border);
-  background: var(--color-surface);
-  color: var(--color-text);
-}
-.small {
-  font-size: 0.875rem;
-}
 .wide {
   width: 100%;
 }
@@ -113,7 +89,7 @@
 [data-stale] .banner.stale-only {
   display: grid;
 }
-[data-stale] .button.stale-only {
+[data-stale] button.stale-only {
   display: inline-flex;
 }
 [data-stale] .pay-only,
@@ -122,7 +98,7 @@
 }
 /* Without a script nothing marks the form stale, so Update totals is always offered. */
 @media (scripting: none) {
-  .button.stale-only {
+  button.stale-only {
     display: inline-flex;
   }
 }
