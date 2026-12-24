@@ -96,6 +96,18 @@ main > pre {
 a {
   color: var(--color-primary);
 }
+/* A press answers at once on every page: the control darkens instead of the browser's own colored
+   flash. It has no weight, so a control with its own pressed look keeps it. `Motion`'s Controls adds
+   movement to a group. */
+:root {
+  -webkit-tap-highlight-color: transparent;
+}
+:where(a[href], button, summary) {
+  touch-action: manipulation;
+}
+:where(a[href], button, summary):where(:active):where(:not(:disabled, [aria-disabled="true"], [aria-busy="true"])) {
+  filter: brightness(0.9);
+}
 :focus-visible {
   outline: 2px solid var(--color-ring);
   outline-offset: 2px;
