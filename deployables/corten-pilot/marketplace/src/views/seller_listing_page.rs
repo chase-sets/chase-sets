@@ -50,7 +50,7 @@ pub struct LimitsFormId;
 pub struct CertificationFormId;
 /// The photos' section, which a listing missing one links to.
 #[derive(Id)]
-pub struct PhotosId;
+pub struct ListingPhotosId;
 /// Withdraw's confirmation.
 #[derive(Id)]
 pub struct WithdrawDialogId;
@@ -61,9 +61,17 @@ pub struct AltTextId<'a>(pub &'a str);
 #[derive(Id)]
 pub struct AltTextErrorId<'a>(pub &'a str);
 
-const PRIMARY: Button = Button { variant: ButtonVariant::Primary, size: ButtonSize::Md };
-const OUTLINE: Button = Button { variant: ButtonVariant::Outline, size: ButtonSize::Md };
-const SMALL: Button = Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm };
+const fn primary() -> Button {
+    Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }
+}
+
+const fn outline() -> Button {
+    Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }
+}
+
+const fn small() -> Button {
+    Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }
+}
 
 /// Where the page's forms post: the page, naming the change it names while that is not settled.
 fn here<'a>(id: &'a str, screen: &ListingScreen) -> url::SellerListing<'a> {
@@ -189,7 +197,7 @@ pub fn SellerListingPage<'a>(
                     }
                 </p>
             </div>
-            <a class={OUTLINE} href={url::SellerListings::default()}>{t.page_back_to_listings()}</a>
+            <a class={outline()} href={url::SellerListings::default()}>{t.page_back_to_listings()}</a>
         </header>
         <Said t={t} p={p} r={r} id={id} screen={screen} />
         <div class={Columns}>
@@ -293,7 +301,7 @@ fn Status<'a>(p: Pilot, screen: &'a ListingScreen, manage: bool) -> impl Render 
                         <li><a href={CertificationFormId.fragment()}>{p.listing_page_need_certification()}</a></li>
                     }
                     if !l.evidence_readiness.ready {
-                        <li><a href={PhotosId.fragment()}>{p.listing_page_need_photos()}</a></li>
+                        <li><a href={ListingPhotosId.fragment()}>{p.listing_page_need_photos()}</a></li>
                     }
                     if unshippable {
                         <li>{p.listing_page_need_shipping()}</li>
@@ -350,17 +358,17 @@ fn Actions<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen) -> impl Render 
                     if let Some(fingerprint) = screen.listed_fingerprint() {
                         <input type="hidden" name={f.fee_quote_fingerprint} value={fingerprint}>
                     }
-                    <button class={PRIMARY} type="submit" disabled={off}>{p.listing_page_publish()}</button>
+                    <button class={primary()} type="submit" disabled={off}>{p.listing_page_publish()}</button>
                 </form>
             }
             if l.status == "active" {
                 <form method="post" action={here(id, screen)}>
                     <input type="hidden" name={f.intent} value="pause">
                     {SubmitKey::field(f.attempt)}
-                    <button class={OUTLINE} type="submit" disabled={off}>{p.listing_page_pause()}</button>
+                    <button class={outline()} type="submit" disabled={off}>{p.listing_page_pause()}</button>
                 </form>
             }
-            <button class={OUTLINE} type="button" command="show-modal" commandfor={WithdrawDialogId} disabled={off}>
+            <button class={outline()} type="button" command="show-modal" commandfor={WithdrawDialogId} disabled={off}>
                 {p.listing_page_withdraw()}
             </button>
         </div>
@@ -379,7 +387,7 @@ fn Actions<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen) -> impl Render 
                 <input type="hidden" name={f.intent} value="withdraw">
                 {SubmitKey::field(f.attempt)}
                 <div class={DialogFooter {}}>
-                    <button class={OUTLINE} type="button" command="close" commandfor={WithdrawDialogId}>
+                    <button class={outline()} type="button" command="close" commandfor={WithdrawDialogId}>
                         {p.listing_page_withdraw_cancel()}
                     </button>
                     <button
@@ -426,7 +434,7 @@ fn Certification<'a>(t: SellerListingMsg, s: SellerListingsMsg, id: &'a str, scr
                 >
             </Field>
             <p class={Row}>
-                <button class={OUTLINE} type="submit" disabled={screen.blocked()}>{t.page_save_certification_number()}</button>
+                <button class={outline()} type="submit" disabled={screen.blocked()}>{t.page_save_certification_number()}</button>
             </p>
         </form>
     }
@@ -571,11 +579,11 @@ fn Changes<'a>(t: SellerListingMsg, p: Pilot, id: &'a str, screen: &'a ListingSc
                     <Quote t={t} p={p} preview={preview} currency={currency} />
                 }
                 <div class={Row}>
-                    <button class={PRIMARY} type="submit" name={f.intent} value="update-price" disabled={screen.blocked()}>
+                    <button class={primary()} type="submit" name={f.intent} value="update-price" disabled={screen.blocked()}>
                         {p.listing_page_save_price()}
                     </button>
                     <button
-                        class={OUTLINE}
+                        class={outline()}
                         type="submit"
                         name={f.preview}
                         value="1"
@@ -612,7 +620,7 @@ fn Changes<'a>(t: SellerListingMsg, p: Pilot, id: &'a str, screen: &'a ListingSc
                     >
                 </Field>
                 <p class={Row}>
-                    <button class={PRIMARY} type="submit" disabled={screen.blocked()}>{p.listing_page_save_quantity()}</button>
+                    <button class={primary()} type="submit" disabled={screen.blocked()}>{p.listing_page_save_quantity()}</button>
                 </p>
             </form>
         </Fold>
@@ -644,7 +652,7 @@ fn Limits<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen) -> impl Render {
                 <Limit label={p.listing_page_per_buyer()} name={f.max_units_per_customer_account} value={&per_buyer} errors={&e} />
             </div>
             <p class={Row}>
-                <button class={PRIMARY} type="submit" disabled={screen.blocked()}>{p.listing_page_save_limits()}</button>
+                <button class={primary()} type="submit" disabled={screen.blocked()}>{p.listing_page_save_limits()}</button>
             </p>
         </form>
     }
@@ -699,8 +707,8 @@ fn Photos<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen, editable: bool) 
     let forms = editable && (l.status == "draft" || (l.status == "paused" && !readiness.ready));
     let gallery: Vec<&GalleryImage> = readiness.public_gallery.iter().filter(|image| !image.assets.is_empty()).collect();
     html! {
-        <section id={PhotosId} class={Part} aria-labelledby="listing-photos">
-            <h2 id="listing-photos" class={PartTitle}>{p.listing_page_photos()}</h2>
+        <section id={ListingPhotosId} class={Part} aria-labelledby="photos-heading">
+            <h2 id="photos-heading" class={PartTitle}>{p.listing_page_photos()}</h2>
             if l.status != "withdrawn" {
                 <Needed p={p} readiness={readiness} />
             }
@@ -722,7 +730,7 @@ fn Photos<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen, editable: bool) 
                         <input type="file" name={f.evidence} accept={PICTURES} multiple required>
                     </label>
                     <p class={Row}>
-                        <button class={OUTLINE} type="submit" disabled={screen.blocked()}>{p.listing_page_upload()}</button>
+                        <button class={outline()} type="submit" disabled={screen.blocked()}>{p.listing_page_upload()}</button>
                     </p>
                 </form>
             } else if gallery.is_empty() {
@@ -885,7 +893,7 @@ fn PhotoCard<'a>(
                     <label class={File}>
                         <span class={Label}>{p.listing_page_photo_shows_label()}</span>
                         <select class={Select {}} name={f.slot_id}>
-                            <option value="" selected={chosen.is_empty()}>{p.listing_page_photo_other()}</option>
+                            <option value="" selected={chosen.is_empty()}>{p.listing_page_photo_else()}</option>
                             for slot in slots {
                                 <option value={&slot.slot_id} selected={slot.slot_id == chosen}>
                                     {capital(&view(p, &slot.view_kind))}
@@ -911,7 +919,7 @@ fn PhotoCard<'a>(
                     <span class={Hint}>{p.listing_page_photo_text_hint()}</span>
                 </div>
                 <p class={Row}>
-                    <button class={OUTLINE} type="submit" disabled={off}>{p.listing_page_photo_save()}</button>
+                    <button class={outline()} type="submit" disabled={off}>{p.listing_page_photo_save()}</button>
                 </p>
             </form>
             <form class={Form} method="post" action={photos_at(id, screen)} enctype="multipart/form-data">
@@ -924,7 +932,7 @@ fn PhotoCard<'a>(
                     <input type="file" name={f.listing_photo} accept={PICTURES} required>
                 </label>
                 <p class={Row}>
-                    <button class={OUTLINE} type="submit" disabled={off}>{p.listing_page_photo_replace_action()}</button>
+                    <button class={outline()} type="submit" disabled={off}>{p.listing_page_photo_replace_action()}</button>
                 </p>
             </form>
         </Fold>
@@ -934,7 +942,7 @@ fn PhotoCard<'a>(
                     <input type="hidden" name={f.intent} value="reorder-photos">
                     <input type="hidden" name={f.ordered_photo_ids} value={moved(index - 1)}>
                     <button
-                        class={SMALL}
+                        class={small()}
                         type="submit"
                         disabled={off}
                         aria-label={p.seller_listing_move_earlier_label(index + 1).to_string()}
@@ -948,7 +956,7 @@ fn PhotoCard<'a>(
                     <input type="hidden" name={f.intent} value="reorder-photos">
                     <input type="hidden" name={f.ordered_photo_ids} value={moved(index + 1)}>
                     <button
-                        class={SMALL}
+                        class={small()}
                         type="submit"
                         disabled={off}
                         aria-label={p.seller_listing_move_later_label(index + 1).to_string()}
@@ -961,7 +969,7 @@ fn PhotoCard<'a>(
                 <input type="hidden" name={f.intent} value="remove-photo">
                 <input type="hidden" name={f.photo_id} value={&photo.photo_id}>
                 <button
-                    class={SMALL}
+                    class={small()}
                     type="submit"
                     disabled={off}
                     aria-label={p.seller_listing_remove_label(index + 1).to_string()}
@@ -1037,6 +1045,6 @@ pub fn ListingPreparing<'a>(t: SellerListingMsg, p: Pilot, again: &'a str) -> im
         <div role="status">
             <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}><p>{p.listing_page_preparing()}</p></Alert>
         </div>
-        <p class={(Row, After)}><a class={PRIMARY} href={again}>{t.recover_refresh_listing()}</a></p>
+        <p class={(Row, After)}><a class={primary()} href={again}>{t.recover_refresh_listing()}</a></p>
     }
 }

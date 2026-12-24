@@ -685,7 +685,7 @@
     "photo_unset": "Not matched to a needed photo",
     "photo_edit": "Edit photo {index}",
     "photo_shows_label": "What this photo shows",
-    "photo_other": "Something else",
+    "photo_else": "Something else",
     "photo_text": "Description",
     "photo_text_hint": "Read aloud to people who can't see the photo.",
     "photo_save": "Save",
