@@ -615,6 +615,28 @@ describe("EasyPost postage adapter", () => {
     await expect(failing(true).purchaseUspsLabel(sampleRequest)).rejects.not.toHaveProperty("nothingBought", true);
   });
 
+  it("never waits for a purchase without an end", async () => {
+    const waits: [string, boolean][] = [];
+    const provider = createEasyPostPostageLabelProvider({
+      apiKey: "EZTK_test",
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        waits.push([String(input).split("/").at(-1)!, init?.signal instanceof AbortSignal]);
+        return Response.json({
+          id: "shp_provider_1",
+          mode: "test",
+          rates: [{ id: "rate_1", carrier: "USPS", service: "USPS_GROUND_ADVANTAGE", rate: "4.99", currency: "USD" }],
+          postage_label: { id: "pl_1", label_pdf_url: "https://l.test/1.pdf" },
+          tracking_code: "9400",
+        });
+      }) as typeof globalThis.fetch,
+    });
+    await provider.purchaseUspsLabel(sampleRequest);
+    expect(waits).toEqual([
+      ["shipments", true],
+      ["buy", true],
+    ]);
+  });
+
   it("finds no label only when the account can be read", async () => {
     const recover = (list: Response, shipment = new Response("{}", { status: 404 })) =>
       createEasyPostPostageLabelProvider({

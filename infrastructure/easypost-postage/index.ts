@@ -569,8 +569,10 @@ export function createEasyPostPostageLabelProvider(
         createRatedShipment(request, AbortSignal.timeout(15_000)),
       );
 
+      // Ends inside the caller's one-minute claim. Whether it bought is then for the recovery to find out.
       const purchased = await easyPostRequest<EasyPostShipment>(`/shipments/${shipment.id}/buy`, {
         method: "POST",
+        signal: AbortSignal.timeout(40_000),
         body: JSON.stringify({
           rate: { id: selectedRate.id },
           ...(request.insuranceAmount ? { insurance: request.insuranceAmount } : {}),
