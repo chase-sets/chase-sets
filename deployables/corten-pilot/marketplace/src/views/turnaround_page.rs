@@ -2,6 +2,7 @@
 //! the measurement behind a fold. A hop reads Unknown only when no attributed cents cover it.
 use corten::{i18n::Decimal, prelude::*, style::Class};
 
+use super::fold::Fold;
 use crate::{
     api::{PricingHealth, TurnaroundCurrency, TurnaroundHop},
     app::url,
@@ -98,7 +99,6 @@ fn wait(t: TurnaroundMsg, median: Option<f64>) -> String {
 }
 
 /// Pricing's forecast of how long what is listed now takes to sell: a separate estimate.
-#[allow(clippy::too_many_arguments)]
 fn quantity_proxy(
     t: TurnaroundMsg,
     pricing: Option<&PricingHealth>,
@@ -177,8 +177,7 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
                                     </dd>
                                 </div>
                             </dl>
-                            <details class={Details}>
-                                <summary>{t.details()}</summary>
+                            <Fold title={t.details()} note={None} open={false}>
                                 <p class={Muted}>{t.method()}</p>
                                 <dl class={Facts}>
                                     <div>
@@ -236,7 +235,7 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
                                         {t.fees_not_allocated(report.sales.fees_not_allocated)}
                                     </p>
                                 }
-                            </details>
+                            </Fold>
                         </section>
                     }
                     if summary.sales_without_price > 0 {

@@ -806,7 +806,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.guestSellCheckoutPage.label.description":
     "Choose how you want to get the shipping label.",
   "checkout.features.sellList.ui.guestSellCheckoutPage.label.preference": "Label preference",
-  "checkout.features.sellList.ui.guestSellCheckoutPage.label.prepaid": "Get a prepaid label",
+  "checkout.features.sellList.ui.guestSellCheckoutPage.label.prepaid": "Use prepaid labels",
   "checkout.features.sellList.ui.guestSellCheckoutPage.label.later": "Decide later",
   "checkout.features.sellList.ui.guestSellCheckoutPage.terms.title": "Review",
   "checkout.features.sellList.ui.guestSellCheckoutPage.terms.description":
@@ -916,7 +916,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.row.supporting":
     "We check that a label is available for your address before buying it.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.preference": "Label preference",
-  "checkout.features.sellList.ui.signedInSellCheckoutPage.label.prepaid": "Get a prepaid label",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.label.prepaid": "Use prepaid labels",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.later": "Decide later",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.terms.title": "Confirm your sale",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.terms.description":

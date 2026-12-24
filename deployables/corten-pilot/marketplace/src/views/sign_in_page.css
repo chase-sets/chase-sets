@@ -64,7 +64,6 @@
 }
 .trouble {
   min-width: 0;
-  scroll-margin-top: calc(var(--shell-header-height, 0px) + var(--space-3));
 }
 /* "or", between two rules. */
 .or {

@@ -69,12 +69,12 @@ main {
 }
 /* What the keyboard, a link or an error brings into view stops clear of the shell's top and bottom bars,
    on every page. It has no weight, so a page with a bar of its own says how much more it needs. A
-   dialog scrolls by itself, under no bar. */
+   modal dialog scrolls by itself, over the bars; one drawn open in the page is under them. */
 :where(main) :where(a, button, input, select, textarea, summary, [tabindex]) {
   scroll-margin-block: calc(var(--shell-header-height) + var(--space-3))
     calc(var(--shell-bottom-nav-height) + env(safe-area-inset-bottom, 0px) + var(--space-3));
 }
-:where(dialog) :where(a, button, input, select, textarea, summary, [tabindex]) {
+:where(dialog:modal) :where(a, button, input, select, textarea, summary, [tabindex]) {
   scroll-margin-block: 0;
 }
 /* The error page's detail under corten dev: an API's long message wraps, not past a phone's edge. */
@@ -95,6 +95,18 @@ main > pre {
 }
 a {
   color: var(--color-primary);
+}
+/* A press answers at once on every page: the control darkens instead of the browser's own colored
+   flash. It has no weight, so a control with its own pressed look keeps it. `Motion`'s Controls adds
+   movement to a group. */
+:root {
+  -webkit-tap-highlight-color: transparent;
+}
+:where(a[href], button, summary) {
+  touch-action: manipulation;
+}
+:where(a[href], button, summary):where(:active):where(:not(:disabled, [aria-disabled="true"], [aria-busy="true"])) {
+  filter: brightness(0.9);
 }
 :focus-visible {
   outline: 2px solid var(--color-ring);

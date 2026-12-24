@@ -4890,8 +4890,8 @@ async fn the_restock_list_shows_each_decision_and_data_clients_get_the_screen() 
         "Twilight Masquerade Elite Trainer Box",
         "Mar 22, 2026, 12:00 PM UTC",
         "Carrier return to sender",
-        r#"href="http://localhost:7753/account/sales/ord_1">View order</a>"#,
-        r#"href="http://localhost:7753/account/inventory/items/inv_1">View stock history</a>"#,
+        r#"href="http://localhost:7753/account/sales/ord_1" aria-describedby="decision-item-rstk_1">View order</a>"#,
+        r#"href="http://localhost:7753/account/inventory/items/inv_1" aria-describedby="decision-item-rstk_1">View stock history</a>"#,
         r#"name="expected_version" value="2""#,
         "Damage note",
     ] {
@@ -13134,7 +13134,7 @@ async fn the_list_shows_each_grant_and_how_to_connect_an_assistant() {
         shown.contains("Synthetic Assistant Active Permissions 3 Spend $12.50 / $50.00 daily Connected Oct 20, 2026"),
         "{shown}"
     );
-    assert!(shown.contains("https://old.example Revoked Permissions 3 Spend You haven&#39;t set a spending limit."), "{shown}");
+    assert!(shown.contains("https://old.example Revoked Permissions 3 Spend Can&#39;t pay for anything"), "{shown}");
     assert!(html.contains(r#"href="/account/agents/lpa_one""#) && html.contains(r#"href="/account/agents/lpa_old""#), "{html}");
 }
 
@@ -13145,11 +13145,11 @@ async fn a_grant_shows_its_scopes_spend_mandate_webhook_and_activity() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
     assert!(html.contains(r#"<a href="/account/agents">Connected agents</a>"#), "{html}");
-    assert!(shown.contains("You can revoke access or confirm interrupted cleanup."), "{shown}");
+    assert!(!shown.contains("interrupted cleanup"), "nothing has happened to it yet: {shown}");
     assert!(shown.contains("Catalog Read catalog - Find catalog items"), "{shown}");
     assert!(shown.contains("Orders Read orders - Read order and purchase history"), "{shown}");
     assert!(!shown.contains("made:up"), "a scope Auth does not know is not listed");
-    assert!(shown.contains("Today: $12.50 of $50.00 This month: $30.00 of No cap Per-order limit: $25.00"), "{shown}");
+    assert!(shown.contains("Today: $12.50 of $50.00 This month: $30.00 Per-order limit: $25.00"), "{shown}");
     assert!(
         html.contains(r#"name="max_per_order_amount" value="25.00""#)
             && html.contains(r#"name="daily_cap_amount" value="50.00""#),
@@ -13174,7 +13174,8 @@ async fn a_grant_shows_its_scopes_spend_mandate_webhook_and_activity() {
     assert_eq!(status, StatusCode::OK, "Auth keeping no activity is not a failed page: {html}");
     let shown = text(&html);
     assert!(
-        shown.contains("Activity is not available yet.") && shown.contains("You haven&#39;t set a spending limit."),
+        shown.contains("Activity is not available yet.")
+            && shown.contains("It can&#39;t pay for anything. You complete every payment yourself."),
         "{shown}"
     );
     assert!(!shown.contains("You can revoke access"), "no revoke state while revocation is not an attempt");
@@ -31245,6 +31246,12 @@ async fn a_paid_guest_order_is_saved_to_an_account_with_a_passkey_or_a_claim_lin
     let (status, _, html) = pilot.send(get("/checkout/claim/pay_paid?claimContinuation=cc_old", None)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{html}");
     assert!(text(&html).contains("This link to save your order doesn’t work any more."), "{html}");
+    // Someone signed in is sent to their purchases, not to sign in again.
+    let (status, _, html) = pilot.send(get("/checkout/claim/pay_paid?claimContinuation=cc_old", Some("payer"))).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{html}");
+    let page = text(&html);
+    assert!(page.contains("it’s in your purchases") && page.contains("Back to purchases"), "{html}");
+    assert!(!page.contains("sign in to see it"), "{html}");
     // One Auth rate limits says to wait, not that the link is spent.
     let (status, _, html) = pilot.send(get("/checkout/claim/pay_paid?claimContinuation=cc_busy", None)).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{html}");
