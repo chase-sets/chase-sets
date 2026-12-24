@@ -399,6 +399,17 @@ const OWN: &[(&str, Sweep)] = &[
         ),
     ),
     (
+        "channels",
+        sweep(
+            "forgotten-ebay-listing-refusals",
+            "channels_ebay_new_listings",
+            "candidate.due_at IS NULL AND candidate.requested_at < CURRENT_TIMESTAMP - interval '90 days'",
+            "candidate.requested_at ASC, candidate.connection_id ASC, candidate.listing_id ASC",
+            1,
+            500,
+        ),
+    ),
+    (
         "checkout",
         sweep(
             "terminal-session-pages",
