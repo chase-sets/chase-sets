@@ -1355,6 +1355,19 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
     }
   }
 
+  /** What a repeated request is told while the operation it repeats has no result to return. */
+  function unfinishedPostageOperation(operation: PostageOperationAuthority, action: "purchase" | "void") {
+    if (operation.status === "ambiguous") {
+      return new FulfillmentDomainError(`Postage label ${action} outcome is ambiguous; reconciliation is required.`);
+    }
+    if (operation.status === "failed-safe" && !operation.provider_invoked) {
+      return new FulfillmentDomainError(
+        `Postage label ${action} was closed before it reached the carrier. Start a new one.`,
+      );
+    }
+    return new FulfillmentDomainError(`Postage label ${action} is pending durable reconciliation.`);
+  }
+
   async function getShipmentVersion(shipmentId: string) {
     const loaded = await repository.load(`fulfillment.shipment-${shipmentId}`);
     return loaded.version;
@@ -2389,11 +2402,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
               trackingIdentifier: label.trackingIdentifier,
             };
           }
-          throw new FulfillmentDomainError(
-            operation.status === "ambiguous"
-              ? "Postage label purchase outcome is ambiguous; reconciliation is required."
-              : "Postage label purchase is pending durable reconciliation.",
-          );
+          throw unfinishedPostageOperation(operation, "purchase");
         }
 
         const claim = await claimReservedPostageOperation(deps.db, operation);
@@ -2809,11 +2818,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
             });
             return { shipmentId: params.shipmentId, version: await getShipmentVersion(params.shipmentId) };
           }
-          throw new FulfillmentDomainError(
-            operation.status === "ambiguous"
-              ? "Postage label void outcome is ambiguous; reconciliation is required."
-              : "Postage label void is pending durable reconciliation.",
-          );
+          throw unfinishedPostageOperation(operation, "void");
         }
         const claim = await claimReservedPostageOperation(deps.db, operation);
         if (!claim) throw new FulfillmentDomainError("Postage label void is already claimed.");
