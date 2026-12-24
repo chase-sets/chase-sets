@@ -1035,16 +1035,21 @@ fn Candidate<'a>(w: Words, data: &'a PricingHealth, c: &'a HealthCandidate, targ
 fn Choice<'a>(w: Words, data: &'a PricingHealth, c: &'a HealthCandidate, target: &'a HealthPolicy, goal: &'a str) -> impl Render {
     let p = w.p;
     let halted = data.recommendation.as_ref().is_some_and(|r| r.kind == "halted");
-    let held = c.at_floor();
+    let (own, market) = (c.below_own_floor(), c.below_market_limit());
     html! {
         if in_use(c, target) {
             <span data-pricing-health-choice="in-use">{p.health_in_use()}</span>
         } else if halted {
             <span class={Why} data-pricing-health-choice="halted">{p.health_halt_blocks()}</span>
-        } else if held > 0 {
+        } else if data.health.is_none() {
+            // Pricing reports a halt only with a current check, so without one a switch may be refused.
+            <span class={Why} data-pricing-health-choice="unchecked">{p.health_check_first()}</span>
+        } else if own > 0 {
             <span class={Why} data-pricing-health-choice="floor">
-                {p.health_floor_blocks(held)}" "<a href={edit_policy(&target.policy_id)}>{p.health_edit()}</a>
+                {p.health_floor_blocks(own)}" "<a href={edit_policy(&target.policy_id)}>{p.health_edit()}</a>
             </span>
+        } else if market > 0 {
+            <span class={Why} data-pricing-health-choice="market">{p.health_market_blocks(market)}</span>
         } else if let Some(hash) = &target.body_hash {
             <button
                 type="button"

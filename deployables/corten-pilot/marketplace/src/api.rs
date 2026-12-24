@@ -10480,11 +10480,15 @@ pub trait PricingHealthCalls {
 }
 
 impl HealthCandidate {
-    /// Listings this goal would price below the seller's floor or the market-evidence floor.
-    /// Pricing refuses to apply a goal with any (`floor_binding_conflict`).
-    pub fn at_floor(&self) -> u64 {
-        let hit = |flag| self.flags.get(flag).copied().unwrap_or(0);
-        hit("floor-binding").max(hit("evidence-floor-binding"))
+    /// Listings this goal would price below the seller's own floor. Pricing refuses to apply a goal
+    /// with any, or with any `below_market_limit` (`floor_binding_conflict`).
+    pub fn below_own_floor(&self) -> u64 {
+        self.flags.get("floor-binding").copied().unwrap_or(0)
+    }
+
+    /// Listings this goal would price below the limit Pricing takes from the market estimate.
+    pub fn below_market_limit(&self) -> u64 {
+        self.flags.get("evidence-floor-binding").copied().unwrap_or(0)
     }
 }
 

@@ -25183,7 +25183,11 @@ fn pricing_health(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
             "heldReasons": { "pause-requested": 0, "notify-only": 0, "within-tolerance": 4, "hopeless-forecast-hold": 1 }, "value": { "USD": "1300.00" },
             "medianWaitDays": { "USD": 3.5 }, "p90WaitDays": { "USD": null }, "boundStatusCount": { "USD": 1 }, "coverage": { "USD": 0.8 },
             "profitPerDay": { "USD": 12.75 }, "capitalTurn": null, "economicsSet": null,
-            "flags": if id == "rpp_floor" { json!({ "floor-binding": 2, "evidence-floor-binding": 1 }) } else { json!({}) },
+            "flags": match id {
+                "rpp_floor" => json!({ "floor-binding": 2, "evidence-floor-binding": 1 }),
+                "rpp_market" => json!({ "evidence-floor-binding": 1 }),
+                _ => json!({}),
+            },
             "parameters": { "percentile": 65 }, "currencyCode": "USD",
             "floor": { "mode": "cost-basis-plus-margin", "marginPercent": 10, "absoluteFallbackAmount": "1.00" },
             "guardrails": [
@@ -25244,7 +25248,7 @@ fn pricing_health(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
                 "rpp_2" | "rpp_busy" => json!({ "kind": "compute-verdict" }),
                 "rpp_halted" => json!({ "kind": "halted" }),
                 "rpp_floor" => json!({ "kind": "attention", "currency": "USD", "reason": "floor-binding", "count": 2, "affectedListedValue": 90 }),
-                "rpp_used" => json!({ "kind": "no-change" }),
+                "rpp_used" | "rpp_market" => json!({ "kind": "no-change" }),
                 _ => json!({ "kind": "switch", "goalId": "fixed-percentile", "goalVersion": 1, "currency": "USD", "delta": 1.5, "waitDelta": -2,
                     "raised": 3, "lowered": 2, "held": 5 }),
             },
@@ -25304,7 +25308,7 @@ async fn pricing_health_shows_a_policys_verdict_its_goals_compared_and_the_platf
         "Everyday",
         // What to do next, from Pricing's recommendation.
         "What to do next Consider “Price at the 65th market percentile”",
-        "It’s forecast to make $1.50 more a day. Typical wait to sell: 2 days shorter. Price changes: 3 up, 2 down, 5 unchanged.",
+        "It’s forecast to make $1.50 more a day. Typical wait to sell: 2 days shorter. Expected price changes: 3 up, 2 down, 5 unchanged.",
         "Compare goals below",
         // The figures, each with what it covers.
         "Listed now $1,250.00 10 listings, 15 items",
@@ -25330,7 +25334,8 @@ async fn pricing_health_shows_a_policys_verdict_its_goals_compared_and_the_platf
         // The question before a switch.
         "Switch to “Price at the 65th market percentile”? “Everyday” will use this goal to price 10 listings.",
         "Your price floor stays the same: Cost basis plus 10%, or $1.00 without a cost basis.",
-        "Your other limits stay on: never below 80% of the market estimate, keep the price when no sale is forecast.",
+        "Your other limits stay on: never below 80% of the market estimate, keep the price when a sale looks unlikely soon.",
+        "Prices may change when each listing is next repriced, usually within a day.",
         "Policy fingerprint hash_4",
         // The platform's forecasts.
         "Market demand curve-v2 Period 30 days, ended Oct 1, 2026 Forecast to sell 40% Sold 42%",
@@ -25376,16 +25381,17 @@ async fn pricing_health_shows_a_policys_verdict_its_goals_compared_and_the_platf
     let (_, _, html) = pilot.send(get(&at("rpp_2"), Some("pricer"))).await;
     let shown = text(&html);
     assert!(
-        shown.contains("This policy hasn’t been checked yet") && shown.contains("Checking doesn’t change any price."),
+        shown.contains("No up-to-date check for this policy") && shown.contains("Checking doesn’t change any price."),
         "{shown}"
     );
     assert!(!shown.contains("What to do next") && !shown.contains("Your policy now"), "{shown}");
     assert!(shown.contains("Price at the 65th market percentile Choose the market price at percentile 65."), "{shown}");
+    assert!(shown.contains("Check prices before you switch.") && !html.contains(r#"value="apply""#), "{shown}");
     assert!(shown.contains("Uses these registered curve features: Store Win Share. Parameters: k: 2."), "{shown}");
     let (_, _, html) = pilot.send(get(&at("rpp_busy"), Some("pricer"))).await;
     let shown = text(&html);
     assert!(shown.contains("Checking prices This page updates by itself."), "{shown}");
-    assert!(!shown.contains("last finished check") && !shown.contains("hasn’t been checked yet"), "{shown}");
+    assert!(!shown.contains("last finished check") && !shown.contains("up-to-date check"), "{shown}");
     assert!(html.contains(r#"http-equiv="refresh" content="2""#) && html.contains(r#"value="compute" disabled"#), "{html}");
 
     // A policy Pricing does not know is a 404; its failure is the page with Reload.
@@ -25410,6 +25416,11 @@ async fn pricing_health_offers_only_a_goal_the_policy_can_switch_to() {
             "rpp_floor",
             "2 listings are held at your price floor This policy would price lower, but your floor stops it.",
             "Can’t switch: 2 listings would hit your price floor. Edit policy",
+        ),
+        (
+            "rpp_market",
+            "No change needed Nothing in this check calls for a different goal.",
+            "Can’t switch: 1 listing would go below the lowest price the market data supports.",
         ),
         ("rpp_used", "No change needed Nothing in this check calls for a different goal.", "Your choice In use"),
         (
@@ -25464,7 +25475,7 @@ async fn pricing_health_computes_compares_and_applies_a_goal_and_says_what_was_r
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
         text(&html)
-            .contains("Goal switched Saved as policy version 5. Price changes the next time it runs: 3 up, 2 down, 5 unchanged."),
+            .contains("Goal switched Saved as policy version 5. Prices may change when each listing is next repriced, usually within a day. Expected: 3 up, 2 down, 5 unchanged."),
         "{html}"
     );
     let sent = pilot.stand.calls.lock().unwrap().iter().rev().find(|c| c.path.ends_with("/apply-goal")).map(|c| c.body.clone());
