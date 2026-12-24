@@ -1,11 +1,14 @@
 {
   "dir": "bounded-contexts/fulfillment/features/return-shipments/api/return-label-runner",
-  "holds": "The Fulfillment return label runner holds the label operations' reserve, outcome and put-back statements and the two reads of what is due, appends what follows to the return's stream, and binds both jobs to the shared runner.",
-  "manifest": "76bb47e3206e65fb2310fa5eb5695371ae3347082619820be97e034069f12f2f",
+  "holds": "The Fulfillment return label runner holds the label operations' reserve, outcome and put-back statements, the claim and finish of support cases' label work and the reads of what is due, appends what follows to the return's stream, and binds its three jobs to the shared runner. One of them buys labels.",
+  "manifest": "f17f2f72926e2e3ccca9a0669d942a5413978d2004c28b13663aad7a626d09d9",
   "consumers": {
-    "examples/fulfillment_return_label_runner_parity.rs": "f821a3ee7fc0cb86f79f66871dd9c51f6593ddeea1c2c618dd543cdd17a6f50f",
-    "src/lib.rs": "22006808cfdd9d48d63ab2c145175e5371dca2803088b311239e2ef2f78e3fff",
-    "src/postgres.rs": "af9c0436c9dd29ee1b8348644d387367d72c2b507ae67f7ac81f0ef6dc64bb14",
-    "src/tests.rs": "38b5f54d0096a62f7abd05b54c9154a063cb1982596a72ac5fd372bcb1ee7672"
+    "examples/fulfillment_return_label_runner_parity.rs": "67149ce9d53b564317d5016710e01ef7b117faf07965b8af0af43e23fddfab6e",
+    "src/lib.rs": "86373eb8181a5e14b1bab05493889849f55e079b08ae456f26729af95f6c22d6",
+    "src/postgres.rs": "1e1b0346b1d3ff4ba9fdf816f1bfa23fe4f177b60cf4c5128ac638002d8f7c9d",
+    "src/tests.rs": "09a1cc22801f18b38a55ae603a032b273c196a0be0028a4b0d43575984f6f352",
+    "src/support.rs": "cb472ae03a98e56d4deab488373f6f05323f195b38f098cc52630eb67277ad11",
+    "src/postgres/support.rs": "1c445e9b3c74af3d952be48f951c945431cc2173a34500567069017191a9e83e",
+    "src/tests/support.rs": "754d390f8588ccd9d990668aae96ecda4e5d6927231035f2555e908a99792c5c"
   }
 }
