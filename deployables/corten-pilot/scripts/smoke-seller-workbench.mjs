@@ -652,8 +652,8 @@ async function panels(width, theme) {
     ["desk-empty", "empty_shop", "/account/desk"],
     ["desk-error", "lookout", "/account/desk"],
     ["pricing-verdict", "pricer", "/account/desk/pricing-health"],
-    ["stock", "seller", "/account/inventory"],
-    ["item", "seller", item],
+    ["inventory", "seller", "/account/inventory"],
+    ["inventory-item", "seller", item],
     ["sell-list", "trader", "/account/sell-list"],
   ]) {
     await context.addCookies([
