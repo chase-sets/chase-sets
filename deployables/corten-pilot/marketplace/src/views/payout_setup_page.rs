@@ -285,41 +285,20 @@ pub fn ConnectSurface<'a>(
         <div class={Provider}>
             match key {
                 Some(key) => {
-                    if let Some(retry) = retry {
-                        <p ref={loading} class={Muted} role="status">{p.payout_account_form_loading()}</p>
+                    <p ref={loading} class={Muted} role="status" hidden={retry.is_none()}>{p.payout_account_form_loading()}</p>
+                    if retry.is_some() {
                         <noscript><p class={Muted}>{p.payout_account_form_no_script()}</p></noscript>
-                        <div ref={error} hidden>
-                            <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
-                                <strong>{p.payout_account_form_failed()}</strong>
-                                <p ref={error_text}></p>
-                                <p class={Row}>
-                                    <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={retry}>{p.payout_account_try_again()}</a>
-                                    <a class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }} href={url::SupportList::default()}>{p.payout_account_support()}</a>
-                                </p>
-                            </Alert>
-                        </div>
-                        <div ref={step_up} hidden>
-                            <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
-                                <strong>{p.payout_account_form_confirm()}</strong>
-                                <p ref={step_up_text}>{p.payout_account_form_confirm_note()}</p>
-                                <p class={Row}>
-                                    if let Some(back) = &back {
-                                        <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={back}>{p.payout_account_form_sign_in()}</a>
-                                    }
-                                </p>
-                            </Alert>
-                        </div>
-                    } else {
-                        <p ref={loading} hidden></p>
-                        <div ref={error} hidden>
-                            <p class={Muted}>{p.payout_account_messages_failed()}</p>
-                            <p ref={error_text} hidden></p>
-                        </div>
-                        <div ref={step_up} hidden>
-                            <p class={Muted}>{p.payout_account_messages_failed()}</p>
-                            <p ref={step_up_text} hidden></p>
-                        </div>
                     }
+                    <div ref={error} hidden>
+                        <Trouble p={p} title={p.payout_account_form_failed()} retry={retry} sign_in={None}>
+                            <p ref={error_text} hidden={retry.is_none()}></p>
+                        </Trouble>
+                    </div>
+                    <div ref={step_up} hidden>
+                        <Trouble p={p} title={p.payout_account_form_confirm()} retry={retry} sign_in={back.as_ref()}>
+                            <p ref={step_up_text} hidden={retry.is_none()}>{p.payout_account_form_confirm_note()}</p>
+                        </Trouble>
+                    </div>
                     <div
                         class={Surface}
                         role="group"
@@ -335,6 +314,49 @@ pub fn ConnectSurface<'a>(
                 }
             }
         </div>
+    }
+}
+
+/// Why Stripe's component is not on the page, around the reason the script writes: for the form its
+/// title and the way on (sign in, or try again and support), for Stripe's messages one quiet line.
+#[component(css = PayoutSetupPage)]
+fn Trouble<'a, C: Render>(
+    p: Pilot,
+    title: &'a str,
+    retry: Option<&'a url::PayoutSetup>,
+    sign_in: Option<&'a url::SignIn>,
+    children: C,
+) -> impl Render {
+    html! {
+        match retry {
+            Some(retry) => {
+                <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                    <strong>{title}</strong>
+                    {children}
+                    <p class={Row}>
+                        if let Some(sign_in) = sign_in {
+                            <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={sign_in}>
+                                {p.payout_account_form_sign_in()}
+                            </a>
+                        } else {
+                            <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={retry}>
+                                {p.payout_account_try_again()}
+                            </a>
+                            <a
+                                class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }}
+                                href={url::SupportList::default()}
+                            >
+                                {p.payout_account_support()}
+                            </a>
+                        }
+                    </p>
+                </Alert>
+            }
+            None => {
+                <p class={Muted}>{p.payout_account_messages_failed()}</p>
+                {children}
+            }
+        }
     }
 }
 

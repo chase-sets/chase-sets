@@ -36,7 +36,7 @@ use crate::{
     app::{PAYOUTS_SETUP, Shared, read_failed, sign_in, url},
     auth::{PayoutSetter, Viewer},
     sign_in::destination,
-    text::{MoneyMsg, Pilot},
+    text::Pilot,
     views::{self, Layout},
 };
 
