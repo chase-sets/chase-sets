@@ -685,10 +685,10 @@ describe("checkout sell list page", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Review Charizard offers and terms" }));
-    expect((await screen.findAllByText("Evidence needs action")).length).toBeGreaterThan(0);
-    expect(screen.getByText("Required listing evidence")).toBeTruthy();
+    expect((await screen.findAllByText("Photos needed")).length).toBeGreaterThan(0);
+    expect(screen.getByText("Photos for this listing")).toBeTruthy();
     expect(screen.getByText(/lst_charizard/)).toBeTruthy();
-    expect(screen.getByText("Add the required photo for this view.")).toBeTruthy();
+    expect(screen.getByText("Add a photo that's still needed.")).toBeTruthy();
     expect(document.querySelector('input[name="listingPhoto"]')).not.toBeNull();
   });
 
@@ -734,7 +734,7 @@ describe("checkout sell list page", () => {
       (document.querySelector('select[name="inventoryItemId:sll_product"]') as HTMLSelectElement | null)?.value,
     ).toBe("inv_charizard");
     expect((screen.getByRole("spinbutton", { name: "Listing price" }) as HTMLInputElement).required).toBe(true);
-    const currencyInput = screen.getByRole("textbox", { name: "Listing price currency code" }) as HTMLInputElement;
+    const currencyInput = screen.getByRole("textbox", { name: "Currency" }) as HTMLInputElement;
     expect(currencyInput.required).toBe(true);
     expect(currencyInput.value).toBe("");
     expect(screen.getByRole("button", { name: "Continue to seller checkout" }).hasAttribute("disabled")).toBe(false);
@@ -1044,7 +1044,7 @@ describe("checkout sell list page", () => {
     expect(within(dialog).getByText("$34.35")).toBeTruthy();
     expect(within(dialog).getByText("Shipping allowance")).toBeTruthy();
     expect(within(dialog).getByText("$19.00 (5%)")).toBeTruthy();
-    expect(within(dialog).getByText("Terms source")).toBeTruthy();
+    expect(within(dialog).getByText("Fee rate used")).toBeTruthy();
     expect(within(dialog).getByText("Standard seller terms")).toBeTruthy();
     expect(
       within(dialog).getByText(

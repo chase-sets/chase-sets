@@ -73,10 +73,10 @@ describe("PricingRepricingPolicyListPage", () => {
     expect(text).toContain("Undercut raw singles");
     expect(text).toContain("Active");
     expect(text).toContain("All listings");
-    expect(text).toContain("1,234 of 500 account-wide changes today");
+    expect(text).toContain("1,234 of 500 changes today across your account");
     expect(text).toContain("Paused");
     expect(text).toContain("Categories (2)");
-    expect(text).toContain("1,234 account-wide changes today · no daily cap");
+    expect(text).toContain("1,234 changes today across your account · no daily limit");
     expect(screen.getAllByRole("link", { name: "Graded slabs" })[0]?.getAttribute("href")).toBe(
       "/account/desk/repricing/rpp_2",
     );
@@ -100,21 +100,21 @@ describe("PricingRepricingPolicyListPage", () => {
 
   it("confirms before engaging the halt and shows every active policy as paused by halt", () => {
     const handlers = renderList();
-    fireEvent.click(screen.getByRole("switch", { name: "Halt all repricing" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Stop all repricing" }));
     expect(handlers.onHaltChange).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Halt repricing" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop repricing" }));
     expect(handlers.onHaltChange).toHaveBeenCalledWith(true);
 
     cleanup();
     renderList({ halt: engaged });
-    expect(screen.getByTestId("repricing-halt").textContent).toContain("Repricing is halted");
-    expect(screen.getByTestId("repricing-policy-list").textContent).toContain("Paused by halt");
+    expect(screen.getByTestId("repricing-halt").textContent).toContain("All repricing is stopped");
+    expect(screen.getByTestId("repricing-policy-list").textContent).toContain("Stopped with all repricing");
   });
 
   it("confirms before releasing the halt", () => {
     const handlers = renderList({ halt: engaged });
-    fireEvent.click(screen.getByRole("switch", { name: "Halt all repricing" }));
-    fireEvent.click(screen.getByRole("button", { name: "Release halt" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Stop all repricing" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start repricing" }));
     expect(handlers.onHaltChange).toHaveBeenCalledWith(false);
   });
 
@@ -127,7 +127,7 @@ describe("PricingRepricingPolicyListPage", () => {
     } as unknown as RepricingDryRun;
     renderList({ dryRuns: [dryRun] });
     const text = screen.getByTestId("repricing-dry-runs").textContent ?? "";
-    expect(text).toContain("Completed");
+    expect(text).toContain("Finished");
     expect(text).toContain("4,210");
   });
 
@@ -150,7 +150,7 @@ describe("PricingRepricingPolicyListPage", () => {
 
     cleanup();
     renderList({ loadFailed: true });
-    expect(screen.getByText("Repricing policies couldn't load")).toBeTruthy();
+    expect(screen.getByText("We couldn't load your repricing policies")).toBeTruthy();
     expect(screen.queryByTestId("repricing-policy-list")).toBeNull();
   });
 });
