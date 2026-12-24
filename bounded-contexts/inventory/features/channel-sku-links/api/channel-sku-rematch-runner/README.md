@@ -14,13 +14,15 @@ This crate selects nothing. The worker's native host runs the job when
 
 - A pass holds the seller's form statement, and then the Catalog Item, before it
   reads the stock and works out the Product. A seller who changes that statement
-  waits until the SKU is written, 5 seconds a statement at most. The incumbent reads
-  first, and works it out again, up to three times, when it finds under the same
-  locks that something changed. Both write only what follows from the values they
-  hold.
+  waits until the SKU is written, which takes several statements of 5 seconds each at
+  most. The incumbent reads first, and works it out again, up to three times, when it
+  finds under the same locks that something changed. Both write only what follows from
+  the values they hold.
 - A pass takes one batch of 50, as the incumbent does, and starts no SKU after 10
-  seconds. It gives the rest of its claims back. The worker asks the host for the next
-  batch about a second later; the incumbent's lane goes on at once.
+  seconds. It gives the rest of its claims back, as it does when it loses its lease.
+  When the database does not confirm that a transaction ended, it gives nothing back,
+  and those SKUs are due again once their claims run out. The worker asks the host for
+  the next batch about a second later; the incumbent's lane goes on at once.
 - A SKU that fails is named in the pass's outcome, with `match-refused` when
   something stored cannot be read and `match-unavailable` otherwise. The incumbent
   fails the whole run with the first error, after it has tried every SKU. Under
