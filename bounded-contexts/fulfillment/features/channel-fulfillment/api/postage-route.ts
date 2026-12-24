@@ -313,16 +313,22 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
       return c.json({ error: { code: "authorization_forbidden" } }, 403);
     const scope = writer(c);
     if (!scope) return c.json({ error: { code: "authorization_forbidden" } }, 403);
-    const input = body(await c.req.json().catch(() => null), ["attempt", "recordId"]);
+    const input = selection(await c.req.json().catch(() => null), ["attempt", "recordId"], ["withoutRefund"]);
     if (
       !input ||
       typeof input.attempt !== "string" ||
       !attemptId.test(input.attempt) ||
       typeof input.recordId !== "string" ||
-      !recordId.test(input.recordId)
+      !recordId.test(input.recordId) ||
+      (input.withoutRefund !== undefined && typeof input.withoutRefund !== "boolean")
     )
       return c.json({ error: { code: "validation_failed" } }, 400);
-    const result = await postage!.void(scope.actor, scope.context, input.attempt, input.recordId);
+    const {
+      attempt,
+      recordId: id,
+      withoutRefund,
+    } = input as { attempt: string; recordId: string; withoutRefund?: boolean };
+    const result = await postage!.void(scope.actor, scope.context, attempt, id, withoutRefund);
     if (!result) return c.json({ error: { code: "not_found" } }, 404);
     if ("error" in result) return failure(c, result.error);
     return c.json(result);
