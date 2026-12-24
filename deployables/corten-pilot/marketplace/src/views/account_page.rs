@@ -698,12 +698,7 @@ fn Pager<'a>(p: Pilot, screen: &'a AccountScreen) -> impl Render {
 /// One of the account's listings (`ListingCard`): the picture, its product's options and how many
 /// there are, the title, the price, the seller, where it ships from, and View listing and Compare.
 #[component(css = AccountPage)]
-fn ListingCard<'a>(
-    t: AccountMsg,
-    account: &'a PublicAccount,
-    name: &'a str,
-    listing: &'a AccountListing,
-) -> impl Render {
+fn ListingCard<'a>(t: AccountMsg, account: &'a PublicAccount, name: &'a str, listing: &'a AccountListing) -> impl Render {
     let title = listing.item_title.as_deref().unwrap_or(t.page_marketplace_listing());
     let chips = options(listing.product_summary.as_deref());
     let available = t.page_quantity_available(listing.visible_quantity).to_string();

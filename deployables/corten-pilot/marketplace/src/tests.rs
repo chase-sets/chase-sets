@@ -8003,7 +8003,7 @@ async fn similar_items_are_cards_under_the_market_book_and_a_failed_read_leaves_
     // Each card's View item is the item's page here, by its slug or else its id, and names its card.
     assert_eq!(hrefs(section, "View item"), ["/items/blastoise", "/items/bulbasaur", "/items/cat_mew"]);
     assert!(section.contains(r#"aria-describedby="similar-cat_blastoise""#) && section.contains(r#"id="similar-cat_blastoise""#));
-    // The search card's rendition with its widths; else the card back at its card size; else none.
+    // The search card's rendition with its widths; else the card back at its card size; else the outline.
     assert!(
         section.contains(concat!(
             r#"src="http://localhost:7753/fake-cdn/blastoise-164.webp" "#,
@@ -8020,7 +8020,7 @@ async fn similar_items_are_cards_under_the_market_book_and_a_failed_read_leaves_
         )),
         "{section}"
     );
-    assert!(section.contains(r#"role="img" aria-label="Mew""#), "{section}");
+    assert_eq!(section.matches("data-missing-picture").count(), 1, "{section}");
     // A failed read: the page without them.
     let (status, _, html) = pilot.send(get("/items/unlisted", None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
@@ -10814,7 +10814,7 @@ async fn pick_list_keeps_counts_through_search_pictures_and_shows_where_each_cop
     assert!(filtered.contains("No items match") && !filtered.contains(r#"name="picked""#), "{filtered}");
     let (_, _, pictures) = pilot.send(post(uri, "shipper", &format!("{counted}&view=pictures&query=900987650"), false)).await;
     assert!(
-        pictures.contains(r#"alt="""#)
+        pictures.contains("data-missing-picture")
             && pictures.contains("SHOP-31")
             && pictures.contains("SHOP-32")
             && pictures.contains("Done, 1 missing")

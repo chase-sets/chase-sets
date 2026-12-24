@@ -718,8 +718,7 @@ async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
     );
     assert!(page.contains("Join 1200+ collectors and sellers already on the list"), "{page}");
     assert!(
-        page.contains("See how orders are protected.")
-            && page.contains("See your sales fee before you confirm a listing."),
+        page.contains("See how orders are protected.") && page.contains("See your sales fee before you confirm a listing."),
         "{page}"
     );
     assert_eq!(page.matches("data-promo=").count(), 2, "the untitled message is left out: {page}");
