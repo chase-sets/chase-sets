@@ -87,8 +87,13 @@
     right: var(--space-4);
   }
 }
+/* The page's links start where its title does and hold one line on a phone. */
 .header .actions {
   gap: 0;
+  margin-inline: calc(-1 * var(--space-2));
+}
+.header .actions a {
+  padding-inline: var(--space-2);
 }
 .eyebrow {
   display: flex;
@@ -268,6 +273,7 @@
 .pair {
   display: grid;
   gap: var(--space-3);
+  align-items: start;
 }
 .field {
   display: grid;
@@ -385,6 +391,9 @@
 .figure:nth-child(3) .value {
   color: var(--color-warning);
 }
+.figure[data-none] .value {
+  color: var(--color-text);
+}
 .value {
   margin: 0;
   font: 600 clamp(1.375rem, 3vw, 2rem)/1.1 var(--font-display);
@@ -494,6 +503,14 @@
   .figures {
     gap: var(--space-2) var(--space-3);
   }
+  .header .actions a {
+    padding-inline: var(--space-1);
+    font-size: 0.8125rem;
+  }
+  .header .actions {
+    gap: var(--space-1);
+    margin-inline: calc(-1 * var(--space-1));
+  }
   .figure {
     display: flex;
     align-items: baseline;
@@ -511,6 +528,9 @@
   }
   .attention .muted {
     grid-column: 1 / -1;
+  }
+  .attention.stacked p {
+    grid-area: auto / 1 / auto / -1;
   }
 }
 @media (min-width: 34rem) {
@@ -546,13 +566,6 @@
   }
   .table:not(.history) th:last-child {
     width: 26%;
-  }
-  .history th,
-  .history td {
-    padding-inline: var(--space-2);
-  }
-  .history .line td {
-    padding-inline: var(--space-2);
   }
   .table th,
   .line td {
@@ -593,12 +606,22 @@
     display: table-cell;
     padding: var(--space-3);
     border-bottom: 1px solid var(--color-border);
-    vertical-align: top;
+    vertical-align: baseline;
+  }
+  .history th,
+  .history .line td {
+    padding-inline: var(--space-2);
+  }
+  .history .line td {
+    vertical-align: middle;
+  }
+  .line td > * + a {
+    margin-top: var(--space-1);
   }
   .line td::before {
     content: none;
   }
-  .end {
+  .table .end {
     text-align: right;
   }
 }
@@ -667,7 +690,8 @@
 }
 .errors {
   margin: 0;
-  padding-inline-start: var(--space-4);
+  padding: 0;
+  list-style: none;
   display: grid;
   gap: var(--space-1);
 }
