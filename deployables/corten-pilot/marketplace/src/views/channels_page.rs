@@ -2534,9 +2534,6 @@ fn refused_words(t: ChannelsMsg, reason: Option<&str>) -> &'static str {
 /// The states a run is still in progress in (`channelSyncRunStates` before the terminal ones).
 const OPEN_RUN_STATES: [&str; 3] = ["composed", "claimed", "awaiting-verification"];
 
-/// The states a run ends in by itself when the seller does not act in time: before the upload.
-const TIMED_RUN_STATES: [&str; 2] = ["composed", "claimed"];
-
 /// A connection's manual TCGplayer sync (`ManualSyncPanelView`): the run's state, inbound
 /// coverage, the counts and when to finish by, and the actions Channels allows, each a form; an export's
 /// ingest posts the file. A reader sees the panel without its forms. Automatic sync through the
@@ -2609,7 +2606,8 @@ fn ManualSync<'a>(
                             <dd>{p.number(panel.composed_listing_count)}</dd>
                         </div>
                         if let Some(run) = run {
-                            if TIMED_RUN_STATES.contains(&run.state.as_str()) {
+                            // Channels ends any open run whose time runs out, one waiting for its check too.
+                            if OPEN_RUN_STATES.contains(&run.state.as_str()) {
                                 <div>
                                     <dt>{t.manual_sync_lease_expires_at()}</dt>
                                     <dd>{sales_when(p, &run.lease_expires_at)}</dd>

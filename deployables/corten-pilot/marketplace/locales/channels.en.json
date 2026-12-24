@@ -306,7 +306,7 @@
   "manual_sync.coverage.revoked.description": "The Chase Sets extension is no longer connected. Connect it again so your TCGplayer sales can reach Chase Sets.",
   "manual_sync.coverage.unsupported.description": "This channel doesn't send its sales to Chase Sets.",
   "manual_sync.coverage.failing.description": "The connection to your Chase Sets extension isn't working. Check it before you continue.",
-  "manual_sync.coverage.dark.description": "No Chase Sets extension is connected. Downloading a file pauses its listings here so the same item can't sell twice. They stay paused until it's safe to sell them.",
+  "manual_sync.coverage.dark.description": "No Chase Sets extension is connected. Downloading a file pauses its listings here so the same item can't sell twice. They stay paused after you upload the file, until you put them back on sale from your listings.",
   "manual_sync.state.none": "Nothing in progress",
   "manual_sync.state.composed": "Ready to download",
   "manual_sync.state.claimed": "File downloaded",

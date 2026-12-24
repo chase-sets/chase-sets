@@ -399,7 +399,7 @@ export const channelsEnglishTranslations = {
   "channels.manualSync.coverage.failing.description":
     "The connection to your Chase Sets extension isn't working. Check it before you continue.",
   "channels.manualSync.coverage.dark.description":
-    "No Chase Sets extension is connected. Downloading a file pauses its listings here so the same item can't sell twice. They stay paused until it's safe to sell them.",
+    "No Chase Sets extension is connected. Downloading a file pauses its listings here so the same item can't sell twice. They stay paused after you upload the file, until you put them back on sale from your listings.",
   "channels.manualSync.state.none": "Nothing in progress",
   "channels.manualSync.state.composed": "Ready to download",
   "channels.manualSync.state.claimed": "File downloaded",

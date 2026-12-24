@@ -28981,12 +28981,12 @@ async fn a_manual_sync_says_what_to_do_at_each_step_and_why_a_file_was_refused()
     ] {
         assert!(words.contains(said), "{said}: {words}");
     }
-    // Uploaded: no time limit is left to act on, and the check is made against the export received.
+    // Uploaded: the check has the same time limit, and is made against the export received.
     let (_, _, html) = pilot.send(get("/account/channels/conn_confirming", Some("channeler"))).await;
     let (head, _, folded, _) = manual_fold(&html);
     let words = page(folded);
     assert_eq!(text(head), "Manual TCGplayer sync Confirm the upload", "{head}");
-    assert!(words.contains("Uploaded Oct 30, 2026") && !words.contains("Finish by"), "{words}");
+    assert!(words.contains("Uploaded Oct 30, 2026") && words.contains("Finish by Oct 30, 2026"), "{words}");
     assert!(words.contains("Rows 4,210") && words.contains("Check the update"), "{words}");
     assert!(folded.contains(r#"name="verificationSnapshotId" value="cis_7""#) && !words.contains("cis_7"), "{folded}");
 

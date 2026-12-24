@@ -4022,7 +4022,7 @@ export const englishTranslations = {
   "channels.manualSync.compose.stagedBasis.description": "We need a complete Staged export from after your last confirmed sync. Export Staged inventory from TCGplayer, send it here, then prepare the file again.",
   "channels.manualSync.compose.stagedBasis.title": "Send a newer Staged export first",
   "channels.manualSync.coverage.dark": "Chase Sets can't see your TCGplayer sales",
-  "channels.manualSync.coverage.dark.description": "No Chase Sets extension is connected. Downloading a file pauses its listings here so the same item can't sell twice. They stay paused until it's safe to sell them.",
+  "channels.manualSync.coverage.dark.description": "No Chase Sets extension is connected. Downloading a file pauses its listings here so the same item can't sell twice. They stay paused after you upload the file, until you put them back on sale from your listings.",
   "channels.manualSync.coverage.failing.description": "The connection to your Chase Sets extension isn't working. Check it before you continue.",
   "channels.manualSync.coverage.live": "The Chase Sets extension is connected",
   "channels.manualSync.coverage.live.description": "It can send your TCGplayer sales to Chase Sets. Listings already paused for a manual sync stay paused.",
