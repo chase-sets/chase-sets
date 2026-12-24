@@ -6,9 +6,11 @@ import type {
 import type { PostageAddress, PostagePackage, QuoteUspsLabelRequest } from "@chase-sets/postage-labels";
 import { defaultPackagePlanPolicy, type PackagePlanPackage } from "@chase-sets/product-measures";
 import type { PostageOperationAuthority } from "../../shipments/read-model/postage-operation-authority";
+import type { ChannelShippingPreferences } from "./shipping-preferences";
 
 /** The USPS service a package's committed plan asks for, by the provider's service name. */
-export type ChannelPostageService = "First" | "GroundAdvantage" | "Priority";
+export const channelPostageServices = ["First", "GroundAdvantage", "Priority"] as const;
+export type ChannelPostageService = (typeof channelPostageServices)[number];
 
 export function postageService(pkg: PackagePlanPackage): ChannelPostageService {
   switch (pkg.serviceLevel) {
@@ -185,6 +187,45 @@ export function weighedPlan(plan: ChannelLabelPlan, ounces: number): ChannelLabe
   return { ...plan, request: { ...plan.request, package: { ...pkg, weightOunces: ounces } } };
 }
 
+/** The same package sent with another service that takes its kind of mailpiece. */
+export function withService(plan: ChannelLabelPlan, service: ChannelPostageService): ChannelLabelPlan {
+  return { ...plan, service, request: { ...plan.request, serviceLevel: service } };
+}
+
+/** The plan with the seller's own service for expedited parcels. Priority orders always ship Priority. */
+export function preferredService(
+  plan: ChannelLabelPlan,
+  shippingOption: ChannelFulfillmentRecordSnapshot["shippingOption"],
+  preferences: ChannelShippingPreferences | undefined,
+): ChannelLabelPlan {
+  return preferences && shippingOption === "expedited" && plan.mailpiece === "parcel"
+    ? withService(plan, preferences.expeditedService)
+    : plan;
+}
+
+/** The parcel reason a seller sets themselves. Every other one is a carrier or value rule. */
+export const letterCardsReason = "too-many-units-for-letter";
+
+/**
+ * The services a seller can choose for one package, planned as `plan` and weighing `ounces` when
+ * they weighed it. An order whose buyer paid for priority keeps its service. A letter is offered
+ * only when nothing but the seller's own card limit rules it out.
+ */
+export function serviceChoices(
+  plan: ChannelLabelPlan,
+  shippingOption: ChannelFulfillmentRecordSnapshot["shippingOption"],
+  ounces?: number,
+): readonly ChannelPostageService[] {
+  if (shippingOption === "priority") return [plan.service];
+  const letter =
+    !plan.signature &&
+    !plan.request.insuranceAmount &&
+    (ounces ?? 0) <= defaultPackagePlanPolicy.maxLetterWeightOunces &&
+    (plan.mailpiece === "letter" ||
+      (plan.parcelReasons.length > 0 && plan.parcelReasons.every((reason) => reason === letterCardsReason)));
+  return letter ? channelPostageServices : ["GroundAdvantage", "Priority"];
+}
+
 /** Ship-to as a label prints it: case, spacing and Unicode form never make two addresses differ. */
 function normalized(value: string | null | undefined) {
   return (value ?? "").normalize("NFKC").trim().replace(/\s+/g, " ").toUpperCase();
@@ -290,9 +331,15 @@ export type FrozenPackage = Readonly<{
 /**
  * One value for exactly what the seller reviewed: which orders, at which version, which orders
  * share a package, what each package's label is bought with, for how much, and which packages, in
- * order, the funding covers. Older callers that name no covered packages digest as before.
+ * order, the funding covers. Older callers that name no covered packages digest as before. A
+ * seller's own shipping preferences are part of it, so changing them asks for a new review.
  */
-export function postageDigest(packages: readonly FrozenPackage[], funding: string, covered?: readonly string[]) {
+export function postageDigest(
+  packages: readonly FrozenPackage[],
+  funding: string,
+  covered?: readonly string[],
+  preferences?: ChannelShippingPreferences,
+) {
   const sorted = [...packages].sort((a, b) => (a.recordId < b.recordId ? -1 : a.recordId > b.recordId ? 1 : 0));
   return createHash("sha256")
     .update(
@@ -308,6 +355,16 @@ export function postageDigest(packages: readonly FrozenPackage[], funding: strin
           p.inputs ?? null,
         ]),
         ...(covered ? [covered] : []),
+        ...(preferences
+          ? [
+              {
+                maxLetterCards: preferences.maxLetterCards,
+                envelopeWeightOunces: preferences.envelopeWeightOunces,
+                parcelPackingWeightOunces: preferences.parcelPackingWeightOunces,
+                expeditedService: preferences.expeditedService,
+              },
+            ]
+          : []),
       ]),
     )
     .digest("hex");

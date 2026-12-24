@@ -75,8 +75,13 @@ export const channelFulfillmentEnglishTranslations = {
     "Order {order} ships as a parcel because the buyer chose faster shipping.",
   "fulfillment.features.channelFulfillment.postage.noteProduct":
     "Order {order} ships as a parcel because of what it contains.",
-  "fulfillment.features.channelFulfillment.postage.noteSize":
-    "Order {order} ships as a parcel because it is too large or heavy for a letter.",
+  "fulfillment.features.channelFulfillment.postage.noteCards":
+    "Order {order} ships as a parcel because it has more cards than your letter limit.",
+  "fulfillment.features.channelFulfillment.postage.noteHeavy":
+    "Order {order} ships as a parcel because it is too heavy for a letter.",
+  "fulfillment.features.channelFulfillment.postage.noteThick":
+    "Order {order} ships as a parcel because it is too thick for a letter.",
+  "fulfillment.features.channelFulfillment.postage.noteChosen": "You chose how order {order} ships.",
   "fulfillment.features.channelFulfillment.postage.noteParcel": "Order {order} ships as a parcel.",
   "fulfillment.features.channelFulfillment.postage.noteTracked": "Order {order} is from eBay, so it ships tracked.",
   "fulfillment.features.channelFulfillment.postage.noteWeighed":
@@ -160,4 +165,18 @@ export const channelFulfillmentEnglishTranslations = {
     "One or more selected orders are no longer ready for labels.",
   "fulfillment.features.channelFulfillment.postage.tooMany": "Buy labels for at most 500 orders at a time.",
   "fulfillment.features.channelFulfillment.postage.tooManyAction": "Select fewer orders.",
+  "fulfillment.features.channelFulfillment.shippingPreferences.invalid":
+    "These shipping settings aren't complete. Nothing was saved.",
+  "fulfillment.features.channelFulfillment.shippingPreferences.invalidAction":
+    "Enter whole cards, and weights to a tenth of an ounce.",
+  "fulfillment.features.channelFulfillment.shippingPreferences.overLimit":
+    "One of these settings is outside what letters and parcels allow. Nothing was saved.",
+  "fulfillment.features.channelFulfillment.shippingPreferences.overLimitAction": "Check the limits for each setting.",
+  "fulfillment.features.channelFulfillment.shippingPreferences.changed":
+    "Someone else changed these settings. Your change wasn't saved.",
+  "fulfillment.features.channelFulfillment.shippingPreferences.changedAction":
+    "Check the current settings, then save again.",
+  "fulfillment.features.channelFulfillment.shippingPreferences.unavailable":
+    "We couldn't load your shipping settings right now.",
+  "fulfillment.features.channelFulfillment.shippingPreferences.unavailableAction": "Try again in a moment.",
 } as const;

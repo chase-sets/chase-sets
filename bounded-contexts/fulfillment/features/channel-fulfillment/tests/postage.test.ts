@@ -37,12 +37,14 @@ import {
   type PostageDocuments,
   type PostagePreview,
 } from "../api/postage-contract";
+import { planWithRules, type PackageRules } from "../api/package-rules";
 import { createChannelPostageRoutes } from "../api/postage-route";
 import { labelSheet } from "../api/label-sheets";
 import { channelLabelPlan, combineKey, postageBatchId } from "../domain/postage";
 import { channelFulfillmentRecordId } from "../domain/record";
 import { PackageShippingError } from "../domain/package-shipping";
-import { buildChannelObservationHandlers, planChannelRecord } from "../integrations/observations";
+import type { ChannelShippingPreferences } from "../domain/shipping-preferences";
+import { buildChannelObservationHandlers } from "../integrations/observations";
 import { channelPackageStream, recordDispatchedEvent } from "../integrations/package-events";
 import { readChannelRecordSnapshot } from "../integrations/snapshot";
 import { readChannelPackageStates, type ChannelPackagePage } from "../read-model/package-projection";
@@ -722,6 +724,7 @@ function setup(
         event.eventType === "fulfillment.channel-package.dispatched",
     ),
   );
+  let preferences: ChannelShippingPreferences | undefined;
   const postage = createChannelPostage({
     store,
     records,
@@ -741,8 +744,12 @@ function setup(
         : location;
     },
     ...(options.combine
-      ? { plan: (order: ChannelOrderFulfillmentAcceptedPayload) => planChannelRecord(order, resolvers) }
+      ? {
+          plan: (order: ChannelOrderFulfillmentAcceptedPayload, rules: PackageRules) =>
+            planWithRules(order, resolvers, rules),
+        }
       : {}),
+    preferences: async () => preferences,
     now: clock,
     budgetMs: options.budgetMs,
     quoteBudgetMs: options.quoteBudgetMs,
@@ -765,6 +772,7 @@ function setup(
     kind: "letter" | "parcel" = "letter",
     {
       storageLocationId,
+      quantity = 2,
       providerKey = fixture.providerKey,
       ...value
     }: Partial<
@@ -777,7 +785,8 @@ function setup(
         | "externalOrderReference"
         | "providerKey"
         | "label"
-      > & { storageLocationId: string }
+        | "shippingOption"
+      > & { storageLocationId: string; quantity: number }
     > = {},
   ) => {
     const line = fixture.lines[0]!;
@@ -790,6 +799,7 @@ function setup(
         {
           ...line,
           saleKey: { ...line.saleKey, providerKey, orderLineIdentity: reference },
+          quantity,
           unitPriceAmount: kind === "letter" ? "1.50" : line.unitPriceAmount,
           ...(storageLocationId ? { storageLocationId } : {}),
         },
@@ -855,6 +865,8 @@ function setup(
     buyReal,
     buyLive,
     check,
+    /** What the seller saved, or nothing when they never did. */
+    prefer: (next: ChannelShippingPreferences | undefined) => void (preferences = next),
     advance: (ms: number) => void (now = new Date(now.getTime() + ms)),
   };
 }
@@ -3266,5 +3278,247 @@ describe("weighed packages and label sheets", () => {
     expect((await post("/labels", { attempt: randomUUID(), size: "4x6", mode: "test" })).status).toBe(404);
     expect((await post("/labels", { attempt: preview.attempt, size: "4x6", mode: "sandbox" })).status).toBe(400);
     expect((await post("/labels", { attempt: preview.attempt, size: "4x6" })).status).toBe(400);
+  });
+});
+
+describe("a seller's own shipping preferences and services", () => {
+  const preferred: ChannelShippingPreferences = {
+    maxLetterCards: 20,
+    envelopeWeightOunces: 0.6,
+    parcelPackingWeightOunces: 3,
+    expeditedService: "GroundAdvantage",
+  };
+  const review = async (
+    flow: ReturnType<typeof setup>,
+    ids: string[],
+    services: Record<string, "First" | "GroundAdvantage" | "Priority"> = {},
+    weights: Record<string, number> = {},
+  ) => (await flow.postage.preview(actor, context, ids, [], weights, undefined, services)) as PostagePreview;
+
+  it("reviews every order as it was planned, with no new fields stored, until the seller saves their own", async () => {
+    const flow = setup({ combine: true });
+    const ids = [
+      await flow.accept("letter", { quantity: 8 }),
+      await flow.accept("letter", { quantity: 9, shipTo: { ...fixture.shipTo, line1: "9 Main St" } }),
+      await flow.accept("letter", { shippingOption: "expedited" }),
+    ];
+    flow.resolvers.productMeasureResolver.mockClear();
+    const { preview, batch } = await flow.buyAll(ids);
+    expect(preview.packages.map(({ service, weightOunces }) => [service, weightOunces])).toEqual([
+      ["First", 1.21],
+      ["GroundAdvantage", 2.9],
+      ["Priority", 2.21],
+    ]);
+    expect(preview.packages[1]!.notes).toEqual([
+      "Order order-2 ships as a parcel because it has more cards than your letter limit.",
+    ]);
+    expect(preview).not.toHaveProperty("preferences");
+    expect(flow.resolvers.productMeasureResolver).not.toHaveBeenCalled();
+    const [confirmed] = await readCompleteStream(flow.store, {
+      streamId: `fulfillment.channel-postage-batch-${batch.batch}`,
+    });
+    const stored = confirmed!.payload as { packages: object[] };
+    expect(Object.keys(stored)).toEqual(olderConfirmationKeys);
+    expect(Object.keys(stored.packages[0]!)).toEqual(olderPackageKeys);
+  });
+
+  it("packs as the seller saved, and still ships a parcel when a letter would be too thick or too valuable", async () => {
+    const flow = setup({ combine: true });
+    const to = (line1: string) => ({ shipTo: { ...fixture.shipTo, line1 } });
+    const ids = [
+      await flow.accept("letter", { quantity: 20, ...to("1 A St") }),
+      await flow.accept("letter", { quantity: 21, ...to("2 A St") }),
+      await flow.accept("letter", { quantity: 26, ...to("3 A St") }),
+      await flow.accept("letter", { quantity: 20, productAmount: "50.00", ...to("4 A St") }),
+      await flow.accept("letter", { shippingOption: "expedited", ...to("5 A St") }),
+      await flow.accept("letter", { shippingOption: "priority", ...to("6 A St") }),
+      await flow.accept("letter", { label: "tracked", providerKey: "ebay", ...to("7 A St") }),
+    ];
+    flow.prefer(preferred);
+    const preview = await review(flow, ids);
+    expect(preview.packages.map(({ service, weightOunces }) => [service, weightOunces])).toEqual([
+      ["First", 2.6],
+      ["GroundAdvantage", 5.1],
+      ["GroundAdvantage", 5.6],
+      ["GroundAdvantage", 2.6],
+      ["GroundAdvantage", 3.2],
+      ["Priority", 3.2],
+      ["GroundAdvantage", 3.2],
+    ]);
+    expect(preview.preferences).toEqual(preferred);
+    expect(preview.packages.map(({ notes }) => notes)).toEqual([
+      [],
+      ["Order order-2 ships as a parcel because it has more cards than your letter limit."],
+      ["Order order-3 ships as a parcel because it is too thick for a letter."],
+      ["Order order-4 is $50.00 or more, so it ships tracked."],
+      ["Order order-5 ships as a parcel because the buyer chose faster shipping."],
+      [
+        "Order order-6 ships as a parcel because the buyer chose faster shipping.",
+        "Order order-6 needs a signature on delivery.",
+      ],
+      ["Order order-7 is from eBay, so it ships tracked."],
+    ]);
+  });
+
+  it("plans a shared package with the seller's own packing", async () => {
+    const flow = setup({ combine: true });
+    const ids = [await flow.accept("letter", { quantity: 6 }), await flow.accept("letter", { quantity: 6 })];
+    expect((await review(flow, ids)).packages).toMatchObject([{ combined: true, service: "GroundAdvantage" }]);
+    flow.prefer(preferred);
+    expect((await review(flow, ids)).packages).toMatchObject([
+      { combined: true, service: "First", weightOunces: 1.81 },
+    ]);
+  });
+
+  it("voids the review when the preferences changed before buying, and buys nothing", async () => {
+    const flow = setup({ combine: true });
+    const id = await flow.accept();
+    const { input } = await flow.confirm([id]);
+    flow.prefer(preferred);
+    const refused = await flow.postage.buy(actor, context, input);
+    expect(refused).toMatchObject({ error: "rates_changed", preview: { preferences: preferred } });
+    expect(flow.provider.shipments.size).toBe(0);
+    // Even a change that leaves this package alike is one the seller did not review.
+    const again = await flow.confirm([id]);
+    flow.prefer({ ...preferred, maxLetterCards: 19 });
+    expect(await flow.postage.buy(actor, context, again.input)).toMatchObject({ error: "rates_changed" });
+    expect(flow.provider.charges).toHaveLength(0);
+  });
+
+  it("keeps a confirmed batch on the preferences it was reviewed with, whatever is saved later", async () => {
+    const flow = setup({ combine: true, concurrency: 1, budgetMs: 0 });
+    const ids = [
+      await flow.accept("letter", { quantity: 20 }),
+      await flow.accept("letter", { quantity: 20, shipTo: { ...fixture.shipTo, line1: "9 Main St" } }),
+    ];
+    flow.prefer(preferred);
+    const { input } = await flow.confirm(ids);
+    const buy = vi.mocked(flow.provider.provider.buyUspsShipment!);
+    const original = buy.getMockImplementation()!;
+    // The first purchase uses up the request's time, so the second waits for the next one.
+    buy.mockImplementationOnce(async (request) => {
+      flow.advance(1_000);
+      return original(request);
+    });
+    const first = (await flow.postage.buy(actor, context, input)) as PostageBatch;
+    expect(first).toMatchObject({ boughtCount: 1, waitingCount: 1, preferences: preferred });
+    flow.prefer({ ...preferred, maxLetterCards: 1, envelopeWeightOunces: 2 });
+    const second = (await flow.postage.buy(actor, context, input)) as PostageBatch;
+    expect(second).toMatchObject({ boughtCount: 2, done: true, preferences: preferred });
+    expect(second.packages.map(({ service, weightOunces }) => [service, weightOunces])).toEqual([
+      ["First", 2.6],
+      ["First", 2.6],
+    ]);
+    const documents = (await flow.postage.documents(actor, context, input.attempt)) as PostageDocuments;
+    expect(documents.packages.map(({ shipFrom }) => shipFrom?.name)).toEqual(["Synthetic Seller", "Synthetic Seller"]);
+  });
+
+  it("reviews nothing when the seller's preferences cannot be applied", async () => {
+    const flow = setup({ combine: true });
+    const id = await flow.accept();
+    flow.prefer(preferred);
+    flow.resolvers.productMeasureResolver.mockRejectedValue(new Error("down"));
+    expect(await review(flow, [id])).toEqual({ error: "sources_unavailable" });
+  });
+
+  it("changes one package's service, prices it, and buys exactly that", async () => {
+    const flow = setup({ combine: true });
+    const [letter, parcel] = [
+      await flow.accept("letter"),
+      await flow.accept("letter", { quantity: 24, shipTo: { ...fixture.shipTo, line1: "9 Main St" } }),
+    ];
+    const planned = await review(flow, [letter, parcel]);
+    const all = ["First", "GroundAdvantage", "Priority"];
+    expect(planned.packages).toMatchObject([
+      { service: "First", plannedService: "First", serviceChoices: all },
+      { service: "GroundAdvantage", plannedService: "GroundAdvantage", serviceChoices: all },
+    ]);
+    expect(planned.packages.some((pkg) => "chosen" in pkg)).toBe(false);
+    const services = { [letter]: "Priority", [parcel]: "First" } as const;
+    const chosen = await review(flow, [letter, parcel], services);
+    expect(chosen.packages).toMatchObject([
+      { service: "Priority", mailpiece: "parcel", amountCents: 1045, chosen: true, plannedService: "First" },
+      { service: "First", mailpiece: "letter", amountCents: 73, chosen: true, weightOunces: 2.8 },
+    ]);
+    expect(chosen.packages[0]!.notes).toEqual(["You chose how order order-1 ships."]);
+    expect(chosen.totalCents).toBe(1118);
+    expect(chosen.digest).not.toBe(planned.digest);
+    const input = { recordIds: [letter, parcel], attempt: chosen.attempt, digest: chosen.digest };
+    expect(await flow.postage.buy(actor, context, input)).toMatchObject({ error: "rates_changed" });
+    const batch = (await flow.postage.buy(actor, context, { ...input, services })) as PostageBatch;
+    expect(batch).toMatchObject({ boughtCount: 2, paidCents: 1118 });
+    expect(batch.packages.map(({ chosen: own }) => own)).toEqual([true, true]);
+    expect([...flow.provider.shipments.values()].map(({ serviceLevel }) => serviceLevel).sort()).toEqual([
+      "First",
+      "Priority",
+    ]);
+    const documents = (await flow.postage.documents(actor, context, chosen.attempt)) as PostageDocuments;
+    expect(documents.packages.every(({ shipFrom }) => shipFrom !== null)).toBe(true);
+  });
+
+  it("offers and uses only the services a package's size, value and shipping choice allow", async () => {
+    const flow = setup({ combine: true });
+    const to = (line1: string) => ({ shipTo: { ...fixture.shipTo, line1 } });
+    const thick = await flow.accept("letter", { quantity: 26, ...to("1 A St") });
+    const valuable = await flow.accept("letter", { productAmount: "50.00", ...to("2 A St") });
+    const priority = await flow.accept("letter", { shippingOption: "priority", ...to("3 A St") });
+    const expedited = await flow.accept("letter", { shippingOption: "expedited", ...to("4 A St") });
+    const tracked = await flow.accept("letter", { label: "tracked", providerKey: "ebay", ...to("5 A St") });
+    const heavy = await flow.accept("letter", to("6 A St"));
+    const ids = [thick, valuable, priority, expedited, tracked, heavy];
+    const letters = Object.fromEntries(ids.map((id) => [id, "First" as const]));
+    const preview = await review(flow, ids, letters, { [heavy]: 4 });
+    const parcels = ["GroundAdvantage", "Priority"];
+    expect(preview.packages.map(({ serviceChoices }) => serviceChoices)).toEqual([
+      parcels,
+      parcels,
+      ["Priority"],
+      parcels,
+      parcels,
+      parcels,
+    ]);
+    expect(preview.packages.every((pkg) => pkg.mailpiece === "parcel" && !pkg.chosen)).toBe(true);
+    const ground = await review(
+      flow,
+      [priority, expedited, heavy],
+      {
+        [priority]: "GroundAdvantage",
+        [expedited]: "GroundAdvantage",
+        [heavy]: "Priority",
+      },
+      { [heavy]: 4 },
+    );
+    expect(ground.packages.map(({ service, chosen }) => [service, chosen])).toEqual([
+      ["Priority", undefined],
+      ["GroundAdvantage", true],
+      ["Priority", true],
+    ]);
+    expect(ground.packages[2]).toMatchObject({ weightOunces: 4, plannedService: "GroundAdvantage" });
+  });
+
+  it("takes services through the routes, and only ones it sells", async () => {
+    const flow = setup({ combine: true });
+    const id = await flow.accept();
+    const app = new Hono<FulfillmentApiEnv>()
+      .use("*", async (c, next) => {
+        c.set("actor", actor);
+        c.set("context", context as never);
+        await next();
+      })
+      .route("/p", createChannelPostageRoutes(flow.postage));
+    const post = (path: string, body: unknown) =>
+      app.request("/p" + path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    for (const services of [{ [id]: "Express" }, { [id]: null }, { nope: "First" }, ["First"], "First"])
+      expect((await post("/preview", { recordIds: [id], services })).status, JSON.stringify(services)).toBe(400);
+    const services = { [id]: "GroundAdvantage" };
+    const preview = (await (await post("/preview", { recordIds: [id], services })).json()) as PostagePreview;
+    expect(preview.packages[0]).toMatchObject({ service: "GroundAdvantage", chosen: true });
+    const { attempt, digest } = preview;
+    const bought = await post("/buy", { recordIds: [id], attempt, digest, services });
+    expect(await bought.json()).toMatchObject({ boughtCount: 1, paidCents: 499 });
   });
 });
