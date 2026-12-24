@@ -3,11 +3,8 @@ import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bootstrapContextDatabase, drainLocalProjectionHandlerSets } from "@chase-sets/bounded-context-runtime";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createTestDatabaseSnapshot,
+  type TestDatabaseSnapshot,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
@@ -68,20 +65,20 @@ type YgoprodeckSet = Readonly<{ set_name: string; set_code: string; num_of_cards
 type AcceptResponse = Readonly<{ status: number; body: JsonObject }>;
 
 describeDb("canonical Scope Record proposal acceptance db", () => {
+  let snapshot: TestDatabaseSnapshot | undefined;
   let pool: PgTransactionalPool;
 
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["catalog"], "catalog_scope_proposal_accept");
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
-    pool = createMultiContextTestPools(urls).catalog;
+    snapshot = await createTestDatabaseSnapshot(databaseBaseUrl!, "catalog", "catalog_scope_proposal_accept", (fresh) =>
+      bootstrapContextDatabase(catalogModule, fresh),
+    );
   });
 
   beforeEach(async () => {
-    await resetMultiContextTestSchemas({ catalog: pool });
-    await bootstrapContextDatabase(catalogModule, pool);
+    pool = await snapshot!.restore();
   });
 
-  afterAll(async () => closeMultiContextTestPools({ catalog: pool }));
+  afterAll(async () => snapshot?.close());
 
   async function buildHarness(input: { permissions?: readonly string[] } = {}) {
     const services = createCatalogServices(pool);

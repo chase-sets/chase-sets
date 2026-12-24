@@ -1,6 +1,7 @@
 import type { MiddlewareHandler } from "hono";
 import type { InventoryApiEnv } from "../../api";
-import { assert } from "./common";
+import { assert, closedRequest } from "./common";
+import { stockIntakeFields, validateStockIntakeRequest } from "../../features/inventory-items/api/stock-intake-request";
 import { parseReceiptCost } from "../../features/inventory-items/domain/receipt-cost";
 import { withInventoryMutationAttempt } from "./mutation-attempt";
 
@@ -36,6 +37,7 @@ const fields = {
     "correctsEntryId",
     "acquisitionOccurredAt",
   ],
+  intake: stockIntakeFields,
   hold: ["quantity", "reason", "notes"],
   location: ["name", "description", "shipFromCode", "shipFromAddress", "isArchived"],
   checkout: ["checkoutSessionId", "lineKey", "inventoryItemId", "sellerAccountId", "quantity", "reservationAttempt"],
@@ -43,18 +45,8 @@ const fields = {
   restock: ["expectedVersion", "outcome", "damageNote"],
 } as const;
 
-function closed(value: unknown, allowed: readonly string[]) {
-  assert(value !== null && typeof value === "object" && !Array.isArray(value), "Invalid Inventory request.");
-  const record = value as Record<string, unknown>;
-  assert(
-    Object.keys(record).every((key) => allowed.includes(key)),
-    "Invalid Inventory request.",
-  );
-  return record;
-}
-
-export function validateInventoryMutationBody(value: unknown, allowed: readonly string[]) {
-  const body = closed(value, allowed);
+function validateInventoryMutationBody(value: unknown, allowed: readonly string[]) {
+  const body = closedRequest(value, allowed);
   if (body.receiptCost !== undefined) parseReceiptCost(body.receiptCost);
   if (allowed.includes("expectedVersion")) {
     assert(
@@ -79,10 +71,11 @@ export function validateInventoryMutationBody(value: unknown, allowed: readonly 
     const options: unknown =
       typeof body.selectedOptions === "string" ? JSON.parse(body.selectedOptions) : body.selectedOptions;
     assert(Array.isArray(options), "Invalid selected options.");
-    for (const option of options) closed(option, ["dimensionId", "optionId"]);
+    for (const option of options) closedRequest(option, ["dimensionId", "optionId"]);
   }
+  if (allowed === fields.intake) validateStockIntakeRequest(body);
   if (body.shipFromAddress != null)
-    closed(body.shipFromAddress, [
+    closedRequest(body.shipFromAddress, [
       "name",
       "company",
       "line1",
@@ -95,14 +88,15 @@ export function validateInventoryMutationBody(value: unknown, allowed: readonly 
       "email",
     ]);
   if (body.gradedCard != null) {
-    const card = closed(body.gradedCard, [
+    const card = closedRequest(body.gradedCard, [
       "gradingCompany",
       "grade",
       "certificationNumber",
       "population",
       "conditionDescriptors",
     ]);
-    if (card.population != null) closed(card.population, ["populationAtGrade", "populationHigher", "source", "asOf"]);
+    if (card.population != null)
+      closedRequest(card.population, ["populationAtGrade", "populationHigher", "source", "asOf"]);
   }
 }
 
@@ -117,19 +111,21 @@ export function inventoryMutationBoundary(): MiddlewareHandler<InventoryApiEnv> 
           ? fields.ensure
           : /^\/items\/[^/]+\/adjustments$/.test(path)
             ? fields.adjust
-            : /^\/items\/[^/]+\/holds$/.test(path)
-              ? fields.hold
-              : /^\/holds\/[^/]+\/release$/.test(path)
-                ? []
-                : /^\/storage-locations(?:\/[^/]+)?$/.test(path)
-                  ? fields.location
-                  : path === "/checkout-reservations"
-                    ? fields.checkout
-                    : /^\/checkout-reservations\/[^/]+\/release$/.test(path)
-                      ? fields.releaseCheckout
-                      : /^\/restock-decisions\/[^/]+\/decision$/.test(path)
-                        ? fields.restock
-                        : null;
+            : path === "/stock-intake"
+              ? fields.intake
+              : /^\/items\/[^/]+\/holds$/.test(path)
+                ? fields.hold
+                : /^\/holds\/[^/]+\/release$/.test(path)
+                  ? []
+                  : /^\/storage-locations(?:\/[^/]+)?$/.test(path)
+                    ? fields.location
+                    : path === "/checkout-reservations"
+                      ? fields.checkout
+                      : /^\/checkout-reservations\/[^/]+\/release$/.test(path)
+                        ? fields.releaseCheckout
+                        : /^\/restock-decisions\/[^/]+\/decision$/.test(path)
+                          ? fields.restock
+                          : null;
     if (!allowed) return next();
     try {
       const actor = c.get("actor");

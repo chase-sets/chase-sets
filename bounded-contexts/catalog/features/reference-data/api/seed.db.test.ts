@@ -7,11 +7,8 @@ import {
   drainLocalProjectionHandlerSets,
 } from "@chase-sets/bounded-context-runtime";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createTestDatabaseSnapshot,
+  type TestDatabaseSnapshot,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as catalogModule } from "../../../index";
@@ -126,22 +123,22 @@ function attributeDigest(attributes: Readonly<Record<string, unknown>>): string 
 }
 
 describeDb("English Pokemon reference data seed against the TCGdex English set list (#10062)", () => {
+  let snapshot: TestDatabaseSnapshot | undefined;
   let pool: PgTransactionalPool;
   let services: CatalogServices;
 
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["catalog"], "catalog_reference_data_seed");
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
-    pool = createMultiContextTestPools(urls).catalog;
+    snapshot = await createTestDatabaseSnapshot(databaseBaseUrl!, "catalog", "catalog_reference_data_seed", (fresh) =>
+      bootstrapContextDatabase(catalogModule, fresh),
+    );
   });
 
   beforeEach(async () => {
-    await resetMultiContextTestSchemas({ catalog: pool });
-    await bootstrapContextDatabase(catalogModule, pool);
+    pool = await snapshot!.restore();
     services = createCatalogServices(createProjectionAwarePool(pool));
   });
 
-  afterAll(async () => closeMultiContextTestPools({ catalog: pool }));
+  afterAll(async () => snapshot?.close());
 
   const drain = () => drainLocalProjectionHandlerSets("catalog", pool, services.projectors);
   const promotionDeps = () =>

@@ -7,7 +7,9 @@ import { afterEach, vi } from "vitest";
 import {
   bootstrapContextDatabase,
   createProjectionAwarePool,
+  createProjectionDrainMemory,
   drainContextRuntime,
+  drainProjectionGroups,
   resolveModuleProjectionGroups,
   resolveModuleSubscriptions,
   seedApiModuleIfEmpty,
@@ -603,6 +605,9 @@ export async function prepareMountedContextTestSeed(runtime: MountedContextTestR
     await bootstrapContextDatabase(context.module, context.pool);
   }
 
+  // As in the release seed, a drain between contexts passes over the groups an earlier one settled.
+  const drainMemory = createProjectionDrainMemory(runtime.mountedContexts);
+
   return async (lifecycleContextOrder: readonly string[], options?: BcSeedOptions): Promise<void> => {
     for (const contextName of lifecycleContextOrder) {
       const context = mountedContextsByName.get(contextName);
@@ -615,9 +620,10 @@ export async function prepareMountedContextTestSeed(runtime: MountedContextTestR
       });
       await seedApiModuleIfEmpty(context.module, context.pool, context.services, options);
       await syncContextProjectionGroups(runtime, context.contextName);
-      await drainContextRuntime(runtime);
+      await drainProjectionGroups(runtime, undefined, undefined, drainMemory);
     }
 
+    // Visits every runner, so nothing above can have been passed over by mistake.
     await drainContextRuntime(runtime);
   };
 }

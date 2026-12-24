@@ -181,6 +181,7 @@ describe("representative seed-owner convergence", () => {
       state.runtime,
       { signal: expect.any(AbortSignal), settleIdleCheckpoints: true },
       expect.any(Function),
+      expect.objectContaining({ recordSettled: expect.any(Function) }),
     );
   });
 });

@@ -595,6 +595,10 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // (`turnaround_unsplit`).
             "turnaround_dark" | "turnaround_empty" | "turnaround_net" | "turnaround_unsplit" => actor(&["inventory.view"]),
             "reader" => actor(&["inventory.view"]),
+            // Sellers who count many cards in at once (`stock_intake_api`).
+            _ if session.starts_with("intake_") => {
+                actor(&["inventory.view", "inventory.manage", "listings.view", "listings.manage"])
+            }
             // Sellers with stock that is not for sale (`unlisted_stock_api`); `unlisted_viewer` may only look.
             "unlisted_viewer" => actor(&["inventory.view", "listings.view"]),
             _ if session.starts_with("unlisted_") => {
@@ -730,6 +734,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             .into_response(),
             None => refusal(StatusCode::NOT_FOUND, "inventory_attempt_unavailable", "Inventory result is unavailable."),
         };
+    }
+    if let Some(answer) = stock_intake_api(&stand, session, &method, &uri, &headers, &body) {
+        return answer;
     }
     if method == Method::PUT && uri.path() == "/api/identity/preferences" && session.starts_with("appearance-") {
         let changes: Value = serde_json::from_str(&body).unwrap();
@@ -4011,6 +4018,111 @@ fn sku_review_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
         _ => return None,
     };
     Some(Json(answer).into_response())
+}
+
+const ADD: &str = "/account/inventory/add";
+const INTAKE_API: &str = "/api/inventory/stock-intake";
+
+/// Inventory's stock intake (#13606) and the search it is used with, for the `intake_` sellers: 120
+/// cards in two sets, of which the first is in stock, the third needs more choices than a condition
+/// and the fourth has none to make. `intake_none` has no location, `intake_two` two, and
+/// `intake_lost`'s cards are added without an answer. 13 copies of anything are refused.
+fn stock_intake_api(
+    stand: &Stand,
+    session: &str,
+    method: &Method,
+    uri: &Uri,
+    headers: &HeaderMap,
+    body: &str,
+) -> Option<Response> {
+    if !session.starts_with("intake_") {
+        return None;
+    }
+    let sent = query(&uri.to_string());
+    if uri.path() == LOCATIONS && session != "intake_one" {
+        let mut items = vec![location("loc_old", "Old bin", true)];
+        if session != "intake_none" {
+            items.push(location("loc_main", "Main shelf", false));
+        }
+        if session == "intake_two" {
+            items.push(location("loc_box", "Box", false));
+        }
+        return Some(Json(json!({ "items": items })).into_response());
+    }
+    if uri.path() == "/api/marketplace/items" {
+        let (limit, offset): (u64, u64) = (sent["limit"].parse().unwrap(), sent["offset"].parse().unwrap());
+        let words = sent.get("search").map_or("", String::as_str);
+        let total = if words == "nothing" { 0 } else { 120 };
+        let items: Vec<Value> = (offset + 1..=(offset + limit).min(total))
+            .map(|n| {
+                json!({
+                    "catalog_item_id": format!("cat_{n}"), "slug": format!("card-{n}"), "title": format!("Card {n}"),
+                    "subtitle": "Time Spiral", "language_code": "en", "image_urls": [], "product_asset_sets": [],
+                    "image_fallback": null, "display_badges": [{ "kind": "rarity", "label": "Rare" }], "market_summary": null,
+                })
+            })
+            .collect();
+        let sets = json!([
+            { "id": "ref_tsp", "label": "Time Spiral", "count": 119, "selected": false },
+            { "id": "ref_tsb", "label": "Timeshifted", "count": 1, "selected": false },
+        ]);
+        let facets = json!([
+            { "id": "set", "kind": "reference", "label": "Set", "values": sets },
+            { "id": "rarity", "kind": "reference", "label": "Rarity", "values": [{ "id": "ref_rare", "label": "Rare", "count": 9, "selected": false }] },
+        ]);
+        return Some(Json(json!({ "items": items, "total": total, "count": items.len(), "facets": facets })).into_response());
+    }
+    let path = uri.path().strip_prefix(INTAKE_API)?;
+    if path == "/cards" {
+        let choice = |code: &str, label: &str, on_hand: u64| {
+            json!({
+                "code": code, "label": label, "onHand": on_hand,
+                "selectedOptions": [{ "dimensionId": "dim_condition", "optionId": format!("opt_{code}") }],
+            })
+        };
+        let cards: Vec<Value> = sent["catalogItemIds"]
+            .split(',')
+            .map(|id| {
+                let choices = match id {
+                    "cat_3" => json!([]),
+                    "cat_4" => json!([{ "code": null, "label": null, "onHand": 2, "selectedOptions": [] }]),
+                    _ => json!([
+                        choice("near-mint", "Near Mint", if id == "cat_1" { 1200 } else { 0 }),
+                        choice("damaged", "Damaged", 0),
+                    ]),
+                };
+                json!({ "catalogItemId": id, "choices": choices })
+            })
+            .collect();
+        return Some(Json(json!({ "cards": cards })).into_response());
+    }
+    assert_eq!((method, path), (&Method::POST, ""));
+    let attempt = headers["inventory-mutation-attempt"].to_str().unwrap().to_owned();
+    let command: Value = serde_json::from_str(body).unwrap();
+    let lines = command["lines"].as_array().unwrap();
+    if stand.applied.lock().unwrap().contains_key(&attempt) {
+        return Some(refusal(
+            StatusCode::CONFLICT,
+            "inventory_attempt_conflict",
+            "This change was already submitted with other values.",
+        ));
+    }
+    if let Some(index) = lines.iter().position(|line| line["quantity"] == 13) {
+        let error = json!({
+            "code": "stock_intake_line_refused", "message": "Thirteen is unlucky.",
+            "line": { "index": index, "catalogItemId": lines[index]["catalogItemId"] },
+        });
+        return Some((StatusCode::BAD_REQUEST, Json(json!({ "error": error }))).into_response());
+    }
+    stand.applied.lock().unwrap().insert(attempt, ("stock-intake".into(), "draft".into()));
+    if session == "intake_lost" {
+        return Some(StatusCode::SERVICE_UNAVAILABLE.into_response());
+    }
+    let copies: u64 = lines.iter().map(|line| line["quantity"].as_u64().unwrap()).sum();
+    let mut answer = written(StatusCode::CREATED, "loc_main");
+    *answer.body_mut() = axum::body::Body::from(json!({ "quantityAdded": copies, "lines": [], "status": "added" }).to_string());
+    answer.headers_mut().remove(header::CONTENT_LENGTH);
+    Some(answer)
 }
 
 const UNLISTED: &str = "/account/inventory/unlisted";
@@ -32661,6 +32773,189 @@ async fn a_connector_check_that_did_not_finish_says_it_is_incomplete_and_counts_
         }
         assert!(!html.contains("data-corten-read-again"), "{batch}: {html}");
     }
+}
+
+/// Add many cards' form after a search for "time": where it is from `offset`, a card, its name and its
+/// count for each of `rows`, and what `more` adds or overrides.
+fn intake_form(offset: u64, rows: &[(&str, &str)], more: &str) -> String {
+    let rows: String = rows.iter().map(|(n, count)| format!("&card=cat_{n}&name=Card+{n}&count={count}")).collect();
+    format!("key={KEY}&asked=time&q=time&offset={offset}&location=loc_main&condition=near-mint&{more}{rows}")
+}
+
+/// The stock-intake writes: each attempt, and its body.
+fn intakes(pilot: &Pilot) -> Vec<(String, Value)> {
+    let attempt = |call: &Call| call.headers["inventory-mutation-attempt"].to_str().unwrap().to_owned();
+    pilot.writes().iter().map(|call| (attempt(call), serde_json::from_str(&call.body).unwrap())).collect()
+}
+
+#[tokio::test]
+async fn a_set_of_cards_is_counted_in_from_one_page() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get("/account/inventory", Some("intake_one"))).await;
+    assert!(html.contains(r#"href="/account/inventory/add""#), "{html}");
+    // Nothing is searched for until the seller asks.
+    let (status, _, html) = pilot.send(get(ADD, Some("intake_all"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"name="q""#) && !html.contains(r#"name="count""#) && !html.contains(r#"value="add""#), "{html}");
+    assert!(!pilot.stand.calls.lock().unwrap().iter().any(|call| call.path.starts_with("/api/marketplace/items")), "no search");
+
+    let (status, headers, _) = pilot.send(post(ADD, "intake_all", "intent=find&q=time", false)).await;
+    assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, "/account/inventory/add?q=time"));
+    let (status, _, html) = pilot.send(get("/account/inventory/add?q=time", Some("intake_all"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    for expected in
+        ["Card 1", "Time Spiral \u{b7} Rare", "1,200 in stock, Near Mint", "1 to 50 of 120", "Add separately", "Timeshifted"]
+    {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    assert_eq!(html.matches(r#"name="count""#).count(), 49, "a count for each card but the one added on its own: {html}");
+    assert!(html.contains(r#"href="/account/inventory?catalogItemId=cat_3""#), "{html}");
+    assert!(html.contains(r#"<option value="near-mint" selected>"#) && !html.contains("ref_rare"), "{html}");
+    assert!(!words.contains("Choose a location"), "the only location is not asked for: {words}");
+    // Enter in a count presses the form's first button, which must add nothing.
+    assert!(html.find(r#"value="find""#).unwrap() < html.find(r#"value="add""#).unwrap(), "{html}");
+    assert!(pilot.writes().is_empty(), "opening the page adds nothing");
+    assert!(!html.contains(r#"href="/account/inventory/unlisted""#), "nothing was added yet: {html}");
+    let (_, _, html) = pilot.send(get("/account/inventory/add?q=time&after_write=bogus", Some("intake_all"))).await;
+    assert!(!html.contains(r#"href="/account/inventory/unlisted""#), "an address is not an add: {html}");
+
+    let form = intake_form(0, &[("1", "4"), ("2", ""), ("4", "+2+"), ("5", "0")], "intent=add&cost=%241.5");
+    let (status, headers, _) = pilot.send(post(ADD, "intake_all", &form, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let place = headers[header::LOCATION].to_str().unwrap().to_owned();
+    assert!(place.starts_with("/account/inventory/add?q=time&condition=near-mint&location=loc_main&after_write="), "{place}");
+    let near_mint = json!([{ "dimensionId": "dim_condition", "optionId": "opt_near-mint" }]);
+    let sent = json!({
+        "storageLocationId": "loc_main", "acquisitionCostAmount": "1.50", "acquisitionCostCurrencyCode": "USD",
+        "lines": [
+            { "catalogItemId": "cat_1", "selectedOptions": near_mint, "quantity": 4 },
+            { "catalogItemId": "cat_4", "selectedOptions": [], "quantity": 2 },
+        ],
+    });
+    assert_eq!(intakes(&pilot), [(KEY.to_owned(), sent)]);
+    // Back at the same cards, whose stock is read after what was just added.
+    let (status, _, html) = pilot.send(get(&place, Some("intake_all"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"href="/account/inventory/unlisted""#), "the added cards can be put on sale: {html}");
+    let cards = pilot.inventory_calls().into_iter().rfind(|call| call.path.starts_with(INTAKE_API)).unwrap();
+    assert_eq!(waits_for(&cards.headers).as_deref(), Some("42"), "{cards:?}");
+}
+
+#[tokio::test]
+async fn counts_typed_outlive_another_search_or_page() {
+    let pilot = Pilot::new().await;
+    for script in [true, false] {
+        // The next page keeps what this one's fields hold, and the first page shows them again.
+        let form = intake_form(0, &[("1", "4"), ("2", "x")], "go=50");
+        let (status, headers, html) = pilot.send(post(ADD, "intake_all", &form, script)).await;
+        assert_eq!((status, headers.contains_key("corten-patch")), (StatusCode::OK, script), "{html}");
+        let words = text(&html);
+        assert!(words.contains("51 to 100 of 120") && words.contains("2 more cards counted, not on this page"), "{words}");
+        assert!(html.contains(r#"name="card" value="cat_1""#) && html.contains(r#"value="x""#), "{html}");
+        assert_eq!(html.matches(r#"aria-invalid="true""#).count(), 1, "{html}");
+        let form = intake_form(50, &[("51", ""), ("1", "4")], "go=0");
+        let (_, _, html) = pilot.send(post(ADD, "intake_all", &form, script)).await;
+        assert!(!text(&html).contains("not on this page"), "{}", text(&html));
+        assert_eq!(html.matches(r#"value="cat_1""#).count(), 1, "{html}");
+        // Another search, in one set, starts over and keeps them too.
+        let form = "intent=find&q=nothing&asked=time&set=set.ref_tsp&offset=50&location=loc_main&card=cat_1&name=Card+1&count=4";
+        let (status, _, html) = pilot.send(post(ADD, "intake_all", form, script)).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let words = text(&html);
+        assert!(words.contains("No cards match.") && words.contains("1 more card counted, not on this page"), "{words}");
+        assert!(html.contains(r#"value="add""#), "what is counted can still be added: {html}");
+        let calls = pilot.stand.calls.lock().unwrap();
+        let search = calls.iter().rfind(|call| call.path.starts_with("/api/marketplace/items?")).unwrap();
+        assert!(search.path.contains("offset=0") && search.path.contains("reference.set=ref_tsp"), "{}", search.path);
+    }
+    assert!(pilot.writes().is_empty(), "finding cards adds nothing");
+}
+
+#[tokio::test]
+async fn an_intake_that_cannot_be_sent_adds_nothing_and_keeps_what_was_typed() {
+    let pilot = Pilot::new().await;
+    let many: Vec<(String, &str)> = (5..=105).map(|n| (n.to_string(), "1")).collect();
+    let many: Vec<(&str, &str)> = many.iter().map(|(n, count)| (n.as_str(), *count)).collect();
+    for script in [true, false] {
+        for (rows, more, said) in [
+            (&[("1", "4"), ("2", "two")][..], "", "Some counts need fixing. Nothing was added."),
+            (&[("1", "10001")], "", "Some counts need fixing."),
+            (&[("1", "-1")], "", "Some counts need fixing."),
+            (&[("1", "")], "", "Type how many copies you have"),
+            (&many, "", "You can add up to 100 different cards at a time."),
+            (&[("1", "4")], "&cost=cheap", "Type the cost as a dollar amount"),
+            (&[("3", "4")], "", "Nothing was added. Card 3: It doesn’t come in this condition."),
+        ] {
+            let form = intake_form(0, rows, &format!("intent=add{more}"));
+            let (status, _, html) = pilot.send(post(ADD, "intake_all", &form, script)).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{said}: {html}");
+            assert!(text(&html).contains(said), "{said}: {}", text(&html));
+            let kept = rows.iter().filter(|(_, count)| !count.is_empty()).all(|(n, count)| {
+                html.contains(&format!(r#"value="cat_{n}""#)) && html.contains(&format!(r#"name="count" value="{count}""#))
+            });
+            assert!(kept, "{said}: {html}");
+        }
+        let form = intake_form(0, &[("1", "4")], "intent=add").replace("location=loc_main", "location=");
+        let (status, _, html) = pilot.send(post(ADD, "intake_two", &form, script)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        assert!(
+            text(&html).contains("Choose where to add these cards.") && text(&html).contains("Choose a location Main shelf Box"),
+            "{}",
+            text(&html)
+        );
+        assert!(pilot.writes().is_empty(), "nothing was sent");
+    }
+    // One the API refuses names the card, and the next try is a new one.
+    let form = intake_form(0, &[("1", "4"), ("2", "13")], "intent=add");
+    let (status, _, html) = pilot.send(post(ADD, "intake_all", &form, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(text(&html).contains("Nothing was added. Card 2: Thirteen is unlucky."), "{}", text(&html));
+    assert!(html.contains(r#"name="count" value="13""#) && !html.contains(KEY), "{html}");
+}
+
+/// An add with no answer may have been kept, so it is only ever sent again as itself.
+#[tokio::test]
+async fn an_intake_with_no_answer_is_never_added_twice() {
+    for script in [true, false] {
+        let pilot = Pilot::new().await;
+        let rows = [("1", "4")];
+        let (status, _, html) = pilot.send(post(ADD, "intake_lost", &intake_form(0, &rows, "intent=add"), script)).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
+        let unsure = format!(r#"name="unsure" value="{KEY}""#);
+        assert!(text(&html).contains("Nothing is added twice.") && html.contains(&unsure), "{html}");
+        assert!(html.contains(r#"name="count" value="4""#), "{html}");
+
+        // A search in between, and a count that has to be fixed, still carry it. Their own key is another.
+        let other = "7d444840-9dc0-41d2-8a5b-0c3f1f0a6e11";
+        for (more, answer) in [("go=50", StatusCode::OK), ("intent=add&cost=cheap", StatusCode::UNPROCESSABLE_ENTITY)] {
+            let form = intake_form(0, &rows, &format!("unsure={KEY}&{more}")).replacen(KEY, other, 1);
+            let (status, _, html) = pilot.send(post(ADD, "intake_lost", &form, script)).await;
+            assert_eq!(status, answer, "{html}");
+            assert!(html.contains(&unsure), "{more}: {html}");
+        }
+        let form = intake_form(0, &rows, &format!("unsure={KEY}&intent=add")).replacen(KEY, other, 1);
+        let (status, headers, _) = pilot.send(post(ADD, "intake_lost", &form, script)).await;
+        assert!(status.is_redirection() || headers.contains_key("corten-location"), "{status}: {headers:?}");
+        let attempts: Vec<String> = intakes(&pilot).into_iter().map(|(attempt, _)| attempt).collect();
+        assert_eq!(attempts, [KEY, KEY], "the same add, not another");
+    }
+}
+
+#[tokio::test]
+async fn stock_is_added_only_by_a_seller_who_may_and_has_somewhere_to_put_it() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/inventory/add?q=time", Some("intake_none"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"href="/account/inventory/locations""#) && !html.contains(r#"value="add""#), "{html}");
+    let (status, _, html) = pilot.send(get("/account/inventory/add?q=time", Some("reader"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(text(&html).contains("Ask an account owner or manager to add stock.") && !html.contains(r#"name="asked""#), "{html}");
+    let (status, _, _) = pilot.send(get(ADD, Some("other"))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, _) = pilot.send(post(ADD, "reader", &intake_form(0, &[("1", "4")], "intent=add"), false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(pilot.writes().is_empty());
 }
 
 /// The writes to Marketplace's unlisted stock: the end of each path, and its body.

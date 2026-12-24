@@ -123,6 +123,38 @@ describe("issue-7169-c1-boundary-recovery: AC9/10/13 full router", () => {
     });
   });
 
+  describe("stock intake", () => {
+    const line = { catalogItemId: "cat_synthetic", selectedOptions: [], quantity: 1 };
+    const intake = (lines: unknown, headers: Record<string, string>) => {
+      const { app, query } = router();
+      const response = app.request("/api/inventory/stock-intake", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify({ storageLocationId: "loc_synthetic", lines }),
+      });
+      return { query, response };
+    };
+    const attempt = { "Inventory-Mutation-Attempt": "053210b9-1a0d-41b7-b95f-f13a4f2053bc" };
+
+    it.each([
+      ["no caller attempt", [line], {}],
+      ["lines that are not a list", "cat_synthetic", attempt],
+      ["an unknown line field", [{ ...line, price: "1.00" }], attempt],
+      ["an unknown option field", [{ ...line, selectedOptions: [{ dimensionId: "a", optionId: "b", c: 1 }] }], attempt],
+      ["a quantity in words", [{ ...line, quantity: "1" }], attempt],
+    ])("refuses %s before persistence", async (_name, lines, headers) => {
+      const { query, response } = intake(lines, headers);
+      expect((await response).status).toBe(400);
+      expect(query).not.toHaveBeenCalled();
+    });
+
+    it("lets a well-formed request through", async () => {
+      const { query, response } = intake([line], attempt);
+      expect((await response).status).not.toBe(400);
+      expect(query).toHaveBeenCalled();
+    });
+  });
+
   it("refuses an actor/context mismatch without disclosure or mutation", async () => {
     const { app, query } = router(undefined, true);
     const response = await app.request("/api/inventory/items", {
