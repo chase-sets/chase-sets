@@ -15282,6 +15282,14 @@ async fn pause_selected_prepares_the_checked_listings_as_one_change_and_the_list
     // The list's changes are off while it names a recorded change; Make another change leaves it.
     assert!(html.contains(r#"value="bulk-pause-listings" disabled>"#), "{html}");
     assert!(html.contains(">Make another change</a>"), "{html}");
+    let unsent = "Your latest change wasn&#39;t made We were still confirming the one before it.";
+    assert!(!page.contains(unsent), "{page}");
+    // A form a page drawn before still has is not sent, and the list says so.
+    let stale = format!("intent=bulk-withdraw-listings&attempt={}&listingIds=lst_active", new_attempt());
+    let (status, _, stale) = pilot.send(post(&to, "lister", &stale, false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{stale}");
+    let stale = text(&stale);
+    assert!(stale.contains("1 of 3 listings changed.") && stale.contains(unsent), "{stale}");
     // Retry sends the change again: Marketplace sends only the listing still unknown.
     let retry = html.find(">Try the unconfirmed ones again</button>").expect("Try the unconfirmed ones again");
     let form = &html[html[..retry].rfind("<form").unwrap()..retry];

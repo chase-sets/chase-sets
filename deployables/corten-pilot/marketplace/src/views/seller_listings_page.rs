@@ -216,6 +216,12 @@ pub fn SellerListingsPage<'a>(
             if let Some(recovery) = &screen.recovery {
                 <ListingRecoveryNotice t={r} recovery={recovery} names={&names} here={&here} clear={&clear} />
             }
+            if screen.unsent {
+                <div class={Banner} data-tone="warning" role="status">
+                    <p class={Strong}>{p.listing_page_unsent_title()}</p>
+                    <p>{p.listing_page_unsent()}</p>
+                </div>
+            }
             <header class={Header}>
                 <div class={Heading}>
                     <p class={Eyebrow}>
