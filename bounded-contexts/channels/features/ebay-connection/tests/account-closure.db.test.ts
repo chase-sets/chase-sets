@@ -200,21 +200,15 @@ describe("Chase Sets closure of eBay connections", () => {
     await f.connect(r, other);
     // The Channels store stands in for another context's store; its consumer history is separate.
     await createConnectionEpochs(f.db()).source();
-    const [identity] = (
-      await f
-        .db()
-        .query<{
-          storeId: string;
-          incarnation: string;
-        }>('SELECT store_id AS "storeId",incarnation FROM event_configuration_store_identity')
-    ).rows;
-    const routed = createConnectionEpochs(f.db(), [{ identity: identity!, pool: f.db() }]);
-    await (await routed.source()).registerConsumer(`connection/${connectionId}`, identity!);
+    const [store] = await rows("SELECT store_id,incarnation FROM event_configuration_store_identity");
+    const identity = { storeId: String(store!.store_id), incarnation: String(store!.incarnation) };
+    const routed = createConnectionEpochs(f.db(), [{ identity, pool: f.db() }]);
+    await (await routed.source()).registerConsumer(`connection/${connectionId}`, identity);
 
     for (let delivery = 0; delivery < 2; delivery++) {
       const error = await r.close(owner).catch((caught: unknown) => caught);
       expect(isTransientProjectionError(error)).toBe(false);
-      expect((error as Error).message).toContain(`unavailable store ${identity!.storeId}`);
+      expect((error as Error).message).toContain(`unavailable store ${identity.storeId}`);
     }
     expect(await rows("SELECT 1 FROM event_configuration_guard_history WHERE record->>'kind'='BLOCKED'")).toHaveLength(
       1,
