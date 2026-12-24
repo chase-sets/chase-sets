@@ -14532,9 +14532,9 @@ async fn a_listing_that_offers_everything_in_stock_says_so_and_keeps_its_quantit
     let page = text(&html);
     assert!(page.contains("For sale All in stock 4 available"), "{page}");
     assert!(page.contains("including stock you add later"), "{page}");
-    assert!(html.contains(r#"name="quantityCap" value="""#), "saving the form again changes nothing: {html}");
+    assert!(control(&html, "quantityCap").contains(r#" value="""#), "saving the form again changes nothing: {html}");
     let (_, _, html) = pilot.send(get("/account/listings/lst_active", Some("lister"))).await;
-    assert!(html.contains(r#"name="quantityCap" value="2""#), "{html}");
+    assert!(control(&html, "quantityCap").contains(r#" value="2""#), "{html}");
 }
 
 #[tokio::test]
@@ -14566,8 +14566,8 @@ async fn a_refused_listing_write_says_why_and_keeps_what_was_typed() {
         pilot.send(post("/account/listings/lst_active", "lister", "intent=update-quantity-cap&quantityCap=0", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("Enter a whole number of at least 1."), "{html}");
-    assert!(html.contains(r#"name="quantityCap" value="0""#), "{html}");
-    assert!(html.contains(r#"aria-invalid="true""#), "{html}");
+    let cap = control(&html, "quantityCap");
+    assert!(cap.contains(r#" value="0""#) && cap.contains(r#"aria-invalid="true""#), "{cap}");
     let (status, _, html) = pilot
         .send(post(
             "/account/listings/lst_active",
@@ -14577,7 +14577,7 @@ async fn a_refused_listing_write_says_why_and_keeps_what_was_typed() {
         ))
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
-    assert!(html.contains(r#"name="maxUnitsPerOrder" value="x""#), "{html}");
+    assert!(control(&html, "maxUnitsPerOrder").contains(r#" value="x""#), "{html}");
     assert!(listing_writes(&pilot, "lst_active").is_empty());
 
     // A stale quote: the current quote is shown, and the price form now carries it.
@@ -14597,14 +14597,14 @@ async fn a_refused_listing_write_says_why_and_keeps_what_was_typed() {
     assert!(page.contains("Check what you&#39;d get now, then try again."), "{page}");
     assert!(page.contains("At $1.00 you get $0.90"), "{page}");
     assert!(html.contains(r#"name="feeQuoteFingerprint" value="fq_current""#), "{html}");
-    assert!(html.contains(r#"name="priceAmount" value="1.00""#), "{html}");
+    assert!(control(&html, "priceAmount").contains(r#" value="1.00""#), "{html}");
 
     // Refused by the API: its words, and the price typed.
     let body = format!("intent=update-price&priceAmount=0.50&priceCurrencyCode=USD&attempt={}", new_attempt());
     let (status, _, html) = pilot.send(post("/account/listings/lst_active", "lister", &body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("Your change wasn&#39;t saved Listing price is below the marketplace minimum."), "{html}");
-    assert!(html.contains(r#"name="priceAmount" value="0.50""#), "{html}");
+    assert!(control(&html, "priceAmount").contains(r#" value="0.50""#), "{html}");
 
     // An image description refused with a closed code: its recovery, at the photo's field.
     let (status, _, html) = pilot
@@ -14652,7 +14652,8 @@ async fn a_graded_draft_sets_its_certification_number_under_the_forms_own_attemp
     }
     assert!(html.contains(r##"<a href="#certification-form">Add the certification number</a>"##), "{html}");
     assert!(html.contains(r#"value="set-certification-number""#), "{html}");
-    assert!(html.contains(r#"name="certificationNumber" value="" required"#), "{html}");
+    let number = control(&html, "certificationNumber");
+    assert!(number.contains(r#" value="""#) && number.contains(" required"), "{number}");
     // The draft is ready but for its number, and Publish waits for it.
     assert!(!html.contains("Publish listing"), "{html}");
 
@@ -14689,7 +14690,9 @@ async fn a_refused_certification_number_says_why_at_its_field_and_keeps_what_was
     let (status, _, html) = pilot.send(post("/account/listings/lst_graded", "lister", &form, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("PSA certification numbers must use 8 to 9 digits."), "{html}");
-    assert!(html.contains(r#"name="certificationNumber" value="001" required aria-invalid="true""#), "{html}");
+    let number = control(&html, "certificationNumber");
+    assert!(number.contains(r#" value="001""#) && number.contains(" required"), "{number}");
+    assert!(number.contains(r#"aria-invalid="true""#), "{number}");
     assert!(!text(&html).contains("Your change wasn&#39;t saved"), "{html}");
     assert_eq!(listing_writes(&pilot, "lst_graded").len(), 1);
 }
@@ -14701,7 +14704,8 @@ async fn a_graded_draft_with_a_saved_number_shows_it_in_the_field_and_saves_a_ch
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/account/listings/lst_graded_saved", Some("lister"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains(r#"name="certificationNumber" value="87654321" required"#), "{html}");
+    let number = control(&html, "certificationNumber");
+    assert!(number.contains(r#" value="87654321""#) && number.contains(" required"), "{number}");
     let page = text(&html);
     assert!(page.contains("Save certification number"), "{page}");
     // The number is in the field only, not also in the grading lines, and the draft no longer needs it.
@@ -14723,7 +14727,9 @@ async fn a_graded_draft_with_a_saved_number_shows_it_in_the_field_and_saves_a_ch
     let (status, _, html) = pilot.send(post("/account/listings/lst_graded_saved", "lister", &form, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("PSA certification numbers must use 8 to 9 digits."), "{html}");
-    assert!(html.contains(r#"name="certificationNumber" value="001" required aria-invalid="true""#), "{html}");
+    let number = control(&html, "certificationNumber");
+    assert!(number.contains(r#" value="001""#) && number.contains(" required"), "{number}");
+    assert!(number.contains(r#"aria-invalid="true""#), "{number}");
 }
 
 #[tokio::test]
@@ -14757,7 +14763,7 @@ async fn preview_fees_is_a_get_of_the_page_and_the_price_form_sends_its_quote() 
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     assert!(page.contains("At $12.00 you get $"), "{page}");
-    assert!(html.contains(r#"name="priceAmount" value="12.00""#), "{html}");
+    assert!(control(&html, "priceAmount").contains(r#" value="12.00""#), "{html}");
     assert!(html.contains(r#"name="feeQuoteFingerprint" value="fq_preview""#), "{html}");
     let sent: Vec<Call> = pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path == TERMS_PREVIEW).cloned().collect();
     assert_eq!(serde_json::from_str::<Value>(&sent[0].body).unwrap()["priceAmount"], "12.00");
@@ -27073,6 +27079,15 @@ fn shipped_message_form(fields: &[(&str, &str)]) -> String {
         .map(|(k, v)| format!("{k}={}", crate::api::segment(v)))
         .collect::<Vec<_>>()
         .join("&")
+}
+
+/// The page's one control named `name`, as its tag, whatever order its attributes are in.
+fn control<'a>(html: &'a str, name: &str) -> &'a str {
+    let named = format!(r#" name="{name}""#);
+    assert_eq!(html.matches(&named).count(), 1, "one control named {name}: {html}");
+    let at = html.find(&named).unwrap();
+    let (start, end) = (html[..at].rfind('<').unwrap(), at + html[at..].find('>').unwrap());
+    &html[start..=end]
 }
 
 /// Whether every publication form waits (its `<fieldset>` is disabled), and there is one.
