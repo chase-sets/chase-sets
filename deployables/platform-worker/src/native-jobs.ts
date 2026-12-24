@@ -126,6 +126,11 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "channels",
     intervalKey: "channelsConnectorLivenessSweepIntervalMs",
   }),
+  // Channels: deletes eBay account deletion receipts past their 30 days, until none are left.
+  "channels.ebay-account-deletion-receipt-expiry": Object.freeze({
+    targetContextName: "channels",
+    intervalMs: 1_800_000,
+  }),
   // Every context and the control plane: deletes the rows each no longer keeps.
   // It runs hourly, as DEFAULT_RETENTION_SWEEP_RUNNER_INTERVAL_MS has it.
   "retention-sweeps": Object.freeze({

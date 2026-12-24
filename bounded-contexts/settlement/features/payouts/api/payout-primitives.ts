@@ -8,7 +8,7 @@ import type { EventStoreError } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { isDurableJobHandoffError } from "@chase-sets/platform-runtime/durable-job-store";
 import { deriveDisplayReferenceOrRaw } from "@chase-sets/primitives/display-reference";
-import { sumMoneyAmounts } from "@chase-sets/primitives/money";
+import { compareMoneyAmounts, sumMoneyAmounts } from "@chase-sets/primitives/money";
 import type { AccountId, LedgerEntryId, PayoutId } from "@chase-sets/primitives/typed-ids";
 import {
   normalizeCurrencyCode,
@@ -226,6 +226,30 @@ export function createPayoutPrimitives(
     );
   }
 
+  /**
+   * What the payout's own history and the wallet ledger say now. The payout page can lag both, and money must
+   * never leave for a payout the wallet refunded or never paid for. Entries are matched by payout, not by ledger
+   * entry ID, because older payouts used generated IDs.
+   */
+  async function loadCommittedPayoutFunds(payoutId: string, accountId: string) {
+    const [payout, walletEvents] = await Promise.all([
+      repository.load(`settlement.payout-${payoutId}`),
+      readCompleteStream(deps.eventStore, { streamId: `settlement.wallet-${accountId}` }),
+    ]);
+    const amounts = (direction: "debit" | "credit") =>
+      sumMoneyAmounts(
+        walletEvents
+          .filter((event) => event.eventType === "settlement.wallet.ledger-entry-posted")
+          .map((event) => event.payload as PayoutWalletLedgerEntry)
+          .filter((entry) => entry.payoutId === payoutId && entry.direction === direction)
+          .map((entry) => entry.amount ?? "0.00"),
+      );
+    return {
+      status: payout.state.status,
+      heldByWallet: compareMoneyAmounts(amounts("debit"), amounts("credit")) > 0,
+    };
+  }
+
   function requireAtomicPayoutAppend() {
     const appendToStreams = deps.eventStore.appendToStreams;
     if (!appendToStreams) {
@@ -428,6 +452,7 @@ export function createPayoutPrimitives(
     ...aggregates,
     recordOperation,
     recordPayoutProviderReferences,
+    loadCommittedPayoutFunds,
     requireAtomicPayoutAppend,
     activePayoutBaselineIds,
     failPayoutAndReverseWallet,
