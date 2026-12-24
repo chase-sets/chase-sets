@@ -181,7 +181,7 @@ fn source(p: Pilot, message_type: &str) -> &'static str {
     } else if message_type.starts_with("marketplace.review.") {
         p.notifications_source_reviews()
     } else {
-        p.notifications_source_other()
+        p.notifications_source_general()
     }
 }
 
