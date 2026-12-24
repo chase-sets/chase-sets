@@ -22,7 +22,7 @@ pub struct RestockFormId<'a>(pub &'a str);
 #[derive(Id, Clone, Copy)]
 pub struct WriteOffFormId<'a>(pub &'a str);
 
-/// A decision's item, which its links are about.
+/// A decision's item, which its links and its two actions are about.
 #[derive(Id, Clone, Copy)]
 pub struct DecisionItemId<'a>(pub &'a str);
 
@@ -128,7 +128,7 @@ pub fn DecisionCard<'a>(
             if let Some(reason) = &decision.return_reason {
                 <p class={Reason}>{reason}</p>
             }
-            <div class={Actions}>
+            <div class={Actions} role="group" aria-labelledby={DecisionItemId(id)}>
                 <RestockForm t={t} m={m} viewer={viewer} id={id} draft={restock} enabled={enabled} />
                 <Fold title={t.queue_write_off()} note={None} open={!write_off.errors.is_empty()}>
                     <WriteOffForm t={t} m={m} viewer={viewer} id={id} draft={write_off} enabled={enabled} />
