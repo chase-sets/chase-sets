@@ -777,7 +777,8 @@ describe("render platform Helm values", () => {
     // Both environments list Inventory's censused single-source groups, parents first, on one Inventory binding, then
     // Identity's on a direct Identity binding and Catalog's on the Catalog binding the host always has, then
     // Auth's, Commercial Terms', Collections', Checkout's and Customer Feedback's with the bindings they add, then
-    // Discovery's, Marketplace's, Authenticity's and Pricing's read models with five more bindings.
+    // Discovery's, Marketplace's, Authenticity's and Pricing's read models with five more bindings, and last those left
+    // in Catalog, Ordering, Payments, Settlement, Fulfillment and Platform Operations on the same bindings.
     expect(doksProductionWorkerNativeGroupsEnv).toEqual([
       {
         name: "WORKER_NATIVE_PROJECTION_GROUPS",
