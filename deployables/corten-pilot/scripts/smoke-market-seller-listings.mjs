@@ -149,7 +149,7 @@ try {
     check(short.length === 0, `every control is at least 40 px tall (${short.join(", ") || "all"})`);
     const text = await main(page);
     check(
-      ["Time away & order capacity", "Listing health", "Current Listings", "Fee Lock Report"].every((w) =>
+      ["Time away & order capacity", "Listings by status", "Your listings", "Locked sales fees"].every((w) =>
         text.includes(w),
       ),
       "every part is drawn on a phone",
@@ -258,7 +258,7 @@ try {
       check(changed === 200, `the draft's cap is changed through the API (${changed})`);
       const row = page.locator("li", { has: page.locator(`input[value="${DRAFT}"]`) });
       await row
-        .getByText(new RegExp(`Cap\\s*${cap}`))
+        .getByText(new RegExp(`For sale\\s*Up to ${cap}`))
         .waitFor({ timeout: 20_000 })
         .then(
           () => check(loads.length === 0, "its row is drawn again live, without a reload"),

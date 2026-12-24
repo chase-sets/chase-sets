@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
+import { unmarkedChoices } from "./forced-colors.mjs";
 
 const [origin, catalog] = process.argv.slice(2);
 for (const url of [origin, catalog]) assert.match(url, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -27,7 +28,7 @@ async function checkPrintFrame(hand) {
   await expect(hand.locator("strong:visible")).toBeInViewport({ ratio: 1 });
 }
 
-async function open(width, javaScriptEnabled = true) {
+async function open(width, javaScriptEnabled = true, forcedColors = "none") {
   const context = await browser.newContext({
     baseURL: origin,
     viewport: { width, height: width < 600 ? 844 : 900 },
@@ -36,6 +37,7 @@ async function open(width, javaScriptEnabled = true) {
     javaScriptEnabled,
     colorScheme: "light",
     reducedMotion: width === 320 ? "reduce" : "no-preference",
+    forcedColors,
     serviceWorkers: "block",
   });
   await context.route("**/*", (route) =>
@@ -344,6 +346,13 @@ try {
     await page.context().close();
   }
   await checkCatalogPrints();
+  {
+    const page = await open(390, true, "active");
+    assert(await page.evaluate(() => matchMedia("(forced-colors: active)").matches));
+    assert.deepEqual(await unmarkedChoices(page.locator("body")), [], "forced colors mark each current choice");
+    await capture(page, "public-forced-390");
+    await page.context().close();
+  }
   for (const width of [390, 1280, 320, 768]) {
     const page = await open(width);
     const theme = page.getByRole("button", { name: "Appearance", exact: true });

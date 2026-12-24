@@ -166,7 +166,7 @@ With the already-running browser system, open its reported `MARKETPLACE_WEB_URL`
 1. Open `/search`.
 2. Search for a title from the accepted pack and wait for a visible `View details for …` result. Catalog pages keep an SSE connection open, so wait for visible results rather than network-idle.
 3. Capture the search/results view with real card art and market availability.
-4. Open the result and confirm the `/items/…` route visibly shows the title, real art, `Lowest ask`, and `Buy options`.
+4. Open the result and confirm the `/items/…` route visibly shows the title, real art, `Lowest price`, and `Buy`.
 5. Capture the listing detail.
 
 These two real-route screenshots and the textual command transcript belong on the PR or issue, not in a committed evidence ledger.

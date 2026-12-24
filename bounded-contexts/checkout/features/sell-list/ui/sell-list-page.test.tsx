@@ -202,7 +202,7 @@ describe("checkout sell list page", () => {
     expect(screen.getAllByText("$120.00").length).toBeGreaterThan(0);
     expect(
       screen
-        .getAllByRole("link", { name: "Resolve items" })
+        .getAllByRole("link", { name: "Fix items" })
         .every((link) => link.getAttribute("href") === "/account/inventory?api=chosen"),
     ).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Review Charizard offers and terms" }));
@@ -371,15 +371,15 @@ describe("checkout sell list page", () => {
     );
 
     expect(markup).toContain("Sell List");
-    expect(markup).toContain("Review cards, payout readiness, and pre-checkout sale actions before seller checkout.");
+    expect(markup).toContain("Check each item and what it pays, then continue to confirm the sale.");
     expect(markup).toContain("Ready for seller checkout");
     expect(markup).toContain("Review items");
     expect(markup).toContain("Review Charizard offers and terms");
-    expect(markup).toContain("Estimated net $630.00");
-    expect(markup).toContain("Estimated net $369.00");
-    expect(markup).toContain("Expected seller payout");
+    expect(markup).toContain("Estimated payout $630.00");
+    expect(markup).toContain("Estimated payout $369.00");
+    expect(markup).toContain(">Estimated payout<");
     expect(markup).toContain("$999.00");
-    expect(markup).toContain("Payout readiness");
+    expect(markup).toContain("Payout setup");
     expect(markup).toContain("Line readiness");
     expect(markup).toContain("Continue to seller checkout");
     expect(markup).toContain('id="sell-list-checkout-form"');
@@ -485,15 +485,15 @@ describe("checkout sell list page", () => {
 
     const itemCards = screen.getAllByRole("button", { name: "Review Charizard offers and terms" });
     expect(itemCards).toHaveLength(2);
-    expect(itemCards[0]?.textContent).toContain("Estimated net $623.00");
+    expect(itemCards[0]?.textContent).toContain("Estimated payout $623.00");
 
     fireEvent.click(itemCards[0]!);
 
     const dialog = await screen.findByRole("dialog", { name: "Charizard offers and terms" });
     expect(within(dialog).getByText("Standard terms")).toBeTruthy();
     expect(within(dialog).getByText("Seller terms")).toBeTruthy();
-    expect(within(dialog).getAllByText("Marketplace fee").length).toBeGreaterThanOrEqual(2);
-    expect(within(dialog).getAllByText("Seller net").length).toBeGreaterThanOrEqual(2);
+    expect(within(dialog).getAllByText("Sales fee, each").length).toBeGreaterThanOrEqual(2);
+    expect(within(dialog).getAllByText("You get, each").length).toBeGreaterThanOrEqual(2);
     expect(within(dialog).getAllByText("Shipping allowance").length).toBeGreaterThanOrEqual(2);
     expect(within(dialog).getByText("$315.00")).toBeTruthy();
     expect(within(dialog).getAllByText("$311.50").length).toBeGreaterThan(0);
@@ -585,8 +585,8 @@ describe("checkout sell list page", () => {
     );
 
     expect(markup).toContain("sm:grid-cols-2 xl:grid-cols-3");
-    expect(markup).toContain("Estimated net $630.00");
-    expect(markup).toContain("Estimated net $369.00");
+    expect(markup).toContain("Estimated payout $630.00");
+    expect(markup).toContain("Estimated payout $369.00");
     expect(markup).not.toContain("minmax(11rem,14rem)");
     expect(markup).not.toContain("--grid-template-columns-md:minmax(0,1fr) auto");
   });
@@ -613,11 +613,9 @@ describe("checkout sell list page", () => {
       />,
     );
 
-    expect(screen.getByText("Some items need action")).toBeTruthy();
-    expect(
-      screen.getByText("Resolve 1 item before seller checkout starts. Offer acceptance is unavailable."),
-    ).toBeTruthy();
-    expect(screen.getByText("Payout setup required")).toBeTruthy();
+    expect(screen.getByText("Some items need your attention")).toBeTruthy();
+    expect(screen.getByText("Fix 1 item to continue. No offers can be accepted until then.")).toBeTruthy();
+    expect(screen.getByText("Payout setup needed")).toBeTruthy();
     expect(screen.getByText(/bank account/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Review Charizard offers and terms" }));
     expect(await screen.findByText("No ready Smart Match offers are available for this line.")).toBeTruthy();
@@ -728,9 +726,7 @@ describe("checkout sell list page", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Review Charizard offers and terms" }));
-    expect(
-      await screen.findByText("Inventory is ready. Enter a listing price before continuing seller checkout."),
-    ).toBeTruthy();
+    expect(await screen.findByText("Enter a listing price before you continue.")).toBeTruthy();
     expect((document.querySelector('select[name="fallbackMode:sll_product"]') as HTMLSelectElement | null)?.value).toBe(
       "create-listing",
     );
@@ -779,7 +775,7 @@ describe("checkout sell list page", () => {
     expect(container.querySelector("section div.m-0.mx-auto.max-w-xl")?.className).toContain(
       "m-0 mx-auto max-w-xl text-sm leading-6 text-secondary",
     );
-    expect(markup).not.toContain("Expected seller payout");
+    expect(markup).not.toContain("Estimated payout");
     expect(markup).not.toContain("Continue to seller checkout");
   });
 
@@ -838,8 +834,8 @@ describe("checkout sell list page", () => {
       expect(screen.getByRole("link", { name: "Refresh Sell List" }).getAttribute("href")).toBe(
         "/account/sell-list?afterWrite=synthetic-pending-review",
       );
-      expect(screen.queryByText(/Estimated net|Expected seller payout|Estimated sales fees/)).toBeNull();
-      expect(screen.queryByText(/No ready matching offers|Some items need action|Line readiness/)).toBeNull();
+      expect(screen.queryByText(/Estimated net|Estimated payout|Estimated sales fees/)).toBeNull();
+      expect(screen.queryByText(/No ready matching offers|Some items need your attention|Line readiness/)).toBeNull();
       expect(screen.queryByRole("button", { name: /Review .* offers and terms/ })).toBeNull();
       expect(screen.getByRole("button", { name: "Continue to seller checkout" }).hasAttribute("disabled")).toBe(true);
       expect(document.querySelector('form[method="post"]')).toBeNull();
@@ -884,12 +880,12 @@ describe("checkout sell list page", () => {
 
     expect(screen.queryByText("Your Sell List is updating.")).toBeNull();
     expect(screen.queryByRole("link", { name: "Refresh Sell List" })).toBeNull();
-    expect(screen.getByText("Estimated net $630.00")).toBeTruthy();
+    expect(screen.getByText("Estimated payout $630.00")).toBeTruthy();
     expect(screen.getByText("Estimated sales fees")).toBeTruthy();
     expect(screen.getByText("$70.00")).toBeTruthy();
     expect(screen.getAllByText("$630.00").length).toBeGreaterThan(0);
     expect(screen.getByRole("region", { name: "Checkout" }).textContent).toContain("$630.00");
-    for (const label of screen.getAllByText("Expected seller payout")) {
+    for (const label of screen.getAllByText("Estimated payout")) {
       expect(label.parentElement?.textContent).toContain("$630.00");
       expect(label.parentElement?.textContent).not.toContain("$700.00");
     }
@@ -961,7 +957,7 @@ describe("checkout sell list page", () => {
       />,
     );
 
-    expect(markup).toContain("Latest seller confirmation");
+    expect(markup).toContain("Your last confirmation");
     expect(markup).toContain("Seller confirmation saved");
     expect(markup).toContain("CS-SL-CHK_SELL_1");
     expect(markup).toContain("Confirmed");
@@ -1023,10 +1019,10 @@ describe("checkout sell list page", () => {
     expect(screen.getAllByText("$345.65").length).toBeGreaterThan(0);
     expect(
       screen.getByText(
-        "Estimated payout is ready using current standard seller terms. Create an account to review final terms before committing.",
+        "Estimated with our standard fees. Create an account to see your final payout before you accept.",
       ),
     ).toBeTruthy();
-    expect(screen.getByText("Create an account to continue seller checkout")).toBeTruthy();
+    expect(screen.getByText("Create an account to sell these")).toBeTruthy();
     expect(screen.getAllByText("Create account to continue").length).toBeGreaterThan(0);
     expect(
       container.querySelector(
@@ -1183,7 +1179,8 @@ describe("Sell List payout and acceptance presentation", () => {
   };
 
   function summaryValue(label: string) {
-    const term = screen.getAllByText(label)[0];
+    // The phone bar and the terms carry the same words, without a value beside them.
+    const term = screen.getAllByText(label).find((element) => element.nextElementSibling);
     expect(term, label).toBeTruthy();
     return term?.nextElementSibling?.textContent;
   }
@@ -1197,13 +1194,13 @@ describe("Sell List payout and acceptance presentation", () => {
       />,
     );
     expect(screen.getByRole("button", { name: "Review Charizard offers and terms" }).textContent).toContain(
-      "Estimated net $630.00",
+      "Estimated payout $630.00",
     );
-    expect(summaryValue("Expected seller payout")).toBe("$630.00");
+    expect(summaryValue("Estimated payout")).toBe("$630.00");
     expect(summaryValue("Estimated sales fees")).toBe("$70.00");
     expect(screen.getByText("Complete payout provider onboarding")).toBeTruthy();
     expect(screen.getByText("Accept the seller agreement")).toBeTruthy();
-    expect(screen.getByText("Offer acceptance is unavailable until payout setup is ready.")).toBeTruthy();
+    expect(screen.getByText("You can accept offers once your payout setup is ready.")).toBeTruthy();
     expect(screen.getAllByRole("link", { name: "Set up payouts" })[0]?.getAttribute("href")).toBe(
       "/account/payouts/setup?returnTo=%2Faccount%2Fsell-list",
     );
@@ -1236,9 +1233,9 @@ describe("Sell List payout and acceptance presentation", () => {
       />,
     );
     expect(screen.getByRole("button", { name: "Review Charizard offers and terms" }).textContent).toContain(
-      "Best offer net $315.00",
+      "Best offer pays $315.00",
     );
-    expect(summaryValue("Expected seller payout (all offers)")).toBe("$585.00");
+    expect(summaryValue("Estimated payout (all offers)")).toBe("$585.00");
     expect(summaryValue("Estimated sales fees")).toBe("$70.00");
   });
 
@@ -1274,9 +1271,9 @@ describe("Sell List payout and acceptance presentation", () => {
       />,
     );
     expect(screen.getByRole("button", { name: "Review Charizard offers and terms" }).textContent).toContain(
-      "Estimated net $630.00",
+      "Estimated payout $630.00",
     );
-    expect(summaryValue("Expected seller payout")).toBe("$630.00");
+    expect(summaryValue("Estimated payout")).toBe("$630.00");
   });
 
   it.each(["selected", "product", "mixed"])("does not turn missing %s quotes into zero or gross payout", (kind) => {
@@ -1289,12 +1286,12 @@ describe("Sell List payout and acceptance presentation", () => {
         payoutReadiness={{ status: "ready", missing_requirements: [] }}
       />,
     );
-    expect(summaryValue("Expected seller payout")).toBe("Not quoted yet");
+    expect(summaryValue("Estimated payout")).toBe("Not quoted yet");
     expect(summaryValue("Estimated sales fees")).toBe("Not quoted yet");
     expect(
       screen
         .getAllByRole("button", { name: "Review Charizard offers and terms" })
-        .some((card) => card.textContent?.includes("Estimated net Not quoted yet")),
+        .some((card) => card.textContent?.includes("Estimated payout Not quoted yet")),
     ).toBe(true);
   });
 
@@ -1343,13 +1340,13 @@ describe("Sell List payout and acceptance presentation", () => {
         payoutReadiness={{ status: "ready", missing_requirements: [] }}
       />,
     );
-    expect(summaryValue("Expected seller payout")).toBe("$0.00");
+    expect(summaryValue("Estimated payout")).toBe("$0.00");
     expect(summaryValue("Estimated sales fees")).toBe("$0.00");
-    expect(summaryValue("Future listing gross")).toBe("$399.00");
+    expect(summaryValue("New listings, if they sell")).toBe("$399.00");
     expect(
       screen
         .getAllByRole("button", { name: "Review Charizard offers and terms" })
-        .every((card) => card.textContent?.includes("Estimated net $0.00")),
+        .every((card) => card.textContent?.includes("Estimated payout $0.00")),
     ).toBe(true);
   });
 
@@ -1365,10 +1362,10 @@ describe("Sell List payout and acceptance presentation", () => {
     );
     expect(
       screen.getByText(
-        `Resolve ${count} ${count === 1 ? "item" : "items"} before seller checkout starts. Offer acceptance is unavailable.`,
+        `Fix ${count} ${count === 1 ? "item" : "items"} to continue. No offers can be accepted until then.`,
       ),
     ).toBeTruthy();
-    expect(screen.getAllByRole("link", { name: "Resolve items" })[0]?.getAttribute("href")).toContain(
+    expect(screen.getAllByRole("link", { name: "Fix items" })[0]?.getAttribute("href")).toContain(
       "/account/listings/new?",
     );
     expect(screen.queryByText("Ready for seller checkout")).toBeNull();
@@ -1398,8 +1395,7 @@ describe("Sell List payout and acceptance presentation", () => {
     );
     expect(
       screen.getByText(
-        readiness?.expected ??
-          "Payout readiness could not be loaded. Refresh payout setup before accepting offers or creating fallback listings.",
+        readiness?.expected ?? "We couldn't check your payout setup. Open payout setup, then come back.",
       ),
     ).toBeTruthy();
     if (readiness?.status === "restricted") {
@@ -1410,7 +1406,7 @@ describe("Sell List payout and acceptance presentation", () => {
       /external_account|individual\.verification\.document|future_unknown_code/,
     );
     expect(screen.queryByText("Ready for seller checkout")).toBeNull();
-    expect(screen.getByText("Offer acceptance is unavailable until payout setup is ready.")).toBeTruthy();
+    expect(screen.getByText("You can accept offers once your payout setup is ready.")).toBeTruthy();
   });
 
   it("shows acceptance ready only when payout and every line are ready", () => {
@@ -1424,7 +1420,7 @@ describe("Sell List payout and acceptance presentation", () => {
     expect(screen.getByText("Ready for seller checkout")).toBeTruthy();
     expect(
       screen.getByText(
-        "Every item has a pre-checkout sale action and payout setup is ready. Offer acceptance is available.",
+        "Every item has a sale choice and your payout setup is ready. Review the offers and prices before you confirm.",
       ),
     ).toBeTruthy();
     expect(document.querySelector('button[name="intent"]:disabled')).toBeNull();

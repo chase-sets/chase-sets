@@ -335,7 +335,8 @@ export const discoveryEnglishTranslations = {
   "discovery.routes.itemDetail.add.to.cart": "Add product to Buy Cart",
   "discovery.routes.itemDetail.add.to.cart.2": "Add to Buy Cart",
   "discovery.routes.itemDetail.add.listing.to.cart": "Add listing to Buy Cart",
-  "discovery.routes.itemDetail.add.to.cart.workflow.helper": "Save the selected product for Buy Cart review.",
+  "discovery.routes.itemDetail.add.to.cart.workflow.helper":
+    "Add it without choosing a listing. Buy Cart matches it with a seller.",
   "discovery.routes.itemDetail.added.to.cart": "Added to buy cart",
   "discovery.routes.itemDetail.added.to.cart.description":
     "{itemTitle} is in your Buy Cart. You can keep browsing or review your Buy Cart when ready.",
@@ -346,7 +347,7 @@ export const discoveryEnglishTranslations = {
     "It may or may not be in your Buy Cart. Check your cart, or send the same add again — it will not be added twice.",
   "discovery.routes.itemDetail.add.to.cart.resend": "Send the same add again",
   "discovery.routes.itemDetail.add.to.cart.saves.buyer.intent":
-    "Save this product in Buy Cart while listings are reviewed.",
+    "Nobody is selling this right now. Buy Cart keeps it, and you can check out once a listing matches.",
   "discovery.routes.itemDetail.add.to.cart.action.description": "Save the selected product for Buy Cart review.",
   "discovery.routes.itemDetail.add.to.cart.selected.action.guidance":
     "This saves the selected product for Buy Cart review.",
@@ -437,7 +438,7 @@ export const discoveryEnglishTranslations = {
   "discovery.routes.itemDetail.make.an.offer": "Make an offer",
   "discovery.routes.itemDetail.make.offer.action": "Make offer",
   "discovery.routes.itemDetail.make.offer.action.description":
-    "Offer your price and quantity for the selected product.",
+    "Name your price. A seller with a matching item can accept it.",
   "discovery.routes.itemDetail.matching.offers.need.more.active.supply": "Matching offers need more active supply.",
   "discovery.routes.itemDetail.matching.listings": "Matching listings",
   "discovery.routes.itemDetail.needs.supply": "Needs supply",
@@ -704,7 +705,7 @@ export const discoveryEnglishTranslations = {
   "discovery.features.itemDetail.ui.itemDetailPage.best.offer": "Best offer",
   "discovery.features.itemDetail.ui.itemDetailPage.confidence.before.checkout": "Confidence before checkout",
   "discovery.features.itemDetail.ui.itemDetailPage.confirmed.at.checkout": "Confirmed at checkout",
-  "discovery.features.itemDetail.ui.itemDetailPage.lowest.ask": "Lowest ask",
+  "discovery.features.itemDetail.ui.itemDetailPage.lowest.ask": "Lowest price",
   "discovery.features.itemDetail.ui.itemDetailPage.policy.review": "Policy review",
   "discovery.features.itemDetail.ui.itemDetailPage.policy.review.description":
     "Shipping, payment, and support paths remain visible before the final action.",
@@ -951,7 +952,7 @@ export const discoveryEnglishTranslations = {
   "discovery.routes.itemDetail.product.intent.buy.guidance":
     "Selected-listing checkout and product Buy Cart review are separate actions.",
   "discovery.routes.itemDetail.product.intent.choose.options.guidance":
-    "Choose every required product option before buying, saving demand, or making an offer.",
+    "Choose every option first. Then you can buy, sell, watch or make an offer.",
   "discovery.routes.itemDetail.product.intent.no.supply.guidance":
     "Add the product to Buy Cart or make an offer while listings are unavailable.",
   "discovery.routes.itemDetail.listing.matches.plural": "listings match",
@@ -963,7 +964,7 @@ export const discoveryEnglishTranslations = {
   "discovery.routes.itemDetail.selected.seller.signal": "Selected price",
   "discovery.routes.itemDetail.seller.options": "Seller options",
   "discovery.routes.publicListing.buy.this.listing": "Buy this listing",
-  "discovery.features.itemDetail.ui.itemDetailPage.market.book": "Market book",
+  "discovery.features.itemDetail.ui.itemDetailPage.market.book": "Market activity",
   "discovery.features.itemDetail.ui.marketPanel.range.selector.label": "Time range",
   "discovery.features.itemDetail.ui.marketPanel.currencyGroup": "Sales in {currencyCode}",
   "discovery.features.itemDetail.ui.marketPanel.range.30d": "30 days",
