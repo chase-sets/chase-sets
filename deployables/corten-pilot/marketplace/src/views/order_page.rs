@@ -760,7 +760,10 @@ fn Now<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
                     <a class={outline()} href={&case_href(case)}>{p.order_case_open()}</a>
                 } else {
                     if ask_to_cancel.is_some() {
-                        <a class={if unshipped { primary() } else { outline() }} href={&support_for(&order.order_id, ask_to_cancel)}>
+                        <a
+                            class={if unshipped { primary() } else { outline() }}
+                            href={&support_for(&order.order_id, ask_to_cancel)}
+                        >
                             {t.detail_ask_to_cancel()}
                         </a>
                     }
