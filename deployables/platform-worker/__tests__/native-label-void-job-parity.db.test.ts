@@ -751,15 +751,22 @@ it.skipIf(!config)(
         await pays("unpaid");
         easypost.says(refunded("unpaid"));
         for (const { wallets } of sides) await wallets.query("ALTER TABLE event_store_events RENAME TO gone");
-        await comeDue();
-        note("d-no-wallets", await probe("production"), await incumbent("production", theirs), easypost.asked().length);
+        const unpaid = async (tag: string, named: boolean) => {
+          await comeDue();
+          const ran = await probe("production", intervalMs, named);
+          const asked = easypost.asked().join(", ");
+          note(tag, ran, await incumbent("production", theirs), asked);
+          expect(easypost.asked().join(", ")).toBe(asked);
+          expect(await operations(native)).toEqual(await operations(inc));
+        };
+        await unpaid("d-no-wallets", true);
+        // Nor by a host that did not name them.
+        await age(400, "unpaid");
+        await unpaid("d-unnamed", false);
         for (const { wallets } of sides) await wallets.query("ALTER TABLE gone RENAME TO event_store_events");
         await parity();
         await age(400, "unpaid");
         await again("d-paid", "production");
-        // A host that did not name them does not start.
-        await comeDue();
-        note("d-unnamed", await probe("production", intervalMs, false), easypost.asked().length);
         console.info("d: wallets");
 
         // A claim that lapsed while the carrier answered records nothing, and the next pass reads the same answer.
@@ -843,4 +850,29 @@ it.skipIf(!config)(
 
 // What the native job read as due, was done with and closed, and why it could not settle each other void; what the
 // incumbent read and could not settle; what each asked EasyPost; and what the native one changed.
-const RECEIPTS: string[] = [];
+const RECEIPTS = [
+  "a-contended=contended",
+  "a-empty=ran 0 0 0 | 0 0 |  | ",
+  "a-again=not due | not due |  | ",
+  "a-shorter=not due",
+  "b-not-yet=not due | not due |  | ",
+  "b-voids=ran 11 8 7 down:carrier-refused-500 hung:carrier-unreachable silent:carrier-unreadable | 11 3 | GET shp_answered, GET shp_plain, POST shp_plain/refund, GET shp_known, GET shp_refused, GET shp_cannot, POST shp_cannot/refund, GET shp_cannot, GET shp_twice, POST shp_twice/refund, GET shp_twice, GET shp_down, GET shp_hung, GET shp_silent, POST shp_silent/refund, GET shp_lapsed | pop_known+failed-safe/label-voided pop_lapsed+failed-safe/label-voided pop_plain+failed-safe/label-voided pop_plain_0+failed-safe/label-voided pop_plain_1+failed-safe/label-voided pop_twice+failed-safe/label-voided vop_answered+effect-applied vop_cannot+failed-safe/provider-refund-rejected vop_known+effect-applied vop_lapsed+effect-applied vop_plain+effect-applied vop_refused+failed-safe/provider-refund-rejected vop_twice+effect-applied",
+  "b-none=ran 1 1 0 | 1 0 |  | ",
+  "b-retried=ran 4 4 3 | 4 0 | GET shp_down, POST shp_down/refund, GET shp_hung, POST shp_hung/refund, GET shp_silent | pop_down+failed-safe/label-voided pop_hung+failed-safe/label-voided pop_silent+failed-safe/label-voided vop_down+effect-applied vop_hung+effect-applied vop_silent+effect-applied",
+  "c-real=ran 9 9 7 | 9 0 | GET shp_late, GET shp_still, GET shp_denied, GET shp_real, GET shp_asked, POST shp_asked/refund, GET shp_free, GET shp_walletless, GET shp_returned, GET shp_debt | pop_asked+failed-safe/label-voided pop_asked_0+failed-safe/label-voided pop_debt+failed-safe/label-voided pop_free+failed-safe/label-voided pop_real+failed-safe/label-voided pop_returned+failed-safe/label-voided pop_walletless+failed-safe/label-voided vop_asked+provider-succeeded vop_debt+effect-applied vop_denied+failed-safe/provider-refund-rejected vop_free+effect-applied vop_late+effect-applied vop_real+effect-applied vop_returned+effect-applied vop_walletless+effect-applied acc_late+ledger-entry-posted acc_real+ledger-entry-posted acc_debt+ledger-entry-posted acc_debt+negative-balance-recovered",
+  "c-none=ran 0 0 0 | 0 0 |  | ",
+  "c-refunded=ran 2 2 2 | 2 0 | GET shp_asked, GET shp_still | vop_asked+effect-applied vop_still+effect-applied acc_asked+ledger-entry-posted acc_still+ledger-entry-posted",
+  "d-no-wallets=ran 1 0 0 unpaid:wallet-unavailable | 1 1 | GET shp_unpaid",
+  "d-unnamed=ran 1 0 0 unpaid:wallet-unavailable | 1 1 | GET shp_unpaid",
+  "d-paid=ran 1 1 1 | 1 0 | GET shp_unpaid | vop_unpaid+effect-applied acc_unpaid+ledger-entry-posted",
+  "e-lapsed=ran 2 2 0 | 2 0 | GET shp_slow | ",
+  "e-again=ran 2 2 1 | 2 0 | GET shp_slow | pop_slow+failed-safe/label-voided vop_slow+effect-applied",
+  "f-unreadable=ran 3 1 0 odd:carrier-unreadable blank:request-unreadable | GET shp_odd",
+  "f-readable=ran 3 3 2 | 3 0 | GET shp_odd, POST shp_odd/refund, GET shp_blank, POST shp_blank/refund | pop_blank+failed-safe/label-voided pop_odd+failed-safe/label-voided vop_blank+effect-applied vop_odd+effect-applied",
+  "g-no-operations=database refused | failed | 0",
+  "g-back=ran 2 2 1 | 2 0 | GET shp_last, POST shp_last/refund | pop_last+failed-safe/label-voided vop_last+effect-applied",
+  "h-native=ran 2 2 1",
+  "h-incumbent-waits=not due",
+  "h-incumbent=2 0",
+  "h-native-waits=not due",
+];
