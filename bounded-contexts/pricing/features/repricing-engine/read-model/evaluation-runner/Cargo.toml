@@ -21,3 +21,7 @@ sha2 = { version = "0.11", optional = true }
 [[example]]
 name = "pricing_repricing_evaluation_runner_parity"
 required-features = ["native-postgres"]
+
+[[example]]
+name = "pricing_evaluated_decision_recovery_parity"
+required-features = ["native-postgres"]
