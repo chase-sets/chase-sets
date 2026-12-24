@@ -7,9 +7,12 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::ui::{
-    stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
-    table::{CellLabel, Table as KitTable, TableLayout},
+use platform::{
+    buttons::{outline, primary},
+    ui::{
+        stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
 };
 use serde_json::Value;
 
@@ -244,7 +247,7 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
                         words={&consent_words}
                     />
                 </div>
-                <button type="submit" class={Button}>{t.csat_apply()}</button>
+                <button type="submit" class={primary()}>{t.csat_apply()}</button>
             </form>
             if screen.can_export && screen.dashboard.is_some() {
                 let e = ExportForm::FIELDS;
@@ -260,7 +263,7 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
                             </select>
                         </label>
                     </div>
-                    <button type="submit" class={(Button, Secondary)}>{t.csat_export()}</button>
+                    <button type="submit" class={outline()}>{t.csat_export()}</button>
                 </form>
             }
         </section>
@@ -367,10 +370,10 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
                 if data.queue.previous_cursor.is_some() || data.queue.next_cursor.is_some() {
                     <nav class={Pages} aria-label={t.csat_queue()}>
                         if let Some(cursor) = &data.queue.previous_cursor {
-                            <a class={(Button, Secondary)} href={chosen.at(Some((cursor, "previous")))}>{t.csat_previous()}</a>
+                            <a class={outline()} href={chosen.at(Some((cursor, "previous")))}>{t.csat_previous()}</a>
                         }
                         if let Some(cursor) = &data.queue.next_cursor {
-                            <a class={Button} href={chosen.at(Some((cursor, "next")))}>{t.csat_next()}</a>
+                            <a class={primary()} href={chosen.at(Some((cursor, "next")))}>{t.csat_next()}</a>
                         }
                     </nav>
                 }

@@ -7,10 +7,13 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::ui::{
-    stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
-    table::{CellLabel, Table as KitTable, TableLayout},
-    visually_hidden::VisuallyHidden,
+use platform::{
+    buttons::{outline, primary},
+    ui::{
+        stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+        table::{CellLabel, Table as KitTable, TableLayout},
+        visually_hidden::VisuallyHidden,
+    },
 };
 
 use crate::{
@@ -154,9 +157,9 @@ pub fn FeedbackPage<'a>(t: Sup, p: Pilot, screen: &'a ListScreen) -> impl Render
                     </select>
                 </label>
                 <div class={Actions}>
-                    <button type="submit" class={Button}>{t.fb_apply_filters()}</button>
+                    <button type="submit" class={primary()}>{t.fb_apply_filters()}</button>
                     if screen.can_export {
-                        <a class={(Button, Secondary)} href={&export}>{t.fb_export()}</a>
+                        <a class={outline()} href={&export}>{t.fb_export()}</a>
                     }
                 </div>
             </form>
@@ -172,8 +175,8 @@ pub fn FeedbackPage<'a>(t: Sup, p: Pilot, screen: &'a ListScreen) -> impl Render
                 <form class={Queue} method="post" action={&here}>
                     if screen.can_manage {
                         <div class={Actions}>
-                            <button type="submit" class={Button} name={b.intent} value="bulk-review">{t.fb_bulk_review()}</button>
-                            <button type="submit" class={(Button, Secondary)} name={b.intent} value="bulk-archive">
+                            <button type="submit" class={primary()} name={b.intent} value="bulk-review">{t.fb_bulk_review()}</button>
+                            <button type="submit" class={outline()} name={b.intent} value="bulk-archive">
                                 {t.fb_bulk_archive()}
                             </button>
                         </div>
@@ -271,15 +274,15 @@ pub fn FeedbackItemPage<'a>(t: Sup, p: Pilot, screen: &'a ItemScreen) -> impl Re
         let title = t.fb_detail_title(&entry.feedback_id).to_string();
         <crate::views::PageHeader eyebrow={t.fb_eyebrow()} title={&title} description={t.fb_detail_description()} />
         <div class={Links}>
-            <a class={(Button, Secondary)} href={url::Feedback::default()}>{t.fb_back()}</a>
+            <a class={outline()} href={url::Feedback::default()}>{t.fb_back()}</a>
             if screen.can_manage && entry.status == "new" {
                 <form method="post" action={&here}>
-                    <button type="submit" class={Button} name={f.intent} value="review">{t.fb_mark_reviewed()}</button>
+                    <button type="submit" class={primary()} name={f.intent} value="review">{t.fb_mark_reviewed()}</button>
                 </form>
             }
             if screen.can_manage && entry.status != "archived" {
                 <form method="post" action={&here}>
-                    <button type="submit" class={(Button, Secondary)} name={f.intent} value="archive">{t.fb_archive()}</button>
+                    <button type="submit" class={outline()} name={f.intent} value="archive">{t.fb_archive()}</button>
                 </form>
             }
         </div>
@@ -314,7 +317,7 @@ pub fn FeedbackItemPage<'a>(t: Sup, p: Pilot, screen: &'a ItemScreen) -> impl Re
                                 <span>{t.fb_operator_note()}</span>
                                 <textarea name={f.body} rows="4" required>{&screen.note}</textarea>
                             </label>
-                            <button type="submit" class={Button} name={f.intent} value="record-note">{t.fb_record_note()}</button>
+                            <button type="submit" class={primary()} name={f.intent} value="record-note">{t.fb_record_note()}</button>
                         </form>
                     }
                     if entry.operator_notes.is_empty() {
@@ -352,7 +355,7 @@ pub fn FeedbackItemPage<'a>(t: Sup, p: Pilot, screen: &'a ItemScreen) -> impl Re
                                 let label = t.fb_related_entity_label(crate::text::sup::FbRelatedEntityLabel { r#type: &entity.entity_type, id: &entity.id }).to_string();
                                 <li>
                                     if let Some(href) = href {
-                                        <a class={(Button, Secondary, Words)} href={href} target="_blank" rel="noreferrer">
+                                        <a class={(outline(), Words)} href={href} target="_blank" rel="noreferrer">
                                             {&label}
                                         </a>
                                     } else {
