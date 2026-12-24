@@ -6,7 +6,7 @@ const AT: &str = "2026-12-01T00:00:00.000Z";
 const LATER: &str = "2026-12-02T00:00:00.000Z";
 const ID: &str = "sup_01ARZ3NDEKTSV4RRFFQ69G5FAV";
 
-fn fact(kind: &str, payload: Value) -> Fact {
+pub(crate) fn fact(kind: &str, payload: Value) -> Fact {
     Fact {
         id: "evt_1".into(),
         stream: "support.support-request-sup_1".into(),
@@ -38,7 +38,7 @@ fn parsed(value: &Option<String>) -> Value {
 
 /// `value` with `changes` over it; a null change that should be absent is
 /// removed by the caller.
-fn with(value: &Value, changes: Value) -> Value {
+pub(crate) fn with(value: &Value, changes: Value) -> Value {
     let mut value = value.clone();
     for (key, change) in changes.as_object().unwrap() {
         value[key] = change.clone();
@@ -1186,7 +1186,7 @@ fn the_context_declares_the_replay_only_group() {
 }
 
 /// FNV-1a over the text, a stable fingerprint of the incumbent file.
-fn fnv(text: &str) -> u64 {
+pub(crate) fn fnv(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     })
@@ -1209,7 +1209,7 @@ fn the_statements_are_the_incumbent_text() {
 }
 
 /// A top-level function or constant of a source, whole.
-fn section<'a>(source: &'a str, name: &str) -> &'a str {
+pub(crate) fn section<'a>(source: &'a str, name: &str) -> &'a str {
     let (at, end) = [("function", "\n}\n"), ("const", ";\n")]
         .into_iter()
         .find_map(|(kind, end)| {
