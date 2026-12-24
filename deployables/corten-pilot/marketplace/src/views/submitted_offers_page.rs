@@ -263,7 +263,9 @@ fn OffersForm<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> 
                     aria-labelledby="bulk-withdraw-title"
                     aria-describedby="bulk-withdraw-text"
                 >
-                    <div class={DialogHeader {}}><h2 id="bulk-withdraw-title">{p.submitted_offers_withdraw_selected_title()}</h2></div>
+                    <div class={DialogHeader {}}>
+                        <h2 id="bulk-withdraw-title">{p.submitted_offers_withdraw_selected_title()}</h2>
+                    </div>
                     <p id="bulk-withdraw-text">{p.submitted_offers_withdraw_selected_about()}</p>
                     <div class={DialogFooter {}}>
                         <button class={ghost()} type="button" command="close" commandfor={BulkWithdrawId}>
@@ -375,7 +377,13 @@ fn Rows<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> impl P
                 for (status, group) in &groups {
                     <RecordList id={&format!("offers-{status}")} title={&status_label(t, status)} about={None}>
                         for offer in group {
-                            <OfferCard t={t} p={p} offer={offer} managed={screen.managed.get(&offer.offer_id).map(String::as_str)} change={screen.change} />
+                            <OfferCard
+                                t={t}
+                                p={p}
+                                offer={offer}
+                                managed={screen.managed.get(&offer.offer_id).map(String::as_str)}
+                                change={screen.change}
+                            />
                         }
                     </RecordList>
                 }

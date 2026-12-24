@@ -125,7 +125,9 @@ pub fn SessionsPage<'a>(p: Pilot, viewer: &'a Viewer, screen: &'a ListScreen) ->
         />
         if screen.sessions.is_empty() {
             // The API counts the lapsed sessions this page leaves out, so others may be on another page.
-            <EmptyState title={if screen.paged() { p.account_pages_sessions_none_here() } else { p.account_pages_sessions_none() }}>
+            <EmptyState
+                title={if screen.paged() { p.account_pages_sessions_none_here() } else { p.account_pages_sessions_none() }}
+            >
                 <a class={outline()} href={&screen.other_href()}>{other}</a>
             </EmptyState>
         } else {

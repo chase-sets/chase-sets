@@ -144,6 +144,8 @@ Use `https://chasesets.com/api/fulfillment/provider/postage/webhooks` as the Eas
 
 Before production marketplace promotion, Fulfillment must approve production postage readiness with `PRODUCTION_FULFILLMENT_POSTAGE_APPROVED=true` and a non-empty `PRODUCTION_FULFILLMENT_POSTAGE_REFERENCE` in the production GitHub Environment. The reference must point to the Fulfillment-owned rehearsal record. Keep approval unset while production remains landing-profile only or until every production-mode EasyPost proof below is complete.
 
+Production cannot buy, void or look up labels yet. Its chart override keeps `EASYPOST_API_BASE_URL=https://api.easypost.com`, where EasyPost answers `404`; staging and previews use `https://api.easypost.com/v2`. The approval variable is a launch gate and does not stop a purchase at runtime, and production has a live key. Once the address is right, a member who can buy labels and the return-label worker for resolved support cases can both spend money. Remove `EASYPOST_API_BASE_URL` from `productionEnvOverrides` in `infrastructure/helm/platform/runtime-values.json` only after live postage, starting with the rehearsal below, is approved. Before that release, check production for postage operations still waiting, because the worker buys the ones that never reached EasyPost.
+
 The rehearsal record must include:
 
 1. EasyPost production mode is configured for production promotion with a live EasyPost key, `EASYPOST_MODE=production`, `EASYPOST_WEBHOOK_SECRET`, and no non-default `EASYPOST_API_BASE_URL` in production.

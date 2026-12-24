@@ -372,6 +372,29 @@ describe("render platform Helm values", () => {
     );
   });
 
+  it("uses EasyPost's versioned API, except in production until live postage is approved", () => {
+    const name = "EASYPOST_API_BASE_URL";
+    const hosts = ["platform-api", "platform-worker"];
+    const base = buildPlatformHelmValues({ repoRoot });
+    // Helm: a component override beats a global one, and an overlay's env list replaces the base list.
+    const address = (overlay, host) =>
+      overlay.components?.[host]?.envOverrides?.[name] ??
+      overlay.global?.envOverrides?.[name] ??
+      componentEnvValue(overlay.components?.[host]?.env ? overlay.components[host] : base.components[host], name);
+    for (const overlay of [
+      {},
+      buildPlatformHelmStagingValues({ repoRoot }),
+      buildPlatformHelmPreviewValues({ repoRoot }),
+    ]) {
+      expect(hosts.map((host) => address(overlay, host))).toEqual(hosts.map(() => "https://api.easypost.com/v2"));
+    }
+    // Production runs a live key, and marketplace and return labels have no other purchase switch. EasyPost
+    // answers 404 at this address, so nothing is bought there until PRODUCTION_FULFILLMENT_POSTAGE_APPROVED
+    // is decided; removing this override is what turns live labels on.
+    const production = buildPlatformHelmProductionValues({ repoRoot });
+    expect(hosts.map((host) => address(production, host))).toEqual(hosts.map(() => "https://api.easypost.com"));
+  });
+
   it("keeps generated values current", () => {
     expect(() => syncPlatformHelmValues({ repoRoot, check: true })).not.toThrow();
   });
@@ -450,6 +473,7 @@ describe("render platform Helm values", () => {
       CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED: lorcanaUnitKeys,
       CATALOG_INTEGRATION_REAPPLY_DISABLED: "tcgdex,ygoprodeck,ygojson",
       CHASE_SETS_PUBLIC_INDEXING: "true",
+      EASYPOST_API_BASE_URL: "https://api.easypost.com",
       PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED: "true",
       PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS: "public-presence",
       REALTIME_BACKGROUND_MAINTENANCE_ENABLED: "true",

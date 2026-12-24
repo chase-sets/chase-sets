@@ -6,11 +6,8 @@ import {
   resolveModuleSubscriptions,
 } from "@chase-sets/bounded-context-runtime";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import {
   createPostgresEventStore,
@@ -101,7 +98,7 @@ vi.mock("../features/inventory-items/api/stock-reservations", async (importOrigi
 });
 
 describeDb("Inventory stock reservation handshake", () => {
-  let pools: Readonly<Record<"inventory" | "marketplace", PgTransactionalPool>>;
+  let snapshots: MultiContextTestSnapshots<"inventory" | "marketplace"> | undefined;
   let pool: PgTransactionalPool;
   let consumerPool: PgTransactionalPool;
   let store: ReturnType<typeof createPostgresEventStore>;
@@ -110,23 +107,16 @@ describeDb("Inventory stock reservation handshake", () => {
   let protocol: ReturnType<typeof createPostgresOwnerStreamReservationStore>;
 
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(
-      databaseUrl!,
-      ["inventory", "marketplace"],
-      "inventory_stock_handshake",
-    );
-    await ensureMultiContextTestDatabases(databaseUrl!, urls);
-    pools = createMultiContextTestPools(urls);
-    pool = pools.inventory;
-    consumerPool = pools.marketplace;
+    snapshots = await createMultiContextTestSnapshots(databaseUrl!, "inventory_stock_handshake", {
+      inventory: (database) => bootstrapContextDatabase(inventoryModule, database),
+      marketplace: (database) => database.query(eventCorePostgresSchemaSql),
+    });
   });
   beforeEach(async () => {
     omissions.physicalEnrollment = false;
     omissions.inboundEvidence = false;
     omissions.migrationEnrollment = false;
-    await resetMultiContextTestSchemas(pools);
-    await bootstrapContextDatabase(inventoryModule, pool);
-    await consumerPool.query(eventCorePostgresSchemaSql);
+    ({ inventory: pool, marketplace: consumerPool } = await snapshots!.restore());
     await initializeConfigurationConsumer(consumerPool, consumer);
     store = createPostgresEventStore({ pool });
     services = createInventoryServices(pool, { stockReservationConsumerPool: consumerPool });
@@ -178,7 +168,7 @@ describeDb("Inventory stock reservation handshake", () => {
       context,
     });
   });
-  afterAll(async () => closeMultiContextTestPools(pools));
+  afterAll(async () => snapshots?.close());
 
   async function prepare(requestId = randomUUID(), open = true): Promise<RequestTerminalBinding> {
     const capture = await authority.capture(target, context);
