@@ -110,7 +110,9 @@ function schemaPool(raw: PgTransactionalPool, schema: (typeof schemas)[number]):
   };
 }
 
-async function setup(raw: PgTransactionalPool, marker: string, major: number) {
+// Commercial Terms has a pool of its own, as in the worker: a raise reads it
+// while its own transaction is open.
+async function setup(raw: PgTransactionalPool, termsRaw: PgTransactionalPool, marker: string, major: number) {
   const passwords = roles.map(() => randomBytes(32).toString("hex"));
   await withPgTransaction(raw, async (db) => {
     expect(
@@ -132,7 +134,9 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
       await db.query(`GRANT USAGE ON SCHEMA ${reaches[i]} TO ${role}`);
     }
   });
-  const [inventory, native, terms, control, inc, otherControl] = schemas.map((schema) => schemaPool(raw, schema)) as [
+  const [inventory, native, terms, control, inc, otherControl] = schemas.map((schema) =>
+    schemaPool(schema === "listing_stock_terms" ? termsRaw : raw, schema),
+  ) as [
     PgTransactionalPool,
     PgTransactionalPool,
     PgTransactionalPool,
@@ -400,10 +404,11 @@ it.skipIf(!config)(
   "raises listings that offer everything in stock natively with the incumbent's events, stream heads, ledger, quarantine, replay and handback",
   async () => {
     if (!config) throw new Error("missing marketplace listing stock fixture");
-    const pools = createMultiContextTestPools({ admin: config.url.href });
+    const pools = createMultiContextTestPools({ admin: config.url.href, terms: config.url.href });
     try {
       const { native, control, inc, otherControl, passwords, ...stores } = await setup(
         pools.admin,
+        pools.terms,
         config.marker,
         config.major,
       );
@@ -445,12 +450,7 @@ it.skipIf(!config)(
           acquisitionCostCurrencyCode: null,
         });
       const moved = (label: string, quantityDelta: unknown, extra?: object) =>
-        stored(
-          item(label),
-          "inventory.item.adjusted",
-          { itemId: inv(label), quantityDelta, reason: "count" },
-          extra,
-        );
+        stored(item(label), "inventory.item.adjusted", { itemId: inv(label), quantityDelta, reason: "count" }, extra);
       const hold = (id: string, kind: string, data: Data = {}) =>
         stored("inventory.hold-" + id, "inventory.hold." + kind, { holdId: id, ...data });
       const held = (id: string, label: string, quantity: number) =>
@@ -558,7 +558,13 @@ it.skipIf(!config)(
             VALUES ($1,'Shop','Shop','business',$2,$3,$4,$5)`,
           [id, status, founders[0] ?? null, founders[1] ?? null, at],
         );
-      const policy = (id: string, key: string, value: Data, from = "2026-01-01T00:00:00Z", until: string | null = null) =>
+      const policy = (
+        id: string,
+        key: string,
+        value: Data,
+        from = "2026-01-01T00:00:00Z",
+        until: string | null = null,
+      ) =>
         terms.query(
           `INSERT INTO platform_policy_documents (document_id,policy_key,context_name,schema_summary,status,value,effective_from,effective_until,created_at,updated_at)
             VALUES ($1,$2,'commercial-terms','fixture','active',$3::text::jsonb,$4,$5,$4,$4)`,
@@ -730,11 +736,15 @@ it.skipIf(!config)(
         expect((await events(native)).filter((event) => event.trace_id !== null)).toEqual([]);
         const kept = await raises();
         await moved("A", 0);
-        await moved("A", null);
+        await moved("none", null);
+        await moved("none", 1);
         await moved("A", -1);
         await both("a-less");
         expect(await raises()).toBe(kept);
-        await did("A", ["price-updated", { priceAmount: "1000.00", priceCurrencyCode: "USD", ...quoted, feeLocks: [lock(5)] }]);
+        await did("A", [
+          "price-updated",
+          { priceAmount: "1000.00", priceCurrencyCode: "USD", ...quoted, feeLocks: [lock(5)] },
+        ]);
         await moved("A", 2);
         await both("a-priced");
         expect(await offers("A")).toEqual(["6=5+1"]);
@@ -786,7 +796,10 @@ it.skipIf(!config)(
           "1=1",
           "1=1",
         ]);
-        await did("C", ["quantity-cap-updated", { quantityCap: 2, purchaseLimits: unlimited, ...quoted, feeLocks: [lock(2)] }]);
+        await did("C", [
+          "quantity-cap-updated",
+          { quantityCap: 2, purchaseLimits: unlimited, ...quoted, feeLocks: [lock(2)] },
+        ]);
         await moved("T", 3);
         await moved("D", 1);
         await moved("M", 1);
@@ -857,10 +870,9 @@ it.skipIf(!config)(
         // offered already, so a replay raises nothing.
         const lost = async () => {
           for (const db of [native, inc])
-            await db.query(
-              "DELETE FROM event_projection_recovery_markers WHERE projection_key=ANY($1::text[])",
-              [keys],
-            );
+            await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=ANY($1::text[])", [
+              keys,
+            ]);
         };
         const settled = await events(native);
         await lost();
