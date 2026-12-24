@@ -57,7 +57,7 @@ const savedShipFromAddress = {
 const payoutSummary = {
   status: "ready" as const,
   displayLabel: "Saved payout setup",
-  supportingText: "Ready for seller payout after sale verification.",
+  supportingText: "Payouts from this sale go to your saved account.",
   missingRequirements: [],
 };
 
@@ -95,7 +95,7 @@ describe("signed-in sell checkout page", () => {
     expect(markup).toContain("Seller checkout details");
     expect(markup).toContain('href="/sell/shipping-setup"');
     expect(markup).toContain("seller@example.com");
-    expect(markup).toContain("Sale and label updates / 316-555-0110");
+    expect(markup).toContain("Sale and label updates · 316-555-0110");
     expect(markup).toContain("Ship from");
     expect(markup).toContain("100 Market Street, Wichita, KS 67202, US");
     expect(markup).toContain("Saved payout setup");
@@ -104,9 +104,7 @@ describe("signed-in sell checkout page", () => {
     expect(markup).toContain("Prepare a prepaid label");
     expect(markup).toContain("Confirm sale");
     expect(markup).not.toContain("only reviewing");
-    expect(markup).toContain(
-      "Offers, listings, labels, payout, notifications, and seller history wait until you confirm",
-    );
+    expect(markup).toContain("Nothing is sold or listed until you confirm.");
     expect(markup).not.toContain("side effect");
     expect(markup).toContain("Checkout policies");
     expect(markup).toContain("Terms of service");

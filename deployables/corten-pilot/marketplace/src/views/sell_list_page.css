@@ -204,16 +204,18 @@
   min-width: 0;
 }
 .facts > div {
-  display: grid;
-  gap: var(--space-1);
-  grid-template-columns: minmax(7rem, auto) minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  align-items: baseline;
+  justify-content: space-between;
 }
 .facts dt {
   color: var(--color-text-secondary);
   font-size: 0.875rem;
 }
 .facts dd {
-  margin: 0;
+  margin: 0 0 0 auto;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -222,29 +224,14 @@
   border-block-start: 1px solid var(--color-border);
   font-weight: 600;
 }
-.metrics {
+/* The last confirmation, under the list and no wider than it needs to be read. */
+.latest {
+  max-width: 40rem;
+  margin-block-start: var(--space-6);
+}
+.outcomes {
   display: grid;
   gap: var(--space-3);
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin: 0;
-}
-.metrics > div {
-  display: grid;
-  gap: var(--space-1);
-  align-content: start;
-  min-width: 0;
-}
-.metrics dt {
-  color: var(--color-text-secondary);
-  font-size: 0.875rem;
-}
-.metrics dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.effects {
-  display: grid;
-  gap: var(--space-2);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -446,14 +433,6 @@
   .pair,
   .fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@media (--md) {
-  .metrics {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-  .effects {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 @media (min-width: 64rem) {

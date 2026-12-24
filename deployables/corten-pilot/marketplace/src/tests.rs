@@ -23143,9 +23143,9 @@ async fn an_accounts_sell_list_shows_each_lines_readiness_the_payout_in_cents_an
     assert!(html.contains(r#"<meta name="robots" content="noindex""#), "{html}");
     assert_eq!(hrefs(&html, "Sell List").first(), Some(&"/account/sell-list"), "the bar's Sell List is the pilot's");
     let page = text(&html);
-    // 2 offered at 17.75 (35.50), and 2 of the product's 3 to off_short; a listing for the third at 20.00.
+    // 2 offered at 17.75, and 2 of the product's 3 to off_short; a listing for the third at 20.00.
     // Each sold unit nets 16.86 (4 of them, 67.44) and pays 0.89 (3.56).
-    for words in ["$35.50", "$20.00", "$3.56", "$67.44", "Pikachu", "Collector Zero"] {
+    for words in ["$17.75", "$20.00", "$3.56", "$67.44", "Pikachu", "Collector Zero"] {
         assert!(page.contains(words), "{words}: {page}");
     }
     assert!(!page.contains("Needs action"), "{page}");
@@ -23161,7 +23161,7 @@ async fn an_accounts_sell_list_shows_each_lines_readiness_the_payout_in_cents_an
     assert!(!html.contains(r#"name="photoId" value="ph_front""#), "{html}");
     assert!(!html.contains(r#"name="listingPhoto""#), "{html}");
     // The latest seller confirmation, with its support reference.
-    assert!(page.contains("Latest seller confirmation") && page.contains("CS-SL-01J"), "{page}");
+    assert!(page.contains("Your last confirmation") && page.contains("CS-SL-01J"), "{page}");
     // The readiness, the totals and the payout readiness are Checkout's review's, for this page.
     let calls = sell_list_calls(&pilot);
     assert!(calls.iter().any(|c| c == "GET /api/marketplace/account/sell-list"), "{calls:?}");
@@ -23179,7 +23179,7 @@ async fn a_line_missing_evidence_or_payouts_not_set_up_holds_continue_back_and_s
     assert!(page.contains("Evidence needs action") && page.contains("Add the required photo for this view."), "{page}");
     assert!(html.contains(r#"value="review-sell-list-checkout" disabled"#), "{html}");
     assert!(html.contains(r#"action="/account/sell-list/evidence" enctype="multipart/form-data""#), "{html}");
-    assert!(page.contains("Resolve 1 item before seller checkout starts. Offer acceptance is unavailable."), "{page}");
+    assert!(page.contains("Fix 1 item to continue. No offers can be accepted until then."), "{page}");
 
     let (status, _, html) = pilot.send(get(SELL_LIST_PAGE, Some("lookout"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
@@ -23187,16 +23187,17 @@ async fn a_line_missing_evidence_or_payouts_not_set_up_holds_continue_back_and_s
     assert!(html.contains(r#"value="review-sell-list-checkout" disabled"#), "{html}");
     let page = text(&html);
     // Every line is ready, so the payout holds acceptance back, and each requirement is said once.
-    assert!(page.contains("Offer acceptance unavailable Offer acceptance is unavailable until payout setup is ready."), "{page}");
+    assert!(page.contains("You can accept offers once your payout setup is ready."), "{page}");
+    assert!(!page.contains("Some items need your attention"), "{page}");
     assert!(
         page.contains(
-            "Payout setup required Complete payout setup before accepting offers or creating fallback listings. \
+            "Payout setup needed Finish payout setup before you accept offers or list items. \
              Add a bank account for payouts Complete payout provider onboarding Review additional payout setup requirements"
         ),
         "{page}"
     );
     assert_eq!(page.matches("Add a bank account for payouts").count(), 1, "{page}");
-    assert!(page.contains("Payout readiness Setup required"), "{page}");
+    assert!(page.contains("Payout setup Setup required"), "{page}");
 
     for (session, readiness, description) in [
         ("lookout_pending", "Verification pending", "Payout verification is pending."),
@@ -23205,8 +23206,8 @@ async fn a_line_missing_evidence_or_payouts_not_set_up_holds_continue_back_and_s
         let (status, _, html) = pilot.send(get(SELL_LIST_PAGE, Some(session))).await;
         assert_eq!(status, StatusCode::OK, "{html}");
         let page = text(&html);
-        assert!(page.contains(&format!("Payout readiness {readiness}")), "{session}: {page}");
-        assert!(page.contains(&format!("Payout setup required {description}")), "{session}: {page}");
+        assert!(page.contains(&format!("Payout setup {readiness}")), "{session}: {page}");
+        assert!(page.contains(&format!("Payout setup needed {description}")), "{session}: {page}");
     }
     let (_, _, html) = pilot.send(get(SELL_LIST_PAGE, Some("lookout_restricted"))).await;
     assert!(text(&html).contains("Provide identity verification documents"), "{html}");
@@ -23223,7 +23224,7 @@ async fn a_guest_sees_their_sell_list_with_the_standard_terms_and_continues_to_r
     let (status, _, html) = pilot.send(with_guest(get(SELL_LIST_PAGE, None), None, "anon_one")).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Create an account to continue seller checkout") && page.contains("Pikachu"), "{page}");
+    assert!(page.contains("Create an account to sell these") && page.contains("Pikachu"), "{page}");
     assert!(!html.contains(r#"name="bulkOfferId""#), "a guest picks no offers: {html}");
     let calls = sell_list_calls(&pilot);
     assert!(calls.contains(&"GET /api/marketplace/guest/sell-list/composite-review".to_owned()), "{calls:?}");
@@ -23326,12 +23327,12 @@ async fn a_sell_list_still_catching_up_reads_itself_again_and_a_missing_line_say
     // A seller confirmation still being saved waits for it; once it is there, it shows.
     let waiting = format!("{SELL_LIST_PAGE}?confirmation=preparing&pendingConfirmationId=slc_new");
     let (_, _, html) = pilot.send(get(&waiting, Some("trader"))).await;
-    assert!(html.contains("data-corten-read-again") && !text(&html).contains("Latest seller confirmation"), "{html}");
+    assert!(html.contains("data-corten-read-again") && !text(&html).contains("Your last confirmation"), "{html}");
     let confirmation = "sell-checkout-confirmation".to_owned();
     assert_eq!(post_write_outcomes(), [("handoff_pending", "pending_empty_state", "missing-after-write", confirmation)]);
     let arrived = format!("{SELL_LIST_PAGE}?confirmation=preparing&pendingConfirmationId=slc_01J");
     let (_, _, html) = pilot.send(get(&arrived, Some("trader"))).await;
-    assert!(!html.contains("data-corten-read-again") && text(&html).contains("Latest seller confirmation"), "{html}");
+    assert!(!html.contains("data-corten-read-again") && text(&html).contains("Your last confirmation"), "{html}");
     assert_eq!(post_write_outcomes(), []);
 }
 
@@ -23660,7 +23661,7 @@ async fn seller_checkout_shows_the_reviewed_lines_the_payout_and_one_form_from_t
         "$67.44",
         "$33.72",
         "Selected offer",
-        "Product line",
+        "Best offers or a new listing",
         "New listing: 1 at $21.00 each",
         "After sales fees, before shipping and order protection, for the offers you accept in this sale. New listings pay when they sell.",
     ] {
@@ -23886,7 +23887,7 @@ async fn confirming_sends_the_kept_review_to_checkout_which_hands_it_off_and_the
     let (status, _, html) = pilot.send(get(&to, Some("trader"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Sale confirmed") && page.contains("Pikachu: confirmed."), "{page}");
+    assert!(page.contains("Sale confirmed") && page.contains("Pikachu"), "{page}");
     assert!(html.contains(r#"<meta name="robots" content="noindex""#), "{html}");
 
     // The same form again goes to the saved confirmation and hands nothing off twice.

@@ -140,7 +140,7 @@ describe("Sell List offer review activation", () => {
       const dialog = screen.getByRole("dialog", { name: "Charizard offers and terms" });
       expect(screen.getAllByRole("dialog")).toHaveLength(1);
       expect(within(dialog).getByRole("checkbox", { name: "Select Ash offer" })).toBeTruthy();
-      expect(within(dialog).getAllByText("Seller net").length).toBeGreaterThan(0);
+      expect(within(dialog).getAllByText("You get, each").length).toBeGreaterThan(0);
       expect(within(dialog).getAllByText("$90.00").length).toBeGreaterThan(0);
       const remove = within(dialog).getByRole("button", { name: "Remove" }) as HTMLButtonElement;
       expect(remove.type).toBe("submit");

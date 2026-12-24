@@ -74,7 +74,7 @@ describe("sell checkout confirmation page", () => {
     expect(markup).toContain("Acerola&#x27;s Mischief");
     expect(markup).toContain("Mixed");
     expect(markup).toContain("Partial");
-    expect(markup).toContain("Accepted offers");
+    expect(markup).toContain("Offers accepted");
     expect(markup).toContain("Listings published");
     expect(markup).toContain("View seller activity");
     expect(markup).toContain("View sales");

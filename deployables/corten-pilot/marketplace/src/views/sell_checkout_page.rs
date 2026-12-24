@@ -29,7 +29,7 @@ use crate::{
     sell_checkout::{Attempt, Errors, LineResult, MANUAL, Payout, Recovery, Screen, Values},
     sell_list::support_reference,
     text::{Pilot, SellCheckoutMsg, SellListMsg},
-    views::on_marketplace,
+    views::{on_marketplace, product_options::options_text},
 };
 
 /// The page's one form.
@@ -69,23 +69,17 @@ struct Words {
     title: &'static str,
     description: &'static str,
     back_to_sell_list: &'static str,
-    back: &'static str,
     review_sell_list: &'static str,
     review_sale: &'static str,
     fix_details: &'static str,
     standard: &'static str,
     summary_title: &'static str,
-    summary_status: &'static str,
     summary_selected_offer: &'static str,
     summary_product_line: &'static str,
-    summary_items: &'static str,
-    summary_lines: &'static str,
-    summary_readiness: &'static str,
     summary_ready: &'static str,
     summary_needs_review: &'static str,
     estimated_payout: &'static str,
     mobile_summary: &'static str,
-    sticky_context: &'static str,
     contact_title: &'static str,
     contact_description: &'static str,
     seller_name: &'static str,
@@ -124,23 +118,17 @@ impl Words {
                 title: t.signed_title(),
                 description: t.signed_description(),
                 back_to_sell_list: t.signed_back_to_sell_list(),
-                back: t.signed_back(),
                 review_sell_list: t.signed_review_sell_list(),
                 review_sale: t.signed_review_sale(),
                 fix_details: t.signed_fix_details(),
                 standard: t.signed_standard(),
                 summary_title: t.signed_summary_title(),
-                summary_status: t.signed_summary_status(),
                 summary_selected_offer: t.signed_summary_selected_offer(),
                 summary_product_line: t.signed_summary_product_line(),
-                summary_items: t.signed_summary_items(),
-                summary_lines: t.signed_summary_lines(),
-                summary_readiness: t.signed_summary_readiness(),
                 summary_ready: t.signed_summary_ready(),
                 summary_needs_review: t.signed_summary_needs_review(),
                 estimated_payout: t.signed_summary_estimated_payout(),
                 mobile_summary: t.signed_mobile_summary(),
-                sticky_context: t.signed_sticky_context(),
                 contact_title: t.signed_contact_title(),
                 contact_description: t.signed_contact_description(),
                 seller_name: t.signed_seller_name(),
@@ -176,23 +164,17 @@ impl Words {
                 title: t.guest_title(),
                 description: t.guest_description(),
                 back_to_sell_list: t.guest_back_to_sell_list(),
-                back: t.guest_back(),
                 review_sell_list: t.guest_review_sell_list(),
                 review_sale: t.guest_review_sale(),
                 fix_details: t.guest_fix_details(),
                 standard: t.guest_standard(),
                 summary_title: t.guest_summary_title(),
-                summary_status: t.guest_summary_status(),
                 summary_selected_offer: t.guest_summary_selected_offer(),
                 summary_product_line: t.guest_summary_product_line(),
-                summary_items: t.guest_summary_items(),
-                summary_lines: t.guest_summary_lines(),
-                summary_readiness: t.guest_summary_readiness(),
                 summary_ready: t.guest_summary_ready(),
                 summary_needs_review: t.guest_summary_needs_review(),
                 estimated_payout: t.guest_summary_estimated_payout(),
                 mobile_summary: t.guest_mobile_summary(),
-                sticky_context: t.guest_sticky_context(),
                 contact_title: t.guest_contact_title(),
                 contact_description: t.guest_contact_description(),
                 seller_name: t.guest_seller_name(),
@@ -260,13 +242,10 @@ fn recovery_description(t: SellCheckoutMsg, account: bool, recovery: &Recovery) 
     .to_owned()
 }
 
-/// A line's options, else its summary, else Standard (`productOptionsSummary`).
-fn options(w: Words, line: &SellListRow) -> String {
-    let picked: Vec<String> = line.selected_options.iter().map(|s| format!("{}: {}", s.dimension_id, s.option_id)).collect();
-    if !picked.is_empty() {
-        return picked.join(", ");
-    }
-    line.product_summary.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| w.standard.to_owned())
+/// A line's options by their labels, or Standard for a product with none. Options with no saved
+/// summary have only Catalog's codes, which are not shown.
+fn options(w: Words, line: &SellListRow) -> Option<String> {
+    options_text(line.product_summary.as_deref()).or_else(|| line.selected_options.is_empty().then(|| w.standard.to_owned()))
 }
 
 fn address_summary(v: &Values) -> String {
@@ -294,12 +273,7 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
     let total = estimated(t, screen.payout_cents());
     let blocked = screen.recovery.is_some() || screen.attempt.is_some();
     let quantity: u64 = screen.lines.iter().map(|l| l.quantity).sum();
-    let count = screen.lines.len() as u64;
-    let collapsed = if screen.account {
-        t.signed_mobile_summary_collapsed(count).to_string()
-    } else {
-        t.guest_mobile_summary_collapsed(count).to_string()
-    };
+    let count = t.signed_summary_count(quantity).to_string();
     let back = url::SellList::PATH;
     html! {
         <header class={Header}>
@@ -308,9 +282,11 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
                 <h1 class={Title}>{w.title}</h1>
                 <p class={Muted}>{w.description}</p>
             </div>
-            <a class={(Button, Secondary)} href={back}>{w.back_to_sell_list}</a>
+            <p class={Row}>
+                <a class={(Button, Secondary)} href={back}>{w.back_to_sell_list}</a>
+                <a class={(Button, Secondary)} href={url::ShippingSetup::PATH}>{t.shipping_setup()}</a>
+            </p>
         </header>
-        <p><a class={(Button, Secondary)} href={url::ShippingSetup::PATH}>{t.shipping_setup()}</a></p>
         if let Some(attempt) = &screen.attempt {
             <AttemptBanner s={s} p={p} screen={screen} attempt={attempt} />
         }
@@ -324,8 +300,8 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
         <div class={Layout}>
             <div class={Main}>
                 <details class={(Card, Folded)}>
-                    <summary class={Strong}>{w.mobile_summary} " · " {&collapsed} " · " {&total}</summary>
-                    <Summary t={t} w={w} screen={screen} total={&total} quantity={quantity} />
+                    <summary class={Strong}>{w.mobile_summary} " · " {&count} " · " {&total}</summary>
+                    <Summary t={t} w={w} screen={screen} total={&total} count={&count} />
                 </details>
                 <form id={SellCheckoutFormId} class={Form} method="post" novalidate={false}>
                     <input type="hidden" name="sessionId" value={&screen.session_id}>
@@ -388,17 +364,13 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
                 </form>
                 <div class={Dock}>
                     <p class={Total}><span class={Big}>{&total}</span> <span class={Hint}>{w.estimated_payout}</span></p>
-                    <p class={Hint}>{w.sticky_context}</p>
-                    <p class={Row}>
-                        <button class={Button} type="submit" form={SellCheckoutFormId} disabled={blocked}>{w.review_sale}</button>
-                        <a class={(Button, Secondary)} href={back}>{w.back}</a>
-                    </p>
+                    <button class={Button} type="submit" form={SellCheckoutFormId} disabled={blocked}>{w.review_sale}</button>
                 </div>
             </div>
             <aside class={Aside} aria-label={w.summary_title}>
                 <div class={Card}>
                     <h2 class={PartTitle}>{w.summary_title}</h2>
-                    <Summary t={t} w={w} screen={screen} total={&total} quantity={quantity} />
+                    <Summary t={t} w={w} screen={screen} total={&total} count={&count} />
                 </div>
             </aside>
         </div>
@@ -442,24 +414,22 @@ fn AttemptBanner<'a>(s: SellListMsg, p: Pilot, screen: &'a Screen, attempt: &'a 
     }
 }
 
-/// The sale summary (`SummaryPanel`): each line, the counts, readiness and the estimated payout.
+/// The sale summary (`SummaryPanel`): how many items and whether they are ready, each line, and the
+/// estimated payout.
 #[component(css = SellCheckoutPage)]
-fn Summary<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen, total: &'a MoneyDisplay, quantity: u64) -> impl Render {
-    let count = screen.lines.len() as u64;
-    let subtitle =
-        if screen.account { t.signed_summary_subtitle(count).to_string() } else { t.guest_summary_subtitle(count).to_string() };
-    let reassurance = if screen.account {
-        t.signed_summary_reassurance(quantity).to_string()
-    } else {
-        t.guest_summary_reassurance().to_owned()
-    };
+fn Summary<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen, total: &'a MoneyDisplay, count: &'a str) -> impl Render {
+    let reassurance = if screen.account { t.signed_summary_reassurance() } else { t.guest_summary_reassurance() };
     let ready = screen.readiness.as_ref().is_some_and(|r| r.status == "ready");
     let lists = screen.estimate.iter().flat_map(|e| &e.lines).any(|l| l.listing.is_some());
     html! {
         <div class={(KitStack { gap: Gap::App }, gap_3(), Stack)}>
             <p class={Row}>
-                <span class={Hint}>{&subtitle}</span>
-                <span class={Badge} data-tone="success">{w.summary_status}</span>
+                <span class={Hint}>{count}</span>
+                if ready {
+                    <span class={Badge} data-tone="success">{w.summary_ready}</span>
+                } else {
+                    <span class={Badge} data-tone="warning">{w.summary_needs_review}</span>
+                }
             </p>
             <ul class={Lines}>
                 for line in &screen.lines {
@@ -469,13 +439,14 @@ fn Summary<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen, total: &'a Mone
                             <span class={Strong}>{&line.item_title}</span>
                             <span class={Strong}>{line_payout(t, estimate)}</span>
                         </p>
-                        if let Some(sub) = line.item_subtitle.as_deref().or(line.product_summary.as_deref()) {
+                        if let Some(sub) = line.item_subtitle.as_deref() {
                             <p class={Hint}>{sub}</p>
                         }
                         <p class={Hint}>
-                            {if line.is_offer() { w.summary_selected_offer } else { w.summary_product_line }}
-                            " · " {options(w, line)} " · ×" {line.quantity.to_string()}
+                            if let Some(options) = options(w, line) { {options} " · " }
+                            "×" {line.quantity.to_string()}
                         </p>
+                        <p class={Hint}>{if line.is_offer() { w.summary_selected_offer } else { w.summary_product_line }}</p>
                         if let Some(listing) = estimate.and_then(|e| e.listing.as_ref()) {
                             if let Some(price) = platform::money::cents(&listing.price_amount) {
                                 <p class={Hint}>
@@ -487,18 +458,6 @@ fn Summary<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen, total: &'a Mone
                 }
             </ul>
             <dl class={Facts}>
-                <div>
-                    <dt>{w.summary_items}</dt>
-                    <dd>{quantity.to_string()}</dd>
-                </div>
-                <div>
-                    <dt>{w.summary_lines}</dt>
-                    <dd>{count.to_string()}</dd>
-                </div>
-                <div>
-                    <dt>{w.summary_readiness}</dt>
-                    <dd>{if ready { w.summary_ready } else { w.summary_needs_review }}</dd>
-                </div>
                 <div class={Sum}>
                     <dt>{w.estimated_payout}</dt>
                     <dd>{total}</dd>
@@ -509,7 +468,7 @@ fn Summary<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen, total: &'a Mone
                     {if lists { t.route_estimate_basis_listings() } else { t.route_estimate_basis() }}
                 </p>
             }
-            <p class={Hint}>{&reassurance}</p>
+            <p class={Hint}>{reassurance}</p>
         </div>
     }
 }
@@ -549,7 +508,7 @@ fn AccountSections<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen) -> impl
                 <summary class={SavedRow}>
                     <span class={Tight}>
                         <span class={Hint}>{w.contact_title}</span>
-                        <span class={Strong}>{if v.email.is_empty() { "-" } else { v.email.as_str() }}</span>
+                        <span class={Strong}>{if v.email.is_empty() { t.signed_contact_missing() } else { v.email.as_str() }}</span>
                         <span class={Hint}>{&supporting}</span>
                     </span>
                     <SavedStatus t={t} ready={v.contact_ready()} edit={t.signed_edit_contact()} />
@@ -563,8 +522,12 @@ fn AccountSections<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen) -> impl
                 <summary class={SavedRow}>
                     <span class={Tight}>
                         <span class={Hint}>{w.ship_from_title}</span>
-                        <span class={Strong}>{if v.ship_from_name.is_empty() { "-" } else { v.ship_from_name.as_str() }}</span>
-                        <span class={Hint}>{address_summary(v)}</span>
+                        if v.ship_from_name.is_empty() && v.line1.is_empty() {
+                            <span class={Strong}>{t.signed_ship_from_missing()}</span>
+                        } else {
+                            <span class={Strong}>{&v.ship_from_name}</span>
+                            <span class={Hint}>{address_summary(v)}</span>
+                        }
                     </span>
                     <SavedStatus t={t} ready={v.ship_from_ready()} edit={t.signed_edit_ship_from()} />
                 </summary>
@@ -854,16 +817,12 @@ pub fn confirmation_words(t: SellCheckoutMsg, confirmation: &SellListConfirmatio
     }
 }
 
-/// The saved confirmation (`SellCheckoutConfirmationPage`): its reference, what happens next, and
-/// each line's outcome.
+/// The saved confirmation (`SellCheckoutConfirmationPage`): what was confirmed and its one reference,
+/// each line's outcome, and what happens next.
 #[component(css = SellCheckoutPage)]
 pub fn SellConfirmationPage<'a>(t: SellCheckoutMsg, s: SellListMsg, confirmation: &'a SellListConfirmation) -> impl Render {
     let summary = &confirmation.handoff_summary;
     let (title, description) = confirmation_words(t, confirmation);
-    let reference = support_reference(&confirmation.confirmation_id);
-    let recorded = summary.accepted_offer_count + summary.published_listing_count;
-    let activity = url::SellList::PATH;
-    let sales = <url::Sales as Route>::PATH;
     let recorded_at = parse_timestamp(&confirmation.confirmed_at)
         .map_or_else(|| confirmation.confirmed_at.clone(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string());
     html! {
@@ -873,58 +832,15 @@ pub fn SellConfirmationPage<'a>(t: SellCheckoutMsg, s: SellListMsg, confirmation
                 <h1 class={Title}>{&title}</h1>
                 <p class={Muted}>{&description}</p>
             </div>
-            <a class={(Button, Secondary)} href={activity}>{t.signed_view_seller_activity()}</a>
+            <p class={Row}>
+                <a class={Button} href={<url::Sales as Route>::PATH}>{t.signed_view_committed_sales()}</a>
+                <a class={(Button, Secondary)} href={url::SellList::PATH}>{t.signed_back_to_sell_list()}</a>
+            </p>
         </header>
         <div class={Layout}>
             <div class={Main}>
-                <section class={(Card, Section)} aria-labelledby="sell-confirmation-title">
-                    <div class={Banner} data-tone="success" role="status">
-                        <p id="sell-confirmation-title" class={Strong}>{&title}</p>
-                        <p>{&description}</p>
-                    </div>
-                    <dl class={Facts}>
-                        <div>
-                            <dt>{t.signed_confirmation_reference()}</dt>
-                            <dd class={Strong}>{&reference}</dd>
-                        </div>
-                        <div>
-                            <dt>{t.signed_confirmation_support_reference()}</dt>
-                            <dd>{&reference}</dd>
-                        </div>
-                        <div>
-                            <dt>{s.page_latest_confirmation_recorded()}</dt>
-                            <dd>{&recorded_at}</dd>
-                        </div>
-                        <div class={Sum}>
-                            <dt>{s.page_latest_confirmation_action()}</dt>
-                            <dd>{recorded.to_string()}</dd>
-                        </div>
-                    </dl>
-                    <ol class={Steps}>
-                        <li>
-                            <p class={Strong}>{t.signed_confirmation_sale_title()}</p>
-                            <p class={Hint}>{t.signed_confirmation_sale_description()}</p>
-                        </li>
-                        <li>
-                            <p class={Strong}>{t.signed_confirmation_label_title()}</p>
-                            <p class={Hint}>{t.signed_confirmation_label_description()}</p>
-                        </li>
-                        <li>
-                            <p class={Strong}>{t.signed_confirmation_side_effects_title()}</p>
-                            <p class={Hint}>{t.signed_confirmation_side_effects_description()}</p>
-                        </li>
-                    </ol>
-                    <p class={Row}>
-                        <a class={Button} href={activity}>{t.signed_view_seller_activity()}</a>
-                        <a class={(Button, Secondary)} href={sales}>{t.signed_view_committed_sales()}</a>
-                    </p>
-                </section>
                 <section class={(Card, Section)} aria-labelledby="sell-confirmation-lines">
                     <h2 id="sell-confirmation-lines" class={PartTitle}>{s.page_latest_confirmation_line_outcomes()}</h2>
-                    <p class={Row}>
-                        <span class={Hint}>{s.page_latest_confirmation_recorded()}</span>
-                        <span class={Badge} data-tone="success">{s.page_latest_confirmation_status_handoff_recorded()}</span>
-                    </p>
                     <ul class={Lines}>
                         for line in &summary.line_outcomes {
                             <li class={Line}>
@@ -932,10 +848,17 @@ pub fn SellConfirmationPage<'a>(t: SellCheckoutMsg, s: SellListMsg, confirmation
                                     <span class={Strong}>{&line.item_title}</span>
                                     <span class={Hint}>"×" {line.quantity.to_string()}</span>
                                 </p>
-                                <p class={Hint}>{&line.detail}</p>
+                                // A finished line's action says it all; any other needs its reason.
+                                if line.status != "completed" {
+                                    <p class={Hint}>{&line.detail}</p>
+                                }
                                 <p class={Row}>
                                     <span class={Badge}>{crate::views::sell_list_status(s, &line.action)}</span>
-                                    <span class={Badge}>{crate::views::sell_list_status(s, &line.status)}</span>
+                                    if line.status != "completed" {
+                                        <span class={Badge} data-tone="warning">
+                                            {crate::views::sell_list_status(s, &line.status)}
+                                        </span>
+                                    }
                                     if line.remaining_quantity > 0 {
                                         <span class={Badge} data-tone="warning">{s.page_latest_confirmation_remaining()}</span>
                                     }
@@ -943,27 +866,40 @@ pub fn SellConfirmationPage<'a>(t: SellCheckoutMsg, s: SellListMsg, confirmation
                             </li>
                         }
                     </ul>
-                    <dl class={Facts}>
-                        <div>
-                            <dt>{s.page_latest_confirmation_accepted_offers()}</dt>
-                            <dd>{summary.accepted_offer_count.to_string()}</dd>
-                        </div>
-                        <div>
-                            <dt>{s.page_latest_confirmation_listings_published()}</dt>
-                            <dd>{summary.published_listing_count.to_string()}</dd>
-                        </div>
+                </section>
+                <section class={(Card, Section)} aria-labelledby="sell-confirmation-next">
+                    <h2 id="sell-confirmation-next" class={PartTitle}>{t.signed_confirmation_label_title()}</h2>
+                    <p>{t.signed_confirmation_label_description()}</p>
+                    <p class={Hint}>{t.signed_confirmation_side_effects_description()}</p>
+                </section>
+            </div>
+            <section class={(Card, Section)} aria-labelledby="sell-confirmation-facts">
+                <h2 id="sell-confirmation-facts" class={PartTitle}>{t.signed_summary_title()}</h2>
+                <dl class={Facts}>
+                    <div>
+                        <dt>{t.signed_confirmation_reference()}</dt>
+                        <dd class={Strong}>{support_reference(&confirmation.confirmation_id)}</dd>
+                    </div>
+                    <div>
+                        <dt>{s.page_latest_confirmation_recorded()}</dt>
+                        <dd>{&recorded_at}</dd>
+                    </div>
+                    <div>
+                        <dt>{s.page_latest_confirmation_accepted_offers()}</dt>
+                        <dd>{summary.accepted_offer_count.to_string()}</dd>
+                    </div>
+                    <div>
+                        <dt>{s.page_latest_confirmation_listings_published()}</dt>
+                        <dd>{summary.published_listing_count.to_string()}</dd>
+                    </div>
+                    if summary.skipped_line_count > 0 {
                         <div>
                             <dt>{s.page_latest_confirmation_status_skipped()}</dt>
                             <dd>{summary.skipped_line_count.to_string()}</dd>
                         </div>
-                        <div class={Sum}>
-                            <dt>{s.page_latest_confirmation_support_references()}</dt>
-                            <dd>{&reference}</dd>
-                        </div>
-                    </dl>
-                    <p class={Hint}>{t.signed_confirmation_side_effects_description()}</p>
-                </section>
-            </div>
+                    }
+                </dl>
+            </section>
         </div>
     }
 }
