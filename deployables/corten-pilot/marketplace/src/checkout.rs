@@ -7,9 +7,9 @@
 //! `/checkout/payments/{id}`.
 //!
 //! A purchase intent (an offer's checkout, `source_type` `offer-intent`, marketplace's
-//! `isOfferIntent`) makes no order and takes no payment: every step but payment is a form (it is
-//! neither a signed-in buy checkout nor a guest's, so nothing collapses into a row), the email is
-//! optional, the summary prices each line at its offer and says No payment today, and Submit offer
+//! `isOfferIntent`) makes no order and takes no payment, and an accepted offer always ships standard,
+//! so its steps are contact, delivery and review: each is a form (it is neither a signed-in buy checkout
+//! nor a guest's, so nothing collapses into a row), the email is optional, the summary prices each line at its offer and says No payment today, and Submit offer
 //! confirms it. The Checkout API submits the offer; the page then shows it, read after the write.
 //! The wallet, saved addresses, saved methods and Payments' quote are not read for it, as
 //! marketplace's page shows none of them.
@@ -760,7 +760,7 @@ impl Screen {
         let first_group = preview.as_ref().and_then(|p| p.seller_groups.first()).is_some();
         // A guest's steps other than its contact are never rows (`signedInBuyCheckout`), and its
         // contact cannot be opened again (`canEditCollapsedContact`). A purchase intent's steps are
-        // all forms, and it has no payment step.
+        // all forms, and it has no shipping or payment step.
         let rows = !guest && !offer;
         // Only Auth's answer, never a shipping value, makes a guest's contact ready.
         let contact = match &guest_contact {
@@ -777,7 +777,7 @@ impl Screen {
             payment: payment_ready,
             show_contact: !contact || (!guest && edit == Some(Edit::Contact)),
             show_delivery: !delivery || edit == Some(Edit::Delivery),
-            show_shipping: !first_group || edit == Some(Edit::Shipping),
+            show_shipping: !offer && (!first_group || edit == Some(Edit::Shipping)),
             show_payment: !offer && (!payment_ready || edit == Some(Edit::Payment)),
         };
 
@@ -1411,7 +1411,7 @@ pub(crate) async fn write(
                 Err(error) => return refused(error, here).await,
             };
             let writes = async {
-                let a = caller.select_shipping_option(&id, &option).await?;
+                let a = select_shipping_option(&caller, &session, &option).await?;
                 let b = caller.select_shipping_address(&id, &address).await?;
                 let c = select_authenticity_check(&caller, &session, &form).await?;
                 Ok::<_, ApiError>([a, b, c])
@@ -1481,7 +1481,7 @@ pub(crate) async fn write(
             let mut receipts = Vec::new();
             if !committed && !choices_go_with_confirm {
                 let writes = async {
-                    let a = caller.select_shipping_option(&id, &option).await?;
+                    let a = select_shipping_option(&caller, &session, &option).await?;
                     let b = select_authenticity_check(&caller, &session, &form).await?;
                     Ok::<_, ApiError>([a, b])
                 };
@@ -1503,7 +1503,7 @@ pub(crate) async fn write(
                 // Refreshing the review starts no payment, so a guest's choices are written here.
                 if choices_go_with_confirm {
                     let writes = async {
-                        let a = caller.select_shipping_option(&id, &option).await?;
+                        let a = select_shipping_option(&caller, &session, &option).await?;
                         let b = select_authenticity_check(&caller, &session, &form).await?;
                         Ok::<_, ApiError>([a, b])
                     };
@@ -1544,7 +1544,7 @@ pub(crate) async fn write(
                 fulfillment_preview_revision: reviewed(&form.fulfillment_preview_revision).map(str::to_owned),
                 acknowledged_material_changes: form.acknowledged_material_changes == "true",
                 shipping_address: address,
-                shipping_option: (choices_go_with_confirm && !committed).then(|| option.clone()),
+                shipping_option: (choices_go_with_confirm && !committed && !offer).then(|| option.clone()),
                 authenticity_check_opt_in: (choices_go_with_confirm && !committed && !offer).then(|| AuthenticityChoice {
                     selected: form.opted_in(),
                     quote_fingerprint: form.quote().map(str::to_owned),
@@ -1670,6 +1670,18 @@ pub(crate) async fn write(
         }
         _ => back(here),
     }
+}
+
+/// Writes the shipping option, except for a purchase intent: an accepted offer always ships standard.
+async fn select_shipping_option(
+    caller: &crate::api::Caller<'_>,
+    session: &CheckoutSession,
+    option: &str,
+) -> Result<Option<Receipt>, ApiError> {
+    if session.source_type == "offer-intent" {
+        return Ok(None);
+    }
+    caller.select_shipping_option(&session.session_id, option).await
 }
 
 /// Writes the authenticity check choice, except for a purchase intent, which Checkout refuses it
