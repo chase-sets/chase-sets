@@ -235,7 +235,7 @@ pub fn MarketFollowing<'a>(
                 if !cards.is_empty() {
                     <RecordCards>
                         for policy in &cards {
-                            <PolicyCard p={p} policy={*policy} following={following} offers={offers} manage={manage} on={on} />
+                            <PolicyCard p={p} policy={policy} following={following} offers={offers} manage={manage} on={on} />
                         }
                     </RecordCards>
                 }

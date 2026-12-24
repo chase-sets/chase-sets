@@ -122,12 +122,6 @@ impl Following {
         self.policies.iter().flat_map(|p| p.authority.iter().flat_map(|a| a.offers.iter().map(|o| o.offer_id.as_str()))).collect()
     }
 
-    /// The terms the form starts from: the opened policy's preview, else its authority.
-    pub fn terms(&self) -> Option<&PolicyTerms> {
-        let policy = self.policy.as_ref()?;
-        policy.preview.as_ref().map(|p| &p.terms).or(policy.authority.as_ref())
-    }
-
     /// A step's buttons are off while a result could not be confirmed.
     pub fn blocked(&self) -> bool {
         self.problem == Some(Problem::Ambiguous)

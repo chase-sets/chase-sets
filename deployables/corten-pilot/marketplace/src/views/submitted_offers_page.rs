@@ -351,7 +351,7 @@ fn Rows<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> impl P
                 for (status, group) in &groups {
                     <RecordList id={&format!("offers-{status}")} title={&status_label(t, status)} about={None}>
                         for offer in group {
-                            <OfferCard t={t} p={p} offer={*offer} managed={screen.managed.get(&offer.offer_id).map(String::as_str)} change={screen.change} />
+                            <OfferCard t={t} p={p} offer={offer} managed={screen.managed.get(&offer.offer_id).map(String::as_str)} change={screen.change} />
                         }
                     </RecordList>
                 }
