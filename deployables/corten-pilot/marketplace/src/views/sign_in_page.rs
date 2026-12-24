@@ -6,7 +6,7 @@
 //! form and its one primary button, and the way to the other page under it. Each step is an address,
 //! each method a link and each action a form. A passkey's form is the shared passkey step's
 //! (`platform::auth::passkey`): its script runs the browser's WebAuthn before the form is sent.
-use corten::{form::Within, prelude::*, script::NoRows, view::Id};
+use corten::{form::Within, prelude::*, view::Id};
 use platform::{
     auth::passkey,
     buttons::{outline, primary},
@@ -99,10 +99,9 @@ fn Said<'a>(variant: AlertVariant, title: &'a str, text: &'a str) -> impl Render
 
 /// What the passkey step shows and moves focus to when the browser could not use a passkey.
 #[component(css = SignInPage)]
-fn PasskeyTrouble<'a>(warning: Ref<el::HTMLDivElement, NoRows>, title: &'a str, text: &'a str) -> impl Render {
-    html! {
-        <div ref={warning} class={Trouble} tabindex="-1" hidden><Said variant={AlertVariant::Warning} title={title} text={text} /></div>
-    }
+fn PasskeyTrouble<'a>(warning: Ref<el::HTMLDivElement>, title: &'a str, text: &'a str) -> impl Render {
+    let said = html! { <Said variant={AlertVariant::Warning} title={title} text={text} /> };
+    html! { <div ref={warning} class={Trouble} tabindex="-1" hidden>{said}</div> }
 }
 
 /// A password, or a code texted to a phone, focused because it is all the step asks for.
