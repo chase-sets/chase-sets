@@ -84,7 +84,11 @@ export function readCatalog(send: (message: { action: "status"; environment: str
   );
 }
 
-/** What the operator reads for each kind of failed check for work, or failed work. */
+/**
+ * What the operator reads for each kind of failed check for work, or failed work. Catalog's own
+ * words, repeated here because importing them gives the background worker a shared chunk, which the
+ * build refuses. A test keeps the two the same.
+ */
 export const catalogFailureMessages: Readonly<Record<OperatorFailureCode, string>> = {
   "poll-unavailable": "Chase Sets wasn't available, so no work was picked up.",
   "poll-refused": "Chase Sets refused the check for work.",

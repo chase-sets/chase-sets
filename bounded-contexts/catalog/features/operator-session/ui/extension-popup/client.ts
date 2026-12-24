@@ -31,6 +31,7 @@ export type {
   OperatorEnvironment,
   OperatorFailureCode,
 } from "../../domain/extension/protocol";
+export { catalogOperatorExtensionEnglishTranslations } from "./localization/locales/en";
 export async function renderOperatorExtensionPopup(
   element: HTMLElement,
   bridgeOrigin: string,

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { catalogOperatorExtensionEnglishTranslations } from "@chase-sets/catalog/client";
 import {
   catalogFailureMessages,
   catalogFailures,
@@ -101,6 +102,14 @@ describe("platform-popup-view", () => {
     ])
       expect(catalogFailures([{ failures: [failure] }, null])).toEqual([]);
     expect(catalogFailures([{ state: "unavailable" }, { failures: "poll-refused" }])).toEqual([]);
+  });
+
+  it("uses Catalog's own words for every failure", () => {
+    const prefix = "catalog.operatorExtension.failure.";
+    const catalog = Object.entries(catalogOperatorExtensionEnglishTranslations)
+      .filter(([key]) => key.startsWith(prefix))
+      .map(([key, message]) => [key.slice(prefix.length), message]);
+    expect(catalogFailureMessages).toEqual(Object.fromEntries(catalog));
   });
 
   it("still shows one Catalog environment when the other's status cannot be read", async () => {
