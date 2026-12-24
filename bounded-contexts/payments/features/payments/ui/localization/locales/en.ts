@@ -51,7 +51,7 @@ export const paymentStartAndMethodsEnglishTranslations = {
   "payments.routes.marketplace.accountPaymentNew.reduction.from.card": "{amount} less than card",
   "payments.routes.marketplace.accountPaymentNew.review.the.purchases.created.by.checkout":
     "Pick a payment method. You enter your details with Stripe on the next page.",
-  "payments.routes.marketplace.accountPaymentNew.sales.tax": "Includes sales tax",
+  "payments.routes.marketplace.accountPaymentNew.sales.tax": "Sales tax",
   "payments.routes.marketplace.accountPaymentNew.secure.checkout": "Secure Checkout",
   "payments.routes.marketplace.accountPaymentNew.seller.net": "Seller net",
   "payments.routes.marketplace.accountPaymentNew.seller.net.2": "Seller net",

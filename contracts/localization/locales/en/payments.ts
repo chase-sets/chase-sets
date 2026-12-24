@@ -56,7 +56,16 @@ export const paymentsEnglishTranslations = {
   "payments.routes.marketplace.accountPayment.payment.created": "Payment started",
   "payments.routes.marketplace.accountPayment.payment.details.stay.inside.the.secure":
     "Payment details stay inside the secure managed form.",
+  "payments.routes.marketplace.accountPayment.payment.disputed": "Payment disputed",
+  "payments.routes.marketplace.accountPayment.payment.dispute.opened":
+    "A dispute was opened with the bank or card issuer for this payment.",
   "payments.routes.marketplace.accountPayment.payment.failed": "Payment failed",
+  "payments.routes.marketplace.accountPayment.payment.partially.refunded": "Payment partially refunded",
+  "payments.routes.marketplace.accountPayment.payment.refund.amount": "Refunded",
+  "payments.routes.marketplace.accountPayment.payment.refund.issued": "Refund issued",
+  "payments.routes.marketplace.accountPayment.payment.refunded": "Payment refunded",
+  "payments.routes.marketplace.accountPayment.payment.refunded.in.full": "The full payment was refunded.",
+  "payments.routes.marketplace.accountPayment.payment.refunded.in.part": "Part of this payment was refunded.",
   "payments.routes.marketplace.accountPayment.buyer.processing.fee.placeholder": "Marketplace Checkout Fee",
   "payments.routes.marketplace.accountPayment.payment.fees": "Marketplace checkout fees",
   "payments.routes.marketplace.accountPayment.payment.in.progress": "Payment in progress",

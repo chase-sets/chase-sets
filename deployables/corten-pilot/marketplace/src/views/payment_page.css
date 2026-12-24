@@ -364,6 +364,10 @@
   border-color: var(--color-success);
   background: var(--color-success);
 }
+.step[data-tone="warning"]::before {
+  border-color: var(--color-warning);
+  background: var(--color-warning);
+}
 .step[data-tone="danger"]::before {
   border-color: var(--color-danger);
   background: var(--color-danger);

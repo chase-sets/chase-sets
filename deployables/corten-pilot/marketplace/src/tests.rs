@@ -1888,6 +1888,30 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
                 "provider_object_reference": "pi_1", "received_at": "2026-10-28T17:05:00.000Z",
             }]);
         }
+        // Paid, then the money went back or the buyer's bank opened a dispute.
+        "pay_refunded" | "pay_part_refunded" | "pay_disputed" => {
+            payment["processor_client_secret"] = json!(null);
+            payment["captured_at"] = json!("2026-10-28T17:05:00.000Z");
+            let mut events = vec![
+                ("payment-authorized", "2026-10-28T17:04:00.000Z"),
+                ("payment-fraud-review-opened", "2026-10-28T17:04:30.000Z"),
+                ("payment-captured", "2026-10-28T17:05:00.000Z"),
+            ];
+            if id == "pay_disputed" {
+                payment["status"] = json!("disputed");
+                payment["disputed_at"] = json!("2026-11-02T17:00:00.000Z");
+            } else {
+                let full = id == "pay_refunded";
+                payment["status"] = json!(if full { "refunded" } else { "partially-refunded" });
+                payment["refunded_amount"] = json!(if full { "638.83" } else { "20.00" });
+                payment["refunded_at"] = json!("2026-11-01T17:00:00.000Z");
+                events.push(("payment-refunded", "2026-11-01T17:00:00.000Z"));
+            }
+            payment["provider_events"] = events
+                .into_iter()
+                .map(|(kind, at)| json!({ "provider_event_id": kind, "event_kind": kind, "received_at": at }))
+                .collect();
+        }
         "pay_failed" => {
             payment["status"] = json!("failed");
             payment["failure_code"] = json!("card_declined");
@@ -19275,7 +19299,7 @@ async fn a_closed_or_paid_payment_has_no_secure_step_and_staff_see_the_providers
     assert!(html.contains(r#"href="/account/payments/new?orderIds=ord_pay""#), "Retry payment: {html}");
     assert!(!html.contains("data-payment-confirm") && !html.contains("payment-watch"), "{html}");
     assert!(!page.contains("to keep this order"), "{page}");
-    assert!(page.contains("Payment failed"), "the timeline's last step: {page}");
+    assert!(page.contains("Payment did not go through"), "the timeline's last step: {page}");
     // Staff see the provider's side, open for a failed payment.
     let (_, _, html) = pilot.send(get("/account/payments/pay_failed", Some("payment_staff"))).await;
     let page = text(&html);
@@ -19289,6 +19313,38 @@ async fn a_closed_or_paid_payment_has_no_secure_step_and_staff_see_the_providers
     let (_, _, html) = pilot.send(get("/account/payments/pay_noemail", Some("payer"))).await;
     assert!(text(&html).contains("A buyer email address is required to confirm this payment."), "{html}");
     assert!(!html.contains("data-payment-confirm"), "{html}");
+}
+
+#[tokio::test]
+async fn a_payment_refunded_or_disputed_after_it_was_paid_says_so() {
+    let pilot = Pilot::new().await;
+    for (id, heading, refunded, last) in [
+        ("pay_refunded", "Payment refunded The full payment was refunded.", Some("Refunded $638.83"), "Refund issued"),
+        ("pay_part_refunded", "Payment partially refunded Part of this payment was refunded.", Some("Refunded $20.00"), "Refund issued"),
+        (
+            "pay_disputed",
+            "Payment disputed A dispute was opened with the bank or card issuer for this payment.",
+            None,
+            "Payment disputed",
+        ),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/payments/{id}"), Some("payer"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let page = text(&html);
+        assert!(page.contains(heading), "{id}: {page}");
+        assert!(!page.contains("Payment in progress") && !page.contains("Stripe"), "{id}: {page}");
+        assert!(!html.contains("data-payment-entry") && !html.contains("payment-watch"), "{id}: {html}");
+        assert_eq!(page.contains("Refunded $"), refunded.is_some(), "{id}: {page}");
+        assert!(refunded.is_none_or(|line| page.contains(line)), "{id}: {page}");
+        // The history runs in order and ends with what happened after the payment, each step once.
+        let history = &page[page.find("Payment history").unwrap()..page.find("Purchase ord_pay").unwrap()];
+        let at = ["Payment started", "Payment approved", "Payment received", last].map(|step| {
+            assert_eq!(history.matches(step).count(), 1, "{id}: {step}: {history}");
+            history.find(step).unwrap()
+        });
+        assert!(at.is_sorted(), "{id}: {history}");
+        assert!(!page.contains("fraud"), "a fraud review is not the buyer's to read: {id}: {page}");
+    }
 }
 
 #[tokio::test]

@@ -8960,7 +8960,8 @@ pub struct AccountPayment {
     pub saved_checkout_instrument_id: Option<String>,
     pub source_context: Option<String>,
     pub source_reference_id: Option<String>,
-    /// `pending-confirmation`, `captured`, `failed`, `cancelled` or another (in progress).
+    /// `pending-confirmation`, `captured`, `failed`, `cancelled`, `refunded`, `partially-refunded`,
+    /// `disputed` or another (in progress).
     pub status: String,
     pub failure_code: Option<String>,
     pub failure_message: Option<String>,
@@ -8969,6 +8970,9 @@ pub struct AccountPayment {
     pub captured_at: Option<String>,
     pub failed_at: Option<String>,
     pub cancelled_at: Option<String>,
+    pub refunded_at: Option<String>,
+    pub refunded_amount: String,
+    pub disputed_at: Option<String>,
     pub provider_events: Vec<ProviderEvent>,
 }
 

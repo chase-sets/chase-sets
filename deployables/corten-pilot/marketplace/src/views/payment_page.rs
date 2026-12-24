@@ -77,46 +77,65 @@ fn heading(t: PaymentMsg, screen: &PaymentScreen) -> (&'static str, Option<&'sta
         "captured" => (t.payment_complete(), Some(t.payment_is_complete_and_the_covered())),
         "failed" => (t.payment_did_not_go_through(), None),
         "cancelled" => (t.payment_cancelled(), None),
+        "refunded" => (t.payment_refunded(), Some(t.payment_refunded_in_full())),
+        "partially-refunded" => (t.payment_partially_refunded(), Some(t.payment_refunded_in_part())),
+        "disputed" => (t.payment_disputed(), Some(t.payment_dispute_opened())),
         _ => (t.payment_in_progress(), Some(t.the_payment_is_being_updated_by())),
     }
 }
 
-/// The payment's history: when it started, what the provider told Payments, and where it stands.
-/// The provider's own report of the last step is that step, so it is not listed twice.
-fn history(t: PaymentMsg, screen: &PaymentScreen) -> Vec<(String, &'static str, Option<String>)> {
+/// The payment's history: when it started, what the provider told Payments, how it settled, and any
+/// refund or dispute after that. The provider's own report of a step is that step, so it is not
+/// listed twice.
+fn history(t: PaymentMsg, screen: &PaymentScreen) -> Vec<(&'static str, &'static str, Option<String>)> {
     let payment = &screen.payment;
-    let last = [
-        (&payment.captured_at, "payment-captured", t.payment_captured(), "success"),
-        (&payment.failed_at, "payment-failed", t.payment_failed(), "danger"),
-        (&payment.cancelled_at, "payment-cancelled", t.payment_cancelled_2(), "danger"),
-    ]
-    .into_iter()
-    .find_map(|(at, kind, says, tone)| at.as_deref().map(|at| (at, kind, says, tone)));
-    let told = last.and_then(|(_, kind, ..)| payment.provider_events.iter().rposition(|e| e.event_kind == kind));
-    let started = (t.payment_created().to_owned(), "success", Some(date_time(t, Some(&payment.created_at))));
-    let events = payment
+    let recorded = |at: &Option<String>, kind: &'static str| at.clone().map(|at| (kind, at));
+    let settled = recorded(&payment.captured_at, "payment-captured")
+        .or_else(|| recorded(&payment.failed_at, "payment-failed"))
+        .or_else(|| recorded(&payment.cancelled_at, "payment-cancelled"));
+    let later = [recorded(&payment.refunded_at, "payment-refunded"), recorded(&payment.disputed_at, "payment-disputed")];
+    let reported = |step: &Option<(&'static str, String)>| {
+        step.as_ref().and_then(|(kind, _)| payment.provider_events.iter().rposition(|e| e.event_kind == *kind))
+    };
+    let told = [reported(&settled), reported(&later[0]), reported(&later[1])];
+    let (mut after, before): (Vec<_>, Vec<_>) = payment
         .provider_events
         .iter()
         .enumerate()
-        .filter(|(n, _)| Some(*n) != told)
-        .map(|(_, event)| (provider_event(t, &event.event_kind), "accent", Some(date_time(t, Some(&event.received_at)))));
-    let stands = match last {
-        Some((at, _, says, tone)) => (says.to_owned(), tone, Some(date_time(t, Some(at)))),
-        None if screen.awaits_buyer() => (t.ready_for_payment().to_owned(), "accent", None),
-        None => (t.payment_in_progress().to_owned(), "accent", None),
+        .filter(|(n, _)| !told.contains(&Some(*n)))
+        .map(|(_, event)| (event.event_kind.as_str(), event.received_at.clone()))
+        .partition(|(kind, _)| matches!(*kind, "payment-refunded" | "payment-disputed"));
+    after.extend(later.into_iter().flatten());
+    after.sort_by(|a, b| a.1.cmp(&b.1));
+
+    let step = |(kind, at): (&str, String)| {
+        let (says, tone) = provider_event(t, kind)?;
+        Some((says, tone, Some(date_time(t, Some(&at)))))
     };
-    std::iter::once(started).chain(events).chain([stands]).collect()
+    let mut steps = vec![(t.payment_created(), "success", Some(date_time(t, Some(&payment.created_at))))];
+    steps.extend(before.into_iter().filter_map(step));
+    match settled {
+        Some(settled) => steps.extend(step(settled)),
+        None if screen.awaits_buyer() => steps.push((t.ready_for_payment(), "accent", None)),
+        None if after.is_empty() => steps.push((t.payment_in_progress(), "accent", None)),
+        None => {}
+    }
+    steps.extend(after.into_iter().filter_map(step));
+    steps
 }
 
-/// What the provider told Payments, in the page's words (`providerEventLabel`).
-fn provider_event(t: PaymentMsg, kind: &str) -> String {
-    match kind {
-        "payment-authorized" => t.provider_authorized_payment().to_owned(),
-        "payment-captured" => t.provider_captured_payment().to_owned(),
-        "payment-failed" => t.provider_reported_failure().to_owned(),
-        "payment-cancelled" => t.provider_closed_payment_session().to_owned(),
-        other => other.replace('-', " "),
-    }
+/// What the provider told Payments, in the page's words and tone. None for a report that is not the
+/// buyer's to read, such as a fraud review.
+fn provider_event(t: PaymentMsg, kind: &str) -> Option<(&'static str, &'static str)> {
+    Some(match kind {
+        "payment-authorized" => (t.provider_authorized_payment(), "accent"),
+        "payment-captured" => (t.payment_captured(), "success"),
+        "payment-failed" => (t.provider_reported_failure(), "danger"),
+        "payment-cancelled" => (t.payment_cancelled_2(), "danger"),
+        "payment-refunded" => (t.payment_refund_issued(), "accent"),
+        "payment-disputed" => (t.payment_disputed(), "warning"),
+        _ => return None,
+    })
 }
 
 /// Save this order's address, carrying the receipt the page was read after
@@ -303,6 +322,12 @@ fn Summary<'a>(t: PaymentMsg, payment: &'a AccountPayment) -> impl Render {
                             {if payment.payment_method_category.as_deref() == Some("bank-account") { t.bank_account() } else { t.card() }}
                         </dt>
                         <dd>{money(t, &payment.processor_amount, currency)}</dd>
+                    </div>
+                }
+                if some(&payment.refunded_amount) {
+                    <div>
+                        <dt>{t.payment_refund_amount()}</dt>
+                        <dd>{money(t, &payment.refunded_amount, currency)}</dd>
                     </div>
                 }
             </dl>
