@@ -222,7 +222,12 @@ pub fn MarketFollowing<'a>(
                     <p class={About}>{p.automatic_prices_about()}</p>
                 </div>
                 if let Some(problem) = following.problem {
-                    <Trouble p={p} problem={problem} posted={following.posted.is_some()} again={on.open(following.asked.as_deref())} />
+                    <Trouble
+                        p={p}
+                        problem={problem}
+                        posted={following.posted.is_some()}
+                        again={on.open(following.asked.as_deref())}
+                    />
                 }
                 if let Some((policy, preview)) = review {
                     <Review p={p} policy={policy} preview={preview} offers={offers} on={on} />

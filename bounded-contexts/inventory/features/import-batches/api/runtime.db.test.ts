@@ -1,11 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
@@ -40,19 +37,15 @@ const context: EventStoreContext = {
 };
 
 describeDb("Import Product review and commit in real storage", () => {
+  let snapshots: MultiContextTestSnapshots<"inventory"> | undefined;
   let pools: Readonly<Record<"inventory", PgTransactionalPool>>;
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(
-      databaseBaseUrl!,
-      ["inventory"],
-      "inventory_import_product_resolution",
-    );
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
-    pools = createMultiContextTestPools(urls);
+    snapshots = await createMultiContextTestSnapshots(databaseBaseUrl!, "inventory_import_product_resolution", {
+      inventory: (pool) => bootstrapContextDatabase(inventoryModule, pool),
+    });
   });
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await bootstrapContextDatabase(inventoryModule, pools.inventory);
+    pools = await snapshots!.restore();
     await pools.inventory.query(`INSERT INTO inventory_catalog_items (catalog_item_id, status)
       VALUES ('cat_active', 'active'), ('cat_inactive', 'draft')`);
     await pools.inventory.query(
@@ -61,9 +54,7 @@ describeDb("Import Product review and commit in real storage", () => {
       [accountId],
     );
   });
-  afterAll(async () => {
-    if (pools) await closeMultiContextTestPools(pools);
-  });
+  afterAll(async () => snapshots?.close());
 
   it("resumes exactly one seller's ledger, fences changed revisions and compares held stock without writing it", async () => {
     const db = pools.inventory;

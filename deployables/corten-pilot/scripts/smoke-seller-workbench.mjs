@@ -541,6 +541,19 @@ async function seller(width, theme, js, forcedColors = "none") {
   );
   await page.goBack();
   await expect(page).toHaveURL(/offset=100/);
+  // The link covers its whole tile, so a held press on the count has to open it too. A live redraw can
+  // take the tile away under the pointer, so the whole press is tried again.
+  await visit(page, "/account/listings?search=Base%20Set");
+  const count = health.locator("dd").filter({ hasText: /^\d/ }).nth(2);
+  await expect(async () => {
+    await count.scrollIntoViewIfNeeded({ timeout: 1000 });
+    const box = await count.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(150);
+    await page.mouse.up();
+    await expect(page).toHaveURL(/\/account\/listings\?status=paused&search=Base%20Set$/, { timeout: 2000 });
+  }).toPass({ timeout: 15_000 });
   await visit(page, "/account/listings?settingsAction=set-order-capacity&maxOpenOrders=9");
   // An action parameter reopens settings. Without a receipt the server's cap still wins.
   await expect(page.getByText("Current cap: 5 open orders")).toBeVisible();
@@ -1154,7 +1167,51 @@ async function liveListingFocus() {
   }
 }
 
+// What sales earned: from Sales, through a period and its pages, with and without a script.
+async function saleEarnings(width, theme, js) {
+  const context = await browser.newContext({
+    baseURL: origin,
+    viewport: { width, height: 844 },
+    javaScriptEnabled: js,
+    serviceWorkers: "block",
+  });
+  const page = await context.newPage();
+  await context.addCookies([
+    { name: "chase_sets_session", value: "earner", url: origin },
+    { name: "chase_sets_color_mode", value: theme, url: origin },
+  ]);
+  await visit(page, "/account/sales");
+  await page.getByRole("link", { name: "What you earned", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "What you earned" })).toBeVisible();
+  await page.getByRole("link", { name: "Last 90 days", exact: true }).click();
+  await expect(page).toHaveURL("/account/sales/earnings?days=90");
+  await expect(page.locator('main a[aria-current="page"]')).toHaveText("Last 90 days");
+  const main = page.locator("main");
+  await expect(main.getByText("Lost $8.12", { exact: true })).toBeInViewport();
+  const periods = await page
+    .getByRole("navigation", { name: "Period", exact: true })
+    .getByRole("link")
+    .evaluateAll((links) => links.map((link) => link.getBoundingClientRect().height));
+  assert(
+    periods.every((height) => height >= 44),
+    JSON.stringify(periods),
+  );
+  await page.waitForLoadState();
+  if (js) await audit(page, main, theme);
+  await capture(page, "earnings", theme, js);
+  await main.getByText("How this is worked out", { exact: true }).click();
+  await expect(main.getByText("Your oldest stock counts as sold first.", { exact: false })).toBeVisible();
+  await page.getByRole("link", { name: "Last 7 days", exact: true }).click();
+  await expect(main.getByText("No TCGplayer sales in the last 7 days.", { exact: true })).toBeVisible();
+  if (width === 390) await capture(page, "earnings-empty", theme, js);
+  await context.close();
+}
+
 try {
+  await saleEarnings(390, "dark", false);
+  for (const width of [320, 390, 768, 1280]) {
+    for (const theme of ["dark", "light"]) await saleEarnings(width, theme, true);
+  }
   await liveListingFocus();
   await steadyRows();
   for (const js of [true, false]) await sellStock(js);

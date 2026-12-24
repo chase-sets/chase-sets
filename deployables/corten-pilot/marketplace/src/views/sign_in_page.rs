@@ -279,7 +279,15 @@ fn Challenge<'a>(p: Pilot, screen: &'a SignInScreen, identifier: &'a str, method
                         <input type="hidden" name={f.intent} value="phone-code-consume">
                         <input type="hidden" name={f.token_id} value={token_id}>
                         <input type="hidden" name={f.phone} value={identifier}>
-                        <Secret label={p.sign_in_code()} name={f.code} code={true} auto="one-time-code" hint="" focus={true} errors={&e} />
+                        <Secret
+                            label={p.sign_in_code()}
+                            name={f.code}
+                            code={true}
+                            auto="one-time-code"
+                            hint=""
+                            focus={true}
+                            errors={&e}
+                        />
                         <button type="submit" class={primary()}>{p.sign_in_submit()}</button>
                     </form>
                 }
@@ -484,7 +492,15 @@ fn MethodForm<'a>(p: Pilot, screen: &'a RegisterScreen) -> impl Render {
                         <input type="hidden" name={f.token_id} value={token_id}>
                         <input type="hidden" name={f.display_name} value={&typed.display_name}>
                         <input type="hidden" name={f.phone} value={&typed.phone}>
-                        <Secret label={p.sign_in_code()} name={f.code} code={true} auto="one-time-code" hint="" focus={true} errors={&e} />
+                        <Secret
+                            label={p.sign_in_code()}
+                            name={f.code}
+                            code={true}
+                            auto="one-time-code"
+                            hint=""
+                            focus={true}
+                            errors={&e}
+                        />
                         <button type="submit" class={primary()}>{p.sign_in_register_submit()}</button>
                     </form>
                     <form class={Form} method="post" action={&action}>
@@ -632,14 +648,19 @@ pub fn InvitePage<'a>(p: Pilot, screen: &'a InviteScreen) -> impl Render {
                     Invitation::Pending { invited_by_name, account_name, role_label, email, .. } => {
                         <header class={Header}>
                             <h1 class={Title}>{p.sign_in_join_title(account_name)}</h1>
-                            <p>{p.sign_in_join_about(crate::text::pilot::SignInJoinAbout { inviter: invited_by_name, role: role_label })}</p>
+                            <p>
+                                {p.sign_in_join_about(crate::text::pilot::SignInJoinAbout { inviter: invited_by_name, role: role_label })}
+                            </p>
                             <p>{p.sign_in_join_as(email)}</p>
                         </header>
                         if screen.failed_safe {
                             <Refused title={p.sign_in_join_failed()} text={p.sign_in_join_failed_about()} />
                         }
                         <section class={(panel(), Body)}>
-                            <nav class={(SegmentedLinks { width: SegmentedWidth::Fill }, Methods)} aria-label={p.sign_in_register_method()}>
+                            <nav
+                                class={(SegmentedLinks { width: SegmentedWidth::Fill }, Methods)}
+                                aria-label={p.sign_in_register_method()}
+                            >
                                 for choice in invite::Method::ALL {
                                     <a
                                         href={url::Invite { id: &screen.id, invited: screen.invited.with_method(choice) }}

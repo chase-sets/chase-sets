@@ -103,7 +103,9 @@ pub fn NotificationPage<'a>(p: Pilot, viewer: &'a Viewer, screen: &'a Screen, no
                         <strong>{if feed { p.notifications_updates_failed() } else { p.notifications_settings_failed() }}</strong>
                         <p>{p.notifications_failed_about()}</p>
                         <RecordActions>
-                            <a class={outline()} href={if feed { &feed_href } else { &settings_href }}>{p.notifications_try_again()}</a>
+                            <a class={outline()} href={if feed { &feed_href } else { &settings_href }}>
+                                {p.notifications_try_again()}
+                            </a>
                         </RecordActions>
                     </Alert>
                 }
@@ -144,7 +146,9 @@ pub fn FeedSection<'a>(p: Pilot, feed: &'a Feed, notice: Option<&'a str>) -> imp
                         }
                     </span>
                     <form class={PartAction} method="post" action={&url::NotificationReadAll.href()} data-patch>
-                        <button type="submit" class={ghost()} disabled={feed.unread == 0}>{p.notifications_mark_all_read()}</button>
+                        <button type="submit" class={ghost()} disabled={feed.unread == 0}>
+                            {p.notifications_mark_all_read()}
+                        </button>
                     </form>
                 }
             </div>
@@ -282,7 +286,9 @@ pub fn PreferenceSwitch<'a>(p: Pilot, preference: &'a Preference) -> impl Patch 
 pub fn AlertsSection<'a>(p: Pilot, alerts: &'a Alerts, notice: Option<&'a str>, focus: bool) -> impl Patch {
     html! {
         <section id={ProductAlertsId} class={Part} aria-labelledby="product-alerts-heading">
-            <h2 id="product-alerts-heading" class={PartTitle} tabindex="-1" autofocus={focus && notice.is_none()}>{p.notifications_watching()}</h2>
+            <h2 id="product-alerts-heading" class={PartTitle} tabindex="-1" autofocus={focus && notice.is_none()}>
+                {p.notifications_watching()}
+            </h2>
             if let Some(message) = notice {
                 <Refused message={message} />
             }

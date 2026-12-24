@@ -323,6 +323,18 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
         providedBy: "platform-api",
         purpose: "Name the one owner who may arm the ready-to-ship canary; unset keeps it closed.",
       },
+      {
+        portName: "readSoldStockCosts",
+        providedBy: "inventory",
+        purpose:
+          "Read what the units of each sale cost from Inventory's stock ledger for sale earnings; absent, every cost reads as missing.",
+      },
+      {
+        portName: "readOrderPostage",
+        providedBy: "fulfillment",
+        purpose:
+          "Read what each channel order paid for postage from Fulfillment's labels for sale earnings; absent, every postage reads as missing.",
+      },
     ])
   ) {
     violations.push("hostPorts");
@@ -349,6 +361,7 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
       "connection-attention",
       "manual-sync",
       "reconciliation",
+      "sale-earnings",
     ])
   ) {
     violations.push("slices");
@@ -499,6 +512,7 @@ describe("channels-context-foundation", () => {
         "connection-attention",
         "manual-sync",
         "reconciliation",
+        "sale-earnings",
       ],
       allowedSupportDirectories: ["request-support", "runtime-support", "seed-support"],
       publicExports: [".", "./client", "./context", "./server", "./test-support", "./seed-support/*"],
@@ -585,6 +599,18 @@ describe("channels-context-foundation", () => {
           portName: "readyToShipCanaryOwnerUserId",
           providedBy: "platform-api",
           purpose: "Name the one owner who may arm the ready-to-ship canary; unset keeps it closed.",
+        },
+        {
+          portName: "readSoldStockCosts",
+          providedBy: "inventory",
+          purpose:
+            "Read what the units of each sale cost from Inventory's stock ledger for sale earnings; absent, every cost reads as missing.",
+        },
+        {
+          portName: "readOrderPostage",
+          providedBy: "fulfillment",
+          purpose:
+            "Read what each channel order paid for postage from Fulfillment's labels for sale earnings; absent, every postage reads as missing.",
         },
       ],
     });
