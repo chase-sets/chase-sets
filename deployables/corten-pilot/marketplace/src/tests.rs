@@ -29578,13 +29578,15 @@ async fn checkout_start_shows_the_listing_and_continue_for_an_account_and_sign_i
     let (status, _, html) = pilot.send(get(START_LISTING, Some("buyer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Secure checkout"), "{page}");
+    assert!(html.contains("Start checkout</h1>"), "{html}");
+    assert!(page.contains("You aren’t charged on this page."), "{page}");
     assert!(page.contains("Charizard Base Set 4/102"), "{page}");
     assert!(page.contains("$389.00"), "{page}");
     assert!(page.contains("Card Vault"), "{page}");
     assert!(html.contains(r#"<meta name="robots" content="noindex" data-corten-head>"#), "{html}");
     // Continue posts the entry to the page's own address, with a key that starts it once.
-    assert!(page.contains("Account checkout"), "{page}");
+    assert!(page.contains("Continue to checkout"), "{page}");
+    assert!(!page.contains("Continue as a guest") && !html.contains(r#"href="/sign-in?"#), "an account just continues: {page}");
     assert!(html.contains(r#"method="post" action="/checkout/buy/readiness?source=buy-now&amp;listingId=lst_vault"#), "{html}");
     assert!(html.contains(r#"name="entryAttemptKey" value="chkentry_"#), "{html}");
     assert!(html.contains(r#"name="listingId" value="lst_vault""#), "{html}");
@@ -29594,8 +29596,48 @@ async fn checkout_start_shows_the_listing_and_continue_for_an_account_and_sign_i
     let (status, _, html) = pilot.send(get(START_LISTING, None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
+    // A visitor chooses: the same form as a guest, or an account.
+    assert!(html.contains("How would you like to check out?</h1>"), "{html}");
     assert!(!page.contains("Continue to checkout"), "a visitor has no account checkout: {page}");
+    assert!(page.contains("Continue as a guest"), "{page}");
+    assert!(html.contains(r#"method="post" action="/checkout/buy/readiness?source=buy-now&amp;listingId=lst_vault"#), "{html}");
+    assert!(html.contains(r#"name="entryAttemptKey" value="chkentry_"#), "{html}");
     assert!(html.contains(r#"href="/sign-in?"#), "{html}");
+}
+
+#[tokio::test]
+async fn checkout_start_asks_for_an_account_for_an_offer_and_offers_no_checkout_of_an_empty_cart() {
+    let pilot = Pilot::new().await;
+    let offer = "/checkout/buy/readiness?source=offer-intent&productId=prd_vault&itemTitle=Charizard&quantity=2\
+                 &offerPriceAmount=24.50&offerPriceCurrencyCode=USD";
+    let (status, _, html) = pilot.send(get(offer, Some("buyer"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(html.contains("Make your offer</h1>"), "{html}");
+    assert!(page.contains("You pay only if a seller accepts and you complete checkout."), "{page}");
+    assert!(page.contains("Your offer, each $24.50") && page.contains("Quantity 2"), "{page}");
+    assert!(html.contains(r#"name="source" value="offer-intent""#), "it continues: {html}");
+
+    // A visitor, and a guest checkout already running, need an account first; neither can send one.
+    let guest = pilot.send(as_guest(Method::GET, offer, "")).await;
+    for (status, _, html) in [pilot.send(get(offer, None)).await, guest] {
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(html.contains("Sign in to make your offer</h1>"), "{html}");
+        assert!(html.contains(r#"href="/register?returnTo="#) && !html.contains("entryAttemptKey"), "{html}");
+        assert!(!text(&html).contains("Continue as a guest"), "{html}");
+    }
+    let key = "entryAttemptKey=chkentry_01JBXQ5V7Z3N4M8K2R6T9OFFER";
+    let (status, _, html) = pilot.send(as_guest(Method::POST, offer, key)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{html}");
+    assert!(text(&html).contains("Sign in required"), "{html}");
+    assert!(entry_calls(&pilot).0.is_empty(), "nothing was sent for a guest's offer");
+
+    // A visitor whose cart is empty is told so, with no form to check it out.
+    let (status, _, html) = pilot.send(get("/checkout/buy/readiness", None)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(text(&html).contains("Your Buy Cart is empty"), "{html}");
+    assert!(!html.contains("entryAttemptKey") && !text(&html).contains("Continue as a guest"), "{html}");
+    assert!(text(&html).contains("Items you saved to your account show up after you sign in."), "{html}");
 }
 
 #[tokio::test]
@@ -29704,8 +29746,7 @@ async fn checkout_start_an_entry_no_lookup_can_show_pauses_continue_and_sends_no
     let (status, _, html) = pilot.send(post(START_LISTING, "buyer", body, false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(text(&html).contains("We could not confirm whether your checkout started."), "{html}");
-    assert!(html.contains(r#"id="checkout-start-entry-result""#), "{html}");
-    assert!(html.contains(r#"checkout-start-page__large" disabled>"#), "Continue is off: {html}");
+    assert!(html.contains(r#"checkout-start-page__wide" disabled>"#), "Continue is off: {html}");
     let (sent, looked) = entry_calls(&pilot);
     assert_eq!((sent.len(), looked.len()), (1, 1), "sent once, looked up once");
 

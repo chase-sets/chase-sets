@@ -248,6 +248,7 @@ pub const INVENTORY: &[Component] = &[
 pub const CART: &[Component] = &[
     CartItem,
     CheckoutStartPage,
+    platform::ui::alert::Alert,
     cart_item::handlers::COMPONENT,
     corten_ui::NumberField,
     platform::ui::stepper::Stepper,
@@ -263,7 +264,7 @@ pub const CHECKOUT: &[Component] =
     &[CheckoutPage, stripe_paper::StripePaper, payment_page::stripe::COMPONENT, platform::ui::steps::Steps];
 
 /// Checkout start's components (`/checkout/buy/readiness`).
-pub const CHECKOUT_START: &[Component] = &[CheckoutStartPage];
+pub const CHECKOUT_START: &[Component] = &[CheckoutStartPage, platform::ui::alert::Alert];
 
 /// The item page's components (`/items`): its stylesheet, the Sales tab's chart, the kit's
 /// Stats for its figures, its Segmented for the rail's side and the chart's range, corten-ui's handler that makes Add to List's dialog modal when the
@@ -280,6 +281,7 @@ pub const ITEM: &[Component] = &[
     corten_ui::dialog::COMPONENT,
     item_detail::analytics::COMPONENT,
     CheckoutStartPage,
+    platform::ui::alert::Alert,
 ];
 
 /// Search's components (the home page, `/search`, `/categories`, and `/sets` for its cards): its
@@ -490,8 +492,13 @@ pub const SALE_SHIPMENTS: &[Component] = &[
 
 /// A listing's public page (`/listings`), and checkout start's page, which a guest's Buy now draws
 /// when it cannot start (`checkout_start::buy_as_guest`).
-pub const LISTING: &[Component] =
-    &[ListingPage, listing_evidence::ListingEvidence, platform::ui::motion::gesture::COMPONENT, CheckoutStartPage];
+pub const LISTING: &[Component] = &[
+    ListingPage,
+    listing_evidence::ListingEvidence,
+    platform::ui::motion::gesture::COMPONENT,
+    CheckoutStartPage,
+    platform::ui::alert::Alert,
+];
 
 /// Signing in's pages (`/sign-in`, `/account/select`): the sign-in page's stylesheet and the
 /// passkey step's script.
