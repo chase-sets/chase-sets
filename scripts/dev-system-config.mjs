@@ -412,6 +412,9 @@ export const browserE2eProductionIngressEnv = Object.freeze({
 });
 
 export const browserE2ePlatformWorkerEnv = Object.freeze({
+  // At worker startup this refresh fetches every provider's set list from the internet and proposes a
+  // mapping for each set. The tests seed the mappings they read, and would wait for all of them to project.
+  CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS: "0",
   // The support shard invokes this sweep explicitly and asserts its result.
   // Running the scheduled copy at worker startup consumes the fixtures first.
   SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS: "0",
