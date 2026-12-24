@@ -93,6 +93,19 @@ describeDb("reviewing and listing everything in stock", () => {
     ]);
     expect((await f.items("needs-price"))[0]).toMatchObject({ reason: "no-market-price", priceAmount: null });
 
+    // One item that is not in the review refuses every price sent with it, and the review stays as it was.
+    await expect(
+      f.review.setPrices({
+        accountId: seller,
+        revision: ready.revision,
+        prices: [
+          { inventoryItemId: "inv_0500", priceAmount: "99.00" },
+          { inventoryItemId: "inv_a_other_seller", priceAmount: "99.00" },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: "invalid-request" });
+    expect((await f.review.read(seller)).review).toEqual(ready);
+
     // The seller prices one item Pricing could not, and leaves one out.
     const priced = (
       await f.review.setPrices({
@@ -178,6 +191,19 @@ describeDb("reviewing and listing everything in stock", () => {
     );
   });
 
+  it("counts a draft the seller published by hand as on sale", async () => {
+    const f = await fixture(pools.marketplace, 1, 1, async (listings, draft) => {
+      await listings.publishListing({ ...draft, idempotencyKey: "published_by_hand" }, context);
+    });
+    await f.review.start(seller);
+    await f.settle();
+    const { revision } = (await f.review.read(seller)).review!;
+    await f.review.confirm({ accountId: seller, revision }, context);
+    await f.settle();
+    expect(await f.items("listed")).toMatchObject([{ inventoryItemId: "inv_0000", reason: null }]);
+    expect(await f.listings()).toMatchObject([{ status: "active" }]);
+  });
+
   it("does not list an item that was sold or listed after it was priced", async () => {
     const f = await fixture(pools.marketplace, 3, 3);
     await f.review.start(seller);
@@ -195,7 +221,16 @@ describeDb("reviewing and listing everything in stock", () => {
   });
 });
 
-async function fixture(pool: PgTransactionalPool, items: number, pricedItems: number) {
+async function fixture(
+  pool: PgTransactionalPool,
+  items: number,
+  pricedItems: number,
+  /** What the seller does with a draft between its creation and the worker's publish. */
+  onDraft?: (
+    listings: ReturnType<typeof createMarketplaceListingRuntime>,
+    draft: Readonly<{ accountId: string; listingId: string }>,
+  ) => Promise<void>,
+) {
   const store = createPostgresEventStore({ pool });
   const listings = createMarketplaceListingRuntime({
     eventStore: store,
@@ -220,7 +255,18 @@ async function fixture(pool: PgTransactionalPool, items: number, pricedItems: nu
         ? { listingId, amount: "4.99", currencyCode: "USD", basis: "rules" as const }
         : { listingId, amount: null, currencyCode: "USD", reason: "no-market-price" as const },
     );
-  const review = createUnlistedStockRuntime({ db: pool, listings, openingPrices });
+  const review = createUnlistedStockRuntime({
+    db: pool,
+    listings: {
+      ...listings,
+      createListingForUnlistedStock: async (params, eventContext) => {
+        const created = await listings.createListingForUnlistedStock(params, eventContext);
+        await onDraft?.(listings, { accountId: params.accountId, listingId: created.listingId });
+        return created;
+      },
+    },
+    openingPrices,
+  });
   const handlers = buildMarketplaceListingProjectionHandlers(pool);
   const projected = new Set<string>();
   async function project() {

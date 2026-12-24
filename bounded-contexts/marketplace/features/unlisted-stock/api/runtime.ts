@@ -78,7 +78,7 @@ export const UNLISTED_STOCK_PRICES_MAX = 100;
 const PRICING_PAGE = 500;
 const LISTING_PAGE = 40;
 const LISTINGS_AT_ONCE = 4;
-const MAX_ATTEMPTS = 3;
+const MAX_ATTEMPTS = 5;
 const MAX_PRICE_CENTS = 999_999_999_999n;
 const PRICE_LIFETIME = "24 hours";
 const DEFAULT_CURRENCY = "USD";
@@ -123,7 +123,10 @@ function refusalReason(error: unknown): string | null {
 export function createUnlistedStockRuntime(
   deps: Readonly<{
     db: PgQueryable;
-    listings: Pick<MarketplaceListingServices, "createListingForUnlistedStock" | "publishListing">;
+    listings: Pick<
+      MarketplaceListingServices,
+      "createListingForUnlistedStock" | "findListingIdsByInventoryItem" | "loadListingState" | "publishListing"
+    >;
     /** Absent leaves reviews waiting: only the worker prices and lists. */
     openingPrices?: OpeningPrices | undefined;
   }>,
@@ -132,35 +135,45 @@ export function createUnlistedStockRuntime(
   const { listings, openingPrices } = deps;
 
   async function read(accountId: string): Promise<UnlistedStockSummary> {
-    const [unlisted, reviews, views] = await Promise.all([
+    const [unlisted, reviews] = await Promise.all([
       countUnlistedStock(db, accountId),
+      // One statement, so the totals are always the ones of the revision beside them.
       db.query<{
         status: UnlistedStockReview["status"];
         revision: number;
         priced_at: string | null;
         prices_expired: boolean;
+        tallies: readonly Readonly<{
+          view: UnlistedStockView;
+          currencyCode: string | null;
+          items: number;
+          units: number;
+          total: string;
+        }>[];
       }>(
-        `SELECT status, revision,
-           to_char(priced_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS priced_at,
-           COALESCE(status = 'ready' AND priced_at <= now() - interval '${PRICE_LIFETIME}', false) AS prices_expired
-         FROM marketplace_unlisted_stock_reviews WHERE account_id = $1`,
-        [accountId],
-      ),
-      db.query<{ view: UnlistedStockView; currency_code: string | null; items: number; units: number; total: string }>(
-        `SELECT ${viewSql} AS view, item.price_currency_code AS currency_code, COUNT(*)::integer AS items,
-           SUM(item.quantity)::integer AS units, COALESCE(SUM(item.quantity * item.price_amount), 0)::text AS total
-         FROM marketplace_unlisted_stock_review_items AS item
-         JOIN marketplace_unlisted_stock_reviews AS review
-           ON review.account_id = item.account_id AND review.pricing_id = item.pricing_id
-         WHERE item.account_id = $1
-         GROUP BY 1, 2 ORDER BY 1, 2`,
+        `SELECT review.status, review.revision,
+           to_char(review.priced_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS priced_at,
+           COALESCE(review.status = 'ready' AND review.priced_at <= now() - interval '${PRICE_LIFETIME}', false)
+             AS prices_expired,
+           COALESCE((
+             SELECT jsonb_agg(jsonb_build_object('view', tally.view, 'currencyCode', tally.currency_code,
+               'items', tally.items, 'units', tally.units, 'total', tally.total) ORDER BY tally.view, tally.currency_code)
+             FROM (
+               SELECT ${viewSql} AS view, item.price_currency_code AS currency_code, COUNT(*)::integer AS items,
+                 SUM(item.quantity)::integer AS units, COALESCE(SUM(item.quantity * item.price_amount), 0)::text AS total
+               FROM marketplace_unlisted_stock_review_items AS item
+               WHERE item.account_id = review.account_id AND item.pricing_id = review.pricing_id
+               GROUP BY 1, 2
+             ) AS tally
+           ), '[]'::jsonb) AS tallies
+         FROM marketplace_unlisted_stock_reviews AS review WHERE review.account_id = $1`,
         [accountId],
       ),
     ]);
     const review = reviews.rows[0];
     if (!review) return { unlisted, review: null };
     const tally = (view: UnlistedStockView): Tally =>
-      views.rows
+      review.tallies
         .filter((row) => row.view === view)
         .reduce((sum, row) => ({ items: sum.items + row.items, units: sum.units + row.units }), { items: 0, units: 0 });
     return {
@@ -178,8 +191,8 @@ export function createUnlistedStockRuntime(
           listed: tally("listed"),
           "not-listed": tally("not-listed"),
         },
-        askingTotals: views.rows.flatMap((row) =>
-          row.view === "ready" && row.currency_code ? [{ amount: row.total, currencyCode: row.currency_code }] : [],
+        askingTotals: review.tallies.flatMap((row) =>
+          row.view === "ready" && row.currencyCode ? [{ amount: row.total, currencyCode: row.currencyCode }] : [],
         ),
       },
     };
@@ -218,7 +231,7 @@ export function createUnlistedStockRuntime(
     return read(accountId);
   }
 
-  /** Sets the seller's own prices. A null price leaves the item out of the confirmation. */
+  /** Sets the seller's own prices, all of them or none. A null price leaves the item out of the confirmation. */
   async function setPrices(
     params: Readonly<{
       accountId: string;
@@ -240,25 +253,37 @@ export function createUnlistedStockRuntime(
       return { inventory_item_id: inventoryItemId, price_amount: centsToMoneyAmount(cents) };
     });
     const result = await db.query(
-      `WITH review AS (
-         UPDATE marketplace_unlisted_stock_reviews
+      `WITH price AS (
+         SELECT * FROM jsonb_to_recordset($3::jsonb) AS price(inventory_item_id text, price_amount numeric)
+       ), review AS (
+         UPDATE marketplace_unlisted_stock_reviews AS review
          SET revision = revision + 1, updated_at = now()
          WHERE account_id = $1 AND revision = $2 AND status = 'ready'
+           AND NOT EXISTS (
+             SELECT 1 FROM price
+             WHERE NOT EXISTS (
+               SELECT 1 FROM marketplace_unlisted_stock_review_items AS item
+               WHERE item.account_id = review.account_id AND item.pricing_id = review.pricing_id
+                 AND item.inventory_item_id = price.inventory_item_id
+             )
+           )
          RETURNING account_id, pricing_id
        ), changed AS (
          UPDATE marketplace_unlisted_stock_review_items AS item
          SET price_amount = price.price_amount, price_basis = 'seller',
            price_currency_code = COALESCE(item.price_currency_code, '${DEFAULT_CURRENCY}'),
            reason = CASE WHEN item.blocked THEN item.reason END, updated_at = now()
-         FROM review, jsonb_to_recordset($3::jsonb) AS price(inventory_item_id text, price_amount numeric)
+         FROM review, price
          WHERE item.account_id = review.account_id AND item.pricing_id = review.pricing_id
            AND item.inventory_item_id = price.inventory_item_id
        )
        SELECT 1 FROM review`,
       [params.accountId, params.revision, JSON.stringify(prices)],
     );
-    if (result.rows.length === 0) throw changed();
-    return read(params.accountId);
+    const summary = await read(params.accountId);
+    if (result.rows.length > 0) return summary;
+    if (summary.review?.revision !== params.revision || summary.review.status !== "ready") throw changed();
+    throw new UnlistedStockError("invalid-request", "Some of these items are not in this review.");
   }
 
   /** Puts every ready item on sale at the prices shown under this revision. Repeating it changes nothing. */
@@ -418,14 +443,18 @@ export function createUnlistedStockRuntime(
       `SELECT item.inventory_item_id, item.price_amount::text AS price_amount, item.price_currency_code, item.attempts
        FROM marketplace_unlisted_stock_review_items AS item
        WHERE item.account_id = $1 AND item.pricing_id = $2 AND ${readySql}
-       ORDER BY item.inventory_item_id LIMIT $3`,
+       ORDER BY item.attempts, item.inventory_item_id LIMIT $3`,
       [work.account_id, work.pricing_id, LISTING_PAGE],
     );
+    const earlier =
+      page.rows.length === 0
+        ? new Map<string, readonly string[]>()
+        : await listings.findListingIdsByInventoryItem(page.rows.map((item) => item.inventory_item_id));
     const failures: unknown[] = [];
     for (const batch of chunkItems(page.rows, LISTINGS_AT_ONCE)) {
       await Promise.all(
         batch.map(async (item) => {
-          const failure = await listItem(work, item, context);
+          const failure = await listItem(work, item, earlier.get(item.inventory_item_id) ?? [], context);
           if (failure !== null) failures.push(failure);
         }),
       );
@@ -442,8 +471,23 @@ export function createUnlistedStockRuntime(
     return page.rows.length;
   }
 
+  /** Publishes the item's draft. One the seller published by hand meanwhile is on sale all the same. */
+  async function publishItem(accountId: string, listingId: string, idempotencyKey: string, context: EventStoreContext) {
+    try {
+      await listings.publishListing({ accountId, listingId, idempotencyKey }, context);
+    } catch (error) {
+      if (refusalReason(error) === null || (await listings.loadListingState(listingId)).status !== "active")
+        throw error;
+    }
+  }
+
   /** Lists one item and records what became of it. Answers the error when the item has to be tried again. */
-  async function listItem(work: Work, item: ReadyItem, context: EventStoreContext): Promise<unknown> {
+  async function listItem(
+    work: Work,
+    item: ReadyItem,
+    earlierListingIds: readonly string[],
+    context: EventStoreContext,
+  ): Promise<unknown> {
     const idempotencyKey = itemAttemptKey(work.pricing_id, item.inventory_item_id);
     let listingId: string | null = null;
     let reason: string | null = null;
@@ -456,11 +500,12 @@ export function createUnlistedStockRuntime(
           priceAmount: item.price_amount,
           priceCurrencyCode: item.price_currency_code,
           idempotencyKey,
+          earlierListingIds,
         },
         context,
       );
       listingId = created.listingId;
-      await listings.publishListing({ accountId: work.account_id, listingId, idempotencyKey }, context);
+      await publishItem(work.account_id, listingId, idempotencyKey, context);
     } catch (error) {
       reason = refusalReason(error);
       if (reason === null) {

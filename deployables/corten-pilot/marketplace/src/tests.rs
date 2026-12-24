@@ -898,6 +898,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if let Some(answer) = sku_review_api(session, &method, &uri, &body) {
         return answer;
     }
+    if session == "unlisted_slow" && uri.path() == UNLISTED_API {
+        tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+    }
     if let Some(answer) = unlisted_stock_api(session, &method, &uri, &body) {
         return answer;
     }
@@ -3994,7 +3997,8 @@ const UNLISTED_API: &str = "/api/marketplace/account/unlisted-stock";
 /// Marketplace's unlisted stock (#13573), 300 items of it: `unlisted_new` has begun no review,
 /// `unlisted_pricing` and `unlisted_listing` are at work, `unlisted_done` has listed all but two,
 /// `unlisted_expired`'s prices are too old, `unlisted_none` has nothing left to list and
-/// `unlisted_dark` cannot be read. Everyone else has 298 priced and two with no price.
+/// `unlisted_dark` cannot be read and `unlisted_slow` takes far too long. Everyone else has 298
+/// priced and two with no price.
 /// `unlisted_lost`'s writes get no answer, and one sent with revision 99 is stale.
 fn unlisted_stock_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Response> {
     let path = uri.path().strip_prefix(UNLISTED_API)?;
@@ -4056,6 +4060,8 @@ fn unlisted_stock_api(session: &str, method: &Method, uri: &Uri, body: &str) -> 
             "not-listed" => vec![
                 item("inv_7".into(), "Card 7", Some("950.00"), Some("photos-required"), Some("lst_draft")),
                 item("inv_8".into(), "Card 8", Some("4.50"), Some("out-of-stock"), None),
+                item("inv_9".into(), "Card 9", Some("4.50"), Some("inventory-item-not-found"), None),
+                item("inv_10".into(), "Card 10", Some("4.50"), Some("unexpected-error"), Some("lst_draft_too")),
             ],
             _ => vec![],
         };
@@ -31806,8 +31812,10 @@ async fn the_inventory_says_what_is_not_for_sale_and_starts_pricing_it() {
         assert!(text(&html).contains(words), "{session}: {}", text(&html));
     }
     // Nothing to list, a read that failed, or no right to see listings: no banner, and the page all the same.
-    for session in ["unlisted_none", "unlisted_dark", "seller"] {
+    for session in ["unlisted_none", "unlisted_dark", "unlisted_slow", "seller"] {
+        let asked = std::time::Instant::now();
         let (status, _, html) = pilot.send(get("/account/inventory", Some(session))).await;
+        assert!(asked.elapsed() < std::time::Duration::from_secs(4), "{session}: the banner held the page up");
         assert_eq!(status, StatusCode::OK, "{session}: {html}");
         assert!(!html.contains(UNLISTED), "{session}: {html}");
     }
@@ -31978,11 +31986,71 @@ async fn an_unlisted_stock_form_that_was_not_kept_says_so_with_the_prices_typed(
         assert!(text(&html).contains("We couldn’t confirm that.") && html.contains(r#"value="4.75""#), "{html}");
     }
     assert!(unlisted_writes(&pilot).iter().all(|(path, _)| path == "/prices"), "prices that were not kept list nothing");
+    // A price that was not changed is drawn as it is now, not as the old page had it.
+    let rows = "item=inv_0&was=4.00&price=4.00&item=inv_1&was=4.00&price=9";
+    let form = format!("intent=save&revision=99&view=ready&offset=0&{rows}");
+    let (_, _, html) = pilot.send(post(UNLISTED, "unlisted_ready", &form, false)).await;
+    assert!(!html.contains(r#"value="4.00""#) && html.contains(r#"value="9""#), "{html}");
     // A form whose rows do not line up is not guessed at.
     let before = unlisted_writes(&pilot).len();
     let form = "intent=confirm&revision=7&view=ready&offset=0&item=inv_0&item=inv_1&was=4.50&price=4.75";
     let (status, _, _) = pilot.send(post(UNLISTED, "unlisted_ready", form, false)).await;
     assert_eq!((status, unlisted_writes(&pilot).len()), (StatusCode::CONFLICT, before));
+}
+
+/// Prices typed for items that moved meanwhile are still there to save, whatever the page shows now.
+#[tokio::test]
+async fn unsaved_unlisted_prices_outlive_the_rows_they_were_typed_in() {
+    let pilot = Pilot::new().await;
+    // One is not on this page, one is cleared, and one is not a price.
+    let rows = "item=inv_298&name=Promo+Pikachu&was=&price=7.25&item=inv_120&name=Card+120&was=4.50&price=\
+                &item=inv_121&name=Card+121&was=4.50&price=five&item=inv_0&name=Card+0&was=4.50&price=5";
+    for script in [true, false] {
+        let form = format!("intent=save&revision=7&view=ready&offset=0&{rows}");
+        let (status, _, html) = pilot.send(post(UNLISTED, "unlisted_ready", &form, script)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        assert!(text(&html).contains("3 prices you changed aren’t saved"), "{}", text(&html));
+        let (before, after) = html.split_once("data-unsaved").unwrap();
+        let unsaved = &after[..after.find("</ul>").unwrap()];
+        assert!(before.contains(r#"value="save""#), "in the page's own form: {before}");
+        for expected in ["Promo Pikachu", r#"value="7.25""#, "Card 120", r#"value="five""#, r#"aria-invalid="true""#] {
+            assert!(unsaved.contains(expected), "{expected}: {unsaved}");
+        }
+        assert!(!unsaved.contains(r#"value="inv_0""#), "one with a row here is typed into that row: {unsaved}");
+        assert_eq!(html.matches(r#"value="inv_0""#).count(), 1, "{html}");
+    }
+
+    // Another tab had prices worked out again, or they are a day old: no rows at all, and nothing is read again
+    // over what was typed.
+    for (session, words) in
+        [("unlisted_pricing", "Save these once that’s done"), ("unlisted_expired", "Save prices to keep them")]
+    {
+        for script in [true, false] {
+            let form = format!("intent=save&revision=99&view=ready&offset=0&{}", rows.replace("five", "5.00"));
+            let (status, _, html) = pilot.send(post(UNLISTED, session, &form, script)).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{html}");
+            assert!(text(&html).contains("4 prices you changed aren’t saved") && text(&html).contains(words), "{html}");
+            assert!(html.contains(r#"value="7.25""#) && html.contains(r#"value="save""#), "{html}");
+            assert!(!html.contains("data-corten-read-again"), "{html}");
+        }
+    }
+
+    // Saved from there: the new price and the cleared one, under the revision the page now has.
+    let before = unlisted_writes(&pilot).len();
+    let rows = "item=inv_298&name=Promo+Pikachu&was=&price=7.25&item=inv_120&name=Card+120&was=4.50&price=";
+    let form = format!("intent=save&revision=7&view=ready&offset=0&{rows}");
+    let (status, _, html) = pilot.send(post(UNLISTED, "unlisted_ready", &form, true)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(!html.contains("data-unsaved"), "{html}");
+    assert_eq!(
+        unlisted_writes(&pilot)[before..],
+        [(
+            "/prices".to_owned(),
+            json!({"revision": 7, "prices": [
+                {"inventoryItemId": "inv_298", "priceAmount": "7.25"}, {"inventoryItemId": "inv_120", "priceAmount": null},
+            ]})
+        )]
+    );
 }
 
 #[tokio::test]
@@ -31999,6 +32067,8 @@ async fn unlisted_stock_too_old_done_or_only_to_look_at() {
     let words = text(&html);
     assert!(words.contains("298 items went on sale") && words.contains("Not put on sale (2)"), "{words}");
     assert!(words.contains("It needs photos before it can go on sale") && words.contains("$950.00"), "{words}");
+    assert!(words.contains("It’s no longer in your inventory."), "{words}");
+    assert!(words.contains("Its listing is saved as a draft") && !words.contains("to retry"), "{words}");
     assert!(
         html.contains(r#"href="/account/listings/lst_draft""#) && html.contains(r#"/account/inventory/items/inv_8""#),
         "{html}"

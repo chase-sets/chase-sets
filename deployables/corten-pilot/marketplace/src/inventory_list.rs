@@ -348,12 +348,12 @@ async fn render(
             _ => None,
         }
     };
-    // The page does without this one: no banner when it fails.
+    // The page does without this one: no banner when it fails or is slow.
     let unlisted = async {
         if !viewer.actor.can(LISTINGS_VIEW) {
             return None;
         }
-        let read = plain.unlisted_stock().await;
+        let read = tokio::time::timeout(std::time::Duration::from_millis(750), plain.unlisted_stock()).await.ok()?;
         read.inspect_err(|error| tracing::warn!("reading unlisted stock failed: {error}")).ok()
     };
     let (limit, offset) = place.bounds();

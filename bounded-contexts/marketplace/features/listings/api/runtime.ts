@@ -361,12 +361,24 @@ type MarketplaceListingCoreServices = Readonly<{
   /**
    * Creates the one Listing for stock nobody offers yet, following stock. Refuses with `already-listed` when the
    * item has any Listing that is not withdrawn, and with `out-of-stock` when nothing is left to sell.
+   * `earlierListingIds` is the item's answer from `findListingIdsByInventoryItem`; Listings made since then are in
+   * the item's own registry.
    */
   createListingForUnlistedStock: (
     params: MarketplaceListingAttemptParams &
-      Readonly<{ accountId: AccountId; inventoryItemId: string; priceAmount: string; priceCurrencyCode: string }>,
+      Readonly<{
+        accountId: AccountId;
+        inventoryItemId: string;
+        priceAmount: string;
+        priceCurrencyCode: string;
+        earlierListingIds: readonly string[];
+      }>,
     context: EventStoreContext,
   ) => Promise<Readonly<{ listingId: ListingId; version: number }>>;
+  /** Every Listing ever created for these items. Reads all Listing creations once, however many items are asked. */
+  findListingIdsByInventoryItem: (
+    inventoryItemIds: readonly string[],
+  ) => Promise<ReadonlyMap<string, readonly string[]>>;
   createBatchDraftListingFromInventorySnapshot: (
     params: Readonly<{
       accountId: string;
@@ -1065,8 +1077,10 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     }
   }
 
-  async function discoverInventoryListingIds(inventoryItemId: string): Promise<readonly string[]> {
-    const listingIds = new Set<string>();
+  async function findListingIdsByInventoryItem(
+    inventoryItemIds: readonly string[],
+  ): Promise<ReadonlyMap<string, readonly string[]>> {
+    const found = new Map(inventoryItemIds.map((inventoryItemId) => [inventoryItemId, new Set<string>()]));
     let afterGlobalPosition: GlobalPosition | undefined;
     for (;;) {
       const events = await deps.eventStore.readAll({
@@ -1076,15 +1090,18 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         limit: 500,
       });
       for (const event of events) {
-        if ((event.payload as Readonly<Record<string, unknown>>).inventoryItemId === inventoryItemId) {
-          listingIds.add(event.streamId.slice("marketplace.listing-".length));
-        }
+        const { inventoryItemId } = event.payload as Readonly<{ inventoryItemId: string }>;
+        found.get(inventoryItemId)?.add(event.streamId.slice("marketplace.listing-".length));
       }
       if (events.length < 500) {
-        return [...listingIds].sort();
+        return new Map([...found].map(([inventoryItemId, listingIds]) => [inventoryItemId, [...listingIds].sort()]));
       }
       afterGlobalPosition = events[events.length - 1]?.globalPosition;
     }
+  }
+
+  async function discoverInventoryListingIds(inventoryItemId: string): Promise<readonly string[]> {
+    return (await findListingIdsByInventoryItem([inventoryItemId])).get(inventoryItemId)!;
   }
 
   async function commitListingCreation(
@@ -1097,6 +1114,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     context: EventStoreContext,
     stamp: ListingAttempt | null = null,
     creationSource?: "inventory-import-draft",
+    earlierListingIds?: readonly string[],
   ): Promise<{ version: number; state: MarketplaceListingState }> {
     const appendToStreams = deps.eventStore.appendToStreams;
     assert(appendToStreams, "Atomic inventory listing registration is unavailable.");
@@ -1116,7 +1134,9 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         return { version: listing.version, state: listing.state };
       }
       const discoveredListingIds =
-        capacity.state.listingIds.length === 0 ? await discoverInventoryListingIds(inventoryItemId) : [];
+        capacity.state.listingIds.length === 0
+          ? (earlierListingIds ?? (await discoverInventoryListingIds(inventoryItemId)))
+          : [];
       const offered = await offer([...capacity.state.listingIds, ...discoveredListingIds]);
       const listingEvents = decideMarketplaceListing(listing.state, { ...command, ...offered }, creationSource);
       const capacityEvents = decideInventoryListingCapacity(capacity.state, {
@@ -1993,7 +2013,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     options: Readonly<{
       creationSource?: "inventory-import-draft";
       prepare?: () => Promise<void>;
-      onlyIfUnlisted?: boolean;
+      onlyIfUnlisted?: Readonly<{ earlierListingIds: readonly string[] }>;
     }> = {},
   ): Promise<MarketplaceCreateListingResult> {
     const { creationSource, prepare, onlyIfUnlisted } = options;
@@ -2048,7 +2068,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     attempt: ListingAttempt | null,
     context: EventStoreContext,
     creationSource?: "inventory-import-draft",
-    onlyIfUnlisted = false,
+    onlyIfUnlisted?: Readonly<{ earlierListingIds: readonly string[] }>,
   ): Promise<MarketplaceCreateListingResult> {
     const streamId = `marketplace.listing-${listingId}`;
     const existing = await repository.load(streamId);
@@ -2160,6 +2180,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       context,
       attempt,
       creationSource,
+      onlyIfUnlisted?.earlierListingIds,
     );
 
     return {
@@ -2431,9 +2452,10 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     sellerAvailabilityCommandHandler,
     orderCapacityCommandHandler,
     createListing,
-    createListingForUnlistedStock: async (params, context) => {
+    findListingIdsByInventoryItem,
+    createListingForUnlistedStock: async ({ earlierListingIds, ...params }, context) => {
       const created = await createListingWithSource({ ...params, quantityCap: null }, context, {
-        onlyIfUnlisted: true,
+        onlyIfUnlisted: { earlierListingIds },
       });
       return { listingId: created.listingId, version: created.version };
     },

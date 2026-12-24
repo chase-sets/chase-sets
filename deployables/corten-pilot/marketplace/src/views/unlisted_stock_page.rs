@@ -19,7 +19,7 @@ use crate::{
     api::{StockReview, StockReviewStatus, StockView, UnlistedItem},
     app::url,
     text::{Pilot, pilot},
-    unlisted_stock::{Notice, PAGE, Place, StockForm, StockScreen},
+    unlisted_stock::{Notice, PAGE, Place, StockForm, StockScreen, TypedPrice},
 };
 
 #[derive(Id)]
@@ -36,16 +36,18 @@ fn view_name(p: Pilot, view: StockView) -> &'static str {
     }
 }
 
-/// Why an item has no price or is not for sale; a code from later has general words.
-fn reason(p: Pilot, code: &str) -> &'static str {
+/// Why an item has no price or is not for sale. Any other code has general words, which say what to do next.
+fn reason(p: Pilot, code: &str, draft: bool) -> &'static str {
     match code {
         "no-market-price" => p.unlisted_stock_no_market_price(),
         "rules-set-no-price" => p.unlisted_stock_rules_set_no_price(),
         "shipping-measure-missing" => p.unlisted_stock_shipping_measure_missing(),
         "already-listed" => p.unlisted_stock_already_listed(),
         "out-of-stock" => p.unlisted_stock_out_of_stock(),
+        "inventory-item-not-found" => p.unlisted_stock_item_gone(),
         "photos-required" => p.unlisted_stock_photos_required(),
         "certification-number-required" | "certification-number-invalid" => p.unlisted_stock_certification_number(),
+        _ if draft => p.unlisted_stock_unexpected_draft(),
         _ => p.unlisted_stock_unexpected(),
     }
 }
@@ -88,6 +90,7 @@ pub fn UnlistedStockPage<'a>(p: Pilot, screen: &'a StockScreen) -> impl Patch {
                         done={review.views.total()}
                         total={unlisted}
                     />
+                    <UnsavedForm p={p} screen={screen} review={review} hint={p.unlisted_stock_unsaved_pricing()} />
                 }
                 (Some(StockReviewStatus::Listing), Some(review)) => {
                     <Working
@@ -213,15 +216,78 @@ fn Ready<'a>(p: Pilot, screen: &'a StockScreen, review: &'a StockReview) -> impl
                         </button>
                     }
                 </div>
+                <Unsaved p={p} screen={screen} hint={p.unlisted_stock_unsaved_hint()} />
                 <Tabs p={p} screen={screen} review={review} />
                 <Rows p={p} screen={screen} />
                 <Pages p={p} screen={screen} review={review} />
             </form>
             <Start hint={p.unlisted_stock_again_hint()} label={p.unlisted_stock_again()} quiet={true} />
         } else {
+            <UnsavedForm p={p} screen={screen} review={review} hint={p.unlisted_stock_unsaved_hint()} />
             <Tabs p={p} screen={screen} review={review} />
             <Rows p={p} screen={screen} />
             <Pages p={p} screen={screen} review={review} />
+        }
+    }
+}
+
+/// Changed prices that were not saved and have no field among the items shown, to save again.
+#[component(css = UnlistedStockPage)]
+fn Unsaved<'a>(p: Pilot, screen: &'a StockScreen, hint: &'a str) -> impl Render {
+    let unsaved = screen.unsaved();
+    html! {
+        if !unsaved.is_empty() {
+            <div class={Summary} data-unsaved>
+                <h2 class={PartTitle}>{p.unlisted_stock_unsaved(unsaved.len() as u64)}</h2>
+                <p class={Muted}>{hint}</p>
+                <ul class={List}>
+                    for (at, typed) in unsaved.into_iter().enumerate() {
+                        let name = if typed.name.is_empty() { p.unlisted_stock_untitled() } else { typed.name.as_str() };
+                        // Clearing a new price drops it. One already cleared leaves its item out until it is typed back.
+                        let was = if typed.text.is_empty() { typed.was.as_str() } else { "" };
+                        <li class={Listing}>
+                            <h3 class={Name}>{name}</h3>
+                            <div class={Price}>
+                                <PriceField
+                                    p={p}
+                                    item={&typed.item}
+                                    name={name}
+                                    was={was}
+                                    typed={Some(typed)}
+                                    currency="$"
+                                    wrong={&format!("unsaved-wrong-{at}")}
+                                />
+                            </div>
+                        </li>
+                    }
+                </ul>
+            </div>
+        }
+    }
+}
+
+/// The same where the page has no other form to save them with.
+#[component(css = UnlistedStockPage)]
+fn UnsavedForm<'a>(p: Pilot, screen: &'a StockScreen, review: &'a StockReview, hint: &'a str) -> impl Render {
+    let f = StockForm::FIELDS;
+    html! {
+        if !screen.unsaved().is_empty() {
+            <form class={Review} method="post" action={url::UnlistedStock::default()} data-patch>
+                <input type="hidden" name={f.revision} value={review.revision}>
+                <input type="hidden" name={f.view} value={screen.view.param()}>
+                <input type="hidden" name={f.offset} value={screen.offset}>
+                <Unsaved p={p} screen={screen} hint={hint} />
+                <div class={Actions}>
+                    <button
+                        type="submit"
+                        name={f.intent}
+                        value="save"
+                        class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }}
+                    >
+                        {p.unlisted_stock_save()}
+                    </button>
+                </div>
+            </form>
         }
     }
 }
@@ -316,14 +382,17 @@ fn ItemRow<'a>(p: Pilot, screen: &'a StockScreen, item: &'a UnlistedItem, at: us
         Some("seller") if item.price_amount.is_some() => Some(p.unlisted_stock_basis_seller()),
         _ => None,
     };
-    let priced = matches!(screen.view, StockView::Ready | StockView::NeedsPrice | StockView::LeftOut);
+    let currency = match item.price_currency_code.as_deref().map(str::trim) {
+        None | Some("USD") => "$",
+        Some(code) => code,
+    };
     html! {
         <li class={Listing}>
             <div class={About}>
                 <h3 class={Name}>{name}</h3>
                 if !about.is_empty() { <p class={Muted}>{about}</p> }
                 <p class={Muted}>{p.unlisted_stock_quantity(item.quantity)}</p>
-                if let Some(code) = &item.reason { <p>{reason(p, code)}</p> }
+                if let Some(code) = &item.reason { <p>{reason(p, code, item.listing_id.is_some())}</p> }
                 if screen.view == StockView::NotListed {
                     <p>
                         if let Some(id) = &item.listing_id {
@@ -343,8 +412,16 @@ fn ItemRow<'a>(p: Pilot, screen: &'a StockScreen, item: &'a UnlistedItem, at: us
                 }
             </div>
             <div class={Price}>
-                if priced && screen.editable() {
-                    <PriceField p={p} screen={screen} item={item} at={at} name={name} />
+                if screen.takes_prices() {
+                    <PriceField
+                        p={p}
+                        item={&item.inventory_item_id}
+                        name={name}
+                        was={item.price_amount.as_deref().unwrap_or_default()}
+                        typed={screen.typed.iter().find(|typed| typed.item == item.inventory_item_id)}
+                        currency={currency}
+                        wrong={&format!("price-wrong-{at}")}
+                    />
                 } else if let Some(amount) = &item.price_amount {
                     <p class={Amount}>{money(p, amount, item.price_currency_code.as_deref())}</p>
                 }
@@ -354,19 +431,24 @@ fn ItemRow<'a>(p: Pilot, screen: &'a StockScreen, item: &'a UnlistedItem, at: us
     }
 }
 
-/// An item's price to change; with one that could not be read, what was typed.
+/// An item's price to change: `was`, or what the seller typed and could not save. `wrong` is the id of the
+/// words under one that is not a price.
 #[component(css = UnlistedStockPage)]
-fn PriceField<'a>(p: Pilot, screen: &'a StockScreen, item: &'a UnlistedItem, at: usize, name: &'a str) -> impl Render {
+fn PriceField<'a>(
+    p: Pilot,
+    item: &'a str,
+    name: &'a str,
+    was: &'a str,
+    typed: Option<&'a TypedPrice>,
+    currency: &'a str,
+    wrong: &'a str,
+) -> impl Render {
     let f = StockForm::FIELDS;
-    let was = item.price_amount.as_deref().unwrap_or_default();
-    let (value, known) = screen.typed.get(&item.inventory_item_id).map_or((was, true), |(text, known)| (text.as_str(), *known));
-    let wrong = (!known).then(|| format!("price-wrong-{at}"));
-    let currency = match item.price_currency_code.as_deref().map(str::trim) {
-        None | Some("USD") => "$",
-        Some(code) => code,
-    };
+    let (value, known) = typed.map_or((was, true), |typed| (typed.text.as_str(), typed.known));
+    let wrong = (!known).then_some(wrong);
     html! {
-        <input type="hidden" name={f.item} value={&item.inventory_item_id}>
+        <input type="hidden" name={f.item} value={item}>
+        <input type="hidden" name={f.name} value={name}>
         <input type="hidden" name={f.was} value={was}>
         <span class={Money}>
             <span aria-hidden="true">{currency}</span>
@@ -378,9 +460,9 @@ fn PriceField<'a>(p: Pilot, screen: &'a StockScreen, item: &'a UnlistedItem, at:
                 autocomplete="off"
                 aria-label={p.unlisted_stock_price_for(name).to_string()}
                 aria-invalid={(!known).then_some("true")}
-                aria-describedby={wrong.as_deref()}
+                aria-describedby={wrong}
             >
         </span>
-        if let Some(id) = &wrong { <p id={id} class={Wrong}>{p.inventory_price()}</p> }
+        if let Some(id) = wrong { <p id={id} class={Wrong}>{p.inventory_price()}</p> }
     }
 }

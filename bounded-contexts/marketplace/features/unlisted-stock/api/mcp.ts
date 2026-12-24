@@ -21,10 +21,9 @@ export function createUnlistedStockMcpHandlers(
         const { accountId } = readActor(input);
         const { view, limit, offset } = input.arguments;
         const page = unlistedStockPageSchema.parse({ view, limit, offset });
-        const [summary, items] = await Promise.all([
-          services.read(accountId),
-          services.listItems({ accountId, ...page }),
-        ]);
+        // The revision first: items that changed after it are refused when it is sent back.
+        const summary = await services.read(accountId);
+        const items = await services.listItems({ accountId, ...page });
         return { ...summary, view: page.view, items };
       },
       "marketplace.start-unlisted-stock-review": async (input) => services.start(readActor(input).accountId),

@@ -125,6 +125,17 @@ describe("opening prices for unlisted stock", () => {
     expect(prices.map((price) => price.amount)).toEqual(["15.00", "900.00"]);
   });
 
+  it("keeps to the seller's rules while a halt stops their price changes", async () => {
+    const { priceUnlistedStock, statements } = services({
+      policies: [{ id: "rpp_all", rules: [rule({ floor: { mode: "absolute", amount: "8.00" } })] }],
+      estimates: { plain: "2.00" },
+    });
+    expect(await priceUnlistedStock({ sellerAccountId: "acc_1", items: [stock("plain")] })).toMatchObject([
+      { amount: "8.00", basis: "rules" },
+    ]);
+    expect(statements.find((sql) => sql.includes("FROM pricing_repricing_policies AS policy"))).not.toContain("halt");
+  });
+
   it("says why there is no price instead of guessing one", async () => {
     const holding = services({ policies: [{ id: "rpp_all", rules: [rule()] }] });
     expect(await holding.priceUnlistedStock({ sellerAccountId: "acc_1", items: [stock("unknown")] })).toEqual([

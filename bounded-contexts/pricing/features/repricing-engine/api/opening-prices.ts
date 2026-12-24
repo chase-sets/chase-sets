@@ -52,6 +52,9 @@ const NO_CURRENT_PRICE = "0.01";
 /**
  * Prices unlisted stock with the same round the engine runs for listings, so the price a seller
  * confirms is the one their policy would have set. Nothing here records a round or changes a price.
+ *
+ * The seller's own listings of the same product take no part, so a portfolio goal, which weighs copies against each
+ * other, may move the price in the engine's next round.
  */
 export function createOpeningPriceServices(
   deps: Readonly<{
@@ -163,7 +166,9 @@ function marketOpeningPrice(listingId: string, round: RepricingRoundInputs, capt
 
 /**
  * The seller's policies that can cover a listing nobody has created yet, in the precedence
- * `pricing_repricing_policy_assignments` gives them. A listing set names existing listings only.
+ * `pricing_repricing_policy_assignments` gives them. A listing set names existing listings only. A halt is no
+ * reason to leave a policy out, unlike there: it stops price changes, and without its policy an item would open at
+ * the market price, below the seller's own floor.
  */
 async function listAssignablePolicies(db: PgQueryable, sellerAccountId: string): Promise<readonly AssignedPolicy[]> {
   const result = await db.query<AssignedPolicy>(
@@ -172,10 +177,6 @@ async function listAssignablePolicies(db: PgQueryable, sellerAccountId: string):
      FROM pricing_repricing_policies AS policy
      WHERE policy.seller_account_id = $1 AND policy.status = 'active'
        AND policy.scope_kind IN ('all-listings', 'catalog-filter')
-       AND NOT EXISTS (
-         SELECT 1 FROM pricing_repricing_halts AS halt
-         WHERE halt.seller_account_id = policy.seller_account_id AND halt.engaged
-       )
      ORDER BY CASE policy.scope_kind WHEN 'catalog-filter' THEN 1 ELSE 0 END DESC,
        policy.updated_at DESC, policy.policy_id DESC`,
     [sellerAccountId],

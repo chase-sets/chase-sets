@@ -43,11 +43,16 @@ function listingReview(items: readonly { id: string; attempts?: number }[], open
       async ({ inventoryItemId }) => ({ listingId: `lst_${inventoryItemId}` as never, version: 1 }),
     ),
     publishListing: vi.fn(async () => ({}) as never),
+    findListingIdsByInventoryItem: vi.fn<MarketplaceListingServices["findListingIdsByInventoryItem"]>(
+      async (ids) => new Map(ids.map((id) => [id, [`lst_earlier_${id}`]])),
+    ),
+    loadListingState: vi.fn(async () => ({ status: "draft" }) as never),
   };
   return {
     db,
     listings,
     outcomes,
+    statements,
     completes: () => statements.some((sql) => sql.includes("THEN 'completed'")),
     backsOff: () => statements.some((sql) => sql.includes("interval '30 seconds'")),
     runtime: createUnlistedStockRuntime({ db, listings, openingPrices }),
@@ -103,18 +108,49 @@ describe("unlisted stock reviews", () => {
     expect(f.completes()).toBe(true);
   });
 
-  it("tries an unexpected failure again later, and gives up on the item after three tries", async () => {
+  it("looks for earlier Listings once for the whole page", async () => {
+    const f = listingReview(
+      Array.from({ length: 40 }, (_, index) => ({ id: `inv_${index}` })),
+      priced,
+    );
+    expect(await f.runtime.run()).toBe(40);
+    expect(f.listings.findListingIdsByInventoryItem).toHaveBeenCalledTimes(1);
+    expect(f.listings.findListingIdsByInventoryItem.mock.calls[0]![0]).toHaveLength(40);
+    expect(f.listings.createListingForUnlistedStock.mock.calls[7]![0]).toMatchObject({
+      inventoryItemId: "inv_7",
+      earlierListingIds: ["lst_earlier_inv_7"],
+    });
+
+    const none = listingReview([], priced);
+    await none.runtime.run();
+    expect(none.listings.findListingIdsByInventoryItem).not.toHaveBeenCalled();
+    expect(none.completes()).toBe(true);
+  });
+
+  it.each([
+    ["active", ["inv_one", "listed", null, "lst_inv_one", 0]],
+    ["paused", ["inv_one", "not-listed", "command-rejected", "lst_inv_one", 0]],
+  ])("records an item whose draft the seller already made %s", async (status, outcome) => {
+    const f = listingReview([{ id: "inv_one" }], priced);
+    f.listings.publishListing.mockRejectedValue(new MarketplaceListingDomainError("command-rejected", "Not a draft."));
+    f.listings.loadListingState.mockResolvedValue({ status } as never);
+    await f.runtime.run();
+    expect(f.outcomes).toEqual([outcome]);
+  });
+
+  it("tries an unexpected failure again after the untried items, and gives up after five tries", async () => {
     const down = new Error("connection reset");
     const first = listingReview([{ id: "inv_one", attempts: 1 }], priced);
     first.listings.createListingForUnlistedStock.mockRejectedValue(down);
     await expect(first.runtime.run()).rejects.toBe(down);
     expect(first.outcomes).toEqual([["inv_one", null, null, null, 2]]);
     expect([first.backsOff(), first.completes()]).toEqual([true, false]);
+    expect(first.statements.some((sql) => sql.includes("ORDER BY item.attempts, item.inventory_item_id"))).toBe(true);
 
-    const last = listingReview([{ id: "inv_one", attempts: 2 }], priced);
+    const last = listingReview([{ id: "inv_one", attempts: 4 }], priced);
     last.listings.createListingForUnlistedStock.mockRejectedValue(down);
     await expect(last.runtime.run()).rejects.toBe(down);
-    expect(last.outcomes).toEqual([["inv_one", "not-listed", "unexpected-error", null, 3]]);
+    expect(last.outcomes).toEqual([["inv_one", "not-listed", "unexpected-error", null, 5]]);
   });
 
   it("stops the page at the first group with an unexpected failure", async () => {

@@ -5,14 +5,12 @@
 //! Pricing and listing run in Marketplace's worker, so the seller may leave; the page reads itself
 //! again every two seconds meanwhile (`ReadAgain`), with or without a script. Every rule is the
 //! API's: a form sends the revision the page read, and one that changed since draws the page as it
-//! is now, with what the seller typed.
+//! is now, with every price the seller typed and could not save, wherever its item is by then.
 //!
 //! | Route | Answers |
 //! |---|---|
 //! | `GET /account/inventory/unlisted` | the review, and a page of the items `view` names |
 //! | `POST /account/inventory/unlisted` | work out prices, keep the prices typed, or list what is ready |
-use std::collections::HashMap;
-
 use corten::{
     http::{HeaderMap, StatusCode},
     i18n::Currency,
@@ -29,8 +27,10 @@ use crate::{
     views::{Layout, UnlistedStockPage},
 };
 
-/// The items on one page. The API takes at most a hundred prices at once.
+/// The items on one page.
 pub const PAGE: u64 = 50;
+/// The most prices the API takes at once.
+const PRICES: usize = 100;
 
 /// The list the address shows, and where its page starts.
 #[derive(Clone, Debug, Default, Fields, Route)]
@@ -47,8 +47,9 @@ impl Place {
 }
 
 /// The page's forms: `intent` is `start`, `save` or `confirm`. A button that leaves for another
-/// list or page (`go`, `<view>.<offset>`) keeps the prices typed first. `item`, `was` and `price`
-/// are one of each for every row, in order: its item, the price the page showed and the one typed.
+/// list or page (`go`, `<view>.<offset>`) keeps the prices typed first. `item`, `name`, `was` and
+/// `price` are one of each for every row, in order: its item, what the page called it, the price it
+/// showed and the one typed.
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(default)]
 pub struct StockForm {
@@ -58,6 +59,7 @@ pub struct StockForm {
     pub view: String,
     pub offset: String,
     pub item: Vec<String>,
+    pub name: Vec<String>,
     pub was: Vec<String>,
     pub price: Vec<String>,
 }
@@ -74,6 +76,17 @@ pub enum Notice {
     Unconfirmed,
 }
 
+/// A price the seller changed that is not saved.
+pub struct TypedPrice {
+    pub item: String,
+    pub name: String,
+    pub was: String,
+    pub text: String,
+    /// The text is a price, or empty to leave the item out.
+    pub known: bool,
+    amount: Option<String>,
+}
+
 pub struct StockScreen {
     pub stock: UnlistedStock,
     pub view: StockView,
@@ -82,14 +95,31 @@ pub struct StockScreen {
     /// The seller may change prices and list (`listings.manage`).
     pub manage: bool,
     pub notice: Option<Notice>,
-    /// What a form that was not kept had typed, by item, and whether it is a price.
-    pub typed: HashMap<String, (String, bool)>,
+    /// What a form that was not kept had changed.
+    pub typed: Vec<TypedPrice>,
 }
 
 impl StockScreen {
     /// The seller may type prices now.
     pub fn editable(&self) -> bool {
         self.manage && self.stock.review.as_ref().is_some_and(|r| r.status == StockReviewStatus::Ready && !r.prices_expired)
+    }
+
+    /// The items shown have prices to type over.
+    pub fn takes_prices(&self) -> bool {
+        self.editable() && matches!(self.view, StockView::Ready | StockView::NeedsPrice | StockView::LeftOut)
+    }
+
+    /// Changed prices with no field among the items shown: the item moved to another list or page, or the
+    /// prices are being worked out again. Once listing began, there is nothing left to save them to.
+    pub fn unsaved(&self) -> Vec<&TypedPrice> {
+        let savable = self.manage
+            && matches!(
+                self.stock.review.as_ref().map(|r| r.status),
+                Some(StockReviewStatus::Ready | StockReviewStatus::Pricing)
+            );
+        let shown = |typed: &TypedPrice| self.takes_prices() && self.items.iter().any(|i| i.inventory_item_id == typed.item);
+        self.typed.iter().filter(|typed| savable && !shown(typed)).collect()
     }
 }
 
@@ -113,7 +143,7 @@ pub(crate) async fn page(
     headers: HeaderMap,
     Params(route): Params<url::UnlistedStock>,
 ) -> HtmlResult {
-    show(&req, &viewer, &config, &headers, &route.place, None, HashMap::new()).await
+    show(&req, &viewer, &config, &headers, &route.place, None, Vec::new()).await
 }
 
 async fn show(
@@ -123,7 +153,7 @@ async fn show(
     headers: &HeaderMap,
     place: &Place,
     notice: Option<Notice>,
-    typed: HashMap<String, (String, bool)>,
+    typed: Vec<TypedPrice>,
 ) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, None);
     let stock = match caller.unlisted_stock().await {
@@ -154,13 +184,15 @@ async fn show(
         Some(Notice::Unconfirmed) => StatusCode::BAD_GATEWAY,
     };
     let p: Pilot = req.t();
-    // Only a page read whole asks to be read again, so one that is working is never a patch.
-    if let Some(script) = req.action().filter(|_| !working) {
+    // Reading itself again would drop prices that are not saved.
+    let again = working && screen.unsaved().is_empty();
+    // Only a page read whole asks to be read again, so one that does is never a patch.
+    if let Some(script) = req.action().filter(|_| !again) {
         return script.patch_with_status(status, html! { <UnlistedStockPage p={p} screen={&screen} /> });
     }
     let head = html! {
         {noindex()}
-        if working {
+        if again {
             <ReadAgain after={std::time::Duration::from_secs(2)} />
         }
     };
@@ -172,24 +204,21 @@ async fn show(
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }
 }
 
-/// The prices a form changed, or every price typed with whether it is one.
-fn changed(form: &StockForm, p: Pilot) -> Result<Vec<StockPrice>, HashMap<String, (String, bool)>> {
-    let mut prices = Vec::new();
-    let mut typed = HashMap::new();
-    let mut wrong = false;
-    for ((item, was), text) in form.item.iter().zip(&form.was).zip(&form.price) {
+/// The prices a form changed.
+fn changed(form: &StockForm, p: Pilot) -> Vec<TypedPrice> {
+    let mut typed = Vec::new();
+    for (at, ((item, was), text)) in form.item.iter().zip(&form.was).zip(&form.price).enumerate() {
         let text = text.trim();
         let price = p.parse_money(text, Currency::new("USD")).map(|cents| cents.0);
         let price = price.filter(|cents| (1..=MAX_CENTS.unsigned_abs()).contains(cents));
         let known = text.is_empty() || price.is_some();
-        wrong |= !known;
-        typed.insert(item.clone(), (text.to_owned(), known));
-        let price_amount = price.map(|cents| format!("{}.{:02}", cents / 100, cents % 100));
-        if known && price_amount.as_deref().unwrap_or_default() != was {
-            prices.push(StockPrice { inventory_item_id: item.clone(), price_amount });
+        let amount = price.map(|cents| format!("{}.{:02}", cents / 100, cents % 100));
+        if !known || amount.as_deref().unwrap_or_default() != was {
+            let name = form.name.get(at).cloned().unwrap_or_default();
+            typed.push(TypedPrice { item: item.clone(), name, was: was.clone(), text: text.to_owned(), known, amount });
         }
     }
-    if wrong { Err(typed) } else { Ok(prices) }
+    typed
 }
 
 /// Where a `go` button leads (`<view>.<offset>`).
@@ -214,26 +243,28 @@ pub(crate) async fn act(
         return match caller.price_unlisted_stock().await {
             Ok(_) => req.redirect(&url::UnlistedStock::default()),
             Err(error) => match notice_of(&error) {
-                Some(notice) => refused(notice, HashMap::new()).await,
+                Some(notice) => refused(notice, Vec::new()).await,
                 None => failed(&req, &viewer, error),
             },
         };
     }
     let rows = form.item.len();
     let (Ok(mut revision), true) = (form.revision.parse::<u64>(), rows == form.was.len() && rows == form.price.len()) else {
-        return refused(Notice::Changed, HashMap::new()).await;
+        return refused(Notice::Changed, Vec::new()).await;
     };
-    let prices = match changed(&form, p) {
-        Ok(prices) => prices,
-        Err(typed) => return refused(Notice::Price, typed).await,
-    };
-    // Whatever happens next, a form that was not kept is drawn again with what it typed.
-    let typed = || form.item.iter().cloned().zip(form.price.iter().map(|text| (text.trim().to_owned(), true))).collect();
-    if !prices.is_empty() {
-        match caller.set_stock_prices(revision, &prices).await {
+    let typed = changed(&form, p);
+    if typed.iter().any(|price| !price.known) {
+        return refused(Notice::Price, typed).await;
+    }
+    let prices: Vec<StockPrice> = typed
+        .iter()
+        .map(|price| StockPrice { inventory_item_id: price.item.clone(), price_amount: price.amount.clone() })
+        .collect();
+    for prices in prices.chunks(PRICES) {
+        match caller.set_stock_prices(revision, prices).await {
             Ok(stock) => revision = stock.review.map_or(revision, |review| review.revision),
             Err(error) => match notice_of(&error) {
-                Some(notice) => return refused(notice, typed()).await,
+                Some(notice) => return refused(notice, typed).await,
                 None => return failed(&req, &viewer, error),
             },
         }
@@ -249,7 +280,7 @@ pub(crate) async fn act(
         return match caller.list_unlisted_stock(revision).await {
             Ok(_) => req.redirect(&url::UnlistedStock::default()),
             Err(error) => match notice_of(&error) {
-                Some(notice) => refused(notice, HashMap::new()).await,
+                Some(notice) => refused(notice, Vec::new()).await,
                 None => failed(&req, &viewer, error),
             },
         };
@@ -259,7 +290,7 @@ pub(crate) async fn act(
         let place = Place::of(view, form.offset.parse().unwrap_or(0));
         return req.redirect_with_notice(&url::UnlistedStock { place }, p.unlisted_stock_saved());
     }
-    refused(Notice::Saved, HashMap::new()).await
+    refused(Notice::Saved, Vec::new()).await
 }
 
 /// What the page says about a refusal, or `None` for one it does not answer itself.

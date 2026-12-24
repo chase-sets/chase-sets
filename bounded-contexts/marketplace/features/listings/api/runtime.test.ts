@@ -3131,6 +3131,7 @@ describe("inventory capacity recovery", () => {
           priceAmount: "10.00",
           priceCurrencyCode: "USD",
           idempotencyKey,
+          earlierListingIds: [],
         },
         context,
       );
@@ -3163,6 +3164,7 @@ describe("inventory capacity recovery", () => {
           priceAmount: "10.00",
           priceCurrencyCode: "USD",
           idempotencyKey: "unlisted_stock_attempt_same",
+          earlierListingIds: [],
         },
         context,
       );
@@ -3189,6 +3191,7 @@ describe("inventory capacity recovery", () => {
           priceAmount: "10.00",
           priceCurrencyCode: "USD",
           idempotencyKey,
+          earlierListingIds: [],
         },
         context,
       );
@@ -3202,6 +3205,33 @@ describe("inventory capacity recovery", () => {
     await f.services.withdrawListing(listingTestCommand("listing.withdraw", seller), context);
     const { listingId } = await list("unlisted_stock_attempt_withdrawn");
     expect(await f.services.loadListingState(listingId)).toMatchObject({ quantityCap: 2, followsStock: true });
+  });
+
+  it("finds the listings of many items in one read, and refuses stock with one made before the registry", async () => {
+    const f = fixture(2);
+    await f.create("lst_b", 1);
+    await f.create("lst_a", 1);
+    const found = await f.services.findListingIdsByInventoryItem(["inv_shared", "inv_never_listed"]);
+    expect([...found]).toEqual([
+      ["inv_shared", ["lst_a", "lst_b"]],
+      ["inv_never_listed", []],
+    ]);
+
+    // Before the registry existed, only the creation events knew of a Listing.
+    f.streams.delete("marketplace.inventory-listing-capacity-inv_shared");
+    await expect(
+      f.services.createListingForUnlistedStock(
+        {
+          accountId: "acc_seller" as never,
+          inventoryItemId: "inv_shared",
+          priceAmount: "10.00",
+          priceCurrencyCode: "USD",
+          idempotencyKey: "unlisted_stock_attempt_unregistered",
+          earlierListingIds: found.get("inv_shared")!,
+        },
+        context,
+      ),
+    ).rejects.toMatchObject({ code: "already-listed" });
   });
 
   it("starts and stops following stock when the seller clears or enters a quantity", async () => {
