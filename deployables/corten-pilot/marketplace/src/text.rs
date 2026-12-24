@@ -18,7 +18,7 @@ pub use inventory::Msg;
 pub use inventory_list::{InventoryMsg, inventory_msg};
 pub use item::{ItemMsg, item_msg};
 pub use listing::ListingMsg;
-pub use listing_new::{ListingNewMsg, listing_new_msg};
+pub use listing_new::ListingNewMsg;
 pub use listing_recovery::{ListingRecoveryMsg, listing_recovery_msg};
 pub use money::MoneyMsg;
 pub use notifications::NotificationsMsg;

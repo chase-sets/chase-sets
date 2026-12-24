@@ -297,7 +297,7 @@ pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen) ->
                 <p class={Row}><a class={Button} href={url::Search::PATH}>{t.page_browse_products()}</a></p>
             </EmptyState>
         } else {
-            <Review t={t} screen={screen} continue_label={continue_label} />
+            <Review t={t} p={p} screen={screen} continue_label={continue_label} />
         }
         if let Some(confirmation) = &screen.confirmation {
             <ConfirmationPanel t={t} confirmation={confirmation} />
@@ -351,7 +351,7 @@ fn AttemptBanner<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, attem
 
 /// The lines, the readiness and the summary.
 #[component(css = SellListPage)]
-fn Review<'a>(t: SellListMsg, screen: &'a SellListScreen, continue_label: &'a str) -> impl Render {
+fn Review<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, continue_label: &'a str) -> impl Render {
     let totals = screen.totals();
     let blocked = screen.blocked();
     let (recovery_href, recovery) = screen.recovery();
