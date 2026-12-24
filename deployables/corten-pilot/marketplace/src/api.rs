@@ -36,9 +36,10 @@ pub struct Location {
 }
 
 /// A ship-from address (`AddressSnapshot`), exactly the fields a write may send: the Inventory
-/// API refuses any other key.
+/// API refuses any other key. A location saved before it needed one has an empty address, which must
+/// not fail the read of every location.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct Address {
     pub name: String,
     pub company: Option<String>,
