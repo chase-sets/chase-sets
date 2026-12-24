@@ -170,7 +170,9 @@ function incumbent(target: PgTransactionalPool, control: PgTransactionalPool, st
     apiBaseUrl: stripe.base,
   });
   const runners = createSettlementLiabilityReconciliationRunners({
-    services: { settlement: settlementModule.createServices(createProjectionAwarePool(target), { moneyMovementGateway }) },
+    services: {
+      settlement: settlementModule.createServices(createProjectionAwarePool(target), { moneyMovementGateway }),
+    },
     config: { liabilityReconciliationIntervalMs: intervalMs },
     controlPlane: createPostgresPlatformControlPlane(control),
     logger: { info: () => {}, warn: () => {}, error: () => {} },

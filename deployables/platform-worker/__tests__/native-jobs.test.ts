@@ -706,7 +706,9 @@ describe("platform-worker native job wiring", () => {
     expect(checked).toBeLessThan(flat.indexOf("awaitadmitDiscoveryCategoryStartup("));
     expect(flat).toContain("...(nativeJobs.length>0?{jobs:nativeJobs}:{}),");
     expect(flat).toContain("control:pools.control,pools,logger,");
-    expect(flat).toContain('...(config.moneyMovement.kind==="stripe"?{stripe:{secretKey:config.moneyMovement.secretKey,');
+    expect(flat).toContain(
+      '...(config.moneyMovement.kind==="stripe"?{stripe:{secretKey:config.moneyMovement.secretKey,',
+    );
   });
 
   it("runs a job in one lane only, apart from the TypeScript jobs and the pool budget", () => {
