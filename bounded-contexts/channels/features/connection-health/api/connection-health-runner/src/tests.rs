@@ -363,15 +363,15 @@ fn fact(kind: &str, payload: Value) -> Fact {
 fn a_connection_is_what_its_stream_says() {
     let connected = || {
         fact(
-        CONNECTED,
-        json!({
-            "connectionId": "chn_1",
-            "accountId": "acc_1",
-            "providerKey": "tcgplayer",
-            "environment": "production",
-            "createdAt": SEEN,
-        }),
-    )
+            CONNECTED,
+            json!({
+                "connectionId": "chn_1",
+                "accountId": "acc_1",
+                "providerKey": "tcgplayer",
+                "environment": "production",
+                "createdAt": SEEN,
+            }),
+        )
     };
     let activated = json!({
         "connectionId": "chn_1",
