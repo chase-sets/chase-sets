@@ -1,0 +1,22 @@
+/* The border is what is left in forced colors, so the space never looks like a failed load. */
+.missing-picture {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  min-width: 0;
+  aspect-ratio: 5 / 7;
+  padding: var(--space-1);
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font-size: 1.5rem;
+}
+.caption {
+  max-width: 8rem;
+  font: 600 0.75rem/1.2 var(--font-body);
+  letter-spacing: 0.02em;
+  text-align: center;
+}

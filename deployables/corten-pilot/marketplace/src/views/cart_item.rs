@@ -11,12 +11,13 @@ use platform::{
     ui::motion::{Effect, Motion},
     ui::{
         empty_state::EmptyState,
+        missing_picture::MissingPicture,
         stack::{Gap, Stack as KitStack},
         stepper::Stepper,
     },
 };
 
-use super::{DEFAULT_PRODUCT_IMAGE, marketplace, on_marketplace, srcset_on_marketplace};
+use super::{marketplace, product_options::options, product_picture, srcset_on_marketplace};
 use crate::{
     api::{DeliveredQuote, QuoteFigure, Snapshot, segment},
     app::url,
@@ -46,21 +47,6 @@ pub struct LineQuantityId<'a>(pub &'a str);
 /// A marketplace page's address, or none when the origin is not a URL.
 pub fn link(path: &str) -> String {
     marketplace(path).map(|u| u.to_string()).unwrap_or_default()
-}
-
-/// The option values a product summary names (`productOptionsFromSummary`): "Form: Raw |
-/// Condition: Excellent" is Raw and Excellent.
-pub(crate) fn options(summary: Option<&str>) -> Vec<&str> {
-    let Some(summary) = summary else { return Vec::new() };
-    summary
-        .split(['|', '/', ',', '\u{2022}'])
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|segment| match segment.split_once(':') {
-            Some((_, value)) if !value.trim().is_empty() => value.trim(),
-            _ => segment,
-        })
-        .collect()
 }
 
 /// A language code's label (`formatLanguageCodeLabel`): English, Japanese, or the code.
@@ -327,7 +313,7 @@ pub fn CartItem<'a>(t: CartMsg, p: Pilot, line: &'a Line, paused: bool) -> impl 
         ..Number::new(quantity_id, f.quantity, QUANTITY, t.page_decrease(), t.page_increase())
     };
     // The line keeps the picture as the add sent it, a card back's site-relative to marketplace.
-    let image = on_marketplace(l.item_image_url.as_deref().unwrap_or(DEFAULT_PRODUCT_IMAGE));
+    let image = product_picture(l.item_image_url.as_deref());
     let srcset = l.item_image_srcset.as_deref().map(srcset_on_marketplace);
     let options = options(l.product_summary.as_deref());
     // Ready in the success color only for a line the API presented as ready with a way to be
@@ -348,14 +334,19 @@ pub fn CartItem<'a>(t: CartMsg, p: Pilot, line: &'a Line, paused: bool) -> impl 
         >
             <div class={Media}>
                 <div class={Thumb}>
-                    <img
-                        src={image}
-                        srcset={srcset.as_deref()}
-                        sizes="6rem"
-                        alt={t.page_product_image_alt(&l.item_title)}
-                        loading="lazy"
-                        decoding="async"
-                    >
+                    match &image {
+                        Some(image) => {
+                            <img
+                                src={image}
+                                srcset={srcset.as_deref()}
+                                sizes="6rem"
+                                alt={t.page_product_image_alt(&l.item_title)}
+                                loading="lazy"
+                                decoding="async"
+                            >
+                        }
+                        None => { <MissingPicture caption={None} /> }
+                    }
                 </div>
                 <LineForm action={url::CartRemove} line={line} paused={paused}>
                     <button type="submit" class={Button} data-write="remove">{t.page_remove()}</button>

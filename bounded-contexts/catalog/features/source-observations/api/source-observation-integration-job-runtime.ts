@@ -6,6 +6,7 @@ import {
   isDurableJobHandoffError,
 } from "@chase-sets/platform-runtime/durable-job-store";
 import { type DurableJobWorkUnitRecord } from "@chase-sets/platform-runtime/durable-job-work-units";
+import { stoppedByWorker } from "@chase-sets/platform-runtime/worker-stop";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
@@ -709,6 +710,10 @@ export function createSourceObservationIntegrationJobRuntime({
           claimed.action,
           error instanceof SourceObservationJobCancelledError ? "cancelled" : "released",
         );
+        // Any other interruption keeps its attempt and waits for the claim to expire.
+        if (stoppedByWorker(input.signal)) {
+          await integrationJobStore.handOffClaim({ jobId: claimed.jobId, claimOwnerId: input.claimOwnerId });
+        }
         return 0;
       }
 

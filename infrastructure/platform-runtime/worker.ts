@@ -86,6 +86,7 @@ export { createProjectionReceiptPublisher } from "./control-plane";
 import { attachRuntimeLifecycleRegistry, type RuntimeLifecycleRegistry } from "./runtime-lifecycle";
 import type { PostgresWorkSignalStore } from "./work-signal-store";
 import { runtimeProfileMatches, sourceRuntimeHostMatches } from "./host-runtime-selection";
+import { WorkerStoppedError } from "./worker-stop";
 import {
   createProjectionGroupRunnerLeaseName,
   createProjectionGroupRunnerName,
@@ -1499,7 +1500,7 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
         priorityRefreshTimer = null;
       }
       for (const abortController of activeAbortControllers.values()) {
-        abortController.abort();
+        abortController.abort(new WorkerStoppedError());
       }
       await Promise.allSettled([...active]);
       await Promise.allSettled([...heldRunnerLeases.values()].map((heldLease) => releaseHeldRunnerLease(heldLease)));
@@ -1701,10 +1702,10 @@ async function runLeasedRunner(
   const lease = heldLease.lease;
   heldLease.activeRunCount += 1;
   const abortController = new AbortController();
-  const abortForStop = () => abortController.abort();
+  const abortForStop = () => abortController.abort(runSignal?.reason);
   const abortForLeaseLoss = () => abortController.abort();
   if (runSignal?.aborted) {
-    abortController.abort();
+    abortForStop();
   } else {
     runSignal?.addEventListener("abort", abortForStop, { once: true });
   }

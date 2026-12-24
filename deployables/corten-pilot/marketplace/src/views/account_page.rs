@@ -13,11 +13,12 @@ use platform::{
     theme::gap_2,
     ui::{
         meter::Meter,
+        missing_picture::MissingPicture,
         stack::{Gap, Stack as KitStack},
     },
 };
 
-use super::{DEFAULT_PRODUCT_IMAGE, listing_page::options, on_marketplace};
+use super::{on_marketplace, product_options::options};
 use crate::{
     accounts::{AccountScreen, MOST_DETAILS, REASONS, ReviewNotice, ReviewReportFields, Role},
     api::{AccountListing, AccountReview, PublicAccount},
@@ -294,8 +295,8 @@ fn Listings<'a>(t: AccountMsg, account: &'a PublicAccount, name: &'a str) -> imp
             </section>
         } else {
             <ul id={AccountListingsId} class={Listings} aria-label={t.page_active_listings()}>
-                for (index, listing) in account.listings.iter().enumerate() {
-                    <ListingCard t={t} account={account} name={name} listing={listing} index={index} />
+                for listing in &account.listings {
+                    <ListingCard t={t} account={account} name={name} listing={listing} />
                 }
             </ul>
         }
@@ -697,21 +698,9 @@ fn Pager<'a>(p: Pilot, screen: &'a AccountScreen) -> impl Render {
 /// One of the account's listings (`ListingCard`): the picture, its product's options and how many
 /// there are, the title, the price, the seller, where it ships from, and View listing and Compare.
 #[component(css = AccountPage)]
-fn ListingCard<'a>(
-    t: AccountMsg,
-    account: &'a PublicAccount,
-    name: &'a str,
-    listing: &'a AccountListing,
-    index: usize,
-) -> impl Render {
+fn ListingCard<'a>(t: AccountMsg, account: &'a PublicAccount, name: &'a str, listing: &'a AccountListing) -> impl Render {
     let title = listing.item_title.as_deref().unwrap_or(t.page_marketplace_listing());
     let chips = options(listing.product_summary.as_deref());
-    let alt = match (listing.item_title.as_deref().map(str::trim).filter(|s| !s.is_empty()), chips.is_empty()) {
-        (Some(title), false) => format!("{title}, {}", chips.join(", ")),
-        (Some(title), true) => title.to_owned(),
-        (None, false) => chips.join(", "),
-        (None, true) => t.page_marketplace_listing().to_owned(),
-    };
     let available = t.page_quantity_available(listing.visible_quantity).to_string();
     let detail = match limit(listing) {
         Some(limit) => format!("{available} | {limit}"),
@@ -731,13 +720,7 @@ fn ListingCard<'a>(
     let feedback = crate::accounts::feedback(&account.account_slug);
     html! {
         <li class={Listing}>
-            <img
-                class={Media}
-                src={&on_marketplace(DEFAULT_PRODUCT_IMAGE)}
-                alt={&alt}
-                loading={if index < 2 { "eager" } else { "lazy" }}
-                decoding="async"
-            >
+            <div class={Media}><MissingPicture caption={None} /></div>
             <div class={ListingBody}>
                 <div class={Inline}>
                     if chips.is_empty() {

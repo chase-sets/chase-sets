@@ -531,6 +531,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-channels-connection-health-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-connection-runner",
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-channels-connection-runner"
 version = "0.1.0"
 dependencies = [
@@ -1452,6 +1466,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-inventory-import-retention-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chrono",
+]
+
+[[package]]
 name = "chase-sets-inventory-item-ledger-runner"
 version = "0.1.0"
 dependencies = [
@@ -2119,6 +2141,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-platform-operations-cohort-sweep-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-event-core-postgres-read-model",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-platform-operations-gmv-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-platform-policy-projection-runner"
 version = "0.1.0"
 dependencies = [
@@ -2178,6 +2223,7 @@ dependencies = [
  "chase-sets-channel-market-evidence-erasure-runner",
  "chase-sets-channel-publication-facts-runner",
  "chase-sets-channel-tracking-writeback-runner",
+ "chase-sets-channels-connection-health-runner",
  "chase-sets-channels-connection-runner",
  "chase-sets-channels-desired-state-runner",
  "chase-sets-channels-ebay-setup-runner",
@@ -2246,6 +2292,7 @@ dependencies = [
  "chase-sets-inventory-fulfillment-workflow-runner",
  "chase-sets-inventory-hold-collision-runner",
  "chase-sets-inventory-hold-runner",
+ "chase-sets-inventory-import-retention-runner",
  "chase-sets-inventory-item-ledger-runner",
  "chase-sets-inventory-item-runner",
  "chase-sets-inventory-order-reservation-runner",
@@ -2299,6 +2346,8 @@ dependencies = [
  "chase-sets-payments-refund-runner",
  "chase-sets-payments-wallet-funding-runner",
  "chase-sets-platform-feedback-runner",
+ "chase-sets-platform-operations-cohort-sweep-runner",
+ "chase-sets-platform-operations-gmv-runner",
  "chase-sets-platform-policy-projection-runner",
  "chase-sets-platform-runtime",
  "chase-sets-pricing-catalog-input-runner",

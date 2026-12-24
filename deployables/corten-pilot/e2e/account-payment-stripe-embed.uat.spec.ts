@@ -211,9 +211,7 @@ test("confirms the embedded test card and waits for capture @stripe-embed-uat", 
         // Stripe success starts the pilot's processing UI. An immediate webhook
         // can already replace it with the captured view of this same payment.
         await expect(
-          entry
-            .getByText("The payment is being updated by the secure processor.", { exact: true })
-            .or(page.locator('[data-payment][data-status="captured"]')),
+          entry.locator("[data-payment-processing]").or(page.locator('[data-payment][data-status="captured"]')),
         ).toBeVisible({ timeout: embedTimeout });
         expect(new URL(page.url()).pathname === paymentPath).toBe(true);
       },

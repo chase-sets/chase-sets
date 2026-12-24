@@ -40,10 +40,6 @@ async function open(javaScriptEnabled, reducedMotion, theme, forcedColors = "non
       const art = new URL("./fixtures/" + url.pathname.split("/").pop(), import.meta.url);
       return route.fulfill({ path: fileURLToPath(art), contentType: "image/svg+xml" });
     }
-    if (url.href === "http://localhost:7753/fake-cdn/assets/product-image-placeholder.svg") {
-      const art = new URL("../marketplace/fake-cdn/assets/product-image-placeholder.svg", import.meta.url);
-      return route.fulfill({ path: fileURLToPath(art), contentType: "image/svg+xml" });
-    }
     if (
       url.origin === "http://localhost:7753" &&
       ["/fake-cdn/orbit.svg", "/fake-cdn/nebula.svg", "/fake-cdn/lunar.svg", "/fake-cdn/eclipse.svg"].includes(
@@ -173,6 +169,14 @@ async function swipe(page, target, dx, dy, inspectDrag, scripted = true) {
 async function checkCheckoutInset(page) {
   const cdp = await page.context().newCDPSession(page);
   const dock = page.getByRole("navigation", { name: "Marketplace", exact: true });
+  // A full-page capture stretches the viewport; measure once the navigation is back on the screen.
+  const foot = page.viewportSize().height;
+  await expect
+    .poll(async () => {
+      const box = await dock.boundingBox();
+      return box !== null && box.y + box.height <= foot;
+    })
+    .toBe(true);
   const before = await dock.boundingBox();
   await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom: 34 } });
   await expect.poll(async () => (await dock.boundingBox()).y).toBe(before.y - 34);
@@ -217,8 +221,29 @@ async function assertCheckoutRouteWidths(page) {
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
       `checkout route overflow at ${width}`,
     );
+    if (width < 768) assert.deepEqual(await wrappedNavLabels(page), [], `phone navigation labels wrap at ${width}`);
   }
   await page.setViewportSize(original);
+}
+
+/** The phone navigation's labels that do not fit on one line. */
+async function wrappedNavLabels(page) {
+  const entries = page.getByRole("navigation", { name: "Marketplace", exact: true }).locator("a, summary");
+  await expect(entries.filter({ hasText: "Purchases" })).toBeVisible();
+  return entries.evaluateAll((items) =>
+    items
+      .filter((item) =>
+        [item, ...item.querySelectorAll("*")]
+          .flatMap((element) => [...element.childNodes])
+          .filter((node) => node.nodeType === Node.TEXT_NODE && node.nodeValue.trim())
+          .some((node) => {
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            return range.getClientRects().length > 1;
+          }),
+      )
+      .map((item) => item.textContent.trim()),
+  );
 }
 
 async function assertCheckoutForcedColors(page, actionName) {
@@ -282,6 +307,16 @@ async function openWhileWaiting(page, path, press, name, theme) {
   await page.unroute(next);
 }
 
+// How many lines a control's own words take: one, unless a word broke to fit.
+const linesOf = (locator) =>
+  locator.evaluateAll((all) =>
+    all.map((el) => {
+      const text = document.createRange();
+      text.selectNodeContents(el);
+      return new Set([...text.getClientRects()].map((box) => Math.round(box.top))).size;
+    }),
+  );
+
 async function storefront(page, js, theme) {
   await visit(page, "/");
   await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
@@ -311,15 +346,14 @@ async function storefront(page, js, theme) {
     const first = await tiles.first().boundingBox();
     const second = await tiles.nth(1).boundingBox();
     assert(first && second && first.y === second.y && second.x > first.x, "shelf at " + width);
-    const lines = await tiles
-      .first()
-      .locator("p a")
-      .evaluate((link) => {
-        const text = document.createRange();
-        text.selectNodeContents(link);
-        return new Set([...text.getClientRects()].map((box) => Math.round(box.top))).size;
-      });
-    assert.equal(lines, 1, "a shelf tile's link stays on one line at " + width);
+    const heading = await page.getByRole("heading", { name: "New arrivals", exact: true }).boundingBox();
+    assert(Math.abs(first.x - heading.x) <= 1, "the shelf starts at its heading's edge at " + width);
+    const lines = await linesOf(tiles.locator("p a"));
+    assert.deepEqual(lines, [1, 1, 1], "a shelf tile's link stays on one line at " + width);
+    const rail = page.locator(".orientation-rail__orientation-rail");
+    const lead = await rail.getByRole("heading", { level: 2 }).boundingBox();
+    const choices = await rail.getByRole("list").boundingBox();
+    assert.equal(lead.y + lead.height <= choices.y, width < 1280, "the rail's heading leads its choices at " + width);
     if (js && (width === 390 || width === 1280)) await capture(page, width === 390 ? "catalog" : "catalog-wide", theme);
   }
   await trigger.click();
@@ -405,6 +439,9 @@ async function storefront(page, js, theme) {
   await page.waitForURL((url) => url.searchParams.get("q") === longQuery);
   await expect(words).toHaveValue(longQuery);
   await page.setViewportSize({ width: 320, height: 640 });
+  await visit(page, "/search?q=orbit");
+  const intents = await linesOf(page.locator(".search-page__intents > a"));
+  assert(intents.length >= 6 && intents.every((lines) => lines === 1), "Buy, Sell and Watch keep their words whole");
   await visit(page, "/search?q=one-print");
   const summary = "1 result in All Categories";
   await expect(page.locator(".search-page__summary")).toHaveText(summary);
@@ -508,7 +545,7 @@ async function itemDetail(page, js, theme, forcedColors = "none") {
   const dock = page.locator("#item-dock");
   await expect(detail).toHaveCount(1);
   await expect(title).toContainText("Charizard");
-  await expect(page.getByRole("heading", { name: "Market book", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Market activity", exact: true })).toBeVisible();
   await expect(page.locator("#similar-items")).toBeVisible();
   assert.equal(
     await page.evaluate(() => matchMedia("(forced-colors: active)").matches),
@@ -551,6 +588,17 @@ async function itemDetail(page, js, theme, forcedColors = "none") {
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
       "item detail overflow at " + width,
     );
+    // The best listing's card leads with its price, so the market is one row, not a second card.
+    const strip = page.locator("#market-summary");
+    const tops = await strip
+      .locator("#market-price, dt")
+      .evaluateAll((labels) => labels.map((label) => label.getBoundingClientRect().top));
+    assert(Math.max(...tops) - Math.min(...tops) < 4, "item detail market strip wraps at " + width + ": " + tops);
+    if (js && width === 320) {
+      await strip.evaluate((element) => element.scrollIntoView({ block: "center" }));
+      await capture(page, "item-market-small", theme);
+      await page.evaluate(() => scrollTo(0, 0));
+    }
     const controls = page.locator(
       '#item-dock a:visible, #item-dock button:visible, [aria-label="Choose market intent"] a:visible, .market-col button:visible',
     );
@@ -1236,7 +1284,7 @@ async function reviewMatches(js, theme) {
   await expect(submit).toBeInViewport({ ratio: 1 });
   await expect(sheet.getByText(/Adds current matches/)).toBeInViewport({ ratio: 1 });
   await expect(sheet.getByText("Luna plush", { exact: true })).toBeVisible();
-  await expect(sheet.getByText("Sealed / English", { exact: true })).toBeVisible();
+  await expect(sheet.getByText("Sealed · English", { exact: true })).toBeVisible();
   await expect(sheet.getByText("Medium", { exact: true })).toBeVisible();
   await expect(sheet.getByText("Qty 1", { exact: true })).toHaveCount(3);
   await expect(sheet.getByText("Catalog reference, not seller photos")).toBeVisible();

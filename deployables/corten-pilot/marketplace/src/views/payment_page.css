@@ -219,7 +219,7 @@
   background: var(--color-surface-2);
 }
 
-/* The summary: a label beside its amount, the payable total under a rule. */
+/* The summary: the total over a rule, then a label beside its amount for what is in it. */
 .summary-card {
   gap: var(--space-4);
 }
@@ -247,15 +247,13 @@
   overflow-wrap: anywhere;
 }
 .total {
-  padding-block-start: var(--space-2);
-  border-block-start: 1px solid var(--color-border);
+  padding-block-end: var(--space-2);
+  border-block-end: 1px solid var(--color-border);
 }
-.protections {
-  display: grid;
-  gap: var(--space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
+.breakdown > .total > * {
+  color: inherit;
+  font-size: 1.125rem;
+  font-weight: 600;
 }
 .aside {
   display: none;
@@ -338,7 +336,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* The event timeline: a dot per event in its tone. */
+/* The payment's history: a dot per event in its tone. */
 .timeline {
   list-style: none;
 }
@@ -365,6 +363,10 @@
 .step[data-tone="success"]::before {
   border-color: var(--color-success);
   background: var(--color-success);
+}
+.step[data-tone="warning"]::before {
+  border-color: var(--color-warning);
+  background: var(--color-warning);
 }
 .step[data-tone="danger"]::before {
   border-color: var(--color-danger);

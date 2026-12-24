@@ -228,6 +228,8 @@ const cortenPilotCheckPatterns = [
   /^\.github\/actions\/corten-pilot-check\//,
   boundedContextManifest,
   /^bounded-contexts\/discovery\/features\/item-detail\/domain\/rail-analytics-vocabulary\.json$/,
+  // The marketplace's option labels are tested against Catalog's list.
+  /^bounded-contexts\/catalog\/features\/dimensions\/api\/seed\.ts$/,
 ];
 // The source-context wake registry is a static aggregate over per-context
 // shard modules plus a shared entry builder. Every member of that file
@@ -278,6 +280,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/catalog/features/reference-data/read-model/reference-data-runner",
   "bounded-contexts/catalog/features/scope-registry/read-model/scope-registry-runner",
   "bounded-contexts/catalog/features/source-observations/read-model/source-observation-runner",
+  "bounded-contexts/channels/features/connection-health/api/connection-health-runner",
   "bounded-contexts/channels/features/connections/read-model/connection-runner",
   "bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner",
   "bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner",
@@ -354,6 +357,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner",
   "bounded-contexts/inventory/features/hold-collisions/read-model/hold-collision-runner",
   "bounded-contexts/inventory/features/holds/read-model/hold-runner",
+  "bounded-contexts/inventory/features/import-batches/api/import-retention-runner",
   "bounded-contexts/inventory/features/inventory-items/integrations/catalog/catalog-item-runner",
   "bounded-contexts/inventory/features/inventory-items/read-model/item-ledger-runner",
   "bounded-contexts/inventory/features/inventory-items/read-model/item-runner",
@@ -410,6 +414,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/payments/features/wallet-funding/read-model/wallet-funding-runner",
   "bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-interest-runner",
   "bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner",
+  "bounded-contexts/platform-operations/features/insights-dashboards/read-model/gmv-reconciliation-runner",
   "bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner",
   "bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner",
   "bounded-contexts/platform-operations/features/platform-feedback/read-model/platform-feedback-runner",
@@ -418,6 +423,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/platform-operations/features/support-requests/read-model/cleanup-locator-runner",
   "bounded-contexts/platform-operations/features/reported-content/read-model/reported-content-runner",
   "bounded-contexts/platform-operations/features/risk-alerts/read-model/risk-alert-runner",
+  "bounded-contexts/platform-operations/features/seller-compliance-cohorts/read-model/cohort-sweep-runner",
   "bounded-contexts/platform-operations/features/seller-compliance-sales/read-model/seller-compliance-sales-runner",
   "bounded-contexts/platform-operations/features/support-requests/integrations/source/affected-line-amount-runner",
   "bounded-contexts/platform-operations/features/support-requests/integrations/source/order-source-runner",

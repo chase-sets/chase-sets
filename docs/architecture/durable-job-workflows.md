@@ -101,6 +101,8 @@ External or cross-context calls inside a durable job need a checkpoint or renew 
 
 Retention belongs outside hot execution. Workers run the `durable-jobs.retention` scheduled runner, which prunes terminal durable job rows after the context retention window and removes orphaned staged Inventory import inputs. Retention must never remove staged inputs referenced by queued or running jobs. Event rows cascade from job deletion.
 
+The native projection host can run the same job, off unless `WORKER_NATIVE_JOBS` names `durable-jobs.retention` (see [Projection operations](../runbooks/projection-operations.md)). It runs each table's cleanup as a task in a transaction of its own (Inventory's two import ledgers are one task with two statements), so a failed one leaves the others to run, where the TypeScript job starts every context's cleanup at once. A statement may take 10 seconds, and no task starts once the pass has used 20. The next pass starts with a different task, so what one pass left is reached. A failed task leaves the run uncompleted, and the pass names it in the worker's log. `deployables/platform-worker/native/src/projections/durable_jobs.rs` lists the tables, which `deployables/platform-worker/__tests__/native-durable-job-retention.test.ts` holds to the contexts' own cleanup.
+
 Scheduled jobs can remain scheduled triggers, but a manual operator trigger should enqueue a durable job when it needs visible progress or provider durability.
 
 ## Current Durable Job Surfaces

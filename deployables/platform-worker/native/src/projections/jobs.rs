@@ -1,11 +1,15 @@
 //! The scheduled worker jobs the host can run natively, each on a socket of its
 //! own. A job is off unless the worker configures its socket together with its
-//! interval, whether its appends notify the wake relay, and the binding of the
+//! interval, whether its appends notify the wake relay, and the binding of every
 //! context it reads and writes.
+use crate::{durable_jobs, retention};
+use chase_sets_channels_connection_health_runner::postgres as connection_health;
 use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
 use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
 use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
 use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as seller_availability;
+use chase_sets_platform_operations_cohort_sweep_runner::postgres as cohorts;
+use chase_sets_platform_operations_gmv_runner::postgres as gmv;
 use chase_sets_pricing_forecast_ledger_runner::postgres as forecasts;
 use chase_sets_pricing_market_estimate_runner::postgres as market_estimates;
 use chase_sets_pricing_market_rollups_runner::postgres as market_rollups;
@@ -13,19 +17,21 @@ use chase_sets_pricing_repricing_evaluation_runner::postgres as evaluations;
 use chase_sets_pricing_repricing_signal_runner::postgres as repricing;
 use chase_sets_projection_runner::postgres::{
     Endpoint, Error,
-    job::{Job, JobPass, Schedule},
+    job::{Job, Schedule},
+    sweeps::Done,
 };
 use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
 use chase_sets_support_request_page_runner::postgres::deadlines as support;
 use std::{future::Future, pin::Pin};
 
-pub type Pass<'a> = Pin<Box<dyn Future<Output = Result<JobPass, Error>> + 'a>>;
+pub type Pass<'a> = Pin<Box<dyn Future<Output = Result<Done, Error>> + 'a>>;
 
-/// One registered job: its schedule, whose name is the incumbent runner's, its
-/// run verb, `<name>.run`, and its leased pass at an interval in milliseconds
-/// against its context and the control plane.
+/// One registered job: its schedule, whose name is the incumbent runner's, the
+/// contexts it opens beyond its own, its run verb, `<name>.run`, and its leased
+/// pass at an interval in milliseconds against its context and the control plane.
 pub struct HostedJob {
     pub schedule: Schedule,
+    pub further: &'static [&'static str],
     pub verb: &'static str,
     pub run: for<'a> fn(i32, Endpoint<'a>, Endpoint<'a>, &'a str) -> Pass<'a>,
 }
@@ -34,15 +40,34 @@ impl HostedJob {
     pub fn name(&self) -> &'static str {
         self.schedule.name
     }
+
+    /// Every context it works on, its schedule's first.
+    pub fn contexts(&self) -> impl Iterator<Item = &'static str> {
+        [self.schedule.target]
+            .into_iter()
+            .chain(self.further.iter().copied())
+    }
+}
+
+macro_rules! further {
+    ($runner:ident) => {
+        &[]
+    };
+    ($runner:ident $further:ident) => {
+        $runner::$further
+    };
 }
 
 macro_rules! jobs {
-    ($($name:literal => $runner:ident::$run:ident, $job:ident;)*) => {
+    ($($name:literal => $runner:ident::$run:ident, $job:ident $(, $further:ident)?;)*) => {
         pub const JOBS: &[HostedJob] = &[$(HostedJob {
-            schedule: <$runner::$job as Job>::SCHEDULE,
+            schedule: <$runner::$job>::SCHEDULE,
+            further: further!($runner $($further)?),
             verb: concat!($name, ".run"),
             run: |interval, target, control, owner| {
-                Box::pin($runner::$run(interval, target, control, owner))
+                Box::pin(async move {
+                    Ok($runner::$run(interval, target, control, owner).await?.into())
+                })
             },
         }),*];
     };
@@ -67,6 +92,11 @@ jobs! {
     "pricing.demand-curve-closer" => market_estimates::run_demand_curves, DemandCurves;
     "customer-feedback.attention-digest" => feedback::run_digest, AttentionDigest;
     "platform-operations.support-request-deadline-sweep" => support::run_deadlines, Deadlines;
+    "platform-operations.gmv-reconciliation" => gmv::run_gmv_reconciliation, GmvReconciliation, FURTHER;
+    "platform-operations.seller-compliance-cohort-sweep" => cohorts::run_cohort_sweep, CohortSweep;
+    "channels.connector-liveness-sweep" => connection_health::run_connector_liveness, ConnectorLiveness;
+    "retention-sweeps" => retention::run_retention_sweeps, RetentionSweeps, FURTHER;
+    "durable-jobs.retention" => durable_jobs::run_durable_jobs, DurableJobs, FURTHER;
 }
 
 /// The one job that addresses people also takes whom from the worker
@@ -102,11 +132,14 @@ pub fn interval(text: &str) -> Option<i32> {
 }
 
 /// Each registered job is well formed and named apart from the others, in its
-/// variables too. None works on the control plane.
+/// variables too, and names each further context once. None names the control
+/// plane, which every job has.
 pub fn registry_valid() -> bool {
     JOBS.iter().enumerate().all(|(i, job)| {
         job.schedule.valid()
-            && job.schedule.target != "control"
+            && job.contexts().enumerate().all(|(i, context)| {
+                context != "control" && !job.contexts().take(i).any(|other| other == context)
+            })
             && job.verb.strip_suffix(".run") == Some(job.name())
             && JOBS[..i]
                 .iter()

@@ -238,6 +238,11 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.delivery.estimate": "Delivery estimate",
   "checkout.features.sessions.ui.checkoutPage.delivery.estimate.summary":
     "{shippingOption}: {window}. {packageCount} package(s), {serviceLevel}.",
+  "checkout.features.sessions.ui.checkoutPage.delivery.expected": "Expected {window}",
+  "checkout.features.sessions.ui.checkoutPage.delivery.window": "{earliest} to {latest}",
+  "checkout.features.sessions.ui.checkoutPage.delivery.packagesOne": "{count} package",
+  "checkout.features.sessions.ui.checkoutPage.delivery.packagesOther": "{count} packages",
+  "checkout.features.sessions.ui.checkoutPage.delivery.signature": "Signature required",
   "checkout.features.sessions.ui.checkoutPage.delivery": "Delivery",
   "checkout.features.sessions.ui.checkoutPage.delivery.basis": "Delivery basis",
   "checkout.features.sessions.ui.checkoutPage.delivery.promise": "Delivery promise",
@@ -262,7 +267,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.country": "Country",
   "checkout.features.sessions.ui.checkoutPage.country.united.states": "United States",
   "checkout.features.sessions.ui.checkoutPage.destination.required.for.purchase.intent":
-    "Delivery address is required so sellers know where the offer would ship if accepted.",
+    "Add the address this would ship to if a seller accepts.",
   "checkout.features.sessions.ui.checkoutPage.destination.required.for.sales.tax":
     "Delivery address is required before shipping, tax, and final totals can be confirmed.",
   "checkout.features.sessions.ui.checkoutPage.eligible.orders.are.protected.through.payment":
@@ -273,16 +278,16 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.expedited": "Expedited",
   "checkout.features.sessions.ui.checkoutPage.fast.checkout.ready": "Fast checkout ready",
   "checkout.features.sessions.ui.checkoutPage.fast.checkout.ready.description":
-    "Using {addressLabel} with {paymentMethodCategory} pricing. Payment credentials stay on the secure payment step.",
+    "Shipping to {addressLabel}, paying by {paymentMethodCategory}. Check the total, then pay.",
   "checkout.features.sessions.ui.checkoutPage.saved.address.ready": "Saved address ready",
   "checkout.features.sessions.ui.checkoutPage.saved.address.ready.description":
-    "Using {addressLabel} for fulfillment, shipping, and tax preview. Choose payment before placing the order.",
-  "checkout.features.sessions.ui.checkoutPage.fulfillment.ready": "Fulfillment Ready",
-  "checkout.features.sessions.ui.checkoutPage.fulfillment.changed": "Fulfillment changed since your last preview",
+    "Shipping to {addressLabel}. Choose how to pay to finish.",
+  "checkout.features.sessions.ui.checkoutPage.fulfillment.ready": "Checked before you pay",
+  "checkout.features.sessions.ui.checkoutPage.fulfillment.changed": "Something changed since you last looked",
   "checkout.features.sessions.ui.checkoutPage.fulfillment.changed.description":
-    "Review the latest checkout preview before continuing.",
+    "Check the items, shipping and total before you continue.",
   "checkout.features.sessions.ui.checkoutPage.fulfillment.resolved.before.checkout":
-    "Cart review resolves fulfillment before checkout starts.",
+    "We confirm price and availability again before payment starts.",
   "checkout.features.sessions.ui.checkoutPage.items": "Items",
   "checkout.features.sessions.ui.checkoutPage.lines": "Lines",
   "checkout.features.sessions.ui.checkoutPage.marketplace.checkout.fee": "Checkout service fee",
@@ -294,20 +299,19 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.order.reference": "Order reference",
   "checkout.features.sessions.ui.checkoutPage.offer.submitted.after.review": "Offer submitted after review",
   "checkout.features.sessions.ui.checkoutPage.payment": "Payment",
-  "checkout.features.sessions.ui.checkoutPage.payment.section.description":
-    "Choose how the secure payment step should be prepared.",
+  "checkout.features.sessions.ui.checkoutPage.payment.section.description": "Choose how you want to pay.",
   "checkout.features.sessions.ui.checkoutPage.payment.method": "Payment method",
   "checkout.features.sessions.ui.checkoutPage.payable.total": "Payable total",
   "checkout.features.sessions.ui.checkoutPage.payment.ready": "Payment ready",
   "checkout.features.sessions.ui.checkoutPage.payment.ready.2": "Payment ready",
-  "checkout.features.sessions.ui.checkoutPage.payment.quote.required": "Review the latest payable total",
+  "checkout.features.sessions.ui.checkoutPage.payment.quote.required": "Check your updated total",
   "checkout.features.sessions.ui.checkoutPage.payment.quote.required.description":
-    "Payment does not start until fees, credits, and the final payable total are visible on this page.",
-  "checkout.features.sessions.ui.checkoutPage.payment.review.next": "Payment review comes next",
+    "Update totals to see the final amount, with fees and credits, before you pay.",
+  "checkout.features.sessions.ui.checkoutPage.payment.review.next": "You'll see the final total next",
   "checkout.features.sessions.ui.checkoutPage.payment.review.next.description":
-    "Review the latest total before payment starts.",
+    "Update totals to check the amount before you pay.",
   "checkout.features.sessions.ui.checkoutPage.payment.review.next.with.wallet":
-    "Up to {amount} {currency} wallet balance can be applied before payment starts.",
+    "Up to {amount} {currency} of your balance can go toward this order.",
   "checkout.features.sessions.ui.checkoutPage.wallet.unavailable": "Wallet balance is temporarily unavailable",
   "checkout.features.sessions.ui.checkoutPage.wallet.unavailable.description":
     "Retry to check your current wallet balance before starting payment. Your checkout details are saved.",
@@ -330,7 +334,7 @@ export const checkoutEnglishTranslations = {
     "{count} items were just reserved by another buyer. Review your buy cart for seller options.",
   "checkout.features.sessions.ui.checkoutPage.reserve.again": "Reserve again",
   "checkout.features.sessions.ui.checkoutPage.payment.starts.only.after.orders.are":
-    "Payment starts only after final checkout review.",
+    "Nothing is charged until you confirm the payment.",
   "checkout.features.sessions.ui.checkoutPage.guest.data.description":
     "Guest checkout contact and shipping details are used for this checkout, delivery, tax, security checks, and support. Card and wallet details stay in the secure payment step.",
   "checkout.features.sessions.ui.checkoutPage.platform.credit.only": "Platform credit only",
@@ -371,7 +375,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.purchase.intent.review.items.description":
     "Review the product and quantity that will become marketplace-wide demand after shipping is confirmed.",
   "checkout.features.sessions.ui.checkoutPage.purchase.intent.shipping.notice.description":
-    "Shipping is saved with the offer so sellers can evaluate fulfillment before accepting. No order, tax quote, or payment is created today.",
+    "Your address is saved with the offer so sellers can evaluate fulfillment before accepting. No order, tax quote, or payment is created today.",
   "checkout.features.sessions.ui.checkoutPage.purchase.intent.saved": "Offer saved",
   "checkout.features.sessions.ui.checkoutPage.purchases.have.been.created.and.payment":
     "Your order is ready for payment. Delivery and receipt updates appear after payment is complete.",
@@ -388,8 +392,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.reason.shipping.option": "shipping option",
   "checkout.features.sessions.ui.checkoutPage.review.latest.total": "Review latest total",
   "checkout.features.sessions.ui.checkoutPage.review.updated": "Review updated",
-  "checkout.features.sessions.ui.checkoutPage.review.updated.description":
-    "Your latest shipping, destination, and payment selections are reflected in this review.",
+  "checkout.features.sessions.ui.checkoutPage.review.updated.description": "The total now matches your latest choices.",
   "checkout.features.sessions.ui.checkoutPage.review.items": "Review Items",
   "checkout.features.sessions.ui.checkoutPage.review.buy.cart": "Review buy cart",
   "checkout.features.sessions.ui.checkoutPage.review.payment.total": "Review payment total",
@@ -410,18 +413,17 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.sellers.can.accept.purchase.intent.before.order":
     "Sellers can accept your offer before an order and payment are created.",
   "checkout.features.sessions.ui.checkoutPage.shipping": "Shipping",
-  "checkout.features.sessions.ui.checkoutPage.shipping.after.address": "Shipping updates after address",
+  "checkout.features.sessions.ui.checkoutPage.shipping.after.address": "Add an address to see delivery dates",
   "checkout.features.sessions.ui.checkoutPage.shipping.after.address.description":
-    "Enter a destination and update totals to review shipping, tax, and payment details.",
+    "Then update totals to see shipping and tax.",
   "checkout.features.sessions.ui.checkoutPage.shipping.method": "Shipping method",
-  "checkout.features.sessions.ui.checkoutPage.shipping.method.description":
-    "Choose the delivery speed for this checkout.",
+  "checkout.features.sessions.ui.checkoutPage.shipping.method.description": "Choose how fast you want it.",
   "checkout.features.sessions.ui.checkoutPage.ships.from": "Ships from",
   "checkout.features.sessions.ui.checkoutPage.shipping.option": "Shipping option",
   "checkout.features.sessions.ui.checkoutPage.shipping.preference.is.captured.before.order":
     "Shipping preference is captured before order creation.",
   "checkout.features.sessions.ui.checkoutPage.shipping.preference.is.captured.for.purchase.intent":
-    "Shipping preference is captured for seller acceptance.",
+    "Your address is saved with the offer. If a seller accepts, it ships with standard shipping.",
   "checkout.features.sessions.ui.checkoutPage.source": "Source",
   "checkout.features.sessions.ui.checkoutPage.standard": "Standard",
   "checkout.features.sessions.ui.checkoutPage.standard.insured": "Standard insured",
@@ -434,7 +436,7 @@ export const checkoutEnglishTranslations = {
     "Shipping, taxes, service charges, and available balance credits are reviewed before the secure payment step.",
   "checkout.features.sessions.ui.checkoutPage.totals.need.refresh": "Totals need refresh",
   "checkout.features.sessions.ui.checkoutPage.totals.need.refresh.description":
-    "Update totals to review the latest shipping, tax, fee, and payment details before payment starts.",
+    "Update totals to see the new shipping, tax and fees before you pay.",
   "checkout.features.sessions.ui.checkoutPage.total": "Total",
   "checkout.features.sessions.ui.checkoutPage.no.payment.today": "No payment today",
   "checkout.features.sessions.ui.checkoutPage.no.available.supply": "No available supply",
@@ -450,12 +452,14 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.not.applicable": "Not applicable",
   "checkout.features.sessions.ui.checkoutPage.calculated.before.payment": "Calculated before payment",
   "checkout.features.sessions.ui.checkoutPage.checkout.needs.cart.review": "Review your buy cart first",
-  "checkout.features.sessions.ui.checkoutPage.checkout.needs.cart.review.description":
-    "{count} item(s) changed fulfillment or availability. Resolve them in the cart before checkout continues.",
+  "checkout.features.sessions.ui.checkoutPage.checkout.needs.cart.review.itemsOne":
+    "{count} item is no longer available the way you added it. Fix it in your cart, then come back to check out.",
+  "checkout.features.sessions.ui.checkoutPage.checkout.needs.cart.review.itemsOther":
+    "{count} items are no longer available the way you added them. Fix them in your cart, then come back to check out.",
   "checkout.features.sessions.ui.checkoutPage.simple.checkout.description":
-    "Enter contact, delivery, shipping, and payment details before secure payment starts.",
+    "Fill in your details below. You'll see the full total before you pay.",
   "checkout.features.sessions.ui.checkoutPage.signed.in.checkout.description":
-    "Review saved checkout details, edit anything needed, and pay securely.",
+    "Check your saved details, change anything you need, then pay.",
   "checkout.features.sessions.ui.checkoutPage.update.totals": "Update totals",
   "checkout.features.sessions.ui.checkoutPage.all.transactions.secure": "All transactions are secure and encrypted.",
   "checkout.features.sessions.ui.checkoutPage.saved.checkout.details": "Checkout details",
@@ -468,16 +472,16 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.edit.payment": "Edit payment",
   "checkout.features.sessions.ui.checkoutPage.contact.row.supporting": "Receipt and delivery updates",
   "checkout.features.sessions.ui.checkoutPage.contact.row.supporting.phone": "Receipt and delivery updates / {phone}",
-  "checkout.features.sessions.ui.checkoutPage.saved.payment.row.supporting.fast": "Ready for secure one-step payment.",
+  "checkout.features.sessions.ui.checkoutPage.saved.payment.row.supporting.fast": "Ready to pay in one step.",
   "checkout.features.sessions.ui.checkoutPage.saved.payment.row.supporting.secure.step":
-    "Uses the secure payment step before authorization.",
+    "You'll confirm this payment on the next step.",
   "checkout.features.sessions.ui.checkoutPage.saved.payment.step.ready": "Saved payment ready",
   "checkout.features.sessions.ui.checkoutPage.saved.payment.step.ready.description":
-    "{addressLabel} and {paymentMethodCategory} are ready. This payment method still uses the secure payment step before authorization.",
+    "Shipping to {addressLabel}, paying by {paymentMethodCategory}. You'll confirm the payment on the next step.",
   "checkout.features.sessions.ui.checkoutPage.saved.payment": "Saved payment",
   "checkout.features.sessions.ui.checkoutPage.default.saved.payment.option": "{label} (default)",
   "checkout.features.sessions.ui.checkoutPage.shipping.saved.for.seller.acceptance":
-    "Shipping is saved for seller acceptance.",
+    "Your address is saved with your offer.",
   "checkout.features.sessions.ui.checkoutPage.your.cart.is.empty": "Your buy cart is empty",
   "checkout.features.sellList.api.route.sell.list.request.failed": "Sell List request failed.",
   "checkout.features.sellList.api.route.offer.match.not.found": "Offer match not found.",
@@ -493,13 +497,13 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.api.route.anonymous.request.rate.limited":
     "Too many anonymous Sell List requests. Wait a few minutes and try again.",
   "checkout.features.sellList.ui.sellListPage.add.selected.offers.or.products":
-    "Add selected offers or products from item pages before reviewing seller checkout.",
+    "Add selected offers or products from an item's page, then review and confirm the sale here.",
   "checkout.features.sellList.ui.sellListPage.browse.products": "Browse products",
   "checkout.features.sellList.ui.sellListPage.buyer": "Buyer",
   "checkout.features.sellList.ui.sellListPage.checkout": "Checkout",
   "checkout.features.sellList.ui.sellListPage.checkout.issue": "Sell List issue",
   "checkout.features.sellList.ui.sellListPage.choose.sale.action.before.checkout":
-    "Choose a ready offer or listing action before seller checkout.",
+    "Choose how to sell this item before you continue.",
   "checkout.features.sellList.ui.sellListPage.create.account": "Create account",
   "checkout.features.sellList.ui.sellListPage.create.listing": "Create listing",
   "checkout.features.sellList.ui.sellListPage.create.listing.for.remaining": "Create listing for remaining quantity",
@@ -512,12 +516,10 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.sellListPage.estimated.payout.summary": "Estimated payout uses {source}.",
   "checkout.features.sellList.ui.sellListPage.final.registered.payout": "Final registered payout",
   "checkout.features.sellList.ui.sellListPage.final.terms.source": "Final terms source",
-  "checkout.features.sellList.ui.sellListPage.expected.payout.before.checkout":
-    "Expected payout before seller checkout",
-  "checkout.features.sellList.ui.sellListPage.fallback.listing.ready.detail":
-    "Inventory and listing price are ready for the remaining quantity.",
+  "checkout.features.sellList.ui.sellListPage.expected.payout.before.checkout": "Estimated payout",
+  "checkout.features.sellList.ui.sellListPage.fallback.listing.ready.detail": "We'll list what the offers don't cover.",
   "checkout.features.sellList.ui.sellListPage.fallback.listing.form.ready.detail":
-    "Inventory is ready. Enter a listing price before continuing seller checkout.",
+    "Enter a listing price before you continue.",
   "checkout.features.sellList.ui.sellListPage.inventory": "Inventory",
   "checkout.features.sellList.ui.sellListPage.inventory.option.label": "{location} / {shipFrom} ({quantity})",
   "checkout.features.sellList.ui.sellListPage.inventory.required": "Inventory required",
@@ -525,14 +527,14 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.sellListPage.keep.selling": "Keep selling",
   "checkout.features.sellList.ui.sellListPage.keep.in.sell.list": "Keep in Sell List",
   "checkout.features.sellList.ui.sellListPage.keep.remaining.in.sell.list": "Keep remaining quantity in Sell List",
-  "checkout.features.sellList.ui.sellListPage.latest.confirmation.accepted.offers": "Accepted offers",
+  "checkout.features.sellList.ui.sellListPage.latest.confirmation.accepted.offers": "Offers accepted",
   "checkout.features.sellList.ui.sellListPage.latest.confirmation.action": "Action",
   "checkout.features.sellList.ui.sellListPage.latest.confirmation.line.outcomes": "Confirmed items",
   "checkout.features.sellList.ui.sellListPage.latest.confirmation.listings.published": "Listings published",
   "checkout.features.sellList.ui.sellListPage.latest.confirmation.notice.description":
     "Keep this reference while your sale, label, payout, and updates finish.",
   "checkout.features.sellList.ui.sellListPage.latest.confirmation.notice.title": "Seller confirmation saved",
-  "checkout.features.sellList.ui.sellListPage.latest.confirmation.open.support": "Open support",
+  "checkout.features.sellList.ui.sellListPage.latest.confirmation.open.support": "Get help",
   "checkout.features.sellList.ui.sellListPage.latest.confirmation.quantity": "Quantity",
   "checkout.features.sellList.ui.sellListPage.latest.confirmation.recorded": "Recorded",
   "checkout.features.sellList.ui.sellListPage.latest.confirmation.reference": "Confirmation",
@@ -559,7 +561,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.sellListPage.latest.confirmation.status.published.listing": "Published listing",
   "checkout.features.sellList.ui.sellListPage.latest.confirmation.status.skipped": "Skipped",
   "checkout.features.sellList.ui.sellListPage.latest.confirmation.support.references": "Support references",
-  "checkout.features.sellList.ui.sellListPage.latest.confirmation.title": "Latest seller confirmation",
+  "checkout.features.sellList.ui.sellListPage.latest.confirmation.title": "Your last confirmation",
   "checkout.features.sellList.ui.sellListPage.latest.confirmation.view.committed.sales": "View sales",
   "checkout.features.sellList.ui.sellListPage.latest.confirmation.view.sale.shipments": "View sale shipments",
   "checkout.features.sellList.ui.sellListPage.latest.confirmation.view.seller.activity": "View seller activity",
@@ -568,51 +570,56 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.sellListPage.listing.price.currency.code": "Listing price currency code",
   "checkout.features.sellList.ui.sellListPage.listing.price.currency.code.placeholder": "ISO 4217",
   "checkout.features.sellList.ui.sellListPage.matching.offers": "Matching offers",
-  "checkout.features.sellList.ui.sellListPage.marketplace.fee": "Marketplace fee",
+  "checkout.features.sellList.ui.sellListPage.marketplace.fee": "Sales fee, each",
   "checkout.features.sellList.ui.sellListPage.seller.terms": "Seller terms",
   "checkout.features.sellList.ui.sellListPage.offer.count.one": "{count} offer",
   "checkout.features.sellList.ui.sellListPage.offer.count.many": "{count} offers",
   "checkout.features.sellList.ui.sellListPage.seller.desk": "Seller Desk",
   "checkout.features.sellList.ui.sellListPage.offers.and.sell.list": "Offers & sell list",
-  "checkout.features.sellList.ui.sellListPage.estimated.net": "Estimated net {amount}",
-  "checkout.features.sellList.ui.sellListPage.best.offer.net": "Best offer net {amount}",
+  "checkout.features.sellList.ui.sellListPage.estimated.net": "Estimated payout {amount}",
+  "checkout.features.sellList.ui.sellListPage.best.offer.net": "Best offer pays {amount}",
   "checkout.features.sellList.ui.sellListPage.not.quoted.yet": "Not quoted yet",
-  "checkout.features.sellList.ui.sellListPage.expected.seller.payout.all.offers": "Expected seller payout (all offers)",
+  "checkout.features.sellList.ui.sellListPage.expected.seller.payout.all.offers": "Estimated payout (all offers)",
   "checkout.features.sellList.ui.sellListPage.expected.payout.all.offers.before.checkout":
-    "Expected payout from all offers before seller checkout",
+    "Estimated payout, all offers",
   "checkout.features.sellList.ui.sellListPage.card.summary": "Quantity {quantity} · Best offer {offer}",
+  "checkout.features.sellList.ui.sellListPage.best.offer": "Best offer, each",
   "checkout.features.sellList.ui.sellListPage.review.offers.and.terms": "Review offers and terms",
   "checkout.features.sellList.ui.sellListPage.review.item.offers.and.terms": "Review {item} offers and terms",
   "checkout.features.sellList.ui.sellListPage.item.offers.and.terms": "{item} offers and terms",
   "checkout.features.sellList.ui.sellListPage.drawer.description":
-    "Compare every current offer and seller term without leaving the Sell List.",
+    "Every current offer for this item and what each one pays.",
   "checkout.features.sellList.ui.sellListPage.select.offer": "Select {buyer} offer",
   "checkout.features.sellList.ui.sellListPage.offer.quantity": "Quantity {quantity}",
   "checkout.features.sellList.ui.sellListPage.offer.selected": "{count} offer selected",
   "checkout.features.sellList.ui.sellListPage.offers.selected": "{count} offers selected",
   "checkout.features.sellList.ui.sellListPage.accept.selected": "Accept selected",
   "checkout.features.sellList.ui.sellListPage.decline.selected": "Decline selected",
+  "checkout.features.sellList.ui.sellListPage.decline.selected.title": "Decline the offers you picked?",
+  "checkout.features.sellList.ui.sellListPage.decline.selected.description":
+    "They leave your Sell List and can't be accepted from here again.",
+  "checkout.features.sellList.ui.sellListPage.decline.selected.cancel": "Keep offers",
   "checkout.features.sellList.ui.sellListPage.clear.selection": "Clear selection",
   "checkout.features.sellList.ui.sellListPage.matching.offer.quantity": "{quantity} ready to accept",
   "checkout.features.sellList.ui.sellListPage.minimum.listing.price": "Minimum listing price",
   "checkout.features.sellList.ui.sellListPage.needs.refresh": "Needs refresh",
   "checkout.features.sellList.ui.sellListPage.needs.action": "Needs action",
   "checkout.features.sellList.ui.sellListPage.no.commitment.until.review":
-    "No seller commitment starts until this review is continued.",
+    "Nothing is sold or listed until you confirm on the next page.",
   "checkout.features.sellList.ui.sellListPage.no.ready.matching.offers": "No ready matching offers",
   "checkout.features.sellList.ui.sellListPage.no.smart.match.offers.available":
     "No ready Smart Match offers are available for this line.",
-  "checkout.features.sellList.ui.sellListPage.payout.readiness": "Payout readiness",
+  "checkout.features.sellList.ui.sellListPage.payout.readiness": "Payout setup",
   "checkout.features.sellList.ui.sellListPage.payout.setup.is.checked.before":
     "Payout setup and settlement readiness stay visible before accepting sale commitments.",
-  "checkout.features.sellList.ui.sellListPage.payout.setup.required": "Payout setup required",
+  "checkout.features.sellList.ui.sellListPage.payout.setup.required": "Payout setup needed",
   "checkout.features.sellList.ui.sellListPage.set.up.payouts": "Set up payouts",
   "checkout.features.sellList.ui.sellListPage.setup.required": "Setup required",
   "checkout.features.sellList.ui.sellListPage.payout.setup.required.description":
-    "Complete payout setup before accepting offers or creating fallback listings.",
-  "checkout.features.sellList.ui.sellListPage.offer.acceptance.unavailable": "Offer acceptance unavailable",
+    "Finish payout setup before you accept offers or list items.",
+  "checkout.features.sellList.ui.sellListPage.offer.acceptance.unavailable": "Set up payouts to continue",
   "checkout.features.sellList.ui.sellListPage.payout.blocks.acceptance":
-    "Offer acceptance is unavailable until payout setup is ready.",
+    "You can accept offers once your payout setup is ready.",
   "checkout.features.sellList.ui.sellListPage.payout.verification.pending": "Verification pending",
   "checkout.features.sellList.ui.sellListPage.payout.restricted": "Restricted",
   "checkout.features.sellList.ui.sellListPage.payout.pending.description": "Payout verification is pending.",
@@ -625,18 +632,18 @@ export const checkoutEnglishTranslations = {
     "Provide identity verification documents",
   "checkout.features.sellList.ui.sellListPage.payout.requirement.other": "Review additional payout setup requirements",
   "checkout.features.sellList.ui.sellListPage.payout.readiness.unavailable.description":
-    "Payout readiness could not be loaded. Refresh payout setup before accepting offers or creating fallback listings.",
+    "We couldn't check your payout setup. Open payout setup, then come back.",
   "checkout.features.sellList.ui.sellListPage.public.standard.offer.preview.ready.detail":
-    "Estimated payout is ready using current standard seller terms. Create an account to review final terms before committing.",
+    "Estimated with our standard fees. Create an account to see your final payout before you accept.",
   "checkout.features.sellList.ui.sellListPage.public.standard.terms.line1":
     "This estimate uses public standard seller terms because no seller account is attached yet.",
   "checkout.features.sellList.ui.sellListPage.public.standard.terms.line2":
     "After registration, Checkout refreshes seller-specific terms before any offer acceptance or sale commitment.",
   "checkout.features.sellList.ui.sellListPage.quantity": "Quantity",
   "checkout.features.sellList.ui.sellListPage.quote.time": "Quote time",
-  "checkout.features.sellList.ui.sellListPage.offer": "Offer",
+  "checkout.features.sellList.ui.sellListPage.offer": "Offer, each",
   "checkout.features.sellList.ui.sellListPage.offer.terms.need.refresh":
-    "Refresh this line before seller checkout so the offer terms are current.",
+    "This offer's terms are out of date. Refresh the page before you continue.",
   "checkout.features.sellList.ui.sellListPage.no.change": "No change",
   "checkout.features.sellList.ui.sellListPage.payout.change": "Payout change",
   "checkout.features.sellList.ui.sellListPage.registered.terms.line1":
@@ -646,11 +653,11 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.sellListPage.ready": "Ready",
   "checkout.features.sellList.ui.sellListPage.ready.for.seller.checkout": "Ready for seller checkout",
   "checkout.features.sellList.ui.sellListPage.ready.for.seller.checkout.description":
-    "Every item has a pre-checkout sale action and payout setup is ready. Offer acceptance is available.",
+    "Every item has a sale choice and your payout setup is ready. Review the offers and prices before you confirm.",
   "checkout.features.sellList.ui.sellListPage.review.sell.list": "Review Sell List",
   "checkout.features.sellList.ui.sellListPage.readiness.needs.action": "{count} need action",
   "checkout.features.sellList.ui.sellListPage.readiness.ready": "{count} ready",
-  "checkout.features.sellList.ui.sellListPage.remaining.quantity.action": "Remaining quantity action",
+  "checkout.features.sellList.ui.sellListPage.remaining.quantity.action": "If offers don't cover it all",
   "checkout.features.sellList.ui.sellListPage.remove": "Remove",
   "checkout.features.sellList.ui.sellListPage.registration.return.merge.issue.title": "Sell List needs review",
   "checkout.features.sellList.ui.sellListPage.registration.return.merged.description":
@@ -660,21 +667,22 @@ export const checkoutEnglishTranslations = {
     "Your account is ready. Review final seller terms, payout setup, and ship-from details before continuing.",
   "checkout.features.sellList.ui.sellListPage.registration.return.review.title": "Review final seller details",
   "checkout.features.sellList.ui.sellListPage.resolve.before.seller.checkout":
-    "Resolve {count} items before seller checkout starts. Offer acceptance is unavailable.",
+    "Fix {count} items to continue. No offers can be accepted until then.",
   "checkout.features.sellList.ui.sellListPage.resolve.one.before.seller.checkout":
-    "Resolve {count} item before seller checkout starts. Offer acceptance is unavailable.",
-  "checkout.features.sellList.ui.sellListPage.resolve.items": "Resolve items",
+    "Fix {count} item to continue. No offers can be accepted until then.",
+  "checkout.features.sellList.ui.sellListPage.resolve.items": "Fix items",
   "checkout.features.sellList.ui.sellListPage.review.items": "Review items",
-  "checkout.features.sellList.ui.sellListPage.expected.seller.payout": "Expected seller payout",
-  "checkout.features.sellList.ui.sellListPage.future.listing.gross": "Future listing gross",
+  "checkout.features.sellList.ui.sellListPage.expected.seller.payout": "Estimated payout",
+  "checkout.features.sellList.ui.sellListPage.payout.basis": "After sales fees, before shipping and order protection.",
+  "checkout.features.sellList.ui.sellListPage.future.listing.gross": "New listings, if they sell",
   "checkout.features.sellList.ui.sellListPage.estimated.sales.fees": "Estimated sales fees",
   "checkout.features.sellList.ui.sellListPage.account.gate.description":
-    "Your Sell List is saved on this device. Create an account before offer acceptance, listing publication, payout, or shipping label work starts.",
-  "checkout.features.sellList.ui.sellListPage.account.gate.title": "Create an account to continue seller checkout",
+    "Your Sell List is saved on this device. Create an account to accept offers, list items and get paid.",
+  "checkout.features.sellList.ui.sellListPage.account.gate.title": "Create an account to sell these",
   "checkout.features.sellList.ui.sellListPage.create.account.to.continue": "Create account to continue",
   "checkout.features.sellList.ui.sellListPage.simple.review.description":
-    "Review cards, payout readiness, and pre-checkout sale actions before seller checkout.",
-  "checkout.features.sellList.ui.sellListPage.sale.checkout.summary": "Sale checkout summary",
+    "Check each item and what it pays, then continue to confirm the sale.",
+  "checkout.features.sellList.ui.sellListPage.sale.checkout.summary": "Sale summary",
   "checkout.features.sellList.ui.sellListPage.sale.review.before.commitment":
     "Review sale value, payout readiness, and fulfillment before commitment.",
   "checkout.features.sellList.ui.sellListPage.saved.for.later.description":
@@ -713,7 +721,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.sellListPage.sell.list.update.pending.title": "Your Sell List is catching up",
   "checkout.features.sellList.ui.sellListPage.sell.list.update.refreshing": "Refreshing Sell List",
   "checkout.features.sellList.ui.sellListPage.sell.list.update.missing.title": "Sell List line not visible yet",
-  "checkout.features.sellList.ui.sellListPage.seller.net": "Seller net",
+  "checkout.features.sellList.ui.sellListPage.seller.net": "You get, each",
   "checkout.features.sellList.ui.sellListPage.ship.from.inventory": "Ship-from inventory",
   "checkout.features.sellList.ui.sellListPage.shipping.allowance": "Shipping allowance",
   "checkout.features.sellList.ui.sellListPage.sign.in": "Sign in",
@@ -723,7 +731,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.sellListPage.smart.match.ready.detail":
     "{count} ready Smart Match offer(s) can be used before seller checkout.",
   "checkout.features.sellList.ui.sellListPage.smart.match.seller.net": "Smart Match seller net",
-  "checkout.features.sellList.ui.sellListPage.some.items.need.action": "Some items need action",
+  "checkout.features.sellList.ui.sellListPage.some.items.need.action": "Some items need your attention",
   "checkout.features.sellList.ui.sellListPage.standard": "Standard",
   "checkout.features.sellList.ui.sellListPage.standard.estimate": "Standard estimate",
   "checkout.features.sellList.ui.sellListPage.standard.estimate.comparison": "Standard estimate comparison",
@@ -747,7 +755,7 @@ export const checkoutEnglishTranslations = {
     "Final registered payout is lower than the standard estimate. Review the difference before continuing.",
   "checkout.features.sellList.ui.sellListPage.just.now": "Just now",
   "checkout.features.sellList.ui.sellListPage.continue.to.seller.checkout": "Continue to seller checkout",
-  "checkout.features.sellList.ui.sellListPage.pre.checkout.action": "Pre-checkout action",
+  "checkout.features.sellList.ui.sellListPage.pre.checkout.action": "How to sell this",
   "checkout.features.sellList.ui.guestSellCheckoutPage.eyebrow": "Seller checkout",
   "checkout.features.sellList.ui.guestSellCheckoutPage.title": "Review sale checkout",
   "checkout.features.sellList.ui.guestSellCheckoutPage.description":
@@ -759,10 +767,9 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.guestSellCheckoutPage.fix.details": "Fix seller checkout details",
   "checkout.features.sellList.ui.guestSellCheckoutPage.standard": "Standard",
   "checkout.features.sellList.ui.guestSellCheckoutPage.summary.title": "Sale summary",
-  "checkout.features.sellList.ui.guestSellCheckoutPage.summary.subtitle": "{count} ready line(s)",
   "checkout.features.sellList.ui.guestSellCheckoutPage.summary.status": "Ready",
   "checkout.features.sellList.ui.guestSellCheckoutPage.summary.selected.offer": "Selected offer",
-  "checkout.features.sellList.ui.guestSellCheckoutPage.summary.product.line": "Product line",
+  "checkout.features.sellList.ui.guestSellCheckoutPage.summary.product.line": "Best offers or a new listing",
   "checkout.features.sellList.ui.guestSellCheckoutPage.summary.items": "Items",
   "checkout.features.sellList.ui.guestSellCheckoutPage.summary.lines": "Lines",
   "checkout.features.sellList.ui.guestSellCheckoutPage.summary.readiness": "Readiness",
@@ -770,9 +777,8 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.guestSellCheckoutPage.summary.needs.review": "Needs review",
   "checkout.features.sellList.ui.guestSellCheckoutPage.summary.estimated.payout": "Estimated payout",
   "checkout.features.sellList.ui.guestSellCheckoutPage.summary.reassurance":
-    "Offers, listings, labels, payout, notifications, and seller history wait until account setup is complete.",
+    "Nothing is sold or listed until your account is set up and you confirm.",
   "checkout.features.sellList.ui.guestSellCheckoutPage.mobile.summary": "Sale summary",
-  "checkout.features.sellList.ui.guestSellCheckoutPage.mobile.summary.collapsed": "{count} ready line(s)",
   "checkout.features.sellList.ui.guestSellCheckoutPage.sticky.context": "Final sale steps come after account setup.",
   "checkout.features.sellList.ui.guestSellCheckoutPage.contact.title": "Contact",
   "checkout.features.sellList.ui.guestSellCheckoutPage.contact.description":
@@ -820,7 +826,7 @@ export const checkoutEnglishTranslations = {
     "Add a selected offer or product before seller checkout.",
   "checkout.features.sellList.ui.guestSellCheckoutPage.recovery.readiness.required": "Review Sell List first",
   "checkout.features.sellList.ui.guestSellCheckoutPage.recovery.readiness.required.description":
-    "Seller checkout starts only from a current Sell List readiness snapshot.",
+    "Sales start from your Sell List. Check your items there, then continue.",
   "checkout.features.sellList.ui.guestSellCheckoutPage.recovery.readiness.stale": "Sell List changed",
   "checkout.features.sellList.ui.guestSellCheckoutPage.recovery.readiness.stale.description":
     "Refresh the Sell List review so payout and sale facts are current.",
@@ -845,10 +851,11 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.signedInSellCheckoutPage.edit.payout": "Edit payout",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.edit.label": "Edit label",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.summary.title": "Sale summary",
-  "checkout.features.sellList.ui.signedInSellCheckoutPage.summary.subtitle": "{count} ready line(s)",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.summary.countOne": "{count} item",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.summary.countOther": "{count} items",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.summary.status": "Ready",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.summary.selected.offer": "Selected offer",
-  "checkout.features.sellList.ui.signedInSellCheckoutPage.summary.product.line": "Product line",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.summary.product.line": "Best offers or a new listing",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.summary.items": "Items",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.summary.lines": "Lines",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.summary.readiness": "Readiness",
@@ -856,24 +863,25 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.signedInSellCheckoutPage.summary.needs.review": "Needs review",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.summary.estimated.payout": "Estimated payout",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.summary.reassurance":
-    "{quantity} item(s). Offers, listings, labels, payout, notifications, and seller history wait until you confirm.",
+    "Nothing is sold or listed until you confirm.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.view.committed.sales": "View sales",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.view.seller.activity": "View seller activity",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.mobile.summary": "Sale summary",
-  "checkout.features.sellList.ui.signedInSellCheckoutPage.mobile.summary.collapsed": "{count} ready line(s)",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.sticky.context":
     "Confirming accepts your selected offers and publishes any new listings.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.contact.title": "Contact",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.contact.description":
-    "Use the seller contact details attached to this sale review.",
+    "Where we send updates about this sale and its label.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.contact.supporting": "Sale and label updates",
-  "checkout.features.sellList.ui.signedInSellCheckoutPage.contact.supporting.phone": "Sale and label updates / {phone}",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.contact.supporting.phone": "Sale and label updates · {phone}",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.contact.missing": "Add your contact details",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.ship.from.missing": "Add your ship-from address",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.seller.name": "Seller name",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.email": "Email",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.phone": "Phone",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.ship.from.title": "Ship from",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.ship.from.description":
-    "Choose the saved address used for label and serviceability review.",
+    "The address you ship this sale from. Labels use it.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.saved.ship.from": "Saved ship-from address",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.enter.new.ship.from": "Enter a new ship-from address",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.default.ship.from.option": "{label} (default)",
@@ -893,22 +901,20 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.signedInSellCheckoutPage.payout.setup": "Update payout setup",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.payout.ready": "Saved payout setup",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.payout.ready.description":
-    "Ready for seller payout after sale verification.",
+    "Payouts from this sale go to your saved account.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.payout.needs.setup": "Payout setup needs attention",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.payout.needs.setup.description":
     "Resolve payout setup before the final sale step: {requirements}.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.payout.unavailable": "Payout setup unavailable",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.payout.unavailable.description":
     "Payout readiness could not be loaded. Refresh payout setup before seller checkout.",
-  "checkout.features.sellList.ui.signedInSellCheckoutPage.seller.readiness.title": "Seller readiness",
-  "checkout.features.sellList.ui.signedInSellCheckoutPage.seller.readiness.not.yet.assessed": "Not yet assessed",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.seller.readiness.detail":
     "We check your account and shipping choices when you confirm, before anything is sold.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.title": "Label",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.description":
-    "Choose how label preparation should be handled after review.",
+    "Choose how you want to get the shipping label.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.row.supporting":
-    "Label serviceability is checked before purchase.",
+    "We check that a label is available for your address before buying it.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.preference": "Label preference",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.prepaid": "Prepare a prepaid label",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.later": "Review label later",
@@ -916,7 +922,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.signedInSellCheckoutPage.terms.description":
     "Accepting an offer commits you to the sale, so check the quantities and payout first.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.terms.accept":
-    "I reviewed the final seller terms, payout, ship-from, and sale details",
+    "I checked the terms, payout, ship-from address and sale details",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.terms.accept.description":
     "When you confirm, we accept your selected offers and publish any new listings. Labels, payout and notifications follow.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.side.effect.boundary":
@@ -927,6 +933,11 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.listings.title": "Listings published",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.listings.description":
     "No offers were accepted. Your new listings pay when they sell.",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.both.description":
+    "The offers below are accepted and your new listings are published. Follow labels and payout from your sales.",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.none.title": "Nothing was sold or listed",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.none.description":
+    "No offers were accepted and no listings were published. Each item below says what happened.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.reference": "Confirmation reference",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.support.reference": "Support reference",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.sale.title": "What you confirmed",
@@ -949,7 +960,7 @@ export const checkoutEnglishTranslations = {
     "Add a selected offer or product before seller checkout.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.recovery.readiness.required": "Review Sell List first",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.recovery.readiness.required.description":
-    "Seller checkout starts only from a current Sell List readiness snapshot.",
+    "Sales start from your Sell List. Check your items there, then continue.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.recovery.readiness.stale": "Sell List changed",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.recovery.readiness.stale.description":
     "Refresh the Sell List review so payout and sale facts are current.",
@@ -1213,17 +1224,17 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.estimate": "Estimate",
   "checkout.features.sessions.ui.checkoutPage.checkout.steps": "Checkout steps",
   "checkout.features.sessions.ui.checkoutPage.step.contact": "Contact",
-  "checkout.features.sessions.ui.checkoutPage.step.contact.description": "Where receipts and updates go",
+  "checkout.features.sessions.ui.checkoutPage.step.contact.description": "Receipts and updates",
   "checkout.features.sessions.ui.checkoutPage.step.delivery": "Delivery",
   "checkout.features.sessions.ui.checkoutPage.step.delivery.description": "Where it ships",
   "checkout.features.sessions.ui.checkoutPage.step.shipping": "Shipping",
-  "checkout.features.sessions.ui.checkoutPage.step.shipping.description": "Speed and delivery estimate",
+  "checkout.features.sessions.ui.checkoutPage.step.shipping.description": "Delivery speed",
   "checkout.features.sessions.ui.checkoutPage.step.payment": "Payment",
   "checkout.features.sessions.ui.checkoutPage.step.payment.description": "How you pay",
   "checkout.features.sessions.ui.checkoutPage.step.review": "Review",
-  "checkout.features.sessions.ui.checkoutPage.step.review.description": "Confirm and pay",
+  "checkout.features.sessions.ui.checkoutPage.step.review.description": "Check and pay",
   "checkout.features.sessions.ui.checkoutPage.secure.payment.confirmed.caption":
-    "Final total confirmed before secure payment.",
+    "The payable total includes shipping, tax and fees.",
   "checkout.features.sessions.ui.checkoutPage.shipping.2": "Shipping",
   "checkout.features.sessions.ui.checkoutPage.company": "Company",
   "checkout.features.sessions.ui.checkoutPage.phone": "Phone",
@@ -1250,9 +1261,9 @@ export const checkoutEnglishTranslations = {
   "checkout.shell.cart.label": "Buy Cart",
   "checkout.sellList.attempt.confirming": "Confirming this Sell List action. Do not submit it again.",
   "checkout.sellList.attempt.ambiguous":
-    "This action could not be confirmed. Other actions are disabled. Explicitly retry the same action to resolve it.",
+    "This action could not be confirmed. Try it again to finish it. Nothing is done twice, and other changes wait until then.",
   "checkout.sellList.attempt.partial":
-    "This action completed only partly. Review each result before explicitly retrying.",
-  "checkout.sellList.attempt.failedSafe": "This action was refused without an unconfirmed write.",
-  "checkout.sellList.attempt.retry": "Retry the same action",
+    "This action completed only partly. Check each result, then try again to finish the rest.",
+  "checkout.sellList.attempt.failedSafe": "This action was refused. Nothing was changed.",
+  "checkout.sellList.attempt.retry": "Try this action again",
 } as const;

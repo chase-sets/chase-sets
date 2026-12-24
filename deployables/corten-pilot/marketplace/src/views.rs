@@ -73,6 +73,7 @@ mod payout_setup_page;
 mod pick_page;
 mod postage_page;
 mod pricing_health_page;
+mod product_options;
 mod recommendations_page;
 mod recovery;
 mod repricing_editor;
@@ -197,6 +198,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::brand_mark::BrandMark,
     platform::ui::stack::Stack,
     platform::ui::icon::Icon,
+    platform::ui::missing_picture::MissingPicture,
     Button,
     RecoveryState,
     platform::ui::orientation::OrientationRail,
@@ -407,8 +409,18 @@ pub const SUPPORT: &[Component] = &[
 pub const REPRICING: &[Component] = &[RepricingPage, repricing_page::handlers::COMPONENT, platform::ui::stats::Stats];
 /// The pricing recommendations (`/account/repricing`) and the kit's Stats for its signals.
 pub const RECOMMENDATIONS: &[Component] = &[RecommendationsPage, platform::ui::stats::Stats, EmptyState];
-/// Pricing health (`/account/desk/pricing-health`).
-pub const PRICING_HEALTH: &[Component] = &[PricingHealthPage];
+/// Pricing health (`/account/desk/pricing-health`) and the kit it is drawn with: a check's figures, the
+/// goals compared in a table, the question before a switch and the disclosures under them.
+pub const PRICING_HEALTH: &[Component] = &[
+    PricingHealthPage,
+    platform::ui::accordion::Accordion,
+    platform::ui::alert::Alert,
+    platform::ui::badge::Badge,
+    platform::ui::dialog::Dialog,
+    platform::ui::select::Select,
+    platform::ui::stats::Stats,
+    platform::ui::table::Table,
+];
 pub const CHANNELS: &[Component] = &[ChannelsPage, ListingDifferencesPage, EmptyState];
 /// Bulk reprice (`/account/bulk-reprice`) and the kit's Stats for its job's counts.
 pub const BULK_REPRICE: &[Component] = &[BulkRepricePage, platform::ui::stats::Stats];
@@ -485,9 +497,16 @@ pub struct Forms {
     pub draft: Option<(Which, Draft)>,
 }
 
-/// The picture an item shows when it has neither a picture nor a fallback of its own (catalog-seed's
-/// `defaultProductImageUrl`, which marketplace serves): game-neutral, not any game's card back.
+/// The address Catalog gives an item that has neither a picture nor a fallback of its own
+/// (catalog-seed's `defaultProductImageUrl`). Still served, for what already names it; the pages
+/// draw `MissingPicture` in its place.
 pub const DEFAULT_PRODUCT_IMAGE: &str = "/fake-cdn/assets/product-image-placeholder.svg";
+
+/// A product's picture on marketplace's origin, or none when the address is blank or stands for a
+/// picture that does not exist.
+pub fn product_picture(url: Option<&str>) -> Option<String> {
+    url.filter(|url| !url.trim().is_empty() && !url.ends_with(DEFAULT_PRODUCT_IMAGE)).map(on_marketplace)
+}
 
 /// A link to a marketplace page outside the pilot.
 pub fn marketplace(path: &str) -> Option<Uri> {

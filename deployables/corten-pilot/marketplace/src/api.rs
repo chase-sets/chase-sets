@@ -1256,7 +1256,6 @@ pub struct CompositeReview {
 pub struct SellListScreenReview {
     pub lines: std::collections::HashMap<String, SellListLineReview>,
     pub total_quantity: u64,
-    pub ready_line_count: u64,
     pub blocked_line_count: u64,
     pub can_continue: bool,
     pub payout_is_ready: bool,
@@ -2133,6 +2132,16 @@ pub struct SellerGroup {
     pub lines: Vec<PreviewLine>,
     #[serde(default)]
     pub delivery_estimate: DeliveryEstimate,
+    #[serde(default)]
+    pub postage_requirements: PostageRequirements,
+}
+
+/// What the seller's postage must include, of which the buyer needs to know one thing.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PostageRequirements {
+    #[serde(default)]
+    pub signature_required: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -2157,8 +2166,6 @@ pub struct DeliveryEstimate {
     pub latest_date: String,
     #[serde(default)]
     pub package_count: u64,
-    #[serde(default)]
-    pub service_level: String,
 }
 
 /// The authenticity check the preview offers, at its quoted fee.
@@ -8982,7 +8989,8 @@ pub struct AccountPayment {
     pub saved_checkout_instrument_id: Option<String>,
     pub source_context: Option<String>,
     pub source_reference_id: Option<String>,
-    /// `pending-confirmation`, `captured`, `failed`, `cancelled` or another (in progress).
+    /// `pending-confirmation`, `captured`, `failed`, `cancelled`, `refunded`, `partially-refunded`,
+    /// `disputed` or another (in progress).
     pub status: String,
     pub failure_code: Option<String>,
     pub failure_message: Option<String>,
@@ -8991,6 +8999,9 @@ pub struct AccountPayment {
     pub captured_at: Option<String>,
     pub failed_at: Option<String>,
     pub cancelled_at: Option<String>,
+    pub refunded_at: Option<String>,
+    pub refunded_amount: String,
+    pub disputed_at: Option<String>,
     pub provider_events: Vec<ProviderEvent>,
 }
 
@@ -10383,8 +10394,10 @@ pub struct HealthCandidate {
     /// What the apply confirmation shows and Apply goal sends back, as Pricing sent them.
     pub parameters: Option<serde_json::Map<String, serde_json::Value>>,
     pub currency_code: Option<String>,
-    pub floor: Option<serde_json::Value>,
+    pub floor: Option<RepricingFloor>,
     pub guardrails: Option<serde_json::Value>,
+    /// How many listings hit each of the policy's limits, by limit (`floor-binding`).
+    pub flags: BTreeMap<String, u64>,
 }
 
 /// What the page recommends (`Recommendation`).
@@ -10497,6 +10510,19 @@ pub trait PricingHealthCalls {
     /// Compute a verdict, or compare the goals, for `policy` (`compute` or `compare`).
     async fn pricing_health_command(&self, policy: &str, command: &str) -> Result<(), ApiError>;
     async fn apply_pricing_goal(&self, policy: &str, goal: &ApplyGoal) -> Result<GoalAnswer, ApiError>;
+}
+
+impl HealthCandidate {
+    /// Listings this goal would price below the seller's own floor. Pricing refuses to apply a goal
+    /// with any, or with any `below_market_limit` (`floor_binding_conflict`).
+    pub fn below_own_floor(&self) -> u64 {
+        self.flags.get("floor-binding").copied().unwrap_or(0)
+    }
+
+    /// Listings this goal would price below the limit Pricing takes from the market estimate.
+    pub fn below_market_limit(&self) -> u64 {
+        self.flags.get("evidence-floor-binding").copied().unwrap_or(0)
+    }
 }
 
 impl PricingHealthCalls for Caller<'_> {
