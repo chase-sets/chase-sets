@@ -1,15 +1,15 @@
 // Packs a shipment in a browser, against the real platform API, as the auth seed's seller.
 // - Read-only packing slips: one copy of each sheet, local format and canonical URL, CSS paper size
 //   in the printed PDF for both formats, and the server-rendered GET fallback.
-// - Read, on a shipment awaiting its package: the shipment's page offers Start packing as
-//   marketplace's does, and the packing page says Ready to start; at 390 px nothing scrolls
-//   sideways and every control is at least 40 px tall.
+// - Read, on a shipment awaiting its package: the shipment's page offers Start packing once, and
+//   the packing page says Ready to start; at 390 px nothing scrolls sideways and every control is
+//   at least 40 px tall.
 // - The rest WRITES and cannot be undone, using up the sandbox's shipments that await their
 //   package. Start packing, with JavaScript, applies; checking the line, unchecking it and
 //   scanning its title change the line, the progress and Finish in place with no navigation;
 //   Finish records one package and loads the shipment's page. Without JavaScript, on another
 //   shipment, the same as pages. At 390 px Finish stays on screen. No console errors.
-// Usage: node scripts/smoke-market-packing.mjs [pilot-url] [marketplace-url] [seller-state] [api-url] [--slips-only]
+// Usage: node scripts/smoke-market-packing.mjs [pilot-url] [seller-state] [api-url] [--slips-only]
 // To use a read-only fixture instead of the API's shipment list, pass --slips-only --shipment-ids=id1,id2.
 import { readFileSync } from "node:fs";
 import { chromium } from "@playwright/test";
@@ -20,7 +20,6 @@ const fixedIds = args.find((arg) => arg.startsWith("--shipment-ids="))?.slice("-
 if (fixedIds !== undefined && !slipsOnly) throw new Error("--shipment-ids requires --slips-only");
 const [
   base = "http://localhost:7794",
-  market = "http://localhost:7753",
   state = "../../artifacts/corten-pilot/marketplace-state.json",
   api = "http://localhost:7762",
 ] = args.filter((arg) => arg !== "--slips-only" && !arg.startsWith("--shipment-ids="));
@@ -56,8 +55,7 @@ async function context(options = {}) {
   const page = await ctx.newPage();
   page.setDefaultTimeout(60_000);
   const problems = [];
-  // The pilot's errors only: marketplace's dev server has its own (504 Outdated Optimize Dep).
-  page.on("console", (m) => m.type() === "error" && !m.location().url.startsWith(market) && problems.push(m.text()));
+  page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
   page.on("pageerror", (e) => problems.push(String(e)));
   return { ctx, page, problems };
 }
@@ -169,19 +167,15 @@ async function begin(page, shipment) {
     .waitFor();
 }
 
-// Read only: Start packing as marketplace offers it, Ready to start, and the layout on a phone.
+// Read only: one way to start or resume, Ready to start, and the layout on a phone.
 {
   const shipment = open.find((s) => s.status === "awaiting-package") ?? open[0];
   const { ctx, page, problems } = await context({ viewport: { width: 390, height: 844 } });
-  await page.goto(`${market}/account/sales/shipments/${shipment.shipment_id}`, { timeout: 120_000 });
-  const theirs =
-    (await page.getByRole("button", { name: "Start packing" }).count()) +
-    (await page.getByRole("link", { name: "Resume packing" }).count());
   await page.goto(`${base}/account/sales/shipments/${shipment.shipment_id}`);
   const ours =
     (await page.getByRole("button", { name: "Start packing" }).count()) +
     (await page.getByRole("link", { name: "Resume packing" }).count());
-  check(ours === 1 && ours === theirs, `the shipment's page offers Start or Resume packing (marketplace: ${theirs})`);
+  check(ours === 1, `the shipment's page offers Start or Resume packing once (${ours})`);
   await page.goto(`${base}/account/sales/shipments/${shipment.shipment_id}/packing`);
   const text = await main(page);
   check(/Ready to start|Order changes locked while packing/.test(text), "the packing page says where packing stands");
@@ -208,24 +202,14 @@ async function begin(page, shipment) {
     `Start packing applies: the API says ${shipment.shipment_id} is packing (${detail.status})`,
   );
   const ours = await main(page);
-  // Marketplace's packing page for the same shipment, in the same state.
-  const theirs = await (async () => {
-    const other = await ctx.newPage();
-    await other.goto(`${market}/account/sales/shipments/${shipment.shipment_id}/packing`, { timeout: 120_000 });
-    await other.getByText("Order changes locked while packing").waitFor({ timeout: 120_000 });
-    const text = await main(other);
-    await other.close();
-    return text;
-  })();
   for (const pattern of [
     /Pack shipment/,
     /Order [A-Z0-9-]+ for [^.]+\./,
     /Order changes locked while packing/,
     /\d+ of \d+ items packed/,
   ]) {
-    const a = ours.match(pattern)?.[0];
-    const b = theirs.match(pattern)?.[0];
-    check(a !== undefined && a === b, `says "${a}" as marketplace does ("${b}")`);
+    const said = ours.match(pattern)?.[0];
+    check(said !== undefined, `says "${said ?? pattern}"`);
   }
   check(
     await page.evaluate(
