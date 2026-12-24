@@ -491,6 +491,8 @@ const inheritedOwnerWaivers = Object.freeze({
   "scripts/browser-e2e-probe.test.mjs": "browser probe is not an inherited-owner dependent",
   "scripts/bundle-node-service.test.mjs": "bundle tests invoke the exported builder, not the guarded CLI",
   "scripts/change-scope.test.mjs": "change-scope fixtures do not spawn a guarded child",
+  "scripts/check-static.test.mjs":
+    "scope cases mention the managed Postgres guard only as an input path; spawned checks run a synthetic pnpm in a fixture",
   "scripts/check-structure/brand-foil-sites.test.mjs": "brand-foil checks do not spawn the guard",
   "scripts/check-structure/brand-mark-representations.test.mjs": "icon checks do not spawn the guard",
   "scripts/check-structure/browser-e2e-disclosure-guard.test.mjs": "disclosure fixture does not spawn the guard",
@@ -575,8 +577,8 @@ function classifyInheritedOwnerCandidates(
 test("every script test that reaches a real heavy-slot acquisition is a declared inherited-owner test", () => {
   const candidates = deriveInheritedOwnerCandidates();
   const classification = classifyInheritedOwnerCandidates(candidates);
-  // Discovery's parity scope test names the managed Postgres guard as a path.
-  assert.equal(candidates.length, 34);
+  // Discovery's parity scope test and the static check test name the managed Postgres guard as a path.
+  assert.equal(candidates.length, 35);
   assert.equal(inheritedOwnerScriptTests.length, 6);
   assert.deepEqual(classification, {
     unclassified: [],

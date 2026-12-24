@@ -1,0 +1,13 @@
+{
+  "dir": "bounded-contexts/channels/features/connection-health/api/connection-health-runner",
+  "holds": "The Channels connection health runner holds the connector liveness sweep's connection health, health observations and attention rows, and binds the job to the shared runner.",
+  "manifest": "53edfdf02f86b64bf2e26f5336f3975df68a5089dd7826a87c6b49f07699edc9",
+  "consumers": {
+    "examples/channels_connection_health_runner_parity.rs": "16655417b09882cd118d05581b2e7dde6e67cdf0eca65864e1a20b3c8f287c5a",
+    "src/health.rs": "44226d8367188b06f8be4d74676641d800cb5a25a72a612b50207dfcaa364381",
+    "src/lib.rs": "23518843fb2fd630868220082a26bc964ff9031e536958438174d3e33c4f84d7",
+    "src/liveness.rs": "e0a4a514107218debbd5066f6b4bce6a1b0378fb8a7d4115739843c60a2439ae",
+    "src/postgres.rs": "eaa18bf2a8ed0ffe773e103686290104ba2673738e2b920d4305d0601802def3",
+    "src/tests.rs": "63b344b9cf0bf6c564787d50545adfa44794e168c3f73571c02834a1f61957d4"
+  }
+}

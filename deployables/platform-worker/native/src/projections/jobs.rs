@@ -3,6 +3,7 @@
 //! interval, whether its appends notify the wake relay, and the binding of every
 //! context it reads and writes.
 use crate::{durable_jobs, retention};
+use chase_sets_channels_connection_health_runner::postgres as connection_health;
 use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
 use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
 use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
@@ -89,6 +90,7 @@ jobs! {
     "pricing.demand-curve-closer" => market_estimates::run_demand_curves, DemandCurves;
     "customer-feedback.attention-digest" => feedback::run_digest, AttentionDigest;
     "platform-operations.support-request-deadline-sweep" => support::run_deadlines, Deadlines;
+    "channels.connector-liveness-sweep" => connection_health::run_connector_liveness, ConnectorLiveness;
     "retention-sweeps" => retention::run_retention_sweeps, RetentionSweeps, FURTHER;
     "durable-jobs.retention" => durable_jobs::run_durable_jobs, DurableJobs, FURTHER;
 }
