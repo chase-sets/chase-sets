@@ -142,7 +142,7 @@ function incumbent(
       "platform-operations": platformOperations.createServices(createProjectionAwarePool(target), {}),
       // The month's total asks neither of its ports.
       pricing: pricingModule.createServices(createProjectionAwarePool(pricing), {
-        commercialTermsResolver: {} as never,
+        commercialTermsResolver: { resolveListingTerms: async () => null } as never,
         channelConnectionIdentityReader: { resolve: async () => null },
       }),
       settlement: settlementModule.createServices(createProjectionAwarePool(settlement), {}),
