@@ -337,7 +337,9 @@ async fn a_refusal_says_why_without_naming_the_account() {
             "invalid_argument",
             "accounts/[account] dataSources/[data-source] rejected [credential-secret]",
             Some("req_1"),
-            Some(json!([{ "reason": "bad account [account]", "7890": [1, null, "[data-source]"] }])),
+            Some(
+                json!([{ "reason": "bad account [account]", "7890": [1, null, "[data-source]"] }]),
+            ),
         ),
         (
             "404 Not Found",
@@ -513,16 +515,40 @@ fn a_product_has_only_what_its_payload_says() {
     for (field, value, name, expected) in [
         ("condition", json!("new"), "condition", json!("NEW")),
         ("condition", json!("refurbished"), "condition", json!(null)),
-        ("availability", json!("preorder"), "availability", json!("IN_STOCK")),
+        (
+            "availability",
+            json!("preorder"),
+            "availability",
+            json!("IN_STOCK"),
+        ),
         ("gtin", json!(""), "gtins", json!(null)),
         ("productType", json!(null), "productTypes", json!(null)),
-        ("identifierExists", json!(false), "identifierExists", json!(false)),
+        (
+            "identifierExists",
+            json!(false),
+            "identifierExists",
+            json!(false),
+        ),
         ("mpn", json!("BS-4"), "mpn", json!("BS-4")),
-        ("googleProductCategory", json!("6997"), "googleProductCategory", json!("6997")),
+        (
+            "googleProductCategory",
+            json!("6997"),
+            "googleProductCategory",
+            json!("6997"),
+        ),
         ("shipping", json!(null), "shipping", json!(null)),
-        ("shipping", json!({ "country": "US", "price": null }), "shipping", json!([{ "country": "US" }])),
+        (
+            "shipping",
+            json!({ "country": "US", "price": null }),
+            "shipping",
+            json!([{ "country": "US" }]),
+        ),
     ] {
-        assert_eq!(attribute(field, value.clone(), name), expected, "{field} {value}");
+        assert_eq!(
+            attribute(field, value.clone(), name),
+            expected,
+            "{field} {value}"
+        );
     }
     let free = json!({ "country": "US", "price": { "amount": "free", "currencyCode": "USD" } });
     let reason = "Invalid Google Merchant money amount: free".to_owned();
@@ -538,7 +564,10 @@ fn an_amount_is_told_in_millionths() {
         ("007.1", Some("7100000")),
         ("0.000001", Some("1")),
         (" 5 ", Some("5000000")),
-        ("98765432109876543210.12", Some("98765432109876543210120000")),
+        (
+            "98765432109876543210.12",
+            Some("98765432109876543210120000"),
+        ),
         ("", None),
         (".5", None),
         ("5.", None),
@@ -557,10 +586,19 @@ fn an_amount_is_told_in_millionths() {
 async fn a_token_is_asked_for_once_and_kept_until_shortly_before_it_ends() {
     let minutes = |minutes: u64| Duration::from_secs(minutes * 60);
     for (body, used_for) in [
-        (json!({ "access_token": "t", "expires_in": 3599 }), minutes(55) - Duration::from_secs(1)),
+        (
+            json!({ "access_token": "t", "expires_in": 3599 }),
+            minutes(55) - Duration::from_secs(1),
+        ),
         (json!({ "access_token": "t" }), minutes(55)),
-        (json!({ "access_token": "t", "expires_in": 300 }), Duration::ZERO),
-        (json!({ "access_token": "t", "expires_in": "soon" }), Duration::ZERO),
+        (
+            json!({ "access_token": "t", "expires_in": 300 }),
+            Duration::ZERO,
+        ),
+        (
+            json!({ "access_token": "t", "expires_in": "soon" }),
+            Duration::ZERO,
+        ),
     ] {
         let (merchant, sent) = stand_in(&[ok(body.clone())]).await;
         let traded = merchant.google.as_ref().unwrap().exchange("a.b-_.c").await;
@@ -570,7 +608,10 @@ async fn a_token_is_asked_for_once_and_kept_until_shortly_before_it_ends() {
             panic!("{} requests", sent.len())
         };
         assert!(head.starts_with("POST /token HTTP/1.1\r\n"));
-        assert_eq!(header(head, "content-type"), Some("application/x-www-form-urlencoded"));
+        assert_eq!(
+            header(head, "content-type"),
+            Some("application/x-www-form-urlencoded")
+        );
         assert_eq!(header(head, "authorization"), None);
         assert_eq!(
             form,
@@ -691,7 +732,10 @@ fn settings_and_credentials_no_request_can_carry_are_refused() {
         credential("AQIDBA==").to_string(),
         credential(&pem("\nAQIDBA==\n")).to_string(),
     ] {
-        assert!(Merchant::live(SETTINGS, &credential, None).is_none(), "{credential}");
+        assert!(
+            Merchant::live(SETTINGS, &credential, None).is_none(),
+            "{credential}"
+        );
     }
     for mode in [Mode::DryRun, Mode::Live] {
         assert_eq!(Mode::named(mode.name()), Some(mode));
