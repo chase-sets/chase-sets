@@ -392,14 +392,23 @@ export const channelsEnglishTranslations = {
   "channels.manualSync.coverage.dark": "Chase Sets can't see your TCGplayer sales",
   "channels.manualSync.coverage.live": "The Chase Sets extension is connected",
   "channels.manualSync.coverage.live.description":
-    "It can send your TCGplayer sales to Chase Sets. Listings already paused for a manual sync stay paused.",
+    "Your TCGplayer sales reach Chase Sets on their own, so downloading a file doesn't pause your listings.",
   "channels.manualSync.coverage.revoked.description":
     "The Chase Sets extension is no longer connected. Connect it again so your TCGplayer sales can reach Chase Sets.",
   "channels.manualSync.coverage.unsupported.description": "This channel doesn't send its sales to Chase Sets.",
   "channels.manualSync.coverage.failing.description":
     "The connection to your Chase Sets extension isn't working. Check it before you continue.",
-  "channels.manualSync.coverage.dark.description":
-    "No Chase Sets extension is connected. Downloading a file pauses its listings here so the same item can't sell twice. They stay paused after you upload the file, until you put them back on sale from your listings.",
+  "channels.manualSync.coverage.dark.description": "No Chase Sets extension is connected.",
+  "channels.manualSync.coverage.dark.pausing":
+    "Downloading a file pauses its listings here so the same item can't sell twice. When the sync is over, put them back on sale from this page.",
+  "channels.manualSync.paused.badge": "Listings paused",
+  "channels.manualSync.paused.title": "Some listings are still paused",
+  "channels.manualSync.paused.description":
+    "A manual sync paused them so the same item can't sell twice. Take anything that sold on TCGplayer out of your stock first, then put them back on sale.",
+  "channels.manualSync.paused.returning":
+    "A manual sync paused them so the same item can't sell twice. Your TCGplayer sales reach Chase Sets again, so they go back on sale on their own in a few minutes. You can also do it now.",
+  "channels.manualSync.paused.failed.title": "We couldn't put every listing back on sale",
+  "channels.manualSync.paused.failed.description": "Wait a moment, then try again.",
   "channels.manualSync.state.none": "Nothing in progress",
   "channels.manualSync.state.composed": "Ready to download",
   "channels.manualSync.state.claimed": "File downloaded",
@@ -411,9 +420,8 @@ export const channelsEnglishTranslations = {
   "channels.manualSync.state.stale-basis": "Out of date",
   "channels.manualSync.state.abandoned": "Ended without an upload",
   "channels.manualSync.recovery.badge": "Needs a check",
-  "channels.manualSync.recovery.title": "Some listings may still be paused",
-  "channels.manualSync.recovery.description":
-    "We couldn't finish pausing or resuming every listing in this sync. Check your listings before you rely on them being for sale.",
+  "channels.manualSync.recovery.title": "We couldn't pause every listing in this file",
+  "channels.manualSync.recovery.description": "The file can be downloaded once every listing in it is paused.",
   "channels.manualSync.recovery.retry": "Finish pausing them, then your file is ready to download.",
   "channels.manualSync.metric.requested": "Listings with changes",
   "channels.manualSync.metric.composed": "Listings in the file",
@@ -424,6 +432,8 @@ export const channelsEnglishTranslations = {
   "channels.manualSync.lease.uploadAttemptedAt": "Uploaded",
   "channels.manualSync.action.compose": "Prepare the file",
   "channels.manualSync.action.download": "Pause listings and download the file",
+  "channels.manualSync.action.download.live": "Download the file",
+  "channels.manualSync.action.resumeListings": "Put listings back on sale",
   "channels.manualSync.action.retryClamp": "Finish pausing listings",
   "channels.manualSync.action.uploadAttempt": "I uploaded the file",
   "channels.manualSync.action.cancel": "I cancelled the upload at TCGplayer",
@@ -471,7 +481,7 @@ export const channelsEnglishTranslations = {
   "channels.manualSync.file.choose": "or choose a CSV from your device",
   "channels.manualSync.attention.ready": "A manual sync is ready to download",
   "channels.manualSync.attention.unknown": "We don't know whether your last manual sync was applied",
-  "channels.manualSync.attention.recovery": "Some listings may still be paused after a manual sync",
+  "channels.manualSync.attention.recovery": "Some listings still need pausing for your manual sync",
   "channels.manualSync.attention.action": "Open manual sync",
   "channels.manualSync.attention.source": "Channel sync",
   "channels.connector.title": "Connector pairing",

@@ -47,7 +47,7 @@ describe("channels-manual-sync-design-system", () => {
     });
     expect(markup).toContain("The Chase Sets extension is connected");
     expect(markup).not.toContain("see your TCGplayer sales");
-    expect(markup).toContain("Some listings may still be paused");
+    expect(markup).toContain("We couldn&#x27;t pause every listing in this file");
     expect(markup).toContain("Finish pausing listings");
     expect(markup).not.toContain("Pause listings and download the file");
   });
@@ -187,7 +187,7 @@ describe("channels-manual-sync-design-system", () => {
     expect(readyMarkup).toContain('action="/account/channels/connection-tcg/manual-sync/download"');
     expect(readyMarkup).not.toContain('data-testid="manual-sync-recovery"');
     expect(recoveryMarkup).toContain('data-testid="manual-sync-recovery"');
-    expect(recoveryMarkup).toContain("Some listings may still be paused");
+    expect(recoveryMarkup).toContain("We couldn&#x27;t pause every listing in this file");
     expect(recoveryMarkup).toContain("Finish pausing listings");
     expect(recoveryMarkup).not.toContain("Ready to download");
     expect(recoveryMarkup).not.toContain("Pause listings and download the file");
