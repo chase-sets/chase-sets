@@ -1539,7 +1539,7 @@
     "error_invitation": "You need an invitation to create an account.",
     "error_temporary_email": "Use a permanent email address. We don't accept temporary ones.",
     "error_closed": "We can't create accounts right now. Try again in a moment.",
-    "error_too_many": "Too many attempts. Wait a while, then try again.",
+    "error_limited": "Too many attempts. Wait a while, then try again.",
     "error_failed": "Something went wrong. Check what you entered and try again.",
     "social_unsupported": "That sign-in service isn't available here. Use another way to sign in.",
     "social_unreachable": "We couldn't reach that service. Try again, or use another way to sign in.",

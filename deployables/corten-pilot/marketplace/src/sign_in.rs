@@ -265,7 +265,7 @@ pub(crate) fn refusal(p: Pilot, intent: &str, error: &ApiError) -> (StatusCode, 
         Refusal::InvitationRequired => p.sign_in_error_invitation(),
         Refusal::DisposableEmail => p.sign_in_error_temporary_email(),
         Refusal::ConsentUnavailable => p.sign_in_error_closed(),
-        Refusal::RateLimited => p.sign_in_error_too_many(),
+        Refusal::RateLimited => p.sign_in_error_limited(),
         Refusal::Failed => p.sign_in_error_failed(),
     };
     (refused.status(), message.to_owned())

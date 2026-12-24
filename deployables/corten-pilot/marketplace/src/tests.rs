@@ -25452,14 +25452,14 @@ async fn set_default_and_remove_go_to_the_page_read_after_their_receipt() {
 
     let (status, _, html) = pilot.send(get(&to, Some("payer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
+    let read = payment_method_calls(&pilot).into_iter().rfind(|c| c.method == Method::GET).unwrap();
+    assert!(read.headers.contains_key("chase-sets-read-after-write"), "the read waits for the change");
     // The stand-in still answers with the old default, as a read that has not caught up does.
     assert!(html.contains("Your change was saved. It can take a moment to show here."), "{html}");
     let (_, _, html) = pilot.send(get(&format!("{PAYMENT_METHODS}?done=default:spm_card"), Some("payer"))).await;
     assert!(html.contains("Your default payment method was changed."), "{html}");
     let (_, _, html) = pilot.send(get(&format!("{PAYMENT_METHODS}?done=remove:spm_gone"), Some("payer"))).await;
     assert!(html.contains("The payment method was removed."), "{html}");
-    let read = payment_method_calls(&pilot).into_iter().rfind(|c| c.method == Method::GET).unwrap();
-    assert!(read.headers.contains_key("chase-sets-read-after-write"), "the read waits for the change");
 
     // With the runtime, the redirect is its own answer.
     let (status, headers, _) = pilot.send(post(PAYMENT_METHODS, "payer", &method_form("remove", "spm_card", PM_OK), true)).await;
