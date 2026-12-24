@@ -119,12 +119,13 @@ Ordering is total and deterministic:
 1. **Severity** — `critical` > `warning` > `info`.
 2. **Deadline** — dated items ahead of undated; soonest `dueAt` first.
 3. **Source priority** — ship-by deadlines and blocked money outrank stale listings, the
-   policy this blueprint mandates (`fulfillment-ship-by` > `settlement-blocked-payout` >
-   `dispute-response` > `inventory-resolution` > `offer-response` > `listing-action`).
+   policy this blueprint mandates (`fulfillment-ship-by` > `fulfillment-channel-orders` >
+   `settlement-blocked-payout` > `dispute-response` > `inventory-resolution` > `offer-response` >
+   `listing-action`).
 4. **Age** — oldest `observedAt` first, then a stable id tiebreak.
 
-Six sources feed the queue: fulfillment ship-by, blocked payouts, import resolution, offer
-responses, listing actions, and — gated on the support dispute domain chain — dispute
+These sources feed the queue: fulfillment ship-by, TCGplayer and eBay orders, blocked payouts,
+import resolution, offer responses, listing actions, and — gated on the support dispute domain chain — dispute
 responses. Each source is independently testable and independently degradable: one failing
 source degrades with a visible marker rather than blanking the queue (the aggregation slice
 owns that behavior).
