@@ -184,6 +184,65 @@ describe("Settlement payout summary", () => {
     expect(summary.blocked_payouts.map((row) => [row.payout_id, row.block_reason])).toEqual([["blocked", blockReason]]);
   });
 
+  describe("a failed payout the seller has nothing left to do about", () => {
+    const now = "2026-10-28T12:00:00.000Z";
+    const failed = (overrides: Partial<SettlementPayoutRow>) =>
+      payout({ payout_id: "failed", status: "failed", failed_at: "2026-10-20T11:00:00.000Z", ...overrides });
+    const blockedIds = (items: readonly SettlementPayoutRow[]) =>
+      buildPayoutSummary({
+        items,
+        total: items.length,
+        completeness: { kind: "complete", total: items.length },
+        availability: buildPayoutAvailability({ wallet, readiness, canRequestPayouts: true }),
+        evaluatedAt: now,
+      }).blocked_payouts.map((row) => row.payout_id);
+
+    it("leaves the blocked payouts once its money is back and its pause is over", () => {
+      expect(blockedIds([failed({ money_returned: true, request_pause_ends_at: "2026-10-27T11:00:00.000Z" })])).toEqual(
+        [],
+      );
+      expect(blockedIds([failed({ money_returned: true, request_pause_ends_at: now })])).toEqual([]);
+    });
+
+    it("stays while its pause runs, even with the money back", () => {
+      expect(blockedIds([failed({ money_returned: true, request_pause_ends_at: "2026-10-28T12:00:00.001Z" })])).toEqual(
+        ["failed"],
+      );
+    });
+
+    it("stays while the wallet still holds its money, however old it is", () => {
+      expect(
+        blockedIds([failed({ money_returned: false, request_pause_ends_at: "2026-01-08T11:00:00.000Z" })]),
+      ).toEqual(["failed"]);
+    });
+
+    it("stays when the read does not say whether the money is back or when the pause ends", () => {
+      expect(blockedIds([failed({})])).toEqual(["failed"]);
+      expect(blockedIds([failed({ money_returned: true })])).toEqual(["failed"]);
+      expect(blockedIds([failed({ money_returned: true, request_pause_ends_at: null })])).toEqual(["failed"]);
+      expect(blockedIds([failed({ money_returned: true, request_pause_ends_at: "not a time" })])).toEqual(["failed"]);
+    });
+
+    it("leaves payouts that can still move where they are", () => {
+      const items = [
+        failed({ money_returned: true, request_pause_ends_at: "2026-10-27T11:00:00.000Z" }),
+        payout({ payout_id: "stale", updated_at: "2026-10-28T11:00:00.000Z" }),
+        payout({ payout_id: "missing-provider", status: "in-transit", updated_at: "2026-10-28T11:30:00.000Z" }),
+      ];
+      expect(blockedIds(items)).toEqual(["stale", "missing-provider"]);
+    });
+
+    it("asks the read model for both facts with the summary rows", async () => {
+      const query = vi.fn(async (sql: string) =>
+        sql.includes("COUNT(*)") ? { rows: [{ count: "0" }] } : { rows: [] },
+      );
+      await listPayoutSummaryRows({ query } as never, "acct-1");
+      const itemsSql = query.mock.calls.map(([sql]) => sql).find((sql) => !sql.includes("COUNT(*)")) ?? "";
+      expect(itemsSql).toContain("AS money_returned");
+      expect(itemsSql).toContain("AS request_pause_ends_at");
+    });
+  });
+
   it.each([
     ["not-ready", { ...readiness, status: "pending", provider_reference: null }, wallet, ["payout-setup-incomplete"]],
     ["missing updated_at", { ...readiness, updated_at: null }, wallet, ["payout-setup-refresh-required"]],

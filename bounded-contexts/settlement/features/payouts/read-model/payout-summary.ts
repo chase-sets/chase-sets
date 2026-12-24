@@ -93,12 +93,23 @@ function failedReason(row: SettlementPayoutRow) {
   return row.failure_reason ?? row.provider_failure_code ?? "recent-payout-failure";
 }
 
+/**
+ * A failed payout has nothing left for the seller once its money is back in the wallet and the pause it put on new
+ * requests is over. One read without those facts stays listed.
+ */
+function failedPayoutIsSettledForSeller(payout: SettlementPayoutRow, now: string) {
+  if (payout.money_returned !== true) return false;
+  const pauseEndsAt = Date.parse(payout.request_pause_ends_at ?? "");
+  return Number.isFinite(pauseEndsAt) && Date.parse(now) >= pauseEndsAt;
+}
+
 export function selectBlockedPayoutSummaryRows(
   payouts: readonly SettlementPayoutRow[],
   now: string,
 ): readonly PayoutSummaryBlockedPayout[] {
   return payouts.flatMap((payout): readonly PayoutSummaryBlockedPayout[] => {
     if (payout.status === "failed") {
+      if (failedPayoutIsSettledForSeller(payout, now)) return [];
       return [
         {
           payout_id: payout.payout_id,

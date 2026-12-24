@@ -34,6 +34,10 @@ export type SettlementPayoutRow = Readonly<{
   /** Settlement-owned operations signals returned by reconciliation reads. */
   operations_state?: "retry-queued" | "needs-provider-reference" | "ready-to-reconcile" | "review";
   operations_severity?: "critical" | "warning" | "normal";
+  /** Summary reads only: whether a failed payout's money is back in the wallet. */
+  money_returned?: boolean;
+  /** Summary reads only: when the pause a failed payout puts on new requests ends. */
+  request_pause_ends_at?: string | null;
 }>;
 
 export type SettlementPayoutRiskSummaryRow = Readonly<{
@@ -85,8 +89,7 @@ export type SettlementReconciliationRunRow = Readonly<{
   completed_at: string;
 }>;
 
-const payoutSelect = `
-  SELECT
+const payoutColumns = `
     payout_id,
     account_id,
     amount::text AS amount,
@@ -113,7 +116,34 @@ const payoutSelect = `
     last_reconciled_at,
     retry_count,
     next_retry_at,
-    retry_reason
+    retry_reason`;
+
+const payoutSelect = `
+  SELECT${payoutColumns}
+  FROM settlement_payout_pages
+`;
+
+/** How long a failed payout pauses new requests. */
+const failedPayoutPause = "INTERVAL '7 days'";
+
+/** What the wallet still holds of a payout: its debits less the credits that returned them. */
+const payoutWalletHolding = `(
+      SELECT COALESCE(SUM(CASE entry.direction WHEN 'debit' THEN entry.amount ELSE -entry.amount END), 0)
+      FROM settlement_ledger_entry_pages entry
+      WHERE entry.payout_id = settlement_payout_pages.payout_id
+    )`;
+
+/**
+ * The summary's rows. A failed payout also says whether its money is back in the wallet and when the pause it puts
+ * on new requests ends, so the summary can stop pointing the seller at it.
+ */
+const payoutSummarySelect = `
+  SELECT${payoutColumns},
+    (status = 'failed' AND 0 >= ${payoutWalletHolding}) AS money_returned,
+    CASE
+      WHEN status = 'failed'
+      THEN to_char((updated_at + ${failedPayoutPause}) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+    END AS request_pause_ends_at
   FROM settlement_payout_pages
 `;
 
@@ -170,7 +200,7 @@ export async function listPayoutSummaryRows(
       [accountId],
     ),
     db.query<SettlementPayoutRow>(
-      `${payoutSelect}
+      `${payoutSummarySelect}
        WHERE account_id = $1
          AND status IN ('requested', 'in-transit', 'failed')
        ORDER BY settlement_payout_pages.updated_at DESC, payout_id DESC
@@ -236,11 +266,7 @@ export async function getPayoutByProviderOperationReference(
 const unsettledFailedPayout = `(
   status = 'failed'
   AND (
-    0 < (
-      SELECT COALESCE(SUM(CASE entry.direction WHEN 'debit' THEN entry.amount ELSE -entry.amount END), 0)
-      FROM settlement_ledger_entry_pages entry
-      WHERE entry.payout_id = settlement_payout_pages.payout_id
-    )
+    0 < ${payoutWalletHolding}
     OR (
       (
         provider_transfer_reference IS NOT NULL
@@ -414,14 +440,14 @@ export async function getAccountPayoutRiskSummary(
     `SELECT
        COUNT(*) FILTER (
          WHERE status = 'failed'
-           AND updated_at > NOW() - INTERVAL '7 days'
+           AND updated_at > NOW() - ${failedPayoutPause}
        )::text AS failed_payout_count,
        to_char(
          (
            MAX(updated_at) FILTER (
              WHERE status = 'failed'
-               AND updated_at > NOW() - INTERVAL '7 days'
-           ) + INTERVAL '7 days'
+               AND updated_at > NOW() - ${failedPayoutPause}
+           ) + ${failedPayoutPause}
          ) AT TIME ZONE 'UTC',
          'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
        ) AS recent_failure_pause_ends_at,

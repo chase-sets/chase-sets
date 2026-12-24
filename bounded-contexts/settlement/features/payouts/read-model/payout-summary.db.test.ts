@@ -185,6 +185,32 @@ describeDb("settlement payout summary SQL", () => {
     });
   });
 
+  it("says with a failed payout's summary row whether its money is back and when its pause ends", async () => {
+    await insertPayout("returned", "acct-1", "failed", "2026-10-05T02:00:00.000Z");
+    await insertWalletEntry("returned", "debit");
+    await insertWalletEntry("returned", "credit");
+    await insertPayout("held", "acct-1", "failed", "2026-10-06T02:00:00.000Z");
+    await insertWalletEntry("held", "debit");
+    await insertPayout("never-debited", "acct-1", "failed", "2026-10-07T02:00:00.000Z");
+    await insertPayout("moving", "acct-1", "in-transit", "2026-10-08T02:00:00.000Z");
+
+    const result = await listPayoutSummaryRows(pool, "acct-1");
+    expect(result.items.map((row) => [row.payout_id, row.money_returned, row.request_pause_ends_at])).toEqual([
+      ["moving", false, null],
+      ["never-debited", true, "2026-10-14T02:00:00.000Z"],
+      ["held", false, "2026-10-13T02:00:00.000Z"],
+      ["returned", true, "2026-10-12T02:00:00.000Z"],
+    ]);
+
+    const summary = buildPayoutSummary({
+      ...result,
+      availability: { can_request: true, unavailable_reasons: [], unavailable_reason_details: [], paused_until: null },
+      evaluatedAt: "2026-10-13T12:00:00.000Z",
+    });
+    // Only the one whose money is back and whose pause is over has left.
+    expect(summary.blocked_payouts.map((row) => row.payout_id)).toEqual(["moving", "never-debited", "held"]);
+  });
+
   it("keeps the summary account-scoped", async () => {
     await insertPayout("acct-1-payout", "acct-1", "failed", "2026-10-29T02:00:00.000Z");
     await insertPayout("acct-2-payout", "acct-2", "failed", "2026-10-29T03:00:00.000Z");
