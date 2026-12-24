@@ -1,6 +1,6 @@
 import { listingTestCommand } from "./listing-attempt-test-support";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
+import { bootstrapContextDatabase, eventSubscriptionSchemaSql } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -23,7 +23,10 @@ import {
   initialMarketplaceListingState,
   type MarketplaceListingEvent,
 } from "../domain/domain";
-import { buildListingStockReactionHandlers } from "../integrations/supply/listing-stock-reaction";
+import {
+  buildListingStockReactionHandlers,
+  marketplaceSupplyCheckpointKey,
+} from "../integrations/supply/listing-stock-reaction";
 import { buildMarketplaceInventoryProjectionHandlers } from "../integrations/supply/supply-projection";
 import { buildMarketplaceListingProjectionHandlers } from "../read-model/projection";
 import { createListingActionAttentionSourceFromReadModel } from "../read-model/seller-attention-source";
@@ -72,6 +75,7 @@ describeDb("inventory capacity recovery through stored events and projections", 
   beforeEach(async () => {
     await resetMultiContextTestSchemas(pools);
     await pools.marketplace.query(marketplaceModule.schemaSql);
+    await pools.marketplace.query(eventSubscriptionSchemaSql);
   });
   afterAll(async () => closeMultiContextTestPools(pools));
 
@@ -399,10 +403,23 @@ async function fixture(pool: PgTransactionalPool, total: number) {
       onInventoryItemChanged: runtime.reconcileInventoryCapacity,
     });
     const event = toTransportEvent(appended[0]!);
+    const reaction = buildListingStockReactionHandlers(pool, runtime)[type];
+    if (reaction) await expect(reaction(event)).rejects.toThrow("has not applied");
     await supply[type]!(event);
-    await buildListingStockReactionHandlers(pool, runtime)[type]?.(event, {
-      hasSourceProjectionApplied: async () => true,
-    } as never);
+    await pool.query(
+      `WITH reached AS (
+         INSERT INTO event_subscription_checkpoints
+           (checkpoint_key, projection_name, source_context_name, subscription_version, last_global_position, updated_at)
+         VALUES ($1, 'marketplace-inventory-supply-projection', 'inventory', 1, $2::bigint, now())
+         ON CONFLICT (checkpoint_key) DO UPDATE SET last_global_position = EXCLUDED.last_global_position
+         RETURNING checkpoint_key, last_global_position
+       )
+       INSERT INTO event_projection_recovery_markers (projection_kind, projection_key, last_global_position, updated_at)
+       SELECT 'subscription', checkpoint_key, last_global_position, now() FROM reached
+       ON CONFLICT (projection_kind, projection_key) DO UPDATE SET last_global_position = EXCLUDED.last_global_position`,
+      [marketplaceSupplyCheckpointKey, String(event.globalPosition)],
+    );
+    await reaction?.(event);
     await project();
   }
   await pool.query(

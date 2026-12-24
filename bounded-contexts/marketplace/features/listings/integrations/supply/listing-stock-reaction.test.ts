@@ -10,14 +10,14 @@ const manifest = JSON.parse(
   readFileSync(new URL("../../../../context.json", import.meta.url), "utf8"),
 ) as BcContextManifest;
 
-function setup(heldItemId: string | null = "inv_1") {
+function setup(heldItemId: string | null = "inv_1", supplyApplied = true) {
   const raiseListingFollowingStock = vi.fn(async () => undefined);
   const raiseListingsFollowingStock = vi.fn(async () => undefined);
   const raiseListingsBesideListing = vi.fn(async () => undefined);
-  const query = vi.fn(async () => ({
-    rows: heldItemId ? [{ item_id: heldItemId }] : [],
-    rowCount: heldItemId ? 1 : 0,
-  }));
+  const query = vi.fn(async (text: string, _values?: readonly unknown[]) => {
+    if (text.includes("event_subscription_checkpoints")) return { rows: [{ applied: supplyApplied }], rowCount: 1 };
+    return { rows: heldItemId ? [{ item_id: heldItemId }] : [], rowCount: heldItemId ? 1 : 0 };
+  });
   const handlers = buildListingStockReactionHandlers(
     { query } as unknown as PgQueryable,
     {
@@ -33,18 +33,16 @@ function event(type: string, data: Record<string, unknown>, streamId = "inventor
   return buildTransportEvent(type, data, { id: "evt_1", streamId });
 }
 
-const applied = (hasApplied = true) => ({ hasSourceProjectionApplied: vi.fn(async () => hasApplied) }) as never;
-
 describe("listing stock reaction", () => {
   it("raises an item's Listings when stock is added, and leaves them alone when it is taken away", async () => {
     const { handlers, raiseListingsFollowingStock } = setup();
     const adjusted = handlers["inventory.item.adjusted"]!;
 
-    await adjusted(event("inventory.item.adjusted", { itemId: "inv_1", quantityDelta: -2 }), applied());
-    await adjusted(event("inventory.item.adjusted", { itemId: "inv_1", quantityDelta: 0 }), applied());
+    await adjusted(event("inventory.item.adjusted", { itemId: "inv_1", quantityDelta: -2 }));
+    await adjusted(event("inventory.item.adjusted", { itemId: "inv_1", quantityDelta: 0 }));
     expect(raiseListingsFollowingStock).not.toHaveBeenCalled();
 
-    await adjusted(event("inventory.item.adjusted", { itemId: "inv_1", quantityDelta: 3 }), applied());
+    await adjusted(event("inventory.item.adjusted", { itemId: "inv_1", quantityDelta: 3 }));
     expect(raiseListingsFollowingStock.mock.calls).toEqual([["inv_1"]]);
   });
 
@@ -52,7 +50,7 @@ describe("listing stock reaction", () => {
     "raises the Listings of the item %s frees",
     async (type) => {
       const { handlers, query, raiseListingsFollowingStock } = setup("inv_held");
-      await handlers[type]!(event(type, { holdId: "hld_1" }, "inventory.hold-hld_1"), applied());
+      await handlers[type]!(event(type, { holdId: "hld_1" }, "inventory.hold-hld_1"));
       expect(query).toHaveBeenCalledWith(expect.stringContaining("marketplace_supply_holds"), ["hld_1"]);
       expect(raiseListingsFollowingStock.mock.calls).toEqual([["inv_held"]]);
     },
@@ -60,20 +58,23 @@ describe("listing stock reaction", () => {
 
   it("does nothing for a hold Marketplace never recorded", async () => {
     const { handlers, raiseListingsFollowingStock } = setup(null);
-    await handlers["inventory.hold.released"]!(event("inventory.hold.released", { holdId: "hld_1" }), applied());
+    await handlers["inventory.hold.released"]!(event("inventory.hold.released", { holdId: "hld_1" }));
     expect(raiseListingsFollowingStock).not.toHaveBeenCalled();
   });
 
   it("waits for the supply projection, so a raise never reads the stock from before the change", async () => {
-    const { handlers, raiseListingsFollowingStock } = setup();
-    const context = applied(false) as { hasSourceProjectionApplied: ReturnType<typeof vi.fn> };
+    const { handlers, query, raiseListingsFollowingStock } = setup("inv_1", false);
+    // Inventory's side of the subscription knows nothing of a Marketplace projection.
+    const context = { hasSourceProjectionApplied: vi.fn(async () => true) };
     const stockAdded = event("inventory.item.adjusted", { itemId: "inv_1", quantityDelta: 3 });
 
     await expect(handlers["inventory.item.adjusted"]!(stockAdded, context as never)).rejects.toMatchObject({
       message: "marketplace-inventory-supply-projection has not applied inventory.item.adjusted evt_1 yet.",
     });
-    expect(context.hasSourceProjectionApplied).toHaveBeenCalledWith(marketplaceSupplyCheckpointKey);
-    await expect(handlers["inventory.item.adjusted"]!(stockAdded)).rejects.toThrow("source projection check");
+    expect(query.mock.calls.map(([, values]) => values)).toEqual([
+      [marketplaceSupplyCheckpointKey, "evt_1", "inventory.item-inv_1", String(stockAdded.globalPosition)],
+    ]);
+    expect(context.hasSourceProjectionApplied).not.toHaveBeenCalled();
     expect(raiseListingsFollowingStock).not.toHaveBeenCalled();
   });
 
