@@ -1267,16 +1267,21 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen, in_disclosure: bool) -> impl 
                         </dd>
                     </div>
                 }
-                if let (Some(_), Some(p)) = (&screen.wallet, payment) {
-                    <div>
-                        <dt>{t.page_wallet_credit()}</dt>
-                        <dd>{money(t, &format!("-{}", p.wallet_credit.applied_amount))}</dd>
-                    </div>
-                }
                 if let Some(o) = offer.filter(|_| authenticity) {
                     <div>
                         <dt>{t.page_authenticity_check_fee()}</dt>
                         <dd>{money(t, &o.fee_amount)}</dd>
+                    </div>
+                }
+                <div class={(AmountConclusion {}, Total)}>
+                    <dt>{total_label(t, screen)}</dt>
+                    <dd class={(pending.then_some(Quiet), (!pending).then_some(Amount))} data-total>{shown_total(t, screen)}</dd>
+                </div>
+                // The total is before wallet credit, so what the wallet pays comes after it.
+                if let (Some(_), Some(p)) = (&screen.wallet, payment) {
+                    <div>
+                        <dt>{t.page_wallet_credit()}</dt>
+                        <dd>{money(t, &format!("-{}", p.wallet_credit.applied_amount))}</dd>
                     </div>
                 }
                 if let Some(w) = &screen.wallet {
@@ -1285,10 +1290,6 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen, in_disclosure: bool) -> impl 
                         <dd>{money(t, &w.available_balance_amount)}</dd>
                     </div>
                 }
-                <div class={(AmountConclusion {}, Total)}>
-                    <dt>{total_label(t, screen)}</dt>
-                    <dd class={(pending.then_some(Quiet), (!pending).then_some(Amount))} data-total>{shown_total(t, screen)}</dd>
-                </div>
             </dl>
             if !started && !intent {
                 <p class={StepDescription}>

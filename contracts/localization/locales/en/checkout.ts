@@ -373,7 +373,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.purchase.intent.review.items.description":
     "Review the product and quantity that will become marketplace-wide demand after shipping is confirmed.",
   "checkout.features.sessions.ui.checkoutPage.purchase.intent.shipping.notice.description":
-    "Shipping is saved with the offer so sellers can evaluate fulfillment before accepting. No order, tax quote, or payment is created today.",
+    "Your address is saved with the offer so sellers can evaluate fulfillment before accepting. No order, tax quote, or payment is created today.",
   "checkout.features.sessions.ui.checkoutPage.purchase.intent.saved": "Offer saved",
   "checkout.features.sessions.ui.checkoutPage.purchases.have.been.created.and.payment":
     "Your order is ready for payment. Delivery and receipt updates appear after payment is complete.",
@@ -421,7 +421,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.shipping.preference.is.captured.before.order":
     "Shipping preference is captured before order creation.",
   "checkout.features.sessions.ui.checkoutPage.shipping.preference.is.captured.for.purchase.intent":
-    "Your address and shipping choice are saved with the offer.",
+    "Your address is saved with the offer. If a seller accepts, it ships with standard shipping.",
   "checkout.features.sessions.ui.checkoutPage.source": "Source",
   "checkout.features.sessions.ui.checkoutPage.standard": "Standard",
   "checkout.features.sessions.ui.checkoutPage.standard.insured": "Standard insured",
@@ -479,7 +479,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.saved.payment": "Saved payment",
   "checkout.features.sessions.ui.checkoutPage.default.saved.payment.option": "{label} (default)",
   "checkout.features.sessions.ui.checkoutPage.shipping.saved.for.seller.acceptance":
-    "Shipping is saved with your offer.",
+    "Your address is saved with your offer.",
   "checkout.features.sessions.ui.checkoutPage.your.cart.is.empty": "Your buy cart is empty",
   "checkout.features.sellList.api.route.sell.list.request.failed": "Sell List request failed.",
   "checkout.features.sellList.api.route.offer.match.not.found": "Offer match not found.",
