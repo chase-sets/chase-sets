@@ -33,7 +33,7 @@ pub use restock::Restock;
 pub use reviews::{ReviewsMsg, reviews_msg};
 pub use search::{SearchMsg, search_msg};
 pub use security::{SecurityMsg, security_msg};
-pub use sell_checkout::SellCheckoutMsg;
+pub use sell_checkout::{SellCheckoutMsg, sell_checkout_msg};
 pub use sell_list::{SellListMsg, sell_list_msg};
 pub use seller_listing::{SellerListingMsg, seller_listing_msg};
 pub use seller_listings::{SellerListingsMsg, seller_listings_msg};
