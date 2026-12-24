@@ -858,7 +858,7 @@ it.skipIf(!config)(
         const before = await token(control);
         await moved("A", 1);
         await supplies();
-        await ts(native, control);
+        for (let i = 0; i < 2; i++) await ts(native, control);
         expect(BigInt(await token(control))).toBeGreaterThan(BigInt(before));
         for (const row of await checkpoints(native)) expect(row.owner).toBe("listing-stock-incumbent");
         const handedBack = await token(control);
