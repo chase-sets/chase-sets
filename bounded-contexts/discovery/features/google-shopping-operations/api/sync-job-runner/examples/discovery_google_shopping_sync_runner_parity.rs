@@ -78,7 +78,9 @@ async fn probe(data: Value) -> Option<String> {
         match pass {
             Ok(JobPass::Contended) => "contended",
             Ok(JobPass::NotDue) => "not due",
-            Ok(JobPass::Ran { due, ran, acted }) => return Some(format!("ran {due} {ran} {acted}")),
+            Ok(JobPass::Ran { due, ran, acted }) => {
+                return Some(format!("ran {due} {ran} {acted}"));
+            }
             Err(Error::Identity) => "identity refused",
             Err(Error::Lease) => "lease lost",
             Err(Error::Handler) => "job refused",

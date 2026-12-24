@@ -59,8 +59,7 @@ pub(crate) const JOB_EVENT: &str = "INSERT INTO discovery_google_shopping_sync_j
        )
        VALUES ($1, 1, 'status', $2::jsonb, now())";
 /// The runtime's channel for this store has its event table's name.
-pub(crate) const NOTIFY: &str =
-    "SELECT pg_notify('discovery_google_shopping_sync_job_events', $1)";
+pub(crate) const NOTIFY: &str = "SELECT pg_notify('discovery_google_shopping_sync_job_events', $1)";
 
 static KEPT: OnceLock<Settings> = OnceLock::new();
 
@@ -121,11 +120,7 @@ impl Job for Maintenance {
         } else {
             Vec::new()
         };
-        Ok(Vec::from_iter(maintenance(
-            self.0.mode,
-            &cleanup,
-            &refresh,
-        )))
+        Ok(Vec::from_iter(maintenance(self.0.mode, &cleanup, &refresh)))
     }
 
     async fn run(&self, handler: &mut Handler<'_>, job: &Queued) -> Result<bool, Error> {

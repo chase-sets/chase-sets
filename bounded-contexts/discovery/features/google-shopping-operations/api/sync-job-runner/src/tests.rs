@@ -100,9 +100,8 @@ fn the_incumbent_still_reads_and_writes_this_way() {
     }
     assert!(INCUMBENT.contains(SUBMITTED));
 
-    let store = include_str!(
-        "../../../../../../../infrastructure/platform-runtime/durable-job-store.ts"
-    );
+    let store =
+        include_str!("../../../../../../../infrastructure/platform-runtime/durable-job-store.ts");
     let named = |sql: &str, table: &str, theirs: &str| sql.replacen(table, theirs, 1);
     let job = named(JOB, "discovery_google_shopping_sync_jobs", "${jobsTable}")
         .replace("'job_' || gen_random_uuid()::text, $1,", "$1, $2,")
@@ -119,7 +118,8 @@ fn the_incumbent_still_reads_and_writes_this_way() {
     assert!(INCUMBENT.contains(&format!("notifyChannel: \"{events}\"")));
     assert!(NOTIFY.contains(&format!("pg_notify('{events}', $1)")));
 
-    let jobs = include_str!("../../../../../support/runtime-support/google-shopping-worker-jobs.ts");
+    let jobs =
+        include_str!("../../../../../support/runtime-support/google-shopping-worker-jobs.ts");
     for schedule in [Maintenance::SCHEDULE, Diagnostics::SCHEDULE] {
         assert!(jobs.contains(&format!("\"{}\"", schedule.name)));
         // What was read is queued although both reads took all the time they may.

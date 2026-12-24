@@ -21,8 +21,7 @@ pub(crate) const DIAGNOSTICS: &str = "diagnostics-refresh";
 pub(crate) const CLEANUP: &str = "stale-cleanup";
 pub(crate) const REFRESH: &str = "scheduled-refresh";
 pub(crate) const MAINTENANCE_QUEUED: &str = "Google Shopping scheduled maintenance sync queued.";
-pub(crate) const DIAGNOSTICS_QUEUED: &str =
-    "Google Shopping scheduled diagnostics refresh queued.";
+pub(crate) const DIAGNOSTICS_QUEUED: &str = "Google Shopping scheduled diagnostics refresh queued.";
 
 /// `GoogleShoppingSyncMode`: a dry run never sends anything to Google.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
