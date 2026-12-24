@@ -34,6 +34,7 @@ import {
   syncPlatformHelmValues,
 } from "./render-platform-helm-values.mjs";
 import { PROVIDER_WEBHOOK_PATHS } from "./provider-webhook-paths.mjs";
+import { createEasyPostPostageLabelProvider } from "../infrastructure/easypost-postage/index.ts";
 import { loadNativeJobs } from "../deployables/platform-worker/src/native-jobs.ts";
 import {
   contextEnvironmentToken,
@@ -372,6 +373,40 @@ describe("render platform Helm values", () => {
     );
   });
 
+  it("sends postage requests to EasyPost's versioned API, except in production until live postage is approved", async () => {
+    const requested = async (apiBaseUrl) => {
+      const urls = [];
+      const fetch = async (url) => {
+        urls.push(String(url));
+        return new Response(null, { status: 404 });
+      };
+      const provider = createEasyPostPostageLabelProvider({ apiKey: "EZTK_test", apiBaseUrl, fetch });
+      await provider.recoverPurchasedUspsLabel({ idempotencyKey: "label" });
+      return urls;
+    };
+    const name = "EASYPOST_API_BASE_URL";
+    for (const deploymentEnvironment of [undefined, "preview", "staging"]) {
+      const { components } = buildPlatformHelmValues({ repoRoot, deploymentEnvironment });
+      for (const component of ["platform-api", "platform-worker"]) {
+        // The client's own default is the documented address.
+        expect(await requested(componentEnvValue(components[component], name))).toEqual(await requested(undefined));
+      }
+    }
+    for (const overlay of [
+      buildPlatformHelmStagingValues({ repoRoot }),
+      buildPlatformHelmPreviewValues({ repoRoot }),
+    ]) {
+      expect(overlay.global?.envOverrides?.[name]).toBeUndefined();
+      for (const component of ["platform-api", "platform-worker"]) {
+        expect(overlay.components[component]?.envOverrides?.[name]).toBeUndefined();
+      }
+    }
+    // Production runs a live key, and marketplace and return labels have no other purchase switch. EasyPost
+    // answers 404 at this address, so nothing is bought there until PRODUCTION_FULFILLMENT_POSTAGE_APPROVED
+    // is decided; removing this override is what turns live labels on.
+    const production = buildPlatformHelmProductionValues({ repoRoot });
+    expect(production.global.envOverrides[name]).toBe("https://api.easypost.com");
+  });
   it("keeps generated values current", () => {
     expect(() => syncPlatformHelmValues({ repoRoot, check: true })).not.toThrow();
   });
