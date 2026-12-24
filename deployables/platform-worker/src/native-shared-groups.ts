@@ -21,7 +21,8 @@ import { NATIVE_JOBS, nativeJobFurtherContexts, type NativeJobName } from "./nat
  * group whose runner opens sessions on other databases names their contexts in
  * `furtherContextNames`, in the order the host's registry holds them: first the
  * one whose request terminals its writes settle (a single-source group's only),
- * then those its handlers read. Its host binds and attests each, and opens one more session at a time for them.
+ * then those its handlers read. Its host binds and attests each, and opens one
+ * more session at a time for them.
  * A single-source group whose TypeScript subscription reads events it has no
  * handler for lists them in `unhandledEventTypes`; its runner passes over them too.
  * A group whose runner creates orders with the zero-tax quote declares
@@ -1197,6 +1198,15 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     targetContextName: "channels",
     projectionName: "channel-fulfillment-observation-retry",
     sourceContextNames: Object.freeze(["inventory", "channels"] as const),
+    reaction: true,
+  }),
+  // A reaction: added or freed stock raises a listing that offers everything in stock. It locks the added
+  // units' fees at the seller's Commercial Terms.
+  "listing-stock": Object.freeze({
+    targetContextName: "marketplace",
+    projectionName: "marketplace-listing-stock-reaction",
+    sourceContextNames: Object.freeze(["inventory", "marketplace"] as const),
+    furtherContextNames: Object.freeze(["commercial-terms"] as const),
     reaction: true,
   }),
   // A reaction: a changed fact composes a listing for its channels again, and queues what they should show.

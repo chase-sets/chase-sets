@@ -782,8 +782,8 @@ macro_rules! multi_groups {
 // The same naming rule as GROUPS, and no name in both registries. Each member is
 // one of the runner's subscriptions, in the order its runner replays them. A
 // reaction names one member's type, whose `REACTION` says so for every member (a
-// group is one kind) and whose `READS` are the group's, and a group that signals names the member's type whose
-// `SIGNALS` says so.
+// group is one kind) and whose `READS` are the group's, and a group that signals
+// names the member's type whose `SIGNALS` says so.
 multi_groups! {
     "affected-line" => chase_sets_support_affected_line_amount_runner,
         sources: [ordering, payments],
@@ -968,6 +968,10 @@ multi_groups! {
         sources: [inventory, channels],
         reaction: Sales,
         members: [(SALES, SALE_ORDER, &[]), (LISTINGS, LISTING_ORDER, &[])];
+    "listing-stock" => chase_sets_marketplace_listing_stock_runner,
+        sources: [inventory, marketplace],
+        reaction: Stock,
+        members: [(STOCK, ORDER, &[]), (LISTINGS, ORDER, &[])];
     "desired-state" => chase_sets_channels_desired_state_runner,
         sources: [marketplace, catalog, inventory, channels],
         named: Sources,
