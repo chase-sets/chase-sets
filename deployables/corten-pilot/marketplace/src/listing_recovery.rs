@@ -139,7 +139,7 @@ pub fn command_fields(command: &ListingCommand) -> BTreeMap<&'static str, String
         ListingCommand::Price { amount, currency, .. } => {
             BTreeMap::from([("priceAmount", amount.clone()), ("priceCurrencyCode", currency.clone())])
         }
-        ListingCommand::QuantityCap { cap, .. } => BTreeMap::from([("quantityCap", cap.to_string())]),
+        ListingCommand::QuantityCap { cap, .. } => BTreeMap::from([("quantityCap", count(cap))]),
         ListingCommand::PurchaseLimits { per_order, per_day, per_customer } => BTreeMap::from([
             ("maxUnitsPerOrder", count(per_order)),
             ("maxUnitsPerDay", count(per_day)),

@@ -1471,6 +1471,59 @@ describe("marketplace listing routes", () => {
     expect(rejected.status).toBe(400);
   });
 
+  it.each([
+    { label: "left out", quantityCap: undefined, expected: null },
+    { label: "null", quantityCap: null, expected: null },
+    { label: "blank", quantityCap: "", expected: null },
+    { label: "a number", quantityCap: 3, expected: 3 },
+    { label: "zero", quantityCap: 0, expected: 0 },
+  ])("reads a new Listing's quantity that is $label", async ({ quantityCap, expected }) => {
+    const services = createServices();
+    const app = buildApp({ actor: sellerActor, services });
+    const fields = { inventoryItemId: "inv_1", priceAmount: "12.00", priceCurrencyCode: "USD" };
+    const form = new FormData();
+    for (const [field, text] of Object.entries(fields)) form.set(field, text);
+    if (quantityCap !== undefined && quantityCap !== null) form.set("quantityCap", String(quantityCap));
+
+    for (const init of [
+      { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...fields, quantityCap }) },
+      { body: form },
+    ]) {
+      const response = await app.fetch(
+        new Request("http://marketplace.test/account/listings", { method: "POST", ...init }),
+      );
+      expect(response.status).toBe(201);
+      expect(services.createListing).toHaveBeenLastCalledWith(
+        expect.objectContaining({ quantityCap: expected }),
+        expect.any(Object),
+      );
+    }
+    expect(services.createListing).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { label: "an explicit null", body: { quantityCap: null }, expected: null },
+    { label: "a number", body: { quantityCap: 4 }, expected: 4 },
+    { label: "a missing quantity", body: {}, expected: 0 },
+    { label: "a blank quantity", body: { quantityCap: "" }, expected: 0 },
+  ])("changes an existing Listing's quantity from $label", async ({ body, expected }) => {
+    const updateListingQuantityCap = vi.fn(async () => {
+      throw new Error("not configured");
+    });
+    const app = buildApp({ actor: sellerActor, services: { ...createServices(), updateListingQuantityCap } });
+    await app.fetch(
+      new Request("http://marketplace.test/account/listings/lst_1/quantity-cap", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+    expect(updateListingQuantityCap).toHaveBeenCalledWith(
+      expect.objectContaining({ listingId: "lst_1", quantityCap: expected }),
+      expect.any(Object),
+    );
+  });
+
   it.each(["unrelatedField", "purchaseLimits"])("keeps multipart create closed to %s", async (key) => {
     const services = createServices();
     const app = buildApp({ actor: sellerActor, services });
@@ -1529,7 +1582,7 @@ describe("marketplace listing routes", () => {
     const services = createServices();
     const create = vi.mocked(services.createListing).getMockImplementation()!;
     vi.mocked(services.createListing).mockImplementation(async (input, context) => {
-      normalizePurchaseLimits(input.purchaseLimits, input.quantityCap);
+      normalizePurchaseLimits(input.purchaseLimits, input.quantityCap ?? 1);
       return create(input, context);
     });
     const app = buildApp({ actor: sellerActor, services });

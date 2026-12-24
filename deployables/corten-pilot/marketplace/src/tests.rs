@@ -13504,7 +13504,7 @@ const SELLER_LISTINGS: &str = "/api/marketplace/account/listings/";
 /// A seller's listing as the API reads it: `lst_draft` is a draft with two photos and its front
 /// view missing, `lst_active` is active and ready. `lst_graded` is a draft graded PSA 10, ready
 /// but without its certification number; `lst_graded_saved` is a graded draft with its number
-/// saved; `lst_graded_active` is published with its number.
+/// saved; `lst_graded_active` is published with its number. `lst_all` offers everything in stock.
 fn seller_listing(id: &str) -> Value {
     let draft = id == "lst_draft";
     let photo = |id: &str, order: i64, slot: Value| json!({ "photoId": id, "altText": null, "slotId": slot, "viewKind": slot, "status": "active", "sortOrder": order });
@@ -13526,6 +13526,12 @@ fn seller_listing(id: &str) -> Value {
     });
     if id == "lst_graded" || id == "lst_graded_saved" {
         listing["status"] = json!("draft");
+    }
+    // It offers everything in stock: of the five units it has offered, one is sold.
+    if id == "lst_all" {
+        listing["follows_stock"] = json!(true);
+        listing["quantity_cap"] = json!(5);
+        listing["visible_quantity"] = json!(4);
     }
     if id.starts_with("lst_graded") {
         let number = if id == "lst_graded" { Value::Null } else { json!("87654321") };
@@ -13653,7 +13659,11 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
             .into_response()
         }
         ("GET", "/listings") => Json(json!({
-            "items": [row("lst_active", "active", true), row("lst_draft", "draft", false)],
+            "items": [row("lst_active", "active", true), ({
+                let mut draft = row("lst_draft", "draft", false);
+                draft["follows_stock"] = json!(true);
+                draft
+            })],
             "total": 250, "count": 2, "limit": 100, "offset": 0,
             "statusCounts": { "active": 2, "draft": 1, "paused": 1, "withdrawn": 0 },
         }))
@@ -14149,7 +14159,7 @@ async fn a_sellers_listing_needs_listings_view_to_read_and_listings_manage_to_wr
 async fn a_listing_write_goes_back_to_the_page_after_its_receipt_and_sends_what_marketplace_does() {
     let pilot = Pilot::new().await;
     let at = |headers: &HeaderMap| headers[header::LOCATION].to_str().unwrap().to_owned();
-    let cases: [(&str, &str, &str, Value, Option<&str>); 8] = [
+    let cases: [(&str, &str, &str, Value, Option<&str>); 9] = [
         (
             "update-price",
             "priceAmount=12.00&priceCurrencyCode=usd&feeQuoteFingerprint=fq_preview",
@@ -14162,6 +14172,14 @@ async fn a_listing_write_goes_back_to_the_page_after_its_receipt_and_sends_what_
             "quantityCap=3&feeQuoteFingerprint=fq_listing",
             "quantity-cap",
             json!({ "quantityCap": 3, "feeQuoteFingerprint": "fq_listing" }),
+            None,
+        ),
+        // Emptied, it offers everything in stock.
+        (
+            "update-quantity-cap",
+            "quantityCap=&feeQuoteFingerprint=fq_listing",
+            "quantity-cap",
+            json!({ "quantityCap": null, "feeQuoteFingerprint": "fq_listing" }),
             None,
         ),
         (
@@ -14229,6 +14247,40 @@ async fn a_listing_write_goes_back_to_the_page_after_its_receipt_and_sends_what_
     let (status, _, html) =
         pilot.send(get(&format!("/account/listings/lst_draft?afterWrite={}", receipt_at("50")), Some("lister"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
+}
+
+#[tokio::test]
+async fn a_listing_that_offers_everything_in_stock_says_so_and_keeps_its_quantity_empty() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/listings/lst_all", Some("lister"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(page.contains("Quantity cap All in stock \u{b7} 4 available"), "{page}");
+    assert!(page.contains("including stock you add later"), "{page}");
+    assert!(html.contains(r#"name="quantityCap" value="""#), "saving the form again changes nothing: {html}");
+    let (_, _, html) = pilot.send(get("/account/listings/lst_active", Some("lister"))).await;
+    assert!(html.contains(r#"name="quantityCap" value="2""#), "{html}");
+}
+
+#[tokio::test]
+async fn a_listing_from_inventory_offers_everything_in_stock_unless_given_a_quantity() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get(&format!("{LISTING_NEW}?inventoryItemId=inv_etb"), Some("lister"))).await;
+    assert!(html.contains(r#"name="quantityCap" value="""#), "{html}");
+    assert!(html.contains(r#"placeholder="All in stock""#), "{html}");
+    assert!(text(&html).contains("including stock you add later"), "{html}");
+    let attempt = drawn_attempt(&html);
+    let mut fields = inventory_create(&attempt, "create-listing", "inv_etb", "45.00");
+    fields.retain(|(name, _)| *name != "quantityCap");
+    fields.push(("quantityCap", ""));
+    let (status, _, html) = pilot.send(post_multipart(LISTING_NEW, "lister", &fields, &[])).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let id = crate::listing::listing_id(&attempt).unwrap();
+    assert_eq!(created(&pilot, &id)["quantityCap"], json!(""));
+    // A catalog product's stock is made with the listing, so it needs a number.
+    let (_, _, html) = pilot.send(get(LISTING_NEW, Some("lister"))).await;
+    assert!(html.contains(r#"name="quantityCap" value="1""#), "{html}");
+    assert!(!text(&html).contains("including stock you add later"), "{html}");
 }
 
 #[tokio::test]
@@ -14603,6 +14655,8 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
     // Only the listing with less in stock than it offers says how many are left.
     assert_eq!(page.matches("left in stock").count(), 1, "{page}");
     assert!(page.contains("1 left in stock"), "{page}");
+    // The draft offers everything in stock, so its number would only go stale.
+    assert_eq!(page.matches("All in stock").count(), 1, "{page}");
     // Each listing opens the pilot's page, and its box is in the bulk form.
     assert_eq!(hrefs(&html, "Open"), ["/account/listings/lst_active", "/account/listings/lst_draft"]);
     assert_eq!(hrefs(&html, "Create Listing"), ["/account/listings/new"]);

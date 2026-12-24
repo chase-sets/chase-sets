@@ -115,7 +115,7 @@ pub const MARKETPLACE: Replay = replay(
 
 /// `loadRealtimeListing`'s `SELECT *` with the table's columns named, so the
 /// numeric amounts can be read as the text node-postgres returns.
-pub const LISTING: &str = "SELECT listing_id, account_id, inventory_item_id, catalog_catalog_item_id, product_id, item_language_code, item_title, item_subtitle, selected_options, product_summary, product_measure_snapshot, graded_card, storage_location_name, ship_from_code, ship_from_address, price_amount::text AS price_amount, price_currency_code, listing_stream_version, marketplace_sales_fee_unit_amount::text AS marketplace_sales_fee_unit_amount, seller_net_unit_amount::text AS seller_net_unit_amount, shipping_allowance_percentage_bps, terms_schedule_id, terms_agreement_id, terms_resolved_at, fee_quote_fingerprint, fee_locks, quantity_cap, max_units_per_order, max_units_per_day, max_units_per_customer_account, evidence_requirements, evidence, status, pause_reason, inventory_capacity_recovery_block, created_at, updated_at FROM marketplace_listing_pages WHERE listing_id = $1";
+pub const LISTING: &str = "SELECT listing_id, account_id, inventory_item_id, catalog_catalog_item_id, product_id, item_language_code, item_title, item_subtitle, selected_options, product_summary, product_measure_snapshot, graded_card, storage_location_name, ship_from_code, ship_from_address, price_amount::text AS price_amount, price_currency_code, listing_stream_version, marketplace_sales_fee_unit_amount::text AS marketplace_sales_fee_unit_amount, seller_net_unit_amount::text AS seller_net_unit_amount, shipping_allowance_percentage_bps, terms_schedule_id, terms_agreement_id, terms_resolved_at, fee_quote_fingerprint, fee_locks, quantity_cap, max_units_per_order, max_units_per_day, max_units_per_customer_account, evidence_requirements, evidence, status, pause_reason, inventory_capacity_recovery_block, created_at, updated_at, follows_stock FROM marketplace_listing_pages WHERE listing_id = $1";
 /// `transformListingPhotos`'s read.
 pub const READ_EVIDENCE: &str =
     "SELECT evidence FROM marketplace_listing_pages WHERE listing_id = $1";
@@ -171,9 +171,10 @@ pub const CREATED: &str = r#"INSERT INTO marketplace_listing_pages (
           evidence,
           status,
           created_at,
-          updated_at
+          updated_at,
+          follows_stock
         ) VALUES (
-          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, 'draft', $33, $33
+          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, 'draft', $33, $33, $34
         )
         ON CONFLICT (listing_id) DO UPDATE SET
           account_id = EXCLUDED.account_id,
@@ -207,7 +208,8 @@ pub const CREATED: &str = r#"INSERT INTO marketplace_listing_pages (
           max_units_per_customer_account = EXCLUDED.max_units_per_customer_account,
           evidence_requirements = EXCLUDED.evidence_requirements,
           evidence = EXCLUDED.evidence,
-          updated_at = EXCLUDED.updated_at
+          updated_at = EXCLUDED.updated_at,
+          follows_stock = EXCLUDED.follows_stock
         WHERE marketplace_listing_pages.listing_stream_version IS NULL
            OR marketplace_listing_pages.listing_stream_version < EXCLUDED.listing_stream_version"#;
 
@@ -267,7 +269,8 @@ pub const QUANTITY_CAP: &str = r#"UPDATE marketplace_listing_pages
               max_units_per_order = CASE WHEN $11 THEN $12 ELSE max_units_per_order END,
               max_units_per_day = CASE WHEN $11 THEN $13 ELSE max_units_per_day END,
               max_units_per_customer_account = CASE WHEN $11 THEN $14 ELSE max_units_per_customer_account END,
-              updated_at = $15
+              updated_at = $15,
+              follows_stock = COALESCE($16::boolean, follows_stock)
          WHERE listing_id = $1"#;
 
 pub const PURCHASE_LIMITS: &str = r#"UPDATE marketplace_listing_pages
@@ -600,6 +603,7 @@ pub fn marketplace(row: &Fact) -> Result<Option<Plan>, Stop> {
                         object_json(data.get("evidenceRequirements")),
                         Some(array_json(data.get("evidence"))),
                         at,
+                        Some((data.get("followsStock") == Some(&Value::Bool(true))).to_string()),
                     ],
                 },
                 then: Then::Patch(get("listingId")?),
@@ -681,6 +685,7 @@ pub fn marketplace(row: &Fact) -> Result<Option<Plan>, Stop> {
                     limit(limits, "maxUnitsPerDay")?,
                     limit(limits, "maxUnitsPerCustomerAccount")?,
                     at,
+                    get("followsStock")?,
                 ],
             )
         }

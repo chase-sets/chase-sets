@@ -345,10 +345,10 @@ async fn gate(caller: &Api<'_>, place: &Place, change: Change<'_>, recoverable: 
     })
 }
 
-/// A whole number of at least 1, or (`optional`) nothing.
-fn count(text: &str, optional: bool) -> Result<Option<u64>, ()> {
+/// A whole number of at least 1, or nothing.
+fn count(text: &str) -> Result<Option<u64>, ()> {
     match text.trim() {
-        "" if optional => Ok(None),
+        "" => Ok(None),
         text => text.parse::<u64>().ok().filter(|n| *n >= 1).map(Some).ok_or(()),
     }
 }
@@ -373,16 +373,16 @@ fn command(
             currency: form.price_currency_code.trim().to_uppercase(),
             fee_quote_fingerprint: fingerprint,
         },
-        "update-quantity-cap" => match count(&form.quantity_cap, false) {
-            Ok(Some(cap)) => ListingCommand::QuantityCap { cap, fee_quote_fingerprint: fingerprint },
-            _ => {
+        "update-quantity-cap" => match count(&form.quantity_cap) {
+            Ok(cap) => ListingCommand::QuantityCap { cap, fee_quote_fingerprint: fingerprint },
+            Err(()) => {
                 errors.add(f.quantity_cap, p.seller_listing_whole_number());
                 return Err(errors);
             }
         },
         "update-purchase-limits" => {
             let read = |name, text: &str, errors: &mut Errors| {
-                count(text, true).unwrap_or_else(|()| {
+                count(text).unwrap_or_else(|()| {
                     errors.add(name, p.seller_listing_whole_number());
                     None
                 })
@@ -726,11 +726,10 @@ mod tests {
 
     #[test]
     fn a_count_is_a_whole_number_of_at_least_one_and_a_limit_may_be_blank() {
-        assert_eq!(count("3", false), Ok(Some(3)));
-        assert_eq!(count(" 12 ", true), Ok(Some(12)));
-        assert_eq!(count("", true), Ok(None));
-        assert_eq!(count("", false), Err(()));
-        assert_eq!(count("0", true), Err(()));
-        assert_eq!(count("1.5", false), Err(()));
+        assert_eq!(count("3"), Ok(Some(3)));
+        assert_eq!(count(" 12 "), Ok(Some(12)));
+        assert_eq!(count(""), Ok(None));
+        assert_eq!(count("0"), Err(()));
+        assert_eq!(count("1.5"), Err(()));
     }
 }

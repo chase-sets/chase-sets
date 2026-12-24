@@ -37,6 +37,7 @@ export const marketplaceWakeRegistryEntry = registryEntry({
     "marketplace:marketplace-offer-policy-projection",
     "marketplace:marketplace-offer-projection",
     "marketplace:marketplace-review-hold-projection",
+    "marketplace:marketplace-listing-stock-reaction",
     "marketplace:marketplace-review-projection",
     "marketplace:marketplace-review-notification-projection",
     "marketplace:marketplace.offer-payment-authorization-projection",
