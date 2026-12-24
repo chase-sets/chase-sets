@@ -241,7 +241,7 @@ export const doksWorkerPickerHostEnv = [
 // Last come Catalog's scope registry and the read models left in Ordering, Payments, Settlement, Fulfillment and
 // Platform Operations, which need no new binding. Their censuses came back clean in both environments by 2026-12-24.
 // None reads more than four sources. The payment page is left out: production's has a blocked stream, so its rebuild
-// cannot finish, and the host runs no pass of a group until it does (#13317).
+// cannot finish, and the host runs no pass of a group until it does.
 export const doksProductionNativeProjectionGroups = [
   "allocation",
   "storage-location",
