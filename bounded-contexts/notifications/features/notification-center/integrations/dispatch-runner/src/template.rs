@@ -59,7 +59,11 @@ pub struct Rendered {
 
 /// None for data holding a list or an object, which no template writes.
 pub fn render(mail: &Mail) -> Option<Rendered> {
-    if mail.data.values().any(|value| value.is_array() || value.is_object()) {
+    if mail
+        .data
+        .values()
+        .any(|value| value.is_array() || value.is_object())
+    {
         return None;
     }
     let lines = lines(&mail.template_id, &mail.data);
@@ -112,7 +116,9 @@ fn lines(template: &str, data: &Map<String, Value>) -> Vec<String> {
             line("This secure link expires soon."),
         ],
         "auth_guest_checkout_claim_link" => vec![
-            line("Use this secure link to save your guest checkout order to your Chase Sets account:"),
+            line(
+                "Use this secure link to save your guest checkout order to your Chase Sets account:",
+            ),
             of("claimLink"),
             line(""),
             line("This link expires soon. If you did not request this email, you can ignore it."),
@@ -198,7 +204,8 @@ fn nurture(value: impl Fn(&str) -> Option<String>) -> Vec<String> {
     lines.push(String::new());
     let preferences = of("preferencesLink");
     if preferences.is_empty() {
-        let joined = "You received this early-access email because you joined the Chase Sets waitlist.";
+        let joined =
+            "You received this early-access email because you joined the Chase Sets waitlist.";
         lines.push(joined.into());
     } else {
         lines.push("Manage early-access email preferences:".into());

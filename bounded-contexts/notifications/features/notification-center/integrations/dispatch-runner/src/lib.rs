@@ -111,7 +111,9 @@ impl Message {
             "idempotencyKey",
             "correlationId",
         ];
-        (texts.iter().all(|name| message.get(*name).is_some_and(Value::is_string))
+        (texts
+            .iter()
+            .all(|name| message.get(*name).is_some_and(Value::is_string))
             && message.get("templateVersion").is_some_and(Value::is_number)
             && message.get("templateData").is_some_and(Value::is_object)
             && channel.get("channel").is_some_and(Value::is_string))
@@ -120,7 +122,10 @@ impl Message {
 
     /// One of the texts `read` found.
     fn text(&self, name: &str) -> &str {
-        self.message.get(name).and_then(Value::as_str).unwrap_or_default()
+        self.message
+            .get(name)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
     }
 
     pub fn kind(&self) -> &str {
@@ -140,7 +145,10 @@ impl Message {
     }
 
     pub fn channel(&self) -> &str {
-        self.channel.get("channel").and_then(Value::as_str).unwrap_or_default()
+        self.channel
+            .get("channel")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
     }
 
     /// The channel's own text, or none when it has only blanks.
@@ -170,7 +178,10 @@ impl Message {
         if let Some(named) = self.message.get("recipientAccountId") {
             return present(Some(named));
         }
-        let actor = self.message.get("actor").and_then(|actor| actor.get("accountId"));
+        let actor = self
+            .message
+            .get("actor")
+            .and_then(|actor| actor.get("accountId"));
         present(actor).or_else(|| {
             let channels = self.message.get("channels")?.as_array()?;
             let web = channels
@@ -229,15 +240,19 @@ impl Message {
         let recipient = self.channel.get("recipient")?;
         let of = |name: &str| recipient.get(name).and_then(Value::as_str);
         let (user, account) = (of("userId"), of("accountId"));
-        [user, account].iter().flatten().any(|id| !id.is_empty()).then(|| Web {
-            user,
-            account,
-            title: self.own("title").unwrap_or(self.text("title")),
-            body: self.own("body").unwrap_or(self.text("body")),
-            action: self
-                .own("actionHref")
-                .or_else(|| filled(self.message.get("actionHref"))),
-        })
+        [user, account]
+            .iter()
+            .flatten()
+            .any(|id| !id.is_empty())
+            .then(|| Web {
+                user,
+                account,
+                title: self.own("title").unwrap_or(self.text("title")),
+                body: self.own("body").unwrap_or(self.text("body")),
+                action: self
+                    .own("actionHref")
+                    .or_else(|| filled(self.message.get("actionHref"))),
+            })
     }
 
     /// `createSesEmailNotificationAdapter`'s message, or None when an address is
@@ -256,13 +271,19 @@ impl Message {
         if let Some(own) = self.channel.get("templateData").and_then(Value::as_object) {
             data.extend(own.clone());
         }
-        let version = self.channel.get("templateVersion").filter(|version| !version.is_null());
+        let version = self
+            .channel
+            .get("templateVersion")
+            .filter(|version| !version.is_null());
         (!to.is_empty()).then_some(Mail {
             to,
             cc: addresses("cc")?,
             bcc: addresses("bcc")?,
             subject: self.own("subject").unwrap_or(self.text("title")).to_owned(),
-            template_id: self.own("templateId").unwrap_or(self.text("templateId")).to_owned(),
+            template_id: self
+                .own("templateId")
+                .unwrap_or(self.text("templateId"))
+                .to_owned(),
             template_version: js::stringify(version.or(self.message.get("templateVersion"))?),
             data,
         })
@@ -280,9 +301,12 @@ impl Message {
     ) -> Option<Report> {
         let tenant = self.datum("sourceTenantId")?.to_owned();
         let (purpose, case, attention, digest) = match self.kind() {
-            "customer-feedback.case.attention-requested" => {
-                ("attention", self.datum("caseId"), self.datum("attentionId"), None)
-            }
+            "customer-feedback.case.attention-requested" => (
+                "attention",
+                self.datum("caseId"),
+                self.datum("attentionId"),
+                None,
+            ),
             FOLLOW_UP => ("follow-up", self.datum("caseId"), None, None),
             "customer-feedback.case.attention-digest" => {
                 ("digest", None, None, self.datum("digestId"))
@@ -290,7 +314,10 @@ impl Message {
             _ => return None,
         };
         let outcome = outcome.name();
-        let account = self.message.get("recipientAccountId").and_then(Value::as_str);
+        let account = self
+            .message
+            .get("recipientAccountId")
+            .and_then(Value::as_str);
         Some(Report {
             stream: format!(
                 "notifications.customer-feedback-delivery-{}",

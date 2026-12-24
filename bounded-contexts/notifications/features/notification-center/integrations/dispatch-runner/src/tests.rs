@@ -125,7 +125,10 @@ fn a_follow_up_needs_its_case_s_leave() {
         });
         message(changes, email())
     };
-    assert!(matches!(message(json!({}), email()).leave(), Leave::NotNeeded));
+    assert!(matches!(
+        message(json!({}), email()).leave(),
+        Leave::NotNeeded
+    ));
     for data in [
         json!({}),
         json!({ "caseId": "fbc_1" }),
@@ -160,7 +163,11 @@ fn the_feed_shows_the_channel_s_own_words_first() {
     assert_eq!((shown.user, shown.account), (Some("usr_1"), None));
     assert_eq!((shown.title, shown.body), ("Own", "Body"));
     assert_eq!(shown.action, Some("/own"));
-    for recipient in [json!(null), json!({}), json!({ "userId": "", "accountId": null })] {
+    for recipient in [
+        json!(null),
+        json!({}),
+        json!({ "userId": "", "accountId": null }),
+    ] {
         let nobody = json!({ "channel": "web", "recipient": recipient });
         assert_eq!(message(json!({}), nobody).web(), None);
     }
@@ -173,7 +180,10 @@ fn an_email_takes_the_channel_s_own_subject_template_and_data() {
         .unwrap();
     assert_eq!(plain.to, ["buyer@example.test"]);
     assert!(plain.cc.is_empty() && plain.bcc.is_empty());
-    assert_eq!((plain.subject.as_str(), plain.template_id.as_str()), ("Title", "order_confirmed"));
+    assert_eq!(
+        (plain.subject.as_str(), plain.template_id.as_str()),
+        ("Title", "order_confirmed")
+    );
     assert_eq!(plain.template_version, "1");
     let own = json!({
         "channel": "email", "to": [{ "email": "a@example.test" }, { "email": "b@example.test" }],
@@ -181,13 +191,24 @@ fn an_email_takes_the_channel_s_own_subject_template_and_data() {
         "subject": " Own ", "templateId": " own_template ", "templateVersion": 2.5,
         "templateData": { "c": 3, "a": 4 },
     });
-    let own = message(json!({ "templateData": { "a": 1, "b": 2 } }), own).mail().unwrap();
+    let own = message(json!({ "templateData": { "a": 1, "b": 2 } }), own)
+        .mail()
+        .unwrap();
     assert_eq!(own.to, ["a@example.test", "b@example.test"]);
-    assert_eq!((own.cc, own.bcc), (vec!["c@example.test".into()], vec!["d@example.test".into()]));
-    assert_eq!((own.subject.as_str(), own.template_id.as_str()), ("Own", "own_template"));
+    assert_eq!(
+        (own.cc, own.bcc),
+        (vec!["c@example.test".into()], vec!["d@example.test".into()])
+    );
+    assert_eq!(
+        (own.subject.as_str(), own.template_id.as_str()),
+        ("Own", "own_template")
+    );
     assert_eq!(own.template_version, "2.5");
     // A key the channel repeats keeps its place, as a spread does.
-    assert_eq!(Value::Object(own.data).to_string(), r#"{"a":4,"b":2,"c":3}"#);
+    assert_eq!(
+        Value::Object(own.data).to_string(),
+        r#"{"a":4,"b":2,"c":3}"#
+    );
     for to in [json!(null), json!([]), json!([{}]), json!("a@example.test")] {
         let nobody = json!({ "channel": "email", "to": to });
         assert_eq!(message(json!({}), nobody).mail(), None);
@@ -204,18 +225,48 @@ fn customer_feedback_is_told_of_its_own_deliveries() {
         for (name, value) in changes.as_object().unwrap() {
             all[name] = value.clone();
         }
-        message(all, email()).report("dlv_1", Outcome::Exhausted, 5, 5, "2026-12-24T00:00:00.000Z")
+        message(all, email()).report(
+            "dlv_1",
+            Outcome::Exhausted,
+            5,
+            5,
+            "2026-12-24T00:00:00.000Z",
+        )
     };
     for (kind, purpose, case, attention, digest) in [
-        ("attention-requested", "attention", json!("fbc_1"), json!("att_1"), json!(null)),
-        ("follow-up-requested", "follow-up", json!("fbc_1"), json!(null), json!(null)),
-        ("attention-digest", "digest", json!(null), json!(null), json!("dig_1")),
+        (
+            "attention-requested",
+            "attention",
+            json!("fbc_1"),
+            json!("att_1"),
+            json!(null),
+        ),
+        (
+            "follow-up-requested",
+            "follow-up",
+            json!("fbc_1"),
+            json!(null),
+            json!(null),
+        ),
+        (
+            "attention-digest",
+            "digest",
+            json!(null),
+            json!(null),
+            json!("dig_1"),
+        ),
     ] {
         let told = report(&format!("customer-feedback.case.{kind}"), json!({})).unwrap();
-        assert_eq!((told.tenant.as_str(), told.account.as_str()), ("tnt_1", "acc_platform"));
+        assert_eq!(
+            (told.tenant.as_str(), told.account.as_str()),
+            ("tnt_1", "acc_platform")
+        );
         assert_eq!(told.trace, "trace_1");
         // sha256 of "dlv_1", 5 and "retry-exhausted" with a NUL between them.
-        assert_eq!(told.stream, format!("notifications.customer-feedback-delivery-{DIGEST}"));
+        assert_eq!(
+            told.stream,
+            format!("notifications.customer-feedback-delivery-{DIGEST}")
+        );
         assert_eq!(
             told.payload,
             json!({
@@ -230,7 +281,10 @@ fn customer_feedback_is_told_of_its_own_deliveries() {
     let named = report(digest, json!({ "recipientAccountId": "acc_1" })).unwrap();
     assert_eq!(named.account, "acc_1");
     assert_eq!(report("ordering.order.confirmed", json!({})), None);
-    assert_eq!(report(digest, json!({ "templateData": { "digestId": "dig_1" } })), None);
+    assert_eq!(
+        report(digest, json!({ "templateData": { "digestId": "dig_1" } })),
+        None
+    );
 }
 
 const DIGEST: &str = "eeef852fe01f450de4167966175212c900b9a2eb9c86cfccfc80e441b5d28217";
@@ -243,8 +297,15 @@ fn a_retry_waits_longer_each_time_up_to_a_quarter_of_an_hour() {
 
 #[test]
 fn only_a_plain_message_type_is_logged() {
-    let label = |kind: &str| message(json!({ "messageType": kind }), email()).label().to_owned();
-    assert_eq!(label("ordering.order.confirmed"), "ordering.order.confirmed");
+    let label = |kind: &str| {
+        message(json!({ "messageType": kind }), email())
+            .label()
+            .to_owned()
+    };
+    assert_eq!(
+        label("ordering.order.confirmed"),
+        "ordering.order.confirmed"
+    );
     for kind in ["", "a b", "a@example.test", &"a".repeat(97)] {
         assert_eq!(label(kind), "message");
     }
@@ -331,7 +392,11 @@ fn every_template_writes_the_incumbent_s_lines() {
     ] {
         let text = rendered(template, "Subject", data).unwrap().text;
         let lines = lines.replace('|', "\n");
-        assert_eq!(text, format!("Subject\n\n{lines}\n\nChase Sets"), "{template}");
+        assert_eq!(
+            text,
+            format!("Subject\n\n{lines}\n\nChase Sets"),
+            "{template}"
+        );
     }
 }
 
@@ -353,7 +418,14 @@ fn the_page_escapes_its_words_and_links_its_addresses() {
     let lines: Vec<&str> = html
         .split("<p style=")
         .skip(1)
-        .map(|line| line.split_once('>').unwrap().1.split("</p>").next().unwrap())
+        .map(|line| {
+            line.split_once('>')
+                .unwrap()
+                .1
+                .split("</p>")
+                .next()
+                .unwrap()
+        })
         .collect();
     let link = |to: &str| format!("<a href=\"{to}\" rel=\"noopener noreferrer\">{to}</a>");
     assert_eq!(
@@ -390,22 +462,21 @@ fn slice<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
     &text[from..to]
 }
 
-/// The page is the incumbent's own, tag by tag; the fingerprints below catch a
-/// change to it.
+/// Each page's length and fingerprint are of the one the incumbent renderer
+/// writes for the same message.
 #[test]
-fn every_tag_of_the_page_is_the_incumbent_s() {
-    let incumbent = source(include_str!(
-        "../../../../../support/runtime-support/email-template-renderer.ts"
-    ))
-    .replace("\\\"", "\"");
-    let html = rendered("order_cancelled", "S", json!({ "headline": "H" })).unwrap().html;
-    let (paragraph, plain) = (html.find("<p style=").unwrap(), html.find("</p>").unwrap());
-    let page = html[..paragraph].to_owned() + &html[plain + 4..];
-    let tags: Vec<&str> = page.split_inclusive('>').collect();
-    assert_eq!(tags.len(), 47);
-    for tag in tags {
-        let tag = tag.trim_start_matches('S');
-        assert!(incumbent.contains(tag), "{tag}");
+fn a_whole_page_is_the_incumbent_s() {
+    let words = json!({
+        "headline": "<b> & 'c' \"d\"",
+        "moneyLine": "See https://x.test/?a=1&b=2, http:// and http://y.test\u{85}z<",
+        "purchaseHref": " Chase Sets ",
+    });
+    for (subject, data, length, hash) in [
+        ("A <B>", words, 2335, 0x11ad_d541_c24d_6e7e),
+        ("S", json!({ "headline": "H" }), 1928, 0xfd72_90c9_016a_2a10),
+    ] {
+        let html = rendered("order_cancelled", subject, data).unwrap().html;
+        assert_eq!((html.len(), fnv(&html)), (length, hash), "{html}");
     }
 }
 
@@ -420,13 +491,21 @@ fn the_incumbent_s_code_is_unchanged() {
     let messaging = source(include_str!(
         "../../../../../../../contracts/outbound-messaging/index.ts"
     ));
-    let ses = source(include_str!("../../../../../../../infrastructure/ses-email/index.ts"));
-    let runners = source(include_str!("../../../../../support/runtime-support/worker-jobs.ts"));
+    let ses = source(include_str!(
+        "../../../../../../../infrastructure/ses-email/index.ts"
+    ));
+    let runners = source(include_str!(
+        "../../../../../support/runtime-support/worker-jobs.ts"
+    ));
     let renderer = source(include_str!(
         "../../../../../support/runtime-support/email-template-renderer.ts"
     ));
-    let report = source(include_str!("../../../domain/customer-feedback-delivery.ts"));
-    let preferences = source(include_str!("../../../../preferences/domain/preferences.ts"));
+    let report = source(include_str!(
+        "../../../domain/customer-feedback-delivery.ts"
+    ));
+    let preferences = source(include_str!(
+        "../../../../preferences/domain/preferences.ts"
+    ));
     let guard = source(include_str!(
         "../../../../../../customer-feedback/features/attention/integrations/notifications/delivery-authorization.ts"
     ));
@@ -434,13 +513,21 @@ fn the_incumbent_s_code_is_unchanged() {
     for (name, text, length, hash) in [
         (
             "the dispatcher",
-            slice(&outbox, "export function createNotificationOutboxDispatcher(", end),
+            slice(
+                &outbox,
+                "export function createNotificationOutboxDispatcher(",
+                end,
+            ),
             5797,
             0xb15c_9b51_7fb1_ff1d,
         ),
         (
             "the feed",
-            slice(&feed, "export function createPostgresWebNotificationAdapter(", end),
+            slice(
+                &feed,
+                "export function createPostgresWebNotificationAdapter(",
+                end,
+            ),
             1845,
             0xff81_cd0d_60bd_209d,
         ),
@@ -462,25 +549,47 @@ fn the_incumbent_s_code_is_unchanged() {
         ),
         (
             "the adapter that sends nothing",
-            slice(&messaging, "export function createNoopNotificationAdapter(", end),
+            slice(
+                &messaging,
+                "export function createNoopNotificationAdapter(",
+                end,
+            ),
             446,
             0x7a95_0a60_047c_acd7,
         ),
         (
             "the email adapter",
-            slice(&ses, "export function createSesEmailNotificationAdapter(", end),
+            slice(
+                &ses,
+                "export function createSesEmailNotificationAdapter(",
+                end,
+            ),
             1433,
             0x2c15_5596_7f9c_1bf2,
         ),
         (
             "the runners",
-            slice(&runners, "export function createNotificationDispatchRunners(", end),
+            slice(
+                &runners,
+                "export function createNotificationDispatchRunners(",
+                end,
+            ),
             2128,
             0x3f81_9e70_527a_66b5,
         ),
-        ("the templates", renderer.as_str(), 9099, 0x3dab_3037_5cca_fb1a),
+        (
+            "the templates",
+            renderer.as_str(),
+            9099,
+            0x3dab_3037_5cca_fb1a,
+        ),
         ("the report", report.as_str(), 4025, 0x8c50_ab60_5d90_41b7),
-        ("the preferences", preferences.as_str(), 1723, 0x7ebb_09a8_f645_b092),
+        (
+            "the preferences",
+            preferences.as_str(),
+            1723,
+            0x7ebb_09a8_f645_b092,
+        ),
         ("the guard", guard.as_str(), 2413, 0x5f9d_1773_ceab_29a0),
     ] {
         assert_eq!(

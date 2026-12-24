@@ -339,7 +339,15 @@ impl<L: AsyncFn(&Handler<'_>, &FollowUp<'_>) -> Result<bool, Error>> Dispatch<'_
                 handler
                     .query(
                         &claim,
-                        &[&at, &BATCH, &self.owner, &until, &STRANDED, &RETENTION, &REPLAYED],
+                        &[
+                            &at,
+                            &BATCH,
+                            &self.owner,
+                            &until,
+                            &STRANDED,
+                            &RETENTION,
+                            &REPLAYED,
+                        ],
                     )
                     .await?
                     .iter()
