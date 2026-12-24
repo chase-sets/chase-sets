@@ -84,8 +84,8 @@ pub(crate) const RELEASABLE: &str = "SELECT support_request_id
      ORDER BY return_refund_release_due_at ASC, support_request_id ASC
      LIMIT $2";
 
-/// Whether a case is still on `OVERDUE` when its turn comes. The stream does not
-/// hold the deadlines, so `decide` cannot tell.
+/// Whether a case is still on `OVERDUE` when its turn comes. `decide` would
+/// still escalate one that has gone back to its seller, which is no longer here.
 pub(crate) const STILL_OVERDUE: &str = "SELECT 1
      FROM support_request_pages
      WHERE status NOT IN ('waiting-on-seller', 'ready-for-support', 'resolved', 'closed', 'cancelled')
