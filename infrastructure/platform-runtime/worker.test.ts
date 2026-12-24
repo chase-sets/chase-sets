@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { Duplex } from "node:stream";
 import { listConsumedEventTypes } from "./worker-event-capability";
 import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
-import type { ContextProjectionGroup } from "@chase-sets/bounded-context-runtime";
+import { createProjectionDependencyWaitError, type ContextProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import type { PlatformControlPlane, PlatformLease, ProjectionOperationRecord } from "./control-plane";
 import {
   categoryHostFingerprint,
@@ -2967,6 +2967,57 @@ describe("worker runner loop", () => {
       await vi.advanceTimersByTimeAsync(2000);
       expect(runs).toBe(2);
       expect(releaseLease).not.toHaveBeenCalled();
+    } finally {
+      await loop.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("releases the lease while a pass that waits for another projection backs off", async () => {
+    vi.useFakeTimers();
+    const coordinator = createInMemoryLeaseCoordinator();
+    const controlPlane = coordinator.createControlPlane();
+    const seed = {
+      leaseName: "projection-group:catalog.catalog-product-measure-resolution",
+      ownerId: "seed",
+      ttlMs: 30_000,
+    };
+    let runs = 0;
+    const loop = createWorkerRunnerLoop({
+      workerId: "waiting-reaction",
+      controlPlane,
+      runners: [
+        {
+          name: "catalog.catalog-product-measure-resolution",
+          kind: "projection-group",
+          runOnce: async () => {
+            runs += 1;
+            throw createProjectionDependencyWaitError(
+              `catalog-item-projection has not applied evt_${runs} yet.`,
+              `evt_${runs}`,
+            );
+          },
+        },
+      ],
+      maxConcurrentRunners: 1,
+      leaseTtlMs: 30_000,
+      leaseRenewIntervalMs: 10_000,
+      pollIntervalMs: 1000,
+      failureBackoffBaseMs: 5000,
+      onError: () => undefined,
+    });
+    try {
+      loop.start();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(runs).toBe(1);
+      await vi.advanceTimersByTimeAsync(1000);
+      const seedLease = await controlPlane.acquireLease(seed);
+      expect(seedLease).not.toBeNull();
+      expect(runs).toBe(1);
+
+      await controlPlane.releaseLease(seedLease!);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(runs).toBe(2);
     } finally {
       await loop.stop();
       vi.useRealTimers();

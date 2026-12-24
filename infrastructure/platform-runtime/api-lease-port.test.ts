@@ -102,4 +102,82 @@ describe("seed projection group lease port", () => {
     expect(work).not.toHaveBeenCalled();
     await rejected;
   });
+
+  describe("a long wait", () => {
+    const leaseName = "projection-group:catalog.catalog-items";
+    const waitReports = () =>
+      vi
+        .mocked(console.log)
+        .mock.calls.map(([message]) => String(message))
+        .filter((message) => message.includes("still waiting for lease"));
+
+    it("names the holder and its runner's last pass, first after 15 seconds and then every minute", async () => {
+      const { controlPlane } = contendedControlPlane(1_000);
+      const port = createProjectionGroupLeasePort(
+        {
+          ...controlPlane,
+          listLeases: vi.fn(async () => [
+            { lease_name: "projection-group:catalog.other", owner_id: "worker-other" },
+            { lease_name: leaseName, owner_id: "worker-a", acquired_at: "2026-12-23T22:11:40.000Z" },
+          ]),
+          listRunnerStatuses: vi.fn(async () => [
+            { runner_name: "catalog.other", owner_id: "worker-other", state: "running" },
+            {
+              runner_name: "catalog.catalog-items",
+              owner_id: "worker-a",
+              state: "error",
+              last_error: "has not applied evt_private yet",
+            },
+          ]),
+        },
+        "platform-api",
+      );
+      const abort = new AbortController();
+      const rejected = expect(port.runWithLease(group, abort.signal, async () => undefined)).rejects.toThrow(
+        /cancelled/,
+      );
+
+      await vi.advanceTimersByTimeAsync(14_000);
+      expect(waitReports()).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(waitReports()).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(58_000);
+      expect(waitReports()).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(waitReports()).toHaveLength(2);
+
+      const [report] = waitReports();
+      expect(report).toContain(`still waiting for lease ${leaseName} after 15000ms: `);
+      expect(JSON.parse(report!.slice(report!.indexOf("{")))).toEqual({
+        holder: { ownerId: "worker-a", acquiredAt: "2026-12-23T22:11:40.000Z" },
+        runner: { ownerId: "worker-a", state: "error", lastErrorPresent: true },
+      });
+      expect(report).not.toContain("evt_private");
+
+      abort.abort();
+      await rejected;
+    });
+
+    it("keeps waiting and then runs the work when the holder cannot be read", async () => {
+      let attempts = 0;
+      const lease = { leaseName, ownerId: "seed", fencingToken: "1", expiresAt: "2026-12-23T22:30:00.000Z" };
+      const controlPlane = {
+        acquireLease: vi.fn(async () => ((attempts += 1) > 40 ? lease : null)),
+        renewLease: vi.fn(async () => true),
+        releaseLease: vi.fn(async () => undefined),
+        listLeases: vi.fn(async () => {
+          throw new Error("control database unavailable");
+        }),
+        listRunnerStatuses: vi.fn(async () => []),
+      } as unknown as PlatformControlPlane;
+      const port = createProjectionGroupLeasePort(controlPlane, "platform-api");
+      const result = port.runWithLease(group, new AbortController().signal, async () => "done");
+
+      await vi.advanceTimersByTimeAsync(21_000);
+      await expect(result).resolves.toBe("done");
+      expect(waitReports()).toEqual([
+        `[seed-api-host] still waiting for lease ${leaseName} after 15000ms; its holder could not be read.`,
+      ]);
+    });
+  });
 });
