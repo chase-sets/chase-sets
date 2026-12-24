@@ -5,6 +5,7 @@
 use crate::{durable_jobs, retention};
 use chase_sets_channels_connection_health_runner::postgres as connection_health;
 use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
+use chase_sets_marketplace_managed_offer_work_runner::postgres as managed_offers;
 use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
 use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
 use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as seller_availability;
@@ -82,6 +83,8 @@ jobs! {
     "marketplace.review-opportunity-reminder-sweep" => reviews::run_reminders, Reminders;
     "marketplace.review-opportunity-publication" => opportunities::run_publication, Publication;
     "marketplace.review-opportunity-backfill" => opportunities::run_backfill, Backfill;
+    "marketplace.managed-offer-work" => managed_offers::run_work, ManagedOfferWork, FURTHER;
+    "marketplace.managed-offer-recovery" => managed_offers::run_recovery, ManagedOfferRecovery;
     "settlement.spend-hold-sweep" => wallets::run_spend_holds, SpendHolds;
     "settlement.seller-funds-release" => wallets::run_seller_funds, SellerFunds;
     "settlement.account-linkage-closer" => wallets::run_account_linkage, AccountLinkage;

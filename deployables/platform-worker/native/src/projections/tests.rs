@@ -2834,6 +2834,7 @@ fn job_socket(index: usize) -> String {
 fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_channels_connection_health_runner::postgres as connection_health;
     use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
+    use chase_sets_marketplace_managed_offer_work_runner::postgres as managed_offers;
     use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
@@ -2878,6 +2879,14 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <opportunities::Backfill as Job>::SCHEDULE.name,
                 "marketplace.review-opportunity-backfill.run"
+            ),
+            (
+                <managed_offers::ManagedOfferWork as Job>::SCHEDULE.name,
+                "marketplace.managed-offer-work.run"
+            ),
+            (
+                <managed_offers::ManagedOfferRecovery as Job>::SCHEDULE.name,
+                "marketplace.managed-offer-recovery.run"
             ),
             (
                 <wallets::SpendHolds as Job>::SCHEDULE.name,

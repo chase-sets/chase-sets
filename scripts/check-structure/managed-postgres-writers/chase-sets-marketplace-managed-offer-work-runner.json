@@ -1,0 +1,14 @@
+{
+  "dir": "bounded-contexts/marketplace/features/offers/integrations/managed-work-runner",
+  "holds": "The managed offer work runner holds the statements that find, claim and record managed offer work, the reads of its offers and their Market Price, the locks on the policy and claim behind each write and the recovery cursor, and binds both jobs to the shared runner.",
+  "manifest": "0000000000000000000000000000000000000000000000000000000000000000",
+  "consumers": {
+    "examples/marketplace_managed_offer_work_runner_parity.rs": "0",
+    "src/lib.rs": "0",
+    "src/offer.rs": "0",
+    "src/policy.rs": "0",
+    "src/postgres.rs": "0",
+    "src/target.rs": "0",
+    "src/tests.rs": "0"
+  }
+}

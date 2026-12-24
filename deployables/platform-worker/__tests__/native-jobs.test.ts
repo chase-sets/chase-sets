@@ -280,17 +280,28 @@ describe("native scheduled jobs", () => {
   });
 
   it("asks a frequent job's own question before it takes the host", () => {
-    const runner = readFileSync(
-      new URL(
-        "../../../bounded-contexts/marketplace/features/reviews/integrations/opportunity-publication/review-opportunity-publication-runner/src/postgres.rs",
-        import.meta.url,
-      ),
-      "utf8",
+    const statement = (runner: string, name: string) =>
+      new RegExp(`const ${name}: &str = "([^"]+)";`, "u")
+        .exec(
+          readFileSync(
+            new URL(`../../../bounded-contexts/marketplace/features/${runner}/src/postgres.rs`, import.meta.url),
+            "utf8",
+          ),
+        )?.[1]
+        ?.replace(/\s+/gu, " ");
+    const pending = statement(
+      "reviews/integrations/opportunity-publication/review-opportunity-publication-runner",
+      "PENDING",
     );
-    const flat = (text: string | undefined) => text?.replace(/\s+/gu, " ");
-    const pending = flat(/const PENDING: &str = "([^"]+)";/u.exec(runner)?.[1]);
     expect(pending).toMatch(/ LIMIT \$1$/u);
     expect(NATIVE_JOBS[PUBLICATION].pendingSql).toBe(pending?.replace(/\$1$/u, "1"));
+    const candidate = statement("offers/integrations/managed-work-runner", "CANDIDATE");
+    expect(NATIVE_JOBS["marketplace.managed-offer-work"].pendingSql).toBe(
+      candidate
+        ?.replace(/^SELECT .* FROM /u, "SELECT 1 FROM ")
+        .replace("$1::text::timestamptz", "now()")
+        .replace(/ ORDER BY .* LIMIT /u, " LIMIT "),
+    );
     // Any other job due this often would hold the admission each time too.
     for (const [name, job] of Object.entries(NATIVE_JOBS))
       if ("intervalMs" in job && job.intervalMs < 60_000) expect(job, name).toHaveProperty("pendingSql");
