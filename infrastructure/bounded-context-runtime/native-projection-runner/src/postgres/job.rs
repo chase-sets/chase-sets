@@ -19,7 +19,7 @@ use tokio_postgres::Client;
 
 // `claimScheduledRunner` and `recordScheduledRunnerCompleted` of
 // platform-runtime/control-plane.ts.
-const ENROL: &str = "INSERT INTO platform_scheduled_runners (runner_name, interval_ms, next_run_at, updated_at) VALUES ($1, $2, now(), now()) ON CONFLICT (runner_name) DO NOTHING";
+pub(super) const ENROL: &str = "INSERT INTO platform_scheduled_runners (runner_name, interval_ms, next_run_at, updated_at) VALUES ($1, $2, now(), now()) ON CONFLICT (runner_name) DO NOTHING";
 const CLAIM: &str = "UPDATE platform_scheduled_runners SET interval_ms = $2::integer, last_started_at = now(), next_run_at = now() + ($2::integer::text || ' milliseconds')::interval, updated_at = now() WHERE runner_name = $1 AND next_run_at <= now()";
 const COMPLETE: &str = "UPDATE platform_scheduled_runners SET last_completed_at = now(), updated_at = now() WHERE runner_name = $1";
 

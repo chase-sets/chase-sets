@@ -112,6 +112,29 @@ describeDb("complete event streams against real PostgreSQL", () => {
     expect(calls.map((call) => call.fromVersion)).toEqual([1, 501, 1001]);
   });
 
+  it("returns every event but leaves out the payloads the caller does not need", async () => {
+    const store = createPostgresEventStore({ pool: schema.pool });
+    await store.appendToStream({
+      streamId: STREAM_ID,
+      expectedVersion: "no_stream",
+      context,
+      events: [
+        { eventType: "commerce.order.placed", payload: { sequence: 1 } },
+        { eventType: "commerce.order.document-attached", payload: { content: "x".repeat(20_000) } },
+        { eventType: "commerce.order.closed", payload: { sequence: 3 } },
+      ],
+    });
+
+    const full = await readCompleteStream(store, { streamId: STREAM_ID });
+    const omitted = await readCompleteStream(store, {
+      streamId: STREAM_ID,
+      omitPayloadOf: ["commerce.order.document-attached"],
+    });
+    expect(full[1]!.payload).toEqual({ content: "x".repeat(20_000) });
+    expect(omitted).toEqual([full[0], { ...full[1], payload: {} }, full[2]]);
+    await expect(readCompleteStream(store, { streamId: STREAM_ID, omitPayloadOf: [] })).resolves.toEqual(full);
+  });
+
   it("respects an inclusive non-one cursor across a page boundary", async () => {
     await appendEvents(1, 537);
     const { calls, reader } = recordingReader();

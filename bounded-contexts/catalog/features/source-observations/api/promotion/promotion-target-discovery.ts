@@ -376,7 +376,11 @@ export async function discoverPromotionTargets(input: {
   return { keys, histories, sources, items, bindings };
 }
 
-export function foldPromotionTargetSource(id: string, history: readonly StoredEvent[]): PromotionTargetSource {
+export function foldPromotionTargetSource(
+  id: string,
+  history: readonly StoredEvent[],
+  evolve: typeof evolveSourceObservation = evolveSourceObservation,
+): PromotionTargetSource {
   const codec = createPassthroughDomainEventCodec<SourceObservationEvent>();
   let state = initialSourceObservationState;
   let recordedTarget: string | null = null;
@@ -391,7 +395,7 @@ export function foldPromotionTargetSource(id: string, history: readonly StoredEv
     )
       throw new Error("promotion-target-incomplete-source");
     const previous = state;
-    state = evolveSourceObservation(state, codec.decode(stored));
+    state = evolve(state, codec.decode(stored));
     if (state.promotedCatalogItemId) {
       if (recordedTarget && recordedTarget !== state.promotedCatalogItemId)
         throw new Error("promotion-target-conflicting-source-terminal");

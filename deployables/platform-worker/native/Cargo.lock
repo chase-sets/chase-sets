@@ -588,6 +588,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-channels-ebay-receipt-expiry-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+]
+
+[[package]]
 name = "chase-sets-channels-ebay-setup-runner"
 version = "0.1.0"
 dependencies = [
@@ -2244,6 +2251,7 @@ dependencies = [
  "chase-sets-channels-connection-health-runner",
  "chase-sets-channels-connection-runner",
  "chase-sets-channels-desired-state-runner",
+ "chase-sets-channels-ebay-receipt-expiry-runner",
  "chase-sets-channels-ebay-setup-runner",
  "chase-sets-channels-observation-retry-runner",
  "chase-sets-channels-sync-run-runner",
