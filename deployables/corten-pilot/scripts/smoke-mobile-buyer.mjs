@@ -1374,6 +1374,66 @@ async function reviewMatches(js, theme) {
   await page.context().close();
 }
 
+// The page between a cart or a listing and its checkout: one heading, one step, and what is being bought.
+// Nothing is submitted here; the router's tests own the writes.
+async function checkoutStart(js, theme, forcedColors = "none") {
+  const entry = "/checkout/buy/readiness";
+  const listing =
+    entry +
+    "?source=buy-now&listingId=lst_vault&fulfillmentMode=locked-listing&lockedListingId=lst_vault" +
+    "&catalogItemId=cat_charizard&productId=prd_vault&itemTitle=Charizard&itemSubtitle=Base%20Set%204%2F102" +
+    "&quantity=2&priceAmount=389.00&priceCurrencyCode=USD&sellerName=Card%20Vault";
+  const offer =
+    entry +
+    "?source=offer-intent&productId=prd_vault&itemTitle=Charizard&itemSubtitle=Base%20Set%204%2F102&quantity=1" +
+    "&offerPriceAmount=24.50&offerPriceCurrencyCode=USD";
+  const button = (name) => ({ role: "button", name });
+  const link = (name) => ({ role: "link", name });
+  const page = await open(js, "reduce", theme, forcedColors);
+  for (const [session, path, heading, step, name] of [
+    [null, listing, "How would you like to check out?", button("Continue as a guest"), "checkout-start-visitor"],
+    [null, offer, "Sign in to make your offer", link("Sign in"), "checkout-start-offer-visitor"],
+    [null, entry, null, link("View Buy Cart"), "checkout-start-empty"],
+    ["buyer", listing, "Start checkout", button("Continue to checkout"), "checkout-start"],
+    ["buyer", offer, "Make your offer", null, "checkout-start-offer"],
+    ["buyer", entry, "Start checkout", button("Continue to checkout"), "checkout-start-cart"],
+  ]) {
+    if (session) await page.context().addCookies([{ name: "chase_sets_session", value: session, url: origin }]);
+    await visit(page, path);
+    const main = page.getByRole("main");
+    await expect(main.locator("h1")).toHaveCount(1);
+    if (heading) await expect(main.locator("h1")).toHaveText(heading);
+    const action = step ? main.getByRole(step.role, { name: step.name, exact: true }) : main.locator("form button");
+    await expect(action).toHaveCount(1);
+    for (const [width, height] of [
+      [320, 640],
+      [390, 844],
+      [768, 1024],
+      [1280, 900],
+    ]) {
+      await page.setViewportSize({ width, height });
+      assert(
+        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+        `${name} overflow at ${width}`,
+      );
+      // The step is one scroll away at most on the smallest phone, and on screen everywhere else.
+      if (width > 320) await expect(action, `${name} step at ${width}`).toBeInViewport({ ratio: 1 });
+      const box = await action.boundingBox();
+      assert(box && box.height >= 44, `${name} step is ${box?.height}px tall at ${width}`);
+      if (width === 390) await capture(page, name, theme, js);
+      if (width === 1280) await capture(page, name + "-1280", theme, js);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await action.focus();
+    await expect(action).toBeFocused();
+    if (forcedColors === "active") {
+      assert(Number.parseFloat(await action.evaluate((el) => getComputedStyle(el).outlineWidth)) > 0, name + " focus");
+    }
+  }
+  await page.context().close();
+  console.log("Checkout start:", theme, forcedColors, js ? "scripted" : "no script");
+}
+
 async function checkoutAwaitingQuote(js, theme, forcedColors = "none") {
   const page = await open(js, "reduce", theme, forcedColors);
   await page.context().addCookies([{ name: "chase_sets_session", value: "wallet_unread", url: origin }]);
@@ -1432,6 +1492,9 @@ async function checkoutRecordedPayment(js, theme, forcedColors = "none") {
 }
 
 try {
+  await checkoutStart(true, "dark");
+  await checkoutStart(false, "light");
+  await checkoutStart(true, "light", "active");
   await checkoutRecordedPayment(true, "dark");
   await checkoutRecordedPayment(false, "light");
   await checkoutRecordedPayment(true, "dark", "active");

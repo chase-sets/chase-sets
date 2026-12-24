@@ -129,7 +129,9 @@ fn Stopped<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
                     <strong>{title}</strong>
                     <p>{words}</p>
                     <div class={Row}>
-                        <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={first_href}>{first_label}</a>
+                        <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={first_href}>
+                            {first_label}
+                        </a>
                         if let Some((href, label)) = second {
                             <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={href}>{label}</a>
                         }
@@ -141,7 +143,9 @@ fn Stopped<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
                     <strong>{t.start_entry_ambiguous_title()}</strong>
                     <p>{t.start_entry_ambiguous_description()}</p>
                     <div class={Row}>
-                        <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={&cart}>{p.start_review_cart()}</a>
+                        <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={&cart}>
+                            {p.start_review_cart()}
+                        </a>
                     </div>
                 </Alert>
             }
@@ -159,7 +163,9 @@ fn Stopped<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
                             {screen.cart.as_ref().and_then(|c| c.fact.as_deref()).unwrap_or(t.start_cart_needs_review_description())}
                         </p>
                         <div class={Row}>
-                            <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={&cart}>{p.start_review_cart()}</a>
+                            <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={&cart}>
+                                {p.start_review_cart()}
+                            </a>
                         </div>
                     </Alert>
                 }

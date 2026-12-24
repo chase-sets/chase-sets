@@ -155,14 +155,6 @@ impl Source {
         (self.kind == Kind::BuyNow).then(|| self.some("sellerName")).flatten()
     }
 
-    pub fn availability(&self) -> Option<&str> {
-        self.some("availability")
-    }
-
-    pub fn fulfillment(&self) -> Option<&str> {
-        self.some("fulfillment")
-    }
-
     /// `parseSelectedOptions`: the `{dimensionId, optionId}` pairs, else none.
     fn options(&self) -> Value {
         let parsed: Value =
