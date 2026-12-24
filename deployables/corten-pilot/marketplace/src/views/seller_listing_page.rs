@@ -999,7 +999,7 @@ fn FeeHistory<'a>(t: SellerListingMsg, p: Pilot, listing: &'a SellerListing, fee
         "marketplace.listing.published" => p.listing_page_event_published(),
         "marketplace.listing.price-updated" => p.listing_page_event_price(),
         "marketplace.listing.quantity-cap-updated" => p.listing_page_event_quantity(),
-        _ => p.listing_page_event_other(),
+        _ => p.listing_page_event_changed(),
     };
     let count = p.listing_page_history_count(fees.len()).to_string();
     html! {
