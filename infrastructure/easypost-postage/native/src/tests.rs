@@ -170,7 +170,8 @@ async fn a_key_nobody_knows_is_not_bought_only_if_the_latest_shipments_say_so() 
         "tracking_code": "9401",
         "postage_label": { "label_url": "u" },
     });
-    let other = json!({ "id": "shp_1", "reference": "another", "postage_label": { "label_url": "o" } });
+    let other =
+        json!({ "id": "shp_1", "reference": "another", "postage_label": { "label_url": "o" } });
     let nameless = json!({ "id": "shp_0", "reference": null });
 
     let (label, requests) = purchased(&page(json!([nameless, other, bought]))).await;
