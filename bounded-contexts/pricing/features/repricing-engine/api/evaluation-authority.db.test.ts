@@ -1,10 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
@@ -99,28 +96,32 @@ function previousClock(pool: PgTransactionalPool, time = previousTime): PgTransa
 }
 
 describeDb("Pricing Evaluated Decision with separate owner stores", () => {
+  let snapshots: MultiContextTestSnapshots<(typeof names)[number]> | undefined;
   let pools: Readonly<Record<(typeof names)[number], PgTransactionalPool>>;
-  let pricingUrl: string;
   // With the native job's fixture configured, it takes every recovery pass that no test stops partway.
   let native: Awaited<ReturnType<typeof startNativeRecovery>> | undefined;
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(databaseUrl!, names, recoveryDatabaseScope);
-    pricingUrl = urls.pricing;
-    await ensureMultiContextTestDatabases(databaseUrl!, urls);
-    pools = createMultiContextTestPools(urls);
-    if (nativeRunner) native = await startNativeRecovery(nativeRunner, databaseUrl!, urls);
+    snapshots = await createMultiContextTestSnapshots(
+      databaseUrl!,
+      recoveryDatabaseScope,
+      {
+        pricing: (pool) => bootstrapContextDatabase(pricingModule, pool),
+        marketplace: (pool) => bootstrapContextDatabase(marketplaceModule, pool),
+        inventory: (pool) => pool.query(inventoryModule.schemaSql),
+        catalog: (pool) => bootstrapContextDatabase({ contextName: "catalog", schemaSql: "" }, pool),
+      },
+      // The native job signs in to, and is marked on, databases that must outlive each test.
+      nativeRunner ? { copy: false } : {},
+    );
+    if (nativeRunner) native = await startNativeRecovery(nativeRunner, databaseUrl!, snapshots.databaseUrls);
   });
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await bootstrapContextDatabase(pricingModule, pools.pricing);
-    await bootstrapContextDatabase(marketplaceModule, pools.marketplace);
-    await pools.inventory.query(inventoryModule.schemaSql);
-    await bootstrapContextDatabase({ contextName: "catalog", schemaSql: "" }, pools.catalog);
+    pools = await snapshots!.restore();
     await native?.grant(pools);
   });
   afterAll(async () => {
     await native?.close();
-    await closeMultiContextTestPools(pools);
+    await snapshots?.close();
   });
 
   async function fixture(ownScope = dryRunBody.scope, maxChangesPerDay = 1, rules = dryRunBody.rules) {
@@ -1224,7 +1225,7 @@ describeDb("Pricing Evaluated Decision with separate owner stores", () => {
     ] as const;
     const f = await fixture(dryRunBody.scope, 1, [{ ...rule!, directive: { ...rule!.directive, guardrails } }]);
     const request = await f.request("single-pool");
-    const single = createPgPool(pricingUrl, { max: 1, connectionTimeoutMillis: 3_000 });
+    const single = createPgPool(snapshots!.databaseUrls.pricing, { max: 1, connectionTimeoutMillis: 3_000 });
     try {
       const authority = pricingModule.createServices(single, {
         ...f.ports,
