@@ -10,7 +10,6 @@
 use std::collections::BTreeMap;
 
 use corten::{
-    Href,
     i18n::{Currency, DateStyle, Decimal, TimeStyle, parse_timestamp},
     prelude::*,
 };
@@ -520,10 +519,18 @@ fn next_step(w: Words, data: &PricingHealth) -> Option<(String, Vec<String>, Go)
             text.push(p.health_next_switch_moves(&w.moves(advice.raised, advice.lowered, advice.held)).to_string());
             (p.health_next_switch(&w.goal_named(&data.goals, id, version)).to_string(), text, Go::Goals)
         }
-        ("attention", Some("economics")) => (p.health_next_costs(count).to_string(), one(p.health_next_costs_text()), Go::Nowhere),
-        ("attention", Some("value-at-risk")) => (p.health_next_risk(count).to_string(), one(p.health_next_risk_text()), Go::Goals),
-        ("attention", Some("floor-binding")) => (p.health_next_floor(count).to_string(), one(p.health_next_floor_text()), Go::Edit),
-        ("attention", Some("stale-curve")) => (p.health_next_stale(count).to_string(), one(p.health_next_stale_text()), Go::Nowhere),
+        ("attention", Some("economics")) => {
+            (p.health_next_costs(count).to_string(), one(p.health_next_costs_text()), Go::Nowhere)
+        }
+        ("attention", Some("value-at-risk")) => {
+            (p.health_next_risk(count).to_string(), one(p.health_next_risk_text()), Go::Goals)
+        }
+        ("attention", Some("floor-binding")) => {
+            (p.health_next_floor(count).to_string(), one(p.health_next_floor_text()), Go::Edit)
+        }
+        ("attention", Some("stale-curve")) => {
+            (p.health_next_stale(count).to_string(), one(p.health_next_stale_text()), Go::Nowhere)
+        }
         ("halted", _) => (p.health_next_halted().to_owned(), one(p.health_next_halted_text()), Go::Policies),
         ("no-change", _) => (p.health_next_none().to_owned(), one(p.health_next_none_text()), Go::Nowhere),
         ("compare-goals", _) => (p.health_next_compare().to_owned(), one(p.health_next_compare_text()), Go::Goals),
@@ -537,7 +544,7 @@ fn comparable(data: &PricingHealth) -> bool {
     data.branch.as_deref().unwrap_or("comparison") == "comparison"
 }
 
-fn edit_policy(policy: &str) -> impl Href + '_ {
+fn edit_policy(policy: &str) -> url::RepricingPolicy<'_> {
     url::RepricingPolicy { id: policy, place: crate::repricing_policy::Place::edit() }
 }
 
@@ -631,9 +638,10 @@ fn CurrencyFigures<'a>(w: Words, currency: &'a str, summary: &'a HealthCurrency,
     let unknown = summary.value_at_risk.unknown_policy_listing_count;
     let profit = &summary.profit_per_day;
     let tone = |n: u64| if n > 0 { StatTone::Warning } else { StatTone::Neutral };
-    let sales_note = summary.expected_sales.listing_count.filter(|n| n.is_finite()).map(|n| {
-        p.health_sales_note(pilot::HealthSalesNote { expected: &w.number(n, 1), count: c.listing_count }).to_string()
-    });
+    let sales_note =
+        summary.expected_sales.listing_count.filter(|n| n.is_finite()).map(|n| {
+            p.health_sales_note(pilot::HealthSalesNote { expected: &w.number(n, 1), count: c.listing_count }).to_string()
+        });
     let slowest = summary.expected_wait.p90_days.filter(|d| *d >= 1.0).map(|d| p.health_wait_note(&w.days(d)).to_string());
     html! {
         <div class={Tight} data-pricing-health-currency={currency}>
@@ -1012,13 +1020,7 @@ fn Candidate<'a>(w: Words, data: &'a PricingHealth, c: &'a HealthCandidate, targ
 
 /// Switch goal, or why this goal cannot be chosen now.
 #[component(css = PricingHealthPage)]
-fn Choice<'a>(
-    w: Words,
-    data: &'a PricingHealth,
-    c: &'a HealthCandidate,
-    target: &'a HealthPolicy,
-    goal: &'a str,
-) -> impl Render {
+fn Choice<'a>(w: Words, data: &'a PricingHealth, c: &'a HealthCandidate, target: &'a HealthPolicy, goal: &'a str) -> impl Render {
     let p = w.p;
     let halted = data.recommendation.as_ref().is_some_and(|r| r.kind == "halted");
     let held = c.at_floor();

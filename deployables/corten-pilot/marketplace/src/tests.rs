@@ -25133,7 +25133,18 @@ fn pricing_health(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
         candidate["status"] = json!("running");
         candidate["completedAt"] = Value::Null;
         candidate["heldReasons"] = json!({});
-        for figure in ["listingCount", "raised", "lowered", "held", "value", "medianWaitDays", "p90WaitDays", "boundStatusCount", "coverage", "profitPerDay"] {
+        for figure in [
+            "listingCount",
+            "raised",
+            "lowered",
+            "held",
+            "value",
+            "medianWaitDays",
+            "p90WaitDays",
+            "boundStatusCount",
+            "coverage",
+            "profitPerDay",
+        ] {
             candidate[figure] = Value::Null;
         }
         candidate
@@ -25298,7 +25309,10 @@ async fn pricing_health_shows_a_policys_verdict_its_goals_compared_and_the_platf
     let at = |policy: &str| format!("{HEALTH_SCREEN}?policyId={policy}");
     let (_, _, html) = pilot.send(get(&at("rpp_2"), Some("pricer"))).await;
     let shown = text(&html);
-    assert!(shown.contains("This policy hasn’t been checked yet") && shown.contains("Checking doesn’t change any price."), "{shown}");
+    assert!(
+        shown.contains("This policy hasn’t been checked yet") && shown.contains("Checking doesn’t change any price."),
+        "{shown}"
+    );
     assert!(!shown.contains("What to do next") && !shown.contains("Your policy now"), "{shown}");
     assert!(shown.contains("Price at the 65th market percentile Choose the market price at percentile 65."), "{shown}");
     assert!(shown.contains("Uses these registered curve features: Store Win Share. Parameters: k: 2."), "{shown}");
@@ -25383,7 +25397,8 @@ async fn pricing_health_computes_compares_and_applies_a_goal_and_says_what_was_r
     let (status, _, html) = pilot.send(post(HEALTH_SCREEN, "pricer", apply, false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        text(&html).contains("Goal switched Saved as policy version 5. Price changes the next time it runs: 3 up, 2 down, 5 unchanged."),
+        text(&html)
+            .contains("Goal switched Saved as policy version 5. Price changes the next time it runs: 3 up, 2 down, 5 unchanged."),
         "{html}"
     );
     let sent = pilot.stand.calls.lock().unwrap().iter().rev().find(|c| c.path.ends_with("/apply-goal")).map(|c| c.body.clone());
