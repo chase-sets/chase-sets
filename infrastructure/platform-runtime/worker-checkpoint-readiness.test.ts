@@ -71,6 +71,32 @@ describe("polling-path checkpoint readiness", () => {
     failRecording = true;
     await expect(runner.runOnce()).resolves.toMatchObject({ processed: 20 });
   });
+
+  it("saves the checkpoint of an idle tail on every polling pass", async () => {
+    const contexts: unknown[] = [];
+    const projection = checkoutProjection({ position: 120n, headPosition: 120n });
+    const [subscription] = projection.group.subscriptionRunners;
+    const runner = createProjectionGroupWorkerRunner({
+      ...projection.group,
+      subscriptionRunners: [
+        {
+          ...subscription!,
+          runOnce: async (context) => {
+            contexts.push(context);
+            return subscription!.runOnce(context);
+          },
+        },
+      ],
+    });
+
+    await runner.runOnce();
+    await runner.runOnce({ ownerId: "worker-a", fencingToken: "1" });
+
+    expect(contexts).toEqual([
+      expect.objectContaining({ settleIdleCheckpoints: true }),
+      expect.objectContaining({ settleIdleCheckpoints: true, ownerId: "worker-a", fencingToken: "1" }),
+    ]);
+  });
 });
 
 function checkoutProjection(input: Readonly<{ position: bigint; headPosition: bigint }>) {
