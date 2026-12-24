@@ -276,7 +276,7 @@ export type FulfillmentShipmentServices = Readonly<{
   ) => Promise<readonly PostageOperationLocator[]>;
   reconcilePostageOperationLocator: (
     locator: Pick<PostageOperationLocator, "operationId" | "tenantId" | "subjectKind" | "subjectId">,
-  ) => Promise<{ outcome: "effect-applied" | "ambiguous" | "pending" | "quarantined" | "missing" }>;
+  ) => Promise<{ outcome: "effect-applied" | "ambiguous" | "pending" | "closed" | "quarantined" | "missing" }>;
   voidLabel: (
     params: Readonly<{ shipmentId: string; sellerAccountId: string; mutationAttemptId?: string }>,
     context: EventStoreContext,
@@ -1306,19 +1306,52 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
   // already-labelled Shipment buy postage. Replays of an operation that already exists keep their own protocol.
   async function requireStoredShipmentAcceptsLabelPurchase(shipmentId: string) {
     const stored = await repository.load(`fulfillment.shipment-${shipmentId}`);
-    if (stored.state.status === null) {
+    assertShipmentAcceptsLabelPurchase(stored.state);
+  }
+
+  function assertShipmentAcceptsLabelPurchase(state: FulfillmentShipmentState) {
+    if (state.status === null) {
       throw new FulfillmentDomainError("Shipment not found.");
     }
     assertShipmentActionAllowed("buy-label", {
-      status: stored.state.status,
-      labelStatus: stored.state.labelStatus,
-      conflicts: stored.state.conflicts.map((conflict) => ({
+      status: state.status,
+      labelStatus: state.labelStatus,
+      conflicts: state.conflicts.map((conflict) => ({
         conflict_kind: conflict.conflictKind,
         origin: conflict.origin,
       })),
     });
-    if (stored.state.packageStatus !== "packed") {
+    if (state.packageStatus !== "packed") {
       throw new FulfillmentDomainError("Shipment must be packed and awaiting a label before postage can be purchased.");
+    }
+  }
+
+  /**
+   * Why a reservation nobody took to the carrier must not go there any more, or null when it still may. Its caller
+   * checked the Shipment when it reserved, but the Shipment may have been cancelled or dispatched since.
+   */
+  function staleReservationRefusal(operation: PostageOperationAuthority, state: FulfillmentShipmentState) {
+    if (
+      operation.provider_name !== postageLabelProvider.providerName ||
+      operation.provider_mode !== postageLabelProvider.providerMode
+    ) {
+      return "postage-account-changed";
+    }
+    try {
+      if (operation.operation_kind === "purchase-usps-label") {
+        assertShipmentAcceptsLabelPurchase(state);
+      } else if (operation.operation_kind === "void-label") {
+        decideFulfillmentShipment(state, {
+          type: "VoidShipmentLabel",
+          postageProviderLabelId: postageProviderLabelIdForOperation(operation),
+          refundStatus: "submitted",
+          voidedAt: new Date().toISOString(),
+        });
+      }
+      return null;
+    } catch (error) {
+      if (error instanceof FulfillmentDomainError) return "shipment-refuses-postage-operation";
+      throw error;
     }
   }
 
@@ -1581,9 +1614,20 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
     return Boolean(completed);
   }
 
-  async function invokeReservedPostageOperation(operation: PostageOperationAuthority) {
+  async function invokeReservedPostageOperation(operation: PostageOperationAuthority, state: FulfillmentShipmentState) {
+    const refusal = staleReservationRefusal(operation, state);
     const claim = await claimReservedPostageOperation(deps.db, operation);
     if (!claim) return null;
+    if (refusal) {
+      await transitionPostageOperation(deps.db, {
+        claim,
+        from: "reserved",
+        to: "failed-safe",
+        closedReason: refusal,
+        completedAt: new Date().toISOString(),
+      });
+      return null;
+    }
     const invoking = await transitionPostageOperation(deps.db, {
       claim,
       from: "reserved",
@@ -2573,9 +2617,10 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
           return { outcome: expired ? "ambiguous" : "pending" };
         }
         if (operation.status === "reserved") {
-          const succeeded = await invokeReservedPostageOperation(operation);
+          const succeeded = await invokeReservedPostageOperation(operation, loaded.state);
           if (!succeeded) {
             const current = await findPostageOperationByLocator(deps.db, locator);
+            if (current?.status === "failed-safe") return { outcome: "closed" };
             return { outcome: current?.status === "ambiguous" ? "ambiguous" : "pending" };
           }
           const applied = await finalizeAuthoritativePostageOperation(succeeded, succeeded as never);
