@@ -18265,7 +18265,7 @@ async fn a_policys_page_reads_the_policy_then_its_halt_changes_and_activity() {
     }
     assert!(!words.contains("my own words"), "a pause's reason is the seller's own text and is not shown");
     assert!(words.contains("Your TCGplayer market prices"), "seller source label: {words}");
-    assert!(words.contains("Chase Sets market estimate"), "baseline source label: {words}");
+    assert!(words.contains("Chase Sets market data"), "baseline source label: {words}");
     assert!(html.contains("/account/desk/repricing/pol_1?after=lst_2"), "the next page");
     assert!(html.contains("/account/desk/repricing/pol_1?filter=floor-binding"), "a filter is an address");
     assert!(

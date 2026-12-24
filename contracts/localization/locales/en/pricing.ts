@@ -370,7 +370,7 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.editor.terminal.pause": "Pause the listing",
   "pricing.features.repricingPolicies.ui.editor.terminal.fallback": "Use a set price",
   "pricing.features.repricingPolicies.ui.editor.terminal.floor": "Price at the floor",
-  "pricing.features.repricingPolicies.ui.editor.terminal.notify": "Only notify me",
+  "pricing.features.repricingPolicies.ui.editor.terminal.notify": "Keep the price and list it in activity",
   "pricing.features.repricingPolicies.ui.editor.terminal.reason": "Pause reason",
   "pricing.features.repricingPolicies.ui.editor.terminal.amount": "Set price",
   "pricing.features.repricingPolicies.ui.editor.excluded": "Excluded listing IDs (comma-separated)",
@@ -407,7 +407,7 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.editor.preview.changed": "Prices that would change",
   "pricing.features.repricingPolicies.ui.editor.preview.tolerance": "Changes too small to make",
   "pricing.features.repricingPolicies.ui.editor.preview.paused": "Listings that would pause",
-  "pricing.features.repricingPolicies.ui.editor.preview.notified": "Listings you'd be notified about",
+  "pricing.features.repricingPolicies.ui.editor.preview.notified": "Listings you'd need to check",
   "pricing.features.repricingPolicies.ui.editor.preview.held": "Prices kept with no starting price",
   "pricing.features.repricingPolicies.ui.editor.preview.buckets": "How prices would change",
   "pricing.features.repricingPolicies.ui.editor.preview.delta": "Price change (%)",
@@ -701,7 +701,7 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.policyBody.terminal.pause": "Pause the listing",
   "pricing.features.repricingPolicies.ui.policyBody.terminal.fallbackPrice": "Set the price to {amount}",
   "pricing.features.repricingPolicies.ui.policyBody.terminal.priceAtFloor": "Price at the floor",
-  "pricing.features.repricingPolicies.ui.policyBody.terminal.notifyOnly": "Notify me without changing the price",
+  "pricing.features.repricingPolicies.ui.policyBody.terminal.notifyOnly": "Keep the price and list it in activity",
   "pricing.features.repricingPolicies.ui.activity.title": "Activity",
   "pricing.features.repricingPolicies.ui.activity.description":
     "What this policy did the last time it checked each listing.",
@@ -714,7 +714,7 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.column.anchor": "Started from",
   "pricing.features.repricingPolicies.ui.activity.column.price": "Price",
   "pricing.features.repricingPolicies.ui.activity.marketSource.sellerTcgplayer": "Your TCGplayer market prices",
-  "pricing.features.repricingPolicies.ui.activity.marketSource.chaseSets": "Chase Sets market estimate",
+  "pricing.features.repricingPolicies.ui.activity.marketSource.chaseSets": "Chase Sets market data",
   "pricing.features.repricingPolicies.ui.activity.shipping_gain":
     "Estimated {gain} more {source}, just under your {threshold} threshold.",
   "pricing.features.repricingPolicies.ui.activity.shipping_small":
@@ -785,21 +785,23 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.outcome.changed": "Price changed",
   "pricing.features.repricingPolicies.ui.activity.outcome.skipped": "No change",
   "pricing.features.repricingPolicies.ui.activity.outcome.pauseRequested": "Pause requested",
-  "pricing.features.repricingPolicies.ui.activity.outcome.notifyOnly": "Notified you",
+  "pricing.features.repricingPolicies.ui.activity.outcome.notifyOnly": "Listed for you to check",
   "pricing.features.repricingPolicies.ui.activity.skip.withinTolerance": "Change too small to make",
   "pricing.features.repricingPolicies.ui.activity.skip.anchorChainExhausted": "No starting price available",
   "pricing.features.repricingPolicies.ui.activity.skip.terminalHold": "Kept the current price",
   "pricing.features.repricingPolicies.ui.activity.skip.terminalPause": "Paused by your rule",
-  "pricing.features.repricingPolicies.ui.activity.skip.terminalNotifyOnly": "Your rule only notifies you",
+  "pricing.features.repricingPolicies.ui.activity.skip.terminalNotifyOnly":
+    "Your rule keeps the price and lists it here",
   "pricing.features.repricingPolicies.ui.activity.skip.currencyInputIncompleteOrMismatched":
     "A price is missing or in another currency",
   "pricing.features.repricingPolicies.ui.activity.skip.budgetExhausted": "Daily change limit reached",
   "pricing.features.repricingPolicies.ui.activity.skip.manualEditConflict": "The listing changed at the same time",
   "pricing.features.repricingPolicies.ui.activity.skip.domainNoOp": "No change needed",
-  "pricing.features.repricingPolicies.ui.activity.skip.policyPreconditionFailed": "The policy changed during the check",
+  "pricing.features.repricingPolicies.ui.activity.skip.policyPreconditionFailed":
+    "The policy changed or was stopped during the check",
   "pricing.features.repricingPolicies.ui.activity.skip.spiralBreakerFrozen": "On hold: prices kept moving the same way",
   "pricing.features.repricingPolicies.ui.activity.skip.resumeHysteresis":
-    "Waiting for a steady price before it goes back on sale",
+    "Waiting for prices to stay available before it goes back on sale",
   "pricing.features.repricingPolicies.ui.activity.skip.repauseCooldown":
     "Back on sale recently, so not paused again yet",
   "pricing.features.repricingPolicies.ui.activity.skip.commandError": "Price update failed",
