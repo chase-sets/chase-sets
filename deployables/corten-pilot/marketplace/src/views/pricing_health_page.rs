@@ -411,6 +411,11 @@ fn CurrencyCard<'a>(t: RepricingMsg, currency: &'a str, summary: &'a HealthCurre
         .to_string()
     };
     let c = &summary.coverage;
+    let expected = summary
+        .expected_sales
+        .listing_count
+        .and_then(|n| decimal(n, 2))
+        .map_or_else(|| t.health_unavailable().to_owned(), |n| t.number(n).to_string());
     let stale = summary.curve_age.stale_count > 0;
     let unavailable_reason = |r: &Option<String>| r.as_deref().map_or_else(|| t.health_none().to_owned(), |r| reason(t, r));
     html! {
@@ -469,7 +474,7 @@ fn CurrencyCard<'a>(t: RepricingMsg, currency: &'a str, summary: &'a HealthCurre
                 <div>
                     <dt>{t.health_s6()}</dt>
                     <dd data-health-s6>
-                        {t.health_sales_value(crate::text::repricing_msg::HealthSalesValue { listings: &count(t, summary.expected_sales.listing_count), value: &m(&summary.expected_sales.value_amount) })}
+                        {t.health_sales_value(crate::text::repricing_msg::HealthSalesValue { listings: &expected, value: &m(&summary.expected_sales.value_amount) })}
                     </dd>
                 </div>
                 <div>

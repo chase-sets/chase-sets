@@ -10205,6 +10205,14 @@ pub struct HealthWait {
     pub p90_days: Option<f64>,
 }
 
+/// A week's expected sales: each listing's chance of selling, added up, so the count is rarely whole.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HealthSales {
+    pub listing_count: Option<f64>,
+    pub value_amount: String,
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HealthRisk {
@@ -10245,7 +10253,7 @@ pub struct HealthCurrency {
     pub coverage: HealthCoverage,
     pub curve_age: HealthCurveAge,
     pub expected_wait: HealthWait,
-    pub expected_sales: HealthCount,
+    pub expected_sales: HealthSales,
     pub value_at_risk: HealthRisk,
     pub profit_per_day: HealthProfit,
     pub capital_turn: HealthTurn,

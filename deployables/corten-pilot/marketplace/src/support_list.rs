@@ -249,6 +249,8 @@ pub struct SupportListScreen {
     pub account: String,
     pub buyer: Vec<SupportCaseRow>,
     pub seller: Vec<SupportCaseRow>,
+    /// A side's cases could not be read, so an empty side does not mean there are none.
+    pub cases_unread: bool,
     pub flows: Vec<SupportFlowSummary>,
     pub ask: Ask,
     pub intake: Option<Intake>,
@@ -290,7 +292,17 @@ pub(crate) async fn page(
         }
     };
     let account = viewer.actor.account_id.clone();
-    let screen = SupportListScreen { account, buyer, seller, flows, ask, intake, lookup_error, said: Said::default() };
+    let screen = SupportListScreen {
+        account,
+        buyer,
+        seller,
+        cases_unread: false,
+        flows,
+        ask,
+        intake,
+        lookup_error,
+        said: Said::default(),
+    };
     draw(&req, &viewer, screen, StatusCode::OK)
 }
 
@@ -311,10 +323,11 @@ struct Again {
     said: Said,
 }
 
-/// The page again after a post, with its lists read now (empty when a read fails: the form and
-/// what it carries matter more).
+/// The page again after a post, with its lists read now (left out, and said so, when a read fails:
+/// the form and what it carries matter more).
 async fn again(req: &Req, viewer: &Viewer, api: &Api<'_>, ask: &Ask, again: Again, status: StatusCode) -> HtmlResult {
     let (buyer, seller) = tokio::join!(api.support_cases(CaseSide::Purchases), api.support_cases(CaseSide::Sales));
+    let cases_unread = buyer.is_err() || seller.is_err();
     let list = |read: Result<Vec<SupportCaseRow>, ApiError>| {
         read.unwrap_or_else(|error| {
             tracing::warn!("support list read failed: {error}");
@@ -326,6 +339,7 @@ async fn again(req: &Req, viewer: &Viewer, api: &Api<'_>, ask: &Ask, again: Agai
         account: viewer.actor.account_id.clone(),
         buyer: list(buyer),
         seller: list(seller),
+        cases_unread,
         intake: Some(intake(order, &flows, ask, batch)),
         flows,
         ask: ask.clone(),
