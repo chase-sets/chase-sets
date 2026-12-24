@@ -302,6 +302,45 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
     expect(codes(result.report)).toContain("unmanifested-secret-ingress");
   });
 
+  it("scans the source of a bundled production command, and only for the service bundler's own output", async () => {
+    const build = "node ../../scripts/bundle-node-service.mjs service";
+    const launcher = "node --enable-source-maps dist/seed.js";
+    const benign = 'export const target = "postgresql://localhost:5432/db";\n';
+    const scan = async ({ scripts, files }) => {
+      const root = await createFixture({
+        additionalSteps: [{ name: "Seed", run: "pnpm --filter synthetic-service run seed:production" }],
+        files: {
+          "package.json": JSON.stringify({ name: "synthetic-root", workspaces: ["deployables/*"] }),
+          "deployables/service/package.json": JSON.stringify({ name: "synthetic-service", scripts }),
+          ...files,
+        },
+      });
+      return codes((await runGuard(root)).report);
+    };
+    const source = "deployables/service/src/seed.ts";
+    const bundled = { build, "seed:production": launcher };
+
+    expect(await scan({ scripts: bundled, files: { [source]: benign } })).toEqual([]);
+    expect(await scan({ scripts: bundled, files: { [source]: materialLifecycleSource } })).toEqual([
+      "connection-material",
+    ]);
+    // A leftover local build must not stand in for the source.
+    expect(
+      await scan({
+        scripts: bundled,
+        files: { [source]: materialLifecycleSource, "deployables/service/dist/seed.js": benign },
+      }),
+    ).toEqual(["connection-material"]);
+    expect(await scan({ scripts: bundled, files: {} })).toEqual(["referenced-executable-missing"]);
+    for (const scripts of [
+      { "seed:production": launcher },
+      { build: `${build} && node ./own-build.mjs`, "seed:production": launcher },
+      { build, "seed:production": "node --enable-source-maps dist/other.js" },
+    ]) {
+      expect(await scan({ scripts, files: { [source]: benign } })).toEqual(["referenced-executable-missing"]);
+    }
+  });
+
   it("N9 rejects a stale manifest grant after its workflow is deleted", async () => {
     const root = await createFixture({
       extraGrants: [

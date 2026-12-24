@@ -65,7 +65,7 @@ async fn probe(data: Value) -> Option<String> {
     let (target, control) = (target.endpoint(&comment), control.endpoint(&comment));
     let done = run_durable_jobs(interval, target, control, "durable-jobs-native").await;
     Some(match done {
-        Ok(Done { pass, failed }) => {
+        Ok(Done { pass, failed, .. }) => {
             // The tasks take turns at being first, so the hour decides their order.
             let mut failed: Vec<_> = failed.into_iter().map(|f| f.item).collect();
             failed.sort_unstable();
