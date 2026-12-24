@@ -119,7 +119,11 @@ fn only_a_label_that_stands_is_voided() {
     assert_eq!((failed.bought(), failed.requested()), (None, true));
     let voided = read([ready(), moved("label-voided.v1")]);
     assert_eq!((voided.bought(), void(&voided)), (None, Ok(None)));
-    for missing in ["postageProviderShipmentId", "postageProviderLabelId", "trackingIdentifier"] {
+    for missing in [
+        "postageProviderShipmentId",
+        "postageProviderLabelId",
+        "trackingIdentifier",
+    ] {
         for value in [Value::Null, json!("")] {
             let mut label = ready();
             label.payload[missing] = value;
@@ -128,8 +132,15 @@ fn only_a_label_that_stands_is_voided() {
         }
     }
     // With the carrier it may still be refunded, but the return must go on.
-    assert_eq!(void(&read([ready(), moved("carrier-accepted.v1")])), Err(Refused));
-    assert!(void(&read([ready(), moved("cancelled.v1")])).unwrap().is_some());
+    assert_eq!(
+        void(&read([ready(), moved("carrier-accepted.v1")])),
+        Err(Refused)
+    );
+    assert!(
+        void(&read([ready(), moved("cancelled.v1")]))
+            .unwrap()
+            .is_some()
+    );
 }
 
 #[test]
@@ -227,10 +238,18 @@ fn the_facts_and_words_are_the_incumbent_s() {
         assert!(Return::default().apply(&fact).is_ok(), "{kind}");
     }
     let runtime = include_str!("../../runtime.ts");
-    assert_eq!(runtime.matches(&format!("reason: \"{LAPSED}\",")).count(), 1);
+    assert_eq!(
+        runtime.matches(&format!("reason: \"{LAPSED}\",")).count(),
+        1
+    );
     assert!(runtime.contains(&format!("policyVersion ?? \"{POLICY}\"")));
     let purchase = include_str!("../../label-purchase.ts");
-    assert_eq!(purchase.matches(&format!("policyVersion ?? \"{POLICY}\"")).count(), 2);
+    assert_eq!(
+        purchase
+            .matches(&format!("policyVersion ?? \"{POLICY}\""))
+            .count(),
+        2
+    );
 }
 
 #[cfg(feature = "native-postgres")]
@@ -241,7 +260,8 @@ mod sql {
     /// JSON as text.
     #[test]
     fn the_statements_are_the_incumbent_s() {
-        let operations = include_str!("../../../read-model/label-operations.ts").replace("\r\n", "\n");
+        let operations =
+            include_str!("../../../read-model/label-operations.ts").replace("\r\n", "\n");
         for sql in [RESERVE, SUCCEEDED, FAILED] {
             let untyped = sql
                 .replace("::text::timestamptz", "")
@@ -266,7 +286,11 @@ mod sql {
         for why in [VOID_FAILED, VOID_REJECTED, NOT_PURCHASED] {
             assert!(purchase.contains(&format!("\"{why}\"")), "{why}");
         }
-        for id in ["tnt_fulfillment", "usr_fulfillment_system", "acc_fulfillment_system"] {
+        for id in [
+            "tnt_fulfillment",
+            "usr_fulfillment_system",
+            "acc_fulfillment_system",
+        ] {
             assert!(purchase.contains(&format!("\"{id}\" as never")), "{id}");
         }
     }
@@ -276,10 +300,14 @@ mod sql {
         let worker = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
         for schedule in [SWEEP, RECONCILIATION] {
             assert!(schedule.valid());
-            assert!(worker.contains(&format!("\"{}\", 5 * 60 * 1000,", schedule.name))
-                || worker.contains(&format!("\"{}\",\n        5 * 60 * 1000,", schedule.name))
-                || worker.contains(&format!("\"{}\",\r\n        5 * 60 * 1000,", schedule.name)));
-            let longest = STARTING + chase_sets_easypost::LIMIT * chase_sets_easypost::REFUND_REQUESTS;
+            assert!(
+                worker.contains(&format!("\"{}\", 5 * 60 * 1000,", schedule.name))
+                    || worker.contains(&format!("\"{}\",\n        5 * 60 * 1000,", schedule.name))
+                    || worker
+                        .contains(&format!("\"{}\",\r\n        5 * 60 * 1000,", schedule.name))
+            );
+            let longest =
+                STARTING + chase_sets_easypost::LIMIT * chase_sets_easypost::REFUND_REQUESTS;
             assert!(longest < schedule.pass_timeout);
         }
         assert!(worker.contains("staleAfterMs: 5 * 60 * 1000,"));

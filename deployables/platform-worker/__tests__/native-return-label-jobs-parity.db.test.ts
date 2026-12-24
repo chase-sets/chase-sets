@@ -43,12 +43,7 @@ const intervalMs = 5 * 60 * 1000;
 const key = "EZTK_return_label_fixture";
 const roles = ["return_label_target_writer", "return_label_lease_writer"] as const;
 /** Each role's own schema, then the incumbent's two. */
-const schemas = [
-  "return_label_native",
-  "return_label_control",
-  "return_label_incumbent",
-  "incumbent_control",
-] as const;
+const schemas = ["return_label_native", "return_label_control", "return_label_incumbent", "incumbent_control"] as const;
 /** Whoever wrote the facts before either job ran. */
 const context = {
   tenantId: "tnt_test",
@@ -208,7 +203,11 @@ const purchase = (id: string, reply: Reply): Script => ({
 const sold = (id: string, more: Record<string, unknown> = {}): Reply => ({
   body: shipment(id, {
     tracking_code: "9400" + id,
-    postage_label: { id: "pl_" + id, label_url: "https://labels.test/1.png", label_pdf_url: "https://labels.test/1.pdf" },
+    postage_label: {
+      id: "pl_" + id,
+      label_url: "https://labels.test/1.png",
+      label_pdf_url: "https://labels.test/1.pdf",
+    },
     selected_rate: { id: "rate_1", carrier: "USPS", service: "Priority", rate: "5.29", currency: "USD" },
     ...more,
   }),
@@ -400,10 +399,11 @@ it.skipIf(!config)(
 
       const at = "2026-06-01T00:00:00.000Z";
       const stream = (id: string) => "fulfillment.return-shipment-rsh_" + id;
-      const metadata = (id: string) => ({
+      // A key of its own for each command: a return ignores a repeated one.
+      const metadata = (id: string, type: string) => ({
         correlationRemedyId: "rmd_" + id,
         causationId: "seed",
-        idempotencyKey: "seed:" + id,
+        idempotencyKey: ["seed", id, type].join(":"),
         policyVersion: "return-policy-v1",
       });
       const address = {
@@ -414,19 +414,34 @@ it.skipIf(!config)(
         postalCode: "60601",
         country: "US",
       };
-      const command = async ({ services }: Side, id: string, command: Record<string, unknown>) => {
+      const command = async (
+        { services }: Side,
+        id: string,
+        command: Readonly<{ type: string; [field: string]: unknown }>,
+      ) => {
         await services.returnShipments.commandHandler({
           streamId: stream(id),
           context,
-          command: { metadata: metadata(id), ...command } as never,
+          command: { metadata: metadata(id, command.type), ...command } as never,
         });
       };
       const commands = {
-        failed: { type: "RecordReturnShipmentLabelPurchaseFailed", failureReason: "provider-error", failureDetail: null, failedAt: at },
+        failed: {
+          type: "RecordReturnShipmentLabelPurchaseFailed",
+          failureReason: "provider-error",
+          failureDetail: null,
+          failedAt: at,
+        },
         accepted: { type: "RecordReturnShipmentCarrierAccepted", occurredAt: at },
         cancelled: { type: "CancelReturnShipment", reason: null, cancelledAt: at },
         noted: { type: "RaiseReturnShipmentException", exceptionType: "damaged", notes: null, raisedAt: at },
-        voided: { type: "VoidReturnShipmentLabel", refundStatus: "submitted", refundReference: null, reason: null, voidedAt: at },
+        voided: {
+          type: "VoidReturnShipmentLabel",
+          refundStatus: "submitted",
+          refundReference: null,
+          reason: null,
+          voidedAt: at,
+        },
       };
       /** A return whose parcel had to leave by then, with its label unless it says otherwise, and what happened to it. */
       const returns = async (id: string, by: string, label = true, ...then: (keyof typeof commands)[]) => {
@@ -507,7 +522,8 @@ it.skipIf(!config)(
       async function parity() {
         const kept = await facts(native);
         expect(kept).toEqual(await facts(inc));
-        for (const fact of kept) expect(fact).toMatchObject({ minted: true, one_time: true, recent: true, timed: true });
+        for (const fact of kept)
+          expect(fact).toMatchObject({ minted: true, one_time: true, recent: true, timed: true });
         expect(await heads(native)).toEqual(await heads(inc));
         expect(await operations(native)).toEqual(await operations(inc));
         expect(await counts(native)).toEqual(await counts(inc));
@@ -669,7 +685,10 @@ it.skipIf(!config)(
         };
         await returns("racing", lapsed(1));
         await project();
-        easypost.says({ "GET shp_racing": [none("racing")], "POST shp_racing/refund": [meanwhile("racing", "accepted")] });
+        easypost.says({
+          "GET shp_racing": [none("racing")],
+          "POST shp_racing/refund": [meanwhile("racing", "accepted")],
+        });
         await apart("c-handed-over", "sweep");
         await parity();
         await project();
@@ -703,7 +722,11 @@ it.skipIf(!config)(
           ...purchase(
             "retried",
             // A live label without a price, whose document is no PDF.
-            sold("retried", { mode: "production", selected_rate: null, postage_label: { label_url: "https://labels.test/1.png" } }),
+            sold("retried", {
+              mode: "production",
+              selected_rate: null,
+              postage_label: { label_url: "https://labels.test/1.png" },
+            }),
           ),
           ...purchase("labelled", sold("other")),
           ...purchase("over", sold("over")),
@@ -803,9 +826,7 @@ it.skipIf(!config)(
         console.info("g: handover and handback");
       });
       // Every request named the account, and said nothing else.
-      expect([...easypost.headers]).toEqual([
-        `Basic ${Buffer.from(key + ":").toString("base64")} application/json`,
-      ]);
+      expect([...easypost.headers]).toEqual([`Basic ${Buffer.from(key + ":").toString("base64")} application/json`]);
       expect(receipts).toEqual(RECEIPTS);
     } finally {
       await easypost.close();

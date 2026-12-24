@@ -1,5 +1,6 @@
 use crate::{Bought, PROVIDER, Refused, Return, Sold};
 use chase_sets_easypost::{EasyPost, RefundStatus};
+pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
 use chase_sets_projection_runner::{
     js,
     postgres::{
@@ -10,7 +11,6 @@ use chase_sets_projection_runner::{
         sweeps::Failed,
     },
 };
-pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
 use serde_json::json;
 use std::{num::NonZeroU32, time::Duration};
 

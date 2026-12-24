@@ -101,7 +101,10 @@ impl Return {
             .ok_or(Refused)?;
         match name {
             "requested.v1" | "requested.v2" => {
-                let metadata = of.get("metadata").filter(|m| m.is_object()).ok_or(Refused)?;
+                let metadata = of
+                    .get("metadata")
+                    .filter(|m| m.is_object())
+                    .ok_or(Refused)?;
                 *self = Self {
                     id: text(of, "returnShipmentId")?,
                     remedy: text(of, "remedyId")?,
@@ -197,7 +200,10 @@ impl Return {
             return Err(Refused);
         }
         let named = format!("return-shipment:{id}");
-        let metadata = self.metadata(&format!("{named}:deadline-sweep"), &format!("{named}:expire"));
+        let metadata = self.metadata(
+            &format!("{named}:deadline-sweep"),
+            &format!("{named}:expire"),
+        );
         let payload = json!({
             "returnShipmentId": self.id()?,
             "reason": LAPSED,
@@ -256,7 +262,9 @@ impl Return {
 
 /// `normalizeRequiredText`.
 fn required(text: &str) -> Result<&str, Refused> {
-    Some(js::trim(text)).filter(|t| !t.is_empty()).ok_or(Refused)
+    Some(js::trim(text))
+        .filter(|t| !t.is_empty())
+        .ok_or(Refused)
 }
 
 /// A field's text. None when it is absent or null.

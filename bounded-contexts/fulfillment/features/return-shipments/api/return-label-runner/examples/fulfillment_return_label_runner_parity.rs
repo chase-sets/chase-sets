@@ -56,7 +56,11 @@ async fn probe(data: Value) -> Option<String> {
     // The host names the account once, before its first pass. The stand-in is on this machine.
     let base = data.get("base")?.as_str()?;
     if !base.starts_with("http://127.0.0.1:")
-        || !keep(EasyPost::new(data.get("key")?.as_str()?, Some(base), Mode::Test)?)
+        || !keep(EasyPost::new(
+            data.get("key")?.as_str()?,
+            Some(base),
+            Mode::Test,
+        )?)
     {
         return None;
     }
