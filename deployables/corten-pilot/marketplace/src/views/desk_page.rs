@@ -112,10 +112,16 @@ pub fn summary(t: DeskMsg, item: &AttentionItem) -> String {
         "channel-ready" | "channel-unknown" | "channel-recovery" => format!("manual.{}", &code["channel-".len()..]),
         _ => format!("summary.{}", code.replace('-', "_")),
     };
-    // Repricing counts can run into the thousands: grouped ("2,341"), as marketplace writes them.
+    // These counts can run into the thousands: grouped ("2,341"), as marketplace writes them.
     let grouped = matches!(
         code,
-        "repricing-floor-binding" | "repricing-paused-for-missing-input" | "repricing-budget-exhausted" | "repricing-frozen"
+        "repricing-floor-binding"
+            | "repricing-paused-for-missing-input"
+            | "repricing-budget-exhausted"
+            | "repricing-frozen"
+            | "channel-packages-to-ship"
+            | "channel-orders-ready"
+            | "channel-orders-blocked"
     );
     let args = match params.get("count").and_then(Value::as_u64) {
         Some(count) if grouped => {
@@ -132,6 +138,7 @@ pub fn summary(t: DeskMsg, item: &AttentionItem) -> String {
 pub fn action(t: DeskMsg, item: &AttentionItem) -> &'static str {
     match item.source.as_str() {
         "fulfillment-ship-by" => t.action_ship_by_link(),
+        "fulfillment-channel-orders" => t.action_channel_orders_link(),
         "settlement-blocked-payout" => t.action_payout_link(),
         "inventory-resolution" => t.action_resolution_link(),
         "channel-action" if item.summary.code != "channel-action-open" || item.summary.params.contains_key("manualReason") => {
@@ -149,6 +156,7 @@ pub fn action(t: DeskMsg, item: &AttentionItem) -> &'static str {
 pub fn source(t: DeskMsg, id: &str) -> &str {
     match id {
         "fulfillment-ship-by" => t.source_fulfillment_ship_by(),
+        "fulfillment-channel-orders" => t.source_fulfillment_channel_orders(),
         "settlement-blocked-payout" => t.source_settlement_blocked_payout(),
         "inventory-resolution" => t.source_inventory_resolution(),
         "channel-action" => t.source_channel_action(),
@@ -283,6 +291,7 @@ mod tests {
         assert_eq!(link("/account/listings/lst_1"), "/account/listings/lst_1");
         assert_eq!(link("/account/sales/shipments/shp%201"), "/account/sales/shipments/shp%201");
         assert_eq!(link("/account/sales/ord_1"), "/account/sales/ord_1");
+        assert_eq!(link("/account/sales/shipments"), "/account/sales/shipments");
         assert_eq!(
             link("/account/desk?drawer=resolution-drawer&entity=imp_1"),
             "/account/desk?drawer=resolution-drawer&entity=imp_1"

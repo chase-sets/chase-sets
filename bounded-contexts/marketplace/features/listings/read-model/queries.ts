@@ -48,6 +48,8 @@ export type MarketplaceListingListRow = Readonly<{
   fee_quote_fingerprint: string | null;
   fee_locks: readonly MarketplaceListingFeeLock[];
   quantity_cap: number;
+  /** The cap or the unheld stock, whichever is lower, whatever the status. 0 when stock is unknown. */
+  visible_quantity: number;
   max_units_per_order: number | null;
   max_units_per_day: number | null;
   max_units_per_customer_account: number | null;
@@ -237,6 +239,7 @@ type MarketplaceListingPageRow = Readonly<{
   fee_quote_fingerprint: string | null;
   fee_locks: unknown;
   quantity_cap: number;
+  visible_quantity: number;
   max_units_per_order: number | null;
   max_units_per_day: number | null;
   max_units_per_customer_account: number | null;
@@ -260,6 +263,13 @@ const activeSupplyHoldQuantityJoinSql = `
       WHERE supply_hold.item_id = item.item_id
         AND supply_hold.status = 'active'
     ) AS active_holds ON TRUE`;
+
+/** A seller's Listing with what is left to sell. A Listing whose stock is unknown has none. */
+const sellerListingColumnsSql = `listing.*, COALESCE((
+         SELECT LEAST(listing.quantity_cap, GREATEST(item.total_quantity - active_holds.held_quantity, 0))
+         FROM marketplace_supply_items AS item${activeSupplyHoldQuantityJoinSql}
+         WHERE item.item_id = listing.inventory_item_id
+       ), 0) AS visible_quantity`;
 
 /** What the public Listing query reads: the public row's stored columns, plus the evidence its gallery is built from. */
 type MarketplacePublicListingQueryRow = Readonly<{
@@ -701,8 +711,8 @@ export async function listSellerListings(
       values,
     ),
     db.query<MarketplaceListingPageRow>(
-      `SELECT *
-       FROM marketplace_listing_pages
+      `SELECT ${sellerListingColumnsSql}
+       FROM marketplace_listing_pages AS listing
        WHERE account_id = $1
        ${filterSql}
        ORDER BY updated_at DESC, listing_id DESC
@@ -1068,8 +1078,8 @@ export async function getSellerListing(
   accountId: string,
 ): Promise<MarketplaceListingListRow | null> {
   const result = await db.query<MarketplaceListingPageRow>(
-    `SELECT *
-     FROM marketplace_listing_pages
+    `SELECT ${sellerListingColumnsSql}
+     FROM marketplace_listing_pages AS listing
      WHERE listing_id = $1
        AND account_id = $2`,
     [listingId, accountId],

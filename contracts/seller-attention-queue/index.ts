@@ -91,6 +91,7 @@ const SELLER_HOME_SURFACE_ID: SellerDeskSurfaceId = "seller-home";
 const TEMPORARY_OWNER_ROUTE_FALLBACKS: Readonly<Partial<Record<SellerAttentionSourceId, string>>> = {
   "listing-action": "/account/listings/:id",
   "fulfillment-ship-by": "/account/sales/shipments/:id",
+  "fulfillment-channel-orders": "/account/sales/shipments",
   "dispute-response": "/account/sales/:id",
 };
 

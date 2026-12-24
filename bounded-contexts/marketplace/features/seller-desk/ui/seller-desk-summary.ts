@@ -48,6 +48,12 @@ export function resolveAttentionSummary(item: SellerAttentionItem): string {
       return t("marketplace.features.sellerDesk.summary.shipBySoon", params);
     case "ship-by-upcoming":
       return t("marketplace.features.sellerDesk.summary.shipByUpcoming", params);
+    case "channel-packages-to-ship":
+      return t("marketplace.features.sellerDesk.summary.channelPackagesToShip", withFormattedCount(params));
+    case "channel-orders-ready":
+      return t("marketplace.features.sellerDesk.summary.channelOrdersReady", withFormattedCount(params));
+    case "channel-orders-blocked":
+      return t("marketplace.features.sellerDesk.summary.channelOrdersBlocked", withFormattedCount(params));
     case "payout-blocked":
       return t("marketplace.features.sellerDesk.summary.payoutBlocked", params);
     case "import-rows-unresolved":
@@ -125,6 +131,8 @@ export function attentionActionLabel(item: SellerAttentionItem): string {
   switch (item.source) {
     case "fulfillment-ship-by":
       return t("marketplace.features.sellerDesk.action.shipByLink");
+    case "fulfillment-channel-orders":
+      return t("marketplace.features.sellerDesk.action.channelOrdersLink");
     case "settlement-blocked-payout":
       return t("marketplace.features.sellerDesk.action.payoutLink");
     case "inventory-resolution":
@@ -150,6 +158,8 @@ export function attentionSourceLabel(source: SellerAttentionSourceId): string {
   switch (source) {
     case "fulfillment-ship-by":
       return t("marketplace.features.sellerDesk.source.fulfillmentShipBy");
+    case "fulfillment-channel-orders":
+      return t("marketplace.features.sellerDesk.source.fulfillmentChannelOrders");
     case "settlement-blocked-payout":
       return t("marketplace.features.sellerDesk.source.settlementBlockedPayout");
     case "inventory-resolution":

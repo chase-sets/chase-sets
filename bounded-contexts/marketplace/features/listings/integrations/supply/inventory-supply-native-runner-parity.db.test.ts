@@ -802,8 +802,9 @@ it.skipIf(!config)(
         note("empty", await probe());
         // S has listings A, B and C, none yet registered for the item. Four are
         // on sale and three in stock, so the last is paused; each hold then
-        // pauses another. A hold's end brings back what fits, in order: B alone,
-        // then A. K's item has no location, so its supply is unknown.
+        // pauses another. A hold's end brings back what fits, in order: A with
+        // the one unit left, then B. K's item has no location, so its supply is
+        // unknown; once it has one, K stays on sale with one of its two units.
         await listed("A", "S", 2);
         await listed("B", "S", 1);
         await listed("C", "S", 1);
@@ -853,7 +854,7 @@ it.skipIf(!config)(
         note("a-more", await probe());
         await ts();
         await parity();
-        expect(await standing("A", "B", "C", "K")).toEqual(["on", "on", "on", "inventory-capacity"]);
+        expect(await standing("A", "B", "C", "K")).toEqual(["on", "on", "on", "on"]);
         const settled = await system();
         await moved("S", 0);
         note("a-again", await probe());
@@ -1321,7 +1322,8 @@ it.skipIf(!config)(
         note("d-retry-incumbent", await retryIncumbent(item("4Q")));
         note("d-retry-none", await probe({ retry: item("S") }));
         await parity();
-        await listed("6Q", "1Q", 3);
+        // 6Q goes back on sale with fewer units in stock than it may sell.
+        await listed("6Q", "1Q", 3, {}, short);
         await correct(item("1Q"), `payload||'{"accountId":"acc_seller"}'`);
         await correct("inventory.hold-2Q", `payload||'{"quantity":1}'`);
         for (const streamId of [item("1Q"), "inventory.hold-2Q"]) {
@@ -1329,7 +1331,7 @@ it.skipIf(!config)(
           note("d-late-incumbent-" + streamId.slice(-2), await retryIncumbent(streamId));
         }
         await parity();
-        expect(await standing("6Q", "C")).toEqual(["inventory-capacity", "inventory-capacity"]);
+        expect(await standing("6Q", "C")).toEqual(["on", "inventory-capacity"]);
         console.info("d: refusals quarantine the same streams; a retry applies the fact and what it deferred");
 
         // A lost recovery marker with blocked streams: both replay and complete no rebuild.

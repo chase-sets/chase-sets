@@ -28,6 +28,7 @@ describe("Seller Desk canonical queue HTTP route", () => {
           "channel-action": 0,
           "offer-response": 0,
           "pricing-repricing": 0,
+          "fulfillment-channel-orders": 0,
           "listing-action": 0,
         },
       },

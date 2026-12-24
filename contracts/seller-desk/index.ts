@@ -1076,6 +1076,7 @@ export const SELLER_ATTENTION_SEVERITY_RANK: Readonly<Record<SellerAttentionSeve
 
 export type SellerAttentionSourceId =
   | "fulfillment-ship-by"
+  | "fulfillment-channel-orders"
   | "settlement-blocked-payout"
   | "dispute-response"
   | "inventory-resolution"
@@ -1087,7 +1088,8 @@ export type SellerAttentionSourceId =
 // Tiebreak priority for items of equal severity and deadline. Ship-by deadlines and
 // blocked money outrank stale listings — the policy the blueprint mandates.
 export const SELLER_ATTENTION_SOURCE_PRIORITY: Readonly<Record<SellerAttentionSourceId, number>> = {
-  "fulfillment-ship-by": 8,
+  "fulfillment-ship-by": 9,
+  "fulfillment-channel-orders": 8,
   "settlement-blocked-payout": 7,
   "dispute-response": 6,
   "inventory-resolution": 5,
@@ -1118,6 +1120,14 @@ export const SELLER_ATTENTION_SOURCES: readonly SellerAttentionSource[] = [
     entity: "shipment",
     target: "shipment",
     peakSeverity: "critical",
+    availability: "live",
+  },
+  {
+    id: "fulfillment-channel-orders",
+    ownerContext: "fulfillment",
+    entity: "sale-order",
+    target: "shipment",
+    peakSeverity: "warning",
     availability: "live",
   },
   {

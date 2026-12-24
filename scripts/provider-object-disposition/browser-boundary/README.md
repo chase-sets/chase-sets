@@ -4,8 +4,12 @@ This is the CI-only boundary slice for #8952. It does not authorize an operator
 host, a provider window, a secret, or a capture. `assertBrowserAdmission` refuses
 operator callers before launching anything. #8364 owns operator authority.
 
-The Static Checks job installs and observes the candidate on an ephemeral
-GitHub-hosted `ubuntu-24.04` VM, as its actual sudo-capable runner principal.
+When a change can affect this boundary, the Static Checks job installs and
+observes the candidate on an ephemeral GitHub-hosted `ubuntu-24.04` VM, as its
+actual sudo-capable runner principal.
+`scripts/lib/provider-browser-boundary-scope.mjs` lists those inputs; an unknown
+change list also runs the controls. A green Static Checks job that recorded them
+as not run is no evidence for this boundary.
 Root and host runner processes are trusted administrators; Chromium and its
 descendants are not. The AppArmor profile grants namespace construction, not a
 firewall. The installed native launcher owns the network/root/handle boundary.
@@ -223,7 +227,8 @@ exactly 20 serial iterations with per-case cleanup, every iteration retained and
 any unrecovered failure reported as not-run. It ends with a SUBSET / NOT PROVEN
 line, never the full step's terminal line, and its check and summary artifact
 cannot satisfy a required check, #8952 or delivery-circuit recovery. All green
-means no reproduction, not a cause. Static Checks still runs the complete step.
+means no reproduction, not a cause. Static Checks still runs the complete step
+whenever a boundary input changes.
 
 ## Callers And Ownership
 

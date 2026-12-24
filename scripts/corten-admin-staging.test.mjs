@@ -56,8 +56,10 @@ describe("Corten admin staging deployment", () => {
       // Then for checking its configuration through one tested script shared with preview and staging.
       "deploy-production": "cd752e7ff715150e46f5bb6e471727eb6dbd921995b1bbbc538d0a0d86729b43",
       // Moved for naming the failed step in an incident with no known root cause.
-      "notify-production-deploy-incident": "f516f1e3a5068de2680393a39853ad87ee7c0cd83505a3b81ec26643b9054e11",
-      "notify-production-rollback-incident": "1e0678d269ac8786b26137cfe55aff92a8b044ba54346b8fba9ca4658a599616",
+      // Then for filing through one tested script shared with the rollback and advisory incidents.
+      "notify-production-deploy-incident": "0bd071714dad34aef5d4c6a6d7c361f90c79ed8914cfe043ae5af8de30607b4d",
+      // Moved for filing through one tested script, which needs the repository checked out.
+      "notify-production-rollback-incident": "4759e60fa9e67fbf075b3f2549f8776bfcb45163aec23ede9030be8ea6de4850",
     };
     const headings = [...workflowText.matchAll(/^  ([a-z][a-z0-9-]*):\n/gm)];
     expect(
