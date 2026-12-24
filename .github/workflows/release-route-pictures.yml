@@ -1,0 +1,113 @@
+name: Release Route Pictures
+
+# After a release, draws every page and state in packages/design-system/ROUTE_VISUAL_CONTRACT.json from the
+# released code and keeps the pictures. The pages run against the pilot's own test fixtures on this runner:
+# nothing here reads staging or production. No release or merge waits for it.
+on:
+  workflow_run:
+    workflows: [Platform Deploy]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: release-route-pictures
+  cancel-in-progress: false
+
+jobs:
+  pictures:
+    name: Release Route Pictures
+    # A staging recovery releases nothing to production.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.display_title == 'Platform Deploy')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      # The deployed marker, not the deploy run's own commit, which can be a later main than it released.
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: production
+          persist-credentials: false
+
+      - name: Read the released commit
+        id: release
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/setup-pnpm-workspace
+        with:
+          install: true
+
+      - name: Export the pilot's text, tokens and nav
+        run: node --import tsx deployables/corten-pilot/scripts/export.mjs
+
+      # Restore only: the pilot check saves this key with the Corten CLI in it.
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/corten
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            deployables/corten-pilot/target
+          key: corten-pilot-v3-${{ runner.os }}-${{ hashFiles('deployables/corten-pilot/Cargo.lock') }}
+
+      - name: Resolve Playwright Chromium cache
+        id: browser-cache
+        run: node scripts/playwright-chromium-install.mjs --cache-identity
+
+      - name: Cache Playwright Chromium
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ steps.browser-cache.outputs.path }}
+          key: ${{ steps.browser-cache.outputs.key }}
+
+      - name: Install Playwright Chromium
+        timeout-minutes: 10
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
+          PLAYWRIGHT_INSTALL_SITE: release-route-pictures
+          PLAYWRIGHT_INSTALL_POLICY: single-attempt
+        run: node scripts/playwright-chromium-install.mjs
+
+      - name: Picture the landing page
+        timeout-minutes: 25
+        working-directory: deployables/corten-pilot
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
+          CARGO_BUILD_JOBS: "2"
+        run: cargo test --locked -p corten-pilot-public --bin corten-pilot-public -- --ignored --exact tests::route_evidence --nocapture
+
+      # Runs even when the landing page failed, so one run shows every page that is not fit to show.
+      - name: Picture the marketplace
+        if: ${{ !cancelled() && steps.browser-cache.outcome == 'success' }}
+        timeout-minutes: 35
+        working-directory: deployables/corten-pilot
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
+          CARGO_BUILD_JOBS: "2"
+        run: cargo test --locked -p corten-pilot-marketplace --bin corten-pilot-marketplace -- --ignored --exact tests::route_evidence --nocapture
+
+      - name: Check that every page and state was pictured
+        id: complete
+        env:
+          RELEASED: ${{ steps.release.outputs.commit }}
+        run: |
+          node deployables/corten-pilot/scripts/validate-route-evidence.mjs "$RELEASED" \
+            artifacts/corten-pilot/routes/public/manifest.json \
+            artifacts/corten-pilot/routes/marketplace/manifest.json
+
+      - name: Keep the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: route-pictures-${{ steps.release.outputs.commit }}-${{ github.run_attempt }}${{ steps.complete.outcome != 'success' && '-incomplete' || '' }}
+          path: artifacts/corten-pilot/routes
+          if-no-files-found: warn
+          retention-days: 14

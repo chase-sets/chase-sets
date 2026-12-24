@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { fixturePicture, stripeStandIn } from "./fixture-pictures.mjs";
-import { axeRules, paintedContrast } from "./forced-colors.mjs";
+import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
 import { drawnStates, readRouteContract } from "./route-evidence.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
@@ -114,7 +114,10 @@ async function checkAction(page, name) {
 }
 
 async function checkReading(page, forced) {
-  if (forced) assert.deepEqual(await paintedContrast(page.locator("body")), [], "forced colors keep text readable");
+  if (forced) {
+    assert.deepEqual(await paintedContrast(page.locator("body")), [], "forced colors keep text readable");
+    assert.deepEqual(await unmarkedChoices(page.locator("body")), [], "forced colors mark the current choice");
+  }
   await page.evaluate(axe.source);
   const violations = await page.evaluate(async (rules) => {
     const result = await window.axe.run(document, {
