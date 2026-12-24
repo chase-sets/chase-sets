@@ -346,7 +346,7 @@ async fn show(
         unsure: typed.unsure,
         notice,
         manage,
-        sell: place.after_write.is_some() && viewer.actor.can(LISTINGS_VIEW) && viewer.actor.can(LISTINGS_MANAGE),
+        sell: receipt.is_some() && viewer.actor.can(LISTINGS_VIEW) && viewer.actor.can(LISTINGS_MANAGE),
         place,
     };
     let status = match &screen.notice {

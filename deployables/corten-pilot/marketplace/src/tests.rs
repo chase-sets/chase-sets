@@ -32351,6 +32351,8 @@ async fn a_set_of_cards_is_counted_in_from_one_page() {
     assert!(html.find(r#"value="find""#).unwrap() < html.find(r#"value="add""#).unwrap(), "{html}");
     assert!(pilot.writes().is_empty(), "opening the page adds nothing");
     assert!(!html.contains(r#"href="/account/inventory/unlisted""#), "nothing was added yet: {html}");
+    let (_, _, html) = pilot.send(get("/account/inventory/add?q=time&after_write=bogus", Some("intake_all"))).await;
+    assert!(!html.contains(r#"href="/account/inventory/unlisted""#), "an address is not an add: {html}");
 
     let form = intake_form(0, &[("1", "4"), ("2", ""), ("4", "+2+"), ("5", "0")], "intent=add&cost=%241.5");
     let (status, headers, _) = pilot.send(post(ADD, "intake_all", &form, false)).await;
