@@ -181,7 +181,7 @@ describe("OfflineSaleForm", () => {
   it("renders partial and refused outcomes without completed wording and links every affected order", () => {
     const { rerender } = render(<OfflineSaleResult result={partialResult} authoritativeAvailableQuantity={5} />);
 
-    expect(screen.getByRole("alert").textContent).toContain("Sold 2. 1 could not be recorded.");
+    expect(screen.getByRole("alert").textContent).toContain("2 sold. 1 could not be recorded.");
     expect(screen.getByRole("link", { name: "View affected order ord_1" }).getAttribute("href")).toBe(
       "/account/sales/ord_1",
     );
@@ -198,7 +198,7 @@ describe("OfflineSaleForm", () => {
       outcome: "full",
       state: "fresh" as const,
       result: { ...partialResult, requestedQuantity: 2, appliedQuantity: 2, refusedQuantity: 0, collision: null },
-      expected: "Sold 2. 5 still available.",
+      expected: "2 sold. 5 still available.",
       verification: null,
       role: "status",
     },
@@ -222,7 +222,7 @@ describe("OfflineSaleForm", () => {
       outcome: "partial",
       state: "fresh" as const,
       result: partialResult,
-      expected: "Sold 2. 1 could not be recorded.",
+      expected: "2 sold. 1 could not be recorded.",
       verification: null,
       role: "alert",
     },
@@ -230,7 +230,7 @@ describe("OfflineSaleForm", () => {
       outcome: "partial",
       state: "pending" as const,
       result: partialResult,
-      expected: "Sold 2. 1 could not be recorded.",
+      expected: "2 sold. 1 could not be recorded.",
       verification: "Verifying the recorded sale",
       role: "alert",
     },
@@ -238,7 +238,7 @@ describe("OfflineSaleForm", () => {
       outcome: "partial",
       state: "unverified" as const,
       result: partialResult,
-      expected: "Sold 2. 1 could not be recorded.",
+      expected: "2 sold. 1 could not be recorded.",
       verification: "confirm how many are left",
       role: "alert",
     },

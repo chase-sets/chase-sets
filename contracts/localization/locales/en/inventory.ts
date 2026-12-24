@@ -85,7 +85,7 @@ export const inventoryEnglishTranslations = {
   "inventory.features.inventoryItems.ui.offlineSaleForm.channel.other": "Other",
   "inventory.features.inventoryItems.ui.offlineSaleForm.channel.placeholder": "Choose a sale channel",
   "inventory.features.inventoryItems.ui.offlineSaleForm.close": "Close record sale",
-  "inventory.features.inventoryItems.ui.offlineSaleForm.completed": "Sold {count}. {available} still available.",
+  "inventory.features.inventoryItems.ui.offlineSaleForm.completed": "{count} sold. {available} still available.",
   "inventory.features.inventoryItems.ui.offlineSaleForm.honor.confirmation":
     "I understand that affected orders will enter seller-cannot-fulfill support, buyers will be refunded, and account reputation may be affected.",
   "inventory.features.inventoryItems.ui.offlineSaleForm.honor.offline": "Honor this offline sale",
@@ -93,7 +93,7 @@ export const inventoryEnglishTranslations = {
   "inventory.features.inventoryItems.ui.offlineSaleForm.order.commitments": "Order commitments",
   "inventory.features.inventoryItems.ui.offlineSaleForm.result.pending":
     "Verifying the recorded sale against current Inventory availability.",
-  "inventory.features.inventoryItems.ui.offlineSaleForm.partial": "Sold {applied}. {refused} could not be recorded.",
+  "inventory.features.inventoryItems.ui.offlineSaleForm.partial": "{applied} sold. {refused} could not be recorded.",
   "inventory.features.inventoryItems.ui.offlineSaleForm.price.per.item": "Sale price per item (optional)",
   "inventory.features.inventoryItems.ui.offlineSaleForm.protect.orders": "Protect existing orders",
   "inventory.features.inventoryItems.ui.offlineSaleForm.quantity": "Quantity sold",

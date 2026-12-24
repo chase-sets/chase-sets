@@ -354,7 +354,7 @@ async function keptLedgerScroll(page, before) {
     .filter({ hasText: /still available|confirm how many are left/ });
   await said.first().waitFor();
   const message = (await said.first().textContent()) ?? "";
-  const done = "Sold 1. 0 still available.";
+  const done = "1 sold. 0 still available.";
   if (message.includes(done)) check(true, "the list says what the sale did, read again after it");
   else {
     // As marketplace's list does, a read after the sale's receipt that fails says the result could
