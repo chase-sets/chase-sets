@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   createFulfillmentPostageLabelVoidReconciliationRunners,
+  createFulfillmentReturnLabelPurchaseReconciliationRunners,
+  createFulfillmentReturnShipmentDeadlineSweepRunners,
   createFulfillmentSupportReturnLabelRunners,
 } from "./worker-jobs";
 
@@ -51,5 +53,45 @@ describe("return labels for support cases", () => {
       type: "fulfillment.support-return-labels",
       ...problem,
     });
+  });
+});
+
+describe("return shipment passes", () => {
+  it.each([
+    [
+      "deadline sweep",
+      createFulfillmentReturnShipmentDeadlineSweepRunners,
+      "fulfillment.return-shipment-deadline-sweep",
+      "A lapsed return shipment was not expired.",
+    ],
+    [
+      "purchase reconciliation",
+      createFulfillmentReturnLabelPurchaseReconciliationRunners,
+      "fulfillment.return-label-purchase-reconciliation",
+      "A stale return label purchase was not reconciled.",
+    ],
+  ])("names each return shipment the %s left behind", async (_name, createRunners, type, message) => {
+    const problem = { returnShipmentId: "rsh_1", detail: "Error" };
+    const pass = async () => ({ checked: 3, problems: [problem] });
+    const warn = vi.fn();
+    const info = vi.fn();
+    const [runner] = createRunners({
+      services: {
+        fulfillment: {
+          returnShipments: {
+            sweepReturnShipmentDeadlines: pass,
+            labelPurchase: { reconcileStaleReturnLabelPurchases: pass },
+          },
+        },
+      },
+      controlPlane: {
+        claimScheduledRunner: async () => true,
+        recordScheduledRunnerCompleted: async () => undefined,
+      },
+      logger: { warn, info },
+    } as unknown as Input);
+    expect(await runner!.runOnce()).toMatchObject({ processed: 3 });
+    expect(warn).toHaveBeenCalledExactlyOnceWith(message, { type, ...problem });
+    expect(info).toHaveBeenCalledExactlyOnceWith(expect.any(String), { type, result: { checked: 3 } });
   });
 });

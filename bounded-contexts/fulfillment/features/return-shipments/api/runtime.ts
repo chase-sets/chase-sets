@@ -46,6 +46,7 @@ import {
   resolveOperatorReturnShipmentForIntake,
 } from "../read-model/queries";
 import { createReturnShipmentLabelPurchaseService, type ReturnShipmentLabelPurchaseService } from "./label-purchase";
+import { problemOf, type ReturnShipmentPassProblem } from "./problem";
 import { loadReturnShipmentLinkageSource } from "../read-model/linkage";
 import { processReturnShipmentTrackingEvent, type ReturnShipmentTrackingIngestionResult } from "./tracking-ingestion";
 import type { PostageProviderWebhookEvent } from "@chase-sets/postage-labels";
@@ -129,7 +130,9 @@ export type FulfillmentReturnShipmentServices = Readonly<{
   sweepReturnShipmentDeadlines: (
     params: Readonly<{ now?: string; limit?: number }> | undefined,
     context: EventStoreContext,
-  ) => Promise<Readonly<{ checked: number; expired: number; skipped: number }>>;
+  ) => Promise<
+    Readonly<{ checked: number; expired: number; skipped: number; problems: readonly ReturnShipmentPassProblem[] }>
+  >;
   projectors: readonly ProjectionHandlerSet[];
 }>;
 
@@ -189,6 +192,35 @@ export function createFulfillmentReturnShipmentRuntime(
     voidReturnLabel: labelPurchase.voidReturnLabel,
   });
   const runSupportReturnLabelWork = createSupportReturnLabelWorker({ db: deps.db, workflow: supportReturnLabels });
+
+  async function expireLapsedReturnShipment(
+    returnShipmentId: string,
+    expiredAt: string,
+    context: EventStoreContext,
+  ): Promise<"expired" | "skipped"> {
+    const before = await repository.load(returnShipmentStreamId(returnShipmentId));
+    if (before.state.status !== "requested" && before.state.status !== "ready-to-ship") return "skipped";
+    await labelPurchase.voidReturnLabel({ returnShipmentId, reason: "return-shipping-window-lapsed" }, context);
+    const current = await repository.load(returnShipmentStreamId(returnShipmentId));
+    if (current.state.status !== "requested" && current.state.status !== "ready-to-ship") return "skipped";
+    await commandHandler({
+      streamId: returnShipmentStreamId(returnShipmentId),
+      expectedVersion: current.version,
+      context,
+      command: {
+        type: "ExpireReturnShipment",
+        reason: "return-shipping-window-lapsed",
+        metadata: {
+          correlationRemedyId: current.state.remedyId!,
+          causationId: `return-shipment:${returnShipmentId}:deadline-sweep`,
+          idempotencyKey: `return-shipment:${returnShipmentId}:expire`,
+          policyVersion: current.state.policyVersion ?? "return-policy",
+        },
+        expiredAt,
+      },
+    });
+    return "expired";
+  }
 
   return {
     commandHandler,
@@ -255,39 +287,17 @@ export function createFulfillmentReturnShipmentRuntime(
         now: expiredAt,
         limit: params?.limit,
       });
-      let expired = 0;
-      let skipped = 0;
+      const counts = { expired: 0, skipped: 0 };
+      const problems: ReturnShipmentPassProblem[] = [];
       for (const returnShipmentId of candidates) {
-        const before = await repository.load(returnShipmentStreamId(returnShipmentId));
-        if (before.state.status !== "requested" && before.state.status !== "ready-to-ship") {
-          skipped += 1;
-          continue;
+        try {
+          counts[await expireLapsedReturnShipment(returnShipmentId, expiredAt, context)] += 1;
+        } catch (error) {
+          // The earliest deadline comes first on every pass, so one that keeps failing must not end it.
+          problems.push({ returnShipmentId, detail: problemOf(error) });
         }
-        await labelPurchase.voidReturnLabel({ returnShipmentId, reason: "return-shipping-window-lapsed" }, context);
-        const current = await repository.load(returnShipmentStreamId(returnShipmentId));
-        if (current.state.status !== "requested" && current.state.status !== "ready-to-ship") {
-          skipped += 1;
-          continue;
-        }
-        await commandHandler({
-          streamId: returnShipmentStreamId(returnShipmentId),
-          expectedVersion: current.version,
-          context,
-          command: {
-            type: "ExpireReturnShipment",
-            reason: "return-shipping-window-lapsed",
-            metadata: {
-              correlationRemedyId: current.state.remedyId!,
-              causationId: `return-shipment:${returnShipmentId}:deadline-sweep`,
-              idempotencyKey: `return-shipment:${returnShipmentId}:expire`,
-              policyVersion: current.state.policyVersion ?? "return-policy",
-            },
-            expiredAt,
-          },
-        });
-        expired += 1;
       }
-      return { checked: candidates.length, expired, skipped };
+      return { checked: candidates.length, ...counts, problems };
     },
     projectors: [
       createProjectionHandlerSet({
