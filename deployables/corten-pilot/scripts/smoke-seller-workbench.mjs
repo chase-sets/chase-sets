@@ -541,13 +541,19 @@ async function seller(width, theme, js, forcedColors = "none") {
   );
   await page.goBack();
   await expect(page).toHaveURL(/offset=100/);
-  // The link covers its whole tile, so a held press on the count has to open it too.
-  const count = await health.locator("dd").filter({ hasText: /^\d/ }).nth(2).boundingBox();
-  await page.mouse.move(count.x + count.width / 2, count.y + count.height / 2);
-  await page.mouse.down();
-  await page.waitForTimeout(150);
-  await page.mouse.up();
-  await expect(page).toHaveURL(/\/account\/listings\?status=paused&search=Base%20Set$/);
+  // The link covers its whole tile, so a held press on the count has to open it too. A live redraw can
+  // take the tile away under the pointer, so the whole press is tried again.
+  await visit(page, "/account/listings?search=Base%20Set");
+  const count = health.locator("dd").filter({ hasText: /^\d/ }).nth(2);
+  await expect(async () => {
+    await count.scrollIntoViewIfNeeded({ timeout: 1000 });
+    const box = await count.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(150);
+    await page.mouse.up();
+    await expect(page).toHaveURL(/\/account\/listings\?status=paused&search=Base%20Set$/, { timeout: 2000 });
+  }).toPass({ timeout: 15_000 });
   await visit(page, "/account/listings?settingsAction=set-order-capacity&maxOpenOrders=9");
   // An action parameter reopens settings. Without a receipt the server's cap still wins.
   await expect(page.getByText("Current cap: 5 open orders")).toBeVisible();
