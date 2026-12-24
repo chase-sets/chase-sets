@@ -2857,6 +2857,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_channels_connection_health_runner::postgres as connection_health;
     use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
     use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
+    use chase_sets_fulfillment_return_label_runner::postgres as return_labels;
     use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
@@ -2957,6 +2958,14 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <cohorts::CohortSweep as Job>::SCHEDULE.name,
                 "platform-operations.seller-compliance-cohort-sweep.run"
+            ),
+            (
+                return_labels::DeadlineSweep::SCHEDULE.name,
+                "fulfillment.return-shipment-deadline-sweep.run"
+            ),
+            (
+                return_labels::PurchaseReconciliation::SCHEDULE.name,
+                "fulfillment.return-label-purchase-reconciliation.run"
             ),
             (
                 <connection_health::ConnectorLiveness as Job>::SCHEDULE.name,
