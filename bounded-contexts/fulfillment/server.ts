@@ -64,6 +64,7 @@ export {
 } from "./features/shipments/read-model/support-lookup";
 export type { FulfillmentSupportLookupRow } from "./features/shipments/read-model/support-lookup";
 export { createShipByAttentionSourceFromReadModel } from "./features/shipments/read-model/seller-attention-source";
+export { readOrderPostage } from "./features/channel-fulfillment/read-model/order-postage";
 export { createChannelOrderAttentionSource } from "./features/channel-fulfillment/read-model/seller-attention-source";
 
 export {

@@ -273,6 +273,94 @@ pub struct AffectedOrder {
     pub order_id: String,
 }
 
+/// One way a card can be counted in (Inventory's `StockIntakeChoice`): an ungraded card's condition, or
+/// the only way there is, which has no code.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntakeChoice {
+    pub code: Option<String>,
+    pub label: Option<String>,
+    pub selected_options: Vec<Selected>,
+    /// Copies the account has of exactly this, everywhere.
+    pub on_hand: u64,
+}
+
+/// A card's choices; none when it needs more than one, which the one-item form asks for.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntakeCard {
+    pub catalog_item_id: String,
+    pub choices: Vec<IntakeChoice>,
+}
+
+/// Many cards to count in at once (`POST /api/inventory/stock-intake`).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntakeCommand {
+    pub storage_location_id: String,
+    pub lines: Vec<IntakeLine>,
+    /// What each copy cost, with its currency.
+    pub acquisition_cost_amount: Option<String>,
+    pub acquisition_cost_currency_code: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntakeLine {
+    pub catalog_item_id: String,
+    pub selected_options: Vec<Selected>,
+    pub quantity: u64,
+}
+
+/// A refused intake, which added nothing, and the card it was refused for.
+#[derive(Debug)]
+pub struct IntakeRefusal {
+    pub error: ApiError,
+    pub card: Option<String>,
+}
+
+/// Add to inventory's calls.
+pub trait StockIntakeCalls {
+    /// What each of at most 100 cards can be counted in as.
+    async fn intake_cards(&self, ids: &[&str]) -> Result<Vec<IntakeCard>, ApiError>;
+    /// Counts every line in, or none: how many copies were added, and the write's receipt.
+    async fn add_stock(&self, attempt: &str, body: &IntakeCommand) -> Result<(u64, Option<Receipt>), IntakeRefusal>;
+}
+
+const INTAKE: &str = "/api/inventory/stock-intake";
+
+impl StockIntakeCalls for Caller<'_> {
+    async fn intake_cards(&self, ids: &[&str]) -> Result<Vec<IntakeCard>, ApiError> {
+        #[derive(Deserialize)]
+        struct Cards {
+            cards: Vec<IntakeCard>,
+        }
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids = segment(&ids.join(","));
+        Ok(self.read::<Cards>(&format!("{INTAKE}/cards?catalogItemIds={ids}"), INVENTORY).await?.cards)
+    }
+
+    async fn add_stock(&self, attempt: &str, body: &IntakeCommand) -> Result<(u64, Option<Receipt>), IntakeRefusal> {
+        let unnamed = |error: reqwest::Error| IntakeRefusal { error: error.into(), card: None };
+        let req = self.request(Method::POST, INTAKE, INVENTORY).header(ATTEMPT_HEADER, attempt).json(body);
+        let res = req.send().await.map_err(unnamed)?;
+        let status = StatusCode::from_u16(res.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+        let receipt = Receipt::from_response(res.headers());
+        if status.is_success() {
+            let body: serde_json::Value = res.json().await.map_err(unnamed)?;
+            return Ok((body["quantityAdded"].as_u64().unwrap_or_default(), receipt));
+        }
+        let body: serde_json::Value = res.json().await.unwrap_or_default();
+        let error = &body["error"];
+        let text = |value: &serde_json::Value| value.as_str().filter(|text| !text.is_empty()).map(str::to_owned);
+        Err(IntakeRefusal {
+            error: ApiError::Status { status, code: text(&error["code"]), message: text(&error["message"]).unwrap_or_default() },
+            card: text(&error["line"]["catalogItemId"]),
+        })
+    }
+}
 /// An inventory item as its page reads it (`InventoryItemDetail`): the list's fields, where it
 /// ships from, its holds and its stock ledger, newest first.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -4161,8 +4249,9 @@ pub struct OrderDetail {
     pub seller_display_name: Option<String>,
     pub shipping_option: String,
     pub item_subtotal_amount: String,
+    /// What is left of the seller's allowance after Order Protection, spent on shipping.
     pub shipping_allowance_amount: String,
-    pub protection_amount: Option<String>,
+    pub protection_allowance_amount: String,
     pub shipping_charge_amount: String,
     pub sales_tax_amount: String,
     pub total_amount: String,
@@ -4173,10 +4262,13 @@ pub struct OrderDetail {
     pub terms_resolved_at: String,
     pub shipping_destination_snapshot: AddressSnapshot,
     pub status: String,
+    pub created_at: String,
     pub payment_deadline_at: Option<String>,
     pub ready_for_fulfillment_at: Option<String>,
+    pub cancelled_at: Option<String>,
     pub self_service_cancellation_available: bool,
-    /// `payment-pending`, `fulfillment-started` or `already-cancelled`.
+    /// `payment-pending`, `payment-unresolved`, `fulfillment-pending`, `fulfillment-started`,
+    /// `shipment-cancelled` or `already-cancelled`.
     pub cancellation_unavailable_reason: Option<String>,
     pub lines: Vec<OrderLine>,
     pub inventory_holds: Vec<OrderHold>,
@@ -5034,6 +5126,9 @@ impl AccountAction {
     }
 }
 
+/// The code of an attempt Identity was asked about and has no record of, as against one it refused.
+pub const UNRECORDED: &str = "not-recorded";
+
 /// What Identity answered about an account-management attempt (`MutationResult`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum AccountAnswer {
@@ -5042,7 +5137,7 @@ pub enum AccountAnswer {
     Committed(Option<String>),
     /// Nothing was recorded, for `code`: `validation-failed` (with the field a required-field
     /// refusal names), one of [`DISPLAY_NAME_REJECTIONS`] (with `displayName`),
-    /// `address-standardization-suggested` (with the address), and the rest.
+    /// `address-standardization-suggested` (with the address), [`UNRECORDED`], and the rest.
     NotRecorded { code: String, field: Option<String>, suggested: Option<Box<SuggestedAddress>> },
     /// The address book changed under the write (`owner-state-conflict`, `attempt-hash-conflict`, ..).
     Conflict,
@@ -11083,7 +11178,6 @@ pub struct MappingCandidate {
     pub dimension: String,
     pub source_key: String,
     pub target_key: Option<String>,
-    pub confidence_tier: String,
     /// `proposed`, `rejected` or `revoked`.
     pub review_status: String,
 }

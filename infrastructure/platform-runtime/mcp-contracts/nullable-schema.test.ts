@@ -77,6 +77,8 @@ describe("nullable MCP input schema vocabulary", () => {
       "identity.close-account.input.reference",
       "identity.reactivate-account.input.reference",
       "identity.suspend-account.input.reference",
+      "inventory.list-intake-cards.output.items[].choices[].code",
+      "inventory.list-intake-cards.output.items[].choices[].label",
       "marketplace.confirm-unlisted-stock-listings.output.review",
       "marketplace.confirm-unlisted-stock-listings.output.review.pricedAt",
       "marketplace.get-unlisted-stock-review.output.items[].listingId",

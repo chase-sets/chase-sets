@@ -39,6 +39,7 @@ import {
   type ProviderAgreementCandidate,
 } from "../domain/provider-agreement";
 import type { CatalogMergeCandidateIdentity } from "../../source-observations/domain/catalog-merge-candidate";
+import { supersededCatalogMergeCandidateSql } from "../../source-observations/read-model/queries";
 import type {
   SourceObservationNormalized,
   SourceObservationNormalizedKind,
@@ -520,10 +521,12 @@ async function queryMergeCandidates(
     status: string;
     conflicts_json: unknown;
     reference_only: boolean;
+    superseded: boolean;
     scope_missing: boolean;
   }>(
     `SELECT candidate.candidate_id, candidate.scope_record_id, candidate.status, candidate.conflicts_json,
             coalesce(members.reference_only, false) AS reference_only,
+            ${supersededCatalogMergeCandidateSql("candidate")} AS superseded,
             scope.scope_record_id IS NULL AS scope_missing
        FROM catalog_merge_candidates candidate
        LEFT JOIN catalog_scope_records scope ON scope.scope_record_id = candidate.scope_record_id
@@ -550,6 +553,7 @@ async function queryMergeCandidates(
       blockingConflictCount: conflicts.filter((conflict) => conflict.severity === "blocking").length,
       duplicatePreventionBlocked: conflicts.some((conflict) => conflict.kind === "duplicate-prevention"),
       ...(row.reference_only ? { referenceOnly: true } : {}),
+      ...(row.superseded ? { superseded: true } : {}),
     };
   });
 }

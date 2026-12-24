@@ -183,6 +183,7 @@ export function createPayoutReconciliation(
           payoutId: payout.payout_id,
           accountId: payout.account_id,
           failureReason: providerPayout.failureMessage,
+          providerPayoutReference: params.providerPayoutReference,
           providerStatus: providerPayout.providerStatus,
           providerFailureCode: providerPayout.failureCode,
           providerFailureMessage: providerPayout.failureMessage,

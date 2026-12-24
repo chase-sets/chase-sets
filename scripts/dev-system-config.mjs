@@ -202,7 +202,7 @@ export function devDiscoveryHostWorkerEnv({ binary, ca, sandbox }) {
     // The groups production runs natively, so browser tests exercise the runners its users get.
     WORKER_NATIVE_PROJECTION_GROUPS: doksProductionNativeProjectionGroups.join(","),
     WORKER_NATIVE_JOBS:
-      "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,customer-feedback.attention-digest,platform-operations.support-request-deadline-sweep,platform-operations.gmv-reconciliation,platform-operations.seller-compliance-cohort-sweep,channels.connector-liveness-sweep,channels.ebay-account-deletion-receipt-expiry,durable-jobs.retention,work-signals.cleanup",
+      "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,pricing.evaluated-decision-recovery,customer-feedback.attention-digest,platform-operations.support-request-deadline-sweep,platform-operations.gmv-reconciliation,platform-operations.seller-compliance-cohort-sweep,channels.connector-liveness-sweep,channels.ebay-account-deletion-receipt-expiry,durable-jobs.retention,work-signals.cleanup",
     WORKER_DISCOVERY_HOST_BINARY: binary,
     CHASE_SETS_DEV_POSTGRES_CA: ca,
     ...Object.fromEntries(owners),
@@ -377,31 +377,10 @@ export const browserE2eRateLimitEnv = Object.freeze({
   CHASE_SETS_RATE_LIMITS_DISABLED: "true",
 });
 
-const defaultBrowserE2ePlatformAdminEnv = Object.freeze({
+export const browserE2ePlatformAdminEnv = Object.freeze({
   PLATFORM_ADMIN_EMAIL: "browser-e2e-platform-admin@chasesets.test",
   PLATFORM_ADMIN_PASSWORD: "browser-e2e-platform-admin-password",
 });
-
-export function resolveBrowserE2ePlatformAdminEnv(environment = process.env) {
-  if (environment.CHASE_SETS_BROWSER_E2E_SYSTEM !== "corten-admin") {
-    return defaultBrowserE2ePlatformAdminEnv;
-  }
-  const shard = String(environment.BROWSER_E2E_ADMIN_SHARD ?? "").trim();
-  if (!/^\d+$/.test(shard) || Number(shard) < 1) {
-    return defaultBrowserE2ePlatformAdminEnv;
-  }
-  const suffix = `s${Number(shard)}`;
-  return Object.freeze({
-    PLATFORM_ADMIN_EMAIL: `browser-e2e-platform-admin-${suffix}@chasesets.test`,
-    PLATFORM_ADMIN_PASSWORD: `browser-e2e-platform-admin-password-${suffix}`,
-    PLATFORM_ADMIN_USER_ID: `usr_browser_e2e_${suffix}`,
-    PLATFORM_ADMIN_ACCOUNT_ID: `acc_browser_e2e_${suffix}`,
-    PLATFORM_ADMIN_MEMBERSHIP_ID: `mbr_browser_e2e_${suffix}`,
-    PLATFORM_ADMIN_CREDENTIAL_ID: `crd_browser_e2e_${suffix}`,
-  });
-}
-
-export const browserE2ePlatformAdminEnv = defaultBrowserE2ePlatformAdminEnv;
 
 export const browserE2eReadConsistencyEnv = Object.freeze({
   READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED: "true",
@@ -412,6 +391,9 @@ export const browserE2eProductionIngressEnv = Object.freeze({
 });
 
 export const browserE2ePlatformWorkerEnv = Object.freeze({
+  // At worker startup this refresh fetches every provider's set list from the internet and proposes a
+  // mapping for each set. The tests seed the mappings they read, and would wait for all of them to project.
+  CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS: "0",
   // The support shard invokes this sweep explicitly and asserts its result.
   // Running the scheduled copy at worker startup consumes the fixtures first.
   SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS: "0",
@@ -579,7 +561,7 @@ export function applyDevTargetEnvOverrides(
         env: {
           ...definition.env,
           ...browserE2eRateLimitEnv,
-          ...resolveBrowserE2ePlatformAdminEnv(environment),
+          ...browserE2ePlatformAdminEnv,
           ...browserE2eReadConsistencyEnv,
           ...browserE2eProductionIngressEnv,
           PLATFORM_INTERNAL_AUTH_SECRET: browserE2eCortenInternalAuthSecret,

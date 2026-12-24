@@ -60,7 +60,7 @@ describe("AccountProfilePage", () => {
     await waitFor(() => expect(transport.requests).toHaveLength(1));
     await act(async () => transport.requests[0].respond({ outcome: "not-recorded", code: "not-recorded" }));
 
-    const notice = await screen.findByText("No change was recorded. Review and submit again.");
+    const notice = await screen.findByText("Nothing was changed. Check this page and try again.");
     const status = document.querySelector('[role="status"][tabindex="-1"]');
     expect(status?.contains(notice)).toBe(true);
     expect(document.activeElement).toBe(status);

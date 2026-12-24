@@ -10,9 +10,11 @@ use chase_sets_projection_runner::{
     postgres::{self, Handler, Projection},
     recovery::Reset,
 };
+pub use decision_recovery::{DecisionRecovery, FURTHER, run_decision_recovery};
 use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
 
 pub(crate) mod activity_digest;
+pub(crate) mod decision_recovery;
 
 pub async fn run_once(endpoints: Endpoints<'_>, owner: &str) -> Result<Receipt, Error> {
     postgres::run_once(Evaluations, endpoints, owner).await

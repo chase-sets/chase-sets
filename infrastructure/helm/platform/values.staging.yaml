@@ -180,6 +180,7 @@ components:
     replicas: 2
     envOverrides:
       PROJECTION_INLINE_APPLY_ENABLED: "true"
+      CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true"
     resources:
       requests:
         cpu: "250m"
@@ -426,7 +427,7 @@ components:
       - name: "DISCOVERY_SEARCH_RESCUE"
         value: "enabled"
       - name: "EASYPOST_API_BASE_URL"
-        value: "https://api.easypost.com"
+        value: "https://api.easypost.com/v2"
       - name: "EASYPOST_API_KEY"
         secret: true
         secretKey: "EASYPOST_API_KEY"
@@ -725,7 +726,7 @@ components:
       - name: "DISCOVERY_SEARCH_RESCUE"
         value: "enabled"
       - name: "EASYPOST_API_BASE_URL"
-        value: "https://api.easypost.com"
+        value: "https://api.easypost.com/v2"
       - name: "EASYPOST_API_KEY"
         secret: true
         secretKey: "EASYPOST_API_KEY"
@@ -964,6 +965,8 @@ components:
       - name: "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE"
         secret: true
         secretKey: "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE"
+      - name: "WORKER_NATIVE_JOBS"
+        value: "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer"
     envOverrides:
       DATABASE_POOL_MAX: "12"
       WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS: "4"

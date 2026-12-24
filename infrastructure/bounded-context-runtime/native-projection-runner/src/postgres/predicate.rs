@@ -57,9 +57,9 @@ const POLICY_EVENTS: [&str; 2] = [
 const ENROLLED_POLICY: &str = "pricing.repricing-engine";
 
 /// `boundStep`, for the rest of the open transaction.
-const BOUND: &str =
+pub(super) const BOUND: &str =
     "SELECT set_config('statement_timeout', '5s', true), set_config('lock_timeout', '5s', true)";
-const OWNER_LOCK: &str =
+pub(super) const OWNER_LOCK: &str =
     "SELECT pg_advisory_xact_lock(hashtextextended('owner_stream:' || $1::text, 0))";
 /// `beginOwnerStreamInvalidationInTransaction`: an unfinished generation stays
 /// as it is. Otherwise the next one records the reservations open now.
@@ -74,7 +74,7 @@ const FIRST: &str =
 const BEGIN: &str = "BEGIN; SET LOCAL statement_timeout = '5s'; SET LOCAL lock_timeout = '5s'; SET LOCAL idle_in_transaction_session_timeout = '8s'";
 const REQUEST_ABORT: &str = "UPDATE event_owner_stream_invalidations SET status = 'ABORT-REQUESTED', updated_at = now() WHERE owner_stream_id = $1 AND status <> 'APPLIED' RETURNING affected_reservation_ids";
 const OPEN_RESERVATIONS: &str = "SELECT reservation_id, operation_id, owner_stream_id, purpose, resource_key, consumer_store_id, consumer_incarnation, request_id, seal_version, store_incarnation, target, command_fingerprint FROM event_owner_stream_reservations WHERE reservation_id = ANY($1::text[]) AND status = 'OPEN' ORDER BY reservation_id";
-const TERMINAL_LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended('request_terminal:' || $1::text || ':' || $2::text, 0))";
+pub(super) const TERMINAL_LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended('request_terminal:' || $1::text || ':' || $2::text, 0))";
 const TERMINAL: &str = "SELECT status, binding FROM event_request_terminals WHERE consumer_store_id = $1 AND request_id = $2 AND EXISTS (SELECT 1 FROM event_configuration_store_identity WHERE singleton = true AND store_id = $1 AND incarnation = $3) FOR UPDATE";
 const ABORT_TERMINAL: &str = "UPDATE event_request_terminals SET status = 'ABORTED', updated_at = now() WHERE consumer_store_id = $1 AND request_id = $2 AND status = 'OPEN'";
 const RELEASE: &str = "UPDATE event_owner_stream_reservations SET status = 'RELEASED', release_status = $2, released_at = now() WHERE reservation_id = $1 AND status = 'OPEN'";
@@ -102,7 +102,7 @@ pub(super) fn key(stream: &str, events: &[Decided]) -> Result<Option<String>, Er
 }
 
 /// `ownerPredicateKey`.
-fn named(kind: &str, parts: &[&str]) -> String {
+pub fn named(kind: &str, parts: &[&str]) -> String {
     let parts: Vec<&str> = std::iter::once(kind).chain(parts.iter().copied()).collect();
     format!("predicate:{}", js::stringify(&json!(parts)))
 }
@@ -352,16 +352,16 @@ async fn finalise(
 }
 
 /// One stored reservation, with `reservationInput` of it.
-struct Reservation {
+pub(super) struct Reservation {
     id: String,
     store: String,
     incarnation: String,
     request: String,
-    input: Value,
+    pub(super) input: Value,
 }
 
 /// `None` for a target JSON this port cannot read, which stays blocking.
-fn reservation(row: &Row) -> Option<Reservation> {
+pub(super) fn reservation(row: &Row) -> Option<Reservation> {
     let text = |at: usize| row.try_get::<_, String>(at).ok();
     let id = text(0)?;
     let store = text(5)?;
@@ -402,7 +402,7 @@ fn members(binding: &Value) -> &[Value] {
 }
 
 /// Whether `assertRequestTerminalBinding` accepts a stored binding.
-fn valid(binding: &Value) -> bool {
+pub(super) fn valid(binding: &Value) -> bool {
     let ids: HashSet<_> = members(binding)
         .iter()
         .filter_map(|member| member["reservationId"].as_str())
@@ -472,7 +472,7 @@ fn windowed(binding: &Value) -> bool {
 
 /// Whether two JSON values have one `reservationIdentity`: numbers are doubles
 /// and key order does not count.
-fn same(a: &Value, b: &Value) -> bool {
+pub(super) fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
         (Value::Array(a), Value::Array(b)) => {

@@ -102,6 +102,7 @@ pub fn SecurityPage<'a>(t: SecurityMsg, p: Pilot, screen: &'a SecurityScreen) ->
         Said::Editing => None,
         Said::Saved => Some(("info", t.manage_state_succeeded())),
         Said::NotSaved => Some(("danger", t.manage_state_failed_safe())),
+        Said::NotFound => Some(("warning", t.manage_state_not_found())),
         Said::Conflict => Some(("warning", t.manage_state_conflict())),
         Said::Unconfirmed { .. } => Some(("warning", t.manage_state_ambiguous())),
         Said::Denied => Some(("danger", t.manage_state_route_denied())),

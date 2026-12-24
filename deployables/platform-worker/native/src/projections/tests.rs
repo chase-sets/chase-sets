@@ -2081,7 +2081,8 @@ fn every_registered_group_attests_within_the_limit_with_production_names() {
     let build = "b".repeat(64);
     for group in shared::MULTI_GROUPS {
         let mut contexts: Vec<&str> = group.members.iter().map(|m| m.replay.source).collect();
-        contexts.extend([group.members[0].replay.target, "control"]);
+        contexts.push(group.members[0].replay.target);
+        contexts.extend(group.reads.iter().chain(&["control"]));
         let line = group_fingerprint(
             &build,
             group.members,
@@ -2118,7 +2119,12 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
         .collect();
     assert_eq!(
         reactions,
-        ["repricing-signal", "observe-retry", "desired-state"]
+        [
+            "repricing-signal",
+            "observe-retry",
+            "listing-stock",
+            "desired-state"
+        ]
     );
     let group = shared::MULTI_GROUPS.iter().find(|g| g.reaction).unwrap();
     assert!(<runner::postgres::CompetingAsks as Projection>::REACTION);
@@ -2253,6 +2259,66 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
                  inventory=inventory_db.inventory.inventory_role@localhost:5433 \
                  channels=channels_db.channels.channels_role@localhost:5433 "
             )
+    );
+}
+
+/// A multi-source reaction that reads a further context binds and attests it
+/// after its target, keeps its database, and is refused without it.
+#[test]
+fn a_multi_source_reaction_attests_the_context_its_handlers_read() {
+    use chase_sets_marketplace_listing_stock_runner as stock;
+    use chase_sets_projection_runner::postgres::Projection;
+    let reading: Vec<_> = shared::MULTI_GROUPS
+        .iter()
+        .filter(|g| !g.reads.is_empty())
+        .map(|g| (g.name, g.reads))
+        .collect();
+    assert_eq!(reading, [("listing-stock", &["commercial-terms"][..])]);
+    assert!(<stock::postgres::Stock as Projection>::REACTION);
+    assert!(<stock::postgres::Listings as Projection>::REACTION);
+    assert_eq!(
+        <stock::postgres::Stock as Projection>::READS,
+        <stock::postgres::Listings as Projection>::READS
+    );
+    let group = shared::MULTI_GROUPS
+        .iter()
+        .find(|g| g.name == "listing-stock")
+        .unwrap();
+    assert!(group.appends() && !group.signals && !group.indexing);
+    let contexts = &["INVENTORY", "MARKETPLACE", "COMMERCIAL_TERMS"][..];
+    let on = signalling_config(group.name, contexts, Some("on")).unwrap();
+    assert_eq!(on.commit_wakes(), ["marketplace"]);
+    assert!(signalling_config(group.name, contexts, None).is_none());
+    assert!(signalling_config(group.name, &contexts[..2], Some("on")).is_none());
+    let kept = on.further().unwrap();
+    assert_eq!(
+        kept.iter()
+            .map(|(context, bound)| (*context, bound.role, bound.database))
+            .collect::<Vec<_>>(),
+        [(
+            "commercial-terms",
+            "commercial_terms_role",
+            "commercial_terms_db"
+        )]
+    );
+    // The worker's test pins the same line.
+    let binding = on.multi_binding(group).unwrap();
+    assert_eq!(
+        group_fingerprint("build-1", group.members, group.reaction, None, &binding).unwrap(),
+        "fingerprint v1 build=build-1 target=marketplace \
+         projection=marketplace-listing-stock-reaction@1 \
+         lease=projection-group:marketplace.marketplace-listing-stock-reaction \
+         source=inventory subscription=marketplace.listing-stock-reaction@1 \
+         checkpoint=marketplace-listing-stock-reaction:inventory:v1 order=96 \
+         events=inventory.hold.expired,inventory.hold.released,inventory.item.adjusted \
+         source=marketplace subscription=marketplace.self-listing-stock-reaction@1 \
+         checkpoint=marketplace-listing-stock-reaction:marketplace:v1 order=96 \
+         events=marketplace.listing.published,marketplace.listing.quantity-cap-updated,\
+         marketplace.listing.withdrawn handler=reaction \
+         inventory=inventory_db.inventory.inventory_role@localhost:5433 \
+         marketplace=marketplace_db.marketplace.marketplace_role@localhost:5433 \
+         commercial-terms=commercial_terms_db.commercial_terms.commercial_terms_role@localhost:5433 \
+         control=control_db.control.control_role@localhost:5433\n"
     );
 }
 
@@ -2945,6 +3011,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "pricing.demand-curve-closer.run"
             ),
             (
+                evaluations::DecisionRecovery::SCHEDULE.name,
+                "pricing.evaluated-decision-recovery.run"
+            ),
+            (
                 <feedback::AttentionDigest as Job>::SCHEDULE.name,
                 "customer-feedback.attention-digest.run"
             ),
@@ -3281,10 +3351,13 @@ fn a_job_over_several_contexts_binds_and_attests_them_all() {
         .map(|bound| bound.split_once('=').unwrap().0)
         .collect();
     assert_eq!(named, job.contexts().chain(["control"]).collect::<Vec<_>>());
-    // Every context of the host's, in the order its groups and jobs name them.
+    // Every further context of the host's jobs. Catalog, this job's target, is
+    // among them because the decision recovery works there too.
     let mut further: Vec<_> = on.further().unwrap().iter().map(|(c, _)| *c).collect();
     further.sort_unstable();
-    assert_eq!(further, retention::FURTHER);
+    let mut every: Vec<_> = job.contexts().collect();
+    every.sort_unstable();
+    assert_eq!(further, every);
 
     const AUTH: [&str; 4] = [
         "DISCOVERY_CATEGORY_AUTH_URL",

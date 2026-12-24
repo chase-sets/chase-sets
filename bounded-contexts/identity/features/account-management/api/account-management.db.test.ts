@@ -693,7 +693,7 @@ describeDb("issue-7168 PostgreSQL authority", () => {
       return services.memberships.commandHandler({
         streamId: `identity.membership-${actor.membershipId}`,
         context,
-        command: { type: "RevokeMembership" },
+        command: { type: "RevokeMembership", assignmentAuthority: { type: "system" } },
       });
     };
     const results = await Promise.allSettled([

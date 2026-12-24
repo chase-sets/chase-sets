@@ -85,6 +85,15 @@ const HISTORY: &[(&str, &[&str])] = &[
             "marketplace.seller-listing-availability-",
         ],
     ),
+    // It appends nothing here: a report binds no further context, and a listing
+    // that stock raises needs Commercial Terms, so one such listing fails it.
+    (
+        "listing-stock",
+        &[
+            "marketplace.listing-",
+            "marketplace.inventory-listing-capacity-",
+        ],
+    ),
     (
         "channel-record",
         &["fulfillment.channel-fulfillment-record-"],

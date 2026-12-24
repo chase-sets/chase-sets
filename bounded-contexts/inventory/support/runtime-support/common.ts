@@ -47,3 +47,14 @@ export function ensureNonNegativeInteger(value: number, message: string) {
   assert(value >= 0, message);
   return value;
 }
+
+/** The request object, once it is known to carry nothing outside `allowed`. */
+export function closedRequest(value: unknown, allowed: readonly string[]): Record<string, unknown> {
+  assert(value !== null && typeof value === "object" && !Array.isArray(value), "Invalid Inventory request.");
+  const record = value as Record<string, unknown>;
+  assert(
+    Object.keys(record).every((key) => allowed.includes(key)),
+    "Invalid Inventory request.",
+  );
+  return record;
+}

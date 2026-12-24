@@ -29,10 +29,16 @@ Support remains the fallback owner after the cancellation window closes. Support
 
 The shared purchase and sale read model exposes whether self-service cancellation is available and why it is not available. Purchase and sale detail show the direct cancel action only during the window and otherwise route the account to Support. Sale detail requires confirmation that the buyer receives a full refund and the cancellation is recorded in the seller cancellation rate.
 
+For a paid order the reason is one of:
+
+- `fulfillment-pending`: Fulfillment has not reported a shipment yet. It normally clears by itself.
+- `fulfillment-started`: the seller started packing.
+- `shipment-cancelled`: the shipment was cancelled and the order was not. Only Support can cancel the order.
+
 Use natural buyer-facing language:
 
 - `Cancel purchase` while the window is open.
 - `Cancel sale` while the window is open.
-- `Ask to cancel` or `Open support` after fulfillment work has started.
+- `Ask to cancel` after fulfillment work has started or the shipment was cancelled.
 
 Avoid language that suggests the buyer can edit a committed order.

@@ -14,13 +14,14 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import type { PostageProviderWebhookGateway } from "@chase-sets/postage-labels";
+import type { PostageLabelProvider, PostageProviderWebhookGateway } from "@chase-sets/postage-labels";
 import { module as fulfillmentModule } from "../../../index";
 import { processReturnShipmentTrackingEvent } from "../../return-shipments/api/tracking-ingestion";
 import {
   decideFulfillmentShipment,
   evolveFulfillmentShipment,
   initialFulfillmentShipmentState,
+  type FulfillmentShipmentCommand,
   type FulfillmentShipmentEvent,
 } from "../domain/domain";
 import {
@@ -940,6 +941,272 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
     expect(kept.rows).toEqual([{ status: "provider-succeeded", error_message: null }]);
     const stale = await listStalePostageOperationLocators(pool, { staleBefore: new Date().toISOString() });
     expect(stale.map((locator) => locator.operationId)).toContain("pop_day_old_void");
+  });
+
+  describe("a reservation its caller never took to the carrier", () => {
+    const shipmentId = "shp_7171";
+    const label = {
+      providerName: "fake-postage",
+      providerMode: "test" as const,
+      providerShipmentId: "synthetic_shipment",
+      providerLabelId: "synthetic_label",
+      providerRateId: "synthetic_rate",
+      carrierName: "USPS",
+      serviceLevel: "GroundAdvantage",
+      labelReference: "synthetic_label",
+      labelDocumentUrl: "https://labels.invalid/synthetic.pdf",
+      trackingIdentifier: "synthetic_tracking",
+      postageAmountCents: 499,
+      postageCurrency: "USD",
+      purchasedAt: "2026-09-10T00:05:00.000Z",
+    };
+
+    async function packedShipment(providerMode: "test" | "production" = "test") {
+      const harness = await atomicHarness(shipmentId);
+      const provider = {
+        providerName: "fake-postage",
+        providerMode,
+        purchaseUspsLabel: vi.fn(async () => label),
+        voidLabel: vi.fn(async () => ({
+          providerName: "fake-postage",
+          providerMode,
+          refundReference: "synthetic_refund",
+          refundStatus: "submitted",
+          voidedAt: "2026-09-10T00:06:00.000Z",
+        })),
+      };
+      const runtime = createFulfillmentShipmentRuntime({
+        eventStore: harness.eventStore,
+        checkpointStore: {} as never,
+        db: pool,
+        postageLabelProvider: provider as unknown as PostageLabelProvider,
+      });
+      const run = async (...commands: readonly FulfillmentShipmentCommand[]) => {
+        for (const command of commands) {
+          await runtime.commandHandler({ streamId: `fulfillment.shipment-${shipmentId}`, context, command });
+        }
+      };
+      await run(
+        { type: "StartShipmentPacking", startedAt: "2026-09-10T00:00:10.000Z" },
+        {
+          type: "ConfirmShipmentPackingLine",
+          lineId: `spl_${shipmentId}` as never,
+          confirmedAt: "2026-09-10T00:00:20.000Z",
+        },
+        { type: "PrepareShipmentPackage", packageCount: 1, preparedAt: "2026-09-10T00:00:30.000Z" },
+      );
+      const reconcile = async (operationId: string) => {
+        const locator = { operationId, tenantId: "tnt_1", subjectKind: "shipment", subjectId: shipmentId } as const;
+        const { outcome } = await runtime.reconcilePostageOperationLocator(locator);
+        const { rows } = await pool.query<{ status: string; closed_reason: string | null; provider_invoked: boolean }>(
+          `SELECT status, closed_reason, provider_invoked FROM fulfillment_postage_label_operations
+           WHERE operation_id = $1`,
+          [operationId],
+        );
+        return { outcome, ...rows[0]! };
+      };
+      return { ...harness, runtime, provider, run, reconcile };
+    }
+
+    const attach: FulfillmentShipmentCommand = {
+      type: "AttachShipmentLabel",
+      shippingMethod: "standard",
+      carrierName: label.carrierName,
+      labelReference: label.labelReference,
+      trackingIdentifier: label.trackingIdentifier,
+      postageProviderLabelId: label.providerLabelId,
+      postageProviderShipmentId: label.providerShipmentId,
+      postageAmountCents: label.postageAmountCents,
+      postageCurrency: label.postageCurrency,
+      attachedAt: label.purchasedAt,
+    };
+
+    async function reservedVoid() {
+      const { operation } = await reservePostageOperation(pool, {
+        tenantId: "tnt_1",
+        sellerAccountId: "acc_seller",
+        subjectKind: "shipment",
+        subjectId: shipmentId,
+        keyDigest: "unanswered-void",
+        requestHash: "unanswered-void",
+        targetKey: `void:${shipmentId}:${label.providerLabelId}`,
+        operationKind: "void-label",
+        providerName: "fake-postage",
+        providerMode: "test",
+        request: {
+          providerShipmentId: label.providerShipmentId,
+          providerLabelId: label.providerLabelId,
+          trackingIdentifier: label.trackingIdentifier,
+        },
+      });
+      return operation.operation_id;
+    }
+
+    it("buys the label of a shipment that still waits for one", async () => {
+      const { provider, reconcile } = await packedShipment();
+      const { operation } = await reserve("still-waiting");
+      expect(await reconcile(operation.operation_id)).toEqual({
+        outcome: "effect-applied",
+        status: "effect-applied",
+        closed_reason: null,
+        provider_invoked: true,
+      });
+      expect(provider.purchaseUspsLabel).toHaveBeenCalledOnce();
+    });
+
+    const moved = {
+      name: "Buyer",
+      street1: "22 Main",
+      city: "Chicago",
+      state: "IL",
+      postalCode: "60601",
+      country: "US",
+    };
+    const audited = {
+      originalSenderSnapshot: { name: "Seller", line1: "1 Main" },
+      submittedSenderAddress: { name: "Seller", line1: "1 Main" },
+      originalRecipientSnapshot: { name: "Buyer", line1: "2 Main" },
+      submittedRecipientAddress: { name: "Buyer", line1: "22 Main" },
+      changedSide: "recipient",
+      reason: "The buyer moved.",
+      actor: "usr_1",
+    };
+
+    it("records the changed address of a label its caller never attached", async () => {
+      const { repository, reconcile } = await packedShipment();
+      const { operation } = await reservePostageOperation(pool, {
+        tenantId: "tnt_1",
+        sellerAccountId: "acc_seller",
+        subjectKind: "shipment",
+        subjectId: shipmentId,
+        keyDigest: "changed-address",
+        requestHash: "changed-address",
+        targetKey: `purchase:${shipmentId}:initial`,
+        operationKind: "purchase-usps-label",
+        providerName: "fake-postage",
+        providerMode: "test",
+        request: {
+          serviceLevel: "USPS_GROUND_ADVANTAGE",
+          sender: { ...moved, name: "Seller", street1: "1 Main", city: "Austin", state: "TX", postalCode: "78701" },
+          recipient: moved,
+          addressOverride: {
+            changedSide: "recipient",
+            reason: "The buyer moved.",
+            actor: "usr_1",
+            timestamp: "2026-09-10T00:04:00.000Z",
+          },
+        },
+      });
+      expect(await reconcile(operation.operation_id)).toMatchObject({ outcome: "effect-applied" });
+      const { state } = await repository.load(`fulfillment.shipment-${shipmentId}`);
+      expect(state.addressOverrideAudits).toMatchObject([{ ...audited, timestamp: "2026-09-10T00:04:00.000Z" }]);
+    });
+
+    it.each([
+      ["recorded", false],
+      ["bought but never recorded", true],
+    ])("answers the same purchase with a changed address again once it was %s", async (_name, interrupted) => {
+      const { eventStore, repository, runtime, provider } = await packedShipment();
+      const { state: created } = await repository.load(`fulfillment.shipment-${shipmentId}`);
+      await pool.query(
+        `UPDATE fulfillment_shipment_pages
+         SET shipping_origin_snapshot = $2, shipping_destination_snapshot = $3 WHERE shipment_id = $1`,
+        [
+          shipmentId,
+          JSON.stringify(created.shippingOriginSnapshot),
+          JSON.stringify(created.shippingDestinationSnapshot),
+        ],
+      );
+      const purchase = () =>
+        runtime.purchaseUspsLabel(
+          {
+            shipmentId,
+            sellerAccountId: "acc_seller",
+            mutationAttemptId: "00000000-0000-4000-8000-000000000001",
+            serviceLevel: "USPS_GROUND_ADVANTAGE",
+            recipient: moved,
+            overrideReason: "The buyer moved.",
+            package: { lengthInches: 7, widthInches: 5, heightInches: 1, weightOunces: 4 },
+          },
+          context,
+        );
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-09-10T00:04:00.000Z") });
+      try {
+        if (interrupted) {
+          vi.spyOn(eventStore, "appendToStream").mockRejectedValueOnce(new Error("connection lost"));
+          await expect(purchase()).rejects.toThrow("connection lost");
+        } else {
+          await purchase();
+        }
+        vi.setSystemTime(new Date("2026-09-10T00:04:05.000Z"));
+        expect(await purchase()).toMatchObject({ shipmentId, trackingIdentifier: label.trackingIdentifier });
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(provider.purchaseUspsLabel).toHaveBeenCalledOnce();
+      const { state } = await repository.load(`fulfillment.shipment-${shipmentId}`);
+      expect(state.addressOverrideAudits).toMatchObject([{ ...audited, timestamp: "2026-09-10T00:04:00.000Z" }]);
+    });
+
+    it("buys nothing for a shipment that was cancelled since", async () => {
+      const { provider, run, reconcile } = await packedShipment();
+      const { operation } = await reserve("cancelled-since");
+      await run(
+        {
+          type: "CancelShipment",
+          cancelledAt: "2026-09-10T00:01:00.000Z",
+          cancellationSignal: {
+            orderId: `ord_${shipmentId}` as never,
+            origin: "order-cancelled",
+            reason: "buyer-cancelled",
+          },
+        },
+        { type: "CancelShipment", cancelledAt: "2026-09-10T00:02:00.000Z" },
+      );
+      expect(await reconcile(operation.operation_id)).toEqual({
+        outcome: "closed",
+        status: "failed-safe",
+        closed_reason: "shipment-refuses-postage-operation",
+        provider_invoked: false,
+      });
+      expect(provider.purchaseUspsLabel).not.toHaveBeenCalled();
+    });
+
+    it("buys nothing with another postage account than the one it was reserved for", async () => {
+      const { provider, reconcile } = await packedShipment("production");
+      const { operation } = await reserve("test-reservation");
+      expect(await reconcile(operation.operation_id)).toEqual({
+        outcome: "closed",
+        status: "failed-safe",
+        closed_reason: "postage-account-changed",
+        provider_invoked: false,
+      });
+      expect(provider.purchaseUspsLabel).not.toHaveBeenCalled();
+    });
+
+    it("voids the label of a shipment that has not left", async () => {
+      const { provider, run, reconcile } = await packedShipment();
+      await run(attach);
+      expect(await reconcile(await reservedVoid())).toMatchObject({
+        outcome: "effect-applied",
+        provider_invoked: true,
+      });
+      expect(provider.voidLabel).toHaveBeenCalledOnce();
+    });
+
+    it("voids no label that was dispatched since", async () => {
+      const { provider, run, reconcile } = await packedShipment();
+      await run(attach);
+      const operationId = await reservedVoid();
+      await run({ type: "DispatchShipment", dispatchedAt: "2026-09-10T00:05:30.000Z" });
+      expect(await reconcile(operationId)).toEqual({
+        outcome: "closed",
+        status: "failed-safe",
+        closed_reason: "shipment-refuses-postage-operation",
+        provider_invoked: false,
+      });
+      expect(provider.voidLabel).not.toHaveBeenCalled();
+    });
   });
 
   it("shipment-label-refund-terminal-idempotency rejects a stale operation write after an interleaving", async () => {

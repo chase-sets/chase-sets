@@ -419,6 +419,20 @@ export const doksStagingNativeProjectionGroups = [
   "waitlist",
   "policy-presence",
 ];
+// Staging also hands the host the scheduled jobs of Marketplace, Settlement and Pricing that ask nobody outside the
+// databases and need no binding beyond those of the groups above.
+export const doksStagingNativeJobs = [
+  "marketplace.seller-availability-restore-sweep",
+  "marketplace.seller-away-window-start-sweep",
+  "marketplace.review-window-sweep",
+  "marketplace.review-opportunity-reminder-sweep",
+  "marketplace.review-opportunity-publication",
+  "marketplace.review-opportunity-backfill",
+  "settlement.spend-hold-sweep",
+  "settlement.seller-funds-release",
+  "settlement.account-linkage-closer",
+  "pricing.market-rollups-closer",
+];
 export const doksStagingWorkerNativeGroupsEnv = [
   ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
     entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
@@ -431,6 +445,7 @@ export const doksStagingWorkerNativeGroupsEnv = [
     secret: true,
     secretKey: name,
   })),
+  { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
 ];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
@@ -501,6 +516,8 @@ export const doksStagingApiOverrides = {
   replicas: 2,
   envOverrides: {
     PROJECTION_INLINE_APPLY_ENABLED: "true",
+    // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
+    CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
   },
   resources: {
     requests: {

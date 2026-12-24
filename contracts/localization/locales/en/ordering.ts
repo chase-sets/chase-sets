@@ -64,6 +64,10 @@ export const orderingEnglishTranslations = {
   "ordering.features.orders.ui.orderDetailPage.cancel.sale.confirm.title": "Cancel this sale?",
   "ordering.features.orders.ui.orderDetailPage.cancellation.window.fulfillment.started":
     "The seller has started packing. Contact support for help with this {projectionLabel}.",
+  "ordering.features.orders.ui.orderDetailPage.cancellation.window.fulfillment.pending":
+    "This {projectionLabel} can't be cancelled yet because its shipment is still being set up. Try again in a few minutes. If this doesn't change, contact support.",
+  "ordering.features.orders.ui.orderDetailPage.cancellation.window.shipment.cancelled":
+    "The shipment for this {projectionLabel} was cancelled. Contact support to cancel the {projectionLabel} too.",
   "ordering.features.orders.ui.orderDetailPage.cancellation.window.open":
     "You can cancel this {projectionLabel} until the seller starts packing.",
   "ordering.features.orders.ui.orderDetailPage.inventory.holds": "Inventory Holds",
@@ -76,7 +80,7 @@ export const orderingEnglishTranslations = {
     "The seller shared these photos of the item's condition when your offer was accepted.",
   "ordering.features.orders.ui.orderDetailPage.marketplace.fee": "Marketplace sales fee",
   "ordering.features.orders.ui.orderDetailPage.next.steps": "Next steps",
-  "ordering.features.orders.ui.orderDetailPage.no.schedule.snapshot": "No schedule snapshot",
+  "ordering.features.orders.ui.orderDetailPage.no.schedule.snapshot": "The terms for this order weren't recorded.",
   "ordering.features.orders.ui.orderDetailPage.pay.now": "Pay now",
   "ordering.features.orders.ui.orderDetailPage.open.support": "Report a problem",
   "ordering.features.orders.ui.orderDetailPage.ask.to.cancel": "Ask to cancel",
@@ -102,7 +106,7 @@ export const orderingEnglishTranslations = {
   "ordering.features.orders.ui.orderDetailPage.purchase": "Purchase",
   "ordering.features.orders.ui.orderDetailPage.quantity": "Quantity",
   "ordering.features.orders.ui.orderDetailPage.quantity.2": "Quantity",
-  "ordering.features.orders.ui.orderDetailPage.resolved.terms": "Resolved Terms",
+  "ordering.features.orders.ui.orderDetailPage.resolved.terms": "Terms for this order",
   "ordering.features.orders.ui.orderDetailPage.reserved.item": "Reserved item",
   "ordering.features.orders.ui.orderDetailPage.inventory.is.reserved":
     "Inventory is reserved for this order while fulfillment is prepared.",

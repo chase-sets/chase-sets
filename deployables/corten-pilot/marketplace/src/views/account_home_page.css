@@ -94,8 +94,10 @@
   color: var(--color-text);
   border-color: var(--color-border-strong);
 }
-button.secondary:hover:not(:disabled) {
-  background: var(--color-surface-2);
+@media (hover: hover) {
+  button.secondary:hover:not(:disabled) {
+    background: var(--color-surface-2);
+  }
 }
 .status:empty {
   display: none;
