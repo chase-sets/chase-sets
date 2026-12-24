@@ -553,7 +553,9 @@ it.skipIf(!config)(
       };
       const receipts: string[] = [];
       const note = (tag: string, ...receipt: (string | number)[]) => {
-        receipts.push(tag + "=" + receipt.join(" | "));
+        // A purchase is asked for by its return's key, which the script above spells out.
+        const said = receipt.join(" | ").replaceAll(/return-shipment%3Arsh_([a-z-]+)%3Apurchase-label/gu, "$1");
+        receipts.push(tag + "=" + said);
         console.info(receipts.at(-1));
       };
       const comeDue = async () => {
@@ -838,4 +840,37 @@ it.skipIf(!config)(
 
 // What the native job read as due, reached and settled, and why it could not settle each other one; what the
 // incumbent counted, with each return it could not settle; what each asked EasyPost; and the facts the native one recorded.
-const RECEIPTS: string[] = [];
+const RECEIPTS: string[] = [
+  "a-contended=contended",
+  "a-empty=ran 0 0 0 | 0 0 0 |  | ",
+  "a-again=not due | not due |  | ",
+  "a-shorter=not due",
+  "a-contended=contended",
+  "a-empty=ran 0 0 0 | 0 0 0 |  | ",
+  "a-again=not due | not due |  | ",
+  "a-shorter=not due",
+  "b-not-yet=not due | not due |  | ",
+  "b-lapsed=ran 14 14 7 refused:refund-refused cannot:refund-refused down:carrier-refused-500 hung:carrier-unreachable silent:carrier-unreadable | 14 7 2 refused cannot down hung silent | GET shp_plain, POST shp_plain/refund, GET shp_before, GET shp_twice, POST shp_twice/refund, GET shp_twice, GET shp_refused, POST shp_refused/refund, GET shp_cannot, POST shp_cannot/refund, GET shp_cannot, GET shp_down, GET shp_hung, GET shp_silent, POST shp_silent/refund | bare+expired plain+label-voided plain+expired before+label-voided before+expired twice+label-voided twice+expired voided+expired failed+expired partial+expired",
+  "b-retried=ran 6 6 4 refused:refund-refused cannot:refund-refused | 6 4 0 refused cannot | GET shp_fresh, POST shp_fresh/refund, GET shp_refused, GET shp_cannot, GET shp_down, POST shp_down/refund, GET shp_hung, GET shp_silent, POST shp_silent/refund | fresh+label-voided fresh+expired down+label-voided down+expired hung+label-voided hung+expired silent+label-voided silent+expired",
+  "b-refunded=ran 2 2 2 | 2 2 0 | GET shp_refused, GET shp_cannot, POST shp_cannot/refund | refused+label-voided refused+expired cannot+label-voided cannot+expired",
+  "b-none=ran 0 0 0 | 0 0 0 |  | ",
+  "c-unrecorded=ran 1 1 1 | 1 1 0 | GET shp_asked | asked+label-voided asked+expired",
+  "c-handed-over=ran 1 1 0 racing:record-refused | 1 0 0 racing | GET shp_racing, POST shp_racing/refund | ",
+  "c-in-custody=ran 0 0 0 | 0 0 0 |  | ",
+  "c-noted=ran 1 1 1 | 1 0 0 noted | GET shp_noted, POST shp_noted/refund | noted+label-voided noted+expired",
+  "c-noted-incumbent=1 1 0 | GET shp_noted",
+  "d-stale=ran 11 11 5 nothing:not-purchased unbought:not-purchased untracked:not-purchased off:carrier-refused-503 cut:carrier-unreachable bare-label:carrier-unreadable | 11 5 3 off cut bare-label | GET found, GET retried, GET labelled, GET over, GET unknown, GET nothing, GET unbought, GET untracked, GET off, GET cut, GET bare-label | found+label-ready retried+label-ready",
+  "d-put-back=ran 0 0 0 | 0",
+  "d-back=ran 3 3 3 | 3 3 0 | GET off, GET cut, GET bare-label | off+label-ready cut+label-ready bare-label+label-ready",
+  "e-unreadable=ran 1 1 0 odd:carrier-unreadable | GET shp_odd | ",
+  "e-readable=ran 1 1 1 | 1 1 0 | GET shp_odd, POST shp_odd/refund | odd+label-voided odd+expired",
+  "e-blank=ran 1 1 0 blank:record-refused | GET blank | ",
+  "e-tracked=ran 1 1 1 | 1 1 0 | GET blank | blank+label-ready",
+  "f-no-operations=database refused | failed | 0",
+  "f-no-operations=database refused | failed | 0",
+  "f-back=ran 1 1 1 | 1 1 0 | GET shp_last, POST shp_last/refund | last+label-voided last+expired",
+  "g-native=ran 1 1 1",
+  "g-incumbent-waits=not due",
+  "g-incumbent=1 1 0",
+  "g-native-waits=not due",
+];
