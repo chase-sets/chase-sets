@@ -258,6 +258,12 @@ async function anotherWeek(pools: Pools, name: string, at: string) {
     `${JOB} VALUES ($2,'commit','completed','{"batchId":"acknowledged","accountId":"acc"}',$1::timestamptz,$1::timestamptz-interval '8 days',$1::timestamptz)`,
     [at, "commit:" + name],
   );
+  // The jobs' one column that defaults to the moment of the insert.
+  for (const { context, table } of JOBS)
+    await pools[context]!.query(
+      `UPDATE ${table} SET next_eligible_at=$1::timestamptz WHERE job_id=ANY($2::text[])`,
+      [at, [name, "commit:" + name]],
+    );
 }
 
 async function setup(raw: PgTransactionalPool, config: Configuration) {
