@@ -1201,7 +1201,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.sellerDesk.summary.shipByUpcoming": "Shipment {reference} has an upcoming ship-by deadline",
   "marketplace.features.sellerDesk.summary.channelPackagesToShip": "Labeled packages to mark shipped: {count}",
   "marketplace.features.sellerDesk.summary.channelOrdersReady": "TCGplayer and eBay orders ready to ship: {count}",
-  "marketplace.features.sellerDesk.summary.channelOrdersBlocked": "TCGplayer and eBay orders to fix before they can ship: {count}",
+  "marketplace.features.sellerDesk.summary.channelOrdersBlocked":
+    "TCGplayer and eBay orders to fix before they can ship: {count}",
   "marketplace.features.sellerDesk.summary.payoutBlocked": "Payout {reference} is blocked: {reason}",
   "marketplace.features.sellerDesk.summary.importRowsUnresolved": "Import {reference} has {count} rows to resolve",
   "marketplace.features.sellerDesk.summary.offerAwaitingResponse": "Offer on {reference} is awaiting your response",
