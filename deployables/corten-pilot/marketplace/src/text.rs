@@ -4,7 +4,7 @@
 //! scripts/export.mjs, so the copy cannot drift); `Pilot` is the pilot's shell, input checks and
 //! the routes' own messages. `messages!` checks every call against the catalogs when the crate
 //! compiles.
-pub use account::{AccountMsg, account_msg};
+pub use account::AccountMsg;
 pub use account_home::AccountHomeMsg;
 pub use addresses::AddressesMsg;
 pub use agents::{AgentsMsg, agents_msg};

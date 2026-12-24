@@ -178,7 +178,8 @@ fn Head<'a>(t: AccountMsg, p: Pilot, account: &'a PublicAccount, name: &'a str) 
     let seller = account.as_seller();
     let rating = match seller.average() {
         Some(average) => {
-            pilot::AccountRatingFrom { rating: &format!("\u{2605} {average:.1}"), count: seller.ratings }.to_string()
+            let stars = format!("\u{2605} {average:.1}");
+            p.account_rating_from(pilot::AccountRatingFrom { rating: stars.as_str(), count: seller.ratings }).to_string()
         }
         None => p.reviews_no_ratings().to_owned(),
     };
