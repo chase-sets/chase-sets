@@ -332,7 +332,7 @@ const categoryHost = {
   manifest: "822e62e02eb9705c133ad9cc97efe595c667bcd252b03f24d9b9c5915afcadbe",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
-    "src/lib.rs": "2ae777da54cc0b6f090d2b097a0567c7694a3a82f32fde6f7c7eb114b1bdae41",
+    "src/lib.rs": "290396e19d199942d45a59bb3714ce926f17080e65a60c034364e22f29c77677",
     "src/bin/discovery-projections.rs": "022f8c4a2ce3cca6610c96c2dc0f623767f86b481aae7ccadad1b1bdb5ce7eb4",
     "src/projections/config.rs": "26f8999bd755e1620ee1803929ff078c201db9f11e9bdeb5698727fb603b9cdf",
     // The registry of groups served through the shared runner's endpoints.
