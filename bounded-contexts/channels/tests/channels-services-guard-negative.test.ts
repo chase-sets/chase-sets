@@ -138,6 +138,7 @@ function validCandidate() {
       shippingAddresses: vi.fn(),
     },
     ebayPublication: { descriptors: [], resumeListings: vi.fn() },
+    ebayNewListings: { newListings: vi.fn(), processNewListings: vi.fn() },
     providerRegistry: channelProviderRegistry,
     ebaySellerSetupReconciliation: { sweep: vi.fn(), readEligibility: vi.fn() },
     ebayAccountDeletion: { config: null },

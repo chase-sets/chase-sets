@@ -142,7 +142,7 @@ export async function readChannelPublicationBlockedListings(
   };
 }
 
-type ListingFactRow = Readonly<{
+export type ListingFactRow = Readonly<{
   listing_id: string;
   account_id: string;
   inventory_item_id: string;
@@ -162,44 +162,21 @@ type ListingFactRow = Readonly<{
   seller_availability_status: "available" | "unavailable";
 }>;
 
-export async function resolveChannelPublishableQuantity(
-  db: PgQueryable,
-  input: Readonly<{
-    connectionId?: string;
-    listingId: string;
-    buffer?: ChannelStockAllocationBufferPolicyValue;
-  }>,
-): Promise<
-  | Readonly<{ kind: "resolved"; publishableQuantity: number; lowStockWithheld: boolean }>
-  | Readonly<{ kind: "listing-facts-unavailable" }>
-  | Readonly<{ kind: "inventory-facts-unavailable" }>
-> {
-  const result = await db.query<{
-    quantity_cap: number;
-    total_quantity: number | null;
-    held_quantity: string | number;
-    allocation_mode: "shared-pool" | "partitioned" | null;
-    allocation_partitions: unknown;
-    publish_quantity_cap: number | null;
-    low_stock_withhold_units: number | null;
-  }>(
-    `SELECT listing.quantity_cap, item.total_quantity, settings.publish_quantity_cap, settings.low_stock_withhold_units,
-            allocation.mode AS allocation_mode, allocation.partitions AS allocation_partitions,
-            COALESCE(SUM(hold.quantity) FILTER (WHERE hold.status='active'),0) AS held_quantity
-     FROM channels_listing_publication_facts AS listing
-     LEFT JOIN channels_inventory_item_facts AS item ON item.item_id=listing.inventory_item_id
-     LEFT JOIN channels_inventory_hold_facts AS hold ON hold.item_id=item.item_id
-     LEFT JOIN channels_inventory_allocation_facts AS allocation
-       ON allocation.item_id=listing.inventory_item_id AND allocation.account_id=listing.account_id
-     LEFT JOIN channels_connection_publication_settings AS settings ON settings.connection_id=$2
-     WHERE listing.listing_id=$1
-     GROUP BY listing.quantity_cap,item.total_quantity,allocation.mode,allocation.partitions,
-              settings.publish_quantity_cap,settings.low_stock_withhold_units`,
-    [input.listingId, input.connectionId ?? null],
-  );
-  const row = result.rows[0];
-  if (!row) return { kind: "listing-facts-unavailable" };
-  if (row.total_quantity === null) return { kind: "inventory-facts-unavailable" };
+export type ListingStockRow = Readonly<{
+  quantity_cap: number;
+  total_quantity: number | null;
+  held_quantity: string | number;
+  allocation_mode: "shared-pool" | "partitioned" | null;
+  allocation_partitions: unknown;
+  publish_quantity_cap: number | null;
+  low_stock_withhold_units: number | null;
+}>;
+
+export function publishableStock(
+  row: ListingStockRow,
+  input: Readonly<{ connectionId?: string; buffer?: ChannelStockAllocationBufferPolicyValue }>,
+) {
+  if (row.total_quantity === null) return { kind: "inventory-facts-unavailable" } as const;
   const available = row.total_quantity - Number(row.held_quantity);
   const allocation: ChannelStockAllocationFacts = {
     mode: row.allocation_mode ?? "shared-pool",
@@ -221,6 +198,78 @@ export async function resolveChannelPublishableQuantity(
       available > 0 &&
       row.low_stock_withhold_units != null &&
       available <= row.low_stock_withhold_units,
+  } as const;
+}
+
+export async function resolveChannelPublishableQuantity(
+  db: PgQueryable,
+  input: Readonly<{
+    connectionId?: string;
+    listingId: string;
+    buffer?: ChannelStockAllocationBufferPolicyValue;
+  }>,
+): Promise<
+  | Readonly<{ kind: "resolved"; publishableQuantity: number; lowStockWithheld: boolean }>
+  | Readonly<{ kind: "listing-facts-unavailable" }>
+  | Readonly<{ kind: "inventory-facts-unavailable" }>
+> {
+  const result = await db.query<ListingStockRow>(
+    `SELECT listing.quantity_cap, item.total_quantity, settings.publish_quantity_cap, settings.low_stock_withhold_units,
+            allocation.mode AS allocation_mode, allocation.partitions AS allocation_partitions,
+            COALESCE(SUM(hold.quantity) FILTER (WHERE hold.status='active'),0) AS held_quantity
+     FROM channels_listing_publication_facts AS listing
+     LEFT JOIN channels_inventory_item_facts AS item ON item.item_id=listing.inventory_item_id
+     LEFT JOIN channels_inventory_hold_facts AS hold ON hold.item_id=item.item_id
+     LEFT JOIN channels_inventory_allocation_facts AS allocation
+       ON allocation.item_id=listing.inventory_item_id AND allocation.account_id=listing.account_id
+     LEFT JOIN channels_connection_publication_settings AS settings ON settings.connection_id=$2
+     WHERE listing.listing_id=$1
+     GROUP BY listing.quantity_cap,item.total_quantity,allocation.mode,allocation.partitions,
+              settings.publish_quantity_cap,settings.low_stock_withhold_units`,
+    [input.listingId, input.connectionId ?? null],
+  );
+  const row = result.rows[0];
+  if (!row) return { kind: "listing-facts-unavailable" };
+  return publishableStock(row, input);
+}
+
+export function presentListing(
+  listing: ListingFactRow,
+  categoryIds: readonly string[],
+  quantity: Awaited<ReturnType<typeof resolveChannelPublishableQuantity>>,
+): Extract<ChannelListingCompositionInput["listing"], { kind: "present" }> {
+  return {
+    kind: "present",
+    listingId: listing.listing_id,
+    listingRevision: Number(listing.listing_stream_version),
+    listingStatus: listing.listing_status,
+    pauseReason: listing.pause_reason,
+    sellerAvailabilityStatus: listing.seller_availability_status,
+    identity: {
+      catalogItemId: listing.catalog_item_id,
+      selectedOptions: parseSelections(listing.selected_options),
+      selectedOptionKey: listing.selected_option_key,
+      categoryIds,
+      itemTitle: optionalText(listing.item_title),
+      itemSubtitle: optionalText(listing.item_subtitle),
+      productSummary: optionalText(listing.product_summary),
+      gradedCard:
+        listing.graded_card === null
+          ? { kind: "absent" }
+          : { kind: "present", snapshot: parseGradedCardSnapshot(listing.graded_card)! },
+    },
+    offer: {
+      price:
+        listing.price_amount !== null && listing.price_currency_code !== null
+          ? { kind: "present", amount: listing.price_amount, currencyCode: listing.price_currency_code }
+          : { kind: "absent" },
+      publishableQuantity:
+        quantity.kind === "resolved"
+          ? quantity.lowStockWithheld
+            ? { kind: "low-stock-withheld" }
+            : { kind: "resolved", value: quantity.publishableQuantity }
+          : { kind: "unavailable" },
+    },
   };
 }
 
@@ -289,39 +338,7 @@ export async function readChannelListingCompositionFacts(
     },
     listing: !listing
       ? { kind: "facts-unavailable", listingId: input.listingId }
-      : {
-          kind: "present",
-          listingId: listing.listing_id,
-          listingRevision: Number(listing.listing_stream_version),
-          listingStatus: listing.listing_status,
-          pauseReason: listing.pause_reason,
-          sellerAvailabilityStatus: listing.seller_availability_status,
-          identity: {
-            catalogItemId: listing.catalog_item_id,
-            selectedOptions: parseSelections(listing.selected_options),
-            selectedOptionKey: listing.selected_option_key,
-            categoryIds,
-            itemTitle: optionalText(listing.item_title),
-            itemSubtitle: optionalText(listing.item_subtitle),
-            productSummary: optionalText(listing.product_summary),
-            gradedCard:
-              listing.graded_card === null
-                ? { kind: "absent" }
-                : { kind: "present", snapshot: parseGradedCardSnapshot(listing.graded_card)! },
-          },
-          offer: {
-            price:
-              listing.price_amount !== null && listing.price_currency_code !== null
-                ? { kind: "present", amount: listing.price_amount, currencyCode: listing.price_currency_code }
-                : { kind: "absent" },
-            publishableQuantity:
-              quantity.kind === "resolved"
-                ? quantity.lowStockWithheld
-                  ? { kind: "low-stock-withheld" }
-                  : { kind: "resolved", value: quantity.publishableQuantity }
-                : { kind: "unavailable" },
-          },
-        },
+      : presentListing(listing, categoryIds, quantity),
     providerProductReference: references.productReference,
     providerCatalogItemReference: references.catalogItemReference,
     settings: settings ? { kind: "configured", settings } : { kind: "missing" },
@@ -367,60 +384,6 @@ export async function readChannelListingProviderProductReferences(
   );
   const byId = new Map(result.rows.map((row) => [row.channel_listing_id, row]));
   return input.channelListingIds.map((channelListingId) => {
-    const row = byId.get(channelListingId);
-    return {
-      channelListingId,
-      productReference: row
-        ? referenceFromCount(row.product_count, row.product_provider_key, row.product_external_key)
-        : { kind: "unlinked" },
-      catalogItemReference: row
-        ? referenceFromCount(row.catalog_count, row.catalog_provider_key, row.catalog_external_key)
-        : { kind: "unlinked" },
-    };
-  });
-}
-
-export async function readComposeChannelListingProviderProductReferences(
-  db: PgQueryable,
-  input: Readonly<{
-    providerKey: string;
-    operations: readonly Readonly<{ channelListingId: string; listingId: string }>[];
-  }>,
-): Promise<readonly ChannelReferenceRead[]> {
-  if (input.operations.length === 0) return [];
-  const result = await db.query<{
-    channel_listing_id: string;
-    product_count: string | number;
-    product_provider_key: string | null;
-    product_external_key: string | null;
-    catalog_count: string | number;
-    catalog_provider_key: string | null;
-    catalog_external_key: string | null;
-  }>(
-    `SELECT operation.channel_listing_id,
-       product.candidate_count AS product_count,product.provider_key AS product_provider_key,product.external_key AS product_external_key,
-       catalog.candidate_count AS catalog_count,catalog.provider_key AS catalog_provider_key,catalog.external_key AS catalog_external_key
-     FROM unnest($1::text[],$2::text[]) AS operation(channel_listing_id,listing_id)
-     JOIN channels_listing_publication_facts AS listing ON listing.listing_id=operation.listing_id
-     LEFT JOIN LATERAL (
-       SELECT COUNT(*) AS candidate_count,MIN(provider_key) AS provider_key,MIN(external_key) AS external_key
-       FROM channels_external_product_reference_facts
-       WHERE provider_key=$3 AND catalog_item_id=listing.catalog_item_id
-         AND selected_option_key=listing.selected_option_key AND link_state='linked'
-     ) AS product ON true
-     LEFT JOIN LATERAL (
-       SELECT COUNT(*) AS candidate_count,MIN(provider_key) AS provider_key,MIN(external_key) AS external_key
-       FROM channels_external_catalog_item_reference_facts
-       WHERE provider_key=$3 AND catalog_item_id=listing.catalog_item_id AND link_state='linked'
-     ) AS catalog ON true`,
-    [
-      input.operations.map((operation) => operation.channelListingId),
-      input.operations.map((operation) => operation.listingId),
-      input.providerKey,
-    ],
-  );
-  const byId = new Map(result.rows.map((row) => [row.channel_listing_id, row]));
-  return input.operations.map(({ channelListingId }) => {
     const row = byId.get(channelListingId);
     return {
       channelListingId,
@@ -556,7 +519,7 @@ async function readReferencesForIdentity(
   };
 }
 
-async function readSettings(db: PgQueryable, connectionId: string): Promise<ChannelPublicationSettings | null> {
+export async function readSettings(db: PgQueryable, connectionId: string): Promise<ChannelPublicationSettings | null> {
   const result = await db.query<{
     title_prefix: string;
     title_suffix: string;

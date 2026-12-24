@@ -552,10 +552,43 @@ components:
         secret: true
         secretKey: "BOOTSTRAP_DATABASE_URL_COLLECTIONS"
       - name: "WORKER_NATIVE_PROJECTION_GROUPS"
-        value: "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row"
+        value: "allocation,storage-location,item,item-ledger,hold,hold-collision,restock-decision,recovered-item,reservation,turnaround,identity-user,identity-account,membership,invitation,api-key,user-preferences,shipping-address,consent,consent-state,catalog-category,catalog-field,scope-mapping,dismissal,reference-data,dimension,blueprint,component,catalog-template,alias,admin-category,admin-component,admin-blueprint,catalog-item,measures,feed-row,auth-user,auth-account,auth-membership,auth-invitation,auth-capability,auth-session,terms-account,saved-list,list-picker,shared-page,list-catalog,cart,checkout-session,checkout-supply,checkout-offer,pay-affordance,payment-summary,cart-catalog,policy-feedback,csat-invitation,feedback-case,case-attention,csat-analytics,policy-discovery,market,item-detail,discovery-offer,listing-photo,alert-page,policy-market,listing-catalog,account-page,review-account,metrics-orders,metrics-ships,metrics-support,offer-policy,offer-payment,managed-offer,offer,review-hold,review,listing-page,authenticity,product-contents,admin-item,seller-accounts,sell-list,listing-options,list-valuation,economics,forecast-ledger,market-estimate,repricing-halt,repricing-eval,repricing-policy,recommendation,price-fulfill,price-market,price-orders,price-inventory,price-catalog,ship-evidence,market-trades,policy-identity,founder-claim,inv-catalog,turnaround-pub"
       - name: "BOOTSTRAP_DATABASE_URL_INVENTORY"
         secret: true
         secretKey: "BOOTSTRAP_DATABASE_URL_INVENTORY"
       - name: "BOOTSTRAP_DATABASE_URL_IDENTITY"
         secret: true
         secretKey: "BOOTSTRAP_DATABASE_URL_IDENTITY"
+      - name: "BOOTSTRAP_DATABASE_URL_AUTH"
+        secret: true
+        secretKey: "BOOTSTRAP_DATABASE_URL_AUTH"
+      - name: "BOOTSTRAP_DATABASE_URL_COMMERCIAL_TERMS"
+        secret: true
+        secretKey: "BOOTSTRAP_DATABASE_URL_COMMERCIAL_TERMS"
+      - name: "BOOTSTRAP_DATABASE_URL_CHECKOUT"
+        secret: true
+        secretKey: "BOOTSTRAP_DATABASE_URL_CHECKOUT"
+      - name: "BOOTSTRAP_DATABASE_URL_MARKETPLACE"
+        secret: true
+        secretKey: "BOOTSTRAP_DATABASE_URL_MARKETPLACE"
+      - name: "BOOTSTRAP_DATABASE_URL_PAYMENTS"
+        secret: true
+        secretKey: "BOOTSTRAP_DATABASE_URL_PAYMENTS"
+      - name: "BOOTSTRAP_DATABASE_URL_CUSTOMER_FEEDBACK"
+        secret: true
+        secretKey: "BOOTSTRAP_DATABASE_URL_CUSTOMER_FEEDBACK"
+      - name: "BOOTSTRAP_DATABASE_URL_ORDERING"
+        secret: true
+        secretKey: "BOOTSTRAP_DATABASE_URL_ORDERING"
+      - name: "BOOTSTRAP_DATABASE_URL_FULFILLMENT"
+        secret: true
+        secretKey: "BOOTSTRAP_DATABASE_URL_FULFILLMENT"
+      - name: "BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS"
+        secret: true
+        secretKey: "BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS"
+      - name: "BOOTSTRAP_DATABASE_URL_AUTHENTICITY"
+        secret: true
+        secretKey: "BOOTSTRAP_DATABASE_URL_AUTHENTICITY"
+      - name: "BOOTSTRAP_DATABASE_URL_PRICING"
+        secret: true
+        secretKey: "BOOTSTRAP_DATABASE_URL_PRICING"
