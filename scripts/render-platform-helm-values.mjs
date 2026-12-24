@@ -362,11 +362,11 @@ export const doksProductionWorkerNativeGroupsEnv = [
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
-// Staging hands the host the same groups, then the first two steps of the next batch: Catalog's scope registry and the
-// read models left in Ordering and Payments, then those of Settlement, Fulfillment and Platform Operations. It listed 44
-// more, with ten scheduled jobs, for part of 2026-12-24, but its worker then ran out of CPU and a release waited too
-// long for search. The cutover runbook lists the rest and says what must hold before each step. These need no database
-// binding the groups above lack.
+// Staging hands the host the same groups, then the next batch in three steps: Catalog's scope registry and the read
+// models left in Ordering and Payments, those of Settlement, Fulfillment and Platform Operations, and those of Channels
+// and Public Presence. It listed them all at once, with ten scheduled jobs, for part of 2026-12-24, while a large
+// Catalog import ran, but its worker then ran out of CPU and a release waited too long for search. The cutover runbook
+// says what must hold before each step.
 export const doksStagingNativeProjectionGroups = [
   ...doksProductionNativeProjectionGroups,
   "scope-registry",
@@ -407,12 +407,26 @@ export const doksStagingNativeProjectionGroups = [
   "reported-content",
   "appeal-interest",
   "compliance-sales",
+  "item-facts",
+  "channel-connect",
+  "sync-run",
+  "policy-channels",
+  "waitlist",
+  "policy-presence",
 ];
-export const doksStagingWorkerNativeGroupsEnv = doksProductionWorkerNativeGroupsEnv.map((entry) =>
-  entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
-    ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") }
-    : entry,
-);
+export const doksStagingWorkerNativeGroupsEnv = [
+  ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
+    entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
+      ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") }
+      : entry,
+  ),
+  // The databases only staging's own steps read or write.
+  ...["BOOTSTRAP_DATABASE_URL_CHANNELS", "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE"].map((name) => ({
+    name,
+    secret: true,
+    secretKey: name,
+  })),
+];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
 // before the native host gets its own 85 s drain. The grace covers that sequence

@@ -228,6 +228,13 @@ describe("readCompleteStream", () => {
     );
   });
 
+  it("passes the event types whose payload the caller does not need to every page", async () => {
+    const { calls, reader } = recordingReader(contiguousEvents(1, 501));
+    const omitPayloadOf = ["commerce.order.document-attached"];
+    await expect(readCompleteStream(reader, { streamId: STREAM_ID, omitPayloadOf })).resolves.toHaveLength(501);
+    expect(calls.map((call) => call.omitPayloadOf)).toEqual([omitPayloadOf, omitPayloadOf]);
+  });
+
   it("includes an append that becomes visible before the terminal read", async () => {
     const events = contiguousEvents(1, 500);
     const calls: ReadStreamInput[] = [];

@@ -9,8 +9,9 @@ import type { ProductContentServices } from "../../product-contents/api/runtime"
 import type { ReferenceDataServices } from "../../reference-data/api/runtime";
 import {
   decideSourceObservation,
-  evolveSourceObservation,
+  evolveSourceObservationWithoutSourcePayload,
   initialSourceObservationState,
+  SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
   type SourceObservationEvent,
 } from "../domain/domain";
 import { buildSourceObservationProjectionHandlers } from "../read-model/projection";
@@ -230,7 +231,9 @@ export function createSourceObservationRuntime(
     eventStore: deps.eventStore,
     codec: createPassthroughDomainEventCodec<SourceObservationEvent>(),
     initialState: () => initialSourceObservationState,
-    evolve: evolveSourceObservation,
+    // No decision reads the provider payload, and an import records every card of a set.
+    evolve: evolveSourceObservationWithoutSourcePayload,
+    omitPayloadOf: SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
     decide: decideSourceObservation,
   });
   const projectors = [

@@ -31,6 +31,7 @@ export function createAggregateRepository<State, Event extends DomainEvent>(
       const storedEvents = await readCompleteStream(config.eventStore, {
         streamId,
         maxEvents,
+        ...(config.omitPayloadOf ? { omitPayloadOf: config.omitPayloadOf } : {}),
         ...(snapshotBase ? { fromVersion: snapshotBase.streamVersion + 1 } : {}),
       });
       const domainEvents = storedEvents.map((storedEvent) =>
