@@ -13534,6 +13534,8 @@ async fn a_photo_the_api_would_not_take_is_refused_with_the_form_and_nothing_is_
         "{input}"
     );
     assert_eq!(input.matches("aria-describedby").count(), 1, "{input}");
+    assert!(input.contains(r#"aria-labelledby="listing-photos-name""#), "{input}");
+    assert!(html.contains(r#"id="listing-photos-name""#), "{html}");
     assert!(html.contains(r#"id="listing-photos-hint""#) && html.contains(r#"id="listing-form-evidence-error""#), "{html}");
     assert!(html.contains(r#"value="45.00""#), "the form keeps what was typed: {html}");
     // Too large.

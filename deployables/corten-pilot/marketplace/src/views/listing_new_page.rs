@@ -33,6 +33,9 @@ struct ListingFormRefusalId;
 #[derive(Id)]
 struct NoticeMessageId;
 
+/// The photos' heading, which names the input.
+#[derive(Id)]
+struct ListingPhotosNameId;
 /// The photo input's hint, which describes the input ahead of its error.
 #[derive(Id)]
 pub struct ListingPhotosHintId;
@@ -182,13 +185,14 @@ fn PhotosPart<'a>(t: ListingNewMsg, screen: &'a NewListingScreen) -> impl Patch 
     let e = screen.errors.within(ListingFormId);
     html! {
         <fieldset id={PhotosId} class={Photos}>
-            <legend class={Label}>{t.page_listing_photos()}</legend>
+            <legend id={ListingPhotosNameId} class={Label}>{t.page_listing_photos()}</legend>
             <p class={Muted}>{t.page_listing_photos_description()}</p>
             <input
                 type="file"
                 name={f.evidence}
                 accept={PICTURES}
                 multiple
+                aria-labelledby={ListingPhotosNameId}
                 {..e.aria(f.evidence).hint(&ListingPhotosHintId)}
             >
             <p id={ListingPhotosHintId} class={Hint}>{t.page_choose_photos()}</p>
