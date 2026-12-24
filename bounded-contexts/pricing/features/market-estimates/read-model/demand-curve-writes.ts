@@ -190,17 +190,19 @@ export async function writeDemandCurve(
   });
 }
 
+/** Ends the Product's served curve, unless another provider tuple built it. */
 export async function supersedeDemandCurve(
   db: PgQueryable,
-  identity: DemandCurveIdentity,
+  identity: DemandCurveIdentity & Readonly<{ condition: string; variant: string; language: string }>,
   at: string,
 ): Promise<boolean> {
   const read = (
     await db.query<{ version: string; fingerprint: string }>(
       `SELECT curve.version,curve.fingerprint FROM pricing_demand_curve_versions AS curve
      WHERE curve.catalog_item_id=$1 AND curve.product_id=$2 AND curve.superseded_at IS NULL
+       AND curve.provider_condition=$3 AND curve.provider_variant=$4 AND curve.provider_language=$5
      ORDER BY curve.version DESC LIMIT 1`,
-      [identity.catalogItemId, identity.productId],
+      [identity.catalogItemId, identity.productId, identity.condition, identity.variant, identity.language],
     )
   ).rows[0];
   if (!read) return false;

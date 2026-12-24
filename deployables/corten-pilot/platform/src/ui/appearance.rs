@@ -1,6 +1,6 @@
 //! Account preferences belong to Identity. Only its current answer can change the document.
 use super::motion::{Effect, Motion};
-use crate::session::{Appearance, ColorMode, Presentation, ReducedMotion};
+use crate::session::{ColorMode, Presentation, ReducedMotion};
 use corten::{
     Local,
     http::{HeaderMap, StatusCode, Uri, header},
@@ -49,10 +49,8 @@ pub fn AppearanceSheet<'a, A: AttrValue, H: Route>(
     current: Presentation,
 ) -> impl Render {
     let f = AppearanceForm::FIELDS;
-    let back = Appearance::return_to();
     // The shell must not echo preview tokens, stale form attempts or other page query data.
-    let path = back.split_once('?').map_or(back.as_str(), |(path, _)| path);
-    let back = Local::parse(path).filter(|to| req.serves(to)).map_or_else(|| home.href(), |to| to.to_string());
+    let back = Local::parse(req.path()).filter(|to| req.serves(to)).map_or_else(|| home.href(), |to| to.to_string());
     let colors = [(ColorMode::Dark, t.dark()), (ColorMode::Light, t.light()), (ColorMode::System, t.system())];
     let motion = [(ReducedMotion::User, t.device()), (ReducedMotion::Always, t.reduce()), (ReducedMotion::Never, t.full())];
     html! {

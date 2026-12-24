@@ -3,8 +3,9 @@
 //! readiness or serving change. Each stored evaluation runs the three
 //! statements of the incumbent `buildRepricingEvaluationProjectionHandlers`:
 //! the evaluation row, the listing facts under their outcome locks, and the
-//! outcomes recomputed from those facts. See the README for what it does not
-//! cover.
+//! outcomes recomputed from those facts. The scheduled job that requests the
+//! daily digests of those facts and compacts them is here too. See the README
+//! for what neither covers.
 use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
 use serde_json::{Map, Value};
 use std::num::{NonZeroU32, NonZeroUsize};
