@@ -218,6 +218,21 @@ describe("a dispatch that throws", () => {
     expect(await codes(worker)).toEqual(["dispatch-exception"]);
   });
 
+  it("does not say there is no result when Catalog recorded it and only the local note of it failed", async () => {
+    const h = harness();
+    h.next.staging = () => envelope(sealed);
+    h.dispatch.mockRejectedValueOnce(new Error(secret));
+    await h.start().pollObservations();
+    expect(await codes(h.start())).toEqual(["dispatch-exception"]);
+    h.answers.length = 0;
+    h.refusePairingWriteOnce();
+    const worker = h.start();
+    await worker.pollObservations();
+    expect(h.answers).toHaveLength(1);
+    expect(await codes(worker)).toEqual(["poll-exception"]);
+    expect(await codes(h.start())).toEqual(["poll-exception"]);
+  });
+
   it("is not carried over to a new pairing", async () => {
     const h = harness();
     h.next.staging = () => envelope(setNames);

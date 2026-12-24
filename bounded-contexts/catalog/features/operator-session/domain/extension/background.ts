@@ -299,10 +299,14 @@ export function createOperatorBackground(adapters: OperatorAdapters) {
     });
     try {
       await dispatch?.finished;
-    } catch {
+    } catch (error) {
+      if (delivery.recorded) {
+        // Catalog has the result, so the work is done. What broke is this browser's note of it.
+        await note(environment, "dispatch", null, revision);
+        throw error;
+      }
       await note(environment, "dispatch", "dispatch-exception", revision);
-      if (dispatch && dispatch.kind !== "market-observations" && !delivery.recorded)
-        await postAnswer(brokenAnswer(dispatch.kind));
+      if (dispatch && dispatch.kind !== "market-observations") await postAnswer(brokenAnswer(dispatch.kind));
       // The next request waits for the next alarm, as after any other failure.
       return false;
     }
