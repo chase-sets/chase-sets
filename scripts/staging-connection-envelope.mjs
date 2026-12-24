@@ -179,6 +179,7 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
   // The rendered API's direct work-signal pool cap, per environment.
   const apiWorkSignalPoolMax = (environmentValues) =>
     readApiWorkSignalPoolMax({
+      apiDatabasePoolsSource: seedPoolsSource,
       contextPoolsSource,
       directUrlBound: componentDeclaresEnv(
         values,
@@ -536,7 +537,7 @@ export function enforceStagingConnectionEnvelope(input) {
       "The API's direct work-signal pool cap and KEDA's scaler sessions must be verified whole counts; an unverified pool cannot be budgeted.",
     );
   }
-  // Each API process can fill its direct work-signal pool, and a rollout runs two API
+  // Each API process can fill its direct work-signal listener pool, and a rollout runs two API
   // generations. KEDA's sessions belong to its operator, not to a worker, so quiescing
   // workers does not close them; a rollout that changes the ScaledObject can briefly hold
   // the old scaler beside the new one.
@@ -722,6 +723,7 @@ export function enforceStagingConnectionEnvelope(input) {
     relayListenerContexts: input.relayListenerContexts,
     dispatchers,
     waiters: input.waiters,
+    productionWaiters: input.productionWaiters,
     workSignals,
     productionWorkSignals,
     directUrls: input.directUrls,

@@ -39,6 +39,13 @@ const PLATFORM_WORKER_DATABASE_POOLS_PATH = "deployables/platform-worker/src/dat
  */
 export const KEDA_POSTGRES_TRIGGER_SESSIONS = 2;
 /**
+ * The direct sessions of production's widest admitted native host pass. The budgets below cover
+ * the runtime's own pools and leave the host out, but a new listener has to fit beside it, so
+ * every expansion figure counts it. staging-connection-envelope.mjs derives the number from the
+ * rendered groups and its test pins this one to it.
+ */
+export const NATIVE_HOST_PASS_SESSIONS = 8;
+/**
  * The only exception to the 80% rolling-deploy trigger: staging may exceed it
  * by the Auth Pending Registration lock pool's direct backends alone. Non-lock
  * rolling demand stays at or under the trigger, and every phase under the limit.
@@ -83,18 +90,51 @@ export function readPendingRegistrationLockPoolMax(source) {
 }
 
 /**
- * The direct work-signal backends one API process can open. The API serves its
- * projection-operation LISTEN and every work-signal query from one pool on the direct
- * PLATFORM_WORK_SIGNAL_DATABASE_URL, built with the same options as its query pools, so
- * the cap is DATABASE_POOL_MAX. Without that URL the pool is the pooled control one, which
- * holds no direct backend. Any other construction is unverified (NaN).
+ * The API's listener pool caps, read from its pool factory, and only while its registry passes
+ * them and the context pools apply them after every pool option. Anything else is unverified:
+ * the work-signal cap is NaN and no context has a cap.
  */
-export function readApiWorkSignalPoolMax({ contextPoolsSource, directUrlBound, databasePoolMax }) {
-  if (!directUrlBound) return 0;
-  const sharesQueryPoolOptions =
-    contextPoolsSource.includes("const pool = createPgPool(databaseUrl, poolOptions);") &&
-    contextPoolsSource.includes("workSignal: resolvePool(config.workSignalDatabaseUrl ?? controlDatabaseUrl),");
-  return sharesQueryPoolOptions && Number.isInteger(databasePoolMax) && databasePoolMax > 0 ? databasePoolMax : NaN;
+function readApiListenerPoolCaps({ apiDatabasePoolsSource, contextPoolsSource }) {
+  const applied =
+    apiDatabasePoolsSource.includes(
+      "listenerPoolMax: { workSignal: WORK_SIGNAL_LISTENER_POOL_MAX, contextWaiters: CONTEXT_WAITER_POOL_MAX },",
+    ) &&
+    [
+      "const pool = createPgPool(databaseUrl, options);",
+      "const max = Math.min(listenersByDatabaseUrl.get(databaseUrl) ?? Infinity, poolOptions.max ?? Infinity);",
+      "return resolvePool(databaseUrl, Number.isFinite(max) ? { ...poolOptions, max } : poolOptions);",
+      "resolveListenerPool(waiterDatabaseUrl(contextName)),",
+      "workSignal: resolveListenerPool(workSignalDatabaseUrl),",
+    ].every((line) => contextPoolsSource.includes(line));
+  if (!applied) return { workSignal: NaN, contextWaiters: {} };
+  const contextWaiters = /^export const CONTEXT_WAITER_POOL_MAX = \{\n([^}]*)\}/m.exec(
+    apiDatabasePoolsSource.replaceAll("\r\n", "\n"),
+  )?.[1];
+  return {
+    workSignal: Number(apiDatabasePoolsSource.match(/^export const WORK_SIGNAL_LISTENER_POOL_MAX = (\d+);/m)?.[1]),
+    contextWaiters: Object.fromEntries(
+      [...(contextWaiters ?? "").matchAll(/^\s*"?([a-z-]+)"?: (\d+),$/gm)].map(([, name, cap]) => [name, Number(cap)]),
+    ),
+  };
+}
+
+const smallerPoolMax = (cap, databasePoolMax) =>
+  [cap, databasePoolMax].every((max) => Number.isInteger(max) && max > 0) ? Math.min(cap, databasePoolMax) : NaN;
+
+/**
+ * The direct work-signal backends one API process can open: its capped listener pool on the
+ * direct PLATFORM_WORK_SIGNAL_DATABASE_URL. Its work-signal queries use the pooled control pool.
+ * Without that URL the listeners fall back to that pool too, which holds no direct backend. Any
+ * other construction is unverified (NaN).
+ */
+export function readApiWorkSignalPoolMax({ directUrlBound, databasePoolMax, ...sources }) {
+  return directUrlBound ? smallerPoolMax(readApiListenerPoolCaps(sources).workSignal, databasePoolMax) : 0;
+}
+
+/** The direct waiter backends one API process can open: every waiter pool's cap, or NaN when one is unverified. */
+export function readApiWaiterListeners({ waiterContexts, databasePoolMax, ...sources }) {
+  const { contextWaiters } = readApiListenerPoolCaps(sources);
+  return waiterContexts.reduce((sum, name) => sum + smallerPoolMax(contextWaiters[name], databasePoolMax), 0);
 }
 
 /** The cap of the worker's one direct work-signal pool, read from its factory, or NaN when unverified. */
@@ -200,7 +240,14 @@ export function loadPushWakeCapacityInputs(repoRoot = process.cwd()) {
       apiDatabasePoolMax: runtimeEnvValue(api, "DATABASE_POOL_MAX"),
       apiComponentCount: 1,
       authPendingRegistrationLockPoolMax: readPendingRegistrationLockPoolMax(apiDatabasePoolsSource),
+      apiWaiterListeners: readApiWaiterListeners({
+        apiDatabasePoolsSource,
+        contextPoolsSource,
+        waiterContexts: apiWaiterContexts,
+        databasePoolMax: runtimeEnvValue(api, "DATABASE_POOL_MAX"),
+      }),
       apiWorkSignalPoolMax: readApiWorkSignalPoolMax({
+        apiDatabasePoolsSource,
         contextPoolsSource,
         directUrlBound: api.env.some((entry) => entry.name === "PLATFORM_WORK_SIGNAL_DATABASE_URL"),
         databasePoolMax: runtimeEnvValue(api, "DATABASE_POOL_MAX"),
@@ -269,7 +316,12 @@ export function buildPushWakeCapacityEvidence(input) {
   const stagingAllowance =
     input.defaults.stagingDatabaseSize === "db-s-2vcpu-4gb" ? AUTH_PENDING_REGISTRATION_LOCK_ALLOWANCE : null;
   const productionLocks = lockDemand(input.defaults.productionApiInstances);
-  const { apiWorkSignalPoolMax, workerWorkSignalPoolMax } = input.defaults;
+  const { apiWaiterListeners, apiWorkSignalPoolMax, workerWorkSignalPoolMax } = input.defaults;
+  if (!Number.isInteger(apiWaiterListeners) || apiWaiterListeners < 0) {
+    throw new Error(
+      `API waiter demand is unverified; ${PLATFORM_API_DATABASE_POOLS_PATH} must cap the waiter pool of every Terraform api_waiter_contexts entry, and ${PLATFORM_CONTEXT_POOLS_PATH} must apply the cap.`,
+    );
+  }
   if (
     ![
       apiWorkSignalPoolMax,
@@ -279,7 +331,7 @@ export function buildPushWakeCapacityEvidence(input) {
     ].every((count) => Number.isInteger(count) && count >= 0)
   ) {
     throw new Error(
-      `Direct work-signal demand is unverified; ${PLATFORM_CONTEXT_POOLS_PATH} and ${PLATFORM_WORKER_DATABASE_POOLS_PATH} must build the pools this budget counts, and KEDA sessions must be a whole count.`,
+      `Direct work-signal demand is unverified; ${PLATFORM_API_DATABASE_POOLS_PATH}, ${PLATFORM_CONTEXT_POOLS_PATH} and ${PLATFORM_WORKER_DATABASE_POOLS_PATH} must build the pools this budget counts, and KEDA sessions must be a whole count.`,
     );
   }
   // Work-signal pools connect past PgBouncer, so each process adds its own backends and a
@@ -319,8 +371,7 @@ export function buildPushWakeCapacityEvidence(input) {
     upgradeTriggerPercent: input.defaults.connectionBudgetUpgradeTriggerPercent,
     pgbouncerServerBackendAllocation: stagingPgbouncerAllocation,
     directListenerCount: input.directListenerContexts.length,
-    apiWaiterListenerDemand:
-      input.apiWaiterContexts.length * input.defaults.apiComponentCount * input.defaults.stagingApiInstances,
+    apiWaiterListenerDemand: apiWaiterListeners * input.defaults.apiComponentCount * input.defaults.stagingApiInstances,
     bootstrapDemand: 0, // Pre-upgrade bootstrap is a separate quiesced phase, not rolling demand.
     directWorkSignals: stagingWorkSignals,
     authPendingRegistrationLocks: stagingLocks,
@@ -345,7 +396,7 @@ export function buildPushWakeCapacityEvidence(input) {
     pgbouncerServerBackendAllocation: productionPgbouncerAllocation,
     directListenerCount: input.directListenerContexts.length,
     apiWaiterListenerDemand:
-      input.apiWaiterContexts.length * input.defaults.apiComponentCount * input.defaults.productionApiInstances,
+      apiWaiterListeners * input.defaults.apiComponentCount * input.defaults.productionApiInstances,
     bootstrapDemand: 0,
     directWorkSignals: productionWorkSignals,
     authPendingRegistrationLocks: productionLocks,
@@ -360,7 +411,7 @@ export function buildPushWakeCapacityEvidence(input) {
       pgbouncerServerBackendAllocation: stagingPgbouncerAllocation,
       directListenerCount: input.directListenerContexts.length,
       apiWaiterListenerDemand:
-        input.apiWaiterContexts.length * input.defaults.apiComponentCount * input.defaults.stagingApiInstances,
+        apiWaiterListeners * input.defaults.apiComponentCount * input.defaults.stagingApiInstances,
       bootstrapDemand: 0,
       directWorkSignals: stagingWorkSignals,
       authPendingRegistrationLocks: stagingLocks,
@@ -391,14 +442,14 @@ export function buildPushWakeCapacityEvidence(input) {
   };
 
   const activeDirectListenerExpansion = evaluateExpansion({
-    currentOverlapDemand: production.deployOverlap.total,
+    currentOverlapDemand: production.deployOverlap.total + NATIVE_HOST_PASS_SESSIONS,
     limit: production.limit,
     upgradeTriggerPercent: production.upgradeTriggerPercent,
     additionalListenerContexts: missingActiveDirectListenerContexts,
     clusterConnectionLimits: input.clusterConnectionLimits,
   });
   const wave2DirectListenerExpansion = evaluateExpansion({
-    currentOverlapDemand: production.deployOverlap.total,
+    currentOverlapDemand: production.deployOverlap.total + NATIVE_HOST_PASS_SESSIONS,
     limit: production.limit,
     upgradeTriggerPercent: production.upgradeTriggerPercent,
     additionalListenerContexts: missingWave2DirectListenerContexts,
@@ -425,6 +476,7 @@ export function buildPushWakeCapacityEvidence(input) {
       platformContextCount: input.platformContextNames.length,
       directListenerContexts: input.directListenerContexts,
       apiWaiterContexts: input.apiWaiterContexts,
+      apiWaiterListenersPerProcess: apiWaiterListeners,
       activeRegistryRelayContexts: input.activeRelayContexts,
       wave2Contexts: input.wave2Contexts,
       apiDatabasePoolMax: input.defaults.apiDatabasePoolMax,
@@ -454,6 +506,7 @@ export function buildPushWakeCapacityEvidence(input) {
       posture: wave2DirectListenerExpansion.fitsUpgradeTrigger
         ? "wave-2-direct-listeners-fit-current-tier"
         : "hold-wave-2-direct-listeners-until-tier-or-overlap-decision",
+      nativeHostPassSessions: NATIVE_HOST_PASS_SESSIONS,
       productionAdditionalDirectListenerContextsAtCurrentTier:
         production.deployOverlap.additionalDirectListenerContextsAtCurrentTier,
       activeRegistryDirectListenerExpansion: activeDirectListenerExpansion,
@@ -463,7 +516,6 @@ export function buildPushWakeCapacityEvidence(input) {
         "Scale production database_size to the recommended budgeted tier before direct wave-2 listener URLs are added.",
         "Keep production direct LISTEN sources at wave 1 and let additional active registry sources rely on catch-up until a tier decision lands.",
         "Relax the rolling-deploy overlap model only with deployed evidence that old/new proof-mode component families and listener generations cannot overlap at the same backend demand.",
-        "Move the API's work-signal queries to the pooled control connection and keep a small capped direct pool for its listeners, as the worker does.",
         "Reduce API/worker pool maxima or production instance counts only if the route and worker capacity evidence proves that does not create a freshness or availability regression.",
       ],
     },
@@ -526,7 +578,7 @@ export function renderPushWakeCapacityMarkdown(evidence) {
     `- Current direct listener contexts: ${evidence.terraformDefaults.directListenerContexts.join(", ")}`,
     `- Active registry relay contexts without direct listener URLs: ${active.additionalListenerContexts.join(", ") || "none"}`,
     `- Wave-2 contexts without direct listener URLs: ${wave2.additionalListenerContexts.join(", ") || "none"}`,
-    `- Wave-2 rolling-deploy overlap: ${wave2.expandedOverlapDemand}/${production.limit} (${wave2.fitsUpgradeTrigger ? "within" : "above"} the ${wave2.upgradeTrigger} tier-upgrade trigger)`,
+    `- Wave-2 rolling-deploy overlap: ${wave2.expandedOverlapDemand}/${production.limit} (${wave2.fitsUpgradeTrigger ? "within" : "above"} the ${wave2.upgradeTrigger} tier-upgrade trigger; counts ${evidence.expansionDecision.nativeHostPassSessions} native host sessions the totals above leave out)`,
     `- Posture: **${evidence.expansionDecision.posture}**`,
     `- Recommended database size for wave-2 direct listeners: \`${evidence.expansionDecision.recommendedDatabaseSize ?? "current-tier"}\``,
     "",
@@ -557,9 +609,10 @@ function buildEnvironmentBudget(input) {
   const overlapTotal = deployOverlapTotal + locks.deployOverlap;
   // The named allowance covers only lock backends: listener growth must keep
   // non-lock demand under the trigger and the total under the allowance.
-  const triggerRoom = allowance
-    ? Math.min(upgradeTrigger - deployOverlapTotal, allowance.maxRollingTotal - overlapTotal)
-    : upgradeTrigger - overlapTotal;
+  const triggerRoom =
+    (allowance
+      ? Math.min(upgradeTrigger - deployOverlapTotal, allowance.maxRollingTotal - overlapTotal)
+      : upgradeTrigger - overlapTotal) - NATIVE_HOST_PASS_SESSIONS;
 
   return {
     environment: input.environment,
@@ -578,7 +631,10 @@ function buildEnvironmentBudget(input) {
       ...budgetPosture(deployOverlapTotal, locks.deployOverlap, limit),
       upgradeTriggerHeadroom: upgradeTrigger - (allowance ? deployOverlapTotal : overlapTotal),
       allowance: allowance?.name ?? null,
-      additionalDirectListenerContextsAtCurrentTier: Math.max(0, Math.floor((limit - overlapTotal) / 2)),
+      additionalDirectListenerContextsAtCurrentTier: Math.max(
+        0,
+        Math.floor((limit - overlapTotal - NATIVE_HOST_PASS_SESSIONS) / 2),
+      ),
       additionalDirectListenerContextsBeforeUpgradeTrigger: Math.max(0, Math.floor(triggerRoom / 2)),
     },
   };

@@ -1326,6 +1326,49 @@ describe("work signal store read-consistency gateway", () => {
     await expect(wait).resolves.toBe("notified");
   });
 
+  it("listens for readiness on its own pool while every query stays on the store's pool", async () => {
+    const listened: string[] = [];
+    const queried: string[] = [];
+    const listenerQuery = vi.fn();
+    const store = createPostgresWorkSignalStore(
+      {
+        query: async (sql: string) => {
+          queried.push(sql);
+          return { rows: [], rowCount: 0 };
+        },
+        connect: async () => {
+          throw new Error("The readiness listener connected to the query pool.");
+        },
+      },
+      {
+        readConsistencyGateway: {
+          waitForReadinessNotifications: true,
+          readinessListenerPool: {
+            query: listenerQuery,
+            connect: async () => ({
+              query: async (sql: string) => {
+                listened.push(sql);
+                return { rows: [], rowCount: 0 };
+              },
+              on: () => undefined,
+              off: () => undefined,
+              release: () => undefined,
+            }),
+          },
+        },
+      },
+    );
+
+    await expect(
+      store.readConsistencyGateway?.waitForReadiness?.({ requests: [WAKE_REQUEST], timeoutMs: 100 }),
+    ).resolves.toBe("timeout");
+    await store.summarizeProjectionWakeIntentBreakdown();
+
+    expect(listened).toEqual(["LISTEN platform_projection_checkpoint_readiness"]);
+    expect(queried).toHaveLength(1);
+    expect(listenerQuery).not.toHaveBeenCalled();
+  });
+
   it("registers checkpoint waiters with a bounded expiry when explicitly enabled", async () => {
     const calls: Array<{ sql: string; values: readonly unknown[] }> = [];
     let waiterExpiresAt = NOW.toISOString();
