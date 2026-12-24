@@ -74,7 +74,9 @@
   bottom: calc(var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px) + var(--space-2));
   z-index: 1;
   display: grid;
-  gap: var(--space-2);
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-2);
+  align-items: center;
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-lg);
@@ -94,7 +96,11 @@
 .count:empty {
   display: none;
 }
+.clear {
+  grid-column: 2;
+}
 .choices {
+  grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
@@ -102,11 +108,10 @@
 }
 @media (--md) {
   .bar {
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
+    grid-template-columns: auto auto minmax(0, 1fr);
   }
   .choices {
-    grid-column: 2;
+    grid-column: 3;
     justify-content: flex-end;
   }
 }

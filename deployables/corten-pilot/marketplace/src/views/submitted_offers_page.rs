@@ -232,6 +232,7 @@ fn OffersForm<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> 
             <Rows t={t} p={p} screen={screen} />
             <div class={Bar}>
                 <output ref={count} class={Count}></output>
+                <button class={(ghost(), Clear)} type="reset">{p.submitted_offers_clear()}</button>
                 <div class={Choices}>
                     <button class={outline()} type="submit" name={f.lifecycle_action} value="pause">
                         {p.submitted_offers_pause()}
@@ -242,7 +243,6 @@ fn OffersForm<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> 
                     <button class={outline()} type="button" command="show-modal" commandfor={BulkWithdrawId}>
                         {p.submitted_offers_withdraw()}
                     </button>
-                    <button class={ghost()} type="reset">{p.submitted_offers_clear()}</button>
                 </div>
                 <dialog
                     id={BulkWithdrawId}

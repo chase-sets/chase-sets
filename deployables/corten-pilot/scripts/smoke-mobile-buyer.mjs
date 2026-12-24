@@ -1646,6 +1646,7 @@ async function accountPages(js, theme, forcedColors = "none") {
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
   const audit = (part, name) => (js ? auditPanel(page, part, name, theme) : undefined);
   const asks = async (name, button, title) => {
+    await button.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
     await button.tap();
     const dialog = page.getByRole("dialog", { name: title });
     await expect(dialog).toBeVisible();
@@ -1736,6 +1737,7 @@ async function buyerOffers(js, theme, forcedColors = "none") {
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
   const audit = (part, name) => (js ? auditPanel(page, part, name, theme) : undefined);
   const asks = async (name, button, title) => {
+    await button.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
     await button.tap();
     const dialog = page.getByRole("dialog", { name: title });
     await expect(dialog).toBeVisible();
@@ -1772,7 +1774,7 @@ async function buyerOffers(js, theme, forcedColors = "none") {
 
   await page.setViewportSize({ width: 390, height: 844 });
   await visit(page, list);
-  const bar = main.getByRole("button", { name: "Clear", exact: true }).locator("xpath=../..");
+  const bar = main.getByRole("button", { name: "Clear", exact: true }).locator("xpath=..");
   await expect(bar).toBeHidden();
   await main.getByLabel("Select your offer for Pikachu").tap();
   await expect(bar).toBeVisible();
