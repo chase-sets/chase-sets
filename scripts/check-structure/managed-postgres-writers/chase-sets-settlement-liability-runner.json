@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner",
+  "holds": "The liability reconciliation runner holds the insert of one reconciliation run and the two totals it compares with Stripe's balance, and binds the job to the shared runner.",
+  "manifest": "0000000000000000000000000000000000000000000000000000000000000000",
+  "consumers": {
+    "examples/settlement_liability_reconciliation_runner_parity.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/lib.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/postgres.rs": "0000000000000000000000000000000000000000000000000000000000000000",
+    "src/tests.rs": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

@@ -8,12 +8,16 @@ import type { DiscoveryLocalHost } from "./config";
 import {
   isNativeJobName,
   NATIVE_JOBS,
+  nativeJobAlarms,
+  nativeJobAsksStripe,
   nativeJobFurtherContexts,
   nativeJobVariable,
   validNativeJobInterval,
   validNativeJobRecipients,
+  validNativeStripeAccount,
   type NativeJobName,
   type NativeJobSchedule,
+  type NativeStripeAccount,
 } from "./native-jobs";
 import {
   contextEnvironmentToken,
@@ -509,7 +513,8 @@ export type CommitWakes = (contextName: string) => boolean;
  * shared group's socket with the bindings of the contexts it reads and writes,
  * the worker's marketplace indexing decision for a group that reads it, and
  * whether an appending group's appends notify the wake relay, and each selected
- * job's socket with its interval and the same wake decision), its bindings and the CA selectors, nothing else.
+ * job's socket with its interval and the same wake decision), the Stripe account a
+ * selected job asks, its bindings and the CA selectors, nothing else.
  */
 export function categoryHostEnvironment(
   socket: string,
@@ -522,6 +527,7 @@ export function categoryHostEnvironment(
   indexing?: boolean,
   commitWakes?: CommitWakes,
   jobs: readonly (NativeJobSchedule & Readonly<{ socket: string }>)[] = [],
+  stripe?: NativeStripeAccount,
 ) {
   const env: Record<string, string> = { DISCOVERY_CATEGORY_SOCKET: socket };
   if (search) {
@@ -551,6 +557,12 @@ export function categoryHostEnvironment(
     env[nativeJobVariable(name, "INTERVAL_MS")] = String(intervalMs);
     if (recipients) env[nativeJobVariable(name, "RECIPIENTS")] = recipients.join(",");
     env[nativeJobVariable(name, "WAKES")] = commitWakes(NATIVE_JOBS[name].targetContextName) ? "on" : "off";
+  }
+  // The host is given the account only with a job that asks Stripe, and refuses it otherwise.
+  if (jobs.some(({ name }) => nativeJobAsksStripe(name))) {
+    if (!stripe || !validNativeStripeAccount(stripe)) refused();
+    env.NATIVE_STRIPE_SECRET_KEY = stripe.secretKey;
+    if (stripe.apiBaseUrl !== undefined) env.NATIVE_STRIPE_API_BASE_URL = stripe.apiBaseUrl;
   }
   // The host serves each service only with both its socket and its bindings, and
   // refuses a binding no selected service reads or writes.
@@ -622,6 +634,8 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   indexing?: boolean;
   /** Which contexts' appends notify the wake relay; required when a selected group appends, or for any job. */
   commitWakes?: CommitWakes;
+  /** The account the worker moves money on; required when a selected job asks Stripe. */
+  stripe?: NativeStripeAccount;
   /** A development stack's own host build and Postgres CA (see loadDiscoveryLocalHost). */
   local?: DiscoveryLocalHost;
   /** The platform a development stack's host runs on; the worker's own unless a test substitutes it. */
@@ -702,6 +716,8 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   const indexing = options.indexing;
   if (indexing === undefined && shared.some(sharedGroupReadsIndexing)) refused();
   if (!options.commitWakes && (jobs.length > 0 || shared.some(sharedGroupAppends))) refused();
+  const { stripe } = options;
+  if (jobs.some(({ name }) => nativeJobAsksStripe(name)) && !(stripe && validNativeStripeAccount(stripe))) refused();
   // What each indexing group's host attests, so its dispatcher never trusts a pass
   // computed under another decision.
   const setting = (name: NativeSharedGroupName): GroupHostSetting | undefined =>
@@ -728,6 +744,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       indexing,
       options.commitWakes,
       jobs.map((job) => ({ ...job, socket: names.jobs[job.name]! })),
+      stripe,
     );
   // Every socket this host binds, in its bind order.
   const sockets = () => [
@@ -1286,7 +1303,7 @@ export function createNativeJobDispatch(
           });
         // A job that runs every few seconds reports only the passes that found work.
         if (reply.due > 0 || served.intervalMs >= QUIET_JOB_INTERVAL_MS)
-          input.logger.info("Native scheduled job completed.", {
+          input.logger[reply.acted > 0 && nativeJobAlarms(name) ? "warn" : "info"]("Native scheduled job completed.", {
             type: name,
             runtime: "native",
             due: reply.due,
@@ -1866,6 +1883,8 @@ export async function startDiscoveryCategoryNative(
     indexing?: boolean;
     /** Which contexts' appends notify the wake relay, for the host of a job or a group that appends. */
     commitWakes?: CommitWakes;
+    /** The Stripe account this worker moves money on, for the host of a job that asks Stripe; absent without one. */
+    stripe?: NativeStripeAccount;
     /** Whether this worker's own order commands accept the zero-tax quote, for a group whose runner knows only that one. */
     zeroTaxOrders?: boolean;
     /** A development stack's own host and CA; absent for every deployed worker. */
@@ -1938,6 +1957,11 @@ export async function startDiscoveryCategoryNative(
     for (const { name } of jobs) refuseJob(name, "host", "wakes");
     jobs = [];
   }
+  // A job that asks Stripe is served only beside an account the host takes.
+  if (!input.stripe || !validNativeStripeAccount(input.stripe)) {
+    for (const { name } of jobs.filter((job) => nativeJobAsksStripe(job.name))) refuseJob(name, "host", "stripe");
+    jobs = jobs.filter((job) => !nativeJobAsksStripe(job.name));
+  }
   if ((picker || shared.length > 0 || jobs.length > 0) && !input.local) {
     const accepted = (
       withPicker: boolean,
@@ -1991,6 +2015,7 @@ export async function startDiscoveryCategoryNative(
       ...(jobs.length > 0 ? { jobs } : {}),
       ...(input.indexing === undefined ? {} : { indexing: input.indexing }),
       ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}),
+      ...(input.stripe ? { stripe: input.stripe } : {}),
       ...(input.local ? { local: input.local } : {}),
     };
     host = await startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission });

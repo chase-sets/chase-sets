@@ -1180,7 +1180,8 @@ impl Termination {
 
 async fn host() -> Result<(), ()> {
     let mut term = Termination::new()?;
-    let config = config::Config::load(|name| std::env::var(name).ok()).ok_or(())?;
+    let mut config = config::Config::load(|name| std::env::var(name).ok()).ok_or(())?;
+    let stripe = config.stripe.take();
     let path = Path::new(&config.socket);
     private_endpoint(path)?;
     let binding = config.binding();
@@ -1309,6 +1310,9 @@ async fn host() -> Result<(), ()> {
     }
     let team = config.jobs.iter().find_map(|job| job.recipients.clone());
     if team.is_some_and(|team| !jobs::address_team(team)) {
+        return Err(());
+    }
+    if stripe.is_some_and(|stripe| !chase_sets_stripe::keep(stripe)) {
         return Err(());
     }
     let mut paths = vec![path];
