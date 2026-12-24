@@ -426,17 +426,18 @@ export function createPayoutRequestLifecycle(
   return {
     listPayouts: (params) => listPayouts(deps.db, params),
     async getPayoutSummary({ accountId, canRequestPayouts, evaluatedAt = new Date().toISOString() }) {
-      const [rows, wallet, readiness] = await Promise.all([
+      const [rows, wallet, readiness, risk] = await Promise.all([
         listPayoutSummaryRows(deps.db, accountId),
         deps.wallets.getWallet(accountId),
         deps.payoutReadiness.getPayoutReadiness(accountId),
+        getAccountPayoutRiskSummary(deps.db, accountId),
       ]);
       return buildPayoutSummary({
         items: rows.items,
         total: rows.total,
         completeness: rows.completeness,
         evaluatedAt,
-        availability: buildPayoutAvailability({ wallet, readiness, canRequestPayouts }),
+        availability: buildPayoutAvailability({ wallet, readiness, canRequestPayouts, risk }),
       });
     },
     getPayout: (payoutId, accountId) => getPayout(deps.db, payoutId, accountId),

@@ -40,6 +40,8 @@ export type SettlementPayoutRiskSummaryRow = Readonly<{
   failed_payout_count: number;
   stale_requested_payout_count: number;
   in_transit_payout_count: number;
+  /** When the pause after the latest counted failed payout ends; null when none is counted. */
+  recent_failure_pause_ends_at: string | null;
 }>;
 
 export type SettlementProviderIdempotencyKeyRow = Readonly<{
@@ -407,12 +409,22 @@ export async function getAccountPayoutRiskSummary(
     failed_payout_count: string;
     stale_requested_payout_count: string;
     in_transit_payout_count: string;
+    recent_failure_pause_ends_at?: string | null;
   }>(
     `SELECT
        COUNT(*) FILTER (
          WHERE status = 'failed'
            AND updated_at > NOW() - INTERVAL '7 days'
        )::text AS failed_payout_count,
+       to_char(
+         (
+           MAX(updated_at) FILTER (
+             WHERE status = 'failed'
+               AND updated_at > NOW() - INTERVAL '7 days'
+           ) + INTERVAL '7 days'
+         ) AT TIME ZONE 'UTC',
+         'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
+       ) AS recent_failure_pause_ends_at,
        COUNT(*) FILTER (
          WHERE status = 'requested'
            AND updated_at < NOW() - INTERVAL '15 minutes'
@@ -431,6 +443,7 @@ export async function getAccountPayoutRiskSummary(
     failed_payout_count: Number(row?.failed_payout_count ?? 0),
     stale_requested_payout_count: Number(row?.stale_requested_payout_count ?? 0),
     in_transit_payout_count: Number(row?.in_transit_payout_count ?? 0),
+    recent_failure_pause_ends_at: row?.recent_failure_pause_ends_at ?? null,
   };
 }
 

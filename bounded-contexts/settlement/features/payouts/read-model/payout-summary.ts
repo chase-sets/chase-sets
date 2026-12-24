@@ -1,7 +1,7 @@
 import { trySignedMoneyToCents } from "@chase-sets/primitives/money";
 import type { SettlementPayoutReadinessRow } from "../../payout-readiness/read-model/queries";
 import type { SettlementWalletRow } from "../../wallets/read-model/queries";
-import type { SettlementPayoutRow } from "./queries";
+import type { SettlementPayoutRiskSummaryRow, SettlementPayoutRow } from "./queries";
 import { payoutUnavailableReasonLabel } from "../domain/reason-codes";
 
 export const PAYOUT_SUMMARY_HARD_CAP = 250;
@@ -14,6 +14,8 @@ export type PayoutAvailability = Readonly<{
   can_request: boolean;
   unavailable_reasons: readonly string[];
   unavailable_reason_details: readonly Readonly<{ code: string; message: string }>[];
+  /** When the pause after a failed payout ends. Null unless `recent-payout-failure` is among the reasons. */
+  paused_until: string | null;
 }>;
 
 export type PayoutSummaryNextPayout = Readonly<{
@@ -149,6 +151,8 @@ export function buildPayoutAvailability(input: {
   freshness?: "page" | "account-status";
   includeNegativeBalance?: boolean;
   requireProviderReference?: boolean;
+  /** The account's payout risk summary; a failed payout it counts pauses new requests until its end time. */
+  risk?: Pick<SettlementPayoutRiskSummaryRow, "failed_payout_count" | "recent_failure_pause_ends_at">;
 }): PayoutAvailability {
   const reasons: string[] = [];
   const ready =
@@ -177,6 +181,8 @@ export function buildPayoutAvailability(input: {
   ) {
     reasons.push("negative-balance-active");
   }
+  const paused = (input.risk?.failed_payout_count ?? 0) > 0;
+  if (paused) reasons.push("recent-payout-failure");
   if (!input.canRequestPayouts) reasons.push("payout-request-permission-required");
 
   const unavailable_reasons = [...new Set(reasons)];
@@ -187,6 +193,7 @@ export function buildPayoutAvailability(input: {
       code,
       message: payoutUnavailableReasonLabel(code),
     })),
+    paused_until: paused ? (input.risk?.recent_failure_pause_ends_at ?? null) : null,
   };
 }
 

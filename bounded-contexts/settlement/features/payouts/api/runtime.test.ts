@@ -16,6 +16,7 @@ import { createPayoutRuntime, type PayoutRuntimeDeps } from "./runtime";
 import type { PayoutReadinessServices } from "../../payout-readiness/api/runtime";
 import type { MoneyMovementGateway } from "@chase-sets/money-movement";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
+import { moneyStatusDetails } from "@chase-sets/http/money-status";
 import { ProviderAdapterError } from "@chase-sets/http/provider-errors";
 import { SettlementDomainError } from "../../../support/runtime-support/common";
 import type { SettlementPayoutBoundsPolicyValue, SettlementPayoutFeePolicyValue } from "../domain/payout-policy";
@@ -126,6 +127,7 @@ function createPayoutArithmeticRuntime(
     boundsPolicy?: SettlementPayoutBoundsPolicyValue;
     feePolicy?: SettlementPayoutFeePolicyValue;
     moneyMovementGateway?: MoneyMovementGateway;
+    recentFailurePauseEndsAt?: string;
   }> = {},
 ) {
   const { eventStore, readAllEvents } = createInMemoryEventStore();
@@ -172,9 +174,10 @@ function createPayoutArithmeticRuntime(
         return {
           rows: [
             {
-              failed_payout_count: "0",
+              failed_payout_count: options.recentFailurePauseEndsAt ? "1" : "0",
               stale_requested_payout_count: "0",
               in_transit_payout_count: "0",
+              recent_failure_pause_ends_at: options.recentFailurePauseEndsAt ?? null,
             },
           ],
           rowCount: 1,
@@ -918,6 +921,33 @@ describe("settlement payout runtime", () => {
     );
     expect(requestRuntime.readAllEvents()).toHaveLength(0);
     expect(requestRuntime.wallets.postEntry).not.toHaveBeenCalled();
+  });
+
+  it("says in the payouts read that requests are paused after a failed payout, as the request itself decides", async () => {
+    const pausedUntil = "2026-09-01T00:00:00.000Z";
+    const paused = createPayoutArithmeticRuntime({ recentFailurePauseEndsAt: pausedUntil });
+
+    const summary = await paused.payouts.getPayoutSummary({ accountId: "acc_seller", canRequestPayouts: true });
+    expect(summary.availability).toEqual({
+      can_request: false,
+      unavailable_reasons: ["recent-payout-failure"],
+      unavailable_reason_details: moneyStatusDetails(["recent-payout-failure"]),
+      paused_until: pausedUntil,
+    });
+    const preview = await paused.payouts.previewPayoutRequest(
+      { accountId: "acc_seller" as never, amount: "10.00" },
+      context,
+    );
+    expect(preview.unavailable_reasons).toEqual(["recent-payout-failure"]);
+    await expectNamedSettlementRejection(
+      paused.payouts.requestPayout({ accountId: "acc_seller" as never, amount: "10.00" }, context),
+      "Recent payout failures must be reviewed before requesting another payout.",
+    );
+    expect(paused.readAllEvents()).toHaveLength(0);
+
+    const open = createPayoutArithmeticRuntime();
+    const openSummary = await open.payouts.getPayoutSummary({ accountId: "acc_seller", canRequestPayouts: true });
+    expect(openSummary.availability).toMatchObject({ can_request: true, unavailable_reasons: [], paused_until: null });
   });
 
   it("payout preview unavailable reasons are unchanged after money consolidation", async () => {

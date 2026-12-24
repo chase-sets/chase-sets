@@ -8235,7 +8235,8 @@
             "required": [
               "can_request",
               "unavailable_reasons",
-              "unavailable_reason_details"
+              "unavailable_reason_details",
+              "paused_until"
             ],
             "properties": {
               "can_request": {
@@ -8272,6 +8273,13 @@
                     }
                   }
                 }
+              },
+              "paused_until": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "When the pause after a failed payout ends, or null."
               }
             }
           }

@@ -715,8 +715,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "card_none" => actor(&["orders.view", "orders.manage"]),
             // The Seller Desk's money page: `banker` may request, reconcile and set up payouts,
             // `payout_reader` may only see them; `busy_banker`, who may open sales too, has more
-            // payouts than Settlement's summary reads.
-            "banker" => actor(&["payouts.view", "payouts.request", "payouts.reconcile", "payouts.setup"]),
+            // payouts than Settlement's summary reads; `paused_banker` is `banker` in the week after
+            // a payout failed.
+            "banker" | "paused_banker" => actor(&["payouts.view", "payouts.request", "payouts.reconcile", "payouts.setup"]),
             "busy_banker" => actor(&[
                 "payouts.view", "payouts.request", "payouts.reconcile", "payouts.setup", "orders.view", "listings.view",
             ]),
@@ -22023,7 +22024,7 @@ fn turnaround_fees(known: u64, not_reported: u64, not_allocated: u64, sale_to_li
 /// minimum; Request a payout of 13.00 is refused for the policy's hold, and any other is `pyo_new`,
 /// at position 42.
 fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Response> {
-    if !matches!(session, "banker" | "payout_reader" | "busy_banker") {
+    if !matches!(session, "banker" | "paused_banker" | "payout_reader" | "busy_banker") {
         return None;
     }
     let sent: Value = serde_json::from_str(body).unwrap_or_default();
@@ -22070,6 +22071,15 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
                         "kind": kind, "next_action": next, "observed_at": "2026-10-26T12:00:00.000Z" })
             };
             let may = session != "payout_reader";
+            // Settlement refuses another payout for a week after one fails, and says until when.
+            let paused = session == "paused_banker";
+            let mut reasons = vec![];
+            if paused {
+                reasons.push("recent-payout-failure");
+            }
+            if !may {
+                reasons.push("payout-request-permission-required");
+            }
             Json(json!({
                 "items": [
                     payout("pyo_failed", "failed", None, Some("Bank account temporarily unavailable")),
@@ -22086,9 +22096,10 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
                     blocked("pyo_moving", "payout-reconciliation-required", "missing-provider-reference", "run-reconciliation"),
                 ]) } else { json!([]) },
                 "availability": {
-                    "can_request": may,
-                    "unavailable_reasons": if may { json!([]) } else { json!(["payout-request-permission-required"]) },
+                    "can_request": reasons.is_empty(),
+                    "unavailable_reasons": reasons,
                     "unavailable_reason_details": [],
+                    "paused_until": if paused { json!("2026-10-30T15:10:00.000Z") } else { Value::Null },
                 },
             }))
             .into_response()
@@ -22436,12 +22447,12 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
         row.split_once("</li>").unwrap().0.to_owned()
     };
     // A failed one says its money is back only because the wallet shows it, and offers no other
-    // payout, which Settlement refuses for a week.
+    // payout. Settlement refuses none here, so nothing says to wait.
     let failed = blocked("pyo_failed");
     let words = text(&failed);
     assert!(words.contains("$9.73 Failed") && words.contains("Reason: Bank account temporarily unavailable"), "{words}");
     assert!(words.contains("The money is back in your available balance."), "{words}");
-    assert!(words.contains("You can’t request another payout for a week"), "{words}");
+    assert!(!shown.contains("for a week") && html.contains(r#"value="preview-payout""#), "{shown}");
     assert!(failed.contains(r#"href="/account/desk/settings?mode=manage""#) && !failed.contains("<form"), "{failed}");
     let moving = blocked("pyo_moving");
     assert!(text(&moving).contains("Not confirmed yet") && moving.contains(r#"value="run-reconciliation""#), "{moving}");
@@ -22492,6 +22503,21 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
         shown.contains("You can’t request a payout right now Your role on this account doesn&#39;t include requesting payouts."),
         "Settlement's reason: {shown}"
     );
+
+    // In the week after a payout fails there is no form: the page says so once, with when it ends.
+    let (status, _, html) = pilot.send(get(MONEY, Some("paused_banker"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = text(&html);
+    assert!(!html.contains(r#"value="preview-payout""#), "{html}");
+    assert!(
+        shown.contains(
+            "You can’t request a payout right now You can’t request another payout for a week after one fails. \
+             You can request one again after Oct 30, 2026"
+        ),
+        "{shown}"
+    );
+    assert_eq!(shown.matches("for a week").count(), 1, "{shown}");
+    assert!(!shown.contains("recent payout failure") && !shown.contains("A payout failed recently"), "{shown}");
 
     // Past Settlement's cap the summary leaves out the next payout and the blocked ones, and says so.
     let (status, _, html) = pilot.send(get(MONEY, Some("busy_banker"))).await;

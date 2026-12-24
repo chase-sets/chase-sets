@@ -214,7 +214,35 @@ describe("Settlement payout summary", () => {
       can_request: false,
       unavailable_reasons: ["payout-request-permission-required"],
       unavailable_reason_details: moneyStatusDetails(["payout-request-permission-required"]),
+      paused_until: null,
     });
+  });
+
+  it("says requests are paused after a failed payout, and until when", () => {
+    const risk = { failed_payout_count: 1, recent_failure_pause_ends_at: "2026-11-04T11:00:00.000Z" };
+
+    expect(buildPayoutAvailability({ wallet, readiness, canRequestPayouts: true, risk })).toEqual({
+      can_request: false,
+      unavailable_reasons: ["recent-payout-failure"],
+      unavailable_reason_details: moneyStatusDetails(["recent-payout-failure"]),
+      paused_until: "2026-11-04T11:00:00.000Z",
+    });
+    expect(buildPayoutAvailability({ wallet, readiness, canRequestPayouts: false, risk }).unavailable_reasons).toEqual([
+      "recent-payout-failure",
+      "payout-request-permission-required",
+    ]);
+  });
+
+  it("gives no pause end when no failed payout is counted", () => {
+    const risk = { failed_payout_count: 0, recent_failure_pause_ends_at: null };
+
+    expect(buildPayoutAvailability({ wallet, readiness, canRequestPayouts: true, risk })).toEqual({
+      can_request: true,
+      unavailable_reasons: [],
+      unavailable_reason_details: [],
+      paused_until: null,
+    });
+    expect(buildPayoutAvailability({ wallet, readiness, canRequestPayouts: true }).paused_until).toBeNull();
   });
 
   it("fails closed when the independent total exceeds the hard cap", async () => {

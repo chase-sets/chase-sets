@@ -9,7 +9,12 @@ import {
 import { type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as settlementModule } from "../../../index";
 import { buildPayoutSummary } from "./payout-summary";
-import { listPayouts, listPayoutsNeedingReconciliation, listPayoutSummaryRows } from "./queries";
+import {
+  getAccountPayoutRiskSummary,
+  listPayouts,
+  listPayoutsNeedingReconciliation,
+  listPayoutSummaryRows,
+} from "./queries";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI)
@@ -156,6 +161,30 @@ describeDb("settlement payout summary SQL", () => {
     expect(claimed.map((row) => row.payout_id)).toEqual(["moving", "held", "unreturned"]);
   });
 
+  it("gives the end of the pause after the latest failed payout of the last week", async () => {
+    const hour = 3_600_000;
+    const now = Date.now();
+    const at = (hoursAgo: number) => new Date(now - hoursAgo * hour).toISOString();
+    const latest = at(24);
+    await insertPayout("failed-before-the-week", "acct-1", "failed", at(8 * 24));
+    await insertPayout("failed-earlier", "acct-1", "failed", at(72));
+    await insertPayout("failed-latest", "acct-1", "failed", latest);
+    await insertPayout("paid-since", "acct-1", "completed", at(2));
+    await insertPayout("other-account", "acct-2", "failed", at(1));
+
+    const risk = await getAccountPayoutRiskSummary(pool, "acct-1");
+    expect(risk.failed_payout_count).toBe(2);
+    // Seven calendar days in the database's time zone: a week, give or take a clock change.
+    const end = Date.parse(risk.recent_failure_pause_ends_at ?? "");
+    expect(Math.abs(end - (Date.parse(latest) + 7 * 24 * hour))).toBeLessThanOrEqual(hour);
+    expect(risk.recent_failure_pause_ends_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+
+    expect(await getAccountPayoutRiskSummary(pool, "acct-3")).toMatchObject({
+      failed_payout_count: 0,
+      recent_failure_pause_ends_at: null,
+    });
+  });
+
   it("keeps the summary account-scoped", async () => {
     await insertPayout("acct-1-payout", "acct-1", "failed", "2026-10-29T02:00:00.000Z");
     await insertPayout("acct-2-payout", "acct-2", "failed", "2026-10-29T03:00:00.000Z");
@@ -175,7 +204,7 @@ describeDb("settlement payout summary SQL", () => {
     const result = await listPayoutSummaryRows(pool, "acct-1");
     const summary = buildPayoutSummary({
       ...result,
-      availability: { can_request: true, unavailable_reasons: [], unavailable_reason_details: [] },
+      availability: { can_request: true, unavailable_reasons: [], unavailable_reason_details: [], paused_until: null },
       evaluatedAt: "2026-10-29T12:00:00.000Z",
     });
 
