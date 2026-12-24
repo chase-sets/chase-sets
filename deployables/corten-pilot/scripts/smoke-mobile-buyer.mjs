@@ -1602,6 +1602,14 @@ async function shippingAddresses(js, theme, forcedColors = "none") {
     if (width !== 320) await capture(page, "addresses-edit-" + width, theme, js);
   }
   await page.setViewportSize({ width: 390, height: 844 });
+  await work.getByLabel("Address line 1").fill("0 Nowhere");
+  await work.getByRole("button", { name: "Save changes" }).tap();
+  const undelivered = work.getByText("We could not confirm that mail can be delivered to this address.");
+  await expect(undelivered).toBeInViewport({ ratio: 1 });
+  await expect(undelivered.locator("..")).toBeFocused();
+  await expect(work.getByLabel("Address line 1")).toHaveValue("0 Nowhere");
+  await capture(page, "addresses-edit-refused", theme, js);
+  await visit(page, "/account/shipping-addresses");
   await work.getByRole("button", { name: "Remove" }).tap();
   const asks = page.getByRole("dialog", { name: "Remove this address?" });
   await expect(asks).toBeVisible();

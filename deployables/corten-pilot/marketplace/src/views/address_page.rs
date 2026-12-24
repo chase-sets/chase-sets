@@ -17,7 +17,10 @@ use platform::{
 
 use super::{
     fold::Fold,
-    place_card::{Kind, PlaceCard, PlaceChoice, PlaceField, PlaceFields, PlaceGroup, PlaceLines, PlaceList, written},
+    place_card::{
+        Kind, PlaceCard, PlaceChoice, PlaceField, PlaceFields, PlaceGroup, PlaceLines, PlaceList, UNITED_STATES, country_name,
+        written,
+    },
 };
 use crate::{
     addresses::{AddressInput, AddressScreen, Draft, Place, Said, Which},
@@ -38,13 +41,10 @@ pub struct AddressFormId<'a>(pub &'a str);
 #[derive(Id)]
 pub struct RemoveDialogId<'a>(pub &'a str);
 
-/// The one country checkout sends to.
-const UNITED_STATES: &str = "US";
-
 /// An address's lines as its card shows them.
-fn lines(a: &ShippingAddress) -> Vec<String> {
+fn lines(p: Pilot, a: &ShippingAddress) -> Vec<String> {
     let place = (a.city.as_str(), a.state.as_str(), a.postal_code.as_str());
-    written(&a.recipient_name, a.company.as_deref(), &a.line1, a.line2.as_deref(), place, &a.country)
+    written(&a.recipient_name, a.company.as_deref(), &a.line1, a.line2.as_deref(), place, country_name(p, &a.country))
 }
 
 /// An address as one line (the suggestion's, and what was entered).
@@ -133,6 +133,7 @@ fn LastWrite<'a>(t: AddressesMsg, p: Pilot, said: &'a Said) -> impl Render {
         Said::Editing => (AlertVariant::Neutral, None),
         Said::Saved => (AlertVariant::Success, Some(t.manage_state_succeeded())),
         Said::NotSaved => (AlertVariant::Destructive, Some(t.manage_state_failed_safe())),
+        Said::NotFound => (AlertVariant::Warning, Some(t.manage_state_not_found())),
         Said::Conflict => (AlertVariant::Warning, Some(t.manage_state_conflict())),
         Said::Unconfirmed { .. } => (AlertVariant::Warning, Some(t.manage_state_ambiguous())),
         Said::Denied => (AlertVariant::Destructive, Some(t.manage_state_route_denied())),
@@ -176,12 +177,12 @@ fn AddressForm<'a, I: Id + Copy + AttrValue, A: AttrValue>(
     let f = AddressInput::FIELDS;
     let (i, e) = (&draft.input, draft.errors.within(id));
     let address = [
-        (t.page_recipient_name(), f.name, &i.name, "name", true),
-        (t.page_address_line1(), f.line1, &i.line1, "address-line1", true),
-        (t.page_address_line2(), f.line2, &i.line2, "address-line2", false),
-        (t.page_city(), f.city, &i.city, "address-level2", true),
-        (t.page_state(), f.state, &i.state, "address-level1", true),
-        (t.page_postal_code(), f.postal_code, &i.postal_code, "postal-code", true),
+        (t.page_recipient_name(), f.name, &i.name, "name", true, None),
+        (t.page_address_line1(), f.line1, &i.line1, "address-line1", true, Some(p.addresses_line1_hint())),
+        (t.page_address_line2(), f.line2, &i.line2, "address-line2", false, None),
+        (t.page_city(), f.city, &i.city, "address-level2", true, None),
+        (t.page_state(), f.state, &i.state, "address-level1", true, None),
+        (t.page_postal_code(), f.postal_code, &i.postal_code, "postal-code", true, None),
     ];
     let optional = [
         (t.page_label(), f.label, &i.label, Kind::Text, "off", Some(p.addresses_label_hint())),
@@ -195,10 +196,13 @@ fn AddressForm<'a, I: Id + Copy + AttrValue, A: AttrValue>(
     html! {
         <form id={id} class={Form} method="post" action={action}>
             {SubmitKey::field(f.attempt)}
-            {draft.errors.form_message()}
+            // Read first when the page comes back refused. A refused field takes focus itself.
+            if draft.errors.form().is_some() {
+                <div tabindex="-1" autofocus>{draft.errors.form_message()}</div>
+            }
             <fieldset class={Controls} disabled={held}>
                 <PlaceFields>
-                    for (label, name, value, auto, required) in address {
+                    for (label, name, value, auto, required, hint) in address {
                         <PlaceField
                             label={label}
                             name={name}
@@ -206,7 +210,7 @@ fn AddressForm<'a, I: Id + Copy + AttrValue, A: AttrValue>(
                             kind={Kind::Text}
                             auto={auto}
                             required={required}
-                            hint={None}
+                            hint={hint}
                             errors={&e}
                         />
                     }
@@ -237,23 +241,25 @@ fn AddressForm<'a, I: Id + Copy + AttrValue, A: AttrValue>(
                     </Checkbox>
                 }
                 if let Some(suggested) = &draft.suggested {
-                    <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
-                        <strong>{t.manage_address_choice()}</strong>
-                        <dl class={Choice}>
-                            <dt>{p.addresses_suggested()}</dt>
-                            <dd>{suggested_line(suggested)}</dd>
-                            <dt>{p.addresses_entered()}</dt>
-                            <dd>{entered_line(i)}</dd>
-                        </dl>
-                        <div class={Actions}>
-                            <button class={primary()} type="submit" name={f.decision} value="accept-suggested">
-                                {t.manage_accept_suggested()}
-                            </button>
-                            <button class={outline()} type="submit" name={f.decision} value="keep-original">
-                                {t.manage_keep_original()}
-                            </button>
-                        </div>
-                    </Alert>
+                    <div tabindex="-1" autofocus>
+                        <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                            <strong>{t.manage_address_choice()}</strong>
+                            <dl class={Choice}>
+                                <dt>{p.addresses_suggested()}</dt>
+                                <dd>{suggested_line(suggested)}</dd>
+                                <dt>{p.addresses_entered()}</dt>
+                                <dd>{entered_line(i)}</dd>
+                            </dl>
+                            <div class={Actions}>
+                                <button class={primary()} type="submit" name={f.decision} value="accept-suggested">
+                                    {t.manage_accept_suggested()}
+                                </button>
+                                <button class={outline()} type="submit" name={f.decision} value="keep-original">
+                                    {t.manage_keep_original()}
+                                </button>
+                            </div>
+                        </Alert>
+                    </div>
                 } else {
                     <div class={Actions}>
                         <button class={primary()} type="submit">
@@ -289,7 +295,7 @@ fn AddressCard<'a>(
     };
     html! {
         <PlaceCard name={name} retired={false} badges={badge}>
-            <PlaceLines lines={lines(address)} />
+            <PlaceLines lines={lines(p, address)} />
             <div class={Actions}>
                 if !address.is_default {
                     <form method="post" action={url::AddressDefault { id }}>

@@ -6,7 +6,7 @@ use platform::ui::{
 
 use super::{
     Draft, Fold, WriteForm,
-    place_card::{Kind, PlaceCard, PlaceField, PlaceFields, PlaceGroup, PlaceLines, written},
+    place_card::{Kind, PlaceCard, PlaceField, PlaceFields, PlaceGroup, PlaceLines, country_name, written},
 };
 use crate::{
     api::Location,
@@ -199,10 +199,10 @@ pub fn ArchiveForm<'a>(t: Msg, p: Pilot, viewer: &'a Viewer, id: &'a str, draft:
 }
 
 /// The address a location ships from, as it is written on a label.
-fn lines(location: &Location) -> Vec<String> {
+fn lines(p: Pilot, location: &Location) -> Vec<String> {
     let a = &location.ship_from_address;
     let place = (a.city.as_str(), a.state.as_str(), a.postal_code.as_str());
-    written(&a.name, a.company.as_deref(), &a.line1, a.line2.as_deref(), place, &a.country)
+    written(&a.name, a.company.as_deref(), &a.line1, a.line2.as_deref(), place, country_name(p, &a.country))
 }
 
 /// One location: its name, code and description, the address it ships from and, while it is in use,
@@ -232,7 +232,7 @@ pub fn LocationCard<'a>(
             }
             <div class={Address}>
                 <p class={Label}>{p.locations_ships_from()}</p>
-                let lines = lines(location);
+                let lines = lines(p, location);
                 if lines.is_empty() {
                     <p class={Muted}>{p.locations_no_address()}</p>
                 } else {

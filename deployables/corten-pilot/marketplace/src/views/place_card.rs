@@ -5,6 +5,8 @@
 use corten::{form::Within, prelude::*, view::Id};
 use platform::ui::{field::Field, input::Input, select::Select, textarea::Textarea};
 
+use crate::text::Pilot;
+
 /// Places under their title, one card each. `id` names the list for the page's outline.
 #[component(css = PlaceCard)]
 pub fn PlaceList<'a, C: Render>(id: &'a str, title: &'a str, children: C) -> impl Render {
@@ -58,6 +60,14 @@ pub fn written(
         .filter(|line| !line.trim().is_empty())
         .map(str::to_owned)
         .collect()
+}
+
+/// The country checkout sends to and most places are in.
+pub const UNITED_STATES: &str = "US";
+
+/// A country as people read it: its name when it is the United States, else the code it was saved as.
+pub fn country_name(p: Pilot, code: &str) -> &str {
+    if code.trim().eq_ignore_ascii_case(UNITED_STATES) { p.addresses_united_states() } else { code }
 }
 
 /// Fields side by side where there is room for two.

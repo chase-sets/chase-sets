@@ -6,11 +6,12 @@ export const identityEnglishTranslations = {
   "identity.accountManagement.state.confirming": "Checking whether your change was saved",
   "identity.accountManagement.state.succeeded": "Your change was saved",
   "identity.accountManagement.state.failed-safe": "Nothing was changed. Check this page and try again.",
+  "identity.accountManagement.state.not-found": "We can't find your change. Check this page before you try again.",
   "identity.accountManagement.state.conflict":
     "Something changed since you opened this page. Check it before you try again.",
   "identity.accountManagement.state.ambiguous": "We could not confirm your change. Check again before you repeat it.",
   "identity.accountManagement.state.reauth-required": "Sign in again to see whether your change was saved.",
-  "identity.accountManagement.state.route-denied": "You can no longer make this change.",
+  "identity.accountManagement.state.route-denied": "You don't have permission to make this change.",
   "identity.accountManagement.secretUnrecoverable":
     "The key was saved, but its secret cannot be recovered. Explicitly rotate it to create a new secret.",
   "identity.accountManagement.acknowledgeSecret": "I have stored this secret",

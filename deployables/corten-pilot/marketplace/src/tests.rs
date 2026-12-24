@@ -11771,7 +11771,7 @@ fn identity(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Opti
             } })))
                 .into_response(),
         ),
-        ("POST", "") if sent["line1"] == "0 Nowhere" => Some(
+        ("POST" | "PUT", _) if sent["line1"] == "0 Nowhere" => Some(
             (StatusCode::BAD_REQUEST, Json(json!({ "outcome": "not-recorded", "code": "shipping-address-undeliverable" }))).into_response(),
         ),
         ("POST", "") => Some(address_committed("adr_new")),
@@ -12046,7 +12046,7 @@ async fn a_profile_update_without_an_answer_is_asked_about_and_one_that_cannot_b
 
     let (status, _, html) = pilot.send(post(ACCOUNT_HOME, "addresser", &profile_body(NO_RECORD, "A", "B"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Nothing was changed. Check this page and try again."), "{}", text(&html));
+    assert!(text(&html).contains("We can&#39;t find your change. Check this page before you try again."), "{}", text(&html));
 
     let (status, headers, _) = pilot.send(post(ACCOUNT_HOME, "addresser", &profile_body(CHECK_DOWN, "A", "B"), false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
@@ -12359,7 +12359,11 @@ async fn a_key_write_without_an_answer_is_asked_about_and_its_lost_secret_is_sai
     let body = format!("intent=update-user&attempt={NO_RECORD}&display_name=A&given_name=&family_name=");
     let (status, _, html) = pilot.send(post(SECURITY, "guard", &body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Nothing was changed."), "{}", text(&html));
+    assert!(text(&html).contains("We can&#39;t find your change. Check this page before you try again."), "{}", text(&html));
+    let body = format!("intent=revoke-api-key&attempt={NO_RECORD}&api_key_id=key_live");
+    let (status, _, html) = pilot.send(post(SECURITY, "guard", &body, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&html).contains("We can&#39;t find your change. Check this page before you try again."), "{}", text(&html));
 }
 
 const SESSIONS_API: &str = "/api/auth/sessions";
@@ -13095,7 +13099,7 @@ async fn the_addresses_page_shows_each_address_with_its_actions() {
         shown.contains("Account Shipping addresses Save where you want orders sent, then choose one at checkout."),
         "{shown}"
     );
-    assert!(shown.contains("Home Default Synthetic Collector 1 Test Way Austin, TX 78701 US"), "{shown}");
+    assert!(shown.contains("Home Default Synthetic Collector 1 Test Way Austin, TX 78701 United States"), "{shown}");
     assert!(html.contains(r#"href="/account">Back to account</a>"#), "the pilot's account page: {html}");
     assert!(html.contains(r#"action="/account/shipping-addresses/adr_work/default""#), "Work may be made the default");
     assert!(!html.contains(r#"action="/account/shipping-addresses/adr_home/default""#), "Home is the default already");
@@ -13121,13 +13125,23 @@ async fn the_first_address_is_asked_for_at_once_and_a_refused_form_is_not_left_f
     assert!(!html.contains(r#"name="make_default""#), "Identity makes the first one the default: {html}");
     assert!(!text(&html).contains("Saved addresses"), "no empty list under the form: {}", text(&html));
 
-    // A refused edit opens its own form, and a country checkout does not send to stays as it was saved.
+    // A refused add stays open, and a country checkout does not send to stays as it was entered.
     let body = address_body(ATTEMPT, "1 Suggest Way", "Montreal").replace("country=US", "country=CA");
     let (status, _, html) = pilot.send(post(ADDRESSES, "addresser", &body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert_eq!(html.matches(open).count(), 1, "{html}");
     assert!(html.contains(r#"<option value="CA" selected>CA</option>"#), "{html}");
     assert!(html.contains(r#"name="make_default" value="true" checked"#), "the choice is kept: {html}");
+
+    // A refused edit opens its own card's form, whose reason takes focus.
+    let edit = "/account/shipping-addresses/adr_work";
+    let (status, _, html) = pilot.send(post(edit, "addresser", &address_body(ATTEMPT, "0 Nowhere", "Austin"), false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert_eq!(html.matches(open).count(), 1, "{html}");
+    let form = html.split(open).nth(1).unwrap().split("</form>").next().unwrap();
+    assert!(form.contains(r#"action="/account/shipping-addresses/adr_work""#), "Work's own form: {form}");
+    assert!(form.contains(r#"value="0 Nowhere""#), "what was typed is kept: {form}");
+    assert!(form.contains(r#"<div tabindex="-1" autofocus><p class="form-error" role="alert">"#), "{form}");
 }
 
 #[tokio::test]
@@ -13185,6 +13199,7 @@ async fn an_address_the_api_would_change_offers_its_suggestion_and_sends_the_cho
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     let shown = text(&html);
     assert!(shown.contains("Which address should we save?"), "{shown}");
+    assert_eq!(html.matches("autofocus").count(), 1, "the choice takes focus: {html}");
     assert!(shown.contains("Suggested address 1 SUGGEST WAY, AUSTIN, TX, 78701-0001, US"), "{shown}");
     assert!(html.contains(r#"name="decision" value="accept-suggested">Use suggested address</button>"#), "{html}");
     assert!(html.contains(r#"name="decision" value="keep-original">"#), "{html}");
@@ -13210,9 +13225,26 @@ async fn an_address_write_without_an_answer_is_asked_about_and_one_that_cannot_b
     let (status, _, html) =
         pilot.send(post(ADDRESSES, "addresser", &address_body(NO_RECORD, "1 Test Way", "Austin"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Nothing was changed. Check this page and try again."), "{}", text(&html));
+    assert!(text(&html).contains("We can&#39;t find your change. Check this page before you try again."), "{}", text(&html));
+    assert!(!text(&html).contains("Nothing was changed"), "no record is not a refusal: {}", text(&html));
 
     let archive = "/account/shipping-addresses/adr_work/archive";
+    let (status, _, html) = pilot.send(post(archive, "addresser", &format!("attempt={NO_RECORD}"), false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&html).contains("We can&#39;t find your change. Check this page before you try again."), "{}", text(&html));
+    for asked in [
+        format!("check={NO_RECORD}&action=archive&target=adr_work"),
+        "check=nope&action=archive".into(),
+        format!("check={ATTEMPT}"),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("{ADDRESSES}?{asked}"), Some("addresser"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(
+            text(&html).contains("We can&#39;t find your change. Check this page before you try again."),
+            "{asked}: {}",
+            text(&html)
+        );
+    }
     let (status, headers, _) = pilot.send(post(archive, "addresser", &format!("attempt={CHECK_DOWN}"), false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     let to = headers["location"].to_str().unwrap().to_owned();
@@ -21531,8 +21563,8 @@ async fn a_refused_withdrawal_says_why_and_a_lost_answer_is_asked_about() {
     let other = html.find(r#"id="withdraw-consent-dialog-cns_seller""#).unwrap();
     assert!(!html[other..].split("</dialog>").next().unwrap().contains(" disabled>"), "another consent's is not: {html}");
     let (status, _, html) = pilot.send(refused(format!("intent=withdraw&attempt={NO_RECORD}&consent_id=cns_terms"))).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "the lookup says nothing was recorded");
-    assert!(html.contains("Nothing was changed"), "{html}");
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "the lookup has no record of it");
+    assert!(text(&html).contains("We can&#39;t find your change. Check this page before you try again."), "{html}");
 }
 
 const MONEY: &str = "/account/desk/money";
@@ -23335,8 +23367,8 @@ async fn a_refused_team_write_says_so_and_a_lost_answer_is_asked_about() {
     );
     let body = format!("intent=revoke&attempt={NO_RECORD}&membership_id=mbr_owner");
     let (status, _, html) = pilot.send(post(TEAM, "teamer", &body, false)).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "the lookup says nothing was recorded, as a refusal does");
-    assert!(html.contains("Nothing was changed"), "{html}");
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "the lookup has no record of it");
+    assert!(text(&html).contains("We can&#39;t find your change. Check this page before you try again."), "{html}");
 }
 
 #[tokio::test]

@@ -637,6 +637,7 @@
     "entered": "Address you entered",
     "united_states": "United States",
     "optional": "Optional",
+    "line1_hint": "We can’t send to PO boxes, US territories or military addresses yet.",
     "label_hint": "Such as Home or Work. We use the name and city if you leave it empty.",
     "save_changes": "Save changes",
     "remove_title": "Remove this address?",
