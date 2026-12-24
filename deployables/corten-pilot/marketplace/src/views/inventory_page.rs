@@ -80,8 +80,10 @@ pub fn InventoryPage<'a>(
                 <h1 class={Title}>{t.list_inventory()}</h1>
                 <p class={Muted}>{t.list_manage_private_seller_stock_availability_and()}</p>
             </div>
-            <a class={(Button, Secondary)} href={url::Locations::default()}>{t.list_manage_locations()}</a>
-            <a class={(Button, Secondary)} href={url::SkuReview::default()}>{p.sku_review_title()}</a>
+            <div class={Row}>
+                <a class={(Button, Secondary)} href={url::Locations::default()}>{t.list_manage_locations()}</a>
+                <a class={(Button, Secondary)} href={url::SkuReview::default()}>{p.sku_review_title()}</a>
+            </div>
         </header>
         <super::Recovery t={m} viewer={viewer} status={&screen.status} check={&again.check} again={&again.href()} list={&list} />
         if let Some(message) = &screen.load_error {
@@ -96,12 +98,10 @@ pub fn InventoryPage<'a>(
             data-surface-role="inventory-create"
         >
             <h2 id="create-item-title" class={PartTitle}>{t.list_create_inventory_item()}</h2>
-            <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
-                <CreateItemForm t={t} p={p} m={m} viewer={viewer} screen={screen} create={create} />
-            </div>
+            <CreateItemForm t={t} p={p} m={m} viewer={viewer} screen={screen} create={create} />
         </section>
         <section
-            class={(Section, Surface { elevation: Elevation::Tinted })}
+            class={(Section, Surface { elevation: Elevation::Flush })}
             aria-labelledby="inventory-items-title"
             data-surface-role="inventory-list"
         >

@@ -112,7 +112,7 @@ pub fn CommandCenterPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, scre
     let writes = screen.outcome.writes();
     let work = screen.channel.as_ref().filter(|work| work.any());
     // Ready orders carry these two themselves, where the seller is told about them.
-    let links = work.is_none_or(|work| work.order_count == 0);
+    let links = work.is_none_or(|work| work.ready_count == 0);
     html! {
         <div class={Page}>
             <platform::section::PageHeader
@@ -174,10 +174,10 @@ fn ChannelWork<'a>(p: Pilot, work: &'a Work, manages: bool) -> impl Render {
             <ul class={Cards}>
                 for batch in to_ship { <BatchCard p={p} batch={batch} manages={manages} /> }
                 for batch in to_buy { <BatchCard p={p} batch={batch} manages={manages} /> }
-                if work.order_count > 0 {
+                if work.ready_count > 0 {
                     <li class={Card}>
-                        <p class={CardTitle}>{p.channel_work_ready(work.order_count)}</p>
-                        <p class={Muted}>{p.channel_work_units(work.quantity)}</p>
+                        <p class={CardTitle}>{p.channel_work_ready(work.ready_count)}</p>
+                        <p class={Muted}>{p.channel_work_units(work.ready_quantity)}</p>
                         <div class={Actions}>
                             <a class={Primary} href={url::PickList}>{p.channel_work_pick()}</a>
                             if manages {

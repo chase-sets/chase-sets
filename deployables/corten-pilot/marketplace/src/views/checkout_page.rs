@@ -20,7 +20,9 @@
 //! each line at the offer and says No payment today, and its one control is Submit offer.
 use corten::{i18n::Currency, prelude::*, view::AttrValue};
 
-use super::{on_marketplace, order_page::display_reference, product_options::options, set_page::month_day};
+use super::{
+    on_marketplace, order_page::display_reference, product_options::options, set_page::month_day, stripe_paper::StripePaper,
+};
 use crate::{
     api::{FulfillmentPreview, PaymentSummary, SessionLine},
     app::url,
@@ -766,7 +768,7 @@ fn CardEntry<'a>(pm: PaymentMsg, card: &'a DeferredCard) -> impl Render {
     let parts = js::Parts { fields, skeleton, error, error_text };
     html! {
         <div class={CardEntryPart}>
-            <div class={Provider} aria-busy="true">
+            <div class={(Provider, StripePaper {})} data-theme="light" aria-busy="true">
                 <div ref={skeleton} class={Skeleton} aria-hidden="true"></div>
                 <div
                     ref={fields}

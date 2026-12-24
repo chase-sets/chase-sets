@@ -636,6 +636,7 @@ async function buyerStateEvidence(page, js, theme) {
   await visitStatus(page, "/account/cart", 503);
   await expect(page.locator("h1")).toHaveCount(1);
   await expect(page.getByText("We could not check who you are. Try again in a moment.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Try again", exact: true })).toBeVisible();
   await expect(page.locator('form[action="/account/cart/checkout"]')).toHaveCount(0);
   if (js) await capture(page, "cart-error", theme);
   await page.context().clearCookies({ name: "chase_sets_session" });

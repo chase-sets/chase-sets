@@ -183,7 +183,7 @@ fn StartHere(t: HomeMsg, search: &str, seller: &str) -> impl Render {
         },
         OrientationPath {
             glyph: glyphs::STAR,
-            label: t.waitlist_hero_intent_both(),
+            label: t.home_collection_not_invited(),
             detail: t.waitlist_compact_description(),
             action: t.waitlist_form_title(),
             destination: platform::ui::orientation::OrientationDestination::Raw("#waitlist-form"),
@@ -195,7 +195,7 @@ fn StartHere(t: HomeMsg, search: &str, seller: &str) -> impl Render {
             title_id="home-orientation-rail-title"
             eyebrow={t.home_collection_invited()}
             title={t.waitlist_hero_intent_label()}
-            description={t.home_collection_browse()}
+            description={t.home_collection_start_detail()}
             choices={choices}
         />
     }
@@ -735,8 +735,8 @@ fn Founders<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
     }
 }
 
-/// `FinalCtaSection`: the pitch, the founder's byline, Discord and the founders' terms, beside the
-/// full form.
+/// `FinalCtaSection`: the pitch, the founder's byline and Discord, beside the full form. The
+/// founders' terms are linked from the section above.
 #[component(css = HomePage)]
 fn FinalCta<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
     let byline = t
@@ -746,14 +746,18 @@ fn FinalCta<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
         })
         .to_string();
     html! {
-        <section class={(Section, Surface { elevation: Elevation::Spotlight })} data-section="final_cta">
+        <section
+            class={(Section, Surface { elevation: Elevation::Spotlight })}
+            data-theme="dark"
+            data-section="final_cta"
+        >
             <div class={TwoColumns}>
                 <div class={Pitch}>
                     <h2 class={SectionTitle}>{t.home_final_cta_title()}</h2>
                     <p class={Muted}>{t.home_final_cta_description()}</p>
                     <p class={Note}>{&byline}</p>
-                    <div class={Actions}>
-                        if let Some(discord) = &screen.discord {
+                    if let Some(discord) = &screen.discord {
+                        <div class={Actions}>
                             <a
                                 class={(Button, ButtonLarge, Secondary)}
                                 href={discord}
@@ -765,16 +769,8 @@ fn FinalCta<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
                                 <Icon name={IconName::Message} />
                                 {t.home_discord_cta()}
                             </a>
-                        }
-                        <a
-                            class={(Button, ButtonLarge, Secondary)}
-                            href={crate::app::url::Founders.href()}
-                            data-cta="final_cta"
-                            data-target="founders_terms"
-                        >
-                            {t.home_founders_offer_action()}
-                        </a>
-                    </div>
+                        </div>
+                    }
                 </div>
                 <SignupPanel t={t} screen={screen} panel={Panel::Final} />
             </div>

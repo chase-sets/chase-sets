@@ -19,3 +19,7 @@ url = { version = "2", optional = true }
 [[example]]
 name = "support_request_page_runner_parity"
 required-features = ["native-postgres"]
+
+[[example]]
+name = "support_request_deadline_sweep_runner_parity"
+required-features = ["native-postgres"]

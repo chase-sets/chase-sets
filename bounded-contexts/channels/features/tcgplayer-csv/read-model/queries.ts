@@ -1,7 +1,4 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { parseGradedCardSnapshot } from "@chase-sets/primitives/graded-card-snapshot";
-import { buildChannelConditionSourceKeys } from "../../listing-composition/domain/canonical";
-import type { TcgplayerConditionMappingRead } from "../domain/composition";
 import type {
   ChannelInventorySnapshot,
   ChannelInventorySnapshotRow,
@@ -344,51 +341,17 @@ export async function readLatestSnapshotRows(
   return readSnapshotRows(db, input);
 }
 
-export async function readTcgplayerConditionMappingInputs(
+/** The TCGplayer listing each of these Channel Listings is linked to now; none for one that has no link. */
+export async function readTcgplayerExternalListingIds(
   db: PgQueryable,
-  input: Readonly<{
-    connectionId: string;
-    operations: readonly Readonly<{ channelListingId: string; listingId: string }>[];
-  }>,
-): Promise<readonly TcgplayerConditionMappingRead[]> {
-  if (input.operations.length === 0) return [];
-  const facts = await db.query<{ channel_listing_id: string; graded_card: unknown }>(
-    `SELECT operation.channel_listing_id,listing.graded_card
-     FROM unnest($1::text[],$2::text[]) AS operation(channel_listing_id,listing_id)
-     JOIN channels_listing_publication_facts AS listing ON listing.listing_id=operation.listing_id`,
-    [
-      input.operations.map((operation) => operation.channelListingId),
-      input.operations.map((operation) => operation.listingId),
-    ],
+  input: Readonly<{ connectionId: string; channelListingIds: readonly string[] }>,
+): Promise<ReadonlyMap<string, string | null>> {
+  const links = await db.query<{ channel_listing_id: string; external_listing_id: string | null }>(
+    `SELECT channel_listing_id,external_listing_id FROM channels_channel_listing_links
+     WHERE connection_id=$1 AND channel_listing_id=ANY($2::text[])`,
+    [input.connectionId, input.channelListingIds],
   );
-  const sourceByListingId = new Map<string, string>();
-  for (const fact of facts.rows) {
-    const gradedCard = fact.graded_card === null ? null : parseGradedCardSnapshot(fact.graded_card);
-    const sourceKeys = buildChannelConditionSourceKeys([], gradedCard, null);
-    if (sourceKeys.length === 1 && sourceKeys[0]) sourceByListingId.set(fact.channel_listing_id, sourceKeys[0]);
-  }
-  const sourceKeys = [...new Set(sourceByListingId.values())];
-  if (sourceKeys.length === 0) return [];
-  const mappings = await db.query<{ source_key: string; target_key: string }>(
-    `SELECT source_key,target_key FROM channels_channel_mappings
-     WHERE connection_id=$1 AND dimension='condition' AND source_key=ANY($2::text[])
-       AND review_status IN ('accepted','auto-accepted')`,
-    [input.connectionId, sourceKeys],
-  );
-  const targetsBySourceKey = new Map(mappings.rows.map((mapping) => [mapping.source_key, mapping.target_key]));
-  return input.operations.flatMap(({ channelListingId }) => {
-    const sourceKey = sourceByListingId.get(channelListingId);
-    return sourceKey
-      ? [
-          {
-            channelListingId,
-            dimension: "condition" as const,
-            sourceKey,
-            targetKey: targetsBySourceKey.get(sourceKey) ?? null,
-          },
-        ]
-      : [];
-  });
+  return new Map(links.rows.map((row) => [row.channel_listing_id, row.external_listing_id]));
 }
 
 export async function readSnapshotRowsById(

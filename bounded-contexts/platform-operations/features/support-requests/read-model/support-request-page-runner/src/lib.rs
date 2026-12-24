@@ -11,6 +11,7 @@ use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 use value::{Js, is, member, nullish, truthy};
 
+pub mod deadlines;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 pub mod remedy;

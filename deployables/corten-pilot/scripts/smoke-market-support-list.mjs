@@ -60,14 +60,17 @@ for (const javaScriptEnabled of [true, false]) {
       .locator("tbody tr")
       .count();
   check(
-    (await rows("Buyer requests")) === purchases.items.length,
+    (await rows("Cases on your purchases")) === purchases.items.length,
     `${label}: a row per buyer case (${purchases.items.length})`,
   );
   check(
-    (await rows("Seller requests")) === sales.items.length,
+    (await rows("Cases on your sales")) === sales.items.length,
     `${label}: a row per seller case (${sales.items.length})`,
   );
-  check((await rows("Available flows")) === flows.items.length, `${label}: a row per flow (${flows.items.length})`);
+  check(
+    (await rows("What happens for each problem")) === flows.items.length,
+    `${label}: a row per flow (${flows.items.length})`,
+  );
   const cases = [...purchases.items, ...sales.items];
   for (const c of cases.slice(0, 5)) {
     const href = await page.locator(`a[href="/account/support/${c.support_request_id}"]`).count();

@@ -92,7 +92,7 @@ Offer Matches is a Marketplace source list. It can surface matching demand and p
 6. A review is always attached to an Order; only counterparties on the same completed order may review each other, with at most one active review per order, per direction.
 7. The canonical review summary is derived only from active reviews, and review flows stay downstream of commerce execution without blocking ordering, payment, or fulfillment.
 8. Listing Evidence requirements are resolved from stable policy facts, recorded on the Listing, and evaluated generically before publication and Offer Acceptance; display text never creates a requirement.
-9. Combined quantity caps for active Listings on one Inventory item never exceed its projected sellable quantity.
+9. Active Listings on one Inventory item never offer more than its projected sellable quantity. Several must fit it with their combined quantity caps. A single one may have a higher cap and then offers what is left, so a partly sold Listing stays on sale. Units offered for the first time must all be in stock.
 
 ## Tests
 

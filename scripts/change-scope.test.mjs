@@ -632,7 +632,7 @@ describe("canonical proof sets:", () => {
     );
   });
 
-  it("requires both static source phases with no optional matrix cells", () => {
+  it("requires both static source phases and every script-test shard with no optional matrix cells", () => {
     const workflow = parseYaml(readFileSync(path.join(repoRoot, ".github/workflows/platform-pr.yml"), "utf8"));
     const source = workflow.jobs["static-source"];
     expect(source.strategy).toEqual({
@@ -640,7 +640,8 @@ describe("canonical proof sets:", () => {
       matrix: {
         include: [
           { phase: "checks", name: "Static Source Checks" },
-          { phase: "tests", name: "Static Script Tests" },
+          { phase: "tests", shard: "1/2", name: "Static Script Tests (1/2)" },
+          { phase: "tests", shard: "2/2", name: "Static Script Tests (2/2)" },
         ],
       },
     });
@@ -648,7 +649,7 @@ describe("canonical proof sets:", () => {
     expect(source.steps.slice(-2)).toEqual(
       [
         ["Run static checks", "checks", "check:static -- --checks-only"],
-        ["Run static script tests", "tests", "test:scripts"],
+        ["Run static script tests", "tests", "test:scripts --shard=${{ matrix.shard }}"],
       ].map(([name, phase, script]) => ({
         name,
         if: `matrix.phase == '${phase}'`,

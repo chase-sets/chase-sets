@@ -115,6 +115,9 @@ input[aria-invalid="true"] {
 input[type="checkbox"] {
   width: 1.125rem;
   height: 1.125rem;
+}
+input[type="checkbox"],
+input[type="radio"] {
   accent-color: var(--color-primary);
 }
 button {

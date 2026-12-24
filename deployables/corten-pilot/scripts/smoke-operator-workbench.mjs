@@ -40,13 +40,13 @@ async function operator(width, theme, js) {
   const page = await context.newPage();
   page.setDefaultTimeout(8500);
   page.on("pageerror", (error) => errors.push(error.message));
-  async function visit(path, session = "staff") {
+  async function visit(path, session = "staff", status = 200) {
     await context.addCookies([
       { name: "chase_sets_session", value: session, url: origin },
       { name: "chase_sets_color_mode", value: theme, url: origin },
     ]);
     const result = await page.goto(path, { waitUntil: "domcontentloaded" });
-    assert.equal(result.status(), 200, path);
+    assert.equal(result.status(), status, path);
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     await page.evaluate(() => document.fonts.ready);
   }
@@ -70,6 +70,24 @@ async function operator(width, theme, js) {
     }, selector);
     audits.push({ surface, width, theme, ...findings });
     if (findings.violations.length) console.log("Axe:", surface, width, theme, JSON.stringify(findings.violations));
+  }
+  // A page that could not be shown keeps the navigation, and offers another try only when one could help.
+  async function failures() {
+    const home = page.getByRole("main").getByRole("link", { name: "Go to admin home" });
+    const again = page.getByRole("main").getByRole("link", { name: "Try again" });
+    await visit("/commerce/nowhere", "staff", 404);
+    await expect(page.getByRole("heading", { level: 1, name: "Admin page not found" })).toBeVisible();
+    await expect(again).toHaveCount(0);
+    await inspect("missing", "main");
+    await visit("/commerce/postage-policies?policy=opp_pending", "staff", 502);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.getByRole("banner")).toBeVisible();
+    for (const action of [again, home]) assert.ok((await action.boundingBox()).height >= 44, "Small recovery target");
+    await inspect("error", "main");
+    const answer = page.waitForResponse((res) => res.request().isNavigationRequest());
+    await again.click();
+    assert.equal((await answer).status(), 502, "Try again asks for the same page");
+    await expect(page).toHaveURL(/policy=opp_pending$/);
   }
   await visit(operations, "ops");
   await expect(page.getByRole("heading", { name: "What needs you" })).toBeVisible();
@@ -262,6 +280,7 @@ async function operator(width, theme, js) {
   }
   await visit(preview + "tok_1", "catalog-reader");
   await expect(decision).toHaveCount(0);
+  await failures();
   await context.close();
   console.log("Operator workbench:", width, theme, js ? "scripted" : "no script");
 }
@@ -339,7 +358,7 @@ async function review() {
     for (const theme of ["dark", "light"]) await operator(width, theme, true);
   }
   assert.deepEqual(errors, []);
-  assert.equal(audits.length, 28);
+  assert.equal(audits.length, 36);
   assert.deepEqual(
     audits.filter(({ surface }) => surface === "partial").map(({ width, theme }) => [width, theme]),
     [

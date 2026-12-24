@@ -26,8 +26,9 @@ use crate::{
 };
 
 /// The queue's sources, in the order the contract lists them (`SELLER_ATTENTION_SOURCES`).
-pub const SOURCES: [&str; 8] = [
+pub const SOURCES: [&str; 9] = [
     "fulfillment-ship-by",
+    "fulfillment-channel-orders",
     "settlement-blocked-payout",
     "inventory-resolution",
     "channel-action",

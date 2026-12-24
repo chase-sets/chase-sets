@@ -291,7 +291,12 @@ pub fn SellerListingPage<'a>(
                         </div>
                         <div>
                             <dt>{term(t.page_quantity_cap())}</dt>
-                            <dd>{l.quantity_cap}</dd>
+                            <dd>
+                                {l.quantity_cap}
+                                if let Some(left) = l.left_in_stock() {
+                                    " \u{b7} " <span class={Hint}>{p.seller_listings_left_in_stock(left)}</span>
+                                }
+                            </dd>
                         </div>
                         <div>
                             <dt>{term(t.page_buyer_shipping_credit_rate())}</dt>
