@@ -659,10 +659,15 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
                 "permissions": ["security.manage"],
             } }))
             .into_response(),
-            // An owner, who may open every page of its account.
-            "account_owner" => actor(&[
-                "accounts.view", "accounts.manage", "security.manage", "memberships.view", "inventory.view", "listings.view",
-            ]),
+            // An owner, who may open and change every page of its account.
+            "account_owner" => Json(json!({ "actor": {
+                "userId": "usr_seller", "accountId": "acc_seller", "roleKey": "owner", "sessionId": "ses_here",
+                "permissions": [
+                    "accounts.view", "accounts.manage", "security.manage", "memberships.view", "memberships.manage",
+                    "inventory.view", "listings.view",
+                ],
+            } }))
+            .into_response(),
             // A member on its account's team: `teamer` may change it, `team_reader` may only see it.
             "teamer" => actor(&["memberships.view", "memberships.manage"]),
             "team_reader" => actor(&["memberships.view"]),
