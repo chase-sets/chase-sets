@@ -98,6 +98,8 @@ export type CompletePayoutCommand = Readonly<{
 
 export type FailPayoutCommand = Readonly<{
   type: "FailPayout";
+  /** The provider payout reported as failed. A completed payout fails only when it names the one it completed with. */
+  providerPayoutReference?: string | null;
   failureReason?: string | null;
   providerStatus?: string | null;
   providerFailureCode?: string | null;
@@ -324,7 +326,13 @@ export const decidePayout: AggregateDecider<PayoutState, PayoutCommand, PayoutEv
       if (state.status === "failed") {
         return [];
       }
-      assert(state.status !== "completed", "Completed payouts cannot fail.");
+      // A bank can return a payout days after the provider reported it paid.
+      assert(
+        state.status !== "completed" ||
+          (state.providerPayoutReference !== null &&
+            normalizeOptionalText(command.providerPayoutReference) === state.providerPayoutReference),
+        "Completed payouts can only fail when the provider returns them.",
+      );
       return [
         {
           type: "settlement.payout.failed",

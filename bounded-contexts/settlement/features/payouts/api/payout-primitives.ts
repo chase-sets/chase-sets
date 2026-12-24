@@ -289,6 +289,7 @@ export function createPayoutPrimitives(
       payoutId: string;
       accountId: string;
       failureReason?: string | null;
+      providerPayoutReference?: string | null;
       providerStatus?: string | null;
       providerFailureCode?: string | null;
       providerFailureMessage?: string | null;
@@ -310,6 +311,7 @@ export function createPayoutPrimitives(
       const month = await payoutMonthRepository.load(monthStreamId);
       const payoutEvents = decidePayout(payout.state, {
         type: "FailPayout",
+        providerPayoutReference: params.providerPayoutReference ?? null,
         failureReason: params.failureReason ?? null,
         providerStatus: params.providerStatus ?? null,
         providerFailureCode: params.providerFailureCode ?? null,
@@ -446,6 +448,7 @@ export function createPayoutPrimitives(
       payoutId: string;
       accountId: string;
       failureReason?: string | null;
+      providerPayoutReference?: string | null;
       providerStatus?: string | null;
       providerFailureCode?: string | null;
       providerFailureMessage?: string | null;

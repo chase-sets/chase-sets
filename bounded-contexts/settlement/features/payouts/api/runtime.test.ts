@@ -3526,6 +3526,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       harness: ReturnType<typeof createRelocationHarness>,
       payoutId: string,
       providerEventId: string,
+      providerPayoutReference = `po_${payoutId}`,
     ) {
       return harness.payouts.processMoneyMovementWebhook(
         {
@@ -3533,7 +3534,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
             kind: "payout-failed",
             providerEventId,
             payoutId,
-            providerPayoutReference: `po_${payoutId}`,
+            providerPayoutReference,
           }),
           signatureHeader: null,
         },
@@ -3886,6 +3887,51 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       const repeated = harness.takeEffects(payoutId);
       expect(returns(repeated)).toEqual([]);
       expect(repeated.filter((effect) => effect.startsWith("operation "))).toEqual([]);
+      expect(walletEffect(harness, payoutId)).toHaveLength(4);
+    });
+
+    it("gives the money back when the bank returns a payout that was already paid", async () => {
+      const harness = createRelocationHarness();
+      await seedAvailableWallet(harness.wallets);
+      const { payoutId } = await harness.payouts.requestPayout(
+        { accountId: "acc_seller" as never, amount: "12.50" },
+        context,
+      );
+      await harness.payouts.processMoneyMovementWebhook(
+        {
+          rawBody: JSON.stringify({
+            kind: "payout-completed",
+            providerEventId: "evt_paid",
+            payoutId,
+            providerPayoutReference: `po_${payoutId}`,
+          }),
+          signatureHeader: null,
+        },
+        context,
+      );
+      expect(payoutStatusEvents(harness, payoutId).at(-1)).toBe("settlement.payout.completed");
+      harness.takeEffects();
+
+      // Only the provider can take a completed payout back, and only the one it completed with.
+      await expect(
+        harness.payouts.failPayout(
+          { payoutId, accountId: "acc_seller", netAmount: "12.21", feeAmount: "0.29", currencyCode: "usd" },
+          context,
+        ),
+      ).rejects.toThrow("Completed payouts can only fail when the provider returns them.");
+      await expect(reportFailed(harness, payoutId, "evt_other", "po_other")).rejects.toThrow(
+        "Completed payouts can only fail when the provider returns them.",
+      );
+      expect(returns(harness.takeEffects(payoutId))).toEqual([]);
+      expect(walletEffect(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
+
+      await expect(reportFailed(harness, payoutId, "evt_returned")).resolves.toMatchObject({ ignored: false });
+
+      expect(payoutStatusEvents(harness, payoutId).at(-1)).toBe("settlement.payout.failed");
+      expect(returns(harness.takeEffects(payoutId))).toHaveLength(1);
+      expect(walletEffect(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29", "credit 12.21", "credit 0.29"]);
+
+      await expect(reportFailed(harness, payoutId, "evt_repeated")).resolves.toMatchObject({ ignored: true });
       expect(walletEffect(harness, payoutId)).toHaveLength(4);
     });
 
