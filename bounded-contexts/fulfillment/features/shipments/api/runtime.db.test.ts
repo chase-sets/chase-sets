@@ -1005,7 +1005,7 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
         );
         return { outcome, ...rows[0]! };
       };
-      return { provider, run, reconcile };
+      return { ...harness, runtime, provider, run, reconcile };
     }
 
     const attach: FulfillmentShipmentCommand = {
@@ -1052,6 +1052,92 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
         provider_invoked: true,
       });
       expect(provider.purchaseUspsLabel).toHaveBeenCalledOnce();
+    });
+
+    const moved = {
+      name: "Buyer",
+      street1: "22 Main",
+      city: "Chicago",
+      state: "IL",
+      postalCode: "60601",
+      country: "US",
+    };
+    const audited = {
+      originalSenderSnapshot: { name: "Seller", line1: "1 Main" },
+      submittedSenderAddress: { name: "Seller", line1: "1 Main" },
+      originalRecipientSnapshot: { name: "Buyer", line1: "2 Main" },
+      submittedRecipientAddress: { name: "Buyer", line1: "22 Main" },
+      changedSide: "recipient",
+      reason: "The buyer moved.",
+      actor: "usr_1",
+    };
+
+    it("records the changed address of a label its caller never attached", async () => {
+      const { repository, reconcile } = await packedShipment();
+      const { operation } = await reservePostageOperation(pool, {
+        tenantId: "tnt_1",
+        sellerAccountId: "acc_seller",
+        subjectKind: "shipment",
+        subjectId: shipmentId,
+        keyDigest: "changed-address",
+        requestHash: "changed-address",
+        targetKey: `purchase:${shipmentId}:initial`,
+        operationKind: "purchase-usps-label",
+        providerName: "fake-postage",
+        providerMode: "test",
+        request: {
+          serviceLevel: "USPS_GROUND_ADVANTAGE",
+          sender: { ...moved, name: "Seller", street1: "1 Main", city: "Austin", state: "TX", postalCode: "78701" },
+          recipient: moved,
+          addressOverride: {
+            changedSide: "recipient",
+            reason: "The buyer moved.",
+            actor: "usr_1",
+            timestamp: "2026-09-10T00:04:00.000Z",
+          },
+        },
+      });
+      expect(await reconcile(operation.operation_id)).toMatchObject({ outcome: "effect-applied" });
+      const { state } = await repository.load(`fulfillment.shipment-${shipmentId}`);
+      expect(state.addressOverrideAudits).toMatchObject([{ ...audited, timestamp: "2026-09-10T00:04:00.000Z" }]);
+    });
+
+    it("answers the same purchase with a changed address when its caller asks again", async () => {
+      const { repository, runtime, provider } = await packedShipment();
+      const { state: created } = await repository.load(`fulfillment.shipment-${shipmentId}`);
+      await pool.query(
+        `UPDATE fulfillment_shipment_pages
+         SET shipping_origin_snapshot = $2, shipping_destination_snapshot = $3 WHERE shipment_id = $1`,
+        [
+          shipmentId,
+          JSON.stringify(created.shippingOriginSnapshot),
+          JSON.stringify(created.shippingDestinationSnapshot),
+        ],
+      );
+      const purchase = () =>
+        runtime.purchaseUspsLabel(
+          {
+            shipmentId,
+            sellerAccountId: "acc_seller",
+            mutationAttemptId: "00000000-0000-4000-8000-000000000001",
+            serviceLevel: "USPS_GROUND_ADVANTAGE",
+            recipient: moved,
+            overrideReason: "The buyer moved.",
+            package: { lengthInches: 7, widthInches: 5, heightInches: 1, weightOunces: 4 },
+          },
+          context,
+        );
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-09-10T00:04:00.000Z") });
+      try {
+        const first = await purchase();
+        vi.setSystemTime(new Date("2026-09-10T00:04:05.000Z"));
+        expect(await purchase()).toEqual(first);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(provider.purchaseUspsLabel).toHaveBeenCalledOnce();
+      const { state } = await repository.load(`fulfillment.shipment-${shipmentId}`);
+      expect(state.addressOverrideAudits).toMatchObject([{ ...audited, timestamp: "2026-09-10T00:04:00.000Z" }]);
     });
 
     it("buys nothing for a shipment that was cancelled since", async () => {
