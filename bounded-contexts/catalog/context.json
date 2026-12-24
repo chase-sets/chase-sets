@@ -643,6 +643,14 @@
         "ownerSlice": "source-observations"
       },
       {
+        "name": "catalog.list-merge-candidate-bulk-jobs",
+        "ownerSlice": "source-observations"
+      },
+      {
+        "name": "catalog.cancel-merge-candidate-bulk-job",
+        "ownerSlice": "source-observations"
+      },
+      {
         "name": "catalog.archive-item",
         "ownerSlice": "catalog-items"
       },
@@ -2163,6 +2171,7 @@
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/bulk-review-job-routes.ts:POST /bulk-reject",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/bulk-review-job-routes.ts:POST /bulk-reject/jobs",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/bulk-review-job-routes.ts:POST /merge-candidate-bulk-jobs",
+        "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/bulk-review-job-routes.ts:POST /merge-candidate-bulk-jobs/:jobId/cancel",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/bulk-review-job-routes.ts:POST /reapply",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/integration-job-routes.ts:POST /catalog-sync-scope/preview",
         "api-route:bounded-contexts/catalog/features/source-observations/api/route-modules/integration-job-routes.ts:POST /catalog-sync-scope/runs",
