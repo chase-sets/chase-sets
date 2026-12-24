@@ -292,7 +292,7 @@ pub fn CreateItemForm<'a>(
                             {t.list_create_inventory_item_2()}
                         </button>
                         if screen.locations.is_empty() && !screen.locations_unread {
-                            <a class={ghost()} href={url::Locations::default()}>{t.list_need_a_location_first()}</a>
+                            <a class={outline()} href={url::Locations::default()}>{t.list_need_a_location_first()}</a>
                         }
                     </p>
                 </div>
@@ -523,7 +523,7 @@ fn ItemRow<'a>(t: InventoryMsg, p: Pilot, item: &'a InventoryItem, screen: &'a I
             <td class={Actions}>
                 <a class={outline()} href={&open}>{t.list_open()}</a>
                 if item.available_quantity > 0 {
-                    <a class={ghost()} href={&listing}>{t.list_create_listing()}</a>
+                    <a class={outline()} href={&listing}>{t.list_create_listing()}</a>
                 }
                 if screen.can_record_sale {
                     <a

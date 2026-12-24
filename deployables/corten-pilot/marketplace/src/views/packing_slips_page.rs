@@ -69,7 +69,7 @@ pub fn PackingSlipsPage<'a>(t: ShipmentsMsg, screen: &'a SlipsScreen, shipment_i
                                 </option>
                             </select>
                         </label>
-                        <button type="submit" class={outline()}>{t.slip_change_format()}</button>
+                        <button type="submit" class={outline()} data-tone="secondary">{t.slip_change_format()}</button>
                     </form>
                     <PrintButton label={t.slip_print()} class={primary()} />
                 </div>
