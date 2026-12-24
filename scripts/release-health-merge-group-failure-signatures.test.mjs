@@ -23,6 +23,15 @@ const FAILED_STEP_CONTEXT = Object.freeze({
   failedStepStartedAt: "2026-07-17T12:00:00Z",
   failedStepCompletedAt: "2026-07-17T12:00:00Z",
 });
+// An empty issue list refuses, as GitHub always has some workflow-created issue to return.
+const unrelatedIssue = Object.freeze({
+  number: 1,
+  state: "closed",
+  title: "Unrelated workflow issue",
+  body: "",
+  labels: [],
+  user: { login: "github-actions[bot]" },
+});
 
 async function readFixture(name) {
   return JSON.parse(await readFile(new URL(name, FIXTURE_ROOT), "utf8"));
@@ -779,7 +788,7 @@ describe("GitHub event evaluation", () => {
       if (parsed.pathname.endsWith("/labels") && request.method === "POST") {
         return response({ name: "ci-circuit-repair" });
       }
-      if (parsed.pathname.endsWith("/issues") && request.method === "GET") return response([]);
+      if (parsed.pathname.endsWith("/issues") && request.method === "GET") return response([unrelatedIssue]);
       if (parsed.pathname.endsWith("/actions/runs/123")) {
         return response({
           id: 123,
@@ -1025,6 +1034,7 @@ describe("GitHub event evaluation", () => {
                 state: "open",
                 title: "[Delivery circuit] synthetic",
                 body: renderCircuitMarker(entry),
+                user: { login: "github-actions[bot]" },
               })),
             );
           case `/repos/${repository}/actions/runs/100`:
@@ -1072,6 +1082,7 @@ describe("GitHub event evaluation", () => {
       state: "open",
       title: `Incident: Platform Deploy fixture ${entry.runId}`,
       body: `Deployment evidence: https://github.com/${repository}/actions/runs/${entry.runId}`,
+      user: { login: "github-actions[bot]" },
     }));
     const response = (body) => ({
       ok: true,
@@ -1167,6 +1178,7 @@ describe("GitHub event evaluation", () => {
             state: "open",
             title: "Incident: Platform Deploy 123",
             body: issueBodies.get(5309),
+            user: { login: "github-actions[bot]" },
           },
         ]);
       }
@@ -1253,6 +1265,7 @@ describe("GitHub event evaluation", () => {
 
   it("reads every page of circuit issues, past pull requests and hundreds of recovered circuits", async () => {
     const active = circuit({ canonicalIssueNumber: 5309 });
+    const user = { login: "github-actions[bot]" };
     const fetchImpl = async (url) => {
       const parsed = new URL(url);
       const page = Number(parsed.searchParams.get("page") ?? 1);
@@ -1260,11 +1273,12 @@ describe("GitHub event evaluation", () => {
         page <= 4
           ? Array.from({ length: 100 }, (_, index) => ({
               number: page * 1000 + index,
+              user,
               ...(index % 10 === 0
                 ? { pull_request: {}, title: `PR ${page}-${index}`, body: "" }
                 : { title: "circuit", body: renderCircuitMarker(circuit({ state: "recovered" })) }),
             }))
-          : [{ number: 5309, state: "open", title: "circuit", body: renderCircuitMarker(active) }];
+          : [{ number: 5309, state: "open", title: "circuit", body: renderCircuitMarker(active), user }];
       return {
         ok: true,
         status: 200,
@@ -1349,18 +1363,114 @@ describe("GitHub event evaluation", () => {
       ]);
     });
 
-    it("reads every issue when the creator filter matches nothing, so a hold cannot disappear with it", async () => {
+    it("refuses when the creator filter matches nothing, so a hold cannot disappear with it", async () => {
       const api = issueApi([holdIssue({ user: { login: "renamed-actions[bot]" } })]);
-      expect((await guard(api.fetchImpl)).record).toMatchObject({ decision: "block", holds: [{ issueNumber: 5309 }] });
-      expect(api.queries.map((query) => query.creator)).toEqual(["github-actions[bot]", undefined]);
+      await expect(guard(api.fetchImpl)).rejects.toThrow("circuit holds are unknown");
     });
 
-    it("does not let an issue written by hand hold a lane", async () => {
-      const api = issueApi([
-        holdIssue({ user: { login: "someone" } }),
-        holdIssue({ number: 1, title: "Unrelated workflow issue", body: "" }),
+    it.each([
+      ["filters by creator", (issues) => issueApi(issues).fetchImpl],
+      ["ignores the filter", (issues) => async () => Response.json(issues)],
+    ])("lets only a workflow's issue hold a lane when GitHub %s", async (_label, api) => {
+      const byHand = holdIssue({ user: { login: "someone" } });
+      const byApp = holdIssue({ number: 5310, user: { login: "synthetic-app[bot]" } });
+      expect((await guard(api([byHand, byApp, unrelatedIssue]))).record).toMatchObject({
+        decision: "allow",
+        holds: [],
+      });
+      expect((await guard(api([byHand, byApp, holdIssue({ number: 5311 })]))).record).toMatchObject({
+        decision: "block",
+        holds: [{ issueNumber: 5311 }],
+      });
+    });
+
+    const next = '<https://api.github.test/repos/chase-sets/chase-sets/issues?after=x>; rel="next"';
+    const full = Array.from({ length: 100 }, () => unrelatedIssue);
+    it.each([
+      ["is an object", { message: "partial" }, null, "malformed page"],
+      ["is null", null, null, "malformed page"],
+      ["is short but names a next page", full.slice(1), next, "contradicts its Link header"],
+      ["is empty but names a next page", [], next, "contradicts its Link header"],
+      ["is full without any Link header", full, null, "contradicts its Link header"],
+      ["has a next page link without an address", full, 'rel="next"', "unreadable next page link"],
+    ])("refuses a page that %s", async (_label, body, link, reason) => {
+      const page = () => Response.json(body, { headers: link ? { link } : {} });
+      await expect(guard(async () => page())).rejects.toThrow(reason);
+      let reads = 0;
+      const second = async () => (++reads === 1 ? Response.json(full, { headers: { link: next } }) : page());
+      await expect(guard(second)).rejects.toThrow(reason);
+    });
+
+    it("reads a full last page and 50 pages, and refuses to decide from the first 50 of more", async () => {
+      const pages = (total) => {
+        let reads = 0;
+        return async () =>
+          Response.json(++reads === total ? [...full.slice(1), holdIssue()] : full, {
+            headers: { link: reads === total ? next.replace("next", "prev") : next },
+          });
+      };
+      expect((await guard(pages(50))).record).toMatchObject({ decision: "block", holds: [{ issueNumber: 5309 }] });
+      await expect(guard(pages(51))).rejects.toThrow("exceed 50 pages");
+    });
+
+    // Every way to open or change a circuit goes through this command, whatever token starts it.
+    it("fails when another identity opens a circuit, before it can hold anything", async () => {
+      const requests = [];
+      const deployIncident = {
+        ...unrelatedIssue,
+        number: 5400,
+        title: "Incident: Platform Deploy fixture 123",
+        body: "Deployment evidence: https://github.com/chase-sets/chase-sets/actions/runs/123",
+        user: { login: "synthetic-app[bot]" },
+      };
+      const run = {
+        id: 123,
+        name: "Platform Deploy",
+        path: ".github/workflows/platform-production.yml",
+        display_title: "Platform Deploy",
+        event: "workflow_dispatch",
+        head_branch: "main",
+        conclusion: "failure",
+        head_sha: "b".repeat(40),
+        run_attempt: 1,
+        updated_at: "2026-07-17T12:00:00.000Z",
+      };
+      const step = { name: "Terraform apply", conclusion: "failure" };
+      const fetchImpl = async (url, request) => {
+        const { pathname } = new URL(url);
+        if (request.method !== "GET") requests.push({ method: request.method, pathname, ...JSON.parse(request.body) });
+        if (pathname.endsWith("/labels/ci-circuit-repair")) return Response.json({});
+        if (pathname.endsWith("/runs/123")) return Response.json(run);
+        if (pathname.endsWith("/runs/123/jobs"))
+          return Response.json({ jobs: [{ id: 1, name: "Deploy Staging", conclusion: "failure", steps: [step] }] });
+        if (pathname.endsWith("/logs")) return new Response("");
+        if (pathname.endsWith("/issues") && request.method === "GET")
+          return Response.json([deployIncident, unrelatedIssue]);
+        if (pathname.endsWith("/issues"))
+          return Response.json({
+            number: 6001,
+            state: "open",
+            body: requests.at(-1).body,
+            user: { login: "synthetic-app[bot]" },
+            type: { name: "Bug", is_enabled: true },
+          });
+        throw new Error(`Unexpected request: ${request.method} ${url}`);
+      };
+      await expect(
+        collectMergeGroupFailureSignatures({
+          repository: "chase-sets/chase-sets",
+          checkedAt: "2026-07-17T12:00:00.000Z",
+          sourceRunId: "123",
+          mutate: true,
+          fetchImpl,
+          apiBaseUrl: "https://api.github.test",
+        }),
+      ).rejects.toThrow("Circuit issue 6001 was not created by github-actions[bot]");
+      // The other identity's incident is not adopted, and the refused circuit has not reached a hold.
+      expect(requests.map(({ method, pathname }) => [method, pathname])).toEqual([
+        ["POST", "/repos/chase-sets/chase-sets/issues"],
       ]);
-      expect((await guard(api.fetchImpl)).record).toMatchObject({ decision: "allow", holds: [] });
+      expect(parseCircuitMarker(requests[0].body).state).toBe("observed");
     });
   });
 
@@ -1379,7 +1489,8 @@ describe("GitHub event evaluation", () => {
     const fetchImpl = async (url, request) => {
       const parsed = new URL(url);
       if (parsed.pathname.endsWith("/issues") && request.method === "GET") {
-        return response([{ number: 5500, state: "open", title: "circuit", body: issueBody }]);
+        const user = { login: "github-actions[bot]" };
+        return response([{ number: 5500, state: "open", title: "circuit", body: issueBody, user }]);
       }
       if (parsed.pathname.includes("/commits/") && parsed.pathname.endsWith("/pulls")) {
         const headSha = parsed.pathname.includes(firstCandidate) ? firstHead : amendedHead;
@@ -1467,6 +1578,7 @@ describe("GitHub event evaluation", () => {
             state: "open",
             title: `[Delivery circuit] merge-group: Unit Tests / Run unit tests [${expected.signature.slice(0, 12)}]`,
             body: "<!-- delivery-failure-signature/v1 {malformed} -->",
+            user: { login: "github-actions[bot]" },
           },
         ]);
       }
@@ -1628,7 +1740,7 @@ describe("workflow contracts", () => {
         ok: true,
         status: 200,
         headers: { get: () => null },
-        json: async () => (new URL(url).pathname.endsWith("/actions/runs") ? { workflow_runs: [] } : []),
+        json: async () => (new URL(url).pathname.endsWith("/actions/runs") ? { workflow_runs: [] } : [unrelatedIssue]),
       }),
       apiBaseUrl: "https://api.github.test",
     });
