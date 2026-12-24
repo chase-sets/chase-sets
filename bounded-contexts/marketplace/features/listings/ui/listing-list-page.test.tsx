@@ -221,16 +221,16 @@ describe("marketplace listings workbench", () => {
     );
 
     expect(screen.getByText("Seller reliability")).toBeTruthy();
-    expect(screen.getByText(/from the last 90 days/)).toBeTruthy();
+    expect(screen.getByText(/^The last 90 days\./)).toBeTruthy();
     expect(screen.getByText("On-time shipment rate")).toBeTruthy();
     expect(screen.getByText("94.4%")).toBeTruthy();
-    expect(screen.getByText("18 shipments dispatched")).toBeTruthy();
+    expect(screen.getByText("Shipments sent: 18")).toBeTruthy();
     expect(screen.getByText("Cancellation rate")).toBeTruthy();
     expect(screen.getByText("5%")).toBeTruthy();
-    expect(screen.getByText("20 orders, seller-caused only")).toBeTruthy();
+    expect(screen.getByText("Only cancellations you caused. Orders: 20")).toBeTruthy();
     expect(screen.getByText("Dispute rate")).toBeTruthy();
     expect(screen.getByText("10%")).toBeTruthy();
-    expect(screen.getByText("20 orders, resolved against you")).toBeTruthy();
+    expect(screen.getByText("Only disputes decided against you. Orders: 20")).toBeTruthy();
     expect(screen.queryByText("Not enough orders yet")).toBeNull();
     expect(screen.queryByText(sellerReliabilityUnavailableCopy)).toBeNull();
   });
@@ -247,11 +247,11 @@ describe("marketplace listings workbench", () => {
 
     const panel = screen.getByText("Seller reliability").closest(".rounded-tokenLg") as HTMLElement;
     expect(panel).not.toBeNull();
-    expect(within(panel).getByText(/from the last 30 days/)).toBeTruthy();
+    expect(within(panel).getByText(/^The last 30 days\./)).toBeTruthy();
     expect(within(panel).getAllByText("Not enough orders yet")).toHaveLength(3);
-    expect(within(panel).getByText("2 shipments dispatched")).toBeTruthy();
-    expect(within(panel).getByText("3 orders, seller-caused only")).toBeTruthy();
-    expect(within(panel).getByText("3 orders, resolved against you")).toBeTruthy();
+    expect(within(panel).getByText("Shipments sent: 2")).toBeTruthy();
+    expect(within(panel).getByText("Only cancellations you caused. Orders: 3")).toBeTruthy();
+    expect(within(panel).getByText("Only disputes decided against you. Orders: 3")).toBeTruthy();
     expect(screen.queryByText(sellerReliabilityUnavailableCopy)).toBeNull();
   });
 
@@ -274,14 +274,14 @@ describe("marketplace listings workbench", () => {
 
     // No invented insufficient-history copy, default window, or zero denominators.
     expect(screen.queryByText("Not enough orders yet")).toBeNull();
-    expect(screen.queryByText(/from the last \d+ days/)).toBeNull();
-    expect(screen.queryByText(/shipments dispatched/)).toBeNull();
-    expect(screen.queryByText(/orders, seller-caused only/)).toBeNull();
-    expect(screen.queryByText(/orders, resolved against you/)).toBeNull();
+    expect(screen.queryByText(/^The last \d+ days/)).toBeNull();
+    expect(screen.queryByText(/Shipments sent:/)).toBeNull();
+    expect(screen.queryByText(/Only cancellations you caused/)).toBeNull();
+    expect(screen.queryByText(/Only disputes decided against you/)).toBeNull();
     expect(screen.queryByText("On-time shipment rate")).toBeNull();
 
     // The rest of account Listings stays usable.
-    expect(screen.getByText("Listing health")).toBeTruthy();
+    expect(screen.getByText("Listings by status")).toBeTruthy();
     expect(screen.getAllByText("Charizard").length).toBeGreaterThan(0);
     expect(
       screen

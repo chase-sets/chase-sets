@@ -13,6 +13,7 @@ use platform::{
     surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        missing_picture::MissingPicture,
         segmented::{SegmentedLinks, SegmentedWidth},
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
     },
@@ -542,6 +543,7 @@ fn Dock<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a 
                     <div class={DockActions}>
                         <a
                             class={(Button, (screen.market == Market::Buy).then_some(Primary))}
+                            aria-current={(screen.market == Market::Buy).then_some("page")}
                             href={&to_rail(Market::Buy)}
                             on:click={track(Market::Buy)}
                         >
@@ -549,6 +551,7 @@ fn Dock<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a 
                         </a>
                         <a
                             class={(Button, (screen.market == Market::Sell).then_some(Primary))}
+                            aria-current={(screen.market == Market::Sell).then_some("page")}
                             href={&to_rail(Market::Sell)}
                             on:click={track(Market::Sell)}
                         >
@@ -556,6 +559,7 @@ fn Dock<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a 
                         </a>
                         <a
                             class={(Button, (screen.market == Market::Watch).then_some(Primary))}
+                            aria-current={(screen.market == Market::Watch).then_some("page")}
                             href={&to_rail(Market::Watch)}
                             on:click={track(Market::Watch)}
                         >
@@ -655,7 +659,7 @@ fn SimilarCard<'a>(t: ItemMsg, item: &'a SimilarItem) -> impl Render {
                             alt={&alt}
                         >
                     }
-                    None => { <span class={SimilarNoImage} role="img" aria-label={&alt}></span> }
+                    None => { <MissingPicture caption={None} /> }
                 }
             </div>
             <div class={SimilarText}>
@@ -1107,7 +1111,9 @@ fn Selector<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: 
                 } else {
                     <ul class={Chips}>
                         for (dimension, option) in &chosen {
-                            <li class={Chip}><span class={Muted}>{*dimension}</span> " " {*option}</li>
+                            <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                {*dimension} " " <strong>{*option}</strong>
+                            </li>
                         }
                     </ul>
                 }
@@ -1205,8 +1211,9 @@ fn DimensionChoice<'a>(
     }
 }
 
-/// The market for the options chosen (`MarketplaceMarketSummary`): the lowest ask or the best
-/// offer, what it covers, and three facts.
+/// The market for the options chosen (`MarketplaceMarketSummary`): the lowest price or the best
+/// offer, and three facts. Where the rail below leads with a listing's or an offer's own price, this
+/// is one short strip, so the page does not open with the same amount twice.
 #[component(css = ItemDetail)]
 fn MarketSummary<'a>(t: ItemMsg, screen: &'a ItemScreen) -> impl Render {
     let sell = screen.market == Market::Sell;
@@ -1226,78 +1233,45 @@ fn MarketSummary<'a>(t: ItemMsg, screen: &'a ItemScreen) -> impl Render {
     } else {
         MoneyDisplay::Fallback(t.view_market_price_unavailable().to_owned())
     };
-    let chosen = screen.chosen();
+    let led = match screen.market {
+        Market::Buy => screen.selected_listing().is_some(),
+        Market::Sell => screen.selected_offer().is_some(),
+        Market::Watch => false,
+    };
     let no_buy_market = !sell && s.active_listing_count == 0;
     let can_select_options = screen.item.product_schema.as_ref().is_some_and(|schema| !schema.dimensions.is_empty());
-    let note = match (chosen.is_empty(), sell, screen.picks.is_empty()) {
-        (false, ..) => String::new(),
-        (true, true, true) => t.page_all_offers().to_owned(),
-        (true, true, false) => t.page_filtered_offers().to_owned(),
-        (true, false, true) => t.page_all_active_listings().to_owned(),
-        (true, false, false) => t.page_filtered_active_listings().to_owned(),
-    };
-    let count = |n: usize, one: fn(ItemMsg, u64) -> String, many: fn(ItemMsg, u64) -> String| {
-        if n == 1 { one(t, 1) } else { many(t, n as u64) }
-    };
-    let facts: Vec<(&str, String)> = if sell {
-        vec![
-            (t.page_requested(), t.number(screen.offers.iter().map(|o| o.quantity_requested).sum::<u64>()).to_string()),
-            (
-                t.page_offers(),
-                count(
-                    screen.offers.len(),
-                    |t, n| t.page_offer_count_singular(n).to_string(),
-                    |t, n| t.page_offer_count_plural(n).to_string(),
-                ),
-            ),
-            (
-                t.page_buyers(),
-                count(
-                    s.buyers,
-                    |t, n| t.page_buyer_count_singular(n).to_string(),
-                    |t, n| t.page_buyer_count_plural(n).to_string(),
-                ),
-            ),
+    // The options chosen are listed above, under the choices. This says what the price covers without any.
+    let note = (!led && can_select_options && screen.chosen().is_empty()).then(|| match (sell, screen.picks.is_empty()) {
+        (true, true) => t.page_all_offers(),
+        (true, false) => t.page_filtered_offers(),
+        (false, true) => t.page_all_active_listings(),
+        (false, false) => t.page_filtered_active_listings(),
+    });
+    let facts: [(&str, u64); 3] = if sell {
+        [
+            (t.page_requested(), screen.offers.iter().map(|o| o.quantity_requested).sum()),
+            (t.page_offers(), screen.offers.len() as u64),
+            (t.page_buyers(), s.buyers as u64),
         ]
     } else {
-        vec![
-            (t.page_available(), t.number(s.total_visible_quantity).to_string()),
-            (
-                t.page_listings(),
-                count(
-                    s.active_listing_count,
-                    |t, n| t.page_listing_count_singular(n).to_string(),
-                    |t, n| t.page_listing_count_plural(n).to_string(),
-                ),
-            ),
-            (
-                t.page_sellers(),
-                count(
-                    s.sellers,
-                    |t, n| t.page_seller_count_singular(n).to_string(),
-                    |t, n| t.page_seller_count_plural(n).to_string(),
-                ),
-            ),
+        [
+            (t.page_available(), s.total_visible_quantity),
+            (t.page_listings(), s.active_listing_count as u64),
+            (t.page_sellers(), s.sellers as u64),
         ]
     };
     html! {
-        <section class={Card} id="market-summary" aria-labelledby="market-price">
+        <section class={(Card, led.then_some(Brief))} id="market-summary" aria-labelledby="market-price">
             <p class={Label} id="market-price">{if sell { t.page_best_offer() } else { t.page_lowest_ask() }}</p>
             <p class={Price}>{&price}</p>
-            if chosen.is_empty() {
-                <p class={Muted}>{&note}</p>
-            } else {
-                <ul class={Chips}>
-                    for (dimension, option) in &chosen {
-                        <li class={Chip}><span class={Muted}>{*dimension}</span> " " {*option}</li>
-                    }
-                </ul>
+            if let Some(note) = note {
+                <p class={Muted}>{note}</p>
             }
             <dl class={Facts}>
-                for (label, value) in &facts {
+                for (label, value) in facts {
                     <div>
-                        <dt>{*label}</dt>
-                        <dd>{value}</dd>
+                        <dt>{label}</dt>
+                        <dd>{t.number(value)}</dd>
                     </div>
                 }
             </dl>
@@ -1325,8 +1299,7 @@ fn MarketSummary<'a>(t: ItemMsg, screen: &'a ItemScreen) -> impl Render {
 /// listing when there is one), Add product to Buy Cart and Buy best match. Each is a plain form,
 /// so it works without JavaScript (`buying`). A write that is not known to have applied holds the
 /// adds until the buyer sends it again or looks at the cart. On the Sell tab, the sell forms
-/// (`SellForms`). Listing at a price and watching are marketplace's page until the pilot ports
-/// them.
+/// (`SellForms`); on Watch, the alerts (`WatchForms`).
 #[component(css = ItemDetail)]
 fn Rail<'a>(
     t: ItemMsg,
@@ -1349,10 +1322,10 @@ fn Rail<'a>(
         (Some(_), _) => t.route_best_available_listing(),
         (_, Some(_)) if screen.offer_explicit => t.route_selected_offer_heading(),
         (_, Some(_)) => t.route_best_offer_heading(),
-        _ => t.route_selected_product(),
+        _ if sell => p.item_sell_title(),
+        _ => p.item_buy_title(),
     };
     let here = url::Item { slug, state: address.clone(), after: Default::default() }.href();
-    let continue_on = on_marketplace(&here);
     let buying = screen.market == Market::Buy;
     let product = screen.product_id.as_deref().filter(|_| buying);
     let refused = match notice {
@@ -1499,7 +1472,7 @@ fn Rail<'a>(
             if let Some(product) = product {
                 <details class={ProductBuy} open={open_product}>
                     <summary on:click={analytics::workflow(target, "buy", "selected_product", "", viewer)}>
-                        <span class={Strong}>{t.route_selected_product()}</span>
+                        <span class={Strong}>{p.item_any_seller()}</span>
                         <span class={Muted}>{t.route_add_to_cart_workflow_helper()}</span>
                     </summary>
                     <form
@@ -1603,7 +1576,6 @@ fn Rail<'a>(
             if watch {
                 <WatchForms t={t} screen={screen} page={&page} slug={slug} notice={notice} />
             }
-            <p><a class={(Button, Wide)} href={&continue_on}>{p.item_continue_on_marketplace()}</a></p>
         </section>
     }
 }
@@ -2549,10 +2521,10 @@ fn Row<'a, W: Render>(
             <p class={Cell}>
                 <span class={Price}>{price}</span>
                 if let Some(badge) = badge {
-                    " " <span class={(Pill, Good)}>{badge}</span>
+                    " " <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>{badge}</span>
                 }
                 if let Some((mine, _)) = mine {
-                    " " <span class={(Pill, Accent)}>{mine}</span>
+                    " " <span class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Soft }}>{mine}</span>
                 }
             </p>
             <div class={Cell}>
@@ -2565,7 +2537,7 @@ fn Row<'a, W: Render>(
                 <span>{product}</span>
                 <span class={Note}>{quantity}</span>
                 if let Some(limit) = &limit {
-                    <span class={(Pill, Plain)}>{limit}</span>
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{limit}</span>
                 }
             </p>
             <p class={Cell}>
@@ -2641,7 +2613,13 @@ fn Details<'a>(t: ItemMsg, item: &'a Item) -> impl Render {
                 if !tags.is_empty() {
                     <div>
                         <dt>{t.page_tags()}</dt>
-                        <dd><ul class={Tags}>for tag in &tags { <li class={(Pill, Plain)}>{*tag}</li> }</ul></dd>
+                        <dd>
+                            <ul class={Tags}>
+                                for tag in &tags {
+                                    <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{*tag}</li>
+                                }
+                            </ul>
+                        </dd>
                     </div>
                 }
                 <div>

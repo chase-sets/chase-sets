@@ -41,12 +41,6 @@
 .top strong:last-child {
   margin-inline-start: auto;
 }
-.badge {
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: var(--space-1) var(--space-2);
-  font-size: 0.8125rem;
-}
 .facts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));

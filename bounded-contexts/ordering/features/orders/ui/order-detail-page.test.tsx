@@ -431,14 +431,14 @@ describe("ordering order detail page", () => {
         supplementarySectionTitle="Review"
         supplementarySection={
           <Card>
-            <Text>Leave account review</Text>
+            <Text>Leave a review</Text>
           </Card>
         }
       />,
     );
 
     expect(markup).toContain("Review");
-    expect(markup).toContain("Leave account review");
+    expect(markup).toContain("Leave a review");
     expect(markup).toContain("Pay now");
     expect(markup).toContain('value="cancel-purchase"');
     expect(markup).toContain("Support reference");

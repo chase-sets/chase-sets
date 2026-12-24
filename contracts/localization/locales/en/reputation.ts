@@ -24,9 +24,9 @@ export const reputationEnglishTranslations = {
   "reputation.features.reviews.ui.accountReviewSummaryPage.5.star": "5-star: ",
   "reputation.features.reviews.ui.accountReviewSummaryPage.average.rating": "Average rating: ",
   "reputation.features.reviews.ui.accountReviewSummaryPage.canonical.post.transaction.feedback.and.rating":
-    "Canonical post-transaction feedback and rating summary.",
+    "How buyers and sellers rate you after an order.",
   "reputation.features.reviews.ui.accountReviewSummaryPage.completed.transactions.will.surface.here.once":
-    "Completed transactions will surface here once counterparties leave feedback.",
+    "Reviews show up here after a buyer or seller rates an order with you.",
   "reputation.features.reviews.ui.accountReviewSummaryPage.no.reviews.yet": "No reviews yet",
   "reputation.features.reviews.ui.accountReviewSummaryPage.no.written.feedback": "No written feedback.",
   "reputation.features.reviews.ui.accountReviewSummaryPage.not.yet.rated": "Not yet rated",
@@ -37,7 +37,7 @@ export const reputationEnglishTranslations = {
   "reputation.features.reviews.ui.accountReviewSummaryPage.reviews": "Reviews",
   "reputation.features.reviews.ui.accountReviewSummaryPage.reply.label": "Account response",
   "reputation.features.reviews.ui.accountReviewSummaryPage.summary": "Summary",
-  "reputation.features.reviews.ui.reviewDetailPage.author.role": "Author role: ",
+  "reputation.features.reviews.ui.reviewDetailPage.author.role": "Written as the ",
   "reputation.features.reviews.ui.reviewDetailPage.back": "Back",
   "reputation.features.reviews.ui.reviewDetailPage.view.order.outcome": "View order outcome",
   "reputation.features.reviews.ui.reviewDetailPage.feedback": "Feedback",
@@ -45,10 +45,10 @@ export const reputationEnglishTranslations = {
   "reputation.features.reviews.ui.reviewDetailPage.feedback.on.hold.description":
     "This review is paused while support reviews the order.",
   "reputation.features.reviews.ui.reviewDetailPage.feedback.on.hold.title": "Review paused",
-  "reputation.features.reviews.ui.reviewDetailPage.moderated.redacted": "Feedback redacted by an operator",
-  "reputation.features.reviews.ui.reviewDetailPage.moderated.withdrawn": "Withdrawn by an operator",
+  "reputation.features.reviews.ui.reviewDetailPage.moderated.redacted": "Feedback removed by Chase Sets",
+  "reputation.features.reviews.ui.reviewDetailPage.moderated.withdrawn": "Removed by Chase Sets",
   "reputation.features.reviews.ui.reviewDetailPage.no.written.feedback": "No written feedback.",
-  "reputation.features.reviews.ui.reviewDetailPage.pending.reveal": "Pending reveal",
+  "reputation.features.reviews.ui.reviewDetailPage.pending.reveal": "Not public yet",
   "reputation.features.reviews.ui.reviewDetailPage.rating": "Rating: ",
   "reputation.features.reviews.ui.reviewDetailPage.reply.description":
     "Respond publicly to this review. You can reply once, and your response appears wherever the review is shown.",
@@ -61,17 +61,16 @@ export const reputationEnglishTranslations = {
   "reputation.features.reviews.ui.reviewDetailPage.reply.label": "Account response",
   "reputation.features.reviews.ui.reviewDetailPage.resolved.via.refund": "Resolved via refund",
   "reputation.features.reviews.ui.reviewDetailPage.review": "Review",
-  "reputation.features.reviews.ui.reviewDetailPage.review.author": "Review author: ",
+  "reputation.features.reviews.ui.reviewDetailPage.review.author": "Review by ",
   "reputation.features.reviews.ui.reviewDetailPage.review.details": "Review details",
-  "reputation.features.reviews.ui.reviewDetailPage.review.pending.title": "A review is pending",
+  "reputation.features.reviews.ui.reviewDetailPage.review.pending.title": "This review isn't public yet",
   "reputation.features.reviews.ui.reviewDetailPage.review.withdrawn.title": "Review withdrawn",
   "reputation.features.reviews.ui.reviewDetailPage.review.withdrawn.description":
     "This review was withdrawn. Its rating, feedback and response are no longer shown.",
   "reputation.features.reviews.ui.reviewDetailPage.review.pending.description":
-    "This review is hidden until both sides have reviewed or the submission window closes. Content will appear once revealed.",
-  "reputation.features.reviews.ui.reviewDetailPage.verified.order.feedback":
-    "Verified order feedback and marketplace trust signals.",
-  "reputation.features.reviews.ui.reviewDetailPage.reviewed.account": "Reviewed account: ",
+    "It stays hidden until both of you have reviewed the order, or the time to review it has passed.",
+  "reputation.features.reviews.ui.reviewDetailPage.verified.order.feedback": "Feedback from a verified order.",
+  "reputation.features.reviews.ui.reviewDetailPage.reviewed.account": "About ",
   "reputation.features.reviews.ui.reviewDetailPage.summary": "Summary",
   "reputation.features.reviews.ui.reviewDetailRecoveryPage.recover.review": "Recover review",
   "reputation.features.reviews.ui.reviewDetailRecoveryPage.refresh.review": "Refresh review",
@@ -86,17 +85,17 @@ export const reputationEnglishTranslations = {
   "reputation.features.reviews.ui.reviewListPage.open.review": "Open review",
   "reputation.features.reviews.ui.reviewListPage.reply.label": "Account response",
   "reputation.features.reviews.ui.reviewListPage.order": "Order ",
-  "reputation.features.reviews.ui.reviewListPage.pending.reveal": "Pending reveal",
+  "reputation.features.reviews.ui.reviewListPage.pending.reveal": "Not public yet",
   "reputation.features.reviews.ui.reviewListPage.resolved.via.refund": "Resolved via refund",
-  "reputation.features.reviews.ui.reviewListPage.review.author": "Review author: ",
-  "reputation.features.reviews.ui.reviewListPage.review.pending.title": "A review is pending",
+  "reputation.features.reviews.ui.reviewListPage.review.author": "Review by ",
+  "reputation.features.reviews.ui.reviewListPage.review.pending.title": "This review isn't public yet",
   "reputation.features.reviews.ui.reviewListPage.review.withdrawn.title": "Review withdrawn",
   "reputation.features.reviews.ui.reviewListPage.review.withdrawn.description":
     "This review was withdrawn. Its rating, feedback and response are no longer shown.",
-  "reputation.features.reviews.ui.reviewListPage.moderated.withdrawn": "Withdrawn by an operator",
+  "reputation.features.reviews.ui.reviewListPage.moderated.withdrawn": "Removed by Chase Sets",
   "reputation.features.reviews.ui.reviewListPage.review.pending.description":
-    "This review is hidden until both sides have reviewed or the submission window closes.",
-  "reputation.features.reviews.ui.reviewListPage.reviewed.account": "Reviewed account: ",
+    "It stays hidden until both of you have reviewed the order, or the time to review it has passed.",
+  "reputation.features.reviews.ui.reviewListPage.reviewed.account": "About ",
   "reputation.features.reviews.ui.reviewListPage.verified.order": "Verified order",
   "reputation.features.reviews.ui.reviewListPage.reviews": "Reviews",
   "reputation.features.reviews.ui.reviewReportAction.title": "Report review",
@@ -110,22 +109,22 @@ export const reputationEnglishTranslations = {
   "reputation.features.reviews.ui.reviewReportAction.reason.other": "Other content concern",
   "reputation.features.reviews.ui.reviewReportAction.details": "Optional explanation",
   "reputation.features.reviews.ui.reviewReportAction.details.description":
-    "Share only what moderation needs to evaluate the public content. Up to 1000 characters.",
+    "Tell us what is wrong with the review. Up to 1000 characters.",
   "reputation.features.reviews.ui.reviewReportAction.submit": "Submit report",
   "reputation.features.reviews.ui.reviewReportAction.submitting": "Submitting report...",
   "reputation.features.reviews.ui.reviewReportAction.submitted": "Report submitted",
   "reputation.features.reviews.ui.reviewReportAction.alreadySubmitted": "Report already submitted",
   "reputation.features.reviews.ui.reviewReportAction.alreadySubmitted.description":
-    "This account already reported this review. Its public status is unchanged while the report is reviewed.",
+    "You already reported this review. It stays as it is while we look into it.",
   "reputation.features.reviews.ui.reviewReportAction.submitted.description":
-    "Moderation received your report. A report does not automatically remove the review.",
+    "We received your report. A report does not automatically remove the review.",
   "reputation.features.reviews.ui.reviewReportAction.failed": "Report not submitted",
   "reputation.features.reviews.ui.reviewScoringContext.included": "Included in rating",
   "reputation.features.reviews.ui.reviewScoringContext.included.description":
-    "This review contributes to the aggregate rating.",
+    "This review counts toward the star rating.",
   "reputation.features.reviews.ui.reviewScoringContext.excluded": "Not included in rating",
   "reputation.features.reviews.ui.reviewScoringContext.excluded.description":
-    "This feedback shares the experience but does not change the aggregate rating.",
+    "This review is shown, but it doesn't change the star rating.",
   "reputation.features.reviews.ui.reviewScoringContext.supportResolved": "Support resolved",
   "reputation.features.reviews.ui.reviewScoringContext.carrier": "Carrier-related issue",
   "reputation.features.reviews.ui.reviewScoringContext.platform": "Platform-related issue",
@@ -135,9 +134,9 @@ export const reputationEnglishTranslations = {
   "reputation.features.reviews.ui.reviewScoringContext.remedy.return": "Return arranged",
   "reputation.features.reviews.ui.reviewScoringContext.remedy.cancellation": "Order cancelled",
   "reputation.features.reviews.ui.reviewListPage.track.written.feedback.current.visibility.and":
-    "Track written feedback, current visibility, and commercial counterparties.",
+    "Reviews from your orders, and whether each one is public yet.",
   "reputation.features.reviews.ui.reviewSubmissionPage.back": "Back",
-  "reputation.features.reviews.ui.reviewSubmissionPage.counterparty": "Counterparty: ",
+  "reputation.features.reviews.ui.reviewSubmissionPage.counterparty": "You're reviewing: ",
   "reputation.features.reviews.ui.reviewSubmissionPage.feedback": "Feedback",
   "reputation.features.reviews.ui.reviewSubmissionPage.feedback.on.hold.description":
     "This review is paused while support reviews the order. The review window will resume after support closes the case.",
@@ -147,14 +146,15 @@ export const reputationEnglishTranslations = {
   "reputation.features.reviews.ui.reviewSubmissionPage.review.rating": "Review rating",
   "reputation.features.reviews.ui.reviewSubmissionPage.reviews": "Reviews",
   "reputation.features.reviews.ui.reviewSubmissionPage.reviews.open.only.after.the.order":
-    "Reviews open only after the order has been verified by delivery.",
-  "reputation.features.reviews.ui.reviewSubmissionPage.review.window.closed.title": "Review window closed",
+    "You can review an order once it has been delivered.",
+  "reputation.features.reviews.ui.reviewSubmissionPage.review.window.closed.title":
+    "It's too late to review this order",
   "reputation.features.reviews.ui.reviewSubmissionPage.review.window.closed.description":
-    "The submission window for this transaction has closed, so a new review can no longer be submitted.",
-  "reputation.features.reviews.ui.reviewSubmissionPage.submit.account.review": "Submit account review",
+    "The time to review this order has passed.",
+  "reputation.features.reviews.ui.reviewSubmissionPage.submit.account.review": "Submit review",
   "reputation.features.reviews.ui.reviewSubmissionPage.submitting.review": "Submitting review...",
   "reputation.features.reviews.ui.reviewSubmissionPage.tell.the.account.what.went.well":
-    "Tell the account what went well or what needs improvement.",
+    "Say what went well, or what could be better.",
   "reputation.features.reviews.ui.reviewSubmissionPage.verified.order": "Verified order",
   "reputation.features.reviews.ui.reviewSubmissionPage.your.review": "Your review",
   "reputation.features.reviews.ui.reviewSubmissionPage.problem.action": "Problem with this order?",
@@ -199,7 +199,7 @@ export const reputationEnglishTranslations = {
   "reputation.routes.marketplace.accountReceivedReviews.as.buyer": "As buyer",
   "reputation.routes.marketplace.accountReceivedReviews.as.seller": "As seller",
   "reputation.routes.marketplace.accountReceivedReviews.counterparty.feedback.about.your.completed.transactions":
-    "Counterparty feedback about your completed transactions appears here.",
+    "Reviews show up here after a buyer or seller rates an order with you.",
   "reputation.routes.marketplace.accountReceivedReviews.no.received.reviews.yet": "No received reviews yet",
   "reputation.routes.marketplace.accountReceivedReviews.received.reviews": "Received Reviews",
   "reputation.routes.marketplace.accountReceivedReviews.received.reviews.marketplace": "Received Reviews | Marketplace",
@@ -211,7 +211,7 @@ export const reputationEnglishTranslations = {
   "reputation.routes.marketplace.accountReview.review.not.found": "Review not found.",
   "reputation.routes.marketplace.accountReview.review.preparing": "Review is preparing",
   "reputation.routes.marketplace.accountReview.review.preparing.description":
-    "We saved the review and are waiting for it to appear in marketplace reputation.",
+    "We saved the review. It can take a moment to show up here.",
   "reputation.routes.marketplace.accountReviewSummary.received.reviews": "Received reviews",
   "reputation.routes.marketplace.accountReviewSummary.reviews.marketplace": "Reviews | Marketplace",
   "reputation.routes.marketplace.accountReviewSummary.written.reviews": "Written reviews",
@@ -225,14 +225,14 @@ export const reputationEnglishTranslations = {
   "reputation.routes.marketplace.accountWrittenReviews.received.reviews": "Received reviews",
   "reputation.routes.marketplace.accountWrittenReviews.reviews": "Reviews",
   "reputation.routes.marketplace.accountWrittenReviews.reviews.you.leave.after.completed.transactions":
-    "Reviews you leave after completed transactions appear here.",
+    "After an order is delivered, you can review the buyer or seller. Your reviews show up here.",
   "reputation.routes.marketplace.accountWrittenReviews.summary": "Summary",
   "reputation.routes.marketplace.accountWrittenReviews.written.reviews": "Written Reviews",
   "reputation.routes.marketplace.accountWrittenReviews.written.reviews.marketplace": "Written Reviews | Marketplace",
   "reputation.features.reviews.ui.reviewDetailPage.order.description": "Order {orderId}",
   "reputation.features.reviews.ui.reviewDetailPage.review.title": "Review {reviewId}",
   "reputation.features.reviews.ui.reviewSubmissionPage.feedback.description":
-    "Leave account feedback for this {counterpartyRole} on order {orderId}.",
+    "Tell others how this {counterpartyRole} did on order {orderId}.",
   "reputation.features.reviews.ui.reviewSubmissionPage.review.counterparty.title": "Review {counterparty}",
   "reputation.features.reviews.integrations.notifications.notificationIntents.reviewOpportunity.title":
     "You can now review order {orderReference}",

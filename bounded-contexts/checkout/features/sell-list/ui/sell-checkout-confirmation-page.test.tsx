@@ -65,7 +65,7 @@ describe("sell checkout confirmation page", () => {
     expect(markup).toContain("CS-SL-CHK_SELL_1");
     expect(markup).not.toContain("slc_chk_sell_1");
     expect(markup).toContain("Support reference");
-    expect(markup).toContain("The offers below are accepted.");
+    expect(markup).toContain("The offers below are accepted and your new listings are published.");
     expect(markup).toContain("What you confirmed");
     expect(markup).toContain("Give support your reference and we can find this sale.");
     expect(markup).not.toContain("Marketplace handoff");
@@ -74,7 +74,7 @@ describe("sell checkout confirmation page", () => {
     expect(markup).toContain("Acerola&#x27;s Mischief");
     expect(markup).toContain("Mixed");
     expect(markup).toContain("Partial");
-    expect(markup).toContain("Accepted offers");
+    expect(markup).toContain("Offers accepted");
     expect(markup).toContain("Listings published");
     expect(markup).toContain("View seller activity");
     expect(markup).toContain("View sales");
@@ -97,7 +97,22 @@ describe("sell checkout confirmation page", () => {
 
     expect(markup).toContain("No offers were accepted.");
     expect(markup).not.toContain("Sale confirmed");
-    expect(markup).not.toContain("The offers below are accepted.");
+    expect(markup).not.toContain("The offers below are accepted");
+  });
+
+  it("says nothing was sold or listed when neither happened", () => {
+    const markup = renderToString(
+      <SellCheckoutConfirmationPage
+        confirmation={{
+          ...confirmation,
+          handoff_summary: { ...confirmation.handoff_summary, acceptedOfferCount: 0, publishedListingCount: 0 },
+        }}
+      />,
+    );
+
+    expect(markup).toContain("Nothing was sold or listed");
+    expect(markup).not.toContain("Sale confirmed");
+    expect(markup).not.toContain("The offers below are accepted");
   });
 });
 

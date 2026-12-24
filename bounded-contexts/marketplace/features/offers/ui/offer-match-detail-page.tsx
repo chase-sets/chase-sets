@@ -27,6 +27,7 @@ import { InventoryOfferMatchAction } from "./inventory-offer-match-action";
 import { useOfferMatchDeclineAttemptIds } from "./offer-match-decline-attempt-provider";
 import { OfferMatchSellListSnapshotFields } from "./offer-match-sell-list-snapshot-fields";
 import { formatPriceGap } from "./price-gap";
+import { submittedOfferStatusLabel } from "./submitted-offer-lifecycle";
 import type { MarketplaceListingTermsPreview } from "../../listings/ui/contracts";
 
 function statusTone(status: string) {
@@ -84,7 +85,7 @@ function InventoryOfferMatchDetailPage({
           <Stack gap={4}>
             <Stack gap={2}>
               <Inline>
-                <Badge tone={statusTone(offer.status)}>{offer.status}</Badge>
+                <Badge tone={statusTone(offer.status)}>{submittedOfferStatusLabel(offer.status)}</Badge>
                 <Badge tone="neutral">{t("marketplace.features.offers.ui.matchSource.from.inventory")}</Badge>
               </Inline>
               <Text size="lg" weight="semibold">
@@ -225,7 +226,7 @@ export function MarketplaceOfferMatchDetailPage({
             <Stack gap={4}>
               <Stack gap={2}>
                 <Inline>
-                  <Badge tone={statusTone(offer.status)}>{offer.status}</Badge>
+                  <Badge tone={statusTone(offer.status)}>{submittedOfferStatusLabel(offer.status)}</Badge>
                   <Badge tone={offer.can_fulfill ? "success" : "warning"}>{fulfillmentLabel}</Badge>
                 </Inline>
                 <Text size="lg" weight="semibold">
@@ -340,9 +341,11 @@ export function MarketplaceOfferMatchDetailPage({
                   : t("marketplace.features.offers.ui.offerMatchDetailPage.needs.supply"),
               },
               {
-                title: t("marketplace.features.offers.ui.offerMatchDetailPage.quote.time"),
+                title: t("marketplace.features.offers.ui.offerMatchDetailPage.payout.title"),
                 description: acceptanceTerms
-                  ? formatDateTime(acceptanceTerms.resolved_at)
+                  ? t("marketplace.features.offers.ui.offerMatchDetailPage.quote.time", {
+                      time: formatDateTime(acceptanceTerms.resolved_at),
+                    })
                   : t("marketplace.features.offers.ui.offerMatchDetailPage.standard.terms"),
               },
             ]}
@@ -351,7 +354,7 @@ export function MarketplaceOfferMatchDetailPage({
           <MarketplaceStatusTimeline
             steps={[
               {
-                label: offer.status,
+                label: submittedOfferStatusLabel(offer.status),
                 description: t(
                   "marketplace.features.offers.ui.offerMatchDetailPage.review.an.offer.match.that.matches",
                 ),

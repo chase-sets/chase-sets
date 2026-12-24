@@ -74,13 +74,6 @@
   padding: var(--space-2) 0;
   border-bottom: 1px solid var(--color-border);
 }
-.badge {
-  justify-self: start;
-  border-radius: var(--radius-md);
-  background: var(--color-surface-muted, var(--color-border));
-  padding: 0 var(--space-2);
-  font-size: 0.875rem;
-}
 .lines li.together {
   display: flex;
   flex-wrap: wrap;

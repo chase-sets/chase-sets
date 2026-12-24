@@ -80,8 +80,10 @@
   }
 }
 @media (min-width: 48rem) {
+  /* The words stop where the artwork starts. */
   .heading:has(.sorter) {
     padding-block: var(--space-7);
+    padding-right: calc(clamp(8rem, 34%, 16rem) + var(--space-6));
   }
   .sorter {
     right: var(--space-4);

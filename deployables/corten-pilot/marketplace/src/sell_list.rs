@@ -596,11 +596,6 @@ impl SellListScreen {
         }
     }
 
-    /// Lines ready.
-    pub fn ready(&self) -> usize {
-        self.review.as_ref().map_or(0, |r| usize::try_from(r.ready_line_count).unwrap_or(usize::MAX))
-    }
-
     /// Payouts are ready (a guest's are checked after registration).
     pub fn payout_ready(&self) -> bool {
         match &self.review {
@@ -1353,7 +1348,7 @@ mod tests {
             (totals.quantity, totals.offer_gross, totals.future_listing_gross, totals.fees, totals.payout, totals.all_offers),
             (5, Some(2_000), Some(0), Some(400), Some(4_700), true)
         );
-        assert_eq!((reviewed.blocked(), reviewed.ready(), reviewed.can_continue(), reviewed.payout_ready()), (1, 1, false, true));
+        assert_eq!((reviewed.blocked(), reviewed.can_continue(), reviewed.payout_ready()), (1, false, true));
         assert_eq!(reviewed.recovery(), ("/account/inventory?catalogItemId=c".to_owned(), RecoveryLabel::Resolve));
         assert_eq!(reviewed.lines[0].setup_href(), Some("/account/listings/new?catalogItemId=c"));
         assert_eq!(reviewed.lines[1].inventory_href(), None);

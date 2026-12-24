@@ -66,10 +66,10 @@ describe("review submission page (server render)", () => {
     const markup = renderToString(<ReviewSubmissionPage backHref="/account/sales/ord_1" opportunity={opportunity} />);
 
     expect(markup).toContain("Review Buyer Account");
-    expect(markup).toContain("Counterparty:");
+    expect(markup).toContain("reviewing: ");
     expect(markup).toContain("Buyer Account");
-    expect(markup).toContain("Submit account review");
-    expect(markup).toContain("Tell the account what went well or what needs improvement.");
+    expect(markup).toContain("Submit review");
+    expect(markup).toContain("Say what went well, or what could be better.");
   });
 
   it("preserves submitted values when the route returns an error", () => {
@@ -92,8 +92,8 @@ describe("review submission page (server render)", () => {
       <ReviewSubmissionPage backHref="/account/sales/ord_1" opportunity={{ ...opportunity, window_expired: true }} />,
     );
 
-    expect(markup).not.toContain("Submit account review");
-    expect(markup).toContain("Review window closed");
+    expect(markup).not.toContain("Submit review");
+    expect(markup).toContain("too late to review this order");
   });
 });
 
@@ -114,7 +114,7 @@ describe("existing order issue blocks submission", () => {
     expectTintedCard(heldFeedbackRoot ?? null, "held feedback");
     const track = screen.getByRole("link", { name: "Track order issue" });
     expect(track.getAttribute("href")).toBe("/account/support?orderId=ord_1");
-    expect(screen.queryByRole("button", { name: "Submit account review" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Submit review" })).toBeNull();
   });
 });
 
@@ -125,7 +125,7 @@ describe("buyer resolution-first funnel", () => {
       <ReviewSubmissionPage backHref="/account/purchases/ord_1" opportunity={buyerOpportunity} defaultRating={2} />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Submit account review" }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit review" }));
 
     expect(screen.getByText("Resolve this issue")).toBeTruthy();
     expectTintedCard(screen.getByText("Resolve this issue").closest(".rounded-tokenLg"), "resolution interstitial");
@@ -141,7 +141,7 @@ describe("buyer resolution-first funnel", () => {
     );
 
     fireEvent.click(screen.getByLabelText("Arrived damaged"));
-    fireEvent.click(screen.getByRole("button", { name: "Submit account review" }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit review" }));
 
     const resolve = screen.getByRole("link", { name: "Open an order issue" });
     expect(resolve.getAttribute("href")).toBe("/account/support?orderId=ord_1&flow=product-damaged");
@@ -158,7 +158,7 @@ describe("buyer resolution-first funnel", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Submit account review" }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit review" }));
     fireEvent.click(screen.getByRole("link", { name: "Open an order issue" }));
 
     const stored = window.sessionStorage.getItem("chase-sets:review-draft:ord_1");
@@ -179,7 +179,7 @@ describe("buyer resolution-first funnel", () => {
       <ReviewSubmissionPage backHref="/account/purchases/ord_1" opportunity={buyerOpportunity} defaultRating={1} />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Submit account review" }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit review" }));
 
     const feedbackOnly = screen.getByRole("button", { name: "Continue with feedback only" });
     expect(feedbackOnly.hasAttribute("disabled")).toBe(true);
@@ -207,7 +207,7 @@ describe("buyer resolution-first funnel", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Submit account review" }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit review" }));
 
     expect(screen.getByText("An order issue can't be opened")).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Open an order issue" })).toBeNull();
@@ -238,10 +238,7 @@ describe("seller order-help action", () => {
   it("offers general order help without buyer payment-protection copy and never blocks submission", () => {
     render(<ReviewSubmissionPage backHref="/account/sales/ord_1" opportunity={opportunity} defaultRating={1} />);
 
-    expectTintedCard(
-      screen.getByRole("button", { name: "Submit account review" }).closest(".rounded-tokenLg"),
-      "review form",
-    );
+    expectTintedCard(screen.getByRole("button", { name: "Submit review" }).closest(".rounded-tokenLg"), "review form");
 
     // Sellers get the persistent problem action but no structured problem indicators.
     expect(screen.queryByText("Was there a problem with this order?")).toBeNull();
@@ -271,7 +268,7 @@ describe("issue-5258-marketplace-ac4 Review submission standards and recovery", 
   it("links the canonical community guidelines and support before submission", () => {
     render(<ReviewSubmissionPage backHref="/account/sales/ord_1" opportunity={opportunity} />);
 
-    expectStandardsLinksBefore(screen.getByRole("button", { name: "Submit account review" }));
+    expectStandardsLinksBefore(screen.getByRole("button", { name: "Submit review" }));
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -301,7 +298,7 @@ describe("issue-5258-marketplace-ac4 Review submission standards and recovery", 
     fireEvent.keyDown(fieldLink, { key: "Enter" });
     expect(document.activeElement).toBe(feedback);
     expect(screen.getAllByRole("alert")).toHaveLength(1);
-    expectStandardsLinksBefore(screen.getByRole("button", { name: "Submit account review" }));
+    expectStandardsLinksBefore(screen.getByRole("button", { name: "Submit review" }));
   });
 
   it("keeps the draft without marking the text invalid when authoring is rate limited", () => {

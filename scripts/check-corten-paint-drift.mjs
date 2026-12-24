@@ -95,6 +95,66 @@ export function checkSpotlightTheme(sources) {
   return violations;
 }
 
+/**
+ * An app's own stylesheet reaches every button there is. A hover fill in it outweighs the quieter
+ * kinds' own and leaves their text on the wrong color, so a hover there may only tint.
+ */
+export function checkSharedHoverFill(sources) {
+  const violations = [];
+  for (const [file, source] of Object.entries(sources)) {
+    const rules = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
+    for (const rule of rules.matchAll(/([^{}]*\bbutton\b[^{}]*:hover[^{}]*)\{([^{}]*)\}/g)) {
+      if (!/(?:^|[;\s])background(?:-color)?\s*:/.test(rule[2])) continue;
+      const line = rules.slice(0, rule.index + rule[1].search(/\S/)).split("\n").length;
+      violations.push(`${file}:${line}: a shared button hover must tint with background-image, not set a fill.`);
+    }
+  }
+  return violations;
+}
+
+/** The count on a navigation entry sits over its icon, so it is not one of the page's badges. */
+const ownBadgeFiles = new Set([`${governedPrefix}marketplace/src/views/market_nav.css`]);
+
+/**
+ * A status or a tag is the kit's Badge. A page's own copy loses its outline when forced colors
+ * replace its fill, and its tones drift from the other pages'.
+ */
+export function checkLocalBadges(sources) {
+  const violations = [];
+  for (const [file, source] of Object.entries(sources)) {
+    if (!file.startsWith(`${governedPrefix}marketplace/`) || ownBadgeFiles.has(file)) continue;
+    const rules = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
+    for (const rule of rules.matchAll(/\.(badge|pill|tag)(?![\w-])/g)) {
+      const line = rules.slice(0, rule.index).split("\n").length;
+      violations.push(
+        `${file}:${line}: draw .${rule[1]} with platform::ui::badge::Badge instead of a page's own rule.`,
+      );
+    }
+  }
+  return violations;
+}
+
+async function readCortenStyles(rootDir) {
+  const files = await collectFiles(path.join(rootDir, "deployables", "corten-pilot"), {
+    extensions: new Set([".css"]),
+  });
+  return Object.fromEntries(
+    files
+      .map((filePath) => normalizeRelative(filePath, rootDir))
+      .filter(isGoverned)
+      .map((file) => [file, readFileSync(path.join(rootDir, file), "utf8")]),
+  );
+}
+
+function readAppStyles(rootDir) {
+  return Object.fromEntries(
+    ["admin", "marketplace", "public"]
+      .map((app) => `${governedPrefix}${app}/static/style.css`)
+      .filter((file) => existsSync(path.join(rootDir, file)))
+      .map((file) => [file, readFileSync(path.join(rootDir, file), "utf8")]),
+  );
+}
+
 async function collectCortenViews(rootDir) {
   const files = await collectFiles(path.join(rootDir, "deployables", "corten-pilot"), { extensions: new Set([".rs"]) });
   return Object.fromEntries(
@@ -112,6 +172,8 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
     ...compareCortenPaintCounts(current, baseline),
     ...checkSemanticPaintFiles(current),
     ...checkSpotlightTheme(await collectCortenViews(rootDir)),
+    ...checkSharedHoverFill(readAppStyles(rootDir)),
+    ...checkLocalBadges(await readCortenStyles(rootDir)),
   ].sort();
   return {
     passed: violations.length === 0,
