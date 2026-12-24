@@ -1953,6 +1953,8 @@
     "home_security_about": "How you sign in, and the name your team sees.",
     "home_sessions": "Where you're signed in",
     "home_sessions_about": "See every browser and sign out the ones you don't use.",
+    "home_agents": "Connected agents",
+    "home_agents_about": "AI assistants that can shop and sell for you, and what each may do.",
     "home_team": "Team",
     "home_team_about": "Who can work in this account, and what each person can do.",
     "home_payment_methods": "Payment methods",

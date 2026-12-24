@@ -93,6 +93,12 @@ fn pages(p: Pilot, viewer: &Viewer) -> Vec<(String, &'static str, &'static str)>
             p.account_pages_home_sessions_about(),
         ),
         (
+            actor.can(SECURITY_MANAGE),
+            url::Agents::default().href(),
+            p.account_pages_home_agents(),
+            p.account_pages_home_agents_about(),
+        ),
+        (
             actor.can(MEMBERSHIPS_VIEW),
             url::Team::default().href(),
             p.account_pages_home_team(),

@@ -3,7 +3,7 @@
 //! Withdraw (a dialog that asks first) while the agreement is the one in force.
 use corten::prelude::*;
 use platform::{
-    buttons::ghost,
+    buttons::outline,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         empty_state::EmptyState,
@@ -112,7 +112,7 @@ fn AgreementCard<'a>(t: ConsentsMsg, p: Pilot, consent: &'a Consent, said: &'a S
                     <AskFirst id={&dialog} label={p.account_pages_agreements_withdraw()} />
                 }
                 if let Some(path) = path {
-                    <a class={ghost()} href={&on_marketplace(path)}>{p.account_pages_agreements_read()}</a>
+                    <a class={outline()} href={&on_marketplace(path)}>{p.account_pages_agreements_read()}</a>
                 }
             </RecordActions>
             if in_force {

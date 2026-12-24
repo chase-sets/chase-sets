@@ -11987,7 +11987,7 @@ async fn the_account_page_needs_accounts_view_to_see_and_accounts_manage_to_upda
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
     assert!(
-        shown.contains("Marketplace name Synthetic Shop Legal Name Synthetic Legal LLC Only an owner can change these names."),
+        shown.contains("Marketplace name Synthetic Shop Legal name Synthetic Legal LLC Only an owner can change these names."),
         "the names to read, with no form: {shown}"
     );
     assert!(!html.contains(r#"name="display_name""#) && !shown.contains("Save changes"), "{html}");
@@ -12023,8 +12023,14 @@ async fn the_account_page_shows_who_is_signed_in_its_names_and_the_way_to_its_ot
     let hub =
         |html: &str| html.split(r#"aria-labelledby="account-pages""#).nth(1).unwrap().split("</nav>").next().unwrap().to_owned();
     let everyones = ["/account/payment-methods", "/account/shipping-addresses", "/account/consents"];
-    let permitted =
-        ["/account/security", "/account/sessions", "/account/team", "/account/inventory/locations", "/account/listings"];
+    let permitted = [
+        "/account/security",
+        "/account/sessions",
+        "/account/agents",
+        "/account/team",
+        "/account/inventory/locations",
+        "/account/listings",
+    ];
     let pages = hub(&html);
     for href in everyones {
         assert!(pages.contains(&format!(r#"href="{href}""#)), "{href}: {pages}");

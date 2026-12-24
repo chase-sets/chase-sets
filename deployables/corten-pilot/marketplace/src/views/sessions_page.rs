@@ -4,7 +4,7 @@
 //! write did, its facts, Sign out, and Switch account while it has another account to switch to.
 use corten::prelude::*;
 use platform::{
-    buttons::{ghost, outline},
+    buttons::outline,
     section::Section,
     ui::{
         alert::AlertVariant,
@@ -158,7 +158,7 @@ fn SessionCard<'a>(p: Pilot, viewer: &'a Viewer, session: &'a SessionRecord, eve
                 if active && !this {
                     <AskFirst id={&dialog} label={p.account_pages_sessions_sign_out()} />
                 }
-                <a class={ghost()} href={url::SessionPage { id, place: Place::default() }}>{p.account_pages_details()}</a>
+                <a class={outline()} href={url::SessionPage { id, place: Place::default() }}>{p.account_pages_details()}</a>
             </RecordActions>
             if active && !this {
                 <SignOutDialog p={p} dialog={&dialog} session={id} />

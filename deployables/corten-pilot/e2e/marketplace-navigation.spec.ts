@@ -12,6 +12,8 @@ const sellingChildren = ["Inventory", "Import", "Restock", "Listings", "Offer Ma
 const accountDestinations = [
   ["Payment methods", "/account/payment-methods"],
   ["Security", "/account/security"],
+  ["Where you're signed in", "/account/sessions"],
+  ["Connected agents", "/account/agents"],
   ["Your agreements", "/account/consents"],
 ] as const;
 
@@ -194,8 +196,6 @@ test.describe("marketplace owner navigation", () => {
       "Channels",
       "Seller money",
       "Support",
-      "Sessions",
-      "Connected agents",
       "Notifications",
     ]) {
       await expect(top.getByRole("link", { name: label, exact: true }), label).toBeVisible();
