@@ -385,7 +385,6 @@
   font: inherit;
 }
 .field input[type="file"] {
-  max-width: 100%;
   min-height: var(--control-height);
 }
 .total {

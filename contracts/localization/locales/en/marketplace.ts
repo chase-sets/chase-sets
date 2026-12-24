@@ -24,37 +24,39 @@ export const marketplaceEnglishTranslations = {
   "marketplace.recovery.failedSafe": "The action was not sent. Review your inputs before trying again.",
   "marketplace.recovery.ambiguous":
     "We could not confirm the result. This action is disabled to avoid duplicating your work.",
-  "marketplace.listingRecovery.submitting": "Sending your Listing change...",
-  "marketplace.listingRecovery.loading": "Checking the recorded Listing results...",
+  "marketplace.listingRecovery.submitting": "Saving your change...",
+  "marketplace.listingRecovery.loading": "Checking your change...",
   "marketplace.listingRecovery.conflict":
-    "This Listing change conflicts with its recorded result. It was not sent again.",
+    "We didn't save this change because it conflicts with one already made. Check the listing, then try again.",
   "marketplace.listingRecovery.target": "{target}: {outcome}",
-  "marketplace.listingRecovery.outcome.succeeded": "succeeded, will not send again",
-  "marketplace.listingRecovery.outcome.conflict": "conflict, will not send again",
-  "marketplace.listingRecovery.outcome.error": "failed safely, will not send again",
-  "marketplace.listingRecovery.outcome.unknown": "unknown, available for explicit retry",
-  "marketplace.listingRecovery.outcome.ambiguous": "unconfirmed, changes disabled",
+  "marketplace.listingRecovery.elsewhere": "A listing on another page",
+  "marketplace.listingRecovery.outcome.succeeded": "changed",
+  "marketplace.listingRecovery.outcome.conflict": "not changed, it conflicts with an earlier change",
+  "marketplace.listingRecovery.outcome.error": "not changed",
+  "marketplace.listingRecovery.outcome.unknown": "not confirmed, you can try it again",
+  "marketplace.listingRecovery.outcome.ambiguous": "not confirmed",
   "marketplace.listingRecovery.reenter":
-    "No result is recorded. Re-enter the same details to retry this attempt; changed details will not be sent.",
-  "marketplace.listingRecovery.continue": "Start another change",
-  "marketplace.listingRecovery.checkAgain": "Check the recorded result again",
-  "marketplace.listingRecovery.confirming": "Confirming the result of your Listing change.",
-  "marketplace.listingRecovery.succeeded": "Your Listing change is confirmed.",
-  "marketplace.listingRecovery.failedSafe": "The change was not sent. Review your inputs before trying again.",
+    "Nothing is saved yet. Enter the same details again to finish this change; different details won't be sent.",
+  "marketplace.listingRecovery.continue": "Make another change",
+  "marketplace.listingRecovery.checkAgain": "Check again",
+  "marketplace.listingRecovery.confirming": "We're confirming your change.",
+  "marketplace.listingRecovery.succeeded": "Your change is saved.",
+  "marketplace.listingRecovery.failedSafe": "Your change wasn't saved. Check what you entered, then try again.",
   "marketplace.listingRecovery.ambiguous":
-    "We could not confirm the result. Changes are disabled to avoid duplicating your work.",
+    "We couldn't confirm your change yet. Until we can, you can't make another, so nothing is done twice.",
   "marketplace.listingRecovery.partial":
-    "{succeeded} of {total} Listings changed. Retry sends only the Listings whose result is unknown.",
-  "marketplace.listingRecovery.retryUnknown": "Retry unknown Listings",
-  "marketplace.listingRecovery.attemptInvalid": "This change is missing its attempt identity. Reload and try again.",
+    "{succeeded} of {total} listings changed. Trying again sends only the ones we couldn't confirm.",
+  "marketplace.listingRecovery.retryUnknown": "Try the unconfirmed ones again",
+  "marketplace.listingRecovery.attemptInvalid": "Something was missing from this form. Reload the page and try again.",
   "marketplace.listingRecovery.attemptConflict":
-    "This change was already sent with different details. Reload to see the first result.",
+    "You already sent this change with different details. Reload the page to see what was saved.",
   "marketplace.features.listings.capacityRecovery.title": "Paused for inventory capacity",
   "marketplace.features.listings.capacityRecovery.waiting":
     "This system pause protects held stock. The Listing will resume when enough inventory is available and publication checks pass.",
   "marketplace.features.listings.capacityRecovery.summary":
     "{reference} is back in stock, but its listing is still paused. {action}",
-  "marketplace.features.listings.capacityRecovery.evidence": "Finish its evidence checklist, then publish it.",
+  "marketplace.features.listings.capacityRecovery.evidence":
+    "It isn't ready to publish yet. Open it to see what it still needs.",
   "marketplace.features.listings.capacityRecovery.away": "Turn your listings back on, then publish it.",
   "marketplace.features.listings.capacityRecovery.visibility":
     "Check that it's set to sell on Chase Sets, then publish it.",
@@ -79,7 +81,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.marketFollowing.error":
     "Check the selected Offers, matching currency and item limits, then request a fresh preview. Your inputs have been kept.",
   "marketplace.marketFollowing.stale":
-    "The Offer or Market Price evidence changed. Your inputs have been kept. Request a fresh preview and review it before consenting again.",
+    "The offer or Market Price changed. What you entered is kept. Check the new amounts before you agree again.",
   "marketplace.marketFollowing.select": "Select {title} ({offer})",
   "marketplace.marketFollowing.current": "Current unit amount: {amount}. Quantity: {quantity}. Currency: {currency}.",
   "marketplace.marketFollowing.maximum": "Maximum unit item amount: {title}",
@@ -119,7 +121,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.marketFollowing.seller.held":
     "This Offer is held and cannot currently be accepted. Check again for current terms.",
   "marketplace.marketFollowing.seller.refresh_required":
-    "Offer terms need refreshing. Review the current price, fees and evidence in Sell List before accepting.",
+    "This offer's terms are out of date. Check the price, fees and photos in your Sell List before you accept.",
   "marketplace.features.listings.api.route.error.unknownField": "Remove unrecognized fields and try again.",
   "marketplace.features.listings.api.route.error.priceCurrencyInvalid": "Choose a valid three-letter currency code.",
   "marketplace.features.listings.api.route.error.availabilityReasonInvalid": "Choose a valid availability reason.",
@@ -135,7 +137,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.api.route.error.listingNotFound": "Listing not found.",
   "marketplace.features.listings.api.route.error.inventoryItemNotFound": "Inventory item not found.",
   "marketplace.features.listings.api.route.error.shippingMeasureMissing":
-    "This product has no shipping measure yet, so it cannot be listed. Try again later.",
+    "We don't have a shipping size for this product yet, so it can't be listed. Contact support so we can add it.",
   "marketplace.features.listings.api.route.error.certificationNumberRequired":
     "Add a certification number before publishing this Listing.",
   "marketplace.features.listings.api.route.error.certificationNumberInvalid":
@@ -153,11 +155,11 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.api.listingGatePolicyRoute.error.invalid":
     "Check the listing policy settings and try again.",
   "marketplace.features.listings.api.route.error.evidenceIncomplete":
-    "Listing evidence requirements changed or remain incomplete. Follow the current readiness actions before publishing.",
+    "This listing isn't ready to publish yet. Open it to see what it still needs.",
   "marketplace.features.listings.api.route.error.feeQuoteStale":
     "Fee quote is stale. Refresh the fee preview before continuing.",
   "marketplace.features.listings.api.route.evidence.incomplete":
-    "Listing evidence requirements changed or remain incomplete. Follow the current readiness actions before publishing.",
+    "This listing isn't ready to publish yet. Open it to see what it still needs.",
   "marketplace.shell.listings.label": "Listings",
   "marketplace.shell.offerMatches.label": "Offer Matches",
   "marketplace.shell.reviews.label": "Reviews",
@@ -269,10 +271,10 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.listingDetailPage.fee.history.recorded": "Version {version} recorded {recordedAt}",
   "marketplace.features.listings.ui.listingDetailPage.fee.lock.history": "Fee Lock History",
   "marketplace.features.listings.ui.listingDetailPage.inventory": "Inventory: ",
-  "marketplace.features.listings.ui.listingDetailPage.add.photos": "Add evidence images",
+  "marketplace.features.listings.ui.listingDetailPage.add.photos": "Add photos",
   "marketplace.features.listings.ui.listingDetailPage.choose.photos": "or choose JPEG, PNG, or WebP files",
-  "marketplace.features.listings.ui.listingDetailPage.drop.listing.photos": "Drop evidence images here",
-  "marketplace.features.listings.ui.listingDetailPage.listing.photos": "Listing evidence",
+  "marketplace.features.listings.ui.listingDetailPage.drop.listing.photos": "Drop photos here",
+  "marketplace.features.listings.ui.listingDetailPage.listing.photos": "Photos",
   "marketplace.features.listings.api.route.listing.photo.multipart":
     "Listing photo uploads must use multipart/form-data.",
   "marketplace.features.listings.api.route.listing.photo.replacement.multipart":
@@ -280,63 +282,56 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.api.route.listing.photo.replacement.required":
     "A replacement listing photo is required.",
   "marketplace.features.listings.ui.listingDetailPage.listing.photos.description":
-    "Uploads are normalized into WebP variants for listing evidence and buyer review.",
-  "marketplace.features.listings.evidenceCoverage.min-photo-count-unmet":
-    "Add more photos to meet the required number of evidence images.",
-  "marketplace.features.listings.evidenceCoverage.slot-missing": "Add the required photo for this view.",
+    "Show the exact item buyers will get.",
+  "marketplace.features.listings.evidenceCoverage.min-photo-count-unmet": "Add more photos.",
+  "marketplace.features.listings.evidenceCoverage.slot-missing": "Add a photo that's still needed.",
   "marketplace.features.listings.evidenceCoverage.slot-view-mismatch":
-    "This photo is classified as a different view than the one required.",
-  "marketplace.features.listings.evidenceCoverage.slot-dimensions-too-small":
-    "This photo is smaller than the required minimum dimensions.",
-  "marketplace.features.listings.evidenceCoverage.slot-expired":
-    "This photo is older than the maximum allowed age. Add a more recent photo.",
+    "A photo shows something other than what was chosen for it.",
+  "marketplace.features.listings.evidenceCoverage.slot-dimensions-too-small": "A photo is too small. Add a larger one.",
+  "marketplace.features.listings.evidenceCoverage.slot-expired": "A photo is too old. Add a newer one.",
   "marketplace.features.listings.evidenceCoverage.duplicate-source":
-    "The same image cannot prove two different required views. Add a distinct photo.",
+    "One photo can't be used for two views. Add another.",
   "marketplace.features.listings.evidenceReadiness.requirements-unavailable":
-    "Evidence requirements are temporarily unavailable. Try again before publishing.",
+    "We can't tell which photos this needs just now. Try again before publishing.",
   "marketplace.features.listings.evidenceReadiness.seller-trust-requirement-unmet":
-    "This listing needs additional seller trust history or an accepted seller badge before publication.",
-  "marketplace.features.listings.ui.evidence.action.required": "Action required",
-  "marketplace.features.listings.ui.evidence.add.photos": "Add seller-supplied evidence",
+    "This listing needs more seller reviews or an accepted seller badge before it can go on sale.",
+  "marketplace.features.listings.ui.evidence.action.required": "Needed",
+  "marketplace.features.listings.ui.evidence.add.photos": "Add photos",
   "marketplace.features.listings.ui.evidence.add.photos.description":
-    "Use your camera or choose JPEG, PNG, or WebP images. Completed evidence remains attached if another upload fails.",
+    "Use your camera or choose JPEG, PNG or WebP photos. If one upload fails, the others are kept.",
   "marketplace.features.listings.ui.evidence.alt.text": "Image description",
-  "marketplace.features.listings.ui.evidence.assign.view": "Evidence view",
-  "marketplace.features.listings.ui.evidence.choose.photos": "or use your camera or choose images",
+  "marketplace.features.listings.ui.evidence.assign.view": "What this photo shows",
+  "marketplace.features.listings.ui.evidence.choose.photos": "or use your camera or choose photos",
   "marketplace.features.listings.ui.evidence.choose.replacement": "or use your camera or choose a replacement",
-  "marketplace.features.listings.ui.evidence.complete": "Complete",
-  "marketplace.features.listings.ui.evidence.drop.photos": "Drop evidence images here",
-  "marketplace.features.listings.ui.evidence.drop.replacement": "Drop a replacement image here",
-  "marketplace.features.listings.ui.evidence.minimum.dimensions": "At least {width} × {height} pixels",
-  "marketplace.features.listings.ui.evidence.minimum.photo.count": "Required image count: {count}",
+  "marketplace.features.listings.ui.evidence.complete": "Added",
+  "marketplace.features.listings.ui.evidence.drop.photos": "Drop photos here",
+  "marketplace.features.listings.ui.evidence.drop.replacement": "Drop a new photo here",
+  "marketplace.features.listings.ui.evidence.minimum.dimensions": "At least {width} by {height} pixels",
+  "marketplace.features.listings.ui.evidence.minimum.photo.count": "Photos needed: {count}",
   "marketplace.features.listings.ui.evidence.move.earlier": "Move earlier",
   "marketplace.features.listings.ui.evidence.move.later": "Move later",
-  "marketplace.features.listings.ui.evidence.photo.count.progress": "{present} of {required} required images present.",
-  "marketplace.features.listings.ui.evidence.photo.fallback.alt": "Seller-supplied evidence image {index}",
-  "marketplace.features.listings.ui.evidence.photo.label": "Evidence image {index}",
-  "marketplace.features.listings.ui.evidence.publish.blocked":
-    "Complete the required evidence actions above before publishing.",
-  "marketplace.features.listings.ui.evidence.readiness.title": "Listing readiness",
-  "marketplace.features.listings.ui.evidence.readiness.pending.title": "Confirm evidence readiness",
-  "marketplace.features.listings.ui.evidence.readiness.refreshing":
-    "Refreshing the configured evidence requirements for this Product.",
+  "marketplace.features.listings.ui.evidence.photo.count.progress": "{present} of {required} photos added",
+  "marketplace.features.listings.ui.evidence.photo.fallback.alt": "Seller's photo {index}",
+  "marketplace.features.listings.ui.evidence.photo.label": "Photo {index}",
+  "marketplace.features.listings.ui.evidence.publish.blocked": "Add the photos above before you publish.",
+  "marketplace.features.listings.ui.evidence.readiness.title": "Photos buyers need",
+  "marketplace.features.listings.ui.evidence.readiness.pending.title": "Some items need certain photos",
+  "marketplace.features.listings.ui.evidence.readiness.refreshing": "Checking which photos this item needs.",
   "marketplace.features.listings.ui.evidence.readiness.select.inventory":
-    "Select existing inventory to confirm publication readiness now, or save a draft and complete guided evidence next.",
-  "marketplace.features.listings.ui.evidence.ready.description":
-    "The current seller-supplied evidence meets the configured publication requirements.",
-  "marketplace.features.listings.ui.evidence.ready.title": "Evidence ready",
+    "Choose stock to see what this item needs now, or save a draft and add photos next.",
+  "marketplace.features.listings.ui.evidence.ready.description": "This item can go on sale without photos.",
+  "marketplace.features.listings.ui.evidence.ready.title": "No photos needed",
   "marketplace.features.listings.ui.evidence.remove": "Remove",
   "marketplace.features.listings.ui.evidence.replace": "Replace",
-  "marketplace.features.listings.ui.evidence.replace.photo": "Replace this image",
-  "marketplace.features.listings.ui.evidence.required.description":
-    "Follow each action below. You can keep this listing as a draft while evidence is incomplete.",
-  "marketplace.features.listings.ui.evidence.required.title": "Evidence required",
-  "marketplace.features.listings.ui.evidence.required.view": "Required view: {view}",
+  "marketplace.features.listings.ui.evidence.replace.photo": "Replace this photo",
+  "marketplace.features.listings.ui.evidence.required.description": "You can save a draft now and add them later.",
+  "marketplace.features.listings.ui.evidence.required.title": "Photos needed",
+  "marketplace.features.listings.ui.evidence.required.view": "A photo of the {view}",
   "marketplace.features.listings.ui.evidence.save.classification": "Save view",
-  "marketplace.features.listings.ui.evidence.seller.supplied": "Seller-supplied evidence",
-  "marketplace.features.listings.ui.evidence.unclassified": "Not assigned to a required view",
-  "marketplace.features.listings.ui.evidence.upload": "Upload evidence",
-  "marketplace.features.listings.ui.evidence.view.ready": "This required view is ready.",
+  "marketplace.features.listings.ui.evidence.seller.supplied": "Photos from the seller",
+  "marketplace.features.listings.ui.evidence.unclassified": "Not matched to a needed photo",
+  "marketplace.features.listings.ui.evidence.upload": "Upload photos",
+  "marketplace.features.listings.ui.evidence.view.ready": "This photo is ready.",
   "marketplace.features.listings.ui.listingDetailPage.certification.number": "Certification number",
   "marketplace.features.listings.ui.listingDetailPage.grading.company": "Grading company",
   "marketplace.features.listings.ui.listingDetailPage.grade": "Grade",
@@ -357,7 +352,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.listingDetailPage.price": "Price: ",
   "marketplace.features.listings.ui.listingDetailPage.price.2": "Price",
   "marketplace.features.listings.ui.listingDetailPage.price.currency.code": "Price currency code",
-  "marketplace.features.listings.ui.listingDetailPage.price.currency.code.placeholder": "ISO 4217",
+  "marketplace.features.listings.ui.listingDetailPage.price.currency.code.placeholder": "USD",
   "marketplace.features.listings.ui.listingDetailPage.price.incomplete": "Incomplete price",
   "marketplace.features.listings.ui.listingDetailPage.price.incomplete.description":
     "This historical listing has an amount but no currency. Enter both to repair its price before publishing.",
@@ -457,7 +452,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.listingListPage.create.and.publish": "Create and publish",
   "marketplace.features.listings.ui.listingListPage.create.listing": "Create listing",
   "marketplace.features.listings.ui.listingListPage.draft.listings": "Draft listings",
-  "marketplace.features.listings.ui.listingListPage.drop.listing.photos": "Drop evidence images here",
+  "marketplace.features.listings.ui.listingListPage.drop.listing.photos": "Drop photos here",
   "marketplace.features.listings.ui.listingListPage.create.publish.and.manage.seller.listings":
     "Set prices, publish, pause or withdraw what you sell.",
   "marketplace.features.listings.ui.listingListPage.current.listings": "Your listings",
@@ -474,9 +469,9 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.listingListPage.listing": "Listing",
   "marketplace.features.listings.ui.listingListPage.listing.fee.preview": "Listing fee preview",
   "marketplace.features.listings.ui.listingListPage.listing.health": "Listings by status",
-  "marketplace.features.listings.ui.listingListPage.listing.photos": "Listing evidence",
+  "marketplace.features.listings.ui.listingListPage.listing.photos": "Photos",
   "marketplace.features.listings.ui.listingListPage.listing.photos.description":
-    "Evidence requirements come from the active Listing Evidence Policy. Add clear images so buyers can verify the item they will receive.",
+    "Show the exact item buyers will get. Some items need certain photos before they can go on sale.",
   "marketplace.features.listings.ui.listingListPage.list.without.managing.inventory":
     "List without managing inventory first",
   "marketplace.features.listings.ui.listingListPage.listings": "Listings",
@@ -632,64 +627,63 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.listingListPage.bulk.action.conflict": "Changed elsewhere",
   "marketplace.features.listings.ui.listingListPage.bulk.action.unknown": "Unconfirmed",
   "marketplace.features.listings.ui.listingCreatePage.seller": "Seller",
-  "marketplace.features.listings.ui.listingCreatePage.create.listing": "Create Listing",
+  "marketplace.features.listings.ui.listingCreatePage.create.listing": "Create a listing",
   "marketplace.features.listings.ui.listingCreatePage.back.to.listings": "Back to listings",
   "marketplace.features.listings.ui.listingCreatePage.choose.a.product.price.and.quantity":
-    "Choose a product, price, and quantity. Inventory stock is created automatically.",
+    "Pick the item, set a price and say how many you have.",
   "marketplace.features.listings.ui.listingCreatePage.list.without.managing.inventory":
-    "List without managing inventory first",
-  "marketplace.features.listings.ui.listingCreatePage.advanced.inventory.selected": "Advanced inventory selected",
+    "You don't need to add stock first.",
+  "marketplace.features.listings.ui.listingCreatePage.advanced.inventory.selected": "Selling from your stock",
   "marketplace.features.listings.ui.listingCreatePage.the.listing.will.use.this.inventory":
-    "The listing will use this inventory item's product, location, and available quantity.",
+    "The listing uses this stock's item and location. Leave the quantity empty to sell all of it.",
   "marketplace.features.listings.ui.listingCreatePage.shipping.measure.missing": "Shipping size missing",
-  "marketplace.features.listings.ui.listingCreatePage.search.catalog": "Search catalog",
-  "marketplace.features.listings.ui.listingCreatePage.search.or.paste.catalog.item":
-    "Search or paste a catalog item ID",
+  "marketplace.features.listings.ui.listingCreatePage.search.catalog": "What are you selling?",
+  "marketplace.features.listings.ui.listingCreatePage.search.or.paste.catalog.item": "Card, set or product name",
   "marketplace.features.listings.ui.listingCreatePage.search.by.title.or.paste.catalog":
-    "Search by title or paste a catalog item ID, then select the matching item.",
+    "Search by name, then choose the exact match.",
   "marketplace.features.listings.ui.listingCreatePage.product.options.changed":
-    "Product options changed since this listing was started. Choose the current options to continue.",
+    "The options for this product changed. Choose them again to continue.",
   "marketplace.features.listings.ui.listingCreatePage.choose.product.option": "Choose an option",
-  "marketplace.features.listings.ui.listingCreatePage.searching.catalog.items": "Searching catalog items...",
-  "marketplace.features.listings.ui.listingCreatePage.select.a.catalog.item": "Select a catalog item",
-  "marketplace.features.listings.ui.listingCreatePage.choose.the.visible.catalog.item":
-    "Choose the catalog item from the visible search results.",
+  "marketplace.features.listings.ui.listingCreatePage.searching.catalog.items": "Searching...",
+  "marketplace.features.listings.ui.listingCreatePage.select.a.catalog.item": "Nothing chosen yet",
+  "marketplace.features.listings.ui.listingCreatePage.choose.the.visible.catalog.item": "Choose the exact match below.",
   "marketplace.features.listings.ui.listingCreatePage.no.active.catalog.items.matched":
-    "No active catalog items matched that search.",
-  "marketplace.features.listings.ui.listingCreatePage.catalog.item.lookup.failed": "Catalog item lookup failed.",
+    "Nothing matched. Try fewer words.",
+  "marketplace.features.listings.ui.listingCreatePage.catalog.item.lookup.failed":
+    "We couldn't search just now. Try again.",
   "marketplace.features.listings.ui.listingCreatePage.price": "Price",
-  "marketplace.features.listings.ui.listingCreatePage.price.currency.code": "Price currency code",
-  "marketplace.features.listings.ui.listingCreatePage.price.currency.code.placeholder": "ISO 4217",
-  "marketplace.features.listings.ui.listingCreatePage.quantity.cap": "Quantity cap",
+  "marketplace.features.listings.ui.listingCreatePage.price.currency.code": "Currency",
+  "marketplace.features.listings.ui.listingCreatePage.price.currency.code.placeholder": "USD",
+  "marketplace.features.listings.ui.listingCreatePage.quantity.cap": "Quantity for sale",
   "marketplace.features.listings.ui.listingCreatePage.quantity.cap.exposure.copy":
-    "Units this listing exposes for sale.",
-  "marketplace.features.listings.ui.listingCreatePage.ship.from": "Ship from",
-  "marketplace.features.listings.ui.listingCreatePage.ship.from.name": "Ship-from name",
+    "How many of this item are for sale.",
+  "marketplace.features.listings.ui.listingCreatePage.ship.from": "Where it ships from",
+  "marketplace.features.listings.ui.listingCreatePage.ship.from.name": "Name",
   "marketplace.features.listings.ui.listingCreatePage.ship.from.line1": "Address line 1",
   "marketplace.features.listings.ui.listingCreatePage.ship.from.city": "City",
   "marketplace.features.listings.ui.listingCreatePage.ship.from.state": "State",
   "marketplace.features.listings.ui.listingCreatePage.ship.from.postal.code": "Postal code",
   "marketplace.features.listings.ui.listingCreatePage.ship.from.country": "Country",
-  "marketplace.features.listings.ui.listingCreatePage.listing.photos": "Listing evidence",
+  "marketplace.features.listings.ui.listingCreatePage.listing.photos": "Photos",
   "marketplace.features.listings.ui.listingCreatePage.listing.photos.description":
-    "Evidence requirements come from the active Listing Evidence Policy. Add clear images so buyers can verify the item they will receive.",
-  "marketplace.features.listings.ui.listingCreatePage.drop.listing.photos": "Drop evidence images here",
-  "marketplace.features.listings.ui.listingCreatePage.choose.photos": "or choose JPEG, PNG, or WebP files",
-  "marketplace.features.listings.ui.listingCreatePage.advanced.inventory.and.limits": "Advanced inventory and limits",
+    "Show the exact item buyers will get. Some items need certain photos before they can go on sale.",
+  "marketplace.features.listings.ui.listingCreatePage.drop.listing.photos": "Drop photos here",
+  "marketplace.features.listings.ui.listingCreatePage.choose.photos": "JPEG, PNG or WebP, up to 10 MB each.",
+  "marketplace.features.listings.ui.listingCreatePage.advanced.inventory.and.limits":
+    "Use your own stock or limit buyers",
   "marketplace.features.listings.ui.listingCreatePage.inventory": "Inventory",
-  "marketplace.features.listings.ui.listingCreatePage.import": "Import",
+  "marketplace.features.listings.ui.listingCreatePage.import": "Import stock",
   "marketplace.features.listings.ui.listingCreatePage.locations": "Locations",
-  "marketplace.features.listings.ui.listingCreatePage.use.existing.inventory": "Use existing inventory",
-  "marketplace.features.listings.ui.listingCreatePage.automatic.listing.stock": "Automatic listing stock",
+  "marketplace.features.listings.ui.listingCreatePage.use.existing.inventory": "Stock to use",
+  "marketplace.features.listings.ui.listingCreatePage.automatic.listing.stock": "Create stock for this listing",
   "marketplace.features.listings.ui.listingCreatePage.no.advanced.inventory.available":
-    "No existing advanced inventory is available for this account.",
+    "You have no stock to choose from yet.",
   "marketplace.features.listings.ui.listingCreatePage.limit.per.order": "Limit per order",
   "marketplace.features.listings.ui.listingCreatePage.limit.per.day": "Limit per day",
-  "marketplace.features.listings.ui.listingCreatePage.limit.per.customer": "Limit per customer",
-  "marketplace.features.listings.ui.listingCreatePage.purchase.limits.copy":
-    "Purchase limits control how many units one buyer can buy from this listing. Leave blank for unlimited.",
+  "marketplace.features.listings.ui.listingCreatePage.limit.per.customer": "Limit per buyer in total",
+  "marketplace.features.listings.ui.listingCreatePage.purchase.limits.copy": "Leave a box empty for no limit.",
   "marketplace.features.listings.ui.listingCreatePage.create.and.publish": "Create and publish",
-  "marketplace.features.listings.ui.listingCreatePage.preview.fees": "Preview fees",
+  "marketplace.features.listings.ui.listingCreatePage.preview.fees": "Check what you'd get",
   "marketplace.features.listings.ui.listingCreatePage.save.as.draft": "Save as draft",
   "marketplace.features.listings.ui.listingCreatePage.account.type": "Account type: ",
   "marketplace.features.listings.ui.listingCreatePage.basis.amount": "Basis amount: ",
@@ -697,7 +691,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.listingCreatePage.buyer.shipping.credit.summary":
     "Buyer shipping credit {percentage}",
   "marketplace.features.listings.ui.listingCreatePage.if.you.create.the.listing.now":
-    "If you create the listing now, this quote will be frozen on the listing.",
+    "If you create the listing now, it keeps this sales fee.",
   "marketplace.features.listings.ui.listingCreatePage.terms.schedule": "Terms schedule: ",
   "marketplace.features.listings.ui.listingCreatePage.no.schedule.available": "No schedule available",
   "marketplace.features.listings.ui.listingCreatePage.listing.fee.preview": "Listing fee preview",
@@ -868,7 +862,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.offers.ui.offerMatchListPage.sell.list.offer.price": "Offer price: {price}",
   "marketplace.features.offers.ui.offerMatchListPage.sell.list.offer.to.ask": "Offer is {percentage} of ask",
   "marketplace.features.offers.ui.offerMatchListPage.sell.list.quote.time": "Quote time: {time}",
-  "marketplace.features.offers.ui.offerMatchListPage.sell.list.seller.net": "Seller net: {amount}",
+  "marketplace.features.offers.ui.offerMatchListPage.sell.list.seller.net": "You get {amount}",
   "marketplace.features.offers.ui.offerMatchListPage.sell.list.shipping.allowance":
     "Shipping allowance: {percentage} of accepted offer value",
   "marketplace.features.offers.ui.offerMatchListPage.sell.list.terms.source": "Terms source: {source}",
@@ -998,7 +992,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.routes.accountListing.listing.preparing": "Preparing listing",
   "marketplace.routes.accountListing.listing.preparing.description":
     "We're preparing your listing details. Try again in a moment.",
-  "marketplace.routes.accountListing.fee.quote.stale": "Fee quote is stale. Refresh the fee preview before continuing.",
+  "marketplace.routes.accountListing.fee.quote.stale":
+    "The sales fee changed after you opened this page, so nothing was saved. Check what you'd get now, then try again.",
   "marketplace.routes.accountListings.account.access": "Account access",
   "marketplace.routes.accountListings.account.access.required.description":
     "This signed-in account can browse the marketplace, but it is not the selling account for listing management.",
@@ -1018,7 +1013,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.routes.accountOfferMatch.forbidden": "Forbidden.",
   "marketplace.routes.accountOfferMatch.forbidden.2": "Forbidden.",
   "marketplace.routes.accountOfferMatch.fee.quote.stale":
-    "Fee quote is stale. Refresh the fee preview before continuing.",
+    "The sales fee changed. Check what you'd get now, then try again.",
   "marketplace.routes.accountOfferMatch.inspect.and.accept.an.offer.match": "Inspect and accept an offer match.",
   "marketplace.routes.accountOfferMatch.offer.match.marketplace": "Offer Match | Marketplace",
   "marketplace.routes.accountOfferMatch.offer.match.not.found": "Offer match not found.",
@@ -1219,11 +1214,13 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.sellerDesk.summary.listingPaused": "Your listing for {reference} is paused",
   "marketplace.features.sellerDesk.summary.listingNeedsAction": "Your listing for {reference} needs attention",
   "marketplace.features.sellerDesk.summary.repricingHaltEngaged":
-    "Repricing is halted. No prices change until you release the halt.",
+    "All repricing is stopped. No policy changes your prices until you start it again.",
   "marketplace.features.sellerDesk.summary.repricingFloorBinding":
     "Listings held at their lowest price longer than your alert limit: {count}",
   "marketplace.features.sellerDesk.summary.repricingPausedForMissingInput":
     "Listings paused from repricing because required information is missing: {count}",
+  "marketplace.features.sellerDesk.summary.repricingNotifyRequested":
+    "Listings your repricing policy could not price in the last day, so their prices did not change: {count}",
   "marketplace.features.sellerDesk.summary.repricingBudgetExhausted":
     "A repricing policy reached today's change limit. Listings waiting for tomorrow: {count}",
   "marketplace.features.sellerDesk.summary.repricingFrozen":

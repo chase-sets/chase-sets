@@ -1,12 +1,10 @@
 use corten::{form::Within, prelude::*, view::Id};
-use platform::glyphs;
 use platform::ui::{
     badge::{Badge, BadgeEmphasis, BadgeTone},
     button::{Button, ButtonSize, ButtonVariant},
-    icon::Icon,
 };
 
-use super::{Draft, WriteForm};
+use super::{Draft, Fold, WriteForm};
 use crate::{
     api::Location,
     app::url,
@@ -247,21 +245,6 @@ pub fn CardList<'a, C: Render>(title: &'a str, children: C) -> impl Render {
     }
 }
 
-/// A form behind its title: open when it has something to say, or when there is nothing else to do.
-/// Its form is in the page either way, so it works without a script.
-#[component(css = LocationCard)]
-pub fn Fold<'a, C: Render>(title: &'a str, open: bool, children: C) -> impl Render {
-    html! {
-        <details class={Fold} open={open}>
-            <summary>
-                <span>{title}</span>
-                <Icon glyph={glyphs::CHEVRON_DOWN} />
-            </summary>
-            <div class={FoldBody}>{children}</div>
-        </details>
-    }
-}
-
 /// The address a location ships from, as it is written on a label.
 fn lines(location: &Location) -> Vec<String> {
     let a = &location.ship_from_address;
@@ -319,7 +302,7 @@ pub fn LocationCard<'a>(
                 }
             </div>
             if !location.is_archived {
-                <Fold title={p.locations_edit()} open={refused}>
+                <Fold title={p.locations_edit()} note={None} open={refused}>
                     <UpdateForm t={t} p={p} viewer={viewer} id={id} draft={update} enabled={enabled} />
                     <ArchiveForm t={t} p={p} viewer={viewer} id={id} draft={archive} enabled={enabled} />
                 </Fold>

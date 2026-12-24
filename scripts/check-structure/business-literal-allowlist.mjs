@@ -109,4 +109,12 @@ export const businessLiteralAllowlist = [
     owner: "fulfillment",
     ref: "#7799",
   },
+  {
+    file: "bounded-contexts/pricing/features/repricing-engine/api/activity.ts",
+    pattern: "interval '1 day'",
+    reason:
+      "How recent a listing's last repricing check must be for the Seller Desk to count it among those its policy could not price. It is one count's own window: it keeps sold listings from being reported for good, and no price, listing or deadline changes when it passes.",
+    owner: "pricing",
+    ref: "#13632",
+  },
 ];

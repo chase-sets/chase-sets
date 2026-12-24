@@ -155,7 +155,7 @@ describe("resolveAttentionSummary", () => {
   });
 
   it.each([
-    ["repricing-halt-engaged", {}, "Repricing is halted. No prices change until you release the halt."],
+    ["repricing-halt-engaged", {}, "All repricing is stopped. No policy changes your prices until you start it again."],
     [
       "repricing-floor-binding",
       { count: 2341 },
@@ -165,6 +165,11 @@ describe("resolveAttentionSummary", () => {
       "repricing-paused-for-missing-input",
       { count: 12 },
       "Listings paused from repricing because required information is missing: 12",
+    ],
+    [
+      "repricing-notify-requested",
+      { count: 1500 },
+      "Listings your repricing policy could not price in the last day, so their prices did not change: 1,500",
     ],
     [
       "repricing-budget-exhausted",

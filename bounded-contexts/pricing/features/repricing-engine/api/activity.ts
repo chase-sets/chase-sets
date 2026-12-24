@@ -145,6 +145,13 @@ export async function getRepricingAttentionSummary(
      WHERE policy.seller_account_id = $1 AND pause.resumed_at IS NULL`,
     [input.accountId],
   );
+  // Only the last day: a listing that sold or left its policy keeps its last outcome for good.
+  const notify = await db.query<{ count: number }>(
+    `SELECT count(*)::integer AS count FROM pricing_repricing_listing_outcomes
+     WHERE seller_account_id = $1 AND trace->>'skipReason' = 'terminal-notify-only'
+       AND evaluated_at > $2::timestamptz - interval '1 day' AND evaluated_at <= $2::timestamptz`,
+    [input.accountId, input.now],
+  );
   const budget = await db.query<{ policyId: string; count: number }>(
     `SELECT policy_id AS "policyId", count(*)::integer AS count
      FROM pricing_repricing_listing_outcomes
@@ -172,6 +179,7 @@ export async function getRepricingAttentionSummary(
   return {
     floorBinding: floor.rows[0]!.count,
     pausedForMissingInput: paused.rows[0]!.count,
+    notifyRequested: notify.rows[0]!.count,
     budgetExhaustedToday: budget.rows,
     haltEngaged: halt.rows[0]?.engaged ?? false,
     frozenProducts: frozen.rows.map((row) => ({ ...row, frozenUntil: row.frozenUntil.toISOString() })),

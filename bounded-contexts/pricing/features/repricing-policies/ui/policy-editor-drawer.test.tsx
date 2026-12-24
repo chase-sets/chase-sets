@@ -227,7 +227,7 @@ describe("policy editor prerequisites and gates", () => {
         />,
       );
       await screen.findByLabelText("Policy name");
-      expect(screen.queryByText("Advanced rule editor", { exact: true })).toBeNull();
+      expect(screen.queryByText("Advanced rules", { exact: true })).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Preview policy" }));
       await waitFor(() =>
         expect((screen.getByRole("button", { name: "Activate policy" }) as HTMLButtonElement).disabled).toBe(false),
@@ -259,7 +259,7 @@ describe("policy editor prerequisites and gates", () => {
       await screen.findByLabelText("Policy name");
       expect(screen.queryByLabelText("Adjustment (%)")).toBeNull();
       expect((screen.getByLabelText("Minimum price", { exact: true }) as HTMLInputElement).value).toBe("4.00");
-      expect(screen.getByRole("combobox", { name: "Policy scope" })).toBeTruthy();
+      expect(screen.getByRole("combobox", { name: "Listings this policy prices" })).toBeTruthy();
       expect((screen.getByRole("button", { name: "Preview policy" }) as HTMLButtonElement).disabled).toBe(false);
       expect((screen.getByRole("button", { name: "Save policy" }) as HTMLButtonElement).disabled).toBe(false);
       if (kind !== "goal") {
@@ -296,7 +296,7 @@ describe("policy editor prerequisites and gates", () => {
         />,
       );
       await screen.findByLabelText("Policy name");
-      expect(screen.queryByText("Custom policy. Advanced changes are kept; no preset is inferred.")).toBeNull();
+      expect(screen.queryByText("This is a custom policy. Your advanced changes are kept.")).toBeNull();
       expect(screen.queryByLabelText("Adjustment (%)")).toBeNull();
     },
   );
@@ -321,10 +321,10 @@ describe("policy editor prerequisites and gates", () => {
       />,
     );
     await screen.findByLabelText("Policy name");
-    fireEvent.click(screen.getByRole("button", { name: "Open up this preset" }));
-    expect(screen.getByRole("button", { name: "Return to simple controls" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Change the details" }));
+    expect(screen.getByRole("button", { name: "Back to simple settings" })).toBeTruthy();
     fireEvent.change(screen.getAllByLabelText("Adjustment (%)")[1]!, { target: { value: "-7" } });
-    expect(screen.queryByRole("button", { name: "Return to simple controls" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Back to simple settings" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save policy" }));
     const next = save.mock.calls[0]![0].body;
     expect(next.rules[1].directive.offset.percent).toBe(-7);
@@ -339,7 +339,7 @@ describe("policy editor prerequisites and gates", () => {
       />,
     );
     await screen.findByLabelText("Policy name");
-    expect(screen.queryByRole("button", { name: "Return to simple controls" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Back to simple settings" })).toBeNull();
     expect((screen.getAllByLabelText("Adjustment (%)")[1] as HTMLInputElement).value).toBe("-7");
   });
 
@@ -372,10 +372,10 @@ describe("policy editor prerequisites and gates", () => {
       parameters: { percentile: 65 },
     });
     render(<PolicyEditorDrawer api={api} initialBody={stale} policyId="rpp_8340" onClose={vi.fn()} onSave={onSave} />);
-    expect(await screen.findByText(/This Pricing Goal version is not selectable/)).toBeTruthy();
+    expect(await screen.findByText(/This pricing goal can't be chosen any more/)).toBeTruthy();
     expect(api.startRepricingDryRun).not.toHaveBeenCalled();
     expect(onSave).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: "Return to simple controls" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Back to simple settings" })).toBeNull();
   });
   it("opens an explicitly advanced conditional policy intact", async () => {
     const api = apiFixture();
@@ -393,7 +393,7 @@ describe("policy editor prerequisites and gates", () => {
       />,
     );
     await screen.findByLabelText("Policy name");
-    expect(screen.getByText("Advanced rule editor", { exact: true })).toBeTruthy();
+    expect(screen.getByText("Advanced rules", { exact: true })).toBeTruthy();
     expect((screen.getByLabelText("Policy name") as HTMLInputElement).value).toBe(conditional.name);
     expect(api.startRepricingDryRun).not.toHaveBeenCalled();
   });
@@ -429,7 +429,7 @@ describe("policy editor prerequisites and gates", () => {
         editorDefaults: repricingEditorDefaults({ listingCurrencyCodes, hasCostBasis: false }),
       });
       render(<PolicyEditorDrawer api={api} onSave={vi.fn()} onClose={vi.fn()} />);
-      expect(screen.getByText("Loading listing currencies and cost availability")).toBeTruthy();
+      expect(screen.getByText("Loading your currencies and costs")).toBeTruthy();
       const minimum = await screen.findByLabelText("Minimum price", { exact: true });
       expect((minimum as HTMLInputElement).value).toBe("");
       expect((screen.getByRole("button", { name: "Activate policy" }) as HTMLButtonElement).disabled).toBe(true);
@@ -458,11 +458,11 @@ describe("policy editor prerequisites and gates", () => {
     render(<PolicyEditorDrawer api={api} onSave={vi.fn()} onClose={vi.fn()} />);
     await screen.findByLabelText("Margin above cost (%)");
     expect((screen.getByLabelText("Margin above cost (%)") as HTMLInputElement).value).toBe("10");
-    expect((screen.getByLabelText("Minimum price when cost is unavailable") as HTMLInputElement).value).toBe("");
-    fill("Minimum price when cost is unavailable", "4.00");
+    expect((screen.getByLabelText("Minimum price when we don't know your cost") as HTMLInputElement).value).toBe("");
+    fill("Minimum price when we don't know your cost", "4.00");
     await choose("Strategy", "Move slow stock");
-    fireEvent.click(screen.getByRole("button", { name: "Open up this preset" }));
-    expect(screen.getByText("Advanced rule editor", { exact: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Change the details" }));
+    expect(screen.getByText("Advanced rules", { exact: true })).toBeTruthy();
     expect(screen.getByText("Default rule (always last)")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Preview policy" }));
     await waitFor(() => expect(api.startRepricingDryRun).toHaveBeenCalled());
@@ -485,14 +485,14 @@ describe("policy editor prerequisites and gates", () => {
     render(
       <PolicyEditorDrawer api={api} initialBody={body} policyId="rpp_synthetic" onSave={vi.fn()} onClose={vi.fn()} />,
     );
-    await screen.findByText(/Could not load authoring information/);
+    await screen.findByText(/We couldn't load your currencies and costs/);
     expect(screen.queryByLabelText("Policy name")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await screen.findByLabelText("Policy name");
     expect((screen.getByLabelText("Policy name") as HTMLInputElement).value).toBe(body.name);
     expect((screen.getByLabelText("Listing currency") as HTMLInputElement).value).toBe("USD");
     fill("Policy name", "Unsaved edit");
-    fireEvent.click(screen.getByRole("button", { name: "Open advanced editor" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open advanced rules" }));
     expect((screen.getByLabelText("Policy name") as HTMLInputElement).value).toBe("Unsaved edit");
     expect(api.getRepricingAuthoringPrerequisites).toHaveBeenCalledTimes(2);
   });
@@ -557,13 +557,13 @@ describe("policy editor prerequisites and gates", () => {
     };
     render(<PolicyEditorDrawer api={api} initialBody={initialBody} onSave={vi.fn()} onClose={vi.fn()} />);
     await screen.findByLabelText("Policy name");
-    expect(screen.queryByRole("combobox", { name: "Listing stratum" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Open advanced editor" }));
-    await choose("Listing stratum", "Listings of any kind");
-    expect(screen.getByText("Any-kind anchors require a band")).toBeTruthy();
-    const band = screen.getByLabelText("Band minimum (% of market estimate)") as HTMLInputElement;
+    expect(screen.queryByRole("combobox", { name: "Listings to compare with" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open advanced rules" }));
+    await choose("Listings to compare with", "All listings");
+    expect(screen.getByText("Set a limit when comparing with all listings")).toBeTruthy();
+    const band = screen.getByLabelText("Lowest allowed (% of market estimate)") as HTMLInputElement;
     expect(band.value).toBe("");
-    fill("Band minimum (% of market estimate)", "80");
+    fill("Lowest allowed (% of market estimate)", "80");
     fireEvent.click(screen.getByRole("button", { name: "Preview policy" }));
     await waitFor(() => expect(api.startRepricingDryRun).toHaveBeenCalled());
     expect(vi.mocked(api.startRepricingDryRun).mock.calls[0]![0].rules[0]!.directive.anchorChain).toEqual([
@@ -635,7 +635,7 @@ describe("policy editor prerequisites and gates", () => {
     render(<PolicyEditorDrawer api={api} initialBody={body} onSave={vi.fn()} onClose={vi.fn()} />);
     await screen.findByLabelText("Policy name");
     fireEvent.click(screen.getByRole("button", { name: "Preview policy" }));
-    await screen.findByText("The policy could not be accepted. Check your entries and try again.");
+    await screen.findByText("We couldn't save this policy. Check what you entered and try again.");
     expect(document.body.textContent).not.toContain("internal-sentinel");
   });
 });

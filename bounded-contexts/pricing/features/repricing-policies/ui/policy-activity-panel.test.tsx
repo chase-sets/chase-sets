@@ -82,17 +82,17 @@ describe("PricingRepricingActivityPanel", () => {
     });
 
     const filters = screen.getByRole("group", { name: "Filter activity" });
-    expect(within(filters).getByRole("button", { name: "Floor-binding · 2,341" })).toBeTruthy();
-    expect(within(filters).getByRole("button", { name: "Budget-exhausted · 12" })).toBeTruthy();
-    expect(within(filters).getByRole("button", { name: "Paused for missing input · 7" })).toBeTruthy();
-    expect(within(filters).getByRole("button", { name: "Spiral-breaker freezes · 0" })).toBeTruthy();
+    expect(within(filters).getByRole("button", { name: "Held at your floor · 2,341" })).toBeTruthy();
+    expect(within(filters).getByRole("button", { name: "Daily change limit reached · 12" })).toBeTruthy();
+    expect(within(filters).getByRole("button", { name: "Paused with no starting price · 7" })).toBeTruthy();
+    expect(within(filters).getByRole("button", { name: "Held after repeated moves · 0" })).toBeTruthy();
     // "All activity" plus one toggle per filter, in the API's order.
     expect(within(filters).getAllByRole("button")).toHaveLength(repricingActivityFilterOrder.length + 1);
 
     const always = screen.getByTestId("repricing-activity-counts");
-    expect(always.textContent).toContain("Paused for missing input7");
-    expect(always.textContent).toContain("Floor-binding2,341");
-    expect(always.textContent).toContain("Budget-exhausted12");
+    expect(always.textContent).toContain("Paused with no starting price7");
+    expect(always.textContent).toContain("Held at your floor2,341");
+    expect(always.textContent).toContain("Daily change limit reached12");
   });
 
   it("keeps the always-visible counts at zero on an empty page", () => {
@@ -100,14 +100,14 @@ describe("PricingRepricingActivityPanel", () => {
 
     expect(screen.getByTestId("repricing-activity-empty")).toBeTruthy();
     const always = screen.getByTestId("repricing-activity-counts");
-    expect(always.textContent).toContain("Paused for missing input0");
-    expect(always.textContent).toContain("Floor-binding0");
-    expect(always.textContent).toContain("Budget-exhausted0");
+    expect(always.textContent).toContain("Paused with no starting price0");
+    expect(always.textContent).toContain("Held at your floor0");
+    expect(always.textContent).toContain("Daily change limit reached0");
   });
 
   it("selects and clears a filter through the toggle strip", () => {
     const { onFilterChange } = renderPanel({ page: page({ filterCounts: counts({ "floor-binding": 4 }) }) });
-    fireEvent.click(screen.getByRole("button", { name: "Floor-binding · 4" }));
+    fireEvent.click(screen.getByRole("button", { name: "Held at your floor · 4" }));
     expect(onFilterChange).toHaveBeenLastCalledWith("floor-binding");
 
     cleanup();
@@ -160,13 +160,13 @@ describe("PricingRepricingActivityPanel", () => {
 
     const table = screen.getByTestId("repricing-activity");
     const text = table.textContent ?? "";
-    expect(text).toContain("Anchored to the lowest manual listing");
-    expect(text).toContain("Anchored to the lowest listing of any kind, held at the band floor");
-    expect(text).toContain("No manual listings — using the market estimate");
+    expect(text).toContain("Lowest listing priced by hand");
+    expect(text).toContain("Lowest listing, raised to your limit");
+    expect(text).toContain("Market estimate, as no listings are priced by hand");
     expect(text).toContain("$10.00 → $9.50");
-    expect(text).toContain("Budget-exhausted");
+    expect(text).toContain("Daily change limit reached");
     expect(within(table).getAllByText("Floor").length).toBeGreaterThan(0);
-    expect(within(table).getAllByText("Max move").length).toBeGreaterThan(0);
+    expect(within(table).getAllByText("Largest change").length).toBeGreaterThan(0);
     expect(within(table).queryAllByText("Ceiling")).toEqual([]);
   });
 
@@ -185,7 +185,7 @@ describe("PricingRepricingActivityPanel", () => {
 
     // DataTable renders each row as a table row and as a stacked mobile card.
     for (const frozen of screen.getAllByTestId("repricing-activity-frozen")) {
-      expect(frozen.textContent).toBe("Frozen · 1,204 listings");
+      expect(frozen.textContent).toBe("Prices held · 1,204 listings");
     }
     expect(screen.getByTestId("repricing-activity").textContent).toContain("Resumes ");
   });
@@ -210,7 +210,7 @@ describe("PricingRepricingActivityPanel", () => {
     expect(loading).toContain('aria-busy="true"');
 
     renderPanel({ loadFailed: true });
-    expect(screen.getByText("Activity couldn't load")).toBeTruthy();
+    expect(screen.getByText("We couldn't load the activity")).toBeTruthy();
     expect(screen.queryByTestId("repricing-activity")).toBeNull();
   });
 
@@ -240,7 +240,7 @@ describe("PricingRepricingActivityPanel", () => {
       />,
     );
 
-    expect(html).toContain("Anchored to the lowest listing of any kind, held at the band floor");
+    expect(html).toContain("Lowest listing, raised to your limit");
     for (const leaked of [
       "lst_competitor_secret",
       "lst_competitor_other",
