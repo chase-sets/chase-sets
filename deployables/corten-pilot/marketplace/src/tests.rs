@@ -6748,7 +6748,12 @@ async fn make_offer_is_checked_then_checkout_start_for_the_offer() {
     assert!(html.contains(r#"action="/items/charizard/offer""#), "{html}");
     assert!(text(&html).contains("Make an offer Name your price. A seller with a matching item can accept it."), "{html}");
     assert!(text(&html).contains("Current lowest listing is $389.00."), "{html}");
-    assert!(html.contains(r#"name="currency" minlength="3" maxlength="3" autocapitalize="characters" placeholder="USD" required value="USD""#), "{html}");
+    assert!(
+        html.contains(
+            r#"name="currency" minlength="3" maxlength="3" autocapitalize="characters" placeholder="USD" required value="USD""#
+        ),
+        "{html}"
+    );
 
     let body = format!("product={}&price=24.5&currency=usd&quantity=2", crate::api::segment(VAULT));
     let (status, headers, html) = pilot.send(post("/items/charizard/offer", "buyer", &body, false)).await;
@@ -7101,9 +7106,7 @@ async fn the_watch_tab_is_the_pilots_with_a_form_for_listings_and_one_for_offers
         "{html}"
     );
     assert!(
-        html.contains(
-            r#"name="currency" minlength="3" maxlength="3" autocapitalize="characters" placeholder="USD" value="USD""#
-        ),
+        html.contains(r#"name="currency" minlength="3" maxlength="3" autocapitalize="characters" placeholder="USD" value="USD""#),
         "{html}"
     );
     // The rail is the Watch card, not a listing to buy: no price, no buy forms.
@@ -13626,7 +13629,12 @@ async fn the_fee_preview_draws_the_terms_or_the_apis_refusal() {
         ))
         .await;
     let page = text(&html);
-    assert!(page.contains("At $45.00 you get $40.50 for each one sold, after a $4.50 sales fee, before shipping and order protection."), "{page}");
+    assert!(
+        page.contains(
+            "At $45.00 you get $40.50 for each one sold, after a $4.50 sales fee, before shipping and order protection."
+        ),
+        "{page}"
+    );
     assert!(page.contains("If you create the listing now, it keeps this sales fee."), "{page}");
     let (_, _, html) =
         pilot.send(get(&format!("{LISTING_NEW}?inventoryItemId=inv_etb&priceAmount=1.00&preview=1"), Some("lister"))).await;
