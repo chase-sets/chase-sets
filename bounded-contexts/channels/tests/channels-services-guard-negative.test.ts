@@ -197,7 +197,7 @@ function validCandidate() {
       interpretDueConnections: vi.fn(),
       shippingAddresses: vi.fn(),
     },
-    manualSync: {},
+    manualSync: { resumeEndedRuns: vi.fn() },
     connectorFeed: {
       readAuthority: vi.fn(),
       withAuthority: vi.fn(),

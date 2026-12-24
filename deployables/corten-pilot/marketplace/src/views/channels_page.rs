@@ -2588,8 +2588,9 @@ const OPEN_RUN_STATES: [&str; 3] = ["composed", "claimed", "awaiting-verificatio
 /// ingest posts the file. A reader sees the panel without its forms. Automatic sync through the
 /// seller's extension is the usual path, so everything under the title and the state's badge is
 /// behind a disclosure: open while a run is in progress, while Channels raises attention on the
-/// run (an inbound clamp to recover, an unknown outcome) and to show a write's answer, and closed
-/// otherwise. Its forms are in the page either way, so they work without a script.
+/// run (listings it could not pause, an unknown outcome), while a sync that is over still holds
+/// listings paused and to show a write's answer, and closed otherwise. Its forms are in the page
+/// either way, so they work without a script.
 #[component(css = ChannelsPage)]
 fn ManualSync<'a>(
     t: ChannelsMsg,
@@ -2603,7 +2604,8 @@ fn ManualSync<'a>(
     let state = run.map_or("none", |run| run.state.as_str());
     let recovery = panel.attention_reason.as_deref() == Some("recovery");
     let open = run.is_some_and(|run| OPEN_RUN_STATES.contains(&run.state.as_str()));
-    let unfolded = open || panel.attention_reason.is_some() || !matches!(said, ManualSaid::Nothing);
+    let paused = panel.listings_paused;
+    let unfolded = open || paused || panel.attention_reason.is_some() || !matches!(said, ManualSaid::Nothing);
     let live = panel.inbound_coverage.state == "live";
     let write = url::ChannelManualSync { id }.href();
     let download = url::ChannelManualSyncDownload { id }.href();
@@ -2618,6 +2620,10 @@ fn ManualSync<'a>(
                     <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
                         {t.manual_sync_recovery_badge()}
                     </span>
+                } else if paused && !open {
+                    <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                        {t.manual_sync_paused_badge()}
+                    </span>
                 } else {
                     <span class={Badge { tone: run_tone(state), emphasis: BadgeEmphasis::Soft }}>{run_state_word(t, state)}</span>
                 }
@@ -2630,12 +2636,30 @@ fn ManualSync<'a>(
                         <div class={Banner} data-tone="warning" role="status">
                             <p class={Strong}>{t.manual_sync_recovery_title()}</p>
                             <p>
-                                if panel.allows("retry-clamp") {
+                                if can("retry-clamp") {
                                     {t.manual_sync_recovery_retry()}
                                 } else {
                                     {t.manual_sync_recovery_description()}
                                 }
                             </p>
+                        </div>
+                    }
+                    if paused {
+                        <div class={Banner} data-tone="warning" role="status" data-listings-paused>
+                            <p class={Strong}>{t.manual_sync_paused_title()}</p>
+                            <p>
+                                if live {
+                                    {t.manual_sync_paused_returning()}
+                                } else {
+                                    {t.manual_sync_paused_description()}
+                                }
+                            </p>
+                            if can("resume-listings") {
+                                <form class={Inline} method="post" action={&write}>
+                                    <input type="hidden" name={f.intent} value="resume-listings">
+                                    <button type="submit" class={Button}>{t.manual_sync_action_resume_listings()}</button>
+                                </form>
+                            }
                         </div>
                     }
                     <div class={Banner} data-tone={if live { "success" } else { "warning" }}>
@@ -2645,6 +2669,7 @@ fn ManualSync<'a>(
                         } else {
                             <p class={Strong}>{t.manual_sync_coverage_dark()}</p>
                             <p>{dark_words(t, panel.inbound_coverage.reason.as_deref())}</p>
+                            <p>{t.manual_sync_coverage_dark_pausing()}</p>
                         }
                     </div>
                     <dl class={Facts}>
@@ -2677,6 +2702,12 @@ fn ManualSync<'a>(
                             <div class={Banner} data-tone="warning" role="alert">
                                 <p class={Strong}>{t.manual_sync_compose_staged_basis_title()}</p>
                                 <p>{t.manual_sync_compose_staged_basis_description()}</p>
+                            </div>
+                        }
+                        ManualSaid::StillPaused => {
+                            <div class={Banner} data-tone="danger" role="alert">
+                                <p class={Strong}>{t.manual_sync_paused_failed_title()}</p>
+                                <p>{t.manual_sync_paused_failed_description()}</p>
                             </div>
                         }
                         ManualSaid::Failed => {
@@ -2712,7 +2743,16 @@ fn ManualSync<'a>(
                                     />
                                 }
                                 if can("download") {
-                                    <RunForm to={&download} intent="download" label={t.manual_sync_action_download()} run={run} />
+                                    <RunForm
+                                        to={&download}
+                                        intent="download"
+                                        label={if live {
+                                            t.manual_sync_action_download_live()
+                                        } else {
+                                            t.manual_sync_action_download()
+                                        }}
+                                        run={run}
+                                    />
                                 }
                                 if can("record-validation-cancellation") {
                                     <RunForm

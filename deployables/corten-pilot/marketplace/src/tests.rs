@@ -14032,6 +14032,14 @@ fn attention_queue(session: &str) -> Value {
                 json!({ "count": 2341 }),
                 "/account/desk/repricing",
             ),
+            item(
+                "pricing-repricing:notify-requested",
+                "pricing-repricing",
+                "warning",
+                "repricing-notify-requested",
+                json!({ "count": 1500 }),
+                "/account/desk/repricing",
+            ),
             listing("lst_draft", "draft"),
         ],
     };
@@ -17360,17 +17368,18 @@ async fn the_desk_shows_the_queue_in_its_own_words_and_the_counts_it_could_read(
     let page = text(&html).replace("&#39;", "'");
     for shown in [
         "Seller Desk",
-        "7 to handle",
+        "8 to handle",
         "Urgent",
         "Labeled packages to mark shipped: 3",
         "TCGplayer and eBay orders ready to ship: 1,204",
         "TCGplayer and eBay orders to fix before they can ship: 2",
         "Open shipping",
         "Chase Sets orders to ship",
-        "Connection problems to check: 1. First: Inventory check. Listings that don't match Chase Sets: 1. Some listings may still be paused after a manual sync.",
+        "Connection problems to check: 1. First: Inventory check. Listings that don't match Chase Sets: 1. Some listings still need pausing for your manual sync.",
         "Open manual sync",
         "A buyer's offer on Pikachu is waiting for your answer",
         "Listings held at their lowest price longer than your alert limit: 2,341",
+        "Listings your repricing policy could not price in the last day, so their prices did not change: 1,500",
         "Your draft listing for Charizard isn't for sale yet",
         "Some of your queue couldn't be checked",
         "Try again",
@@ -17406,7 +17415,7 @@ async fn the_desk_shows_the_queue_in_its_own_words_and_the_counts_it_could_read(
     let (status, _, body) = pilot.send(get_json(DESK)).await;
     assert_eq!(status, StatusCode::OK);
     let data: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(data["data"]["queue"]["rollup"]["total"], 7, "{body}");
+    assert_eq!(data["data"]["queue"]["rollup"]["total"], 8, "{body}");
     assert_eq!(data["data"]["kpis"]["activeListings"], 2, "{body}");
 }
 
@@ -26513,8 +26522,8 @@ const CHANNELS_SCREEN: &str = "/account/channels";
 /// makes `conn_new`; Pause, Resume and Disconnect follow the connection's status and refuse any
 /// other with a 409; Activate makes it active. Every write answers with a receipt. Three publication summaries, and `conn_active`'s
 /// publication (`channel_publication_api`). `conn_active`'s manual sync has run `run_1` composed
-/// at revision 2 (`manual_sync_api`); `conn_pending`'s is unavailable, and `conn_idle`, `conn_unknown` and
-/// `conn_recovery` have no run in progress. `conn_uploading`'s file is downloaded and `conn_confirming`'s
+/// at revision 2 (`manual_sync_api`); `conn_pending`'s is unavailable, and `conn_idle`, `conn_unknown`,
+/// `conn_left_paused` and `conn_returning` have no run in progress. `conn_uploading`'s file is downloaded and `conn_confirming`'s
 /// is uploaded and waiting to be checked.
 fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<Response> {
     let path = uri.path();
@@ -26558,6 +26567,9 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
         | "conn_idle"
         | "conn_unknown"
         | "conn_recovery"
+        | "conn_left_paused"
+        | "conn_stuck_paused"
+        | "conn_returning"
         | "conn_uploading"
         | "conn_confirming"
         | "conn_sales_on"
@@ -27127,9 +27139,11 @@ fn ebay_sales(id: &str) -> Value {
 /// A connection's manual sync, as Channels answers it: `conn_active`'s run `run_1` is composed at
 /// revision 2 with 90 seconds of lease left and allows Download and a Staged ingest; `conn_pending`'s
 /// is unavailable (503) and `conn_paused` has no run. No run is in progress on `conn_idle` (none was made,
-/// and nothing needs the seller), `conn_unknown` (the last run's outcome is unknown) or `conn_recovery` (an
-/// abandoned run left an inbound clamp to recover); each allows Compose and both ingests, as Channels does
-/// once a run is over. Download at revision 2 is Staged CSV, at any
+/// and nothing needs the seller), `conn_unknown` (the last run's outcome is unknown), or the ones whose finished
+/// run left listings paused: `conn_left_paused` and `conn_stuck_paused` without inbound sales, `conn_returning`
+/// with them. Each allows Compose and both ingests, as Channels does once a run is over, and Resume listings
+/// while any are paused; `conn_stuck_paused`'s stay paused after it. `conn_recovery`'s composed run could not
+/// pause every listing. Download at revision 2 is Staged CSV, at any
 /// other Channels' 409; Compose needs a newer Staged export; Release applies; an ingest answers a
 /// receipt for the file it was sent.
 fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) -> Response {
@@ -27137,21 +27151,29 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
         ("GET", "conn_pending", "") => {
             refusal(StatusCode::SERVICE_UNAVAILABLE, "manual-sync-unavailable", "manual-sync-unavailable")
         }
-        ("GET", "conn_idle" | "conn_unknown" | "conn_recovery", "") => {
+        ("GET", "conn_idle" | "conn_unknown" | "conn_left_paused" | "conn_stuck_paused" | "conn_returning", "") => {
             let ended = |state: &str| {
                 json!({ "runId": "run_9", "revision": 6, "state": state, "leaseExpiresAt": "2026-10-29T12:30:00.000Z",
                         "uploadAttemptedAt": "2026-10-29T12:05:00.000Z" })
             };
             let (run, attention) = match id {
                 "conn_unknown" => (ended("application-unknown"), json!("unknown")),
-                "conn_recovery" => (ended("abandoned"), json!("recovery")),
-                _ => (Value::Null, Value::Null),
+                "conn_idle" => (Value::Null, Value::Null),
+                _ => (ended("applied"), Value::Null),
             };
+            let paused = id.ends_with("_paused") || id == "conn_returning";
+            let mut actions = vec!["ingest-live", "ingest-staged", "compose"];
+            actions.extend(paused.then_some("resume-listings"));
             Json(json!({
                 "connection": { "connectionId": id, "providerKey": "tcgplayer", "environment": "sandbox", "status": "active" },
-                "inboundCoverage": { "state": "live", "reason": null },
+                "inboundCoverage": if id.ends_with("_paused") {
+                    json!({ "state": "dark", "reason": "no-inbound-authority" })
+                } else {
+                    json!({ "state": "live", "reason": null })
+                },
                 "run": run,
-                "actions": ["ingest-live", "ingest-staged", "compose"],
+                "actions": actions,
+                "listingsPaused": paused,
                 "leaseCountdownMs": null,
                 "requestedListingCount": 0,
                 "composedListingCount": 0,
@@ -27192,12 +27214,14 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
             "inboundCoverage": { "state": "dark", "reason": "no-inbound-authority" },
             "run": { "runId": "run_1", "revision": 2, "state": "composed", "leaseExpiresAt": "2026-10-30T12:30:00.000Z",
                      "uploadAttemptedAt": null },
-            "actions": ["download", "ingest-staged"],
+            "actions": if id == "conn_recovery" { json!(["retry-clamp", "ingest-staged"]) } else { json!(["download", "ingest-staged"]) },
             "leaseCountdownMs": 90_000,
             "requestedListingCount": 3,
             "composedListingCount": 2,
-            "attentionReason": "ready",
-            "stagedStatus": if id == "conn_held_signin" {
+            "attentionReason": if id == "conn_recovery" { "recovery" } else { "ready" },
+            "stagedStatus": if id == "conn_recovery" {
+                Value::Null
+            } else if id == "conn_held_signin" {
                 json!({ "kind": "held", "action": "sign-in", "recoveryUrl": "https://seller-portal.example/", "holds": [{ "reason": "signIn", "heldListings": 3, "summary": "All automatic TCGplayer inventory changes are paused. TCGplayer needs you to sign in.", "nextAction": "Sign in to TCGplayer.", "reconnectId": null, "reviewListings": false }] })
             } else if id == "conn_held_session" {
                 json!({ "kind": "held", "action": "reconnect", "recoveryUrl": null, "holds": [{ "reason": "session", "heldListings": 2, "summary": "2 listings on hold. Your TCGplayer connector lost its connection to Chase Sets.", "nextAction": "Reconnect the TCGplayer connector.", "reconnectId": "conn_reconnect", "reviewListings": false }] })
@@ -27240,6 +27264,9 @@ fn manual_sync_api(method: &str, id: &str, rest: &str, query: &str, body: &str) 
         )
             .into_response(),
         ("POST", _, "/runs/run_1/download") => refusal(StatusCode::CONFLICT, "stale-revision", "stale-revision"),
+        ("POST", _, "/resume-listings") if query.is_empty() && body.is_empty() => {
+            Json(json!({ "actions": [], "listingsPaused": id == "conn_stuck_paused" })).into_response()
+        }
         ("POST", _, "/compose") => refusal(StatusCode::CONFLICT, "staged-basis-stale", "staged-basis-stale"),
         ("POST", _, "/runs/run_1/release") if query == "expectedRevision=2" => {
             Json(json!({ "runId": "run_1", "revision": 3 })).into_response()
@@ -29604,11 +29631,12 @@ async fn a_connections_manual_sync_is_folded_away_unless_the_seller_needs_it() {
     let (_, _, html) = pilot.send(get(idle, Some("channeler"))).await;
     assert!(!manual_fold(&html).1, "{html}");
 
-    // Attention Channels raises on a run that is over opens it: an outcome it does not know, and an
-    // inbound clamp to recover. Neither run is in progress, so neither says when to finish by.
+    // What Channels raises on a run that is over opens it: an outcome it does not know, and listings it
+    // left paused. No run is in progress, so none says when to finish by.
     for (id, badge, shown) in [
         ("conn_unknown", "Not confirmed", "Prepare the file"),
-        ("conn_recovery", "Needs a check", "Check your listings before you rely on them being for sale."),
+        ("conn_left_paused", "Listings paused", "Some listings are still paused"),
+        ("conn_returning", "Listings paused", "Some listings are still paused"),
     ] {
         let (status, _, html) = pilot.send(get(&format!("/account/channels/{id}"), Some("channeler"))).await;
         assert_eq!(status, StatusCode::OK, "{id}: {html}");
@@ -29618,6 +29646,59 @@ async fn a_connections_manual_sync_is_folded_away_unless_the_seller_needs_it() {
         let words = text(folded);
         assert!(words.contains(shown) && !words.contains("Finish by"), "{id}: {words}");
     }
+}
+
+#[tokio::test]
+async fn listings_a_manual_sync_left_paused_go_back_on_sale_from_the_connection() {
+    let pilot = Pilot::new().await;
+    let page = |html: &str| text(html).replace("&#39;", "'");
+    let read = |id: &str, session: &'static str| get(&format!("/account/channels/{id}"), Some(session));
+    let resume = |id: &str, session: &'static str| {
+        post(&format!("/account/channels/{id}/manual-sync"), session, "intent=resume-listings", false)
+    };
+    let resumed = || pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path.ends_with("/resume-listings")).count();
+
+    // Without inbound sales the seller answers for what sold on TCGplayer, then puts them back.
+    let (status, _, html) = pilot.send(read("conn_left_paused", "channeler")).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = page(manual_fold(&html).2);
+    assert!(words.contains("Take anything that sold on TCGplayer out of your stock first"), "{words}");
+    assert!(words.contains("Put listings back on sale") && !words.contains("on their own"), "{words}");
+    assert!(html.contains(r#"value="resume-listings""#), "{html}");
+    // With them, the listings return without the seller, who can still do it now.
+    let (_, _, html) = pilot.send(read("conn_returning", "channeler")).await;
+    let words = page(manual_fold(&html).2);
+    assert!(words.contains("they go back on sale on their own in a few minutes"), "{words}");
+    assert!(words.contains("Put listings back on sale") && !words.contains("Take anything that sold"), "{words}");
+    assert!(words.contains("downloading a file doesn't pause your listings"), "{words}");
+    // Nothing paused, nothing offered.
+    let (_, _, html) = pilot.send(read("conn_idle", "channeler")).await;
+    assert!(!html.contains("resume-listings") && !page(&html).contains("still paused"), "{html}");
+
+    // A reader is told, but has no button, and cannot post it.
+    let (_, _, html) = pilot.send(read("conn_left_paused", "channel_reader")).await;
+    assert!(page(&html).contains("Some listings are still paused") && !html.contains("resume-listings"), "{html}");
+    let (status, _, _) = pilot.send(resume("conn_left_paused", "channel_reader")).await;
+    assert_eq!((status, resumed()), (StatusCode::FORBIDDEN, 0));
+
+    // All back: the connection again. Some still paused: the page says so and offers it again.
+    let (status, headers, _) = pilot.send(resume("conn_left_paused", "channeler")).await;
+    assert_eq!((status, resumed()), (StatusCode::SEE_OTHER, 1));
+    assert_eq!(headers[header::LOCATION], "/account/channels/conn_left_paused");
+    let (status, _, html) = pilot.send(resume("conn_stuck_paused", "channeler")).await;
+    assert_eq!((status, resumed()), (StatusCode::CONFLICT, 2), "{html}");
+    let words = page(manual_fold(&html).2);
+    assert!(words.contains("We couldn't put every listing back on sale Wait a moment, then try again."), "{words}");
+    assert!(html.contains(r#"value="resume-listings""#), "{html}");
+
+    // A file whose listings could not all be paused is not offered until they are.
+    let (_, _, html) = pilot.send(read("conn_recovery", "channeler")).await;
+    let (head, unfolded, folded, _) = manual_fold(&html);
+    assert_eq!((text(head).as_str(), unfolded), ("Manual TCGplayer sync Needs a check", true), "{head}");
+    let words = page(folded);
+    assert!(words.contains("We couldn't pause every listing in this file Finish pausing them"), "{words}");
+    assert!(folded.contains(r#"value="retry-clamp""#) && !folded.contains(r#"value="download""#), "{folded}");
+    assert!(!words.contains("clamp"), "{words}");
 }
 
 #[tokio::test]

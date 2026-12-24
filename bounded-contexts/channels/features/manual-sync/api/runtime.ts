@@ -9,7 +9,13 @@ import type { TcgplayerCsvServices } from "../../tcgplayer-csv/api/runtime";
 import type { ConnectorFeedServices } from "../../connector-feed/api/runtime";
 import { resolveChannelInboundCoverage } from "../domain/inbound-coverage";
 import { planStagedImportBatches } from "../../tcgplayer-csv/domain/composition";
-import type { ChannelSyncRun, StagedImportBatch, TcgplayerImportSummary } from "../../tcgplayer-csv/domain/contracts";
+import {
+  channelSyncRunTerminalStates,
+  type ChannelSyncRun,
+  type StagedImportBatch,
+  type TcgplayerImportSummary,
+} from "../../tcgplayer-csv/domain/contracts";
+import { isChannelSyncRunTerminalState } from "../../tcgplayer-csv/domain/lifecycle";
 import { tcgplayerStagedImportPolicy } from "../../tcgplayer-csv/domain/policy";
 import {
   ManualSyncError,
@@ -90,6 +96,13 @@ export interface ManualSyncServices {
     }>,
     context: EventStoreContext,
   ): Promise<ChannelSyncRun>;
+  /** Puts back on sale what ended runs of this connection still hold paused. */
+  resumeListings(
+    input: Readonly<{ accountId: string; connectionId: string }>,
+    context: EventStoreContext,
+  ): Promise<ManualSyncPanel>;
+  /** One worker pass over ended runs whose connector is reporting again, so other channels' sales reach Chase Sets. */
+  resumeEndedRuns(context: (accountId: string) => EventStoreContext): Promise<number>;
 }
 
 export function createManualSyncRuntime(dependencies: ManualSyncRuntimeDependencies): ManualSyncServices {
@@ -149,7 +162,7 @@ export function createManualSyncRuntime(dependencies: ManualSyncRuntimeDependenc
     claimAndDownload: async (input, context) => {
       const { run } = await authorizeRun(input);
       assertManualRunAction(run, input.expectedRevision, "composed");
-      await engageRunClamp(dependencies, input, run, context);
+      await pauseRunListings(dependencies, input, run, context);
       const header = await readRunHeader(dependencies.db, run.runId);
       const batch = planStagedImportBatches({
         runId: run.runId,
@@ -158,30 +171,30 @@ export function createManualSyncRuntime(dependencies: ManualSyncRuntimeDependenc
         members: run.members,
       })[0];
       if (!batch) throw new ManualSyncError("invalid-action", "The run has no composed Staged rows.");
-      const claimed = await dependencies.tcgplayerCsv.claimRun(
-        { runId: run.runId, expectedRevision: input.expectedRevision },
-        context,
-      );
+      const claimed = await dependencies.tcgplayerCsv
+        .claimRun({ runId: run.runId, expectedRevision: input.expectedRevision }, context)
+        .catch(async (error: unknown) => {
+          // The run may have ended while its listings were being paused.
+          await offerListingsBack(dependencies, input, context);
+          throw error;
+        });
       return { run: claimed, batch, fileName: `tcgplayer-staged-${run.runId}.csv` };
     },
     retryClamp: async (input, context) => {
       const { connection, run } = await authorizeRun(input);
       assertManualRunAction(run, input.expectedRevision, "composed");
-      await engageRunClamp(dependencies, input, run, context);
+      await pauseRunListings(dependencies, input, run, context);
       return buildPanel(dependencies, input.accountId, connection, run, now());
     },
     release: async (input, context) => {
       const { run } = await authorizeRun(input);
       assertManualRunAction(run, input.expectedRevision, "claimed");
       if (run.uploadAttemptedAt !== null) throw new ManualSyncError("invalid-action");
-      const clamp = requireClamp(dependencies.marketplaceClamp);
       const released = await dependencies.tcgplayerCsv.releaseRun(
         { runId: input.runId, expectedRevision: input.expectedRevision },
         context,
       );
-      const recovery = await clamp.recover(clampInput(input, run), context);
-      await recordClampRecoveryStatus(dependencies.db, input, released.revision, run.members.length, recovery);
-      if (recovery.kind === "recovery") throw new ManualSyncError("inbound-clamp-recovery");
+      await offerListingsBack(dependencies, input, context);
       return released;
     },
     recordUploadAttempt: async (input, context) => {
@@ -201,14 +214,11 @@ export function createManualSyncRuntime(dependencies: ManualSyncRuntimeDependenc
       const { run } = await authorizeRun(input);
       assertManualRunAction(run, input.expectedRevision, "claimed");
       if (run.uploadAttemptedAt !== null) throw new ManualSyncError("invalid-action");
-      const clamp = requireClamp(dependencies.marketplaceClamp);
       const cancelled = await dependencies.tcgplayerCsv.recordValidationCancellation(
         { runId: input.runId, expectedRevision: input.expectedRevision },
         context,
       );
-      const recovery = await clamp.recover(clampInput(input, run), context);
-      await recordClampRecoveryStatus(dependencies.db, input, cancelled.revision, run.members.length, recovery);
-      if (recovery.kind === "recovery") throw new ManualSyncError("inbound-clamp-recovery");
+      await offerListingsBack(dependencies, input, context);
       return cancelled;
     },
     ingest: async (input) => {
@@ -263,21 +273,111 @@ export function createManualSyncRuntime(dependencies: ManualSyncRuntimeDependenc
         context,
       );
     },
+    resumeListings: async (input, context) => {
+      const connection = await dependencies.connections.getConnection({
+        accountId: input.accountId,
+        connectionId: input.connectionId,
+      });
+      if (!connection) throw new ManualSyncError("connection-not-found");
+      const ended = await dependencies.db.query<{ run_id: string }>(
+        `SELECT held.run_id ${endedRunsHoldingListingsSql} ORDER BY held.run_id`,
+        [input.accountId, input.connectionId, channelSyncRunTerminalStates],
+      );
+      for (const row of ended.rows) await offerListingsBack(dependencies, { ...input, runId: row.run_id }, context);
+      const run = await readLatestRun(dependencies.db, dependencies.tcgplayerCsv, input.connectionId);
+      return buildPanel(dependencies, input.accountId, connection, run, now());
+    },
+    resumeEndedRuns: async (context) => {
+      // The worker holds no seller grant, so an extension that checked in on time is its proof of inbound coverage.
+      const due = await dependencies.db.query<{ run_id: string; connection_id: string; account_id: string }>(
+        `SELECT held.run_id,held.connection_id,held.account_id
+           FROM channels_manual_sync_clamp_status AS held
+           JOIN channel_sync_runs AS run ON run.run_id=held.run_id
+           JOIN channel_connections AS connection ON connection.connection_id=held.connection_id
+            AND connection.status IN ('active','paused')
+           JOIN channel_connector_pairings AS pairing ON pairing.connection_id=held.connection_id
+            AND pairing.state='paired'
+           JOIN channel_connector_liveness_authority AS seen ON seen.connection_id=held.connection_id
+            AND seen.live_pairing_id=pairing.pairing_id AND seen.heartbeat_due_at > $2::timestamptz
+          WHERE held.state<>'released' AND run.state = ANY($1::text[])
+          ORDER BY held.updated_at,held.run_id LIMIT 20`,
+        [channelSyncRunTerminalStates, now()],
+      );
+      const failures: unknown[] = [];
+      let resumed = 0;
+      for (const row of due.rows)
+        try {
+          const input = { accountId: row.account_id, connectionId: row.connection_id, runId: row.run_id };
+          if (await putListingsBack(dependencies, input, context(row.account_id))) resumed += 1;
+        } catch (error) {
+          // It goes to the back of the line, so it never keeps the others waiting.
+          await dependencies.db.query("UPDATE channels_manual_sync_clamp_status SET updated_at=now() WHERE run_id=$1", [
+            row.run_id,
+          ]);
+          failures.push(error);
+        }
+      if (failures.length) throw failures[0];
+      return resumed;
+    },
   };
 }
+
+/** $1 account, $2 connection, $3 the states in which a run has ended. */
+const endedRunsHoldingListingsSql = `FROM channels_manual_sync_clamp_status AS held
+           JOIN channel_sync_runs AS run ON run.run_id=held.run_id
+          WHERE held.account_id=$1 AND held.connection_id=$2 AND held.state<>'released'
+            AND run.state = ANY($3::text[])`;
 
 function requireClamp(capability: MarketplaceChannelInboundClampCapability) {
   if (capability.kind !== "available") throw new ManualSyncError("inbound-clamp-recovery");
   return capability.port;
 }
 
-function clampInput(input: Readonly<{ accountId: string; connectionId: string; runId: string }>, run: ChannelSyncRun) {
-  return {
-    accountId: input.accountId,
-    connectionId: input.connectionId,
-    runId: input.runId,
-    listingIds: run.members.map((member) => member.listingId),
-  };
+/**
+ * Puts an ended run's listings back on sale and reports whether none are left. A run that never paused anything, or
+ * has not ended, is left alone: another tab may have just claimed it.
+ */
+async function putListingsBack(
+  dependencies: ManualSyncRuntimeDependencies,
+  input: Readonly<{ accountId: string; connectionId: string; runId: string }>,
+  context: EventStoreContext,
+): Promise<boolean> {
+  const run = await dependencies.tcgplayerCsv.readRun(input.runId);
+  if (!run || !isChannelSyncRunTerminalState(run.state)) return false;
+  const paused = await dependencies.db.query(
+    "SELECT 1 FROM channels_manual_sync_clamp_status WHERE run_id=$1 AND connection_id=$2 AND account_id=$3",
+    [input.runId, input.connectionId, input.accountId],
+  );
+  if (paused.rows.length === 0) return false;
+  const recovery = await requireClamp(dependencies.marketplaceClamp).recover(
+    {
+      accountId: input.accountId,
+      connectionId: input.connectionId,
+      runId: input.runId,
+      listingIds: run.members.map((member) => member.listingId),
+    },
+    context,
+  );
+  await dependencies.db.query(
+    `UPDATE channels_manual_sync_clamp_status
+        SET state=$4,run_revision=$5,requested_listing_count=$6,affected_listing_count=$7,updated_at=now()
+      WHERE run_id=$1 AND connection_id=$2 AND account_id=$3 AND run_revision <= $5`,
+    [
+      input.runId,
+      input.connectionId,
+      input.accountId,
+      recovery.heldListingCount === 0 ? "released" : "engaged",
+      run.revision,
+      run.members.length,
+      recovery.examinedListingCount,
+    ],
+  );
+  return recovery.heldListingCount === 0;
+}
+
+/** The run has already ended, so a failure here is not the action's. What is still paused stays on record to retry. */
+async function offerListingsBack(...args: Parameters<typeof putListingsBack>): Promise<void> {
+  await putListingsBack(...args).catch(() => false);
 }
 
 async function readLatestRun(
@@ -300,21 +400,28 @@ async function buildPanel(
   currentAt: string,
 ): Promise<ManualSyncPanel> {
   const input = { accountId, connectionId: connection.connectionId };
-  const authority = await dependencies.connectorFeed.readAuthority(input).catch(() => {
-    throw new ManualSyncError("manual-sync-unavailable");
-  });
-  const inboundCoverage = resolveChannelInboundCoverage(authority, input);
-  const [attentionReason, verificationCandidate, holds] = await Promise.all([
+  const inboundCoverage = await readInboundCoverage(dependencies, input);
+  const [attentionReason, verificationCandidate, holds, held] = await Promise.all([
     run ? readAttentionReason(dependencies.db, run) : null,
     run ? readVerificationCandidate(dependencies.db, run) : null,
-    readSellerHolds(dependencies.db, { accountId, connectionId: connection.connectionId }),
+    readSellerHolds(dependencies.db, input),
+    dependencies.db.query(`SELECT 1 ${endedRunsHoldingListingsSql} LIMIT 1`, [
+      accountId,
+      connection.connectionId,
+      channelSyncRunTerminalStates,
+    ]),
   ]);
   const available = connection.providerKey === "tcgplayer" && connection.status === "active";
+  const listingsPaused = held.rows.length > 0;
   return {
     connection,
     inboundCoverage,
     run,
-    actions: available ? resolveManualSyncActions(run, attentionReason) : [],
+    actions: [
+      ...(available ? resolveManualSyncActions(run, attentionReason) : []),
+      ...(listingsPaused ? (["resume-listings"] as const) : []),
+    ],
+    listingsPaused,
     leaseCountdownMs: run ? Math.max(0, Date.parse(run.leaseExpiresAt) - Date.parse(currentAt)) : null,
     requestedListingCount: run?.members.length ?? 0,
     composedListingCount: run?.members.filter((member) => member.memberKind === "composed").length ?? 0,
@@ -322,6 +429,16 @@ async function buildPanel(
     verificationCandidate,
     stagedStatus: deriveSellerStagedStatus(run, holds, tcgplayerSellerPortalUrl),
   };
+}
+
+async function readInboundCoverage(
+  dependencies: ManualSyncRuntimeDependencies,
+  input: Readonly<{ accountId: string; connectionId: string }>,
+) {
+  const authority = await dependencies.connectorFeed.readAuthority(input).catch(() => {
+    throw new ManualSyncError("manual-sync-unavailable");
+  });
+  return resolveChannelInboundCoverage(authority, input);
 }
 
 async function readVerificationCandidate(
@@ -358,7 +475,11 @@ function instant(value: string | Date): string {
   return value instanceof Date ? value.toISOString() : value;
 }
 
-async function engageRunClamp(
+/**
+ * While TCGplayer's sales cannot reach Chase Sets, the file's listings are paused here so the same card cannot sell
+ * twice. With a working extension the sales arrive on their own and nothing is paused.
+ */
+async function pauseRunListings(
   dependencies: ManualSyncRuntimeDependencies,
   input: Readonly<{ accountId: string; connectionId: string; runId: string }>,
   run: ChannelSyncRun,
@@ -369,24 +490,35 @@ async function engageRunClamp(
   if (listingIds.length < 1 || new Set(listingIds).size !== listingIds.length) {
     throw new ManualSyncError("invalid-action", "Channel Sync Run listing membership is not exact and unique.");
   }
+  const { accountId, connectionId } = input;
+  if ((await readInboundCoverage(dependencies, { accountId, connectionId })).state === "live") {
+    // An earlier attempt that paused only some listings needs no retry. They go back on sale when the run ends.
+    await dependencies.db.query(
+      "UPDATE channels_manual_sync_clamp_status SET state='engaged',updated_at=now() WHERE run_id=$1 AND state='recovery'",
+      [input.runId],
+    );
+    return;
+  }
   const clamp = requireClamp(dependencies.marketplaceClamp);
-  const result = await clamp.engage(
-    { accountId: input.accountId, connectionId: input.connectionId, runId: input.runId, listingIds },
-    context,
-  );
+  // On record first, so a pause that outlives this request can still be found and undone.
+  await recordClampStatus(dependencies.db, input, run.revision, {
+    kind: "engaged",
+    requestedListingCount: listingIds.length,
+    affectedListingCount: 0,
+  });
+  const result = await clamp.engage({ accountId, connectionId, runId: input.runId, listingIds }, context);
   await recordClampStatus(dependencies.db, input, run.revision, result);
   if (result.kind !== "engaged") throw new ManualSyncError("inbound-clamp-recovery");
 }
 
 async function readAttentionReason(db: PgQueryable, run: ChannelSyncRun) {
+  if (run.state === "application-unknown") return "unknown" as const;
+  if (run.state !== "composed") return null;
   const result = await db.query<{ state: string }>(
     "SELECT state FROM channels_manual_sync_clamp_status WHERE run_id=$1",
     [run.runId],
   );
-  if (result.rows[0]?.state === "recovery") return "recovery" as const;
-  if (run.state === "application-unknown") return "unknown" as const;
-  if (run.state === "composed") return "ready" as const;
-  return null;
+  return result.rows[0]?.state === "recovery" ? ("recovery" as const) : ("ready" as const);
 }
 
 async function readRunHeader(db: PgQueryable, runId: string): Promise<readonly string[]> {
@@ -427,36 +559,6 @@ async function recordClampStatus(
       clamp.kind,
       clamp.requestedListingCount,
       clamp.affectedListingCount,
-    ],
-  );
-}
-
-async function recordClampRecoveryStatus(
-  db: PgQueryable,
-  input: Readonly<{ accountId: string; connectionId: string; runId: string }>,
-  runRevision: number,
-  requestedListingCount: number,
-  recovery: Readonly<{
-    kind: "released" | "recovery";
-    examinedListingCount: number;
-    releasedListingCount: number;
-    retainedListingCount: number;
-    recoveryListingCount: number;
-  }>,
-) {
-  await db.query(
-    `UPDATE channels_manual_sync_clamp_status
-        SET state=$4,run_revision=$5,requested_listing_count=$6,
-            affected_listing_count=$7,updated_at=now()
-      WHERE run_id=$1 AND connection_id=$2 AND account_id=$3 AND run_revision <= $5`,
-    [
-      input.runId,
-      input.connectionId,
-      input.accountId,
-      recovery.kind,
-      runRevision,
-      requestedListingCount,
-      recovery.examinedListingCount,
     ],
   );
 }

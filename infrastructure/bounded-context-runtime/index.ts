@@ -99,6 +99,7 @@ export type {
   ProjectionReplaySummary,
   RefreshedContextProjectionGroupStatus,
 } from "./projection-groups";
+export { createProjectionDrainMemory, type ProjectionDrainMemory } from "./projection-drain-memory";
 export {
   cleanupRuntimeProjectionGenerations,
   getProjectionGroup,

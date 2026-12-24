@@ -168,6 +168,64 @@ describe("marketplace-channel-inbound-clamp keyed pause and release convergence"
     expect(world.listings.publishListing).not.toHaveBeenCalled();
   });
 
+  it("puts back a pause that landed before a crash recorded it", async () => {
+    const world = clampWorld();
+    const runtime = createMarketplaceChannelInboundClampRuntime(world.pool as never, world.listings as never);
+    world.crashOn("SET state='engaged'");
+    await expect(runtime.engage(input(), context)).rejects.toThrow("synthetic crash");
+    world.restart();
+
+    await expect(runtime.recover(input(), context)).resolves.toMatchObject({
+      kind: "released",
+      releasedListingCount: 1,
+      heldListingCount: 0,
+    });
+    expect(world.stream).toMatchObject({ version: 3, status: "active" });
+    expect(world.writes.map((write) => write.split(":")[0])).toEqual(["pause@1", "publish@2"]);
+  });
+
+  it("lets go of a pause that never landed without touching the Listing", async () => {
+    const world = clampWorld();
+    const runtime = createMarketplaceChannelInboundClampRuntime(world.pool as never, world.listings as never);
+    world.crashOn("pauseListing");
+    await expect(runtime.engage(input(), context)).rejects.toThrow("synthetic crash");
+    world.restart();
+
+    await expect(runtime.recover(input(), context)).resolves.toMatchObject({ kind: "released", heldListingCount: 0 });
+    expect(world.clamp()).toMatchObject({ state: "released" });
+    expect(world.writes).toEqual([]);
+
+    // The pause was only slow: once it lands, the run owns it again and can put it back.
+    await expect(runtime.engage(input(), context)).resolves.toMatchObject({ kind: "engaged" });
+    await expect(runtime.recover(input(), context)).resolves.toMatchObject({ kind: "released", heldListingCount: 0 });
+    expect(world.stream).toMatchObject({ status: "active" });
+  });
+
+  it("never publishes over another writer's dark pause that took the pending attempt's place", async () => {
+    const world = clampWorld();
+    const runtime = createMarketplaceChannelInboundClampRuntime(world.pool as never, world.listings as never);
+    world.crashOn("pauseListing");
+    await expect(runtime.engage(input(), context)).rejects.toThrow("synthetic crash");
+    world.restart();
+    world.foreignPause();
+
+    await expect(runtime.recover(input(), context)).resolves.toMatchObject({ kind: "released", heldListingCount: 0 });
+    expect(world.writes).toEqual(["foreign-pause@1"]);
+    expect(world.listings.publishListing).not.toHaveBeenCalled();
+  });
+
+  it("keeps a pause it cannot prove yet for a later recovery", async () => {
+    const world = clampWorld();
+    const runtime = createMarketplaceChannelInboundClampRuntime(world.pool as never, world.listings as never);
+    world.loseResponse("pause");
+    await runtime.engage(input(), context);
+
+    await expect(runtime.recover(input(), context)).resolves.toMatchObject({ kind: "recovery", heldListingCount: 1 });
+    world.restoreReceipts();
+    await expect(runtime.recover(input(), context)).resolves.toMatchObject({ kind: "released", heldListingCount: 0 });
+    expect(world.stream).toMatchObject({ status: "active" });
+  });
+
   it("resumes a release that published before the crash from its receipt and never publishes twice", async () => {
     const world = clampWorld();
     const runtime = createMarketplaceChannelInboundClampRuntime(world.pool as never, world.listings as never);
@@ -304,7 +362,8 @@ function clampWorld() {
       return { rows: [], rowCount: 1 };
     }
     if (sql.includes("SET state='engaged'")) {
-      if (row?.state !== "pending" || row.observed !== parameters[5]) return { rows: [], rowCount: 0 };
+      if (!row || !["pending", "released"].includes(row.state) || row.observed !== parameters[5])
+        return { rows: [], rowCount: 0 };
       row = { ...row, state: "engaged", paused: Number(parameters[4]) };
       return { rows: [], rowCount: 1 };
     }
@@ -312,6 +371,11 @@ function clampWorld() {
       if (!row || row.state === "released" || (row.observed !== parameters[4] && row.paused !== parameters[4]))
         return { rows: [], rowCount: 0 };
       row = { ...row, state: "recovery", paused: null };
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes("SET state='released', updated_at")) {
+      if (row?.state !== "pending" || row.observed !== parameters[4]) return { rows: [], rowCount: 0 };
+      row = { ...row, state: "released" };
       return { rows: [], rowCount: 1 };
     }
     if (sql.includes("SET state='released'")) {
@@ -323,11 +387,23 @@ function clampWorld() {
       const owned = row?.state === "engaged" && row.paused === stream.version;
       return { rows: [{ covered: 1, unowned: owned ? 0 : 1 }] };
     }
-    if (sql.includes("SELECT listing_id,paused_stream_version")) {
-      return { rows: row?.state === "engaged" ? [{ listing_id: LISTING, paused_stream_version: row.paused }] : [] };
+    if (sql.includes("SELECT listing_id,observed_stream_version,paused_stream_version")) {
+      const held = row?.state === "engaged" || row?.state === "pending";
+      return {
+        rows: held
+          ? [{ listing_id: LISTING, observed_stream_version: row!.observed, paused_stream_version: row!.paused }]
+          : [],
+      };
     }
     if (sql.includes("SELECT count(*) AS unresolved"))
-      return { rows: [{ unresolved: row && row.state !== "released" ? 1 : 0 }] };
+      return {
+        rows: [
+          {
+            unresolved: row && row.state !== "released" ? 1 : 0,
+            held: row && ["pending", "engaged"].includes(row.state) ? 1 : 0,
+          },
+        ],
+      };
     if (sql.includes("NOT (owner.connection_id=$3 AND owner.run_id=$4)")) return { rows: [] };
     throw new Error(`Unexpected clamp query: ${sql}`);
   });

@@ -48,9 +48,41 @@ describeDb("settlement payout summary SQL", () => {
 
   // Two payouts in one millisecond whose IDs sort against their times: only the
   // stored timestamp, not the millisecond text the rows carry, orders them.
-  async function insertSameMillisecondPair() {
-    await insertPayout("pyt_z_older", "acct-1", "failed", "2026-10-29T02:00:00.123100Z");
-    await insertPayout("pyt_a_newer", "acct-1", "failed", "2026-10-29T02:00:00.123400Z");
+  async function insertSameMillisecondPair(status = "failed") {
+    await insertPayout("pyt_z_older", "acct-1", status, "2026-10-29T02:00:00.123100Z");
+    await insertPayout("pyt_a_newer", "acct-1", status, "2026-10-29T02:00:00.123400Z");
+  }
+
+  async function insertWalletEntry(payoutId: string, direction: "debit" | "credit") {
+    await pool.query(
+      `INSERT INTO settlement_wallet_pages (
+         account_id, currency_code, pending_balance_amount, available_balance_amount,
+         total_credited_amount, total_debited_amount
+       ) VALUES ('acct-1', 'usd', 0, 0, 0, 0)
+       ON CONFLICT (account_id) DO NOTHING`,
+    );
+    await pool.query(
+      `INSERT INTO settlement_ledger_entry_pages (
+         ledger_entry_id, account_id, kind, direction, amount, currency_code, funds_status,
+         payout_id, posted_at, updated_at
+       ) VALUES ($1, 'acct-1', $2, $3, 10.00, 'usd', 'available', $4, NOW(), NOW())`,
+      [`led_${direction}_${payoutId}`, direction === "debit" ? "payout" : "payout-reversal", direction, payoutId],
+    );
+  }
+
+  async function insertProviderOperation(
+    payoutId: string,
+    operationKind: string,
+    status: "succeeded" | "failed",
+    providerObjectReference: string | null,
+  ) {
+    await pool.query(
+      `INSERT INTO settlement_provider_operations (
+         operation_key, provider_name, operation_kind, account_id, payout_id, idempotency_key,
+         status, provider_object_reference, created_at, updated_at
+       ) VALUES ($1, 'fake', $2, 'acct-1', $3, $1, $4, $5, NOW(), NOW())`,
+      [`${payoutId}:${operationKind}`, operationKind, payoutId, status, providerObjectReference],
+    );
   }
 
   it("lists payouts in one millisecond latest first, page by page", async () => {
@@ -74,7 +106,7 @@ describeDb("settlement payout summary SQL", () => {
   });
 
   it("reconciles payouts in one millisecond oldest first, with or without a claim", async () => {
-    await insertSameMillisecondPair();
+    await insertSameMillisecondPair("in-transit");
 
     const unclaimed = await listPayoutsNeedingReconciliation(pool, { accountId: "acct-1", limit: 1 });
     expect(unclaimed.map((row) => row.payout_id)).toEqual(["pyt_z_older"]);
@@ -89,6 +121,39 @@ describeDb("settlement payout summary SQL", () => {
       ["2026-10-29T02:00:00.123Z", null],
       ["2026-10-29T02:00:00.123Z", null],
     ]);
+  });
+
+  it("reconciles a failed payout only while its money is unaccounted for, after payouts that can still move", async () => {
+    // The wallet still holds this one's debit.
+    await insertPayout("held", "acct-1", "failed", "2026-10-29T01:00:00.000Z");
+    await insertWalletEntry("held", "debit");
+    // Credited, and nothing was ever sent.
+    await insertPayout("settled", "acct-1", "failed", "2026-10-29T02:00:00.000Z");
+    await insertWalletEntry("settled", "debit");
+    await insertWalletEntry("settled", "credit");
+    await insertProviderOperation("settled", "platform-transfer-create", "failed", null);
+    // Credited, but its transfer was not returned.
+    await insertPayout("unreturned", "acct-1", "failed", "2026-10-29T03:00:00.000Z");
+    await insertWalletEntry("unreturned", "debit");
+    await insertWalletEntry("unreturned", "credit");
+    await insertProviderOperation("unreturned", "platform-transfer-create", "succeeded", "tr_unreturned");
+    await insertProviderOperation("unreturned", "platform-transfer-reversal", "failed", null);
+    // Credited, and its transfer was returned.
+    await insertPayout("returned", "acct-1", "failed", "2026-10-29T04:00:00.000Z");
+    await insertWalletEntry("returned", "debit");
+    await insertWalletEntry("returned", "credit");
+    await insertProviderOperation("returned", "platform-transfer-create", "succeeded", "tr_returned");
+    await insertProviderOperation("returned", "platform-transfer-reversal", "succeeded", "trr_returned");
+    await insertPayout("moving", "acct-1", "in-transit", "2026-10-29T05:00:00.000Z");
+
+    const unclaimed = await listPayoutsNeedingReconciliation(pool, { accountId: "acct-1" });
+    expect(unclaimed.map((row) => row.payout_id)).toEqual(["moving", "held", "unreturned"]);
+
+    const claimed = await listPayoutsNeedingReconciliation(pool, {
+      accountId: "acct-1",
+      claimOwnerId: "worker-failed-payouts",
+    });
+    expect(claimed.map((row) => row.payout_id)).toEqual(["moving", "held", "unreturned"]);
   });
 
   it("keeps the summary account-scoped", async () => {

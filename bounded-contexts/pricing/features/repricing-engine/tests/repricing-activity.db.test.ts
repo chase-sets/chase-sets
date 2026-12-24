@@ -183,6 +183,12 @@ describeDb("repricing activity and attention", () => {
     await seed("account-a", "policy-a", "yesterday", { skip: "budget-exhausted", at: "2026-09-15T23:59:59.999Z" });
     await seed("account-a", "policy-a", "tomorrow", { skip: "budget-exhausted", at: "2026-09-17T00:00:00.000Z" });
     await seed("account-a", "policy-a", "expired-freeze", { frozen: now });
+    await seed("account-a", "policy-a", "asked", { skip: "terminal-notify-only", at: "2026-09-15T12:00:00.001Z" });
+    await seed("account-a", "policy-a", "asked-long-ago", {
+      skip: "terminal-notify-only",
+      at: "2026-09-15T12:00:00.000Z",
+    });
+    await seed("account-b", "foreign", "foreign-asked", { skip: "terminal-notify-only" });
     await seed("account-b", "foreign", "foreign", { floor: true, at: "2026-01-01T00:00:00.000Z", frozen: freeze });
     await pause("old-floor", "policy-a");
     await pause("new-floor", "policy-a", true);
@@ -198,11 +204,12 @@ describeDb("repricing activity and attention", () => {
     const query = vi.spyOn(db, "query");
     try {
       const result = await getRepricingAttentionSummary(db, { accountId: "account-a", now, floorBindingAlertDays: 7 });
-      expect(query).toHaveBeenCalledTimes(5);
+      expect(query).toHaveBeenCalledTimes(6);
       expect(query.mock.calls.some(([sql]) => sql.includes("product_round_cooldowns"))).toBe(false);
       expect(result).toEqual({
         floorBinding: 1,
         pausedForMissingInput: 1,
+        notifyRequested: 1,
         budgetExhaustedToday: [{ policyId: "policy-a", count: 1 }],
         haltEngaged: true,
         frozenProducts: [
@@ -228,6 +235,7 @@ describeDb("repricing activity and attention", () => {
     expect(await getRepricingAttentionSummary(db, { accountId: "absent", now, floorBindingAlertDays: 7 })).toEqual({
       floorBinding: 0,
       pausedForMissingInput: 0,
+      notifyRequested: 0,
       budgetExhaustedToday: [],
       haltEngaged: false,
       frozenProducts: [],
