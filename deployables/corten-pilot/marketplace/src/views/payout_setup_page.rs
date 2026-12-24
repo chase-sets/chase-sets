@@ -12,6 +12,7 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
+use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
 
 use crate::{
     api::{PayoutReadiness, RequirementGroup},
@@ -32,12 +33,12 @@ fn date_time(t: MoneyMsg, at: &str) -> String {
 }
 
 /// The setup's status as a badge and a headline (`statusLabel`, `statusTone`, `statusHeadline`).
-fn status(t: MoneyMsg, status: &str) -> (&'static str, &'static str, &'static str) {
+fn status(t: MoneyMsg, status: &str) -> (&'static str, BadgeTone, &'static str) {
     match status {
-        "ready" => (t.setup_ready(), "success", t.setup_payout_setup_is_ready()),
-        "restricted" => (t.setup_needs_attention(), "danger", t.setup_payout_setup_needs_attention()),
-        "not-started" => (t.setup_not_started(), "neutral", t.setup_start_payout_setup()),
-        _ => (t.setup_in_progress(), "warning", t.setup_finish_payout_setup()),
+        "ready" => (t.setup_ready(), BadgeTone::Success, t.setup_payout_setup_is_ready()),
+        "restricted" => (t.setup_needs_attention(), BadgeTone::Destructive, t.setup_payout_setup_needs_attention()),
+        "not-started" => (t.setup_not_started(), BadgeTone::Neutral, t.setup_start_payout_setup()),
+        _ => (t.setup_in_progress(), BadgeTone::Warning, t.setup_finish_payout_setup()),
     }
 }
 
@@ -63,12 +64,12 @@ fn state(t: MoneyMsg, value: &str) -> String {
 }
 
 /// A step's badge (`progressLabel`, `progressTone`).
-fn step(t: MoneyMsg, status: &str) -> (&'static str, &'static str) {
+fn step(t: MoneyMsg, status: &str) -> (&'static str, BadgeTone) {
     match status {
-        "ready" => (t.setup_panel_ready_3(), "success"),
-        "needs-attention" => (t.setup_panel_needs_attention_3(), "warning"),
-        "pending" => (t.setup_panel_in_review(), "accent"),
-        _ => (t.setup_panel_not_started_3(), "neutral"),
+        "ready" => (t.setup_panel_ready_3(), BadgeTone::Success),
+        "needs-attention" => (t.setup_panel_needs_attention_3(), BadgeTone::Warning),
+        "pending" => (t.setup_panel_in_review(), BadgeTone::Primary),
+        _ => (t.setup_panel_not_started_3(), BadgeTone::Neutral),
     }
 }
 
@@ -154,7 +155,7 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, screen: &'a SetupScreen) -> impl Render 
             <h2 id="payout-status-title" class={PartTitle}>{t.setup_current_status()}</h2>
             <div class={Card}>
                 <div class={Tight}>
-                    <p><span class={Badge} data-tone={tone}>{label}</span></p>
+                    <p><span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{label}</span></p>
                     <p class={Strong}>{headline}</p>
                     <p class={Muted}>{provider_description}</p>
                 </div>
@@ -251,7 +252,7 @@ fn Panel<'a>(t: MoneyMsg, readiness: &'a PayoutReadiness, screen: &'a SetupScree
     ];
     html! {
         <div class={Tight}>
-            <p><span class={Badge} data-tone={tone}>{label}</span></p>
+            <p><span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{label}</span></p>
             <p class={Strong}>{title}</p>
             <p class={Muted}>{description}</p>
             <p class={Muted}>{t.setup_panel_last_checked()}{&checked}</p>
@@ -276,7 +277,7 @@ fn Panel<'a>(t: MoneyMsg, readiness: &'a PayoutReadiness, screen: &'a SetupScree
         <ol class={Steps}>
             for s in &screen.progress.steps {
                 <li class={Step}>
-                    <p><span class={Badge} data-tone={step(t, &s.status).1}>{step(t, &s.status).0}</span></p>
+                    <p><span class={Badge { tone: step(t, &s.status).1, emphasis: BadgeEmphasis::Soft }}>{step(t, &s.status).0}</span></p>
                     <p class={Strong}>{&s.label}</p>
                     <p class={Muted}>{&s.detail}</p>
                 </li>

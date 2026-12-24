@@ -11,6 +11,7 @@ use platform::{
     surface::Surface,
     theme,
     ui::{
+        badge::Badge,
         button::{Button, ButtonSize, ButtonVariant},
         empty_state::EmptyState,
         recovery_state::RecoveryState,
@@ -183,7 +184,8 @@ pub use team_page::TeamPage;
 pub use turnaround_page::TurnaroundPage;
 
 /// Every component with a stylesheet or a script that pages in both areas render, tokens first.
-/// The kit's `Stack` is most screens' columns, so it is here rather than in each area's list.
+/// The kit's `Stack` is most screens' columns and its `Badge` is every screen's status and tag, so
+/// both are here rather than in each area's list.
 /// Any address can fail, so the error page's `RecoveryState` and its `Button` are here too.
 pub const COMPONENTS: &[Component] = &[
     theme::TOKENS,
@@ -200,6 +202,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::icon::Icon,
     platform::ui::missing_picture::MissingPicture,
     Button,
+    Badge,
     RecoveryState,
     platform::ui::orientation::OrientationRail,
     platform::ui::input::Input,
@@ -228,7 +231,6 @@ pub const INVENTORY: &[Component] = &[
     InventoryItemPage,
     ImportsPage,
     SkuReviewPage,
-    platform::ui::badge::Badge,
     crate::ledger::LedgerPage,
     listing_new_page::handlers::COMPONENT,
     corten_ui::dialog::COMPONENT,
@@ -257,8 +259,7 @@ pub const CHECKOUT: &[Component] =
 pub const CHECKOUT_START: &[Component] = &[CheckoutStartPage];
 
 /// The item page's components (`/items`): its stylesheet, the Sales tab's chart, the kit's
-/// Stats for its figures, its Segmented for the rail's side and the chart's range and its Badge
-/// for a seller's Can fulfill, corten-ui's handler that makes Add to List's dialog modal when the
+/// Stats for its figures, its Segmented for the rail's side and the chart's range, corten-ui's handler that makes Add to List's dialog modal when the
 /// server draws it open, the analytics, and checkout start's page, which a guest's Buy now draws
 /// when it cannot start (`checkout_start::buy_as_guest`).
 pub const ITEM: &[Component] = &[
@@ -269,7 +270,6 @@ pub const ITEM: &[Component] = &[
     platform::chart::TimeSeries,
     platform::ui::stats::Stats,
     platform::ui::segmented::Segmented,
-    platform::ui::badge::Badge,
     corten_ui::dialog::COMPONENT,
     item_detail::analytics::COMPONENT,
     CheckoutStartPage,
@@ -357,8 +357,7 @@ pub const SELL_LIST: &[Component] = &[SellListPage, EmptyState];
 pub const SELL_CHECKOUT: &[Component] = &[SellCheckoutPage];
 
 /// The Seller Desk home (`/account/desk`).
-pub const DESK: &[Component] =
-    &[DeskPage, platform::ui::alert::Alert, platform::ui::badge::Badge, platform::ui::stats::Stats, EmptyState];
+pub const DESK: &[Component] = &[DeskPage, platform::ui::alert::Alert, platform::ui::stats::Stats, EmptyState];
 
 /// Channel sale proceeds turnaround by currency (`/account/desk/turnaround`).
 pub const TURNAROUND: &[Component] = &[TurnaroundPage];
@@ -414,7 +413,6 @@ pub const PRICING_HEALTH: &[Component] = &[
     PricingHealthPage,
     platform::ui::accordion::Accordion,
     platform::ui::alert::Alert,
-    platform::ui::badge::Badge,
     platform::ui::dialog::Dialog,
     platform::ui::select::Select,
     platform::ui::stats::Stats,

@@ -13,6 +13,7 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
+use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
 
 use super::{account_home_page::humanized, stripe_paper::StripePaper};
 use crate::{
@@ -32,12 +33,12 @@ fn category(t: PaymentMethodsMsg, value: &str) -> &'static str {
 }
 
 /// A readiness's tone (`readinessTone`).
-fn tone(value: &str) -> &'static str {
+fn tone(value: &str) -> BadgeTone {
     match value {
-        "ready" => "success",
-        "removed" => "danger",
-        "setup-required" => "warning",
-        _ => "neutral",
+        "ready" => BadgeTone::Success,
+        "removed" => BadgeTone::Destructive,
+        "setup-required" => BadgeTone::Warning,
+        _ => BadgeTone::Neutral,
     }
 }
 
@@ -146,9 +147,9 @@ fn MethodCard<'a>(t: PaymentMethodsMsg, screen: &'a MethodsScreen, method: &'a P
     html! {
         <li class={Card} data-instrument={id}>
             <p class={Badges}>
-                <span class={Badge} data-tone={tone(&method.readiness)}>{&readiness}</span>
+                <span class={Badge { tone: tone(&method.readiness), emphasis: BadgeEmphasis::Soft }}>{&readiness}</span>
                 if method.is_default {
-                    <span class={Badge} data-tone="accent">{t.default()}</span>
+                    <span class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Soft }}>{t.default()}</span>
                 }
             </p>
             <div class={Tight}>
@@ -229,7 +230,7 @@ pub fn PaymentSetup<'a>(t: PaymentMethodsMsg, setup: &'a SetupSession) -> impl R
         <section class={Section} aria-labelledby="payment-setup-title">
             <h2 id="payment-setup-title" class={PartTitle}>{t.add_payment_method()}</h2>
             <div class={Card}>
-                <p><span class={Badge} data-tone="accent">{t.step_secure_payment()}</span></p>
+                <p><span class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Soft }}>{t.step_secure_payment()}</span></p>
                 <p>{t.manage_payment_methods()}</p>
                 match stripe {
                     Some((secret, key)) => {

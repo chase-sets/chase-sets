@@ -5,6 +5,7 @@
 //! page (`corten_ui::dialog::modal`). An address the API suggests instead is a choice in the form:
 //! two buttons that send it again, in a new attempt, with the choice.
 use corten::{form::Within, prelude::*, view::AttrValue};
+use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
 
 use crate::{
     addresses::{AddressInput, AddressScreen, Draft, Place, Said, Which},
@@ -367,7 +368,7 @@ fn AddressCard<'a>(
             <div class={CardHead}>
                 <p class={Strong}>{title}</p>
                 if address.is_default {
-                    <span class={Badge}>{t.page_default_badge()}</span>
+                    <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>{t.page_default_badge()}</span>
                 }
             </div>
             <address class={Lines}>

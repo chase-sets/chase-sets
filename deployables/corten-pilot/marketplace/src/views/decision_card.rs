@@ -1,4 +1,5 @@
 use corten::{prelude::*, view::Id};
+use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
 
 use super::{WriteForm, marketplace};
 use crate::{
@@ -101,8 +102,8 @@ pub fn DecisionCard<'a>(
     html! {
         <li class={Card} data-decision={id}>
             <div class={Badges}>
-                <span class={(Pill, Warning)}>{source(t, decision)}</span>
-                <span class={(Pill, Neutral)}>{t.queue_quantity(decision.quantity)}</span>
+                <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>{source(t, decision)}</span>
+                <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{t.queue_quantity(decision.quantity)}</span>
             </div>
             <div class={Item}>
                 <p class={Title}>{title}</p>

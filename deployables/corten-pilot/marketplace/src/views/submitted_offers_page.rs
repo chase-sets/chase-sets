@@ -14,7 +14,10 @@ use corten::{
 };
 use platform::{
     theme::gap_3,
-    ui::stack::{Gap, Stack as KitStack},
+    ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        stack::{Gap, Stack as KitStack},
+    },
 };
 
 use super::{MarketFollowing, product_options::options};
@@ -72,11 +75,11 @@ pub fn status_label(t: SubmittedOffersMsg, status: &str) -> String {
 }
 
 /// `submittedOfferStatusTone`.
-fn tone(status: &str) -> &'static str {
+fn tone(status: &str) -> BadgeTone {
     match status {
-        "submitted" => "accent",
-        "paused" => "warning",
-        _ => "neutral",
+        "submitted" => BadgeTone::Primary,
+        "paused" => BadgeTone::Warning,
+        _ => BadgeTone::Neutral,
     }
 }
 
@@ -284,7 +287,7 @@ fn OfferRow<'a>(t: SubmittedOffersMsg, p: Pilot, offer: &'a SubmittedOffer, mana
         <div class={Main}>
             <p class={Strong}>{title}</p>
             <p class={Badges}>
-                <span class={Badge} data-tone={tone(&offer.status)}>{status_label(t, &offer.status)}</span>
+                <span class={Badge { tone: tone(&offer.status), emphasis: BadgeEmphasis::Soft }}>{status_label(t, &offer.status)}</span>
             </p>
             if let Some(subtitle) = &offer.item_subtitle {
                 <p class={Hint}>{subtitle}</p>
@@ -292,7 +295,7 @@ fn OfferRow<'a>(t: SubmittedOffersMsg, p: Pilot, offer: &'a SubmittedOffer, mana
             if offer.product_summary.is_some() {
                 <p class={Tags}>
                     for option in options(offer.product_summary.as_deref()) {
-                        <span class={Tag}>{option}</span>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</span>
                     }
                 </p>
             }
@@ -563,7 +566,7 @@ pub fn SubmittedOfferPage<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a Offer
                         <p class={Strong}>{title}</p>
                         <p class={Badges}>
                             <span class={Strong}>{&price}</span>
-                            <span class={Badge} data-tone={tone(status)}>{status_label(t, status)}</span>
+                            <span class={Badge { tone: tone(status), emphasis: BadgeEmphasis::Soft }}>{status_label(t, status)}</span>
                         </p>
                         if let Some(subtitle) = &offer.item_subtitle {
                             <p class={Hint}>{subtitle}</p>
@@ -571,7 +574,7 @@ pub fn SubmittedOfferPage<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a Offer
                         if offer.product_summary.is_some() {
                             <p class={Tags}>
                                 for option in options(offer.product_summary.as_deref()) {
-                                    <span class={Tag}>{option}</span>
+                                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</span>
                                 }
                             </p>
                         }

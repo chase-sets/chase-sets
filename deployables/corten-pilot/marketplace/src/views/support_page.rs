@@ -14,6 +14,7 @@ use corten::{
     prelude::*,
 };
 use corten_ui::RequiredWhen;
+use platform::ui::badge::{Badge, BadgeEmphasis};
 
 use super::{
     order_page::display_reference,
@@ -206,7 +207,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
                 <div>
                     <dt>{t.page_overview_status()}</dt>
                     <dd>
-                        <span class={Badge} data-tone={case_status(t, &request.status, screen.viewer_role).1}>
+                        <span class={Badge { tone: case_status(t, &request.status, screen.viewer_role).1, emphasis: BadgeEmphasis::Soft }}>
                             {case_status(t, &request.status, screen.viewer_role).0}
                         </span>
                     </dd>

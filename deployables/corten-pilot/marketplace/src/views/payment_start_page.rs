@@ -7,6 +7,7 @@
 //! while the read after accepting catches up, Refresh wallet status). No script: the forms post to
 //! the page.
 use corten::{i18n::Currency, prelude::*};
+use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
 
 use super::order_page::{display_reference, status_words};
 use crate::{
@@ -316,11 +317,11 @@ fn Summary<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
 /// One method's quote: its fee, how much less than the card's it is, and the payment's total.
 #[component(css = PaymentStartPage)]
 fn Quote<'a>(t: PaymentStartMsg, quote: &'a FeeQuote) -> impl Render {
-    let tone = if quote.payment_method_category == "card" { "accent" } else { "success" };
+    let tone = if quote.payment_method_category == "card" { BadgeTone::Primary } else { BadgeTone::Success };
     let reduced = platform::money::cents(&quote.marketplace_checkout_fee_reduction_amount).is_some_and(|c| c > 0);
     html! {
         <li class={Card}>
-            <p><span class={Badge} data-tone={tone}>{method(t, &quote.payment_method_category)}</span></p>
+            <p><span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{method(t, &quote.payment_method_category)}</span></p>
             <p class={Strong}>{t.marketplace_checkout_fee_amount(&money(t, &quote.marketplace_checkout_fee_amount))}</p>
             if reduced {
                 <p class={Muted}>{t.reduction_from_card(&money(t, &quote.marketplace_checkout_fee_reduction_amount))}</p>
@@ -337,7 +338,7 @@ fn Purchase<'a>(t: PaymentStartMsg, orders: OrdersMsg, order: &'a PaymentOrder) 
         <li class={(Card, Line)}>
             <div class={Tight}>
                 <p class={Strong}>{t.purchase()}{display_reference(&order.order_id)}</p>
-                <p><span class={Badge} data-tone="accent">{status_words(orders, &order.status)}</span></p>
+                <p><span class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Soft }}>{status_words(orders, &order.status)}</span></p>
             </div>
             <div class={Tight}>
                 <p class={Muted}>{t.total()}</p>

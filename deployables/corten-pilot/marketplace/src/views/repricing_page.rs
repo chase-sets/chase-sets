@@ -17,6 +17,7 @@ use corten::{
     prelude::*,
 };
 use platform::ui::{
+    badge::{Badge, BadgeEmphasis, BadgeTone},
     stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
     visually_hidden::VisuallyHidden,
 };
@@ -149,12 +150,12 @@ fn shipping_outcome(t: RepricingMsg, row: &RepricingActivityRow, gain_currency: 
 
 /// A policy's status badge: an active policy reads Paused by halt while the halt is engaged
 /// (`repricingStatusBadge`).
-fn status(t: RepricingMsg, status: &str, halted: bool) -> (&'static str, &'static str) {
+fn status(t: RepricingMsg, status: &str, halted: bool) -> (&'static str, BadgeTone) {
     match status {
-        "active" if halted => (t.shared_status_halt_paused(), "warning"),
-        "active" => (t.shared_status_active(), "success"),
-        "paused" => (t.shared_status_paused(), "neutral"),
-        _ => (t.shared_status_deleted(), "neutral"),
+        "active" if halted => (t.shared_status_halt_paused(), BadgeTone::Warning),
+        "active" => (t.shared_status_active(), BadgeTone::Success),
+        "paused" => (t.shared_status_paused(), BadgeTone::Neutral),
+        _ => (t.shared_status_deleted(), BadgeTone::Neutral),
     }
 }
 
@@ -182,12 +183,12 @@ fn budget(t: RepricingMsg, used: u64, cap: Option<u64>) -> String {
     }
 }
 
-fn dry_run_status(t: RepricingMsg, status: &str) -> (&'static str, &'static str) {
+fn dry_run_status(t: RepricingMsg, status: &str) -> (&'static str, BadgeTone) {
     match status {
-        "queued" => (t.list_dry_runs_status_queued(), "info"),
-        "running" => (t.list_dry_runs_status_running(), "info"),
-        "completed" => (t.list_dry_runs_status_completed(), "success"),
-        _ => (t.list_dry_runs_status_failed(), "danger"),
+        "queued" => (t.list_dry_runs_status_queued(), BadgeTone::Info),
+        "running" => (t.list_dry_runs_status_running(), BadgeTone::Info),
+        "completed" => (t.list_dry_runs_status_completed(), BadgeTone::Success),
+        _ => (t.list_dry_runs_status_failed(), BadgeTone::Destructive),
     }
 }
 
@@ -481,7 +482,7 @@ fn PolicyRow<'a>(
     html! {
         <tr data-repricing-policy={id}>
             <th scope="row" data-label={t.list_column_name()}><a href={&policy_href(id)}>{name}</a></th>
-            <td data-label={t.list_column_status()}><span class={Badge} data-tone={tone}>{label}</span></td>
+            <td data-label={t.list_column_status()}><span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{label}</span></td>
             <td data-label={t.list_column_scope()}>{scope(t, policy.scope.as_ref())}</td>
             <td data-label={t.list_column_budget()}>{budget(t, policy.changes_used_today, policy.max_changes_per_day)}</td>
             if manage {
@@ -533,7 +534,7 @@ fn DryRunsPart<'a>(t: RepricingMsg, runs: &'a [RepricingDryRun]) -> impl Render 
                             <tr>
                                 <th scope="row" data-label={t.list_dry_runs_column_requested()}>{when(t, &run.requested_at)}</th>
                                 <td data-label={t.list_dry_runs_column_status()}>
-                                    <span class={Badge} data-tone={dry_run_status(t, &run.status).1}>
+                                    <span class={Badge { tone: dry_run_status(t, &run.status).1, emphasis: BadgeEmphasis::Soft }}>
                                         {dry_run_status(t, &run.status).0}
                                     </span>
                                 </td>
@@ -1369,12 +1370,12 @@ fn filter_name(t: RepricingMsg, filter: &str) -> String {
 }
 
 /// A sample's outcome tone (`outcomeTone`).
-fn outcome_tone(outcome: &str) -> &'static str {
+fn outcome_tone(outcome: &str) -> BadgeTone {
     match outcome {
-        "changed" => "success",
-        "pause-requested" => "warning",
-        "notify-only" => "info",
-        _ => "neutral",
+        "changed" => BadgeTone::Success,
+        "pause-requested" => BadgeTone::Warning,
+        "notify-only" => BadgeTone::Info,
+        _ => BadgeTone::Neutral,
     }
 }
 
@@ -1468,7 +1469,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
         <header class={Header}>
             <p class={Eyebrow}>{t.detail_eyebrow()}</p>
             <h1 class={Title}>{name}</h1>
-            <p><span class={Badge} data-tone={tone} data-repricing-policy-status={&policy.status}>{label}</span></p>
+            <p><span class={Badge { tone, emphasis: BadgeEmphasis::Soft }} data-repricing-policy-status={&policy.status}>{label}</span></p>
             <nav class={Row} aria-label={p.repricing_policy_actions()}>
                 <a class={(Button, Secondary)} href={url::Repricing::default()}>{t.detail_back()}</a>
                 if screen.manage && deletable {
@@ -1773,12 +1774,12 @@ fn ActivityPart<'a>(t: RepricingMsg, screen: &'a PolicyScreen) -> impl Render {
                             <tr data-repricing-activity-row={&row.listing_id}>
                                 <th scope="row" class={Code} data-label={t.activity_column_listing()}>{&row.listing_id}</th>
                                 <td data-label={t.activity_column_result()}>
-                                    <span class={Badge} data-tone={outcome_tone(&row.trace.outcome)}>
+                                    <span class={Badge { tone: outcome_tone(&row.trace.outcome), emphasis: BadgeEmphasis::Soft }}>
                                         {result(t, &row.trace)}
                                     </span>
                                     if row.affected_listing_count > 0 {
                                         " "
-                                        <span class={Badge} data-tone="warning">
+                                        <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
                                             {t.activity_frozen(&count(t, row.affected_listing_count))}
                                         </span>
                                         if let Some(until) = &row.frozen_until {
