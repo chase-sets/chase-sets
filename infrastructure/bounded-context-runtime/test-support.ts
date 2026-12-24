@@ -431,6 +431,54 @@ async function skipsDiskFlush(pool: PgTransactionalPool): Promise<boolean> {
   return rows[0]?.fsync === "off";
 }
 
+export type MultiContextTestSnapshots<TContextName extends string> = Readonly<{
+  /** The URLs of the databases that restore() hands out. */
+  databaseUrls: Readonly<Record<TContextName, string>>;
+  /** Returns pools on the databases as prepared, whatever the previous test did to them. */
+  restore: () => Promise<Readonly<Record<TContextName, PgTransactionalPool>>>;
+  close: () => Promise<void>;
+}>;
+
+/** createTestDatabaseSnapshot for suites that use one database per context. */
+export async function createMultiContextTestSnapshots<TContextName extends string>(
+  adminDatabaseUrl: string,
+  scope: string,
+  prepareByContext: Readonly<Record<TContextName, (pool: PgTransactionalPool) => Promise<unknown>>>,
+  options: Readonly<{ copy?: boolean }> = {},
+): Promise<MultiContextTestSnapshots<TContextName>> {
+  const snapshots: (readonly [TContextName, TestDatabaseSnapshot])[] = [];
+  const close = async () => {
+    await Promise.all(snapshots.map(([, snapshot]) => snapshot.close()));
+  };
+
+  try {
+    for (const contextName of Object.keys(prepareByContext) as TContextName[]) {
+      const prepare = prepareByContext[contextName];
+      snapshots.push([
+        contextName,
+        await createTestDatabaseSnapshot(adminDatabaseUrl, contextName, scope, prepare, options),
+      ]);
+    }
+  } catch (error) {
+    await close().catch(() => undefined);
+    throw error;
+  }
+
+  return {
+    databaseUrls: Object.fromEntries(
+      snapshots.map(([contextName, snapshot]) => [contextName, snapshot.databaseUrl]),
+    ) as Record<TContextName, string>,
+    async restore() {
+      return Object.fromEntries(
+        await Promise.all(
+          snapshots.map(async ([contextName, snapshot]) => [contextName, await snapshot.restore()] as const),
+        ),
+      ) as Record<TContextName, PgTransactionalPool>;
+    },
+    close,
+  };
+}
+
 async function forEachWithConcurrency<T>(
   values: readonly T[],
   concurrency: number,
