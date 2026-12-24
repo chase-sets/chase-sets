@@ -11549,6 +11549,15 @@
             },
             {
               "id": null,
+              "name": "Record unselected installed-boundary controls",
+              "uses": null,
+              "run": true,
+              "if": "needs['change-scope'].outputs.provider_browser_boundary == 'false'",
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
               "name": "Install provider browser boundary",
               "uses": null,
               "run": true,
@@ -11562,15 +11571,6 @@
               "uses": null,
               "run": true,
               "if": "needs['change-scope'].outputs.provider_browser_boundary != 'false'",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Record unselected installed-boundary controls",
-              "uses": null,
-              "run": true,
-              "if": "needs['change-scope'].outputs.provider_browser_boundary == 'false'",
               "outputReferences": [],
               "artifact": null
             },

@@ -245,6 +245,10 @@ jobs:
       - name: Check generated metadata
         run: pnpm run verify:metadata
 
+      - name: Record unselected installed-boundary controls
+        if: needs['change-scope'].outputs.provider_browser_boundary == 'false'
+        run: echo "No changed file is an input of the provider browser boundary. Its installed controls do not run."
+
       - name: Install provider browser boundary
         # Only an explicit "false" skips these controls, so an unknown selection still runs them.
         if: needs['change-scope'].outputs.provider_browser_boundary != 'false'
@@ -270,10 +274,6 @@ jobs:
           pnpm exec vitest run --config vitest.scripts.config.mjs scripts/provider-object-disposition/test-window-policy.test.mjs scripts/provider-object-disposition/browser-boundary/bootstrap.test.mjs scripts/provider-object-disposition/browser-boundary/protocol.test.mjs
           pnpm exec vitest run --config vitest.scripts.config.mjs scripts/provider-object-disposition/test-window-admission.test.mjs scripts/provider-object-disposition/test-window-main.test.mjs scripts/provider-object-disposition/test-window-driver.test.mjs scripts/provider-object-disposition/test-window-packet.test.mjs scripts/provider-object-disposition/publish-test-window.test.mjs scripts/provider-object-disposition/browser-boundary/installation-cycle.test.mjs scripts/provider-object-disposition/browser-boundary/browser-lifecycle-controls.test.mjs
           node scripts/provider-object-disposition/browser-boundary/hosted-controls.mjs
-
-      - name: Record unselected installed-boundary controls
-        if: needs['change-scope'].outputs.provider_browser_boundary == 'false'
-        run: echo "No changed file is an input of the provider browser boundary. Its installed controls did not run."
 
       - name: Remove owned provider browser boundary
         if: always()
