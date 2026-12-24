@@ -508,10 +508,12 @@
   .bar .row {
     gap: var(--space-1);
   }
+  /* A label that wraps stays inside one control's height: the bar sticks over the list. */
   .bar .row > * {
-    padding-inline: var(--space-2);
+    padding: var(--space-1) var(--space-2);
     flex: 1 1 7rem;
     font-size: 0.8125rem;
+    line-height: 1.2;
   }
   .metrics.status-rail {
     gap: var(--space-1);
