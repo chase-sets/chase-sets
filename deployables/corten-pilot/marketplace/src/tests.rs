@@ -9542,13 +9542,13 @@ async fn the_feed_shows_each_notification_its_source_and_time_and_open_stays_her
     assert!(html.contains(r#"id="notification-tab-settings""#) && html.contains("data-keep-place"), "{html}");
     let page = text(&html);
     for words in
-        ["Recent updates", "1 unread", "Order ORD-1 cancelled", "New", "Orders", "Product alerts", "Read", "Oct 25, 2026"]
+        ["Recent updates", "1 unread", "Order ORD-1 cancelled", "New", "Orders \u{b7}", "Items you watch \u{b7}", "Oct 25, 2026"]
     {
         assert!(page.contains(words), "{words}: {page}");
     }
     // Both pages are the pilot's (the orders since their port).
-    assert!(html.contains(r#"href="/account/purchases/ord_1">Open</a>"#), "{html}");
-    assert!(html.contains(r#"href="/items/charizard">Open</a>"#), "{html}");
+    assert!(html.contains(r#"href="/account/purchases/ord_1" aria-label="Open Order ORD-1 cancelled">Open</a>"#), "{html}");
+    assert!(html.contains(r#"href="/items/charizard" aria-label="Open A Charizard matched your alert">Open</a>"#), "{html}");
     // Mark read only for the unread one, each a form naming its delivery.
     assert_eq!(html.matches(r#"name="delivery""#).count(), 1, "{html}");
     assert!(html.contains(r#"name="delivery" value="dlv_1""#), "{html}");
@@ -9561,7 +9561,7 @@ async fn mark_read_draws_the_feed_the_api_answered_with_and_without_a_script_red
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(post("/account/notifications/read", "watcher", "delivery=dlv_1", true)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains(r#"<section id="feed""#) && text(&html).contains("0 unread"), "{html}");
+    assert!(html.contains(r#"<section id="feed""#) && text(&html).contains("All read"), "{html}");
     assert!(html.contains(" disabled>Mark all read</button>"), "{html}");
     // The API's answer is the feed after the write, so nothing is read again.
     assert_eq!(
@@ -9573,7 +9573,8 @@ async fn mark_read_draws_the_feed_the_api_answered_with_and_without_a_script_red
     // A write the API did not answer: the feed as it is, saying so, 502.
     let (status, _, html) = pilot.send(post("/account/notifications/read", "watcher", "delivery=dlv_broken", false)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
-    assert!(html.contains(r#"role="alert"><p>Try again in a moment.</p>"#) && text(&html).contains("1 unread"), "{html}");
+    let page = text(&html).replace("&#39;", "'");
+    assert!(page.contains("We couldn't confirm that change.") && page.contains("1 unread"), "{html}");
 }
 
 #[tokio::test]
@@ -9631,14 +9632,11 @@ async fn the_settings_show_the_channels_the_page_has_words_for_and_the_accounts_
     );
     let page = text(&html);
     for words in [
-        "Delivery settings",
-        "In-app notifications",
-        "Email notifications",
-        "Charizard \u{b7} PSA 8",
-        "Listings - at or below $25.00",
-        "Offers - all new matches",
-        "active",
-        "paused",
+        "How we reach you",
+        "On Chase Sets",
+        "Email",
+        "Charizard \u{b7} PSA 8 On Listings at $25.00 or less Pause",
+        "Charizard \u{b7} PSA 8 Paused Any new offer Resume",
     ] {
         assert!(page.contains(words), "{words}: {page}");
     }
@@ -9650,10 +9648,10 @@ async fn the_settings_show_the_channels_the_page_has_words_for_and_the_accounts_
         "{html}"
     );
     assert!(html.contains(r#"action="/account/notifications/product-alerts/pal_2" data-patch><input type="hidden" name="action" value="resume">"#), "{html}");
-    assert!(html.contains(r#"href="/items/cat_charizard">View product</a>"#), "{html}");
+    assert!(html.contains(r#"href="/items/cat_charizard">View item</a>"#), "{html}");
     assert!(!html.contains("autofocus"), "only the alerts' section takes focus: {html}");
     let (_, _, html) = pilot.send(get("/account/notifications?view=settings&section=product-alerts", Some("watcher"))).await;
-    assert!(html.contains(r#"tabindex="-1" autofocus>Product alerts</h2>"#), "{html}");
+    assert!(html.contains(r#"tabindex="-1" autofocus>Items you watch</h2>"#), "{html}");
 }
 
 #[tokio::test]
@@ -9669,7 +9667,7 @@ async fn a_channels_switch_turns_it_the_other_way_and_draws_the_switch_the_api_a
     assert_eq!((status, headers["location"].to_str().unwrap()), (StatusCode::SEE_OTHER, "/account/notifications?view=settings"));
     let (status, _, html) = pilot.send(post("/account/notifications/preferences/nope", "watcher", "enabled=true", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
-    assert!(html.contains(r#"role="alert"><p>Choose a notification channel.</p>"#), "{html}");
+    assert!(text(&html).replace("&#39;", "'").contains("That change wasn't made."), "{html}");
 }
 
 #[tokio::test]
@@ -9706,7 +9704,7 @@ async fn an_alerts_write_reads_the_alerts_after_its_receipt_and_says_when_the_re
     let to = headers["location"].to_str().unwrap().split('#').next().unwrap().to_owned();
     let (status, _, html) = pilot.send(get(&to, Some("watcher"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains(r#"role="status"><p>Saved. Your Product alerts will show the change in a moment.</p>"#), "{html}");
+    assert!(html.contains(r#"role="status""#) && text(&html).contains("Saved. Your change shows here in a moment."), "{html}");
     assert!(html.contains("<corten-read-again") || html.contains("read-again"), "the page reads again: {html}");
     // With a script the same write answers in place, and the section asks to be read again from
     // the settings' address with the write's receipt (todd-skelton/corten#104).
@@ -9715,7 +9713,7 @@ async fn an_alerts_write_reads_the_alerts_after_its_receipt_and_says_when_the_re
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(headers.contains_key("corten-patch") && !headers.contains_key("corten-location"), "{headers:?}");
     assert!(html.contains(r#"<section id="product-alerts""#), "{html}");
-    assert!(html.contains(r#"role="status"><p>Saved. Your Product alerts will show the change in a moment.</p>"#), "{html}");
+    assert!(html.contains(r#"role="status""#) && text(&html).contains("Saved. Your change shows here in a moment."), "{html}");
     let from = html
         .split(r#"<template data-corten-read-again="2" data-from=""#)
         .nth(1)
@@ -9742,7 +9740,7 @@ async fn an_alerts_write_reads_the_alerts_after_its_receipt_and_says_when_the_re
     let (status, _, html) =
         pilot.send(post("/account/notifications/product-alerts/pal_gone", "watcher", "action=delete", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
-    assert!(html.contains(r#"role="alert"><p>Product alert not found.</p>"#), "{html}");
+    assert!(text(&html).replace("&#39;", "'").contains("That change wasn't made."), "{html}");
     let (status, _, _) =
         pilot.send(post("/account/notifications/product-alerts/pal_1", "watcher", "action=explode", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -9773,7 +9771,7 @@ async fn marketplaces_product_alerts_action_changes_the_alert_it_names_then_show
     // A refusal is the settings saying so, as the notification center's own form's is.
     let (status, _, html) = pilot.send(post("/account/product-alerts", "watcher", "intent=delete&alertId=pal_gone", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
-    assert!(html.contains(r#"role="alert"><p>Product alert not found.</p>"#), "{html}");
+    assert!(text(&html).replace("&#39;", "'").contains("That change wasn't made."), "{html}");
     // Anyone not signed in signs in first; nothing is sent.
     let (status, headers, _) =
         pilot.send(with_session_cookie_removed(post("/account/product-alerts", "", "intent=pause&alertId=pal_1", false))).await;
@@ -9789,7 +9787,7 @@ fn with_session_cookie_removed(mut req: Request<Body>) -> Request<Body> {
 #[tokio::test]
 async fn an_alerts_write_whose_read_fails_says_in_place_it_was_saved() {
     let pilot = Pilot::new().await;
-    let unconfirmed = r#"data-tone="warning" role="alert"><p>Saved, but your Product alerts could not be read. Reload the page to see the change.</p>"#;
+    let unconfirmed = "we couldn&#39;t load the items you watch.";
     // With a script, the write's own read failing: the section says so, as a 502 patch the runtime
     // applies whatever its status (todd-skelton/corten#118), and asks to be read no more.
     let (status, headers, html) =
@@ -9821,9 +9819,9 @@ async fn a_failed_read_is_a_banner_answered_502_and_a_visitor_signs_in() {
     for uri in ["/account/notifications", "/account/notifications?view=settings"] {
         let (status, _, html) = pilot.send(get(uri, Some("notices_down"))).await;
         assert_eq!(status, StatusCode::BAD_GATEWAY, "{uri}: {html}");
-        assert!(text(&html).contains("Notifications could not load") && html.contains(">Try again</a>"), "{html}");
+        assert!(html.contains("We couldn&#39;t load your notification") && html.contains(">Try again</a>"), "{html}");
         assert!(
-            !text(&html).contains("No notifications") && !html.contains(r#"role="switch""#),
+            !text(&html).contains("Nothing new yet") && !html.contains(r#"role="switch""#),
             "a failed read is not an empty one: {html}"
         );
     }

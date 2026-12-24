@@ -75,7 +75,9 @@ pub fn PaymentMethodsPage<'a>(t: PaymentMethodsMsg, p: Pilot, viewer: &'a Viewer
         />
         <LastChange t={t} p={p} screen={screen} />
         if let Some(setup) = &screen.setup {
-            <PaymentSetup t={t} p={p} setup={setup} />
+            <Section title={p.payment_methods_add()}>
+                <PaymentSetup t={t} p={p} setup={setup} />
+            </Section>
         }
         if none && screen.setup.is_none() {
             <EmptyState title={p.payment_methods_none()}>
@@ -264,7 +266,6 @@ pub fn PaymentSetup<'a>(t: PaymentMethodsMsg, p: Pilot, setup: &'a SetupSession)
         html! { <a class={ghost()} href={url::PaymentMethods::default()}>{p.payment_methods_cancel()}</a> }
     };
     html! {
-        <Section title={p.payment_methods_add()}>
             <div class={Setup}>
                 match stripe {
                     Some((secret, key)) => {
@@ -319,6 +320,5 @@ pub fn PaymentSetup<'a>(t: PaymentMethodsMsg, p: Pilot, setup: &'a SetupSession)
                     }
                 }
             </div>
-        </Section>
     }
 }
