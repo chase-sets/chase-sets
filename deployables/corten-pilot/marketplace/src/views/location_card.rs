@@ -248,7 +248,10 @@ pub fn CardList<C: Render>(children: C) -> impl Render {
 pub fn Fold<'a, C: Render>(title: &'a str, open: bool, children: C) -> impl Render {
     html! {
         <details class={Fold} open={open}>
-            <summary><span>{title}</span><Icon glyph={glyphs::CHEVRON_DOWN} /></summary>
+            <summary>
+                <span>{title}</span>
+                <Icon glyph={glyphs::CHEVRON_DOWN} />
+            </summary>
             <div class={FoldBody}>{children}</div>
         </details>
     }
