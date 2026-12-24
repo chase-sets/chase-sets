@@ -9,6 +9,17 @@ const pageSize = 20;
 /** The most orders one period is added up from. Past it, the newest are used and the answer says so. */
 export const maxEarningsOrders = 10_000;
 
+/** Costs and fees together show the seller's margins, so the reader must be allowed to see each part. */
+export const saleEarningsPermissions = ["orders.view", "inventory.view", "payouts.view"] as const;
+
+/** The period and first sale a caller asked for, or null when either is not one that can be read. */
+export function earningsPage(asked: number, offset: number) {
+  const days = earningsPeriods.find((period) => period === asked);
+  return days === undefined || !Number.isSafeInteger(offset) || offset < 0 || offset > maxEarningsOrders
+    ? null
+    : { days, offset };
+}
+
 /** What Inventory and Fulfillment know about a sale. Without a host that has them, those parts are unknown. */
 export type SaleEarningsPorts = Readonly<{
   /** What the units of a stock reduction cost, by the reduction's event id. */

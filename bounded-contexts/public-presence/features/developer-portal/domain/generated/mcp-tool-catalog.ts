@@ -41,6 +41,239 @@ export const mcpToolCatalog = [
     expectedUsage: ["Use to check whether an order's authenticity check has passed, failed, or is still in progress."],
   },
   {
+    name: "channels.get-sale-earnings",
+    title: "Get Sale Earnings",
+    description:
+      "Read what imported TCGplayer sales earned after refunds, fees, postage and the cards' cost, and which parts are still unknown.",
+    availability: "available",
+    serviceId: "channels",
+    risk: "read",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["accountId"],
+      properties: {
+        accountId: {
+          type: "string",
+          description: "Authenticated account scope.",
+        },
+        days: {
+          type: "integer",
+          description: "Length of the period: 7, 30 or 90 days. 30 when left out.",
+        },
+        offset: {
+          type: "integer",
+          description: "Number of sales to skip.",
+        },
+      },
+    },
+    outputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: [
+        "accountId",
+        "days",
+        "limited",
+        "orderCount",
+        "completeCount",
+        "missing",
+        "gross",
+        "refund",
+        "fees",
+        "postage",
+        "cost",
+        "earned",
+        "estimated",
+        "items",
+        "next",
+        "previous",
+      ],
+      properties: {
+        accountId: {
+          type: "string",
+          description: "Authenticated account scope.",
+        },
+        days: {
+          type: "integer",
+          description: "Length of the period in days.",
+        },
+        limited: {
+          type: "boolean",
+          description: "True when the period has more sales than are added up; the newest are used.",
+        },
+        orderCount: {
+          type: "integer",
+          description: "Sales in the period.",
+        },
+        completeCount: {
+          type: "integer",
+          description: "Sales whose every part is known. Only these are in the totals.",
+        },
+        missing: {
+          type: "object",
+          description: "How many of the sales left out of the totals lack each part. One sale can lack several.",
+          additionalProperties: false,
+          required: ["total", "fees", "postage", "cost"],
+          properties: {
+            total: {
+              type: "integer",
+              description: "Sales whose order total is not known.",
+            },
+            fees: {
+              type: "integer",
+              description: "Sales whose marketplace fees are not known.",
+            },
+            postage: {
+              type: "integer",
+              description: "Sales with no recorded postage.",
+            },
+            cost: {
+              type: "integer",
+              description: "Sales with a card whose cost is not known.",
+            },
+          },
+        },
+        gross: {
+          type: "string",
+          description: "What buyers paid for the complete sales, in US dollars.",
+        },
+        refund: {
+          type: "string",
+          description: "Refunds on the complete sales, in US dollars.",
+        },
+        fees: {
+          type: "string",
+          description: "Marketplace fees on the complete sales, in US dollars.",
+        },
+        postage: {
+          type: "string",
+          description: "Postage bought for the complete sales, in US dollars.",
+        },
+        cost: {
+          type: "string",
+          description: "What the cards of the complete sales cost, in US dollars.",
+        },
+        earned: {
+          type: "string",
+          description: "What the complete sales earned after all of these, in US dollars. It can be negative.",
+        },
+        estimated: {
+          type: "boolean",
+          description: "True when a total includes an estimated cost or a refund whose fees may change.",
+        },
+        items: {
+          type: "array",
+          description: "One page of the period's sales, newest first.",
+          items: {
+            type: "object",
+            description: "What one sale earned. An amount is null when it is not known, never zero.",
+            additionalProperties: false,
+            required: [
+              "orderNumber",
+              "soldAt",
+              "quantity",
+              "gross",
+              "refund",
+              "fees",
+              "postage",
+              "cost",
+              "earned",
+              "missing",
+              "estimated",
+              "uncostedItemId",
+            ],
+            properties: {
+              orderNumber: {
+                type: "string",
+                description: "The channel's order number.",
+              },
+              soldAt: {
+                type: "string",
+                description: "When the order was placed.",
+              },
+              quantity: {
+                type: "integer",
+                description: "Units sold.",
+              },
+              gross: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "What the buyer paid, in US dollars.",
+              },
+              refund: {
+                type: "string",
+                description: "What was refunded, in US dollars.",
+              },
+              fees: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Marketplace fees, in US dollars.",
+              },
+              postage: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Postage bought, in US dollars.",
+              },
+              cost: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "What the cards cost, in US dollars.",
+              },
+              earned: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description:
+                  "What is left after every part that is known, in US dollars. Not final while a part is missing.",
+              },
+              missing: {
+                type: "array",
+                description: "The parts that are not known.",
+                items: {
+                  type: "string",
+                  description: "Part.",
+                  enum: ["total", "fees", "postage", "cost"],
+                },
+              },
+              estimated: {
+                type: "boolean",
+                description: "True when the cost is an estimate or the sale has a refund.",
+              },
+              uncostedItemId: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "An inventory item whose cost the seller can still record.",
+              },
+            },
+          },
+        },
+        next: {
+          type: ["integer", "null"] as unknown as McpNullableJsonSchemaType,
+          description: "Offset of the next page, or null on the last.",
+        },
+        previous: {
+          type: ["integer", "null"] as unknown as McpNullableJsonSchemaType,
+          description: "Offset of the previous page, or null on the first.",
+        },
+      },
+    },
+    permissionBoundary: {
+      scope: "account",
+      requiredPermissions: ["orders.view", "inventory.view", "payouts.view"],
+      requiredScopes: [
+        "dev.ucp.shopping.checkout:manage",
+        "dev.ucp.shopping.order:read",
+        "inventory:read",
+        "payouts:read",
+      ],
+      accountScoped: true,
+      auditPrincipal: "actor",
+    },
+    guardrails: {
+      confirmation: {
+        required: false,
+      },
+      idempotencyKey: "not-applicable",
+      idempotencyAuthority: "platform",
+      dryRunSupported: false,
+      notes: ["Return only account-scoped data that the actor can already view."],
+    },
+    expectedUsage: ["Use to report what sales earned. Say how many sales are left out because a part is not known."],
+  },
+  {
     name: "checkout.add-cart-line",
     title: "Add Cart Line",
     description: "Add a product or locked listing snapshot to the cart.",
