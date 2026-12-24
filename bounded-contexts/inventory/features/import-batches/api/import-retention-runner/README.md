@@ -24,8 +24,8 @@ Outbox rows and Marketplace's receipts are never deleted.
 
 ## Differences from the incumbent
 
-- Each task has a transaction of its own and the incumbent's statement. The
-  incumbent runs one after another without a transaction, and its first failure
+- Each task has a transaction of its own and runs the incumbent's statement, or
+  both of them for the ledgers. The incumbent runs one after another without a transaction, and its first failure
   ends the rest. Here a task that fails leaves the others to run.
 - The tasks take turns at being first. The incumbent always clears staged inputs
   before connector shadows. Here a superseded shadow may go first, so its input,
