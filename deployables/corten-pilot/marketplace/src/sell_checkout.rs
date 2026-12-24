@@ -818,7 +818,7 @@ fn render_confirmation(req: &Req, session: Option<&Session>, saved: &SellListCon
             <Layout
                 req={req}
                 viewer={session.and_then(Session::viewer)}
-                title={title}
+                title={&title}
                 head={head}
             >
                 <views::SellConfirmationPage t={t} s={req.t()} confirmation={saved} />
