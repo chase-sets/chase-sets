@@ -3649,7 +3649,8 @@ async fn the_route_visual_contract_says_what_the_pages_say() {
             }
             let page = main_of(&html);
             let page = &page[page.find("<main").unwrap_or_default()..];
-            let heading = page.split_once("<h1").and_then(|(_, h1)| h1.split_once("</h1>")).map(|(h1, _)| text(&format!("<h1{h1}")));
+            let heading =
+                page.split_once("<h1").and_then(|(_, h1)| h1.split_once("</h1>")).map(|(h1, _)| text(&format!("<h1{h1}")));
             if heading.as_deref() != how["heading"].as_str() {
                 wrong.push(format!("{name}: heading {heading:?}, not {}", how["heading"]));
             }
