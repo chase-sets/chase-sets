@@ -14278,6 +14278,8 @@ async fn a_listing_that_is_paused_withdrawn_or_incomplete_says_what_can_be_done_
     assert!(page.contains("Paused Buyers can&#39;t buy it. Publish it to put it back on sale."), "{page}");
     assert!(html.contains(r#"type="submit">Publish listing</button>"#), "{html}");
     assert!(!page.contains("Pause listing"), "{page}");
+    // Its photos can still be corrected before it goes back on sale.
+    assert!(html.contains(r#"action="/account/listings/lst_paused/photos""#), "{html}");
     // Withdrawn is final: no forms, and a way to sell the item again.
     let html = read("lst_withdrawn", "lister").await;
     let page = text(&html);
@@ -14335,14 +14337,33 @@ async fn a_listing_change_names_itself_and_the_page_after_it_says_it_is_saved_an
     let (status, _, html) = pilot.send(post("/account/listings/lst_active", "lister", &body, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
     // Posted to an address that still names the change, a write is not sent, a photo's too: the page
-    // says what came of that change.
+    // says what came of that change, and that this one was not made.
     let before = listing_writes(&pilot, "lst_active").len();
-    for body in [format!("intent=withdraw&attempt={}", new_attempt()), "intent=reorder-photos&orderedPhotoIds=ph_2%2Cph_1".into()]
-    {
+    let unsent = "Your latest change wasn&#39;t made We were still confirming the one before it.";
+    let price =
+        |amount: &str| format!("intent=update-price&priceAmount={amount}&priceCurrencyCode=usd&attempt={}", new_attempt());
+    for (body, sent_again) in [
+        (format!("intent=withdraw&attempt={}", new_attempt()), true),
+        ("intent=reorder-photos&orderedPhotoIds=ph_2%2Cph_1".into(), true),
+        (price("12.00"), true),
+        // The listing already has this price, so there is nothing to enter again.
+        (price("399.990"), false),
+    ] {
         let (status, _, html) = pilot.send(post(&to, "lister", &body, false)).await;
         assert_eq!(status, StatusCode::CONFLICT, "{body}: {html}");
-        assert!(text(&html).contains("Your listing is paused."), "{html}");
+        let page = text(&html);
+        assert!(page.contains("Your listing is paused."), "{page}");
+        assert_eq!(page.contains(unsent), sent_again, "{body}: {page}");
+        assert!(!page.contains("choose them again"), "{page}");
+        assert_eq!(html.contains(r#"value="12.00""#), body.contains("12.00"), "what was typed is kept: {html}");
     }
+    let photos = to.replace("lst_active?", "lst_active/photos?");
+    let (status, _, html) = pilot
+        .send(post_multipart(&photos, "lister", &[("intent", "add-photos")], &[("evidence", "front.png", "image/png", PNG)]))
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    let page = text(&html);
+    assert!(page.contains(unsent) && page.contains("If you had chosen photos, choose them again."), "{page}");
     assert_eq!(listing_writes(&pilot, "lst_active").len(), before);
 }
 

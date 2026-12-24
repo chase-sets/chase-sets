@@ -231,6 +231,17 @@ fn Said<'a>(t: SellerListingMsg, p: Pilot, r: ListingRecoveryMsg, id: &'a str, s
             if let Some(saved) = saved {
                 <Alert variant={AlertVariant::Success} emphasis={AlertEmphasis::Soft}><strong>{saved}</strong></Alert>
             }
+            if screen.unsent() {
+                <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                    <strong>{p.listing_page_unsent_title()}</strong>
+                    <p>
+                        {p.listing_page_unsent()}
+                        if e.photos_lost {
+                            " " {p.seller_listing_photos_again()}
+                        }
+                    </p>
+                </Alert>
+            }
             if let Some(refused) = &e.alt_text {
                 <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
                     <strong>{p.listing_page_text_refused_title()}</strong>
@@ -687,7 +698,7 @@ fn Photos<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen, editable: bool) 
     let readiness = &l.evidence_readiness;
     let photos = l.active_photos();
     let ids: Vec<&str> = photos.iter().map(|photo| photo.photo_id.as_str()).collect();
-    let forms = editable && (l.status == "draft" || (l.status == "paused" && !readiness.ready));
+    let forms = editable && matches!(l.status.as_str(), "draft" | "paused");
     let gallery: Vec<&GalleryImage> = readiness.public_gallery.iter().filter(|image| !image.assets.is_empty()).collect();
     html! {
         <section id={ListingPhotosId} class={Part} aria-labelledby="photos-heading">
