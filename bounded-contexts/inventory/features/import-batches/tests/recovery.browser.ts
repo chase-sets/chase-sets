@@ -56,7 +56,7 @@ export function registerImportRecoveryBrowserTests(
       );
       expect(JSON.stringify(metadata)).not.toContain(sentinel);
       expect(JSON.stringify(metadata)).not.toContain("private-upload.csv");
-      const status = page.getByRole("status").filter({ hasText: "original Inventory change is confirmed" });
+      const status = page.getByRole("status").filter({ hasText: "inventory change is saved" });
       await expect(status).toBeVisible();
       await expect(status).toBeFocused();
       await expect(status).toHaveAttribute("aria-live", "polite");

@@ -226,7 +226,7 @@ describe("inventory item pages", () => {
     const html = renderInventoryRoute(<InventoryItemListPage data={{ items: [] }} locations={[]} />);
 
     expect(html).toMatch(/<input[^>]*role="combobox"/);
-    expect(html).toContain("Search or paste catalog item");
+    expect(html).toContain("Card or product name");
     expect(html.match(/name="catalogItemId"/g)).toHaveLength(1);
     expect(html).toMatch(/<input(?=[^>]*name="catalogItemId")(?=[^>]*value="")(?=[^>]*type="hidden")/);
     expect(html).toMatch(/<button(?=[^>]*type="submit")(?=[^>]*disabled)/);
@@ -340,9 +340,9 @@ describe("inventory item pages", () => {
       />,
     );
 
-    expect(html).toContain("could not be verified");
+    expect(html).toContain("confirm how many are left");
     expect(html).not.toContain("Completed:");
-    expect(html).not.toContain("Authoritative available quantity");
+    expect(html).not.toContain("still available");
   });
 
   it.each([
@@ -602,7 +602,7 @@ describe.each([
     await waitFor(() => expect(screen.queryAllByRole("dialog")).toHaveLength(0));
     const results = document.querySelectorAll('[role="status"][tabindex="-1"]');
     expect(results).toHaveLength(1);
-    expect(results[0]?.textContent).toContain("Authoritative available quantity: 2");
+    expect(results[0]?.textContent).toContain("2 still available");
     await waitFor(() => expect(document.activeElement).toBe(visibleTrigger));
   });
 });
@@ -713,7 +713,7 @@ function renderCreateItemForm(
     { initialEntries: ["/"] },
   );
   render(<RouterProvider router={router} />);
-  const input = screen.getByRole("combobox", { name: "Catalog item" }) as HTMLInputElement;
+  const input = screen.getByRole("combobox", { name: "Card or product" }) as HTMLInputElement;
   const form = input.closest("form")!;
   expect(form.getAttribute("aria-disabled")).toBeNull();
   return { input, form, router };
@@ -725,11 +725,11 @@ function hiddenCatalogItemId() {
 
 function createButton() {
   // An open listbox hides the rest of the page from the accessibility tree; the gate is read either way.
-  return screen.getByRole("button", { name: "Create inventory item", hidden: true }) as HTMLButtonElement;
+  return screen.getByRole("button", { name: "Add stock", hidden: true }) as HTMLButtonElement;
 }
 
 function optionLabels() {
-  return within(screen.getByRole("listbox", { name: "Catalog item" }))
+  return within(screen.getByRole("listbox", { name: "Card or product" }))
     .queryAllByRole("option")
     .map((option) => option.textContent?.trim());
 }

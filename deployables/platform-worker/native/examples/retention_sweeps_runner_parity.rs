@@ -65,7 +65,7 @@ async fn probe(data: Value) -> Option<String> {
     let (target, control) = (target.endpoint(&comment), control.endpoint(&comment));
     let done = run_retention_sweeps(interval, target, control, "retention-sweeps-native").await;
     Some(match done {
-        Ok(Done { pass, failed }) => {
+        Ok(Done { pass, failed, .. }) => {
             let failed: Vec<_> = failed
                 .iter()
                 .map(|f| format!("{}={}", f.item, f.code.as_deref().unwrap_or("-")))
