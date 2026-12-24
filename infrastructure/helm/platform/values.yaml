@@ -347,7 +347,7 @@ components:
       - name: "DISCOVERY_SEARCH_RESCUE"
         value: "enabled"
       - name: "EASYPOST_API_BASE_URL"
-        value: "https://api.easypost.com"
+        value: "https://api.easypost.com/v2"
       - name: "EASYPOST_API_KEY"
         secret: true
         secretKey: "EASYPOST_API_KEY"
@@ -664,7 +664,7 @@ components:
       - name: "DISCOVERY_SEARCH_RESCUE"
         value: "enabled"
       - name: "EASYPOST_API_BASE_URL"
-        value: "https://api.easypost.com"
+        value: "https://api.easypost.com/v2"
       - name: "EASYPOST_API_KEY"
         secret: true
         secretKey: "EASYPOST_API_KEY"
