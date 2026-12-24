@@ -1,6 +1,7 @@
 import type { MiddlewareHandler } from "hono";
 import type { InventoryApiEnv } from "../../api";
-import { assert } from "./common";
+import { assert, closedRequest } from "./common";
+import { stockIntakeFields, validateStockIntakeRequest } from "../../features/inventory-items/api/stock-intake-request";
 import { parseReceiptCost } from "../../features/inventory-items/domain/receipt-cost";
 import { withInventoryMutationAttempt } from "./mutation-attempt";
 
@@ -36,7 +37,7 @@ const fields = {
     "correctsEntryId",
     "acquisitionOccurredAt",
   ],
-  intake: ["storageLocationId", "lines", "acquisitionCostAmount", "acquisitionCostCurrencyCode"],
+  intake: stockIntakeFields,
   hold: ["quantity", "reason", "notes"],
   location: ["name", "description", "shipFromCode", "shipFromAddress", "isArchived"],
   checkout: ["checkoutSessionId", "lineKey", "inventoryItemId", "sellerAccountId", "quantity", "reservationAttempt"],
@@ -44,18 +45,8 @@ const fields = {
   restock: ["expectedVersion", "outcome", "damageNote"],
 } as const;
 
-function closed(value: unknown, allowed: readonly string[]) {
-  assert(value !== null && typeof value === "object" && !Array.isArray(value), "Invalid Inventory request.");
-  const record = value as Record<string, unknown>;
-  assert(
-    Object.keys(record).every((key) => allowed.includes(key)),
-    "Invalid Inventory request.",
-  );
-  return record;
-}
-
-export function validateInventoryMutationBody(value: unknown, allowed: readonly string[]) {
-  const body = closed(value, allowed);
+function validateInventoryMutationBody(value: unknown, allowed: readonly string[]) {
+  const body = closedRequest(value, allowed);
   if (body.receiptCost !== undefined) parseReceiptCost(body.receiptCost);
   if (allowed.includes("expectedVersion")) {
     assert(
@@ -80,23 +71,11 @@ export function validateInventoryMutationBody(value: unknown, allowed: readonly 
     const options: unknown =
       typeof body.selectedOptions === "string" ? JSON.parse(body.selectedOptions) : body.selectedOptions;
     assert(Array.isArray(options), "Invalid selected options.");
-    for (const option of options) closed(option, ["dimensionId", "optionId"]);
+    for (const option of options) closedRequest(option, ["dimensionId", "optionId"]);
   }
-  if (allowed.includes("lines")) {
-    assert(Array.isArray(body.lines), "Invalid stock intake lines.");
-    for (const line of body.lines) {
-      const { catalogItemId, selectedOptions, quantity } = closed(line, [
-        "catalogItemId",
-        "selectedOptions",
-        "quantity",
-      ]);
-      assert(typeof catalogItemId === "string" && typeof quantity === "number", "Invalid stock intake line.");
-      assert(Array.isArray(selectedOptions), "Invalid selected options.");
-      for (const option of selectedOptions) closed(option, ["dimensionId", "optionId"]);
-    }
-  }
+  if (allowed === fields.intake) validateStockIntakeRequest(body);
   if (body.shipFromAddress != null)
-    closed(body.shipFromAddress, [
+    closedRequest(body.shipFromAddress, [
       "name",
       "company",
       "line1",
@@ -109,14 +88,15 @@ export function validateInventoryMutationBody(value: unknown, allowed: readonly 
       "email",
     ]);
   if (body.gradedCard != null) {
-    const card = closed(body.gradedCard, [
+    const card = closedRequest(body.gradedCard, [
       "gradingCompany",
       "grade",
       "certificationNumber",
       "population",
       "conditionDescriptors",
     ]);
-    if (card.population != null) closed(card.population, ["populationAtGrade", "populationHigher", "source", "asOf"]);
+    if (card.population != null)
+      closedRequest(card.population, ["populationAtGrade", "populationHigher", "source", "asOf"]);
   }
 }
 

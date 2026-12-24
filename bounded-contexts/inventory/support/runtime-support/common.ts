@@ -18,6 +18,17 @@ export function assert(condition: unknown, message: string): asserts condition {
   }
 }
 
+/** The request object, once it is known to carry nothing outside `allowed`. */
+export function closedRequest(value: unknown, allowed: readonly string[]): Record<string, unknown> {
+  assert(value !== null && typeof value === "object" && !Array.isArray(value), "Invalid Inventory request.");
+  const record = value as Record<string, unknown>;
+  assert(
+    Object.keys(record).every((key) => allowed.includes(key)),
+    "Invalid Inventory request.",
+  );
+  return record;
+}
+
 export function assertNever(value: never): never {
   throw new InventoryDomainError(`Unhandled variant: ${JSON.stringify(value)}`);
 }

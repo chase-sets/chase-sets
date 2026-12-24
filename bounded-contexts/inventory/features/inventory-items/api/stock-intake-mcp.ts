@@ -7,8 +7,8 @@ import {
 } from "@chase-sets/platform-runtime/mcp";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import { withInventoryMutationAttempt } from "../../../support/runtime-support/mutation-attempt";
-import { validateInventoryMutationBody } from "../../../support/runtime-support/mutation-boundary";
 import { StockIntakeLineError, type StockIntakeServices } from "./stock-intake";
+import { validateStockIntakeRequest } from "./stock-intake-request";
 
 function requiredText(args: Readonly<Record<string, unknown>>, key: string) {
   const value = readMcpStringArgument(args, key);
@@ -28,12 +28,7 @@ export function createStockIntakeMcpHandlers(services: StockIntakeServices): Rea
       const scoped = ensureMcpActorAccount(actor, requiredText(args, "accountId"));
       if (args.dryRun === true) throw new Error("dryRun is not supported when adding stock.");
       const { accountId: _account, idempotencyKey: _key, confirmationText: _text, dryRun: _dryRun, ...body } = args;
-      validateInventoryMutationBody(body, [
-        "storageLocationId",
-        "lines",
-        "acquisitionCostAmount",
-        "acquisitionCostCurrencyCode",
-      ]);
+      validateStockIntakeRequest(body);
       try {
         const result = await services.intakeStock(
           {
