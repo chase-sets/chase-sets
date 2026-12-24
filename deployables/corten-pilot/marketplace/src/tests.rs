@@ -2430,7 +2430,7 @@ fn sell_confirmations(stand: &Stand, method: &Method, path: &str, headers: &Head
         }
         let interrupted = |message: &str, second: &str, recovery: Value| {
             let lines = json!([
-                { "lineId": "sll_offer", "status": "completed", "detail": "Pikachu: sale review recorded." },
+                { "lineId": "sll_offer", "status": "completed", "detail": "Pikachu: confirmed." },
                 { "lineId": "sll_product", "status": second, "detail": message },
             ]);
             let error =
@@ -2469,9 +2469,9 @@ fn sell_confirmations(stand: &Stand, method: &Method, path: &str, headers: &Head
             "acceptedOfferCount": 2, "publishedListingCount": 1, "skippedLineCount": 0,
             "lineOutcomes": [
                 { "lineId": "sll_offer", "itemTitle": "Pikachu", "status": "completed", "action": "accepted-offer",
-                  "quantity": 2, "remainingQuantity": 0, "detail": "Pikachu: sale review recorded.", "references": { "offerIds": ["off_ready"] } },
+                  "quantity": 2, "remainingQuantity": 0, "detail": "Pikachu: confirmed.", "references": { "offerIds": ["off_ready"] } },
                 { "lineId": "sll_product", "itemTitle": "Pikachu", "status": "completed", "action": "mixed",
-                  "quantity": 3, "remainingQuantity": 0, "detail": "Pikachu: sale review recorded.",
+                  "quantity": 3, "remainingQuantity": 0, "detail": "Pikachu: confirmed.",
                   "references": { "offerIds": ["off_short"], "listingId": "lst_slc_chk_one_sll_product" } },
             ],
             "sideEffects": { "sale": "handoff-recorded" },
@@ -2479,8 +2479,14 @@ fn sell_confirmations(stand: &Stand, method: &Method, path: &str, headers: &Head
         (None, "slc_chk_done") => json!({
             "acceptedOfferCount": 1, "publishedListingCount": 0, "skippedLineCount": 0,
             "lineOutcomes": [{ "lineId": "sll_offer", "itemTitle": "Pikachu", "status": "completed", "action": "accepted-offer",
-                "quantity": 2, "remainingQuantity": 0, "detail": "Pikachu: sale review recorded.", "references": { "offerIds": ["off_ready"] } }],
+                "quantity": 2, "remainingQuantity": 0, "detail": "Pikachu: confirmed.", "references": { "offerIds": ["off_ready"] } }],
             "sideEffects": { "sale": "handoff-recorded" },
+        }),
+        (None, "slc_chk_listed") => json!({
+            "acceptedOfferCount": 0, "publishedListingCount": 1, "skippedLineCount": 0,
+            "lineOutcomes": [{ "lineId": "sll_product", "itemTitle": "Pikachu", "status": "completed", "action": "published-listing",
+                "quantity": 3, "remainingQuantity": 0, "detail": "Pikachu: confirmed.", "references": { "listingId": "lst_listed" } }],
+            "sideEffects": { "sale": "not-applicable" },
         }),
         (None, _) if waits_for(headers).as_deref() == Some("75") => {
             return Some(refusal(
@@ -23631,13 +23637,16 @@ async fn seller_checkout_shows_the_reviewed_lines_the_payout_and_one_form_from_t
     assert!(html.contains(r#"<meta name="robots" content="noindex""#), "{html}");
     let page = text(&html);
     // 2 offered at 17.75 and 3 from 20.00.
-    for words in ["Review sale checkout", "Pikachu", "$95.50", "Selected offer", "Product line"] {
+    for words in ["Review and confirm your sale", "Pikachu", "$95.50", "Selected offer", "Product line"] {
         assert!(page.contains(words), "{words}: {page}");
     }
     // Seller readiness is not assessed on entry: checkout's confirm tells it, so the row has no
     // verdict and no status.
     assert!(page.contains("Not yet assessed"), "{page}");
-    assert!(page.contains("check your account and shipping choices when you review the sale details."), "{page}");
+    assert!(page.contains("We check your account and shipping choices when you confirm, before anything is sold."), "{page}");
+    // This form's button is the sale itself, so the page says so and never calls it only a review.
+    assert!(page.contains("Confirm sale") && page.contains("This is the last step."), "{page}");
+    assert!(!page.contains("Review sale details") && !page.contains("only reviewing"), "{page}");
     for verdict in ["Seller account ready", "Seller account needs review", "Review required"] {
         assert!(!page.contains(verdict), "{verdict}: {page}");
     }
@@ -23822,7 +23831,7 @@ async fn confirming_sends_the_kept_review_to_checkout_which_hands_it_off_and_the
     let (status, _, html) = pilot.send(get(&to, Some("trader"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Sale review saved") && page.contains("Pikachu: sale review recorded."), "{page}");
+    assert!(page.contains("Sale confirmed") && page.contains("Pikachu: confirmed."), "{page}");
     assert!(html.contains(r#"<meta name="robots" content="noindex""#), "{html}");
 
     // The same form again goes to the saved confirmation and hands nothing off twice.
@@ -23907,7 +23916,14 @@ async fn the_confirmation_waits_for_its_write_and_says_when_it_was_not_saved() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/checkout/sell/session/chk_done/confirmation", Some("trader"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Sale review saved"), "{html}");
+    assert!(text(&html).contains("Sale confirmed"), "{html}");
+
+    // No offer was accepted, so nothing is called sold.
+    let (status, _, html) = pilot.send(get("/checkout/sell/session/chk_listed/confirmation", Some("trader"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(page.contains("Listings published") && page.contains("No offers were accepted."), "{page}");
+    assert!(!page.contains("Sale confirmed"), "{page}");
 
     let (status, headers, _) = pilot.send(get("/checkout/sell/session/chk_none/confirmation", Some("trader"))).await;
     assert_eq!(status, StatusCode::SEE_OTHER);

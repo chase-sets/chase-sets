@@ -805,8 +805,9 @@ pub(crate) async fn confirmation(
 
 fn render_confirmation(req: &Req, session: Option<&Session>, saved: &SellListConfirmation) -> HtmlResult {
     let t: SellCheckoutMsg = req.t();
+    let (title, description) = views::confirmation_words(t, saved);
     let head = html! {
-        <meta name="description" content={t.signed_confirmation_description()}>
+        <meta name="description" content={&description}>
         <meta name="robots" content="noindex">
     };
     req.page_with_status(
@@ -815,7 +816,7 @@ fn render_confirmation(req: &Req, session: Option<&Session>, saved: &SellListCon
             <Layout
                 req={req}
                 viewer={session.and_then(Session::viewer)}
-                title={t.signed_confirmation_title()}
+                title={title}
                 head={head}
             >
                 <views::SellConfirmationPage t={t} s={req.t()} confirmation={saved} />

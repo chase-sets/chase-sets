@@ -821,11 +821,22 @@ fn FieldError<'a>(errors: &'a Errors, name: &'static str) -> impl Render {
     }
 }
 
+/// What the saved confirmation is called and says: a sale only when an offer was accepted.
+pub fn confirmation_words(t: SellCheckoutMsg, confirmation: &SellListConfirmation) -> (String, String) {
+    let summary = &confirmation.handoff_summary;
+    if summary.accepted_offer_count == 0 && summary.published_listing_count > 0 {
+        (t.signed_confirmation_listings_title().to_string(), t.signed_confirmation_listings_description().to_string())
+    } else {
+        (t.signed_confirmation_title().to_string(), t.signed_confirmation_description().to_string())
+    }
+}
+
 /// The saved confirmation (`SellCheckoutConfirmationPage`): its reference, what happens next, and
 /// each line's outcome.
 #[component(css = SellCheckoutPage)]
 pub fn SellConfirmationPage<'a>(t: SellCheckoutMsg, s: SellListMsg, confirmation: &'a SellListConfirmation) -> impl Render {
     let summary = &confirmation.handoff_summary;
+    let (title, description) = confirmation_words(t, confirmation);
     let reference = support_reference(&confirmation.confirmation_id);
     let recorded = summary.accepted_offer_count + summary.published_listing_count;
     let activity = url::SellList::PATH;
@@ -836,8 +847,8 @@ pub fn SellConfirmationPage<'a>(t: SellCheckoutMsg, s: SellListMsg, confirmation
         <header class={Header}>
             <div class={Heading}>
                 <p class={Eyebrow}>{t.signed_eyebrow()}</p>
-                <h1 class={Title}>{t.signed_confirmation_title()}</h1>
-                <p class={Muted}>{t.signed_confirmation_description()}</p>
+                <h1 class={Title}>{&title}</h1>
+                <p class={Muted}>{&description}</p>
             </div>
             <a class={(Button, Secondary)} href={activity}>{t.signed_view_seller_activity()}</a>
         </header>
@@ -845,8 +856,8 @@ pub fn SellConfirmationPage<'a>(t: SellCheckoutMsg, s: SellListMsg, confirmation
             <div class={Main}>
                 <section class={(Card, Section)} aria-labelledby="sell-confirmation-title">
                     <div class={Banner} data-tone="success" role="status">
-                        <p id="sell-confirmation-title" class={Strong}>{t.signed_confirmation_title()}</p>
-                        <p>{t.signed_confirmation_description()}</p>
+                        <p id="sell-confirmation-title" class={Strong}>{&title}</p>
+                        <p>{&description}</p>
                     </div>
                     <dl class={Facts}>
                         <div>

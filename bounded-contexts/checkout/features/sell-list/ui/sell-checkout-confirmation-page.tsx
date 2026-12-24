@@ -56,14 +56,21 @@ export function SellCheckoutConfirmationPage({
   const skippedLineCount = summary.skippedLineCount ?? 0;
   const recordedActionCount = acceptedOfferCount + publishedListingCount;
   const supportReference = sellListConfirmationSupportReference(confirmation.confirmation_id);
+  const listingsOnly = acceptedOfferCount === 0 && publishedListingCount > 0;
+  const title = listingsOnly
+    ? t("checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.listings.title")
+    : t("checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.title");
+  const description = listingsOnly
+    ? t("checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.listings.description")
+    : t("checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.description");
 
   return (
     <Page>
       <Stack gap={5}>
         <PageHeader
           eyebrow={t("checkout.features.sellList.ui.signedInSellCheckoutPage.eyebrow")}
-          title={t("checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.title")}
-          description={t("checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.description")}
+          title={title}
+          description={description}
           actions={
             <LinkButton href={sellerActivityPath} tone="secondary">
               {t("checkout.features.sellList.ui.signedInSellCheckoutPage.view.seller.activity")}
@@ -72,8 +79,8 @@ export function SellCheckoutConfirmationPage({
         />
 
         <CheckoutConfirmationPanel
-          title={t("checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.title")}
-          description={t("checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.description")}
+          title={title}
+          description={description}
           referenceLabel={t("checkout.features.sellList.ui.signedInSellCheckoutPage.confirmation.reference")}
           referenceValue={supportReference}
           supportReferenceLabel={t(
