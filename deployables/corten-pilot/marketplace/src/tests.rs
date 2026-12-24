@@ -21255,13 +21255,13 @@ async fn a_refused_sign_in_says_why_on_the_same_step() {
         ),
     ];
     for (email, status_wanted, message) in cases {
-        let body = format!("intent=password&email={email}&password=wrong");
+        let body = format!("intent=password&email={email}&password=mistyped-7Q");
         let (status, headers, html) = pilot.send(sign_in_post("/sign-in?returnTo=%2Faccount%2Fcart", None, &body)).await;
         assert_eq!(status, status_wanted, "{email}");
         assert!(headers.get(header::SET_COOKIE).is_none(), "{email}");
         assert!(html.contains(message) && html.contains(r#"role="alert""#), "{email}: {html}");
         assert!(html.contains(r#"type="password" autocomplete="current-password""#), "the password's form again: {html}");
-        assert!(!html.contains("wrong"), "the password is not sent back");
+        assert!(!html.contains("mistyped-7Q"), "the password is not sent back");
     }
 }
 
@@ -22984,7 +22984,13 @@ async fn an_orders_review_form_needs_reputation_manage_and_asks_a_buyer_to_resol
     assert_eq!(status, StatusCode::OK, "{html}");
     let words = text(&html);
     assert!(words.contains("Review Card Shop") && words.contains("Tell others how this seller did on order ord_rev."), "{words}");
-    assert!(!html.contains(" checked"), "no star is chosen for the person: {html}");
+    let stars: Vec<&str> = html
+        .split("<input")
+        .filter_map(|input| input.split('>').next())
+        .filter(|input| input.contains(r#"name="rating""#))
+        .collect();
+    assert_eq!(stars.len(), 5, "{html}");
+    assert!(!stars.iter().any(|star| star.contains(" checked")), "no star is chosen for the person: {stars:?}");
     assert!(html.contains(r#"<input type="hidden" name="attempt" data-submit value=""#), "the form's attempt: {html}");
     assert!(words.contains("Item not received") && words.contains("Get help with this order"), "{words}");
     assert!(html.contains(r#"href="/account/purchases/ord_rev""#), "Back: {html}");
@@ -23385,7 +23391,7 @@ async fn a_review_list_stands_in_for_reviews_it_cannot_show_and_filters_by_role(
     assert!(!words.contains("acc_"), "nobody is shown by their account ID: {words}");
     assert!(words.contains("Removed by Chase Sets") && words.contains("are no longer shown."), "{words}");
     assert!(html.contains("This review is paused while support reviews the order."), "held: {html}");
-    assert!(html.contains("This review isn&#39;t public yet"), "{html}");
+    assert!(words.contains("Not public yet"), "{words}");
     assert!(html.contains("Open review") && html.contains("/account/reviews/rev_good"), "{html}");
     assert!(!html.contains("report-review-dialog-rev_withdrawn") && !html.contains("report-review-dialog-rev_pending"));
     assert!(
