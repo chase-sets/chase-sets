@@ -14911,7 +14911,7 @@ async fn while_a_setting_catches_up_the_list_shows_what_was_set() {
     let (status, _, html) = pilot.send(get(LISTINGS, Some("lookout"))).await;
     assert_eq!(status, StatusCode::OK);
     let page = text(&html);
-    assert!(page.contains("Seller reliability We couldn't load these figures. Reload the page to try again."), "{page}");
+    assert!(page.contains("Seller reliability We couldn&#39;t load these figures. Reload the page to try again."), "{page}");
     assert!(page.contains("Open order count is temporarily unavailable."), "{page}");
 }
 
@@ -16705,7 +16705,7 @@ async fn the_desk_shows_the_queue_in_its_own_words_and_the_counts_it_could_read(
     let (status, _, html) = pilot.send(get(DESK, Some("seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(r#"data-surface-role="seller-queue""#), "the seller queue uses the process surface: {html}");
-    let page = text(&html);
+    let page = text(&html).replace("&#39;", "'");
     for shown in [
         "Seller Desk",
         "7 to handle",
@@ -16762,7 +16762,7 @@ async fn a_long_queue_shows_its_most_urgent_rows_and_folds_the_rest() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(DESK, Some("banker"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    let page = text(&html);
+    let page = text(&html).replace("&#39;", "'");
     for shown in [
         "13 to handle",
         "Shipment SHP-1 is past its ship-by deadline",
@@ -16809,13 +16809,13 @@ async fn a_long_queue_shows_its_most_urgent_rows_and_folds_the_rest() {
 async fn the_desk_says_nothing_needs_you_only_when_every_source_answered() {
     let pilot = Pilot::new().await;
     let (_, _, html) = pilot.send(get(DESK, Some("empty_shop"))).await;
-    let page = text(&html);
+    let page = text(&html).replace("&#39;", "'");
     assert!(page.contains("Nothing needs you") && page.contains("Your queue is clear"), "{page}");
     assert!(!page.contains("to handle") && !page.contains("Try again"), "{page}");
     assert!(html.contains(r#"href="/account/listings/new""#) && html.contains(r#"href="/account/inventory""#), "{html}");
 
     let (_, _, html) = pilot.send(get(DESK, Some("busy_banker"))).await;
-    let page = text(&html);
+    let page = text(&html).replace("&#39;", "'");
     assert!(page.contains("Some of your queue couldn't be checked") && page.contains("Shipments"), "{page}");
     assert!(page.contains("Nothing needs you in what we could check"), "{page}");
     assert!(!page.contains("Your queue is clear"), "{page}");
@@ -16831,7 +16831,7 @@ async fn a_desk_whose_reads_fail_says_so_and_never_blanks() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(DESK, Some("lookout"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    let page = text(&html);
+    let page = text(&html).replace("&#39;", "'");
     assert!(page.contains("We couldn't load your queue") && page.contains("Try again"), "{page}");
     assert!(!page.contains("Nothing needs you") && !page.contains("to handle"), "an unread queue is not a clear one: {page}");
     assert!(html.contains("data-reload"), "Try again reads the page again: {html}");
