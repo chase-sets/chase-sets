@@ -34,6 +34,7 @@ mod policy_fields;
 mod policy_sheet;
 mod policy_table;
 mod sign_in_page;
+pub mod small;
 mod status_badge;
 
 pub use admin_nav::{AdminNav, SectionNav, SectionNavId, section_label};
