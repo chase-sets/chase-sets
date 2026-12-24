@@ -15,7 +15,9 @@ pub enum Elevation {
     Elevated,
     /// A narrative surface for editorial, campaign, or explanatory content.
     Editorial,
-    /// A high-attention surface for a primary moment or conversion.
+    /// A high-attention surface for a primary moment or conversion. It is dark in both color
+    /// modes, so its element also carries `data-theme="dark"`: what sits inside then reads the
+    /// dark palette too (`check:corten-paint-drift` holds the pair together).
     Spotlight,
     /// A structured surface for sequential process content.
     Process,

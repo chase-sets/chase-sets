@@ -175,6 +175,7 @@ export function devDiscoveryHostWorkerEnv({ binary, ca, sandbox }) {
     "discovery",
     "inventory",
     "marketplace",
+    "platform-operations",
     "pricing",
     "settlement",
   ].map((owner) => {
@@ -188,7 +189,7 @@ export function devDiscoveryHostWorkerEnv({ binary, ca, sandbox }) {
     WORKER_DISCOVERY_PICKER_HOST: "native",
     WORKER_NATIVE_PROJECTION_GROUPS: "allocation",
     WORKER_NATIVE_JOBS:
-      "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer,customer-feedback.attention-digest",
+      "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer,customer-feedback.attention-digest,platform-operations.support-request-deadline-sweep",
     WORKER_DISCOVERY_HOST_BINARY: binary,
     CHASE_SETS_DEV_POSTGRES_CA: ca,
     ...Object.fromEntries(owners),

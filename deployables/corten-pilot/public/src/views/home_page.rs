@@ -746,7 +746,11 @@ fn FinalCta<'a>(t: HomeMsg, screen: &'a Screen) -> impl Render {
         })
         .to_string();
     html! {
-        <section class={(Section, Surface { elevation: Elevation::Spotlight })} data-section="final_cta">
+        <section
+            class={(Section, Surface { elevation: Elevation::Spotlight })}
+            data-theme="dark"
+            data-section="final_cta"
+        >
             <div class={TwoColumns}>
                 <div class={Pitch}>
                     <h2 class={SectionTitle}>{t.home_final_cta_title()}</h2>

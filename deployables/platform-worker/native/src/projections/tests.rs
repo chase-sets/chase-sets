@@ -2810,6 +2810,7 @@ fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
             "SETTLEMENT",
             "PRICING",
             "CUSTOMER_FEEDBACK",
+            "PLATFORM_OPERATIONS",
         ]
         .contains(&group)
         {
@@ -2840,6 +2841,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_pricing_market_rollups_runner::postgres as market_rollups;
     use chase_sets_projection_runner::postgres::job::Job;
     use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
+    use chase_sets_support_request_page_runner::postgres::deadlines as support;
     assert!(jobs::registry_valid());
     assert_eq!(
         jobs::JOBS
@@ -2890,6 +2892,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <feedback::AttentionDigest as Job>::SCHEDULE.name,
                 "customer-feedback.attention-digest.run"
+            ),
+            (
+                <support::Deadlines as Job>::SCHEDULE.name,
+                "platform-operations.support-request-deadline-sweep.run"
             ),
         ]
     );

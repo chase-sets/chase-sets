@@ -769,6 +769,8 @@ describe("native Discovery host in a development stack", () => {
       discovery: "postgresql://cs_x_discovery:cs_x_discovery@localhost:6400/cs_x_discovery",
       inventory: "postgresql://cs_x_inventory:cs_x_inventory@localhost:6400/cs_x_inventory",
       marketplace: "postgresql://cs_x_marketplace:cs_x_marketplace@localhost:6400/cs_x_marketplace",
+      "platform-operations":
+        "postgresql://cs_x_platform_operations:cs_x_platform_operations@localhost:6400/cs_x_platform_operations",
       pricing: "postgresql://cs_x_pricing:cs_x_pricing@localhost:6400/cs_x_pricing",
       settlement: "postgresql://cs_x_settlement:cs_x_settlement@localhost:6400/cs_x_settlement",
     },
@@ -798,7 +800,7 @@ describe("native Discovery host in a development stack", () => {
       WORKER_DISCOVERY_PICKER_HOST: "native",
       WORKER_NATIVE_PROJECTION_GROUPS: "allocation",
       WORKER_NATIVE_JOBS:
-        "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer,customer-feedback.attention-digest",
+        "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer,customer-feedback.attention-digest,platform-operations.support-request-deadline-sweep",
       WORKER_DISCOVERY_HOST_BINARY: binary,
       CHASE_SETS_DEV_POSTGRES_CA: ca,
     });
@@ -809,6 +811,7 @@ describe("native Discovery host in a development stack", () => {
       ["BOOTSTRAP_DATABASE_URL_DISCOVERY", "cs_x_discovery"],
       ["BOOTSTRAP_DATABASE_URL_INVENTORY", "cs_x_inventory"],
       ["BOOTSTRAP_DATABASE_URL_MARKETPLACE", "cs_x_marketplace"],
+      ["BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS", "cs_x_platform_operations"],
       ["BOOTSTRAP_DATABASE_URL_PRICING", "cs_x_pricing"],
       ["BOOTSTRAP_DATABASE_URL_SETTLEMENT", "cs_x_settlement"],
       ["BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL", "cs_x_control"],
