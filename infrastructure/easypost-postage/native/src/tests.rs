@@ -1,4 +1,4 @@
-use super::*;
+use super::{order::SERVICES, *};
 use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -387,6 +387,29 @@ fn an_order_the_incumbent_refuses_is_not_read() {
         *request.pointer_mut(at).unwrap() = value;
         assert!(Order::read("a", &request).is_none(), "{at}");
     }
+}
+
+#[test]
+fn a_service_is_asked_for_by_easyposts_name() {
+    for (asked, name) in [
+        ("USPS_GROUND_ADVANTAGE", "groundadvantage"),
+        (" usps_priority ", "priority"),
+        ("PRIORITY_EXPRESS", "express"),
+        ("GroundAdvantage", "groundadvantage"),
+        ("LibraryMail", "librarymail"),
+    ] {
+        let mut request = order();
+        request["serviceLevel"] = asked.into();
+        assert_eq!(Order::read("key", &request).unwrap().service, name);
+    }
+    let incumbent = include_str!("../../index.ts");
+    let table = incumbent.split("const uspsServices").nth(1).unwrap();
+    let table = table.split_once("= {").unwrap().1.split_once("};").unwrap().0;
+    let names = table.lines().filter_map(|line| {
+        let (asked, name) = line.trim().split_once(": ")?;
+        Some((asked, name.trim_end_matches(',').trim_matches('"')))
+    });
+    assert_eq!(names.collect::<Vec<_>>(), SERVICES);
 }
 
 #[test]

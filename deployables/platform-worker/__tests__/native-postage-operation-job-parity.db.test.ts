@@ -554,7 +554,8 @@ it.skipIf(!config)(
       });
       const request = {
         subjectKind: "shipment",
-        serviceLevel: "GroundAdvantage",
+        // A name the shipment page used, which both runtimes translate into EasyPost's.
+        serviceLevel: "USPS_GROUND_ADVANTAGE",
         deliveryConfirmation: null,
         insuranceAmount: null,
         labelSize: null,
