@@ -2,6 +2,7 @@
 //! own. A job is off unless the worker configures its socket together with its
 //! interval, whether its appends notify the wake relay, and the binding of the
 //! context it reads and writes.
+use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
 use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
 use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
 use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as seller_availability;
@@ -54,11 +55,27 @@ jobs! {
     "settlement.seller-funds-release" => wallets::run_seller_funds, SellerFunds;
     "settlement.account-linkage-closer" => wallets::run_account_linkage, AccountLinkage;
     "pricing.market-rollups-closer" => market_rollups::run_market_rollups, MarketRollups;
+    "customer-feedback.attention-digest" => feedback::run_digest, AttentionDigest;
+}
+
+/// The one job that addresses people also takes whom from the worker
+/// (`RECIPIENTS`), before its first pass.
+pub const ADDRESSED: &str = "customer-feedback.attention-digest";
+pub use feedback::address_team;
+
+/// Recipients as the worker writes them: user ids joined by commas, or nothing
+/// for none.
+pub fn recipients(text: &str) -> Option<Vec<String>> {
+    let ids: Vec<String> = match text {
+        "" => Vec::new(),
+        ids => ids.split(',').map(str::to_owned).collect(),
+    };
+    ids.iter().all(|id| !id.is_empty()).then_some(ids)
 }
 
 /// The environment variable that carries one of a job's settings: its socket
-/// (`SOCKET`), its interval (`INTERVAL_MS`) or whether its appends notify the
-/// wake relay (`WAKES`, `on` or `off`).
+/// (`SOCKET`), its interval (`INTERVAL_MS`), whether its appends notify the wake
+/// relay (`WAKES`, `on` or `off`) or whom it addresses (`RECIPIENTS`).
 pub fn variable(name: &str, setting: &str) -> String {
     format!(
         "NATIVE_JOB_{}_{setting}",
