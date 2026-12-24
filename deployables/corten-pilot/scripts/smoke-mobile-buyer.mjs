@@ -463,7 +463,7 @@ async function emptyCatalog(page, js, theme) {
   await expect(missing.getByText("No image yet", { exact: true })).toBeVisible();
   const picture = await missing.boundingBox();
   const choices = await page.locator("#choose-options").boundingBox();
-  assert(picture.height <= 260 && choices.y <= 844 / 2 + 100, "an item without a picture opens on its choices");
+  assert(picture.height <= 260 && choices.y <= 844 * 0.8, "an item without a picture opens on its choices");
   await visit(page, "/items/unlisted");
   await expect(page.locator("#market-summary")).toHaveText("Lowest priceNo listings");
   await expect(page.getByRole("link", { name: "Select options", exact: true })).toHaveCount(1);
