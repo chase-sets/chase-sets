@@ -680,7 +680,8 @@ it.skipIf(!config)(
       };
       await withProbe(config, passwords, async (probe) => {
         // The stock first, then two passes of each side: the second reads what the
-        // first appended.
+        // first appended. The incumbent runs its two subscriptions at once, so a step
+        // gives only one of them something to raise.
         const both = async (tag: string) => {
           await supplies();
           note(tag, await probe());
@@ -800,6 +801,8 @@ it.skipIf(!config)(
           "quantity-cap-updated",
           { quantityCap: 2, purchaseLimits: unlimited, ...quoted, feeLocks: [lock(2)] },
         ]);
+        await both("b-beside");
+        expect(await offers("B")).toEqual(["3=1+1+1"]);
         await moved("T", 3);
         await moved("D", 1);
         await moved("M", 1);
