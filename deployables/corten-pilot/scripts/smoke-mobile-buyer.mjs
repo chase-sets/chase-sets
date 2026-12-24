@@ -896,6 +896,11 @@ async function mixedCart(page, js, theme) {
   await page.getByRole("link", { name: "Review items" }).tap();
   await expect(merged).toBeFocused();
   await expect(merged.locator("[data-reason]")).toBeInViewport({ ratio: 1 });
+  // On a taller phone, landing on that line keeps the checkout bar at the screen edge.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(merged).toBeFocused();
+  await expect(page.locator(".cart-item__bar")).toHaveCSS("position", "sticky");
+  await page.setViewportSize({ width: 320, height: 640 });
   await page.evaluate(() => {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     window.scrollTo(0, 0);
