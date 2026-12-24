@@ -1420,7 +1420,7 @@ describe("Sell List payout and acceptance presentation", () => {
     expect(screen.getByText("Ready for seller checkout")).toBeTruthy();
     expect(
       screen.getByText(
-        "Every item has a pre-checkout sale action and payout setup is ready. Offer acceptance is available.",
+        "Every item has a sale choice and your payout setup is ready. Review the offers and prices before you confirm.",
       ),
     ).toBeTruthy();
     expect(document.querySelector('button[name="intent"]:disabled')).toBeNull();

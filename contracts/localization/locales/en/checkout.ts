@@ -653,7 +653,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.sellListPage.ready": "Ready",
   "checkout.features.sellList.ui.sellListPage.ready.for.seller.checkout": "Ready for seller checkout",
   "checkout.features.sellList.ui.sellListPage.ready.for.seller.checkout.description":
-    "Every item has a pre-checkout sale action and payout setup is ready. Offer acceptance is available.",
+    "Every item has a sale choice and your payout setup is ready. Review the offers and prices before you confirm.",
   "checkout.features.sellList.ui.sellListPage.review.sell.list": "Review Sell List",
   "checkout.features.sellList.ui.sellListPage.readiness.needs.action": "{count} need action",
   "checkout.features.sellList.ui.sellListPage.readiness.ready": "{count} ready",
@@ -826,7 +826,7 @@ export const checkoutEnglishTranslations = {
     "Add a selected offer or product before seller checkout.",
   "checkout.features.sellList.ui.guestSellCheckoutPage.recovery.readiness.required": "Review Sell List first",
   "checkout.features.sellList.ui.guestSellCheckoutPage.recovery.readiness.required.description":
-    "Seller checkout starts only from a current Sell List readiness snapshot.",
+    "Sales start from your Sell List. Check your items there, then continue.",
   "checkout.features.sellList.ui.guestSellCheckoutPage.recovery.readiness.stale": "Sell List changed",
   "checkout.features.sellList.ui.guestSellCheckoutPage.recovery.readiness.stale.description":
     "Refresh the Sell List review so payout and sale facts are current.",
@@ -960,7 +960,7 @@ export const checkoutEnglishTranslations = {
     "Add a selected offer or product before seller checkout.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.recovery.readiness.required": "Review Sell List first",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.recovery.readiness.required.description":
-    "Seller checkout starts only from a current Sell List readiness snapshot.",
+    "Sales start from your Sell List. Check your items there, then continue.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.recovery.readiness.stale": "Sell List changed",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.recovery.readiness.stale.description":
     "Refresh the Sell List review so payout and sale facts are current.",

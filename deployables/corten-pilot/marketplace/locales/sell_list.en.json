@@ -135,7 +135,7 @@
   "page.refresh.sell.list": "Refresh Sell List",
   "page.ready": "Ready",
   "page.ready.for.seller.checkout": "Ready for seller checkout",
-  "page.ready.for.seller.checkout.description": "Every item has a pre-checkout sale action and payout setup is ready. Offer acceptance is available.",
+  "page.ready.for.seller.checkout.description": "Every item has a sale choice and your payout setup is ready. Review the offers and prices before you confirm.",
   "page.review.sell.list": "Review Sell List",
   "page.readiness.needs.action": "{count} need action",
   "page.readiness.ready": "{count} ready",
