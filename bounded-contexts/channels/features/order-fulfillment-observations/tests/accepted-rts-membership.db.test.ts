@@ -258,6 +258,80 @@ describeDb("accepted RTS owner", () => {
     expect(JSON.stringify(await events())).not.toContain("providerOrderStatus");
   });
 
+  describe("orders near and past the event size limit", () => {
+    const partType = "channels.order-fulfillment-observation.accepted-part";
+    const acceptedType = "channels.order-fulfillment-observation.accepted";
+    // 156 of these lines make a payload of about 65,400 of the 65,536 bytes an event may have.
+    it.each([
+      [156, 0],
+      [157, 2],
+      [500, 5],
+    ])(
+      "accepts %i lines once, in %i parts, whatever is retried or changed around it",
+      async (count, partCount) => {
+        const order = await seedLargeOrder(count);
+        await admit(order);
+        const store = createPostgresEventStore({ pool: pools.channels });
+        const append = store.appendToStreamInTransaction;
+        vi.spyOn(store, "appendToStreamInTransaction").mockImplementationOnce(async (...args) => {
+          await append(...args);
+          throw new Error("synthetic-crash");
+        });
+        const crashed = createFulfillmentObservationRuntime({
+          db: pools.channels,
+          eventStore: store,
+          readAdmittedConnectorInboundEvents: createConnectorInboundReader(pools.channels),
+          askShipTo: async () => [],
+        });
+        await expect(crashed.interpretConnection("connection-1")).rejects.toThrow("synthetic-crash");
+        expect(await events()).toEqual([]);
+        expect(await orders()).toEqual([]);
+
+        await Promise.all([
+          runtime().interpretConnection("connection-1"),
+          runtime().interpretConnection("connection-1"),
+        ]);
+        const published = await events();
+        expect(published.map((event) => event.event_type)).toEqual([
+          ...Array.from({ length: partCount }, () => partType),
+          acceptedType,
+        ]);
+        const last = published.at(-1)!.payload as Record<string, unknown>;
+        const bytes = Buffer.concat(
+          published.slice(0, -1).map((event) => Buffer.from((event.payload as { bytes: string }).bytes, "base64")),
+        );
+        expect(last.partCount).toBe(partCount || undefined);
+        const whole = (partCount ? JSON.parse(bytes.toString("utf8")) : last) as ChannelOrderFulfillmentAcceptedPayload;
+        expect(whole).toMatchObject({
+          accountId: "account-1",
+          externalOrderReference: reference,
+          shipTo: null,
+          productAmount: order.productAmount,
+        });
+        expect(whole.lines.map((line) => line.saleKey.orderLineIdentity)).toEqual(
+          order.lines.map((line) => line.providerOrderLineIdentity),
+        );
+        expect(JSON.stringify(published) + bytes.toString("utf8")).not.toMatch(/Synthetic Recipient|Example St/);
+
+        await admit({ ...order, shippingAmount: "4.00" });
+        await runtime().interpretConnection("connection-1");
+        expect(await states()).toEqual(["accepted", "refused"]);
+        expect(await events()).toEqual(published);
+        await admit(status("Canceled"));
+        await runtime().interpretConnection("connection-1");
+        const { rows } = await pools.channels.query<{ stream_id: string; stream_version: string; event_type: string }>(
+          `SELECT stream_id,stream_version::text,event_type FROM event_store_events
+        WHERE event_type LIKE 'channels.order-fulfillment-observation.%' ORDER BY global_position`,
+        );
+        expect(new Set(rows.map((row) => row.stream_id)).size).toBe(1);
+        expect(rows.map((row) => row.stream_version)).toEqual(rows.map((_, index) => String(index + 1)));
+        expect(rows.at(-1)?.event_type).toBe("channels.order-fulfillment-observation.status-changed");
+        expect(rows).toHaveLength(published.length + 1);
+      },
+      120_000,
+    );
+  });
+
   it("accepted-rts-acceptance: waiting, sale-absent, refused, cancelled-before-acceptance and expired inputs establish no fact", async () => {
     await admit(fulfillmentFixture());
     await runtime().interpretConnection("connection-1");
@@ -638,30 +712,61 @@ function intercept(beforeQuery: (sql: string) => Promise<void>): PgTransactional
 
 // Synthetic upstream sale/mapping facts, not provider captures or fabricated fulfillment acceptance.
 async function seedSale(observation: Extract<ChannelOrderFulfillmentObservation, { variant: "full" }>) {
-  const line = observation.lines[0]!;
-  const saleKey = tcgplayerSaleKey("account-1", "connection-1", observation.externalOrderReference, line);
+  for (const line of observation.lines) {
+    const saleKey = tcgplayerSaleKey("account-1", "connection-1", observation.externalOrderReference, line);
+    await pools.channels.query(
+      `INSERT INTO channel_order_lines
+      (connection_id,sale_key_fingerprint,facts_fingerprint,committed_sale,backdated) VALUES ('connection-1',$1,$2,$3,false)`,
+      [
+        hashChannelDesiredState(saleKey),
+        hashChannelDesiredState({
+          productId: line.productId,
+          skuId: line.skuId,
+          quantity: line.quantity,
+          unitPriceAmount: line.unitPriceAmount,
+          soldAt: observation.orderedAt,
+          currencyCode: "USD",
+        }),
+        JSON.stringify({
+          saleKey,
+          accountId: "account-1",
+          inventoryItemId: "item-1",
+          storageLocationId: "location-1",
+          requestedQuantity: line.quantity,
+        }),
+      ],
+    );
+  }
+}
+/** An order of many SKUs, each linked to its own listing of the seller's one item, with its sales recorded. */
+async function seedLargeOrder(count: number) {
+  const order = fulfillmentFixture();
+  const { quantity, unitPriceAmount } = order.lines[0]!;
+  const lines = Array.from({ length: count }, (_, index) => {
+    const line = { productId: String(index + 200), skuId: String(index + 200), quantity, unitPriceAmount };
+    const { orderLineIdentity } = tcgplayerSaleKey("account-1", "connection-1", order.externalOrderReference, line);
+    return { ...line, providerOrderLineIdentity: orderLineIdentity };
+  });
+  const skus = lines.map((line) => line.skuId);
   await pools.channels.query(
-    `INSERT INTO channel_order_lines
-    (connection_id,sale_key_fingerprint,facts_fingerprint,committed_sale,backdated) VALUES ('connection-1',$1,$2,$3,false)`,
-    [
-      hashChannelDesiredState(saleKey),
-      hashChannelDesiredState({
-        productId: line.productId,
-        skuId: line.skuId,
-        quantity: line.quantity,
-        unitPriceAmount: line.unitPriceAmount,
-        soldAt: observation.orderedAt,
-        currencyCode: "USD",
-      }),
-      JSON.stringify({
-        saleKey,
-        accountId: "account-1",
-        inventoryItemId: "item-1",
-        storageLocationId: "location-1",
-        requestedQuantity: line.quantity,
-      }),
-    ],
+    `INSERT INTO channels_listing_publication_facts
+    (listing_id,account_id,inventory_item_id,catalog_item_id,price_amount,price_currency_code,quantity_cap,
+      selected_options,selected_option_key,listing_status,updated_at,listing_stream_version,item_title)
+    SELECT 'listing-' || sku,'account-1','item-1','catalog-1','10.00','USD',10,'[]','key','active',now(),1,'Synthetic item'
+    FROM unnest($1::text[]) AS sku`,
+    [skus],
   );
+  await pools.channels.query(
+    `INSERT INTO channels_channel_listing_links
+    (connection_id,listing_id,channel_listing_id,external_listing_id,last_desired_state_sequence,last_desired_listing_revision,
+      last_desired_state_hash,last_desired_intent,last_desired_payload,publish_state,updated_at,last_stream_version)
+    SELECT 'connection-1','listing-' || sku,'link-' || sku,external,1,1,$3,'update','{}','published',now(),1
+    FROM unnest($1::text[],$2::text[]) AS linked(sku,external)`,
+    [skus, skus.map((sku) => tcgplayerExternalListingId(sku, "Near Mint")), "1".repeat(64)],
+  );
+  const large = { ...order, lines, productAmount: (20 * count).toFixed(2) };
+  await seedSale(large);
+  return large;
 }
 /** What the seller's own TCGplayer export says SKU 103 is. */
 async function seedListing(columns: Readonly<Record<string, string>>) {

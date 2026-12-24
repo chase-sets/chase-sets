@@ -20,6 +20,7 @@ import {
   parsePlatformOperationsListingRemovalDirectedPayload,
 } from "@chase-sets/event-core/public-event-payloads";
 import type {
+  ChannelOrderFulfillmentAcceptedInPartsPayload,
   ChannelOrderFulfillmentAcceptedPayload,
   ChannelOrderFulfillmentStatusChangedPayload,
   ChannelsEventPayloads,
@@ -859,9 +860,13 @@ describe("Listing Removal Directive contract", () => {
 
 describe("public event payload shard partition", () => {
   it("channel-order-observation-callers: registers accepted and PII-free status facts in the Channels shard", () => {
+    expectTypeOf<ChaseSetsEventPayloads["channels.order-fulfillment-observation.accepted"]>().toEqualTypeOf<
+      ChannelOrderFulfillmentAcceptedPayload | ChannelOrderFulfillmentAcceptedInPartsPayload
+    >();
+    // A consumer that only knows whole orders must find no lines on the event that completes the parts.
     expectTypeOf<
-      ChaseSetsEventPayloads["channels.order-fulfillment-observation.accepted"]
-    >().toEqualTypeOf<ChannelOrderFulfillmentAcceptedPayload>();
+      Extract<keyof ChannelOrderFulfillmentAcceptedInPartsPayload, "lines" | "status" | "shipTo">
+    >().toEqualTypeOf<never>();
     expectTypeOf<
       ChaseSetsEventPayloads["channels.order-fulfillment-observation.status-changed"]
     >().toEqualTypeOf<ChannelOrderFulfillmentStatusChangedPayload>();

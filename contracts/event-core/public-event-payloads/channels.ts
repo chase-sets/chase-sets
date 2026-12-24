@@ -58,6 +58,21 @@ export type ChannelOrderFulfillmentAcceptedPayload = ChannelOrderFulfillmentIden
     shippingAmount: string;
     currencyCode: string;
   }>;
+/**
+ * An acceptance whose payload would exceed the event store's limit. It completes the order: the
+ * `partCount` part events directly before it in the stream, appended together with it, hold the
+ * UTF-8 JSON of the whole `ChannelOrderFulfillmentAcceptedPayload` and hash to `orderSha256`.
+ * It has no `lines`, so a consumer that does not know parts waits instead of reading half an order.
+ */
+export type ChannelOrderFulfillmentAcceptedInPartsPayload = ChannelOrderFulfillmentIdentity &
+  Readonly<{ partCount: number; orderSha256: string }>;
+/** One slice of an accepted order's bytes. It says nothing by itself. */
+export type ChannelOrderFulfillmentAcceptedPartPayload = ChannelOrderFulfillmentIdentity &
+  Readonly<{
+    partIndex: number;
+    /** Base64, because a slice can end inside a character. */
+    bytes: string;
+  }>;
 export type ChannelOrderFulfillmentStatusChangedPayload = ChannelOrderFulfillmentIdentity &
   Readonly<{
     status: ChannelOrderFulfillmentStatus;
@@ -133,7 +148,10 @@ export type ChannelTrackingWriteBackReportedPayload = Readonly<{
   occurredAt: string;
 }>;
 export type ChannelsEventPayloads = {
-  "channels.order-fulfillment-observation.accepted": ChannelOrderFulfillmentAcceptedPayload;
+  "channels.order-fulfillment-observation.accepted":
+    | ChannelOrderFulfillmentAcceptedPayload
+    | ChannelOrderFulfillmentAcceptedInPartsPayload;
+  "channels.order-fulfillment-observation.accepted-part": ChannelOrderFulfillmentAcceptedPartPayload;
   "channels.order-fulfillment-observation.status-changed": ChannelOrderFulfillmentStatusChangedPayload;
   "channels.seller-market-evidence.admitted": ChannelSellerMarketEvidenceAdmittedPayload;
   "channels.seller-market-evidence.withdrawn": ChannelSellerMarketEvidenceWithdrawnPayload;

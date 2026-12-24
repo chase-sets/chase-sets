@@ -42,6 +42,7 @@
       "checkpointKey": "fulfillment-channel-observation-subscription:channels:v1",
       "handlers": {
         "channels.order-fulfillment-observation.accepted": "<function>",
+        "channels.order-fulfillment-observation.accepted-part": "<function>",
         "channels.order-fulfillment-observation.status-changed": "<function>"
       },
       "inlineApply": false,
@@ -52,6 +53,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": [
         "channels.order-fulfillment-observation.accepted",
+        "channels.order-fulfillment-observation.accepted-part",
         "channels.order-fulfillment-observation.status-changed"
       ],
       "streamPrefixes": "<undefined>",
@@ -396,10 +398,12 @@
       "subscriptionVersion": 1,
       "handlers": {
         "channels.order-fulfillment-observation.accepted": "<function>",
+        "channels.order-fulfillment-observation.accepted-part": "<function>",
         "channels.order-fulfillment-observation.status-changed": "<function>"
       },
       "eventTypes": [
         "channels.order-fulfillment-observation.accepted",
+        "channels.order-fulfillment-observation.accepted-part",
         "channels.order-fulfillment-observation.status-changed"
       ],
       "streamPrefixes": "<undefined>",
