@@ -13,6 +13,7 @@ import {
   listReadyChannelPickOrders,
   readReadyChannelPickSales,
 } from "../../order-fulfillment-observations/read-model/pick-sales";
+import { createSaleEarnings } from "../../sale-earnings/api/runtime";
 import { buildTrackingWriteBackProjectionHandlers } from "../../outbound-sync/read-model/tracking-writeback-projection";
 import { createEbayOrderRuntime } from "../api/runtime";
 import { ebayOrderSaleKey } from "../domain/orders";
@@ -280,6 +281,56 @@ describe("eBay sales", () => {
     });
     const kept = await shop.db.query("SELECT to_jsonb(line)::text AS line FROM channels_ebay_order_lines line");
     expect(JSON.stringify(kept.rows)).not.toMatch(/buyer|Synthetic|Austin|y\.test/u);
+  });
+
+  it("keeps what each order came to, and shows what it earned until it is cancelled", async () => {
+    const usd = (value: string) => ({ value, currency: "USD" });
+    const priced = (orderId: string, minutes: number, changes: Parameters<typeof ebayOrder>[1] = {}) =>
+      sold(orderId, minutes, {
+        pricingSummary: { priceSubtotal: usd("15.00"), deliveryCost: usd("4.50"), total: usd("19.50") },
+        totalMarketplaceFee: usd("2.58"),
+        ...changes,
+      });
+    const orders = [
+      priced("whole", 20),
+      priced("mixed", 30),
+      priced("gone", 40),
+      priced("elsewhere", 30, { line: { legacyItemId: "999" } }),
+    ];
+    // A second line of this order sold stock that is not managed here.
+    const [line] = orders[1]!.lineItems as Record<string, unknown>[];
+    orders[1]!.lineItems = [line, { ...line, lineItemId: "other", legacyItemId: "999" }];
+    const shop = await seller(orders);
+    shop.recorder.mockImplementation(async (command) => ({
+      status: "committed",
+      sale: {
+        ...command,
+        appliedQuantity: command.requestedQuantity,
+        refusedQuantity: 0,
+        inventoryAdjustmentEventId: "evt-1",
+      } as never,
+    }));
+    const earnings = createSaleEarnings(shop.db, {
+      readSoldStockCosts: async () => new Map([["evt-1", { cents: "700", estimated: false }]]),
+      readOrderPostage: async ({ orders: asked }) => asked.map(() => 501),
+    });
+    const read = (accountId = owner) => earnings.read({ tenantId: context().tenantId, accountId, days: 30, offset: 0 });
+    await shop.service.readDueOrders();
+    const whole = { channel: "ebay", orderNumber: "whole", gross: "19.50", fees: "2.58", missing: [] };
+    const mixed = { channel: "ebay", orderNumber: "mixed", quantity: 2, cost: null, missing: ["cost"] };
+    expect(await read()).toMatchObject({
+      orderCount: 3,
+      completeCount: 2,
+      items: [{ ...whole, earned: "4.91", estimated: false }, mixed, { orderNumber: "gone" }],
+    });
+    expect(await read("acc_other")).toMatchObject({ orderCount: 0 });
+
+    // Each order is read again, and a refund or cancellation since then counts.
+    orders[0]!.paymentSummary = { refunds: [{ amount: usd("4.50"), refundStatus: "REFUNDED" }] };
+    orders[2]!.cancelStatus = { cancelState: "CANCELED" };
+    await shop.later();
+    await shop.service.readDueOrders();
+    expect((await read()).items).toMatchObject([{ ...whole, refund: "4.50", earned: "0.41", estimated: true }, mixed]);
   });
 
   it("hands a paid order to shipping once, without the buyer's address, until eBay has it shipped", async () => {

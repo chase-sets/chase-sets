@@ -4,10 +4,11 @@ import {
   EbayOrderReadError,
   ebayOrderReading,
   parseEbayOrders,
-  type EbayOrderLine,
   type EbayOrders,
   type EbayOrderWindow,
+  type EbayOrderLine,
 } from "../domain/orders";
+import { readEbayOrderTotals, type EbayOrderTotals } from "../domain/totals";
 import { ebayListsShipment, ebayShipmentBody, EbayShipmentRefused, type EbayShipment } from "../domain/shipped";
 import { parseEbayOpenOrders, parseEbayShipTo, type EbayOpenOrder } from "../domain/shipping";
 
@@ -46,16 +47,19 @@ async function readOrders<T>(
   return orders;
 }
 
-/** Every order line eBay created in a window. */
+export type EbayReadOrder = Readonly<{ orderId: string; totals: EbayOrderTotals; lines: readonly EbayOrderLine[] }>;
+
+/** Every order eBay created in a window. */
 export async function readEbayOrders(
   transport: typeof fetch,
   grant: EbayGrant,
   window: Pick<EbayOrderWindow, "from" | "to">,
   signal: AbortSignal,
-): Promise<readonly EbayOrderLine[]> {
+): Promise<readonly EbayReadOrder[]> {
   const filter = `creationdate:[${window.from.toISOString()}..${window.to.toISOString()}]`;
-  const parse = (page: unknown) => parseEbayOrders(page, (_order, lines) => lines);
-  return (await readOrders(transport, grant, { filter }, parse, signal)).flat();
+  const parse = (page: unknown) =>
+    parseEbayOrders(page, (order, lines, orderId) => ({ orderId, totals: readEbayOrderTotals(order, lines), lines }));
+  return readOrders(transport, grant, { filter }, parse, signal);
 }
 
 /** Every order eBay still waits for the seller to ship. */

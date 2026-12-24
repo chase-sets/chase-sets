@@ -1,5 +1,5 @@
-//! What the seller's TCGplayer sales earned. The Channels API adds everything up; a part it does
-//! not know is named here and never shown as zero.
+//! What the seller's TCGplayer and eBay sales earned. The Channels API adds everything up; a part it
+//! does not know is named here and never shown as zero.
 use crate::{
     app::{Shared, read_failed, url},
     auth::OrderSeller,
@@ -54,13 +54,21 @@ struct Missing {
     cost: u64,
 }
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Channel {
+    Tcgplayer,
+    Ebay,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Sale {
+    channel: Channel,
     order_number: String,
     sold_at: String,
     quantity: u64,
-    /// What is left after the parts that are known. None when TCGplayer gave no order total.
+    /// What is left after the parts that are known. None when the channel gave no order total.
     earned: Option<String>,
     missing: Vec<String>,
     estimated: bool,
@@ -125,6 +133,14 @@ fn missing_parts(t: Pilot, sale: &Sale) -> String {
         })
         .collect();
     parts.join(", ")
+}
+
+fn sold(t: Pilot, sale: &Sale) -> String {
+    let channel = match sale.channel {
+        Channel::Tcgplayer => t.earnings_tcgplayer(),
+        Channel::Ebay => t.earnings_ebay(),
+    };
+    t.earnings_sold(pilot::EarningsSold { channel, date: &date(t, &sale.sold_at), quantity: sale.quantity }).to_string()
 }
 
 fn date(t: Pilot, value: &str) -> String {
@@ -217,9 +233,7 @@ pub fn EarningsPage<'a>(t: Pilot, earnings: &'a Earnings) -> impl Render {
                         <li class={Row}>
                             <div class={About}>
                                 <strong>{t.earnings_order(&sale.order_number)}</strong>
-                                <span class={Muted}>
-                                    {t.earnings_sold(pilot::EarningsSold { date: &date(t, &sale.sold_at), quantity: sale.quantity })}
-                                </span>
+                                <span class={Muted}>{sold(t, sale)}</span>
                             </div>
                             <div class={Amount}>
                                 <strong>{sale_result(t, sale)}</strong>

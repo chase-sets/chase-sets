@@ -16,6 +16,7 @@ import {
   type EbaySaleLink,
   type StoredEbayOrderLine,
 } from "../domain/orders";
+import { readEbayOrderTotals } from "../domain/totals";
 import { ebayOrderReadiness, parseEbayOpenOrders, parseEbayShipTo, type EbayLineSale } from "../domain/shipping";
 import { ebayOrder } from "./ebay-order-fixtures";
 
@@ -86,6 +87,51 @@ describe("reading an eBay order page", () => {
     { total: 1, orders: [ebayOrder("11-1", { line: { legacyItemId: undefined } })] },
   ])("refuses a page whose orders cannot be told apart: %j", (value) => {
     expect(() => parseEbayOrderPage(value)).toThrow("unreadable");
+  });
+});
+
+describe("what an eBay order came to", () => {
+  const usd = (value: string) => ({ value, currency: "USD" });
+  const price = (over: Record<string, unknown> = {}) => ({
+    priceSubtotal: usd("20.00"),
+    priceDiscount: usd("-2.00"),
+    deliveryCost: usd("4.50"),
+    total: usd("22.50"),
+    ...over,
+  });
+  const totals = (over: Record<string, unknown> = {}) =>
+    readEbayOrderTotals({ ...ebayOrder("11-1"), pricingSummary: price(), totalMarketplaceFee: usd("2.98"), ...over }, [
+      { quantity: 2 },
+      { quantity: 1 },
+    ]);
+
+  it("is items and delivery after discounts, with eBay's fee", () => {
+    expect(totals()).toEqual({ gross: 2250, fees: 298, refund: 0, quantity: 3, lineCount: 2 });
+  });
+  it("leaves tax out whether or not eBay's total holds it", () => {
+    const tax = usd("1.80");
+    expect(totals({ pricingSummary: price({ tax, total: usd("24.30") }) }).gross).toBe(2250);
+    expect(totals({ pricingSummary: price({ tax }) }).gross).toBe(2250);
+  });
+  it.each([
+    ["no prices", { pricingSummary: undefined }],
+    ["prices that do not add up", { pricingSummary: price({ total: usd("30.00") }) }],
+    ["another currency", { pricingSummary: price({ priceSubtotal: { value: "20.00", currency: "GBP" } }) }],
+    ["a payment that has not arrived", { orderPaymentStatus: "PENDING" }],
+    ["a refund it cannot read", { paymentSummary: { refunds: [{ refundStatus: "REFUNDED" }] } }],
+    ["a refund eBay names but does not list", { orderPaymentStatus: "FULLY_REFUNDED" }],
+  ])("is unknown with %s", (_name, over) => {
+    expect(totals(over)).toMatchObject({ gross: null, fees: 298, refund: 0 });
+  });
+  it("does not guess a fee eBay has not reported", () => {
+    expect(totals({ totalMarketplaceFee: undefined }).fees).toBeNull();
+    expect(totals({ totalMarketplaceFee: usd("0.00") }).fees).toBe(0);
+  });
+  it("counts a refund once, wherever eBay lists it, and never one that failed", () => {
+    const refund = (value: string, refundStatus = "REFUNDED") => ({ amount: usd(value), refundStatus });
+    const order = { paymentSummary: { refunds: [refund("5.00"), refund("9.00", "FAILED")] } };
+    const line = { lineItems: [{ refunds: [refund("5.00")] }, {}] };
+    for (const over of [order, line, { ...order, ...line }]) expect(totals(over)).toMatchObject({ refund: 500 });
   });
 });
 

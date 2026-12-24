@@ -15,6 +15,7 @@ import {
 /** What a sale earned shows the seller's costs and margins, so it needs every permission those come from. */
 const saleEarningsPermissions = ["orders.view", "inventory.view", "payouts.view"] as const;
 
+const saleChannels = ["tcgplayer", "ebay"] as const;
 const earningsParts = ["total", "fees", "postage", "cost"] as const;
 
 const saleEarningsOutputSchema = objectSchema(
@@ -48,6 +49,7 @@ const saleEarningsOutputSchema = objectSchema(
       description: "What one sale earned. An amount is null when it is not known, never zero.",
       additionalProperties: false,
       required: [
+        "channel",
         "orderNumber",
         "soldAt",
         "quantity",
@@ -62,6 +64,7 @@ const saleEarningsOutputSchema = objectSchema(
         "uncostedItemId",
       ],
       properties: {
+        channel: stringProperty("Where the order was sold.", saleChannels),
         orderNumber: stringProperty("The channel's order number."),
         soldAt: stringProperty("When the order was placed."),
         quantity: integerProperty("Units sold."),
@@ -121,7 +124,7 @@ export const channelsService = {
         "channels",
         "get-sale-earnings",
         "Get Sale Earnings",
-        "Read what imported TCGplayer sales earned after refunds, fees, postage and the cards' cost, and which parts are still unknown.",
+        "Read what TCGplayer and eBay sales earned after refunds, fees, postage and the cards' cost, and which parts are still unknown.",
         "orders.view",
         objectSchema(
           {

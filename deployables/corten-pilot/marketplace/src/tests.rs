@@ -11119,14 +11119,15 @@ fn sale_earnings_api(session: &str, query: &str) -> Response {
         .into_response();
     }
     let sale = |number: &str, earned: Value, missing: Value, estimated: bool| {
-        json!({"orderNumber":number,"soldAt":"2026-12-12T12:00:00Z","quantity":2,"gross":"21.50","refund":"0.00","fees":"2.80",
+        let channel = if number.starts_with("SHOP") { "tcgplayer" } else { "ebay" };
+        json!({"channel":channel,"orderNumber":number,"soldAt":"2026-12-12T12:00:00Z","quantity":2,"gross":"21.50","refund":"0.00","fees":"2.80",
             "postage":"5.01","cost":"7.00","earned":earned,"missing":missing,"estimated":estimated,"uncostedItemId":null})
     };
     Json(json!({"days":90,"limited":false,"orderCount":44,"completeCount":2,"missing":{"total":1,"fees":0,"postage":41,"cost":1},
         "gross":"43.00","refund":"21.50","fees":"5.60","postage":"10.02","cost":"14.00","earned":"-8.12","estimated":true,
         "items":[
             sale("SHOP-1", json!("6.69"), json!([]), false),
-            sale("SHOP-2", json!("-14.81"), json!([]), true),
+            sale("11-22222-33333", json!("-14.81"), json!([]), true),
             sale("SHOP-3", json!("18.70"), json!(["postage","cost"]), false),
             sale("SHOP-4", json!(null), json!(["total","postage"]), false),
         ],"next":40,"previous":0}))
@@ -11145,24 +11146,24 @@ async fn what_sales_earned_leads_with_the_total_and_names_every_missing_part() {
         "Refunds $21.50",
         "Card cost $14.00",
         "42 sales are left out",
-        "1 has no order total from TCGplayer",
+        "1 has no order total yet",
         "41 have no label bought here",
         "1 has a card without a cost",
-        "Order SHOP-1 Dec 12, 2026, items: 2 Earned $6.69",
-        "Lost $14.81 Estimate",
+        "Order SHOP-1 TCGplayer, Dec 12, 2026, items: 2 Earned $6.69",
+        "Order 11-22222-33333 eBay, Dec 12, 2026, items: 2 Lost $14.81 Estimate",
         "$18.70 so far Not included yet: postage, card cost",
         "Not known yet Not included yet: order total, postage",
     ] {
         assert!(copy.contains(fact), "{fact}: {copy}");
     }
-    assert!(!copy.contains("waiting for TCGplayer's fees") && !copy.contains("$0.00"), "nothing unknown is zero: {copy}");
+    assert!(!copy.contains("waiting for the marketplace's fees") && !copy.contains("$0.00"), "nothing unknown is zero: {copy}");
     assert_eq!(hrefs(&page, "Older sales"), ["/account/sales/earnings?days=90&amp;offset=40"]);
     assert_eq!(hrefs(&page, "Newer sales"), ["/account/sales/earnings?days=90"]);
     assert_eq!(hrefs(&page, "Last 30 days"), ["/account/sales/earnings"]);
     assert!(page.contains(r#"aria-current="page">Last 90 days</a>"#), "{page}");
 
     let (_, _, empty) = pilot.send(get("/account/sales/earnings?days=7", Some("earner"))).await;
-    assert!(text(&empty).contains("No TCGplayer sales in the last 7 days.") && !text(&empty).contains("Earned $"), "{empty}");
+    assert!(text(&empty).contains("No TCGplayer or eBay sales in the last 7 days.") && !text(&empty).contains("Earned $"), "{empty}");
     // A period the page does not offer is the usual one, not an error.
     let (status, _, _) = pilot.send(get("/account/sales/earnings?days=31", Some("earner"))).await;
     assert_eq!(status, StatusCode::OK);

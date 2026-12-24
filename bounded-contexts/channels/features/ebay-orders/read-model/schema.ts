@@ -73,6 +73,16 @@ export const ebayOrderSchemaMigrations: readonly BcSchemaMigration[] = [
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS channels_ebay_shipments_package_idx ON channels_ebay_shipments(package_id,record_id)`,
     ],
   },
+  {
+    migrationId: "20261226_channels_ebay_order_totals",
+    description:
+      "Keep what each eBay order came to and what eBay took for it, so the seller sees what the sale earned.",
+    statements: [
+      // The same on every line of an order. The daily re-read of the last 30 days fills it for older lines.
+      `ALTER TABLE channels_ebay_order_lines ADD COLUMN IF NOT EXISTS order_totals jsonb`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS channels_ebay_order_lines_account_idx ON channels_ebay_order_lines(account_id,sold_at)`,
+    ],
+  },
 ];
 
 export const ebayOrderRetentionSweeps: readonly BcRetentionSweep[] = [

@@ -464,6 +464,11 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
         token: 'createHash("sha256").update(line.sku).digest("hex")',
       },
       {
+        ref: `${ebayOrders}/domain/totals.ts#order-totals`,
+        token: "export type EbayOrderTotals = Readonly<{",
+        after: 10,
+      },
+      {
         ref: `${ebayOrders}/read-model/store.ts#managed-lines`,
         token: "observed.filter((line) => managed.has(line.listingId))",
       },
@@ -893,7 +898,7 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     inventorySubject: "ebay-order-lines",
     evidenceRefs: pilotEvidenceRefs("ebay-order-lines"),
     factualSummary:
-      "When a seller connects an eBay account with the order scope, Channels reads the orders on it through eBay's Fulfillment API from when the seller first manages a listing in Chase Sets. eBay's answer also holds buyer details, which Channels neither takes from the answer nor stores. For a line that sold a listing the seller manages in Chase Sets it keeps the order ID, line item ID, listing ID, a SHA-256 hash of the custom label (SKU), quantity, unit price, sale time and whether the order was canceled. A settled line is deleted 180 days after the sale, one the seller still has to check stays until they do, and disconnecting deletes them all. A sale recorded in Inventory stays there.",
+      "When a seller connects an eBay account with the order scope, Channels reads the orders on it through eBay's Fulfillment API from when the seller first manages a listing in Chase Sets. eBay's answer also holds buyer details, which Channels neither takes from the answer nor stores. For a line that sold a listing the seller manages in Chase Sets it keeps the order ID, line item ID, listing ID, a SHA-256 hash of the custom label (SKU), quantity, unit price, sale time and whether the order was canceled, and for the whole order the amount paid without tax, eBay's fees, refunds and the number of items. A settled line is deleted 180 days after the sale, one the seller still has to check stays until they do, and disconnecting deletes them all. A sale recorded in Inventory stays there.",
     disclosures: [{ sectionId: sourcesSection, requiredTokens: ["ebay", "order", "quantity", "buyer", "sku", "hash"] }],
   },
   {

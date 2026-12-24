@@ -24,7 +24,7 @@ import {
   moveEbayOrderLine,
   readEbaySalesStatus,
   readUnrecordedEbaySales,
-  saveEbayOrderLines,
+  saveEbayOrders,
   type EbayOrderReadJob,
   type EbayOrderSale,
 } from "../read-model/store";
@@ -116,8 +116,8 @@ export function createEbayOrderRuntime(deps: {
     let progress = job.progress;
     if (window) {
       try {
-        const lines = await read(job, (transport, grant, signal) => readEbayOrders(transport, grant, window, signal));
-        await withPgTransaction(deps.db, (db) => saveEbayOrderLines(db, job, lines));
+        const orders = await read(job, (transport, grant, signal) => readEbayOrders(transport, grant, window, signal));
+        await withPgTransaction(deps.db, (db) => saveEbayOrders(db, job, orders));
         progress = afterEbayOrderWindow(progress, window, job.now);
       } catch (error) {
         if (!(error instanceof EbayOrderReadError)) throw error;

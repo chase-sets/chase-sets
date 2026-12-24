@@ -7,7 +7,7 @@ import type { HistoricalOrder } from "../../tcgplayer-orders/domain/history";
 import { createSaleEarningsMcpHandlers } from "../api/mcp";
 import { saleEarningsRoutes } from "../api/route";
 import { createSaleEarnings, saleEarningsPermissions, type SaleEarningsServices } from "../api/runtime";
-import { saleCost, saleEarnings, summarizeEarnings, type SaleCost } from "../domain/earnings";
+import { saleCost, saleEarnings, summarizeEarnings, type ChannelSale, type SaleCost } from "../domain/earnings";
 
 const order = (over: Partial<HistoricalOrder> = {}): HistoricalOrder => ({
   orderNumber: "SHOP-1",
@@ -20,11 +20,21 @@ const order = (over: Partial<HistoricalOrder> = {}): HistoricalOrder => ({
   refund: null,
   ...over,
 });
+const sale = (over: Partial<ChannelSale> = {}): ChannelSale => ({
+  channel: "ebay",
+  orderNumber: "SHOP-1",
+  soldAt: "2026-12-01T10:00:00Z",
+  quantity: 2,
+  gross: 2150,
+  fees: 280,
+  refund: 0,
+  ...over,
+});
 const known: SaleCost = { cents: 700, estimated: false, uncostedItemId: null };
 
 describe("what a sale earned", () => {
   it("takes fees, postage and cost off what the order came to", () => {
-    expect(saleEarnings(order(), 501, known)).toMatchObject({
+    expect(saleEarnings(sale(), 501, known)).toMatchObject({
       quantity: 2,
       earned: 669,
       missing: [],
@@ -33,21 +43,21 @@ describe("what a sale earned", () => {
   });
 
   it("names each missing part, takes off only what is known, and never calls it zero", () => {
-    expect(
-      saleEarnings(order({ fees: null }), null, { ...known, cents: null, uncostedItemId: "item-1" }),
-    ).toMatchObject({
-      fees: null,
-      postage: null,
-      cost: null,
-      earned: 2150,
-      missing: ["fees", "postage", "cost"],
-      uncostedItemId: "item-1",
-    });
-    expect(saleEarnings(order({ gross: null }), 501, known)).toMatchObject({ earned: null, missing: ["total"] });
+    expect(saleEarnings(sale({ fees: null }), null, { ...known, cents: null, uncostedItemId: "item-1" })).toMatchObject(
+      {
+        fees: null,
+        postage: null,
+        cost: null,
+        earned: 2150,
+        missing: ["fees", "postage", "cost"],
+        uncostedItemId: "item-1",
+      },
+    );
+    expect(saleEarnings(sale({ gross: null }), 501, known)).toMatchObject({ earned: null, missing: ["total"] });
   });
 
   it("can be a loss, and is an estimate once part of it was refunded", () => {
-    expect(saleEarnings(order({ refund: 2150 }), 501, known)).toMatchObject({ earned: -1481, estimated: true });
+    expect(saleEarnings(sale({ refund: 2150 }), 501, known)).toMatchObject({ earned: -1481, estimated: true });
   });
 
   it("knows the cost only when every unit's cost is known", () => {
@@ -68,8 +78,8 @@ describe("what a sale earned", () => {
 
   it("adds up only complete sales and says how many it left out", () => {
     const total = summarizeEarnings([
-      saleEarnings(order(), 501, known),
-      saleEarnings(order({ orderNumber: "SHOP-2" }), null, known),
+      saleEarnings(sale(), 501, known),
+      saleEarnings(sale({ orderNumber: "SHOP-2" }), null, known),
     ]);
     expect(total).toMatchObject({ orderCount: 2, completeCount: 1, gross: 2150, cost: 700, earned: 669 });
     expect(total.missing).toEqual({ total: 0, fees: 0, postage: 1, cost: 0 });
@@ -78,13 +88,19 @@ describe("what a sale earned", () => {
 
 const identity = JSON.stringify(["tcgplayer-order-line/v1", "SHOP-1", "33", "55"]);
 const taken = { identity, item_id: "item-1", event_id: "evt-1", complete: true };
-const database = (orders: readonly HistoricalOrder[], lines = [taken]) => ({
+const database = (orders: readonly HistoricalOrder[], lines = [taken], ebay: readonly unknown[] = []) => ({
   query: vi.fn(async (sql: string) => ({
     rows: sql.includes("channel_order_history")
       ? orders.map((facts) => ({ facts }))
       : sql.includes("channel_connections")
-        ? [{ connection_id: "conn-old" }, { connection_id: "conn-now" }]
-        : lines,
+        ? [
+            { connection_id: "conn-ebay", provider_key: "ebay" },
+            { connection_id: "conn-old", provider_key: "tcgplayer" },
+            { connection_id: "conn-now", provider_key: "tcgplayer" },
+          ]
+        : sql.includes("channels_ebay_order_lines")
+          ? ebay
+          : lines,
   })),
 });
 
@@ -133,6 +149,47 @@ describe("the earnings read", () => {
       expect((await read(events)).items).toMatchObject([{ cost: null, postage: "6.21", missing: ["cost"] }]);
     }
     expect((await read(["evt-1", "evt-1"])).items).toMatchObject([{ cost: "7.00", missing: [] }]);
+  });
+
+  it("lists eBay and TCGplayer sales together, newest first, each with its own label", async () => {
+    const line = { itemId: "item-2", eventId: "evt-2", complete: true };
+    const totals = { gross: 1900, fees: 252, refund: 0, quantity: 1, lineCount: 1 };
+    const ebay = [
+      { order_id: "11-2", sold_at: new Date("2026-12-02T10:00:00Z"), quantity: 1, totals, lines: [line] },
+      // One more line of this order sold stock kept elsewhere.
+      {
+        order_id: "11-1",
+        sold_at: new Date("2026-11-30T10:00:00Z"),
+        quantity: 1,
+        totals: { ...totals, quantity: 3, lineCount: 2 },
+        lines: [line],
+      },
+      // Read before order totals were kept.
+      { order_id: "11-0", sold_at: new Date("2026-11-29T10:00:00Z"), quantity: 1, totals: null, lines: [line] },
+    ];
+    const readOrderPostage = vi.fn(async ({ orders }: { orders: readonly { externalOrderReference: string }[] }) =>
+      orders.map(({ externalOrderReference }) => (externalOrderReference === "SHOP-1" ? null : 400)),
+    );
+    const readSoldStockCosts = async () =>
+      new Map(["evt-1", "evt-2"].map((event) => [event, { cents: "700", estimated: false }]));
+    const view = await createSaleEarnings(database([order()], [taken], ebay) as never, {
+      readOrderPostage,
+      readSoldStockCosts,
+    }).read({ tenantId: "tnt_1", accountId: "acc_1", days: 30, offset: 0 });
+    expect(view.items).toMatchObject([
+      { channel: "ebay", orderNumber: "11-2", soldAt: "2026-12-02T10:00:00.000Z", earned: "5.48", missing: [] },
+      { channel: "tcgplayer", orderNumber: "SHOP-1", cost: "7.00", missing: ["postage"] },
+      { channel: "ebay", orderNumber: "11-1", quantity: 3, postage: "4.00", cost: null, missing: ["cost"] },
+      { channel: "ebay", orderNumber: "11-0", quantity: 1, earned: null, missing: ["total", "fees", "cost"] },
+    ]);
+    expect(view).toMatchObject({ orderCount: 4, completeCount: 1, earned: "5.48" });
+    expect(readOrderPostage.mock.calls[0]![0].orders.map((asked) => Object.values(asked))).toEqual([
+      ["conn-ebay", "ebay", "11-2"],
+      ["conn-old", "tcgplayer", "SHOP-1"],
+      ["conn-now", "tcgplayer", "SHOP-1"],
+      ["conn-ebay", "ebay", "11-1"],
+      ["conn-ebay", "ebay", "11-0"],
+    ]);
   });
   it("without Inventory and Fulfillment, says those parts are not known", async () => {
     const view = await createSaleEarnings(database([order()]) as never, {}).read({

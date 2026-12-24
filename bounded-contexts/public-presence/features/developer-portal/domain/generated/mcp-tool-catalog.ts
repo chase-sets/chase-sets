@@ -44,7 +44,7 @@ export const mcpToolCatalog = [
     name: "channels.get-sale-earnings",
     title: "Get Sale Earnings",
     description:
-      "Read what imported TCGplayer sales earned after refunds, fees, postage and the cards' cost, and which parts are still unknown.",
+      "Read what TCGplayer and eBay sales earned after refunds, fees, postage and the cards' cost, and which parts are still unknown.",
     availability: "available",
     serviceId: "channels",
     risk: "read",
@@ -169,6 +169,7 @@ export const mcpToolCatalog = [
             description: "What one sale earned. An amount is null when it is not known, never zero.",
             additionalProperties: false,
             required: [
+              "channel",
               "orderNumber",
               "soldAt",
               "quantity",
@@ -183,6 +184,11 @@ export const mcpToolCatalog = [
               "uncostedItemId",
             ],
             properties: {
+              channel: {
+                type: "string",
+                description: "Where the order was sold.",
+                enum: ["tcgplayer", "ebay"],
+              },
               orderNumber: {
                 type: "string",
                 description: "The channel's order number.",
