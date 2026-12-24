@@ -7,13 +7,8 @@ import {
 } from "@chase-sets/event-core-postgres";
 import { channelListingEventCodec } from "../../listing-composition/domain/codecs";
 import type { ChannelStockAllocationBufferPolicyValue } from "../../listing-composition/domain/allocation";
-import {
-  matchEbayListings,
-  parseMatchCommand,
-  type Assignment,
-  type ListingCheckpoint,
-  type Scan,
-} from "../domain/listing-matches";
+import type { ChannelExistingOffer } from "../../listing-composition/domain/contracts";
+import { matchEbayListings, parseMatchCommand, type ListingCheckpoint, type Scan } from "../domain/listing-matches";
 import { censusLimits, type CensusLimits, type LegacyCensus } from "../domain/legacy-listings";
 import { EbaySetupError } from "../domain/setup-material";
 import { lockEbayConnectionBinding } from "../read-model/binding";
@@ -36,6 +31,65 @@ import { discoverEbayOffers } from "./listing-discovery";
 import { discoverLegacyListings, migrateEbayListings, postEbayJson, type EbayPost } from "./legacy-discovery";
 import { readEbaySetupJson, type SetupRead } from "./setup-listing";
 
+/** The seller's current setup and last listing check, read under the seller binding's lock. */
+export async function readEbayMatchState(target: SetupTarget, db: PgQueryable, rowId: string, generation: number) {
+  const binding = await lockEbayConnectionBinding(db, target.connectionId);
+  if (
+    !binding ||
+    binding.current_connection_id !== target.connectionId ||
+    binding.account_id !== target.accountId ||
+    binding.credential_reference !== rowId ||
+    !binding.subject_fingerprint
+  )
+    throw new EbaySetupError("credential-not-current");
+  const current = await lockCurrentSetup(db, target);
+  const setup = await readSetupSelection(db, target.accountId, target.connectionId);
+  if (
+    !current ||
+    current.lifecycleEvent === "channels.connection.paused" ||
+    !setup ||
+    setup.setupGeneration !== current.selected ||
+    setup.connectionId !== target.connectionId
+  )
+    throw new EbaySetupError("invalid-selection");
+  const scope = {
+    connectionId: target.connectionId,
+    bindingId: binding.binding_id,
+    generation,
+    setupGeneration: current.selected,
+    writable: binding.capabilities.includes("inventoryPublication"),
+  };
+  const streamId = "channels.ebay-listing-scan-" + binding.binding_id;
+  const head = await readScanHead(db, streamId, target.accountId);
+  const versionFence = (version?: string) => JSON.stringify([scope, rowId, current.version, version]);
+  // Kept outside the scope so earlier proofs stay comparable.
+  const census = binding.capabilities.includes("listingCensus");
+  return { scope, census, setup, streamId, head, fence: versionFence(head?.stream_version), versionFence };
+}
+
+/** Records on the listing's own stream that Chase Sets manages this eBay offer, or that the offer ended. */
+export async function recordEbayLink(
+  eventStore: PostgresEventStore,
+  db: PgQueryable,
+  context: EventStoreContext,
+  data: ChannelExistingOffer,
+  ending: boolean,
+) {
+  const id = "channels.channel-listing-" + data.channelListingId;
+  await eventStore.appendToStreamInTransaction(db, {
+    streamId: id,
+    expectedVersion: await linkVersion(db, id, ending),
+    context,
+    wakeSourceContextName: "channels",
+    events: [
+      channelListingEventCodec.encode({
+        type: ending ? "channels.channel-listing.existing-ended" : "channels.channel-listing.existing-managed",
+        data,
+      }),
+    ],
+  });
+}
+
 export function createEbayListingMatches(deps: {
   db: PgTransactionalPool;
   eventStore: PostgresEventStore;
@@ -45,46 +99,12 @@ export function createEbayListingMatches(deps: {
   resolveBuffer?: (db: PgQueryable) => Promise<ChannelStockAllocationBufferPolicyValue>;
   censusLimits?: CensusLimits;
 }) {
-  const prepare = async (target: SetupTarget, db: PgQueryable, rowId: string, generation: number) => {
-    const binding = await lockEbayConnectionBinding(db, target.connectionId);
-    if (
-      !binding ||
-      binding.current_connection_id !== target.connectionId ||
-      binding.account_id !== target.accountId ||
-      binding.credential_reference !== rowId ||
-      !binding.subject_fingerprint
-    )
-      throw new EbaySetupError("credential-not-current");
-    const current = await lockCurrentSetup(db, target);
-    const setup = await readSetupSelection(db, target.accountId, target.connectionId);
-    if (
-      !current ||
-      current.lifecycleEvent === "channels.connection.paused" ||
-      !setup ||
-      setup.setupGeneration !== current.selected ||
-      setup.connectionId !== target.connectionId
-    )
-      throw new EbaySetupError("invalid-selection");
-    const scope = {
-      connectionId: target.connectionId,
-      bindingId: binding.binding_id,
-      generation,
-      setupGeneration: current.selected,
-      writable: binding.capabilities.includes("inventoryPublication"),
-    };
-    const streamId = "channels.ebay-listing-scan-" + binding.binding_id;
-    const head = await readScanHead(db, streamId, target.accountId);
-    const versionFence = (version?: string) => JSON.stringify([scope, rowId, current.version, version]);
-    // Kept outside the scope so earlier proofs stay comparable.
-    const census = binding.capabilities.includes("listingCensus");
-    return { scope, census, setup, streamId, head, fence: versionFence(head?.stream_version), versionFence };
-  };
   async function listingMatches(target: SetupTarget, command?: { value: unknown; context: EventStoreContext }) {
     const action = command ? parseMatchCommand(command.value) : null;
     if (command && command.context.audit.forAccountId !== target.accountId)
       throw new EbaySetupError("invalid-selection");
     return deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope) => {
-      const before = await prepare(target, db, envelope.rowId, envelope.tokenGeneration);
+      const before = await readEbayMatchState(target, db, envelope.rowId, envelope.tokenGeneration);
       if (action && !before.scope.writable && action.intent !== "scan") throw new EbaySetupError("read-only");
       if (action && action.intent !== "scan" && action.proof !== before.head?.payload.proof)
         throw new EbaySetupError("generation-conflict");
@@ -145,7 +165,7 @@ export function createEbayListingMatches(deps: {
       if (job.remainingMs <= 0) throw new EbaySetupError("check-timeout");
       if (job.attempts > 3) throw new EbaySetupError("incomplete");
       const before = await deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope, material) => {
-        const state = await prepare(target, db, envelope.rowId, envelope.tokenGeneration);
+        const state = await readEbayMatchState(target, db, envelope.rowId, envelope.tokenGeneration);
         if (
           state.fence !== job.fence ||
           state.scope.bindingId !== job.bindingId ||
@@ -205,7 +225,7 @@ export function createEbayListingMatches(deps: {
           : []),
       ];
       const pending = await deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope) => {
-        const { scope, setup, streamId, head, fence, versionFence } = await prepare(
+        const { scope, setup, streamId, head, fence, versionFence } = await readEbayMatchState(
           target,
           db,
           envelope.rowId,
@@ -226,27 +246,12 @@ export function createEbayListingMatches(deps: {
           await reconcile(db);
           return null;
         }
-        const record = async (data: Omit<Assignment, "managed">, ending: boolean) => {
-          const id = "channels.channel-listing-" + data.channelListingId;
-          await deps.eventStore.appendToStreamInTransaction(db, {
-            streamId: id,
-            expectedVersion: await linkVersion(db, id, ending),
-            context,
-            wakeSourceContextName: "channels",
-            events: [
-              channelListingEventCodec.encode({
-                type: ending ? "channels.channel-listing.existing-ended" : "channels.channel-listing.existing-managed",
-                data,
-              }),
-            ],
-          });
-        };
         for (const { managed: _, ...link } of ended) {
-          await record(link, true);
+          await recordEbayLink(deps.eventStore, db, context, link, true);
           await endEbayListingSales(db, link);
         }
         for (const link of approved) {
-          await record(link, false);
+          await recordEbayLink(deps.eventStore, db, context, link, false);
           await startEbayListingSales(
             db,
             {
@@ -293,7 +298,12 @@ export function createEbayListingMatches(deps: {
       const recorded = deps.ebayConnection.withSellerSetupCredential(target, async (db, envelope) => {
         // The move already happened: record it even if the grant refreshed
         // meanwhile. The version check still refuses a concurrent scan.
-        const { streamId, fence, versionFence } = await prepare(target, db, envelope.rowId, envelope.tokenGeneration);
+        const { streamId, fence, versionFence } = await readEbayMatchState(
+          target,
+          db,
+          envelope.rowId,
+          envelope.tokenGeneration,
+        );
         let finalFence = fence;
         if (outcome.moved.length) {
           // The scan records which listings Chase Sets moved, so their offers

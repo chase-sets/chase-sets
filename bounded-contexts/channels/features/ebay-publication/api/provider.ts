@@ -1,6 +1,8 @@
 import { ebayHosts, type EbayGrant } from "../../ebay-connection/domain/configuration";
 import { readEbayProviderJson } from "../../ebay-connection/api/provider";
+import { ebayCertificateDescriptor } from "../../ebay-connection/domain/condition";
 import type { ChannelPublicationPrice, ChannelPublicationRejectionCode } from "../../publication-port/domain/contracts";
+import type { NewEbayListing } from "../domain/new-listing";
 
 /** One listing as eBay shows it now. */
 export type LiveEbayOffer = Readonly<{
@@ -15,7 +17,11 @@ export type LiveEbayOffer = Readonly<{
   price: ChannelPublicationPrice | null;
 }>;
 export class EbayPublicationRefusal extends Error {
-  constructor(readonly code: ChannelPublicationRejectionCode) {
+  constructor(
+    readonly code: ChannelPublicationRejectionCode,
+    /** What eBay said, for the seller. */
+    readonly detail: string | null = null,
+  ) {
     super(code);
   }
 }
@@ -44,11 +50,16 @@ function refusal(status: number, errors: unknown): ChannelPublicationRejectionCo
   return "validation";
 }
 
+function explanation(errors: unknown) {
+  const [first] = Array.isArray(errors) ? errors.map(record) : [];
+  return (text(first?.longMessage) ?? text(first?.message))?.slice(0, 500) ?? null;
+}
+
 async function call(
   transport: typeof fetch,
   grant: EbayGrant,
   path: string,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PUT",
   body?: Body,
 ): Promise<Body> {
   let response: Response;
@@ -62,12 +73,17 @@ async function call(
       headers: {
         authorization: `Bearer ${grant.accessToken}`,
         accept: "application/json",
-        ...(body ? { "content-type": "application/json" } : {}),
+        ...(body ? { "content-type": "application/json", "content-language": "en-US" } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
   } catch {
     throw new EbayPublicationRefusal("provider-unavailable");
+  }
+  // eBay answers a stored item or offer without a body.
+  if (method === "PUT" && response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    return {};
   }
   try {
     answer = await readEbayProviderJson(response, maximumBytes, true);
@@ -75,7 +91,10 @@ async function call(
     // Without a readable answer the next attempt reads the listing again before it changes anything.
     throw new EbayPublicationRefusal(response.ok ? "provider-unavailable" : refusal(response.status, null));
   }
-  if (!response.ok) throw new EbayPublicationRefusal(refusal(response.status, record(answer).errors));
+  if (!response.ok) {
+    const { errors } = record(answer);
+    throw new EbayPublicationRefusal(refusal(response.status, errors), explanation(errors));
+  }
   return record(answer);
 }
 
@@ -86,6 +105,11 @@ function usdCents(value: unknown): ChannelPublicationPrice | null {
     ? { amountMinor: Number(parts[1]) * 100 + Number((parts[2] ?? "").padEnd(2, "0")), currency: "USD" }
     : null;
 }
+
+const ebayMoney = (price: ChannelPublicationPrice) => ({
+  currency: price.currency,
+  value: (price.amountMinor / 100).toFixed(2),
+});
 
 export async function readEbayOffer(
   transport: typeof fetch,
@@ -124,7 +148,7 @@ export async function changeEbayOffer(
           {
             offerId: offer.offerId,
             ...(quantity === undefined ? {} : { availableQuantity: quantity }),
-            ...(price ? { price: { currency: price.currency, value: (price.amountMinor / 100).toFixed(2) } } : {}),
+            ...(price ? { price: ebayMoney(price) } : {}),
           },
         ],
       },
@@ -143,4 +167,87 @@ export async function endEbayOffer(transport: typeof fetch, grant: EbayGrant, of
   const answer = await call(transport, grant, `offer/${encodeURIComponent(offerId)}/withdraw`, "POST");
   // eBay leaves the listing number out when the listing did not end.
   if (!text(answer.listingId)) throw new EbayPublicationRefusal("provider-unavailable");
+}
+
+/** Every offer eBay has for a SKU, published or not. */
+export async function readEbaySkuOffers(transport: typeof fetch, grant: EbayGrant, sku: string) {
+  let answer: Body;
+  try {
+    answer = await call(transport, grant, `offer?${new URLSearchParams({ sku })}`, "GET");
+  } catch (error) {
+    if (error instanceof EbayPublicationRefusal && error.code === "not-found") return [];
+    throw error;
+  }
+  const offers = Array.isArray(answer.offers) ? answer.offers.map(record) : null;
+  // An unreadable or partial answer could hide a live listing.
+  if (!offers || (answer.total !== undefined && answer.total !== offers.length))
+    throw new EbayPublicationRefusal("provider-unavailable");
+  return offers.map((offer) => {
+    const offerId = text(offer.offerId);
+    if (!offerId || offer.sku !== sku) throw new EbayPublicationRefusal("provider-unavailable");
+    return {
+      offerId,
+      listingId: offer.status === "PUBLISHED" ? text(record(offer.listing).listingId) : null,
+      published: offer.status === "PUBLISHED",
+      managedKind: offer.marketplaceId === "EBAY_US" && offer.format === "FIXED_PRICE",
+    };
+  });
+}
+
+/** Stores the item, then its offer. Nothing is for sale until the offer is published. */
+export async function saveEbayDraft(
+  transport: typeof fetch,
+  grant: EbayGrant,
+  listing: NewEbayListing,
+  photos: readonly string[],
+  offerId: string | null,
+): Promise<string> {
+  const { sku, quantity, policies } = listing;
+  await call(transport, grant, `inventory_item/${encodeURIComponent(sku)}`, "PUT", {
+    availability: { shipToLocationAvailability: { quantity } },
+    condition: listing.condition.condition,
+    conditionDescriptors: [
+      ...listing.condition.descriptors.map(([name, value]) => ({ name, values: [value] })),
+      ...(listing.certificate ? [{ name: ebayCertificateDescriptor, additionalInfo: listing.certificate }] : []),
+    ],
+    product: {
+      title: listing.title,
+      description: listing.description,
+      aspects: listing.aspects,
+      imageUrls: photos,
+    },
+  });
+  const terms = {
+    availableQuantity: quantity,
+    categoryId: listing.categoryId,
+    merchantLocationKey: listing.merchantLocationKey,
+    listingDuration: "GTC",
+    pricingSummary: { price: ebayMoney(listing.price) },
+    listingPolicies: {
+      fulfillmentPolicyId: policies.fulfillment,
+      paymentPolicyId: policies.payment,
+      returnPolicyId: policies.return,
+    },
+  };
+  if (offerId) {
+    await call(transport, grant, `offer/${encodeURIComponent(offerId)}`, "PUT", terms);
+    return offerId;
+  }
+  const created = await call(transport, grant, "offer", "POST", {
+    sku,
+    marketplaceId: "EBAY_US",
+    format: "FIXED_PRICE",
+    ...terms,
+  });
+  return text(created.offerId) ?? unanswered();
+}
+
+/** Puts the offer up for sale and returns the eBay listing number. */
+export async function publishEbayOffer(transport: typeof fetch, grant: EbayGrant, offerId: string): Promise<string> {
+  const answer = await call(transport, grant, `offer/${encodeURIComponent(offerId)}/publish`, "POST");
+  return text(answer.listingId) ?? unanswered();
+}
+
+function unanswered(): never {
+  throw new EbayPublicationRefusal("provider-unavailable");
 }
