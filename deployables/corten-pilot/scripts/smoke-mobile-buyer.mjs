@@ -497,6 +497,17 @@ async function itemDetail(page, js, theme, forcedColors = "none") {
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
       "item detail overflow at " + width,
     );
+    // The best listing's card leads with its price, so the market is one row, not a second card.
+    const strip = page.locator("#market-summary");
+    const tops = await strip
+      .locator("#market-price, dt")
+      .evaluateAll((labels) => labels.map((label) => label.getBoundingClientRect().top));
+    assert(Math.max(...tops) - Math.min(...tops) < 4, "item detail market strip wraps at " + width + ": " + tops);
+    if (js && width === 320) {
+      await strip.evaluate((element) => element.scrollIntoView({ block: "center" }));
+      await capture(page, "item-market-small", theme);
+      await page.evaluate(() => scrollTo(0, 0));
+    }
     const controls = page.locator(
       '#item-dock a:visible, #item-dock button:visible, [aria-label="Choose market intent"] a:visible, .market-col button:visible',
     );
