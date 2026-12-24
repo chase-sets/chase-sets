@@ -521,7 +521,8 @@ export function createReturnShipmentLabelPurchaseService(
         context,
       });
     } catch (error) {
-      if (!(error instanceof FulfillmentDomainError) && !(error instanceof Error)) {
+      // A failed answer ends the request for good, so only the return shipment's own refusal may give one.
+      if (!(error instanceof FulfillmentDomainError)) {
         throw error;
       }
       return {
