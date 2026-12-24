@@ -9938,7 +9938,7 @@ fn order(id: &str, status: &str, unavailable: Option<&str>) -> Value {
         "order_id": id, "display_reference": format!("ORD-{}", id[4..].to_uppercase()), "source_type": "offer-acceptance",
         "source_reference_id": "off_1", "buyer_account_id": "acc_buyer", "buyer_display_name": "Collector Zero",
         "seller_account_id": "acc_seller", "seller_display_name": "Chase Sets", "shipping_option": "standard",
-        "item_subtotal_amount": "44.50", "shipping_allowance_amount": "1.77", "protection_amount": "0.45",
+        "item_subtotal_amount": "44.50", "shipping_allowance_amount": "1.77", "protection_allowance_amount": "0.45",
         "shipping_charge_amount": "12.82", "sales_tax_amount": "0.00", "total_amount": "57.32",
         "marketplace_sales_fee_amount": "3.17", "seller_item_net_amount": "41.33", "seller_payout_amount": "53.70",
         "terms_schedule_id": "ots_1", "terms_resolved_at": "2026-10-24T03:55:44.970Z",
@@ -9948,7 +9948,8 @@ fn order(id: &str, status: &str, unavailable: Option<&str>) -> Value {
         },
         "status": status, "payment_deadline_at": "2026-10-24T04:55:48.540Z", "ready_for_fulfillment_at": null,
         "self_service_cancellation_available": status == "ready-for-fulfillment" && unavailable.is_none(),
-        "cancellation_unavailable_reason": unavailable, "created_at": "2026-10-25T14:10:03.103Z", "total_quantity": 2,
+        "cancellation_unavailable_reason": unavailable, "created_at": "2026-10-25T14:10:03.103Z",
+        "cancelled_at": (status == "cancelled").then_some("2026-10-26T09:00:00.000Z"), "total_quantity": 2,
         "item_titles": ["Twilight Masquerade Elite Trainer Box", "Pikachu"],
         "lines": [{
             "line_id": "oli_1", "item_title": "Twilight Masquerade Elite Trainer Box", "item_subtitle": "Sealed Elite Trainer Box",
@@ -9962,8 +9963,9 @@ fn order(id: &str, status: &str, unavailable: Option<&str>) -> Value {
 
 /// The account's orders, as the stand-in answers them. Purchases: `ord_open` is pending payment,
 /// `ord_paying` is pending a payment that was started, `ord_held` waits for its items to be
-/// reserved, `ord_packed` is being packed (cancelling it is refused), `ord_unshipped`'s shipment was
-/// cancelled, `ord_new` has none yet, `ord_lost`'s cancellation fails and `ord_gone` is not found. A read after
+/// reserved, `ord_paid` is paid and not packed yet, `ord_packed` is being packed (cancelling it is
+/// refused), `ord_new`'s shipment is not set up yet, `ord_unshipped`'s was cancelled, `ord_part` arrived in part and `ord_arrived` whole with its review still to write,
+/// `ord_lost`'s cancellation fails, `ord_dropped` is cancelled already and `ord_gone` is not found. A read after
 /// a cancellation at 42 has caught up (the purchase is cancelled); one at 43 has not. The sale
 /// `ord_sold` has a held case and a refund.
 fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response> {
@@ -10020,6 +10022,7 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
                 "Purchase cancellation is now handled through support because fulfillment has started.",
             ),
             "ord_lost" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+            "ord_dropped" => refusal(StatusCode::CONFLICT, "order_already_cancelled", "This order was already cancelled."),
             _ => committed(StatusCode::OK, "ordering", "42", json!({ "order_id": id, "status": "cancelled" })),
         });
     }
@@ -10033,12 +10036,28 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
     }
     let mut detail = match rest {
         "ord_open" if waits.as_deref() == Some("42") => order(rest, "cancelled", Some("already-cancelled")),
+        "ord_dropped" => order(rest, "cancelled", Some("already-cancelled")),
         "ord_open" => order(rest, "pending-payment", Some("payment-pending")),
         "ord_paying" => order(rest, "pending-payment", Some("payment-unresolved")),
         "ord_held" => order(rest, "pending-reservation", None),
+        "ord_paid" => {
+            let mut paid = order(rest, "ready-for-fulfillment", None);
+            paid["ready_for_fulfillment_at"] = "2026-10-25T14:12:00.000Z".into();
+            paid
+        }
         "ord_packed" => order(rest, "ready-for-fulfillment", Some("fulfillment-started")),
-        "ord_unshipped" => order(rest, "ready-for-fulfillment", Some("shipment-cancelled")),
         "ord_new" => order(rest, "ready-for-fulfillment", Some("fulfillment-pending")),
+        "ord_unshipped" => order(rest, "ready-for-fulfillment", Some("shipment-cancelled")),
+        "ord_part" | "ord_arrived" => {
+            let mut sent = order(rest, "ready-for-fulfillment", Some("fulfillment-started"));
+            sent["ready_for_fulfillment_at"] = "2026-10-25T14:12:00.000Z".into();
+            sent["money_timeline"]["refunds"] = json!([{ "refund_id": "rfd_2", "amount": "5.00", "currency_code": "USD",
+                "status": "issued", "requested_at": "2026-10-27T10:00:00.000Z", "issued_at": "2026-10-27T11:00:00.000Z" }]);
+            sent["money_timeline"]["support_cases"] = json!([
+                { "support_request_id": "sup_01M5SPB8DCX26R20QVHASPF77D", "status": "resolved", "active_hold": false },
+            ]);
+            sent
+        }
         "ord_sold" => {
             let mut sold = order(rest, "ready-for-fulfillment", Some("fulfillment-started"));
             sold["money_timeline"] = json!({
@@ -10052,11 +10071,24 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
         _ => return Some(refusal(StatusCode::NOT_FOUND, "order_not_found", "Order not found.")),
     };
     if side == "buyer" {
-        detail["delivery_summary"] =
-            json!({ "shipment_count": 2, "delivered_count": 1, "latest_delivered_at": "2026-03-22T12:00:00.000Z" });
-        detail["reviewOutcome"] = json!({ "status": "ready", "opportunity": {
-            "author_role": "buyer", "active_review_id": "rev_1", "active_review_revealed_at": "2026-03-23T10:05:00.000Z",
-            "submission_state": "allowed", "window_expired": false, "revealed": true,
+        let (sent, arrived) = match rest {
+            "ord_packed" => (1, 0),
+            "ord_part" => (2, 1),
+            "ord_arrived" => (2, 2),
+            _ => (0, 0),
+        };
+        detail["delivery_summary"] = json!({ "shipment_count": sent, "delivered_count": arrived,
+            "latest_delivered_at": (arrived > 0).then_some("2026-10-28T12:00:00.000Z") });
+        detail["reviewOutcome"] = json!({ "status": "ready", "opportunity": match rest {
+            "ord_arrived" => json!({
+                "author_role": "buyer", "active_review_id": null, "active_review_revealed_at": null,
+                "submission_state": "allowed", "window_expired": false, "revealed": false,
+            }),
+            "ord_part" => json!({
+                "author_role": "buyer", "active_review_id": "rev_1", "active_review_revealed_at": "2026-10-29T10:05:00.000Z",
+                "submission_state": "allowed", "window_expired": false, "revealed": true,
+            }),
+            _ => Value::Null,
         } });
     } else {
         detail["reviewOutcome"] = json!({ "status": "ready", "opportunity": {
@@ -10134,7 +10166,9 @@ async fn a_purchase_whose_payment_was_started_says_it_is_being_confirmed_and_can
     assert!(shown.contains("Payment is still being confirmed"), "{shown}");
     assert!(shown.contains("A payment was started for this purchase."), "{shown}");
     assert!(!shown.contains("Cancel purchase") && !html.contains("/cancel\""), "{html}");
-    assert!(shown.contains("Pay now"), "{shown}");
+    // The start page cannot resume that payment, so the link promises nothing and does not lead.
+    assert!(shown.contains("Go to payment") && !shown.contains("Pay now"), "{shown}");
+    assert!(html.contains(r#"href="/account/payments/new?orderIds=ord_paying""#), "{html}");
 }
 
 #[tokio::test]
@@ -10219,9 +10253,7 @@ async fn the_purchases_are_cards_with_their_counts_and_pages_as_links() {
     assert_eq!(shown.matches("Everything you&#39;ve bought").count(), 1, "said once: {shown}");
     assert!(html.contains(r#"id="order-list""#) && shown.contains("All purchases"), "{html}");
     assert!(
-        shown.contains(
-            "Twilight Masquerade Elite Trainer Box +1 more Purchase \u{b7} Oct 25, 2026 \u{b7} ORD-OPEN Pending payment"
-        ),
+        shown.contains("Twilight Masquerade Elite Trainer Box +1 more Purchase \u{b7} Oct 25, 2026 \u{b7} ORD-OPEN Payment due"),
         "{shown}"
     );
     assert!(shown.contains("Quantity 2 Total $57.32 Open order"), "{shown}");
@@ -10319,28 +10351,82 @@ async fn a_purchase_pending_payment_can_be_paid_or_cancelled() {
     let (status, _, html) = pilot.send(get("/account/purchases/ord_open", Some("shopper"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Purchase ORD-OPEN Seller: Chase Sets Back"), "{shown}");
     assert!(
-        shown
-            .contains("Source Accepted offer Support reference off_1 Seller Chase Sets Terms resolved Oct 24, 2026, 3:55 AM UTC"),
+        shown.contains(
+            "All purchases Purchase ORD-OPEN Ordered Oct 25, 2026 from Chase Sets \u{b7} Accepted offer Payment due Pay by Oct 24, 2026, 4:55 AM UTC to keep this order."
+        ),
         "{shown}"
     );
-    assert!(
-        shown.contains("Complete payment by deadline Complete payment by Oct 24, 2026, 4:55 AM UTC to keep this order."),
-        "{shown}"
-    );
+    assert_eq!(hrefs(&html, "All purchases"), ["/account/purchases"], "{html}");
     assert!(html.contains(r#"href="/account/payments/new?orderIds=ord_open">Pay now</a>"#), "{html}");
-    assert!(html.contains(r#"<form method="post" action="/account/purchases/ord_open/cancel"><button type="submit""#), "{html}");
-    assert!(shown.contains("Cancel purchase"), "{shown}");
+    // Cancel asks before it posts, and works without a script.
+    assert!(html.contains(r#"command="show-modal" commandfor="cancel-dialog">Cancel purchase</button>"#), "{html}");
+    assert!(html.contains(r#"<form method="post" action="/account/purchases/ord_open/cancel">"#), "{html}");
+    assert!(shown.contains("Cancel this purchase? The seller won’t send it. If you’ve paid, we refund you."), "{shown}");
     // Nothing is fulfilled before it is paid.
-    assert!(!shown.contains("View fulfillment"), "{shown}");
+    assert!(!shown.contains("View shipments"), "{shown}");
     // The buyer's money: what they paid, none of the seller's.
-    assert!(shown.contains("Item subtotal $44.50 Shipping $12.82 Tax $0.00 Purchase Summary $57.32"), "{shown}");
-    assert!(!shown.contains("Seller payout") && !shown.contains("Marketplace sales fee"), "{shown}");
-    assert!(shown.contains("Raw Near Mint Quantity 1 Line total 1 x $44.50 = $44.50"), "{shown}");
-    assert!(shown.contains("You reviewed this order. Published Open your review"), "{shown}");
+    assert!(shown.contains("Items $44.50 Shipping $12.82 Sales tax $0.00 Total $57.32"), "{shown}");
+    assert!(!shown.contains("payout") && !shown.contains("Sales fee"), "{shown}");
+    assert!(shown.contains("Elite Trainer Box $44.50 Sealed Elite Trainer Box Raw Near Mint Quantity 1"), "{shown}");
+    assert!(shown.contains("Chicago, IL 60601 United States Shipping speed Standard"), "{shown}");
+    assert!(!shown.contains("set aside for this order"), "a buyer sees no holds: {shown}");
+    assert!(!shown.contains("Review"), "there is no review to write yet: {shown}");
+    // Codes and references for the system stay off the page.
+    assert!(!shown.contains("off_1") && !shown.contains("offer-acceptance") && !shown.contains("pending-payment"), "{shown}");
+}
+
+#[tokio::test]
+async fn a_purchase_opens_with_where_it_stands_and_offers_what_fits() {
+    let pilot = Pilot::new().await;
+    let page = async |id: &str| {
+        let (status, _, html) = pilot.send(get(&format!("/account/purchases/{id}"), Some("shopper"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        (text(&html), html)
+    };
+    let (shown, html) = page("ord_paid").await;
+    assert!(shown.contains("Order paid The seller hasn’t started packing. You can cancel until they do."), "{shown}");
+    assert!(html.contains("/account/purchases/ord_paid/cancel") && shown.contains("Paid Oct 25, 2026, 2:12 PM UTC"), "{html}");
+    let (shown, html) = page("ord_packed").await;
+    assert!(shown.contains("Order paid You can’t cancel this order now. View shipments"), "{shown}");
+    assert!(!html.contains("/cancel\""), "{html}");
+    // Its shipment is not set up yet: no Cancel to be refused, and nothing to follow.
+    let (shown, html) = page("ord_new").await;
+    assert!(shown.contains("Order paid We’re setting up its shipment, so you can’t cancel it just yet."), "{shown}");
+    assert!(!html.contains("/cancel\"") && !shown.contains("View shipments") && !shown.contains("Ask to cancel"), "{shown}");
+    let (shown, html) = page("ord_part").await;
+    assert!(shown.contains("1 of 2 packages delivered"), "{shown}");
+    assert!(!shown.contains("Ask to cancel") && shown.contains("Report a problem"), "{shown}");
+    assert!(shown.contains("Review You reviewed this order. Published Open your review"), "{shown}");
     assert!(html.contains(r#"href="/account/reviews/rev_1""#), "the pilot's review page: {html}");
-    assert!(!shown.contains("Inventory Holds"), "a buyer sees no holds: {shown}");
+    // A delivered order can still be reported, says what was refunded and asks for its review.
+    let (shown, html) = page("ord_arrived").await;
+    assert!(
+        shown.contains(
+            "Delivered It arrived Oct 28, 2026. Report most problems within 30 days of delivery. View shipments Report a problem"
+        ),
+        "{shown}"
+    );
+    assert_eq!(hrefs(&html, "Report a problem"), ["/account/support?orderId=ord_arrived"], "{html}");
+    assert!(shown.contains("Refund requested $5.00") && shown.contains("Refund issued"), "{shown}");
+    assert!(shown.contains("Support cases SUP-HASPF77D Closed"), "{shown}");
+    assert_eq!(hrefs(&html, "Leave a review"), ["/account/purchases/ord_arrived/review"], "{html}");
+}
+
+#[tokio::test]
+async fn an_order_whose_shipment_was_cancelled_is_sent_to_support_to_cancel() {
+    let pilot = Pilot::new().await;
+    for (side, who, flow) in [("purchases", "shopper", "buyer-cancel-request"), ("sales", "merchant", "seller-cannot-fulfill")] {
+        let (status, _, html) = pilot.send(get(&format!("/account/{side}/ord_unshipped"), Some(who))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let shown = text(&html);
+        assert!(
+            shown.contains("The shipment was cancelled The order is still open. Contact support to cancel it too."),
+            "{shown}"
+        );
+        assert_eq!(hrefs(&html, "Ask to cancel"), [format!("/account/support?orderId=ord_unshipped&amp;flow={flow}")], "{html}");
+        assert!(!html.contains("/cancel\"") && !shown.contains("Ready to pack"), "{shown}");
+    }
 }
 
 #[tokio::test]
@@ -10353,7 +10439,7 @@ async fn cancelling_redirects_to_the_order_read_after_it_and_a_late_read_reads_a
     assert!(query(&to)["after_write"].contains(r#""commitPosition":"42""#), "{to}");
     let (status, _, html) = pilot.send(get(&to, Some("shopper"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Status Cancelled"), "{}", text(&html));
+    assert!(text(&html).contains("Order cancelled Cancelled Oct 26, 2026. If you had already paid, we refund you."), "{html}");
     assert!(!html.contains("/cancel\""), "a cancelled purchase has no Cancel: {html}");
     let sent = order_calls(&pilot);
     assert_eq!(sent[0].path, format!("{PURCHASES_API}/ord_open/cancel"));
@@ -10363,7 +10449,8 @@ async fn cancelling_redirects_to_the_order_read_after_it_and_a_late_read_reads_a
         pilot.send(get(&format!("/account/purchases/ord_open?after_write={}", receipt_at("43")), Some("shopper"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        html.contains(r#"role="status">We are preparing your purchase. Refresh in a moment and it should appear.</p>"#),
+        text(&html).contains("We are preparing your purchase. Refresh in a moment and it should appear.")
+            && html.contains(r#"<div role="status">"#),
         "{html}"
     );
     assert!(html.contains("data-corten-read-again"), "{html}");
@@ -10374,33 +10461,24 @@ async fn a_cancellation_the_api_refuses_is_the_order_with_what_it_said() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(post("/account/purchases/ord_packed/cancel", "shopper", "", false)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{html}");
-    assert!(html.contains(r#"role="alert"><p class="#), "{html}");
+    assert!(html.contains(r#"role="alert""#), "{html}");
     assert!(
-        text(&html)
-            .contains("Purchase issue Purchase cancellation is now handled through support because fulfillment has started."),
+        text(&html).contains(
+            "This purchase wasn’t cancelled Purchase cancellation is now handled through support because fulfillment has started."
+        ),
         "{}",
         text(&html)
     );
     // Being packed: support instead of Cancel.
-    assert!(text(&html).contains("The seller has started packing. Contact support for help with this purchase."), "{html}");
+    assert!(!html.contains("cancel-dialog"), "{html}");
     assert!(
         html.contains(r#"href="/account/support?orderId=ord_packed&amp;flow=buyer-cancel-request">Ask to cancel</a>"#),
         "{html}"
     );
-    // Its shipment was cancelled: still support, and not said to be packing.
-    for (page, who, flow) in [("purchases", "shopper", "buyer-cancel-request"), ("sales", "merchant", "seller-cannot-fulfill")] {
-        let (_, _, html) = pilot.send(get(&format!("/account/{page}/ord_unshipped"), Some(who))).await;
-        let shown = text(&html);
-        assert!(shown.contains("was cancelled. Contact support to cancel the") && !shown.contains("started packing"), "{shown}");
-        assert!(
-            html.contains(&format!(r#"href="/account/support?orderId=ord_unshipped&amp;flow={flow}">Ask to cancel</a>"#)),
-            "{html}"
-        );
-    }
-    // No shipment yet: it says so instead of only leaving Cancel out.
-    let (_, _, html) = pilot.send(get("/account/purchases/ord_new", Some("shopper"))).await;
-    assert!(text(&html).contains("its shipment is still being set up. Try again in a few minutes."), "{html}");
-    assert!(!html.contains("/cancel\"") && !html.contains("buyer-cancel-request"), "{html}");
+    // Pressed twice, or in a second tab: the order is cancelled, which is all there is to say.
+    let (status, _, html) = pilot.send(post("/account/purchases/ord_dropped/cancel", "shopper", "", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(text(&html).contains("Order cancelled") && !text(&html).contains("wasn’t cancelled"), "{}", text(&html));
     // An answer that is not a refusal is the error page; an unknown order is not found.
     let (status, _, _) = pilot.send(post("/account/purchases/ord_lost/cancel", "shopper", "", false)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
@@ -10414,25 +10492,29 @@ async fn a_sale_shows_the_sellers_money_holds_and_a_cancel_that_asks_first() {
     let (status, _, html) = pilot.send(get("/account/sales/ord_sold", Some("merchant"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Sale ORD-SOLD Buyer: Collector Zero"), "{shown}");
+    assert!(shown.contains("All sales Sale ORD-SOLD Ordered Oct 25, 2026 by Collector Zero"), "{shown}");
+    assert!(shown.contains("Order paid The buyer can’t cancel it now. Your shipments show the next step."), "{shown}");
+    // What the seller is paid, in lines that add up to it.
     assert!(
-        shown.contains("Item subtotal $44.50 Shipping allowance $1.77 Order protection $0.45 Marketplace sales fee $3.17 Seller item net $41.33 Seller payout $53.70 Sale Summary $57.32"),
+        shown.contains(
+            "What you’re paid Items $44.50 Sales fee -$3.17 Order Protection -$0.45 Shipping paid to you $12.82 Your payout $53.70 Your shipping allowance took $1.77 off the buyer’s shipping. Postage you buy isn’t included. The buyer was refunded $5.00. Your payout above is from when the order was placed. The buyer’s total is $57.32, with shipping and tax."
+        ),
         "{shown}"
     );
-    assert!(!shown.contains("Tax $"), "a seller sees no buyer tax line: {shown}");
-    assert!(shown.contains("Inventory Holds Reserved item Inventory is reserved for this order while fulfillment is prepared. Quantity 1 Status Active"), "{shown}");
-    // Ordering's codes in words: the shipping option and, on a hold, its status.
-    assert!(shown.contains("Shipping Preference Standard"), "{shown}");
+    assert!(!shown.contains("Sales tax"), "a seller sees no buyer tax line: {shown}");
+    assert!(shown.contains("1 set aside for this order"), "{shown}");
+    assert!(shown.contains("Shipping speed Standard"), "{shown}");
     assert!(!html.contains(">standard<") && !html.contains(">active<"), "{html}");
-    assert!(shown.contains("Review window closed The time to review this order has passed."), "{shown}");
+    assert!(shown.contains("Review The time to review this order has passed."), "{shown}");
     // The held case and the refund outcome.
     assert!(
         shown.contains("Sale proceeds under support review $53.70 is held for this sale and released when the case closes."),
         "{shown}"
     );
     assert!(html.contains(r#"href="/account/support/sup_01M5SPB8DCX26R20QVHASPF77D">SUP-HASPF77D</a>"#), "{html}");
-    assert!(shown.contains("Refund outcome Refunded $5.00 Retained $52.32"), "{shown}");
-    assert!(html.contains(r#"href="/account/sales/shipments">View fulfillment</a>"#), "{html}");
+    // Its open case is where a problem is discussed, not a second report.
+    assert_eq!(hrefs(&html, "View support case"), ["/account/support/sup_01M5SPB8DCX26R20QVHASPF77D"], "{html}");
+    assert!(!shown.contains("Report a problem"), "{shown}");
 }
 
 #[tokio::test]
@@ -10443,7 +10525,12 @@ async fn a_cancellable_sale_asks_in_a_dialog_before_it_posts() {
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(r#"command="show-modal" commandfor="cancel-dialog""#), "{html}");
     assert!(html.contains(r#"<dialog id="cancel-dialog""#), "{html}");
-    assert!(text(&html).contains("Cancel this sale? The buyer will receive a full refund"), "{}", text(&html));
+    let shown = text(&html);
+    assert!(shown.contains("Waiting for the buyer to pay They have until Oct 24, 2026, 4:55 AM UTC."), "{shown}");
+    assert!(
+        shown.contains("Cancel this sale? The buyer won’t get this order. If they’ve paid, we refund them in full."),
+        "{shown}"
+    );
     assert!(html.contains(r#"action="/account/sales/ord_open/cancel""#), "{html}");
     let (status, headers, _) = pilot.send(post("/account/sales/ord_open/cancel", "merchant", "", false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
@@ -10762,12 +10849,12 @@ async fn an_unknown_shipment_is_not_found_a_failed_read_a_bad_gateway_and_the_co
 }
 
 #[tokio::test]
-async fn an_orders_view_fulfillment_opens_the_buyers_shipments_and_the_sellers_command_center() {
+async fn an_orders_view_shipments_opens_the_buyers_shipments_and_the_sellers_command_center() {
     let pilot = Pilot::new().await;
     let (_, _, html) = pilot.send(get("/account/purchases/ord_packed", Some("shopper"))).await;
-    assert!(html.contains(r#"href="/account/shipments">View fulfillment</a>"#), "{html}");
+    assert_eq!(hrefs(&html, "View shipments"), ["/account/shipments"], "{html}");
     let (_, _, html) = pilot.send(get("/account/sales/ord_sold", Some("merchant"))).await;
-    assert!(html.contains(r#"href="/account/sales/shipments">View fulfillment</a>"#), "{html}");
+    assert_eq!(hrefs(&html, "View shipments"), ["/account/sales/shipments"], "{html}");
 }
 
 /// Packing attempts the stand-in knows: one the API applied before (a repeat is refused, and

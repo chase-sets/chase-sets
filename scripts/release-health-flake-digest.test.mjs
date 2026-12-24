@@ -56,12 +56,12 @@ describe("release health flake digest", () => {
     const digest = await collectReleaseHealthFlakeDigest(
       collectorOptions(
         playwrightFetch(requests, {
-          "playwright-flake-corten-admin-1-findings": [
+          "playwright-flake-corten-admin-findings": [
             flakeArtifact(1, "2026-07-07T00:00:00.000Z", flaky),
             flakeArtifact(2, "2026-06-28T00:00:00.000Z", flaky),
             flakeArtifact(3, "2026-06-01T00:00:00.000Z", flaky),
           ],
-          "playwright-flake-corten-admin-1-clean": [flakeArtifact(4, "2026-07-07T00:00:00.000Z")],
+          "playwright-flake-corten-admin-clean": [flakeArtifact(4, "2026-07-07T00:00:00.000Z")],
         }),
       ),
     );
@@ -81,7 +81,7 @@ describe("release health flake digest", () => {
       retained: { findings: 3, clean: 1, empty: 0 },
     });
     expect(digest.playwrightSpecTelemetry.silentLanes).toContain("corten-public");
-    expect(digest.playwrightSpecTelemetry.silentLanes).not.toContain("corten-admin-1");
+    expect(digest.playwrightSpecTelemetry.silentLanes).not.toContain("corten-admin");
     expect(digest.markdown).toContain("| admin.spec.ts saves settings | 1 | 0 |");
     expect(requests.filter((path) => path.endsWith("/zip"))).toHaveLength(2);
     // One listing per lane and outcome, and no request that grows with the number of workflow runs.
@@ -95,16 +95,16 @@ describe("release health flake digest", () => {
     const digest = await collectReleaseHealthFlakeDigest(
       collectorOptions(
         playwrightFetch([], {
-          "playwright-flake-corten-admin-3-unreadable": [flakeArtifact(1, "2026-07-07T00:00:00.000Z")],
+          "playwright-flake-corten-admin-unreadable": [flakeArtifact(1, "2026-07-07T00:00:00.000Z")],
         }),
       ),
     );
     expect(digest.playwrightSpecTelemetry).toMatchObject({
       status: "partial",
-      reasons: ["corten-admin-3-unreadable-reports"],
+      reasons: ["corten-admin-unreadable-reports"],
       retained: { unreadable: 1 },
     });
-    expect(digest.markdown).toContain("Spec telemetry gaps: corten-admin-3-unreadable-reports.");
+    expect(digest.markdown).toContain("Spec telemetry gaps: corten-admin-unreadable-reports.");
     expect(digest.collection.status).toBe("complete");
   });
 
