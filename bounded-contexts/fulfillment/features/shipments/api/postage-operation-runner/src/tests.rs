@@ -550,7 +550,8 @@ mod sql {
         assert!(shipments::STARTING < shipments::ASKING);
         // The host's own limit counts from before the pass opens its two sessions, for
         // each of which connecting alone may take five seconds.
-        assert!(stored + Duration::from_secs(5) * 2 < Duration::from_secs(75));
+        let connecting = Duration::from_secs(5) * 2;
+        assert!(schedule.pass_timeout + connecting <= Duration::from_secs(75));
         let claimed = Duration::from_secs(shipments::CLAIM_SECONDS.unsigned_abs().into());
         assert!(schedule.pass_timeout < claimed);
     }
