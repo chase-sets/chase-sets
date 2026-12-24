@@ -19,6 +19,7 @@ export type SettlementOperationEvent = Readonly<{
     | "payout-completed"
     | "payout-failed"
     | "payout-reversal-posted"
+    | "payout-review-required"
     | "money-movement-webhook-ignored"
     | "payout-setup-session-created"
     | "payout-setup-session-failed"

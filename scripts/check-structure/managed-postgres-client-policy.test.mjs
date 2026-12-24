@@ -512,6 +512,7 @@ describe("managed Postgres Rust client recognition", () => {
     "src/postgres/measures.rs",
     "src/postgres/job.rs",
     "src/postgres/sweeps.rs",
+    "src/postgres/drain.rs",
     "src/postgres/tasks.rs",
     "src/postgres/group.rs",
     "src/postgres/group_recovery.rs",
