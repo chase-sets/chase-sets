@@ -1105,16 +1105,18 @@ fn NoResults<'a>(t: SearchMsg, screen: &'a SearchScreen) -> impl Render {
                 }
             </p>
             if !screen.categories.is_empty() {
-                <p id={TryCategoriesId} class={Strong}>{t.page_browse_categories()}</p>
-                <ul class={Chips} aria-labelledby={TryCategoriesId}>
-                    for category in screen.categories.iter().take(FEATURED).take(3) {
-                        <li>
-                            <a class={Chip} href={&category_destination(&category.category.slug, &Terms::default())}>
-                                <ToldApart category={category} />
-                            </a>
-                        </li>
-                    }
-                </ul>
+                <div class={Choose}>
+                    <p id={TryCategoriesId} class={Strong}>{t.page_browse_categories()}</p>
+                    <ul class={Chips} aria-labelledby={TryCategoriesId}>
+                        for category in screen.categories.iter().take(FEATURED).take(3) {
+                            <li>
+                                <a class={Chip} href={&category_destination(&category.category.slug, &Terms::default())}>
+                                    <ToldApart category={category} />
+                                </a>
+                            </li>
+                        }
+                    </ul>
+                </div>
             }
             <p class={Actions}>
                 if !words.is_empty() {
