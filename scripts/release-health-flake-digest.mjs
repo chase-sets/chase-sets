@@ -13,7 +13,7 @@ import {
   playwrightFlakeArtifactName,
   playwrightFlakeTestFinding,
 } from "./lib/playwright-flake-report.mjs";
-import { findVitestJob, readVitestFailures } from "./lib/vitest-job-log.mjs";
+import { findVitestJob, plainText, readVitestFailures } from "./lib/vitest-job-log.mjs";
 import { parseCircuitMarker } from "./release-health-merge-group-failure-signatures.mjs";
 import { unzipJsonEntries } from "./release-health-delivery-health.mjs";
 
@@ -47,6 +47,8 @@ const MAX_VITEST_REQUESTS = 100;
 const VITEST_DEADLINE_MS = 120_000;
 const VITEST_REQUEST_CONCURRENCY = 4;
 const MAX_VITEST_LOG_BYTES = 64 * 1024 * 1024;
+const MAX_VITEST_ROWS = 20;
+const MAX_VITEST_ROWS_PER_JOB = 3;
 const LEGACY_ISSUES = Object.freeze([
   { number: 5815, nodeId: "I_kwDORKgVcc8AAAABJeck5g" },
   { number: 6215, nodeId: "I_kwDORKgVcc8AAAABKXIaoA" },
@@ -290,7 +292,7 @@ export function renderFlakeDigestMarkdown(digest) {
   if (digest.topFlakySpecs?.length > 0) {
     lines.push("### Playwright specs", "", "| Spec | Passed on retry | Failed jobs |", "| --- | ---: | ---: |");
     for (const spec of digest.topFlakySpecs) {
-      lines.push(`| ${escapeMarkdownCell(spec.name)} | ${spec.passedOnRetryCount} | ${spec.failedJobCount} |`);
+      lines.push(`| ${codeCell(spec.name)} | ${spec.passedOnRetryCount} | ${spec.failedJobCount} |`);
     }
     lines.push("");
   }
@@ -312,7 +314,7 @@ export function renderFlakeDigestMarkdown(digest) {
   lines.push("| --- | ---: | ---: | ---: | ---: | --- |");
   for (const job of digest.topFlakyJobs) {
     lines.push(
-      `| ${escapeMarkdownCell(job.name)} | ${job.retryCount} | ${formatSignedDelta(job.retryTrend)} | ${job.flakyFailureCount} | ${formatSignedDelta(job.flakyFailureTrend)} | ${job.breached ? "yes" : "no"} |`,
+      `| ${codeCell(job.name)} | ${job.retryCount} | ${formatSignedDelta(job.retryTrend)} | ${job.flakyFailureCount} | ${formatSignedDelta(job.flakyFailureTrend)} | ${job.breached ? "yes" : "no"} |`,
     );
   }
   if (digest.collection?.status === "unknown") {
@@ -325,28 +327,39 @@ export function renderFlakeDigestMarkdown(digest) {
   return lines.join("\n");
 }
 
-function renderVitestReruns({ status, reasons, candidates, rerunCommits, failedJobsRead }) {
+function renderVitestReruns({ status, reasons, candidates, rerunCount, failedJobsRead }) {
   const lines = [];
   if (candidates.length > 0) {
     lines.push(
-      "### Vitest tests that failed, then passed on the same commit",
+      "### Vitest tests that failed, then passed when the run was rerun",
       "",
       "| Test | Times | Failures in that job |",
       "| --- | ---: | ---: |",
     );
-    for (const { workspace, name, failures, fewestFailuresInJob } of candidates.slice(0, 20)) {
-      lines.push(
-        `| ${escapeMarkdownCell(`${workspace} ${name}`.trim())} | ${failures.length} | ${fewestFailuresInJob} |`,
-      );
+    // One broken job must not crowd out the others, so each gets a few rows and a count of the rest.
+    const byJob = Map.groupBy(candidates, ({ failures }) => failures[0].failedJobId);
+    const shown = candidates
+      .filter((candidate) =>
+        byJob.get(candidate.failures[0].failedJobId).slice(0, MAX_VITEST_ROWS_PER_JOB).includes(candidate),
+      )
+      .slice(0, MAX_VITEST_ROWS);
+    const shownByJob = Map.groupBy(shown, ({ failures }) => failures[0].failedJobId);
+    for (const candidate of shown) {
+      const { workspace, name, failures } = candidate;
+      const [{ failedJobId, failuresInJob }] = failures;
+      const shownFromJob = shownByJob.get(failedJobId);
+      const hidden = byJob.get(failedJobId).length - shownFromJob.length;
+      const more = hidden > 0 && candidate === shownFromJob.at(-1) ? ` and ${hidden} more from the same job` : "";
+      lines.push(`| ${codeCell(`${workspace} ${name}`)}${more} | ${failures.length} | ${failuresInJob} |`);
     }
     lines.push("");
   }
   lines.push(
-    `Vitest rerun evidence (${status}): ${candidates.length} candidates from ${failedJobsRead} failed jobs, across ${rerunCommits} commits with a rerun. A later pass marks a test to investigate; it does not show that the test is fine.`,
+    `Vitest rerun evidence (${status}): ${candidates.length} candidates from ${failedJobsRead} failed jobs, across ${rerunCount} Platform PR runs with a rerun. A later pass marks a test to investigate; it does not show that the test is fine.`,
   );
   if (reasons.length > 0) {
     const more = reasons.length > 10 ? ` and ${reasons.length - 10} more` : "";
-    lines.push(`Vitest evidence gaps: ${reasons.slice(0, 10).join(", ")}${more}.`);
+    lines.push(`Vitest evidence gaps: ${reasons.slice(0, 10).map(inlineCode).join(", ")}${more}.`);
   }
   return [...lines, ""];
 }
@@ -576,9 +589,10 @@ async function downloadPlaywrightReport(options, artifact) {
   }
 }
 
-// Finds tests that failed and then passed on the same commit. When a job with the same name later succeeds,
-// every test it ran passed, so only the failed job's log is read, and only commits with a rerun cost any
-// request. Like the Playwright telemetry, this cannot change the digest's completeness or classification.
+// Finds tests that failed and then passed in a rerun. Only attempts of one run are compared, because they build the
+// same merge commit. When a job later succeeds, every test it ran passed, so only the failed job's log is read, and
+// only runs with a rerun cost any request. Like the Playwright telemetry, this cannot change the digest's
+// completeness or classification.
 async function collectVitestReruns(options, currentSource) {
   const reasons = currentSource.status === "complete" ? [] : ["workflow-runs-incomplete"];
   const signal = AbortSignal.timeout(VITEST_DEADLINE_MS);
@@ -594,25 +608,13 @@ async function collectVitestReruns(options, currentSource) {
     return read(response);
   };
 
-  const byCommit = new Map();
-  for (const run of currentSource.values) {
-    if (run?.name !== PLATFORM_PR_WORKFLOW) continue;
-    const commit = run.head_sha ?? run.id;
-    byCommit.set(commit, [...(byCommit.get(commit) ?? []), run]);
-  }
-  const rerun = [...byCommit.values()]
-    .filter((runs) => runs.reduce((sum, { run_attempt: attempts }) => sum + attempts, 0) > 1)
-    .sort((left, right) => Date.parse(right[0].created_at) - Date.parse(left[0].created_at));
+  const runs = currentSource.values.filter((run) => run?.name === PLATFORM_PR_WORKFLOW);
+  const reruns = runs
+    .filter(({ run_attempt: attempts }) => attempts > 1)
+    .sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at));
 
-  const readCommit = async (runs) => {
-    const jobs = [];
-    for (const run of runs) {
-      try {
-        jobs.push(...(await listRunJobs(request, run.id)));
-      } catch (error) {
-        reasons.push(`run-${run.id}:${boundedReason(error)}`);
-      }
-    }
+  const readRun = async (run) => {
+    const jobs = await listRunJobs(request, run.id);
     // A rerun repeats the jobs it did not run again, under new ids but with their original times.
     const seen = new Set();
     for (const job of jobs) {
@@ -639,9 +641,15 @@ async function collectVitestReruns(options, currentSource) {
         reasons.push(...gaps.map((gap) => `job-${job.id}:${gap}`));
         for (const { workspace, name } of failures) {
           const key = `${workspace} ${name}`;
-          const entry = candidates.get(key) ?? { workspace, name, fewestFailuresInJob: Infinity, failures: [] };
-          entry.fewestFailuresInJob = Math.min(entry.fewestFailuresInJob, failures.length);
-          entry.failures.push({ headSha: job.head_sha, job: job.name, failedJobId: job.id, passedJobId: passed.id });
+          const entry = candidates.get(key) ?? { workspace, name, failures: [] };
+          entry.failures.push({
+            headSha: job.head_sha,
+            runId: run.id,
+            job: job.name,
+            failedJobId: job.id,
+            passedJobId: passed.id,
+            failuresInJob: failures.length,
+          });
           candidates.set(key, entry);
         }
       } catch (error) {
@@ -649,26 +657,29 @@ async function collectVitestReruns(options, currentSource) {
       }
     }
   };
-  await forEachConcurrently(rerun, VITEST_REQUEST_CONCURRENCY, async (runs) => {
+  await forEachConcurrently(reruns, VITEST_REQUEST_CONCURRENCY, async (run) => {
     try {
-      await readCommit(runs);
+      await readRun(run);
     } catch (error) {
-      reasons.push(`run-${runs[0].id}:${boundedReason(error)}`);
+      reasons.push(`run-${run.id}:${boundedReason(error)}`);
     }
   });
+  // One broken job can fail many tests at once, so a test is judged by the job where it failed with the fewest others.
+  for (const { failures } of candidates.values()) {
+    failures.sort((a, b) => a.failuresInJob - b.failuresInJob || a.failedJobId - b.failedJobId);
+  }
 
   return {
     status: reasons.length === 0 ? "complete" : "partial",
     reasons: reasons.sort(),
-    commits: byCommit.size,
-    rerunCommits: rerun.length,
+    runCount: runs.length,
+    rerunCount: reruns.length,
     failedJobsRead,
     requestCount,
-    // One broken job can fail many tests at once, so tests that failed with few others come first.
     candidates: [...candidates.values()].sort(
       (a, b) =>
         b.failures.length - a.failures.length ||
-        a.fewestFailuresInJob - b.fewestFailuresInJob ||
+        a.failures[0].failuresInJob - b.failures[0].failuresInJob ||
         a.workspace.localeCompare(b.workspace) ||
         a.name.localeCompare(b.name),
     ),
@@ -1568,12 +1579,23 @@ function formatSignedDelta(value) {
   return value > 0 ? `+${value}` : String(value);
 }
 
-// Test names come from pull requests. Break up anything the issue publisher would read as its own marker.
-function escapeMarkdownCell(value) {
-  return String(value)
-    .replaceAll("|", "\\|")
-    .replaceAll("<!--", "<! --")
-    .replace(/#(?=#)/gu, "# ");
+// Shows a name from a pull request as inert text. In a code span GitHub renders no link, mention, image or HTML. The
+// issue publisher searches the raw body, so anything it would read as its own marker or heading is also broken up.
+function inlineCode(value) {
+  const text =
+    plainText(value)
+      .trim()
+      .replaceAll("<!--", "<! --")
+      .replace(/#(?=#)/gu, "# ") || "(blank)";
+  const longestRun = Math.max(0, ...(text.match(/`+/gu) ?? []).map(({ length }) => length));
+  const fence = "`".repeat(longestRun + 1);
+  return longestRun > 0 ? `${fence} ${text} ${fence}` : `${fence}${text}${fence}`;
+}
+
+// A table row splits at every pipe without its own backslash, even in a code span. The space keeps a backslash that
+// is already in the name from being read together with ours.
+function codeCell(value) {
+  return inlineCode(value).replaceAll("\\|", "\\ |").replaceAll("|", "\\|");
 }
 
 function escapeRegExp(value) {

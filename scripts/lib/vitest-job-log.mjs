@@ -1,3 +1,5 @@
+import { stripVTControlCharacters } from "node:util";
+
 // The Platform PR jobs whose failures the weekly digest reads, with the step that runs Vitest. Jobs with
 // `workspaces` run through scripts/run-workspaces.mjs, which prefixes every line with its workspace.
 // scripts/vitest-job-log.test.mjs checks these names against the workflow.
@@ -9,8 +11,15 @@ export const VITEST_JOBS = Object.freeze([
 ]);
 
 const MAX_NAME_LENGTH = 300;
-// eslint-disable-next-line no-control-regex
-const ANSI = /\u001b\[[0-9;]*m/gu;
+
+// Test names come from pull requests. This leaves visible text on one line that is also valid UTF-8: no terminal
+// sequences, control characters, or invisible formatting such as text direction overrides.
+export function plainText(value) {
+  return stripVTControlCharacters(String(value))
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ")
+    .replace(/[\p{Cf}\p{Noncharacter_Code_Point}]/gu, "")
+    .toWellFormed();
+}
 
 export function findVitestJob(jobName) {
   return VITEST_JOBS.find(({ name }) => jobName === name || String(jobName).startsWith(`${name} (`));
@@ -25,7 +34,7 @@ export function readVitestFailures(log, { workspaces }) {
   let ended = false;
   for (const raw of String(log).split("\n")) {
     if (!/FAIL|Failed |##\[error\]/u.test(raw)) continue;
-    const line = raw.replace(ANSI, "").trimEnd().replace(/^\S+ /u, "");
+    const line = plainText(raw).trimEnd().replace(/^\S+ /u, "");
     if (line.startsWith("##[error]Process completed with exit code ")) ended = true;
     if (workspaces && line.startsWith("Failed workspaces: ")) {
       failedWorkspaces = line.match(/@chase-sets\/[a-z0-9-]+/gu) ?? [];
@@ -40,7 +49,9 @@ export function readVitestFailures(log, { workspaces }) {
       continue;
     }
     const name = /^ FAIL {2}(.*)$/u.exec(text)?.[1].trim();
-    if (name && !/ >(?: +>|$)/u.test(name)) open.get(workspace)?.names.add(name.slice(0, MAX_NAME_LENGTH));
+    if (!name || / >(?: +>|$)/u.test(name)) continue;
+    // The cut can fall inside a character, and half a character would not survive the UTF-8 payload files.
+    open.get(workspace)?.names.add(name.slice(0, MAX_NAME_LENGTH).toWellFormed());
   }
 
   const gaps = ended ? [] : ["log-incomplete"];

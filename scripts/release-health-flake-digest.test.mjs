@@ -14,6 +14,7 @@ import {
   summarizeDeliverySignatureFlakes,
   summarizePlaywrightReports,
   summarizeWorkflowRuns,
+  validateReleaseHealthFlakeDigestPayloads,
   writeReleaseHealthFlakeDigest,
 } from "./release-health-flake-digest.mjs";
 import { PLAYWRIGHT_FLAKE_LANES, PLAYWRIGHT_FLAKE_OUTCOMES } from "./lib/playwright-flake-report.mjs";
@@ -82,7 +83,7 @@ describe("release health flake digest", () => {
     });
     expect(digest.playwrightSpecTelemetry.silentLanes).toContain("corten-public");
     expect(digest.playwrightSpecTelemetry.silentLanes).not.toContain("corten-admin");
-    expect(digest.markdown).toContain("| admin.spec.ts saves settings | 1 | 0 |");
+    expect(digest.markdown).toContain("| `admin.spec.ts saves settings` | 1 | 0 |");
     expect(requests.filter((path) => path.endsWith("/zip"))).toHaveLength(2);
     // One listing per lane and outcome, and no request that grows with the number of workflow runs.
     expect(requests.filter((path) => path.endsWith("/actions/artifacts"))).toHaveLength(
@@ -154,14 +155,14 @@ describe("release health flake digest", () => {
     expect(digest.playwrightSpecTelemetry.silentLanes).not.toContain("corten-public");
   });
 
-  it("reads no job or log when no commit was rerun", async () => {
+  it("reads no job or log when no run was rerun", async () => {
     const requests = [];
-    const runs = Array.from({ length: 10 }, (_, index) => ({ ...run(index + 1), head_sha: String(index) }));
+    const runs = Array.from({ length: 10 }, (_, index) => run(index + 1));
     const digest = await collectReleaseHealthFlakeDigest(collectorOptions(rerunFetch(requests, runs, {}, {})));
     expect(digest.vitestReruns).toMatchObject({
       status: "complete",
-      commits: 10,
-      rerunCommits: 0,
+      runCount: 10,
+      rerunCount: 0,
       requestCount: 0,
       candidates: [],
     });
@@ -169,14 +170,14 @@ describe("release health flake digest", () => {
     expect(digest.markdown).toContain("Vitest rerun evidence (complete): 0 candidates");
   });
 
-  it("reports a test that failed and then passed on the same commit, without calling it fine", async () => {
+  it("reports a test that failed and then passed in a rerun, without calling it fine", async () => {
     const requests = [];
     const name = "a.test.ts > prices | <!-- ci-flake-digest-breach/v1 --> ### CI flake digest legacy disposition";
     const digest = await collectReleaseHealthFlakeDigest(
       collectorOptions(
         rerunFetch(
           requests,
-          [{ ...run(1, 2), head_sha: HEAD_SHA }],
+          [run(1, 2)],
           {
             1: [
               vitestJob(11, "Unit Tests (1/2)", "failure", 1),
@@ -192,14 +193,23 @@ describe("release health flake digest", () => {
     );
     expect(digest.vitestReruns).toMatchObject({
       status: "complete",
-      rerunCommits: 1,
+      rerunCount: 1,
       failedJobsRead: 1,
       requestCount: 2,
       candidates: [
         {
           workspace: "@chase-sets/pricing",
           name,
-          failures: [{ headSha: HEAD_SHA, job: "Unit Tests (1/2)", failedJobId: 11, passedJobId: 13 }],
+          failures: [
+            {
+              headSha: HEAD_SHA,
+              runId: 1,
+              job: "Unit Tests (1/2)",
+              failedJobId: 11,
+              passedJobId: 13,
+              failuresInJob: 1,
+            },
+          ],
         },
       ],
     });
@@ -212,23 +222,123 @@ describe("release health flake digest", () => {
     expect(digest.issueBody).not.toContain("## CI flake digest legacy disposition");
   });
 
-  it("pairs separate runs of one commit, but never a pass that came first or a job that kept failing", async () => {
-    const collect = (jobs) =>
-      collectReleaseHealthFlakeDigest(
-        collectorOptions(
-          rerunFetch(
-            [],
-            [1, 2].map((id) => ({ ...run(id), head_sha: HEAD_SHA })),
-            jobs,
-            { 11: failedLog("a.test.ts > one"), 21: failedLog("a.test.ts > one") },
-          ),
+  it("pairs a failure only with a later pass in the same run", async () => {
+    const log = failedLog("a.test.ts > one");
+    const candidates = async (jobs) => {
+      const runs = [run(1, 2), run(2, 2)];
+      const fetchImpl = rerunFetch([], runs, jobs, { 11: log, 12: log, 21: log, 22: log });
+      return (await collectReleaseHealthFlakeDigest(collectorOptions(fetchImpl))).vitestReruns.candidates;
+    };
+    const failed = (id, hour) => vitestJob(id, "Unit Tests (1/1)", "failure", hour);
+    const passed = (id, hour) => vitestJob(id, "Unit Tests (1/1)", "success", hour);
+    expect(await candidates({ 1: [passed(11, 1), failed(12, 2)] })).toEqual([]);
+    expect(await candidates({ 1: [failed(11, 1), failed(12, 2)] })).toEqual([]);
+    // Two runs can share a head commit but build different merge commits.
+    expect(await candidates({ 1: [failed(11, 1), failed(12, 2)], 2: [passed(21, 3)] })).toEqual([]);
+    // Two runs that start in the same second stay two failures.
+    const both = await candidates({ 1: [failed(11, 1), passed(12, 2)], 2: [failed(21, 1), passed(22, 2)] });
+    expect(both).toHaveLength(1);
+    expect(both[0].failures.map(({ runId, failedJobId, passedJobId }) => [runId, failedJobId, passedJobId])).toEqual([
+      [1, 11, 12],
+      [2, 21, 22],
+    ]);
+  });
+
+  it("limits the rows one failed job can take, and counts the rest", async () => {
+    const digestFor = async (testsByJob) => {
+      const ids = Object.keys(testsByJob).map(Number);
+      const fetchImpl = rerunFetch(
+        [],
+        ids.map((id) => run(id, 2)),
+        Object.fromEntries(
+          ids.map((id) => [
+            id,
+            [vitestJob(id, "Unit Tests (1/1)", "failure", 1), vitestJob(id + 100, "Unit Tests (1/1)", "success", 2)],
+          ]),
         ),
+        Object.fromEntries(ids.map((id) => [id, failedLog(...testsByJob[id])])),
       );
-    const failed = (id, hour) => [vitestJob(id, "Unit Tests (1/1)", "failure", hour)];
-    const passed = (id, hour) => [vitestJob(id, "Unit Tests (1/1)", "success", hour)];
-    expect((await collect({ 1: failed(11, 1), 2: passed(21, 2) })).vitestReruns.candidates).toHaveLength(1);
-    expect((await collect({ 1: passed(11, 1), 2: failed(21, 2) })).vitestReruns.candidates).toEqual([]);
-    expect((await collect({ 1: failed(11, 1), 2: failed(21, 2) })).vitestReruns.candidates).toEqual([]);
+      return (await collectReleaseHealthFlakeDigest(collectorOptions(fetchImpl))).markdown;
+    };
+    const tests = (job, count) => Array.from({ length: count }, (_, index) => `${job}.test.ts > t${index + 10}`);
+    const rows = (markdown) => markdown.split("\n").filter((line) => line.startsWith("| `@chase-sets/pricing "));
+
+    const broken = rows(await digestFor({ 11: tests("broken", 30), 12: tests("single", 1) }));
+    expect(broken).toEqual([
+      "| `@chase-sets/pricing single.test.ts > t10` | 1 | 1 |",
+      "| `@chase-sets/pricing broken.test.ts > t10` | 1 | 30 |",
+      "| `@chase-sets/pricing broken.test.ts > t11` | 1 | 30 |",
+      "| `@chase-sets/pricing broken.test.ts > t12` and 27 more from the same job | 1 | 30 |",
+    ]);
+
+    // The count also covers rows lost to the limit on the whole table.
+    const many = rows(await digestFor(Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].map((id) => [id, tests(id, 4)]))));
+    expect(many).toHaveLength(20);
+    expect(many.at(-1)).toBe("| `@chase-sets/pricing 7.test.ts > t11` and 2 more from the same job | 1 | 4 |");
+  });
+
+  it.each([
+    ["mentions", "@octocat @chase-sets/ops", "`…@octocat @chase-sets/ops`"],
+    ["issue references", "#1 GH-2 octo/cat#3", "`…#1 GH-2 octo/cat#3`"],
+    [
+      "links and images",
+      "[a](https://b.example) ![c](https://d.example/e.png)",
+      "`…[a](https://b.example) ![c](https://d.example/e.png)`",
+    ],
+    ["HTML", "<img src=x> </td> <!-- c -->", "`…<img src=x> </td> <! -- c -->`"],
+    ["a heading", "## CI flake digest legacy disposition", "`…# # CI flake digest legacy disposition`"],
+    ["backticks", "`a` ``@octocat``", "``` …`a` ``@octocat`` ```"],
+    ["pipes", "a | b || c", "`…a \\| b \\|\\| c`"],
+    ["escaped pipes", "a \\| b \\\\| c", "`…a \\ \\| b \\\\ \\| c`"],
+    ["a trailing backslash", "a \\", "`…a \\`"],
+  ])("shows %s in a test name as inert text", async (_case, name, cell) => {
+    const digest = await collectReleaseHealthFlakeDigest(collectorOptions(rerunOnceFetch(`a.test.ts > ${name}`)));
+    expect(digest.markdown).toContain(`\n| ${cell.replace("…", "@chase-sets/pricing a.test.ts > ")} | 1 | 1 |\n`);
+  });
+
+  it("validates and publishes a digest whose test names hold emoji at the cut, control characters and Markdown", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "flake-digest-names-"));
+    try {
+      const paths = artifactPaths(dir);
+      const names = [
+        `a.test.ts > ${"x".repeat(287)}\u{1f600}`,
+        "a.test.ts > \u001b]8;;https://example.com\u0007link\u001b]8;;\u0007 \u009b31m\u0000\u202eevil\r",
+        "a.test.ts > @octocat | `\\|` <!-- ci-flake-digest-breach/v1 {} --> ## CI flake digest legacy disposition",
+      ];
+      const digest = await writeReleaseHealthFlakeDigest({
+        ...collectorOptions(rerunOnceFetch(...names)),
+        ...paths,
+      });
+      expect(digest.vitestReruns.candidates).toHaveLength(3);
+      expect(await validateReleaseHealthFlakeDigestPayloads({ repository: REPOSITORY, ...paths })).toMatchObject({
+        status: "valid",
+        reasons: [],
+      });
+
+      // The publisher requires GitHub to return the body it was sent. This models a store that keeps UTF-8, uses
+      // one kind of line ending and drops control characters.
+      const github = issueAuthority();
+      const fetchImpl = async (input, request = {}) => {
+        if (request.method !== "PATCH") return github.fetchImpl(input, request);
+        const desired = JSON.parse(Buffer.from(request.body, "utf8").toString("utf8"));
+        desired.body = Buffer.from(desired.body, "utf8")
+          .toString("utf8")
+          .replace(/\r\n?/gu, "\n")
+          .replace(/[^\P{Cc}\n]/gu, "");
+        return github.fetchImpl(input, { ...request, body: JSON.stringify(desired) });
+      };
+      const publish = () => publishReleaseHealthFlakeDigest({ ...publicationOptions(paths), fetchImpl });
+      const first = await publish();
+      expect(first).toMatchObject({ status: "breaching", reasons: [] });
+      expect(first.mutations[0]).toEqual({ issueNumber: 7442, action: "patched" });
+      const body = github.issues.get(7442).body;
+      expect(markerCount(body, CI_FLAKE_DIGEST_MARKER_VERSION)).toBe(1);
+      // eslint-disable-next-line no-control-regex
+      expect(body).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\p{Cf}]/u);
+      expect((await publish()).mutations[0]).toEqual({ issueNumber: 7442, action: "already-converged" });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it.each([
@@ -239,19 +349,19 @@ describe("release health flake digest", () => {
     const jobs = {
       1: [vitestJob(11, "Unit Tests (1/1)", "failure", 1), vitestJob(12, "Unit Tests (1/1)", "success", 2)],
     };
-    const digest = await collectReleaseHealthFlakeDigest(
-      collectorOptions(rerunFetch([], [{ ...run(1, 2), head_sha: HEAD_SHA }], jobs, logs)),
-    );
+    const digest = await collectReleaseHealthFlakeDigest(collectorOptions(rerunFetch([], [run(1, 2)], jobs, logs)));
     expect(digest.vitestReruns.status).toBe("partial");
     expect(digest.vitestReruns.reasons).toContain(reason);
-    expect(digest.markdown).toContain(`Vitest evidence gaps: `);
+    // A gap can hold a workspace label, which would otherwise mention a team.
+    expect(digest.markdown).toMatch(/^Vitest evidence gaps: `/mu);
+    expect(digest.markdown).toContain(`\`${reason}\``);
     expect(digest.collection.status).toBe("complete");
     expect(digest.classification).toBe("breaching");
   });
 
   it("stops at its request budget, and survives a malformed job list", async () => {
     const requests = [];
-    const runs = Array.from({ length: 150 }, (_, index) => ({ ...run(index + 1, 2), head_sha: String(index) }));
+    const runs = Array.from({ length: 150 }, (_, index) => run(index + 1, 2));
     const capped = await collectReleaseHealthFlakeDigest(collectorOptions(rerunFetch(requests, runs, {}, {})));
     expect(requests.filter((path) => path.endsWith("/jobs"))).toHaveLength(100);
     expect(capped.vitestReruns).toMatchObject({ status: "partial", requestCount: 100 });
@@ -259,7 +369,7 @@ describe("release health flake digest", () => {
     expect(capped.collection.status).toBe("complete");
 
     const malformed = await collectReleaseHealthFlakeDigest(
-      collectorOptions(rerunFetch([], [{ ...run(1, 2), head_sha: HEAD_SHA }], { 1: [null] }, {})),
+      collectorOptions(rerunFetch([], [run(1, 2)], { 1: [null] }, {})),
     );
     expect(malformed.vitestReruns.status).toBe("partial");
     expect(malformed.classification).toBe("breaching");
@@ -333,7 +443,7 @@ describe("release health flake digest", () => {
       expect(digest.collection.status, JSON.stringify(digest.collection)).toBe("complete");
       expect(digest.classification).toBe("breaching");
       expect(json.issueBody).toContain("Retries: 3 (+3 vs previous window)");
-      expect(json.issueBody).toContain("| Platform PR | 3 | +3 | 3 | +3 | yes |");
+      expect(json.issueBody).toContain("| `Platform PR` | 3 | +3 | 3 | +3 | yes |");
       expect(issueBody).toBe(`${json.issueBody}\n`);
       expect(await readFile(paths.markdownOutPath, "utf8")).toBe(`${json.markdown}\n`);
     } finally {
@@ -409,8 +519,8 @@ describe("release health flake digest", () => {
       breachCount: 1,
       issueTitle: "CI flake digest aggregate signal",
     });
-    expect(digest.markdown).toContain("| Platform PR | 3 | +2 | 3 | +2 | yes |");
-    expect(digest.issueBody).toContain("| Platform PR | 3 | +2 | 3 | +2 | yes |");
+    expect(digest.markdown).toContain("| `Platform PR` | 3 | +2 | 3 | +2 | yes |");
+    expect(digest.issueBody).toContain("| `Platform PR` | 3 | +2 | 3 | +2 | yes |");
   });
 
   it("reconciles provider-capped windows before classification", async () => {
@@ -1018,10 +1128,10 @@ function vitestJob(id, name, conclusion, hour) {
   };
 }
 
-function failedLog(name) {
+function failedLog(...names) {
   return [
-    "[@chase-sets/pricing] ⎯⎯⎯ Failed Tests 1 ⎯⎯⎯",
-    `[@chase-sets/pricing]  FAIL  ${name}`,
+    `[@chase-sets/pricing] ⎯⎯⎯ Failed Tests ${names.length} ⎯⎯⎯`,
+    ...names.map((name) => `[@chase-sets/pricing]  FAIL  ${name}`),
     "Failed workspaces: @chase-sets/pricing",
     "##[error]Process completed with exit code 1.",
   ]
@@ -1047,6 +1157,11 @@ function rerunFetch(requests, currentRuns, jobsByRun, logsByJob) {
     }
     return url.pathname.endsWith("/actions/artifacts") ? artifacts(input) : base(input);
   };
+}
+
+function rerunOnceFetch(...names) {
+  const jobs = [vitestJob(11, "Unit Tests (1/1)", "failure", 1), vitestJob(12, "Unit Tests (1/1)", "success", 2)];
+  return rerunFetch([], [run(1, 2)], { 1: jobs }, { 11: failedLog(...names) });
 }
 
 function zipReport(report) {

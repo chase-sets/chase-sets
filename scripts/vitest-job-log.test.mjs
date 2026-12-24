@@ -47,6 +47,7 @@ describe("Vitest job log", () => {
 
   it.each([
     ["a blank test name", [banner("Tests", 1), fail("a.test.ts", "suite", "")], 0],
+    ["a test name with only control characters", [banner("Tests", 1), fail("a.test.ts", "\u0000\u202e\u0007")], 0],
     ["a blank suite name", [banner("Tests", 1), fail("a.test.ts", "", "one")], 0],
     ["two failures with one name", [banner("Tests", 2), fail("a.test.ts", "one"), fail("a.test.ts", "one")], 1],
     ["a missing failure", [banner("Tests", 2), fail("a.test.ts", "one")], 1],
@@ -54,6 +55,35 @@ describe("Vitest job log", () => {
     const { failures, gaps } = read(workspaceLog({ "@chase-sets/auth": lines }));
     expect(failures).toHaveLength(named);
     expect(gaps).toEqual([expect.stringMatching(/^@chase-sets\/auth-named-\d-of-\d-failures$/u)]);
+  });
+
+  it.each([
+    ["colors", "\u001b[31mone\u001b[39m two"],
+    ["cursor movement", "one\u001b[2K two"],
+    ["a terminal link", "\u001b]8;;https://example.com\u0007one\u001b]8;;\u0007 two"],
+    ["a terminal link with a string terminator", "\u001b]8;;https://example.com\u001b\\one\u001b]8;;\u001b\\ two"],
+    ["an unfinished terminal sequence", "one two\u001b"],
+    ["an 8-bit terminal sequence", "\u009b31mone two"],
+    ["an 8-bit control character", "one\u0085two"],
+    ["NUL", "one\u0000two"],
+    ["a carriage return", "one\rtwo"],
+    ["a line separator", "one\u2028two"],
+    ["a text direction override", "\u202eone\u202c two"],
+    ["a text direction isolate", "\u2066one\u2069\u200f two"],
+    ["invisible characters", "o\u200bn\ufeffe\u{e0041} two"],
+  ])("removes %s from a test name", (_case, name) => {
+    const { failures, gaps } = read(
+      workspaceLog({ "@chase-sets/auth": [banner("Tests", 1), fail("a.test.ts", name)] }),
+    );
+    expect(failures).toEqual([{ workspace: "@chase-sets/auth", name: "a.test.ts > one two" }]);
+    expect(gaps).toEqual([]);
+  });
+
+  it("cuts a long name without leaving half a character", () => {
+    const name = `${"x".repeat(287)}\u{1f600}`;
+    const { failures } = read(workspaceLog({ "@chase-sets/auth": [banner("Tests", 1), fail("a.test.ts", name)] }));
+    expect(failures[0].name).toHaveLength(300);
+    expect(failures[0].name.isWellFormed()).toBe(true);
   });
 
   it("reports a log that was cut off", () => {
