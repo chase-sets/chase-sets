@@ -1,5 +1,5 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { catalogOperatorExtensionEnglishTranslations } from "@chase-sets/catalog/client";
 import {
   catalogFailureMessages,
   catalogFailures,
@@ -105,11 +105,11 @@ describe("platform-popup-view", () => {
   });
 
   it("uses Catalog's own words for every failure", () => {
-    const prefix = "catalog.operatorExtension.failure.";
-    const catalog = Object.entries(catalogOperatorExtensionEnglishTranslations)
-      .filter(([key]) => key.startsWith(prefix))
-      .map(([key, message]) => [key.slice(prefix.length), message]);
-    expect(catalogFailureMessages).toEqual(Object.fromEntries(catalog));
+    const locale = readFileSync(new URL("../../../contracts/localization/locales/en.ts", import.meta.url), "utf8");
+    const catalog = [...locale.matchAll(/^ +"catalog\.operatorExtension\.failure\.([a-z-]+)": (".*"),\r?$/gm)];
+    expect(catalogFailureMessages).toEqual(
+      Object.fromEntries(catalog.map(([, code, message]) => [code, JSON.parse(message!)])),
+    );
   });
 
   it("still shows one Catalog environment when the other's status cannot be read", async () => {
