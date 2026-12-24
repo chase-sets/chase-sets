@@ -605,7 +605,9 @@
   },
   "seller_listings": {
     "one_photo": "1 photo",
-    "one_fee_lock": "1 fee lock record",
+    "one_fee_lock": "1 listing",
+    "net_after_fee": "You get {net} each after a {fee} sales fee",
+    "up_to": "Up to {quantity}",
     "left_in_stock": "{quantity} left in stock",
     "all_in_stock": "All in stock",
     "available": "{quantity} available",
