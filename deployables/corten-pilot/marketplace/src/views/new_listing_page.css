@@ -154,7 +154,6 @@
   background: var(--color-surface);
 }
 .photos input[type="file"] {
-  width: 100%;
   min-height: var(--control-height);
 }
 .inline {
