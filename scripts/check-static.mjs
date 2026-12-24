@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +8,13 @@ import { readJson, repoRoot } from "./lib/repo.mjs";
 import { parseVerifyStaticChain } from "./lib/verify-static-chain.mjs";
 
 const require = createRequire(import.meta.url);
+// Hosted runners have four cores and most checks use one. Three at a time leaves room for the
+// multi-threaded lint and for compiler garbage collection.
+const concurrentChecks = 3;
+// `check:managed-postgres-client-policy` owns these files and the structure scan does not load them, so
+// the directory-wide proof rule does not apply. An import from the scan still selects the proof.
+const managedPostgresPolicyFile =
+  /^scripts\/check-structure\/managed-postgres-(?:client-policy(?:\.test)?\.mjs$|writers\/)/;
 
 export function hostedPrFiles(env, root = repoRoot) {
   const { inspectProofCandidate } = require("./check-structure/brand-foil-proof.mjs");
@@ -39,7 +46,11 @@ function aggregateOnly(link, env, readPrFiles) {
     files.some((file) => /(^|\/)\.git(ignore|attributes)$/.test(file))
   )
     return false;
-  return !linkSurfaceMatches({ include: deriveBrandFoilProofStepSurface() }, files);
+  const surface = deriveBrandFoilProofStepSurface();
+  const imported = surface.filter(({ kind }) => kind === "exact");
+  return !files.some((file) =>
+    linkSurfaceMatches({ include: managedPostgresPolicyFile.test(file) ? imported : surface }, [file]),
+  );
 }
 
 function runPnpm(args) {
@@ -53,12 +64,64 @@ function runPnpm(args) {
   return result.status ?? 1;
 }
 
-export function runStaticChecks(
+// Holds each check's output until it ends, so concurrent checks do not interleave in the log.
+function runCheck(args) {
+  const label = args.join(" ");
+  const invocation = buildPackageManagerInvocation(args);
+  const startedAt = performance.now();
+  console.log(`Started: pnpm ${label}`);
+  return new Promise((resolve, reject) => {
+    const child = spawn(invocation.command, invocation.args, {
+      cwd: repoRoot,
+      // The brand foil proof compares the index bytes, so no concurrent Git read may refresh them.
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    const output = [];
+    child.stdout.on("data", (chunk) => output.push(chunk));
+    child.stderr.on("data", (chunk) => output.push(chunk));
+    child.once("error", reject);
+    child.once("close", (code) => {
+      const status = code ?? 1;
+      const seconds = ((performance.now() - startedAt) / 1000).toFixed(1);
+      process.stdout.write(Buffer.concat(output));
+      console.log(`${status === 0 ? "Passed" : `Failed (exit ${status})`}: pnpm ${label} (${seconds}s)`);
+      resolve(status);
+    });
+  });
+}
+
+// Starts checks in chain order. After a failure, running checks finish and no further check starts.
+async function runConcurrently(invocations, run) {
+  const statuses = [];
+  let next = 0;
+  let stopped = false;
+  async function lane() {
+    while (!stopped && next < invocations.length) {
+      const index = next++;
+      try {
+        statuses[index] = await run(invocations[index]);
+      } catch (error) {
+        stopped = true;
+        throw error;
+      }
+      if (statuses[index] !== 0) stopped = true;
+    }
+  }
+  const lanes = await Promise.allSettled(Array.from({ length: concurrentChecks }, lane));
+  const crashed = lanes.find(({ status }) => status === "rejected");
+  if (crashed) throw crashed.reason;
+  return statuses.find((status) => status !== 0) ?? 0;
+}
+
+export async function runStaticChecks(
   argv,
   {
     acquire = acquireHeavySlot,
     loadPackage = () => readJson(path.join(repoRoot, "package.json")),
-    run = runPnpm,
+    runChain = runPnpm,
+    run = runCheck,
     env = process.env,
     readPrFiles = hostedPrFiles,
   } = {},
@@ -68,7 +131,7 @@ export function runStaticChecks(
     throw new Error("Usage: pnpm run check:static [-- --checks-only]");
   }
   acquire("repository-gate");
-  if (args.length === 0) return run(["run", "verify:static"]);
+  if (args.length === 0) return runChain(["run", "verify:static"]);
 
   const chain = parseVerifyStaticChain(loadPackage());
   const checks = chain.slice(0, -1);
@@ -90,16 +153,12 @@ export function runStaticChecks(
     }
     return ["run", name, ...(forwarded ? forwarded.split(/\s+/) : [])];
   });
-  for (const invocation of invocations) {
-    const status = run(invocation);
-    if (status !== 0) return status;
-  }
-  return 0;
+  return runConcurrently(invocations, run);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    process.exitCode = runStaticChecks(process.argv.slice(2));
+    process.exitCode = await runStaticChecks(process.argv.slice(2));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
