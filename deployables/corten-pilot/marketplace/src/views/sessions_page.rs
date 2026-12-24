@@ -149,7 +149,7 @@ fn SessionCard<'a>(p: Pilot, viewer: &'a Viewer, session: &'a SessionRecord, eve
     let dialog = format!("sign-out-dialog-{id}");
     html! {
         <RecordCard
-            name={&started(p, session)}
+            name={started(p, session)}
             retired={!active}
             badges={html! { <StatusBadge p={p} session={session} this={this} every={every} /> }}
         >

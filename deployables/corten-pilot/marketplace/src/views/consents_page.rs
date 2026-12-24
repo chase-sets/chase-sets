@@ -97,7 +97,7 @@ fn AgreementCard<'a>(t: ConsentsMsg, p: Pilot, consent: &'a Consent, said: &'a S
     let title = p.account_pages_agreements_withdraw_title(&name).to_string();
     let dialog = format!("withdraw-consent-dialog-{id}");
     html! {
-        <RecordCard name={&name} retired={!in_force} badges={badge}>
+        <RecordCard name={name} retired={!in_force} badges={badge}>
             <FactList>
                 <Fact name={p.account_pages_agreements_agreed_on()} value={&day(p, &consent.recorded_at)} />
                 if let Some(ended) = &ended {
