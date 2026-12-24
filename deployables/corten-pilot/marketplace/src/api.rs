@@ -4173,10 +4173,12 @@ pub struct OrderDetail {
     pub terms_resolved_at: String,
     pub shipping_destination_snapshot: AddressSnapshot,
     pub status: String,
+    pub created_at: String,
     pub payment_deadline_at: Option<String>,
     pub ready_for_fulfillment_at: Option<String>,
+    pub cancelled_at: Option<String>,
     pub self_service_cancellation_available: bool,
-    /// `payment-pending`, `fulfillment-started` or `already-cancelled`.
+    /// `payment-pending`, `payment-unresolved`, `fulfillment-started` or `already-cancelled`.
     pub cancellation_unavailable_reason: Option<String>,
     pub lines: Vec<OrderLine>,
     pub inventory_holds: Vec<OrderHold>,
