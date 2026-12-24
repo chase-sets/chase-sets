@@ -1,231 +1,302 @@
 //! Marketplace's sign-in page (`SignInPage`), its registration page (`RegisterPage`), its account
-//! selection (`AccountSelectionPage`) and a magic link that could not sign in
-//! (`MagicLinkLandingPage`).
+//! selection (`AccountSelectPage`), an invitation (`InvitePage`) and a sign-in link that could not sign
+//! in (`LinkFailed`).
 //!
-//! Each step is an address, each method a link and each action a form. A passkey's form is the
-//! shared passkey step's (`platform::auth::passkey`): its script runs the browser's WebAuthn
-//! before the form is sent. One narrow column on every screen, every control at least
-//! --control-height (44 px) tall.
-use corten::prelude::*;
+//! They share one narrow column: a title, what went wrong or was sent, one card with the step's own
+//! form and its one primary button, and the way to the other page under it. Each step is an address,
+//! each method a link and each action a form. A passkey's form is the shared passkey step's
+//! (`platform::auth::passkey`): its script runs the browser's WebAuthn before the form is sent.
+use corten::{form::Within, prelude::*, view::Id};
 use platform::{
     auth::passkey,
-    ui::badge::{Badge, BadgeEmphasis, BadgeTone},
+    buttons::{outline, primary},
+    ui::{
+        alert::{Alert, AlertEmphasis, AlertVariant},
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        card::{CardPanel, CardSize, CardSurface},
+        field::Field,
+        input::Input,
+        segmented::{SegmentedLinks, SegmentedWidth},
+    },
 };
 
 corten::script::script!(pub mod analytics = "register_analytics.js");
 
+use super::form_fields::{FormField, Kind as InputKind};
 use crate::{
     api::segment,
     app::url,
-    invite::{self, AcceptForm, Invitation, InviteScreen},
+    invite::{self, AcceptForm, Invitation, InviteScreen, Phase},
     register::{self, Join, RegisterForm, RegisterScreen},
     sign_in::{
-        Ask, Back, DEFAULT_SUCCESS, Kind, Label as _, Membership, Method, Notice, SelectForm, SignInForm, SignInScreen,
-        safe_return_to,
+        Ask, Back, DEFAULT_SUCCESS, Label as _, Membership, Method, Notice, SelectForm, SignInForm, SignInScreen, safe_return_to,
     },
-    text::SignInMsg,
+    text::Pilot,
 };
 
-/// A social sign-in's start (`SocialLoginLink`'s `href`): Auth's, through the pilot's relay where
-/// nothing else serves `/api`, so the provider comes back to this origin. Its links take
-/// `data-reload`: the start is a redirect to the provider, not a page, so a touch or a hover must
-/// not prefetch it and a click must not fetch it as a page first.
-fn social_start(provider: &str, journey: &str, return_to: &str) -> String {
+/// The form asking for an email or phone.
+#[derive(Id, Clone, Copy)]
+struct IdentifierFormId;
+
+/// The form that signs in.
+#[derive(Id, Clone, Copy)]
+struct SignInFormId;
+
+/// The form that creates an account.
+#[derive(Id, Clone, Copy)]
+struct RegisterFormId;
+
+/// The form that accepts an invitation.
+#[derive(Id, Clone, Copy)]
+struct AcceptFormId;
+
+/// The card a step's form is in.
+fn panel() -> CardPanel {
+    CardPanel { size: CardSize::Md, surface: CardSurface::Raised }
+}
+
+/// Which of two pages a social sign-in was started from.
+#[derive(Clone, Copy)]
+enum Journey {
+    SignIn,
+    Registration,
+}
+
+/// A social sign-in's start: Auth's, through the pilot's relay where nothing else serves `/api`, so
+/// the provider comes back to this origin.
+fn social_start(provider: &str, journey: Journey, return_to: &str) -> String {
+    let journey = match journey {
+        Journey::SignIn => "sign-in",
+        Journey::Registration => "registration",
+    };
     format!("{}?journey={journey}&returnTo={}", url::SocialSignIn { provider, step: "start" }.href(), segment(return_to))
 }
 
-/// A social sign-in's start.
-fn social(provider: &str, return_to: &str) -> String {
-    social_start(provider, "sign-in", return_to)
-}
-
-/// The page.
-#[component(css)]
-pub fn SignInPage<'a>(t: SignInMsg, screen: &'a SignInScreen) -> impl Render {
+/// Google and Facebook, under the page's own form. Each link takes `data-reload`: the start is a
+/// redirect to the provider, not a page, so a touch or a hover must not prefetch it and a click must
+/// not fetch it as a page first.
+#[component(css = SignInPage)]
+fn Social<'a>(p: Pilot, journey: Journey, return_to: &'a str) -> impl Render {
     html! {
-        <div class={Page}>
-            <header class={Header}>
-                <h1 class={Title}>{t.page_sign_in()}</h1>
-                <p class={Muted}>{t.page_use_social_email_or_phone()}</p>
-            </header>
-            if let Some((title, description)) = screen.context {
-                <div class={Banner} data-tone="info">
-                    <p class={Strong}>{title}</p>
-                    <p>{description}</p>
-                </div>
-            }
-            if let Some(error) = &screen.error {
-                <div class={Banner} data-tone="danger" role="alert">
-                    <p class={Strong}>{t.page_sign_in_failed()}</p>
-                    <p>{error}</p>
-                </div>
-            } else {
-                if let Some(error) = screen.social_error {
-                    <div class={Banner} data-tone="danger" role="alert">
-                        <p class={Strong}>{t.page_sign_in_failed()}</p>
-                        <p>{error}</p>
-                    </div>
-                }
-            }
-            if let Some(notice) = &screen.notice {
-                <div class={Banner} data-tone="success" role="status">
-                    if *notice == Notice::MagicLinkSent {
-                        <p class={Strong}>{t.page_magic_link_sent()}</p>
-                        <p>{t.page_magic_link_ready_check_your_email()}</p>
-                    } else {
-                        <p class={Strong}>{t.page_phone_code_sent()}</p>
-                        <p>{t.page_phone_code_ready_check_your_phone()}</p>
-                    }
-                </div>
-            }
-            if let (Some((identifier, kind)), Some(method)) = (&screen.identifier, screen.method) {
-                <Challenge
-                    t={t}
-                    ask={&screen.ask}
-                    identifier={identifier}
-                    kind={*kind}
-                    method={method}
-                    notice={screen.notice.as_ref()}
-                />
-            } else {
-                <Start t={t} ask={&screen.ask} />
-            }
+        <p class={Or}><span>{p.sign_in_or()}</span></p>
+        <div class={Providers}>
+            <a class={outline()} href={&social_start("google", journey, return_to)} data-reload>{p.sign_in_google()}</a>
+            <a class={outline()} href={&social_start("facebook", journey, return_to)} data-reload>{p.sign_in_facebook()}</a>
         </div>
     }
 }
 
-/// The first step: a social account, or an email or phone (a GET to the page, which offers its
-/// methods).
+/// Something the page calls out over its form: a title and a sentence.
 #[component(css = SignInPage)]
-fn Start<'a>(t: SignInMsg, ask: &'a Ask) -> impl Render {
-    let f = Ask::FIELDS;
-    let return_to = safe_return_to(ask.return_to.as_deref(), DEFAULT_SUCCESS);
+fn Said<'a>(variant: AlertVariant, title: &'a str, text: &'a str) -> impl Render {
     html! {
-        <section class={(Card, Flush)}>
-            <p class={Muted}>{t.page_continue_with_social_login()}</p>
-            <div class={Row}>
-                <a class={(Button, Secondary)} href={&social("google", &return_to)} data-reload>
-                    {t.page_continue_with_google()}
-                </a>
-                <a class={(Button, Secondary)} href={&social("facebook", &return_to)} data-reload>
-                    {t.page_continue_with_facebook()}
-                </a>
-            </div>
-        </section>
-        <section class={Card}>
-            <p class={Muted}>{t.page_you_can_sign_in_with()}</p>
-            <ul class={Plain}>
-                for method in Method::ALL {
-                    <li>{method.label(t)}</li>
-                }
-            </ul>
-            <form class={Form} method="get" action={url::SignIn::default()}>
-                if let Some(back) = &ask.return_to {
-                    <input type="hidden" name={f.return_to} value={back}>
-                }
-                <input type="hidden" name={f.sign_in_method} value={Method::Password.key()}>
-                <label class={Field}>
-                    <span class={Label}>{t.page_email_or_phone()}</span>
-                    <input class={Input} type="text" name={f.sign_in_identifier} autocomplete="username" required>
-                </label>
-                <button type="submit">{t.page_continue()}</button>
-            </form>
-        </section>
+        <Alert variant={variant} emphasis={AlertEmphasis::Soft}>
+            <strong>{title}</strong>
+            <p>{text}</p>
+        </Alert>
     }
 }
 
-/// The second step: the identifier, a link per method it offers, and the method's form.
+/// What the passkey step shows and moves focus to when the browser could not use a passkey.
 #[component(css = SignInPage)]
-fn Challenge<'a>(
-    t: SignInMsg,
-    ask: &'a Ask,
-    identifier: &'a str,
-    kind: Kind,
-    method: Method,
-    notice: Option<&'a Notice>,
+fn PasskeyTrouble<'a>(warning: Ref<el::HTMLDivElement>, title: &'a str, text: &'a str) -> impl Render {
+    html! {
+        <div ref={warning} class={Trouble} tabindex="-1" hidden><Said variant={AlertVariant::Warning} title={title} text={text} /></div>
+    }
+}
+
+/// A password, or a code texted to a phone, focused because it is all the step asks for.
+#[component(css = SignInPage)]
+fn Secret<'a, I: Id>(
+    label: &'a str,
+    name: FieldName<String>,
+    code: bool,
+    auto: &'a str,
+    hint: &'a str,
+    focus: bool,
+    errors: &'a Within<'a, I>,
 ) -> impl Render {
+    html! {
+        <Field id={errors.id(name)} label={label} hint={hint} error={errors.message(name)}>
+            <input
+                class={Input {}}
+                type={if code { "text" } else { "password" }}
+                autocomplete={auto}
+                inputmode={code.then_some("numeric")}
+                autofocus={focus}
+                required
+                {..errors.control(name).hint()}
+            >
+        </Field>
+    }
+}
+
+/// Signing in: the email or phone first, then a way to prove it.
+#[component(css)]
+pub fn SignInPage<'a>(p: Pilot, screen: &'a SignInScreen) -> impl Render {
+    let join = Join { return_to: screen.ask.return_to.clone(), ..Join::default() };
+    let sent = match (&screen.notice, &screen.identifier) {
+        (Some(Notice::MagicLinkSent), Some((to, _))) => Some((p.sign_in_link_sent(), p.sign_in_link_sent_about(to).to_string())),
+        (Some(Notice::PhoneCodeSent { .. }), Some((to, _))) if screen.error.is_none() => {
+            Some((p.sign_in_code_sent(), p.sign_in_code_sent_about(to).to_string()))
+        }
+        _ => None,
+    };
+    html! {
+        <div class={Page}>
+            <header class={Header}>
+                <h1 class={Title}>{p.sign_in_title()}</h1>
+                match &screen.identifier {
+                    Some((identifier, _)) => {
+                        <div class={Who}>
+                            <p>{p.sign_in_as(identifier)}</p>
+                            <a class={More} href={url::SignIn { ask: screen.ask.change() }}>{p.sign_in_change()}</a>
+                        </div>
+                    }
+                    None => { <p>{p.sign_in_about()}</p> }
+                }
+            </header>
+            if let Some((title, text)) = screen.context {
+                <Said variant={AlertVariant::Info} title={title} text={text} />
+            }
+            if let Some(error) = screen.error.as_deref().or(screen.social_error) {
+                <Said variant={AlertVariant::Destructive} title={p.sign_in_failed()} text={error} />
+            }
+            if let Some((title, text)) = &sent {
+                <Said variant={AlertVariant::Success} title={title} text={text} />
+            }
+            <section class={(panel(), Body)}>
+                if let (Some((identifier, _)), Some(method)) = (&screen.identifier, screen.method) {
+                    <Challenge p={p} screen={screen} identifier={identifier} method={method} />
+                } else {
+                    <Start p={p} ask={&screen.ask} />
+                }
+            </section>
+            <p class={Foot}>
+                {p.sign_in_new_here()}
+                " "
+                <a class={More} href={url::Register { join: join }}>{p.sign_in_create()}</a>
+            </p>
+        </div>
+    }
+}
+
+/// The first step: an email or phone (a GET to the page, which offers its methods), or a social
+/// account.
+#[component(css = SignInPage)]
+fn Start<'a>(p: Pilot, ask: &'a Ask) -> impl Render {
+    let f = Ask::FIELDS;
+    let e = Within::none(IdentifierFormId);
+    let return_to = safe_return_to(ask.return_to.as_deref(), DEFAULT_SUCCESS);
+    html! {
+        <form id={IdentifierFormId} class={Form} method="get" action={url::SignIn::default()}>
+            if let Some(back) = &ask.return_to {
+                <input type="hidden" name={f.return_to} value={back}>
+            }
+            <input type="hidden" name={f.sign_in_method} value={ask.first_method().key()}>
+            <Field id={e.id(f.sign_in_identifier)} label={p.sign_in_identifier()} hint="" error="">
+                <input
+                    class={Input {}}
+                    type="text"
+                    autocomplete="username"
+                    autocapitalize="none"
+                    spellcheck="false"
+                    required
+                    {..e.control(f.sign_in_identifier).hint()}
+                >
+            </Field>
+            <button type="submit" class={primary()}>{p.sign_in_continue()}</button>
+        </form>
+        <Social p={p} journey={Journey::SignIn} return_to={&return_to} />
+    }
+}
+
+/// The second step: a link per method the identifier offers, and the shown method's form.
+#[component(css = SignInPage)]
+fn Challenge<'a>(p: Pilot, screen: &'a SignInScreen, identifier: &'a str, method: Method) -> impl Render {
     let f = SignInForm::FIELDS;
-    let methods = kind.methods();
-    let token_id = match notice {
+    let e = Within::none(SignInFormId);
+    let ask = &screen.ask;
+    let methods = screen.identifier.as_ref().map_or(&[][..], |(_, kind)| kind.methods());
+    let sent = screen.notice == Some(Notice::MagicLinkSent);
+    let token_id = match &screen.notice {
         Some(Notice::PhoneCodeSent { token_id }) => Some(token_id.as_str()),
         _ => None,
     };
     html! {
-        <div class={Row}>
-            <p class={Muted}>{t.page_signing_in_with(identifier)}</p>
-            <a class={(Button, Secondary, Small)} href={url::SignIn { ask: ask.change() }}>{t.page_change()}</a>
-        </div>
         if methods.len() > 1 {
-            <nav class={Methods} aria-label={t.page_method()}>
+            <nav class={SegmentedLinks { width: SegmentedWidth::Fill }} aria-label={p.sign_in_method()}>
                 for choice in methods {
                     <a
-                        class={Choice}
                         href={url::SignIn { ask: ask.with_method(*choice) }}
-                        aria-current={(*choice == method).then_some("true")}
+                        aria-current={(*choice == method).then_some("page")}
                     >
-                        {choice.label(t)}
+                        {choice.label(p)}
                     </a>
                 }
             </nav>
         }
-        <section class={Card}>
-            if method == Method::Password {
-                <form class={Form} method="post" action={url::SignIn { ask: ask.clone() }}>
+        match method {
+            Method::Password => {
+                <form id={SignInFormId} class={Form} method="post" action={url::SignIn { ask: ask.clone() }}>
                     <input type="hidden" name={f.intent} value="password">
                     <input type="hidden" name={f.email} value={identifier}>
-                    <label class={Field}>
-                        <span class={Label}>{t.page_password_2()}</span>
-                        <input class={Input} type="password" name={f.password} autocomplete="current-password" required>
-                    </label>
-                    <button type="submit">{t.page_sign_in_2()}</button>
+                    <Secret
+                        label={p.sign_in_password()}
+                        name={f.password}
+                        code={false}
+                        auto="current-password"
+                        hint=""
+                        focus={true}
+                        errors={&e}
+                    />
+                    <button type="submit" class={primary()}>{p.sign_in_submit()}</button>
                 </form>
             }
-            if method == Method::MagicLink {
-                <p class={Muted}>{t.page_magic_link_description()}</p>
+            Method::MagicLink => {
                 <form class={Form} method="post" action={url::SignIn { ask: ask.clone() }}>
                     <input type="hidden" name={f.intent} value="magic-link-request">
                     <input type="hidden" name={f.email} value={identifier}>
-                    <button type="submit">{t.page_send_magic_link()}</button>
+                    if sent {
+                        <p class={About}>{p.sign_in_link_wait()}</p>
+                        <button type="submit" class={outline()}>{p.sign_in_link_again()}</button>
+                    } else {
+                        <p class={About}>{p.sign_in_link_about()}</p>
+                        <button type="submit" class={primary()}>{p.sign_in_link_send()}</button>
+                    }
                 </form>
             }
-            if method == Method::PhoneCode {
-                <form class={Form} method="post" action={url::SignIn { ask: ask.clone() }}>
-                    <input type="hidden" name={f.intent} value="phone-code-request">
-                    <input type="hidden" name={f.phone} value={identifier}>
-                    <button type="submit">{t.page_send_phone_code()}</button>
-                </form>
+            Method::PhoneCode => {
                 // The code's form once a code is sent: it sends the request's id back.
                 if let Some(token_id) = token_id {
-                    <form class={Form} method="post" action={url::SignIn { ask: ask.clone() }}>
+                    <form id={SignInFormId} class={Form} method="post" action={url::SignIn { ask: ask.clone() }}>
                         <input type="hidden" name={f.intent} value="phone-code-consume">
                         <input type="hidden" name={f.token_id} value={token_id}>
                         <input type="hidden" name={f.phone} value={identifier}>
-                        <label class={Field}>
-                            <span class={Label}>{t.page_phone_code_2()}</span>
-                            <input
-                                class={Input}
-                                type="text"
-                                name={f.code}
-                                autocomplete="one-time-code"
-                                inputmode="numeric"
-                                required
-                            >
-                        </label>
-                        <button class={Secondary} type="submit">{t.page_continue_with_code()}</button>
+                        <Secret label={p.sign_in_code()} name={f.code} code={true} auto="one-time-code" hint="" focus={true} errors={&e} />
+                        <button type="submit" class={primary()}>{p.sign_in_submit()}</button>
                     </form>
                 }
+                <form class={Form} method="post" action={url::SignIn { ask: ask.clone() }}>
+                    <input type="hidden" name={f.intent} value="phone-code-request">
+                    <input type="hidden" name={f.phone} value={identifier}>
+                    if token_id.is_some() {
+                        <button type="submit" class={outline()}>{p.sign_in_code_again()}</button>
+                    } else {
+                        <p class={About}>{p.sign_in_code_about()}</p>
+                        <button type="submit" class={primary()}>{p.sign_in_code_send()}</button>
+                    }
+                </form>
             }
-            if method == Method::Passkey {
-                <PasskeyForm t={t} ask={ask} identifier={identifier} />
-            }
-        </section>
+            Method::Passkey => { <PasskeyForm p={p} ask={ask} identifier={identifier} /> }
+        }
     }
 }
 
-/// Use Passkey: the passkey step signs a challenge for the identifier and sends the form with
-/// the credential; its warning says when the browser could not.
+/// Signing in with a passkey: the passkey step signs a challenge for the identifier and sends the
+/// form with the credential.
 #[component(css = SignInPage)]
-fn PasskeyForm<'a>(t: SignInMsg, ask: &'a Ask, identifier: &'a str) -> impl Render {
+fn PasskeyForm<'a>(p: Pilot, ask: &'a Ask, identifier: &'a str) -> impl Render {
     let f = SignInForm::FIELDS;
     let (challenge_id, challenge, credential_id, response, button, warning) = refs();
     let parts = passkey::Parts { challenge_id, challenge, credential_id, response, button, warning };
@@ -243,254 +314,259 @@ fn PasskeyForm<'a>(t: SignInMsg, ask: &'a Ask, identifier: &'a str) -> impl Rend
             <input type="hidden" ref={challenge} name={f.challenge} value="">
             <input type="hidden" ref={credential_id} name={f.external_credential_id} value="">
             <input type="hidden" ref={response} name={f.webauthn_response} value="">
-            <div ref={warning} class={Banner} data-tone="warning" role="alert" tabindex="-1" hidden>
-                <p class={Strong}>{t.page_passkey_unavailable()}</p>
-                <p>{t.page_passkey_sign_in_failed()}</p>
-            </div>
-            <button ref={button} type="submit">{t.page_use_passkey()}</button>
+            <p class={About}>{p.sign_in_passkey_about()}</p>
+            <PasskeyTrouble warning={warning} title={p.sign_in_passkey_trouble()} text={p.sign_in_passkey_trouble_about()} />
+            <button ref={button} type="submit" class={primary()}>{p.sign_in_passkey_use()}</button>
         </form>
     }
 }
 
 /// The accounts the user may act for, each its own form.
 #[component(css = SignInPage)]
-pub fn AccountSelectPage<'a>(t: SignInMsg, memberships: &'a [Membership], error: Option<&'a str>, back: &'a Back) -> impl Render {
+pub fn AccountSelectPage<'a>(p: Pilot, memberships: &'a [Membership], error: Option<&'a str>, back: &'a Back) -> impl Render {
     let f = SelectForm::FIELDS;
     html! {
         <div class={Page}>
             <header class={Header}>
-                <h1 class={Title}>{t.select_choose_account()}</h1>
-                <p class={Muted}>{t.select_this_user_can_act_for_more()}</p>
+                <h1 class={Title}>{p.sign_in_choose_title()}</h1>
+                <p>{p.sign_in_choose_about()}</p>
             </header>
             if let Some(error) = error {
-                <div class={Banner} data-tone="danger" role="alert"><p>{error}</p></div>
+                <Said variant={AlertVariant::Destructive} title={p.sign_in_failed()} text={error} />
             }
-            for membership in memberships {
-                <form class={(Card, Form)} method="post" action={url::AccountSelect { back: back.clone() }}>
-                    <input type="hidden" name={f.account_id} value={&membership.account_id}>
-                    <div class={Tight}>
-                        <h2 class={Name}>{&membership.account_name}</h2>
-                        <p class={Muted}>{t.select_role(&membership.role_label)}</p>
-                    </div>
-                    <button type="submit">{t.select_continue()}</button>
-                </form>
-            }
+            <ul class={Accounts}>
+                for membership in memberships {
+                    <li class={(panel(), Account)}>
+                        <div>
+                            <h2 class={Name}>{&membership.account_name}</h2>
+                            <p class={About}>{p.sign_in_choose_role(&membership.role_label)}</p>
+                        </div>
+                        <form method="post" action={url::AccountSelect { back: back.clone() }}>
+                            <input type="hidden" name={f.account_id} value={&membership.account_id}>
+                            <button
+                                type="submit"
+                                class={outline()}
+                                aria-label={p.sign_in_choose_use_named(&membership.account_name)}
+                            >
+                                {p.sign_in_choose_use()}
+                            </button>
+                        </form>
+                    </li>
+                }
+            </ul>
         </div>
     }
 }
 
-/// A magic link that could not sign in: why, and the sign-in again.
+/// A sign-in link that could not sign in: why, and another one.
 #[component(css = SignInPage)]
-pub fn MagicLinkFailed<'a>(t: SignInMsg, title: &'a str, description: &'a str, again: &'a url::SignIn) -> impl Render {
+pub fn LinkFailed<'a>(p: Pilot, title: &'a str, text: &'a str, again: &'a url::SignIn) -> impl Render {
     html! {
         <div class={Page}>
             <header class={Header}>
                 <h1 class={Title}>{title}</h1>
-                <p class={Muted}>{description}</p>
+                <p>{text}</p>
             </header>
-            <p><a class={Button} href={again}>{t.magic_request_new_link()}</a></p>
+            <a class={primary()} href={again}>{p.sign_in_link_new()}</a>
         </div>
     }
 }
 
-/// A social registration's start.
-fn social_registration(provider: &str, return_to: &str) -> String {
-    social_start(provider, "registration", return_to)
-}
-
-/// Creating an account: a social account, or a method's form. Marketplace's segmented control is a
-/// row of links, one per method.
+/// Creating an account: a method's form, or a social account. The methods are a row of links.
 #[component(css = SignInPage)]
-pub fn RegisterPage<'a>(t: SignInMsg, screen: &'a RegisterScreen) -> impl Render {
+pub fn RegisterPage<'a>(p: Pilot, screen: &'a RegisterScreen) -> impl Render {
     let method = screen.method;
+    let ask = Ask { return_to: screen.join.return_to.clone(), ..Ask::default() };
+    let sent = match &screen.notice {
+        Some(register::Notice::MagicLinkSent) => {
+            Some((p.sign_in_link_sent(), p.sign_in_register_link_sent_about(&screen.typed.email).to_string()))
+        }
+        Some(register::Notice::PhoneCodeSent { .. }) if screen.error.is_none() => {
+            Some((p.sign_in_code_sent(), p.sign_in_code_sent_about(&screen.typed.phone).to_string()))
+        }
+        Some(register::Notice::PasskeyAdded { message }) => Some((p.sign_in_passkey_added(), (*message).to_owned())),
+        _ => None,
+    };
     html! {
         <div class={Page}>
             <header class={Header}>
-                <h1 class={Title}>{t.register_create_account()}</h1>
-                <p class={Muted}>{t.register_create_your_personal_identity_and_owner()}</p>
+                <h1 class={Title}>{p.sign_in_register_title()}</h1>
+                <p>{p.sign_in_register_about()}</p>
             </header>
-            if let Some((title, description)) = screen.context {
-                <div class={Banner} data-tone="info">
-                    <p class={Strong}>{title}</p>
-                    <p>{description}</p>
+            if let Some((title, text)) = screen.context {
+                <Said variant={AlertVariant::Info} title={title} text={text} />
+            }
+            if let Some(error) = screen.error.as_deref().or(screen.social_error) {
+                <div on:connect={screen.failed.map(|reason| analytics::failed(method.key(), reason))}>
+                    <Said variant={AlertVariant::Destructive} title={p.sign_in_register_failed()} text={error} />
                 </div>
             }
-            if let Some(error) = &screen.error {
-                <div
-                    class={Banner}
-                    data-tone="danger"
-                    role="alert"
-                    on:connect={screen.failed.map(|reason| analytics::failed(method.key(), reason))}
+            if let Some((title, text)) = &sent {
+                <Said variant={AlertVariant::Success} title={title} text={text} />
+            }
+            <section class={(panel(), Body)}>
+                <nav
+                    class={SegmentedLinks { width: SegmentedWidth::Fill }}
+                    aria-label={p.sign_in_register_method()}
+                    on:connect={analytics::watch(signal, method.key(), screen.opened)}
                 >
-                    <p class={Strong}>{t.register_registration_failed()}</p>
-                    <p>{error}</p>
-                </div>
-            } else {
-                if let Some(error) = screen.social_error {
-                    <div class={Banner} data-tone="danger" role="alert">
-                        <p class={Strong}>{t.register_registration_failed()}</p>
-                        <p>{error}</p>
-                    </div>
-                }
-            }
-            if let Some(notice) = &screen.notice {
-                <div class={Banner} data-tone="success" role="status">
-                    match notice {
-                        register::Notice::MagicLinkSent => {
-                            <p class={Strong}>{t.page_magic_link_sent()}</p>
-                            <p>{t.page_magic_link_ready_check_your_email()}</p>
-                        }
-                        register::Notice::PhoneCodeSent { .. } => {
-                            <p class={Strong}>{t.register_phone_code_sent()}</p>
-                            <p>{t.register_phone_code_ready_check_your_phone()}</p>
-                        }
-                        register::Notice::PasskeyAdded { message } => {
-                            <p class={Strong}>{t.register_passkey_added()}</p>
-                            <p>{*message}</p>
-                        }
+                    for choice in register::Method::ALL {
+                        <a
+                            href={url::Register { join: screen.join.with_method(choice) }}
+                            aria-current={(choice == method).then_some("page")}
+                            on:click={(choice != method).then(|| analytics::choose(event, choice.key()))}
+                        >
+                            {choice.label(p)}
+                        </a>
                     }
+                </nav>
+                // Each form's submit, after its own handler: what the analytics count as sent.
+                <div class={Forms} on:submit={analytics::completed(event, method.key())}>
+                    <MethodForm p={p} screen={screen} />
                 </div>
-            }
-            <section class={(Card, Flush)}>
-                <p class={Muted}>{t.register_use_an_account_you_already_have()}</p>
-                <div class={Row}>
-                    <a class={(Button, Secondary)} href={&social_registration("google", &screen.return_to)} data-reload>
-                        {t.register_continue_with_google()}
-                    </a>
-                    <a class={(Button, Secondary)} href={&social_registration("facebook", &screen.return_to)} data-reload>
-                        {t.register_continue_with_facebook()}
-                    </a>
-                </div>
+                <Social p={p} journey={Journey::Registration} return_to={&screen.return_to} />
             </section>
-            <nav
-                class={Methods}
-                aria-label={t.register_method()}
-                on:connect={analytics::watch(signal, method.key(), screen.opened)}
-            >
-                for choice in register::Method::ALL {
-                    <a
-                        class={Choice}
-                        href={url::Register { join: screen.join.with_method(choice) }}
-                        aria-current={(choice == method).then_some("true")}
-                        on:click={(choice != method).then(|| analytics::choose(event, choice.key()))}
-                    >
-                        {choice.label(t)}
-                    </a>
-                }
-            </nav>
-            // Each form's submit, after its own handler: what the analytics count as sent.
-            <div class={Forms} on:submit={analytics::completed(event, method.key())}>
-                <MethodForm t={t} screen={screen} />
-            </div>
+            <p class={Foot}>
+                {p.sign_in_register_have()}
+                " "
+                <a class={More} href={url::SignIn { ask: ask }}>{p.sign_in_submit()}</a>
+            </p>
         </div>
     }
 }
 
-/// The display name and email every email method asks for, as last sent.
+/// The shown method's form, with what was last typed.
 #[component(css = SignInPage)]
-fn Identity<'a>(t: SignInMsg, typed: &'a RegisterForm) -> impl Render {
+fn MethodForm<'a>(p: Pilot, screen: &'a RegisterScreen) -> impl Render {
     let f = RegisterForm::FIELDS;
-    html! {
-        <label class={Field}>
-            <span class={Label}>{t.register_display_name()}</span>
-            <input class={Input} type="text" name={f.display_name} autocomplete="name" required value={&typed.display_name}>
-        </label>
-        <label class={Field}>
-            <span class={Label}>{t.register_email()}</span>
-            <input class={Input} type="email" name={f.email} autocomplete="email" required value={&typed.email}>
-        </label>
-    }
-}
-
-/// The shown method's form.
-#[component(css = SignInPage)]
-fn MethodForm<'a>(t: SignInMsg, screen: &'a RegisterScreen) -> impl Render {
-    let f = RegisterForm::FIELDS;
+    let e = Within::none(RegisterFormId);
     let action = url::Register { join: Join { registration_method: None, social_login_error: None, ..screen.join.clone() } };
     let typed = &screen.typed;
+    let sent = screen.notice == Some(register::Notice::MagicLinkSent);
     let token_id = match &screen.notice {
         Some(register::Notice::PhoneCodeSent { token_id }) => Some(token_id.as_str()),
         _ => None,
     };
     html! {
-        if screen.method == register::Method::Passkey {
-            <RegisterPasskey t={t} action={&action} typed={typed} />
-        }
-        if screen.method == register::Method::MagicLink {
-            <form class={(Card, Form)} method="post" action={&action}>
-                <input type="hidden" name={f.intent} value="magic-link-register">
-                <p class={Muted}>{t.register_magic_link_copy()}</p>
-                <Identity t={t} typed={typed} />
-                <button type="submit">{t.register_email_me_magic_link()}</button>
-            </form>
-        }
-        if screen.method == register::Method::PhoneCode {
-            <form class={(Card, Form)} method="post" action={&action}>
-                <input type="hidden" name={f.intent} value="phone-code-request">
-                <p class={Muted}>{t.register_phone_code_copy()}</p>
-                <label class={Field}>
-                    <span class={Label}>{t.register_display_name()}</span>
-                    <input
-                        class={Input}
-                        type="text"
-                        name={f.display_name}
-                        autocomplete="name"
-                        required
-                        value={&typed.display_name}
-                    >
-                </label>
-                <label class={Field}>
-                    <span class={Label}>{t.register_phone()}</span>
-                    <input class={Input} type="tel" name={f.phone} autocomplete="tel" required value={&typed.phone}>
-                </label>
-                <button type="submit">{t.register_text_me_a_code()}</button>
-            </form>
-            // The code's form once a code is sent: it sends the request's id back with the name.
-            if let Some(token_id) = token_id {
-                <form class={(Card, Form)} method="post" action={&action}>
-                    <input type="hidden" name={f.intent} value="phone-code-consume">
-                    <input type="hidden" name={f.token_id} value={token_id}>
-                    <input type="hidden" name={f.display_name} value={&typed.display_name}>
-                    <p class={Muted}>{t.register_enter_phone_code_copy()}</p>
-                    <label class={Field}>
-                        <span class={Label}>{t.register_phone()}</span>
-                        <input class={Input} type="tel" name={f.phone} autocomplete="tel" required value={&typed.phone}>
-                    </label>
-                    <label class={Field}>
-                        <span class={Label}>{t.register_phone_code_2()}</span>
-                        <input class={Input} type="text" name={f.code} autocomplete="one-time-code" inputmode="numeric" required>
-                    </label>
-                    <button class={Secondary} type="submit">{t.register_create_account_with_code()}</button>
+        match screen.method {
+            register::Method::Passkey => { <RegisterPasskey p={p} action={&action} typed={typed} /> }
+            register::Method::MagicLink => {
+                // No name: the link's account is named from its email, whatever is typed here.
+                <form id={RegisterFormId} class={Form} method="post" action={&action}>
+                    <input type="hidden" name={f.intent} value="magic-link-register">
+                    <p class={About}>{p.sign_in_register_link_about()}</p>
+                    <FormField
+                        label={p.sign_in_email()}
+                        name={f.email}
+                        value={&typed.email}
+                        kind={InputKind::Email}
+                        auto="email"
+                        required={true}
+                        hint={None}
+                        errors={&e}
+                    />
+                    <button type="submit" class={if sent { outline() } else { primary() }}>
+                        {if sent { p.sign_in_link_again() } else { p.sign_in_register_link() }}
+                    </button>
                 </form>
             }
-        }
-        if screen.method == register::Method::Password {
-            <form class={(Card, Form)} method="post" action={&action}>
-                <input type="hidden" name={f.intent} value="password">
-                <p class={Muted}>{t.register_password_fallback_copy()}</p>
-                <Identity t={t} typed={typed} />
-                <label class={Field}>
-                    <span class={Label}>{t.register_password_2()}</span>
-                    <input class={Input} type="password" name={f.password} autocomplete="new-password" required>
-                </label>
-                <button class={Secondary} type="submit">{t.register_create_account_with_password()}</button>
-            </form>
+            register::Method::PhoneCode => {
+                // The code's form once a code is sent: it sends the request's id back with the name.
+                if let Some(token_id) = token_id {
+                    <form id={RegisterFormId} class={Form} method="post" action={&action}>
+                        <input type="hidden" name={f.intent} value="phone-code-consume">
+                        <input type="hidden" name={f.token_id} value={token_id}>
+                        <input type="hidden" name={f.display_name} value={&typed.display_name}>
+                        <input type="hidden" name={f.phone} value={&typed.phone}>
+                        <Secret label={p.sign_in_code()} name={f.code} code={true} auto="one-time-code" hint="" focus={true} errors={&e} />
+                        <button type="submit" class={primary()}>{p.sign_in_register_submit()}</button>
+                    </form>
+                    <form class={Form} method="post" action={&action}>
+                        <input type="hidden" name={f.intent} value="phone-code-request">
+                        <input type="hidden" name={f.display_name} value={&typed.display_name}>
+                        <input type="hidden" name={f.phone} value={&typed.phone}>
+                        <button type="submit" class={outline()}>{p.sign_in_code_again()}</button>
+                    </form>
+                } else {
+                    <form id={RegisterFormId} class={Form} method="post" action={&action}>
+                        <input type="hidden" name={f.intent} value="phone-code-request">
+                        <p class={About}>{p.sign_in_register_code_about()}</p>
+                        <DisplayName p={p} typed={typed} errors={&e} />
+                        <FormField
+                            label={p.sign_in_phone()}
+                            name={f.phone}
+                            value={&typed.phone}
+                            kind={InputKind::Tel}
+                            auto="tel"
+                            required={true}
+                            hint={None}
+                            errors={&e}
+                        />
+                        <button type="submit" class={primary()}>{p.sign_in_code_send()}</button>
+                    </form>
+                }
+            }
+            register::Method::Password => {
+                <form id={RegisterFormId} class={Form} method="post" action={&action}>
+                    <input type="hidden" name={f.intent} value="password">
+                    <DisplayName p={p} typed={typed} errors={&e} />
+                    <FormField
+                        label={p.sign_in_email()}
+                        name={f.email}
+                        value={&typed.email}
+                        kind={InputKind::Email}
+                        auto="email"
+                        required={true}
+                        hint={None}
+                        errors={&e}
+                    />
+                    <Secret
+                        label={p.sign_in_password()}
+                        name={f.password}
+                        code={false}
+                        auto="new-password"
+                        hint=""
+                        focus={false}
+                        errors={&e}
+                    />
+                    <button type="submit" class={primary()}>{p.sign_in_register_submit()}</button>
+                </form>
+            }
         }
     }
 }
 
-/// Create With Passkey: the passkey step creates a passkey for the email and name typed and sends
-/// the form with its credential; its warning says when the browser could not.
+/// The name a new account shows to others.
 #[component(css = SignInPage)]
-fn RegisterPasskey<'a>(t: SignInMsg, action: &'a url::Register, typed: &'a RegisterForm) -> impl Render {
+fn DisplayName<'a>(p: Pilot, typed: &'a RegisterForm, errors: &'a Within<'a, RegisterFormId>) -> impl Render {
+    html! {
+        <FormField
+            label={p.sign_in_display_name()}
+            name={RegisterForm::FIELDS.display_name}
+            value={&typed.display_name}
+            kind={InputKind::Text}
+            auto="nickname"
+            required={true}
+            hint={Some(p.sign_in_display_name_hint())}
+            errors={errors}
+        />
+    }
+}
+
+/// Creating an account with a passkey: the passkey step creates one for the email and name typed and
+/// sends the form with its credential.
+#[component(css = SignInPage)]
+fn RegisterPasskey<'a>(p: Pilot, action: &'a url::Register, typed: &'a RegisterForm) -> impl Render {
     let f = RegisterForm::FIELDS;
+    let e = Within::none(RegisterFormId);
     let (challenge_id, challenge, credential_id, response, button, warning) = refs();
     let parts = passkey::Parts { challenge_id, challenge, credential_id, response, button, warning };
     let (email, name) = refs();
     let challenges = url::PasskeyChallenge.href();
     html! {
         <form
-            class={(Card, Form)}
+            id={RegisterFormId}
+            class={Form}
             method="post"
             action={action}
             on:submit={passkey::register(event, target, parts, &challenges, email, name)}
@@ -500,123 +576,169 @@ fn RegisterPasskey<'a>(t: SignInMsg, action: &'a url::Register, typed: &'a Regis
             <input type="hidden" ref={challenge} name={f.challenge} value="">
             <input type="hidden" ref={credential_id} name={f.external_credential_id} value="">
             <input type="hidden" ref={response} name={f.webauthn_response} value="">
-            <div class={(Row, Recommended)}>
-                <span class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Solid }}>{t.register_recommended()}</span>
-                <p class={Muted}>{t.register_passkey_recommended_copy()}</p>
+            <div class={Advice}>
+                <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>{p.sign_in_recommended()}</span>
+                <p class={About}>{p.sign_in_register_passkey_about()}</p>
             </div>
-            <label class={Field}>
-                <span class={Label}>{t.register_display_name()}</span>
+            <Field id={e.id(f.display_name)} label={p.sign_in_display_name()} hint={p.sign_in_display_name_hint()} error="">
                 <input
                     ref={name}
-                    class={Input}
+                    class={Input {}}
                     type="text"
-                    name={f.display_name}
-                    autocomplete="name"
+                    autocomplete="nickname"
                     required
                     value={&typed.display_name}
+                    {..e.control(f.display_name).hint()}
                 >
-            </label>
-            <label class={Field}>
-                <span class={Label}>{t.register_email()}</span>
-                <input ref={email} class={Input} type="email" name={f.email} autocomplete="email" required value={&typed.email}>
-            </label>
-            <div ref={warning} class={Banner} data-tone="warning" role="alert" tabindex="-1" hidden>
-                <p class={Strong}>{t.register_passkey_unavailable()}</p>
-                <p>{t.register_passkey_registration_failed()}</p>
-            </div>
-            <button ref={button} type="submit">{t.register_create_with_passkey()}</button>
+            </Field>
+            <Field id={e.id(f.email)} label={p.sign_in_email()} hint="" error="">
+                <input
+                    ref={email}
+                    class={Input {}}
+                    type="email"
+                    autocomplete="email"
+                    required
+                    value={&typed.email}
+                    {..e.control(f.email).hint()}
+                >
+            </Field>
+            <PasskeyTrouble
+                warning={warning}
+                title={p.sign_in_register_passkey_trouble()}
+                text={p.sign_in_register_passkey_trouble_about()}
+            />
+            <button ref={button} type="submit" class={primary()}>{p.sign_in_register_passkey()}</button>
         </form>
     }
 }
 
-/// Accepting an invitation: who sent it and as what, then a passkey or a password; once an
-/// attempt has a state of its own, that state, Sign in and Check status.
+/// Accepting an invitation: who sent it and as what, then a passkey or a password; once an attempt
+/// has a state of its own, that state and what to do about it.
 #[component(css = SignInPage)]
-pub fn InvitePage<'a>(t: SignInMsg, screen: &'a InviteScreen) -> impl Render {
-    let f = AcceptForm::FIELDS;
+pub fn InvitePage<'a>(p: Pilot, screen: &'a InviteScreen) -> impl Render {
     let action = url::Invite { id: &screen.id, invited: invite::Invited { credential_method: None, ..screen.invited.clone() } };
     html! {
         <div class={Page}>
             if let Some((phase, attempt)) = &screen.phase {
-                <div class={Banner} data-tone={if phase.accepted() { "success" } else { "danger" }} role="status">
-                    <p class={Strong}>{phase.title(t)}</p>
-                    <p>{t.invite_attempt_safe_recovery()}</p>
-                </div>
-                <a class={Button} href={url::SignIn::default()}>{t.invite_attempt_sign_in()}</a>
-                <form class={Form} method="post" action={&action}>
-                    <input type="hidden" name={f.intent} value="status">
-                    <input type="hidden" name={f.attempt} value={attempt}>
-                    <button class={Secondary} type="submit">{t.invite_attempt_check_status()}</button>
-                </form>
+                <Attempt p={p} phase={*phase} attempt={attempt} action={&action} />
             } else {
                 match &screen.invitation {
                     Invitation::Pending { invited_by_name, account_name, role_label, email, .. } => {
                         <header class={Header}>
-                            <h1 class={Title}>{t.invite_accept_invitation()}</h1>
-                            <p>
-                                {t.invite_invited_by(crate::text::sign_in_msg::InviteInvitedBy { invited_by_name, account_name, role_label })}
-                            </p>
+                            <h1 class={Title}>{p.sign_in_join_title(account_name)}</h1>
+                            <p>{p.sign_in_join_about(crate::text::pilot::SignInJoinAbout { inviter: invited_by_name, role: role_label })}</p>
+                            <p>{p.sign_in_join_as(email)}</p>
                         </header>
                         if screen.failed_safe {
-                            <div class={Banner} data-tone="danger" role="alert">
-                                <p class={Strong}>{t.invite_acceptance_failed()}</p>
-                                <p>{t.invite_attempt_failed_safe()}</p>
-                            </div>
+                            <Said
+                                variant={AlertVariant::Destructive}
+                                title={p.sign_in_join_failed()}
+                                text={p.sign_in_join_failed_about()}
+                            />
                         }
-                        <nav class={Methods} aria-label={t.invite_method()}>
-                            for choice in invite::Method::ALL {
-                                <a
-                                    class={Choice}
-                                    href={url::Invite { id: &screen.id, invited: screen.invited.with_method(choice) }}
-                                    aria-current={(choice == screen.method).then_some("true")}
-                                >
-                                    {choice.label(t)}
-                                </a>
+                        <section class={(panel(), Body)}>
+                            <nav class={SegmentedLinks { width: SegmentedWidth::Fill }} aria-label={p.sign_in_register_method()}>
+                                for choice in invite::Method::ALL {
+                                    <a
+                                        href={url::Invite { id: &screen.id, invited: screen.invited.with_method(choice) }}
+                                        aria-current={(choice == screen.method).then_some("page")}
+                                    >
+                                        {choice.label(p)}
+                                    </a>
+                                }
+                            </nav>
+                            if screen.method == invite::Method::Passkey {
+                                <InvitePasskey p={p} action={&action} email={email} />
+                            } else {
+                                <InvitePassword p={p} action={&action} />
                             }
-                        </nav>
-                        if screen.method == invite::Method::Passkey {
-                            <InvitePasskey t={t} action={&action} email={email} />
-                        } else {
-                            <form class={(Card, Form)} method="post" action={&action}>
-                                {SubmitKey::field(f.attempt)}
-                                <label class={Field}>
-                                    <span class={Label}>{t.invite_create_password()}</span>
-                                    <input class={Input} type="password" name={f.password} autocomplete="new-password" required>
-                                </label>
-                                <button class={Secondary} type="submit">{t.invite_accept_password()}</button>
-                            </form>
-                        }
-                    }
-                    ended => {
-                        <section class={(Card, Flush)}>
-                            <h1 class={Name}>
-                                {match ended {
-                                    Invitation::Expired => t.invite_invitation_expired(),
-                                    Invitation::Revoked => t.invite_invitation_revoked(),
-                                    Invitation::Accepted => t.invite_invitation_accepted(),
-                                    _ => t.invite_invitation_unavailable(),
-                                }}
-                            </h1>
-                            <p class={Muted}>{t.invite_new_invitation()}</p>
                         </section>
                     }
+                    ended => { <Ended p={p} invitation={ended} /> }
                 }
             }
         </div>
     }
 }
 
-/// Accept with passkey: the passkey step creates a passkey for the invited email and sends the
-/// acceptance with its credential, as one attempt; its warning says when the browser could not.
+/// Where an acceptance that is not a session stands: check it again while it may still settle, or
+/// sign in.
 #[component(css = SignInPage)]
-fn InvitePasskey<'a>(t: SignInMsg, action: &'a url::Invite<'a>, email: &'a str) -> impl Render {
+fn Attempt<'a>(p: Pilot, phase: Phase, attempt: &'a str, action: &'a url::Invite<'a>) -> impl Render {
+    let f = AcceptForm::FIELDS;
+    let (title, about) = phase.words(p);
+    let open = !matches!(phase, Phase::AcceptedReauthRequired | Phase::RouteDenied);
+    html! {
+        <header class={Header} role="status">
+            <h1 class={Title}>{title}</h1>
+            <p>{about}</p>
+        </header>
+        if open {
+            <form class={Form} method="post" action={action}>
+                <input type="hidden" name={f.intent} value="status">
+                <input type="hidden" name={f.attempt} value={attempt}>
+                <button type="submit" class={primary()}>{p.sign_in_join_check()}</button>
+            </form>
+        }
+        <a class={if open { outline() } else { primary() }} href={url::SignIn::default()}>{p.sign_in_submit()}</a>
+    }
+}
+
+/// An invitation that cannot be accepted any more, and what to do instead.
+#[component(css = SignInPage)]
+fn Ended<'a>(p: Pilot, invitation: &'a Invitation) -> impl Render {
+    let used = *invitation == Invitation::Accepted;
+    html! {
+        <header class={Header}>
+            <h1 class={Title}>
+                {match invitation {
+                    Invitation::Expired => p.sign_in_join_expired(),
+                    Invitation::Revoked => p.sign_in_join_revoked(),
+                    Invitation::Accepted => p.sign_in_join_used(),
+                    _ => p.sign_in_join_unavailable(),
+                }}
+            </h1>
+            <p>{if used { p.sign_in_join_used_about() } else { p.sign_in_join_new_about() }}</p>
+        </header>
+        if used {
+            <a class={primary()} href={url::SignIn::default()}>{p.sign_in_submit()}</a>
+        }
+    }
+}
+
+/// Accepting with a password, the one the user has or a new one.
+#[component(css = SignInPage)]
+fn InvitePassword<'a>(p: Pilot, action: &'a url::Invite<'a>) -> impl Render {
+    let f = AcceptForm::FIELDS;
+    let e = Within::none(AcceptFormId);
+    html! {
+        <form id={AcceptFormId} class={Form} method="post" action={action}>
+            {SubmitKey::field(f.attempt)}
+            <Secret
+                label={p.sign_in_password()}
+                name={f.password}
+                code={false}
+                auto="new-password"
+                hint={p.sign_in_join_password_hint()}
+                focus={false}
+                errors={&e}
+            />
+            <button type="submit" class={primary()}>{p.sign_in_join_password()}</button>
+        </form>
+    }
+}
+
+/// Accepting with a passkey: the passkey step creates one for the invited email and sends the
+/// acceptance with its credential, as one attempt.
+#[component(css = SignInPage)]
+fn InvitePasskey<'a>(p: Pilot, action: &'a url::Invite<'a>, email: &'a str) -> impl Render {
     let f = AcceptForm::FIELDS;
     let (challenge_id, challenge, credential_id, response, button, warning) = refs();
     let parts = passkey::Parts { challenge_id, challenge, credential_id, response, button, warning };
     let challenges = url::PasskeyChallenge.href();
     html! {
         <form
-            class={(Card, Form)}
+            class={Form}
             method="post"
             action={action}
             on:submit={passkey::accept(event, target, parts, &challenges, email)}
@@ -627,12 +749,13 @@ fn InvitePasskey<'a>(t: SignInMsg, action: &'a url::Invite<'a>, email: &'a str) 
             <input type="hidden" ref={challenge} name={f.challenge} value="">
             <input type="hidden" ref={credential_id} name={f.external_credential_id} value="">
             <input type="hidden" ref={response} name={f.webauthn_response} value="">
-            <p class={Muted}>{t.invite_passkey_copy()}</p>
-            <div ref={warning} class={Banner} data-tone="warning" role="alert" tabindex="-1" hidden>
-                <p class={Strong}>{t.invite_passkey_unavailable()}</p>
-                <p>{t.invite_passkey_failed()}</p>
-            </div>
-            <button ref={button} type="submit">{t.invite_accept_passkey()}</button>
+            <p class={About}>{p.sign_in_passkey_about()}</p>
+            <PasskeyTrouble
+                warning={warning}
+                title={p.sign_in_register_passkey_trouble()}
+                text={p.sign_in_join_passkey_trouble_about()}
+            />
+            <button ref={button} type="submit" class={primary()}>{p.sign_in_join_passkey()}</button>
         </form>
     }
 }

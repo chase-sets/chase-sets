@@ -10116,7 +10116,9 @@ async fn the_sign_in_says_it_verifies_the_email_to_cancel_a_purchase() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
     assert!(shown.contains("Verify your email to cancel this purchase"), "{shown}");
-    assert!(shown.contains("Opening the link we send verifies that email"), "{shown}");
+    assert!(shown.contains("Opening the link we send verifies it and brings you back to your purchase."), "{shown}");
+    // The first step goes on by the link, which is what verifies the email.
+    assert!(html.contains(r#"name="signInMethod" value="magic-link""#), "{html}");
     // Only a purchase's page, and only with the marker.
     for other in ["%2Faccount%2Fpurchases%2Ford_open", "%2Faccount%2Fsales%2Ford_open%3FverifyEmail%3Dcancel-purchase"] {
         let (_, _, html) = pilot.send(get(&format!("/sign-in?returnTo={other}"), None)).await;
@@ -10136,7 +10138,7 @@ async fn the_sign_in_says_it_verifies_the_email_to_pay_for_a_purchase() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
     assert!(shown.contains("Verify your email to pay for this purchase"), "{shown}");
-    assert!(shown.contains("where you can pay for it"), "{shown}");
+    assert!(shown.contains("brings you back to your purchase"), "{shown}");
     let (_, _, html) = pilot.send(get("/sign-in?returnTo=%2Faccount%2Fpurchases%3FverifyEmail%3Dpay-purchase", None)).await;
     assert!(!text(&html).contains("Verify your email to pay"), "the purchases: {html}");
 }
@@ -19878,7 +19880,7 @@ async fn the_sign_in_says_it_verifies_the_email_to_pay_for_a_checkout() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
     assert!(shown.contains("Verify your email to pay for this checkout"), "{shown}");
-    assert!(shown.contains("brings you back to your checkout, where you can pay"), "{shown}");
+    assert!(shown.contains("brings you back to your checkout."), "{shown}");
     // Only a checkout's page, and only with its marker.
     for other in ["%2Fcheckout%2Fbuy%2Fsession%2Fchk_1", "%2Fcheckout%2Fbuy%2Fsession%2Fchk_1%3FverifyEmail%3Dcancel-purchase"] {
         let (_, _, html) = pilot.send(get(&format!("/sign-in?returnTo={other}"), None)).await;
@@ -20986,13 +20988,15 @@ async fn sign_in_asks_for_an_email_or_phone_then_offers_its_methods() {
     let email = "/sign-in?returnTo=%2Faccount%2Fcart&signInIdentifier=collector%40example.test&signInMethod=password";
     let (status, _, html) = pilot.send(get(email, None)).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("Signing in with collector@example.test"), "{html}");
+    assert!(html.contains("Signing in as collector@example.test"), "{html}");
     assert!(html.contains(r#"type="password" name="password""#), "{html}");
     assert!(
         html.contains(r#"name="intent" value="password""#) && html.contains(r#"name="email" value="collector@example.test""#)
     );
     assert!(html.contains("signInMethod=magic-link") && html.contains("signInMethod=passkey"), "a link per method: {html}");
-    assert!(html.contains(r#"aria-current="true">Password</a>"#), "{html}");
+    assert!(html.contains(r#"aria-current="page">Password</a>"#), "{html}");
+    let another = r#"href="/sign-in?returnTo=%2Faccount%2Fcart&amp;signInMethod=password""#;
+    assert!(html.contains(another), "another email, by the same method: {html}");
 
     let magic = email.replace("signInMethod=password", "signInMethod=magic-link");
     let (_, _, html) = pilot.send(get(&magic, None)).await;
@@ -21096,9 +21100,9 @@ async fn a_token_a_cookie_cannot_carry_is_the_apis_mistake_not_a_panic() {
 async fn a_refused_sign_in_says_why_on_the_same_step() {
     let pilot = Pilot::new().await;
     let cases = [
-        ("collector%40example.test", StatusCode::UNPROCESSABLE_ENTITY, "Invalid email or password."),
-        ("limited%40example.test", StatusCode::TOO_MANY_REQUESTS, "Too many attempts. Try again later."),
-        ("broken%40example.test", StatusCode::UNPROCESSABLE_ENTITY, "This request could not be completed. Try again."),
+        ("collector%40example.test", StatusCode::UNPROCESSABLE_ENTITY, "That email and password don&#39;t match."),
+        ("limited%40example.test", StatusCode::TOO_MANY_REQUESTS, "Too many attempts. Wait a while, then try again."),
+        ("broken%40example.test", StatusCode::UNPROCESSABLE_ENTITY, "Something went wrong. Check what you entered and try again."),
     ];
     for (email, status_wanted, message) in cases {
         let body = format!("intent=password&email={email}&password=wrong");
@@ -21125,7 +21129,7 @@ async fn an_account_that_may_act_for_two_chooses_one_then_goes_back() {
     let (status, _, html) =
         pilot.send(with_cookie("/account/select?returnTo=%2Faccount%2Fcart", "chase_sets_account_selection=sel_1")).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("Chase Sets Shop") && html.contains("Synthetic Collector") && html.contains("Role: Member"), "{html}");
+    assert!(html.contains("Chase Sets Shop") && html.contains("Synthetic Collector") && html.contains("Your role: Member"), "{html}");
     assert!(html.contains(r#"name="accountId" value="acc_b""#), "{html}");
 
     let choose =
@@ -21141,7 +21145,7 @@ async fn an_account_that_may_act_for_two_chooses_one_then_goes_back() {
         sign_in_post("/account/select?returnTo=%2Faccount%2Fcart", Some("chase_sets_account_selection=sel_1"), "accountId=acc_x");
     let (status, _, html) = pilot.send(refused).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(html.contains("Account selection is invalid or has expired.") && html.contains("Chase Sets Shop"), "{html}");
+    assert!(html.contains("That choice didn&#39;t go through.") && html.contains("Chase Sets Shop"), "{html}");
 
     // No choice to make, or one that ended: sign in again, back to the same place.
     let (status, headers, _) = pilot.send(get("/account/select?returnTo=%2Faccount%2Fcart", None)).await;
@@ -21162,23 +21166,25 @@ async fn a_magic_link_signs_in_or_says_why_it_could_not() {
     assert!(cookies_set(&headers)["chase_sets_session"].starts_with("chase_sets_session=tok_magic;"));
 
     for (link, status_wanted, title) in [
-        ("/sign-in/magic?token=used&returnTo=%2Fsearch", StatusCode::UNAUTHORIZED, "Magic link expired or was already used"),
-        ("/sign-in/magic?token=broken", StatusCode::BAD_GATEWAY, "Sign-in is temporarily unavailable"),
-        ("/sign-in/magic?token=+", StatusCode::BAD_REQUEST, "Magic link could not be completed"),
-        ("/sign-in/magic", StatusCode::BAD_REQUEST, "Magic link could not be completed"),
+        ("/sign-in/magic?token=used&returnTo=%2Fsearch", StatusCode::UNAUTHORIZED, "This link has expired or was already used"),
+        ("/sign-in/magic?token=broken", StatusCode::BAD_GATEWAY, "We couldn&#39;t sign you in right now"),
+        ("/sign-in/magic?token=+", StatusCode::BAD_REQUEST, "This link doesn&#39;t work"),
+        ("/sign-in/magic", StatusCode::BAD_REQUEST, "This link doesn&#39;t work"),
     ] {
         let (status, headers, html) = pilot.send(get(link, None)).await;
         assert_eq!(status, status_wanted, "{link}");
         assert!(headers.get(header::SET_COOKIE).is_none(), "{link}");
-        assert!(html.contains(title) && html.contains("Request New Link"), "{link}: {html}");
+        assert!(html.contains(title) && html.contains("Get a new link"), "{link}: {html}");
     }
     let (_, _, html) = pilot.send(get("/sign-in/magic?token=used&returnTo=%2Fsearch", None)).await;
-    assert!(html.contains(r#"href="/sign-in?returnTo=%2Fsearch""#), "back to the same place: {html}");
+    let again = r#"href="/sign-in?returnTo=%2Fsearch&amp;signInMethod=magic-link""#;
+    assert!(html.contains(again), "another link, back to the same place: {html}");
 
     let body = "intent=magic-link-request&email=collector%40example.test";
     let (status, _, html) = pilot.send(sign_in_post("/sign-in?returnTo=%2Fsearch", None, body)).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("Magic link sent") && main_of(&html).contains(r#"role="status""#), "{html}");
+    assert!(html.contains("Check your email") && main_of(&html).contains(r#"role="status""#), "{html}");
+    assert!(html.contains("We sent a sign-in link to collector@example.test.") && html.contains("Send another link"), "{html}");
     let sent: Value = serde_json::from_str(&auth_calls(&pilot, "/api/auth/magic-link/request")[0].body).unwrap();
     assert_eq!(sent, json!({ "email": "collector@example.test", "landingPath": "/sign-in/magic", "returnTo": "/search" }));
 }
@@ -21189,14 +21195,14 @@ async fn the_register_page_offers_marketplaces_methods_in_its_order_each_at_its_
     let (status, _, html) = pilot.send(get("/register?returnTo=%2Faccount%2Fcart", None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Create your account") && page.contains("Use an account you already have."), "{page}");
+    assert!(page.contains("Create your account") && page.contains("Already have an account? Sign in"), "{page}");
     let order: Vec<usize> =
-        ["Passkey", "Phone Code", "Magic Link", "Password"].iter().map(|m| html.find(&format!(">{m}</a>")).unwrap()).collect();
+        ["Passkey", "Phone", "Email link", "Password"].iter().map(|m| html.find(&format!(">{m}</a>")).unwrap()).collect();
     assert!(order.windows(2).all(|w| w[0] < w[1]), "marketplace's order: {order:?}");
     // A passkey is the first, the passkey step's form, with the name and email it creates one for.
-    assert!(html.contains(r#"aria-current="true">Passkey"#) && page.contains("Recommended"), "{html}");
+    assert!(html.contains(r#"aria-current="page">Passkey"#) && page.contains("Recommended"), "{html}");
     assert!(html.contains(r#"value="passkey-register""#) && html.contains(r#"name="webauthnResponse""#), "{html}");
-    assert!(html.contains(r#"autocomplete="email""#) && html.contains(r#"autocomplete="name""#), "{html}");
+    assert!(html.contains(r#"autocomplete="email""#) && html.contains(r#"autocomplete="nickname""#), "{html}");
     assert!(!html.contains(r#"href="http://localhost:7753/register"#), "no longer marketplace's: {html}");
     assert!(
         html.contains(r#"href="/api/auth/social/google/start?journey=registration&amp;returnTo=%2Faccount%2Fcart" data-reload>"#),
@@ -21204,10 +21210,11 @@ async fn the_register_page_offers_marketplaces_methods_in_its_order_each_at_its_
     );
 
     let (_, _, html) = pilot.send(get("/register?returnTo=%2Faccount%2Fcart&registrationMethod=password", None)).await;
-    assert!(html.contains(r#"aria-current="true">Password"#) && html.contains(r#"autocomplete="new-password""#), "{html}");
+    assert!(html.contains(r#"aria-current="page">Password"#) && html.contains(r#"autocomplete="new-password""#), "{html}");
     assert!(html.contains(r#"action="/register?returnTo=%2Faccount%2Fcart""#), "the form posts back to the same return: {html}");
     let (_, _, html) = pilot.send(get("/register?registrationMethod=magic-link", None)).await;
     assert!(html.contains(r#"value="magic-link-register""#) && !html.contains(r#"type="password""#), "{html}");
+    assert!(!html.contains(r#"name="displayName""#), "a link's account is named from its email, so no name is asked: {html}");
     let (_, _, html) = pilot.send(get("/register?registrationMethod=phone-code", None)).await;
     assert!(html.contains(r#"value="phone-code-request""#) && !html.contains(r#"name="code""#), "{html}");
 
@@ -21250,21 +21257,21 @@ async fn a_refused_registration_says_why_keeps_what_was_typed_and_names_no_accou
     let pilot = Pilot::new().await;
     for (email, status, says) in [
         // An existing email is the generic failure, as marketplace's: nothing says the account exists.
-        ("taken%40example.test", StatusCode::UNPROCESSABLE_ENTITY, "This request could not be completed."),
-        ("stranger%40example.test", StatusCode::UNPROCESSABLE_ENTITY, "Registration requires an invitation"),
+        ("taken%40example.test", StatusCode::UNPROCESSABLE_ENTITY, "If you already have an account, sign in instead."),
+        ("stranger%40example.test", StatusCode::UNPROCESSABLE_ENTITY, "You need an invitation to create an account."),
     ] {
         let body = format!("intent=password&displayName=Someone&email={email}&password=hunter22");
         let (got, headers, html) = pilot.send(sign_in_post("/register?registrationMethod=password", None, &body)).await;
         assert_eq!(got, status, "{email}: {html}");
         assert!(headers.get(header::SET_COOKIE).is_none(), "{email}");
         let page = text(&html);
-        assert!(page.contains("Registration failed") && page.contains(says), "{email}: {page}");
+        assert!(page.contains("We couldn&#39;t create your account") && page.contains(says), "{email}: {page}");
         assert!(!page.contains("already exists"), "{page}");
         assert!(
             html.contains(r#"value="Someone""#) && !html.contains("hunter22"),
             "the name stays, the password does not: {html}"
         );
-        assert!(html.contains(r#"aria-current="true">Password"#), "{html}");
+        assert!(html.contains(r#"aria-current="page">Password"#), "{html}");
         // A form's answer counts no method shown again, and the refusal as marketplace classifies it.
         assert!(html.contains(r#"connect:register_analytics.watch($s,"password",false)"#), "{email}: {html}");
         assert!(html.contains(r#"data-on='connect:register_analytics.failed("password","FORM")'"#), "{email}: {html}");
@@ -21274,11 +21281,11 @@ async fn a_refused_registration_says_why_keeps_what_was_typed_and_names_no_accou
 #[tokio::test]
 async fn a_magic_link_registration_sends_the_link_and_a_phone_code_registration_sends_the_name_with_the_code() {
     let pilot = Pilot::new().await;
-    let body = "intent=magic-link-register&displayName=New+Seller&email=new%40example.test";
+    let body = "intent=magic-link-register&email=new%40example.test";
     let (status, headers, html) = pilot.send(sign_in_post("/register?returnTo=%2Fsearch", None, body)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(headers.get(header::SET_COOKIE).is_none(), "no account until the link is used (chase-sets/chase-sets#10245)");
-    assert!(text(&html).contains("Magic link sent"), "{html}");
+    assert!(text(&html).contains("We sent a link to new@example.test."), "{html}");
     assert!(auth_calls(&pilot, "/api/auth/register").is_empty(), "{html}");
     let sent: Value = serde_json::from_str(&auth_calls(&pilot, "/api/auth/magic-link/request")[0].body).unwrap();
     assert_eq!(sent, json!({ "email": "new@example.test", "landingPath": "/sign-in/magic", "returnTo": "/search" }));
@@ -21306,9 +21313,9 @@ async fn an_invitation_says_who_sent_it_and_offers_a_passkey_or_a_password() {
     let (status, _, html) = pilot.send(get("/invite/ivt_1?token=good", None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Accept your invitation"), "{page}");
-    assert!(page.contains("Ann Owner invited you to Chase Sets Shop as Viewer."), "{page}");
-    assert!(html.contains(r#"aria-current="true">Passkey"#), "a passkey first: {html}");
+    assert!(page.contains("Join Chase Sets Shop"), "{page}");
+    assert!(page.contains("Ann Owner invited you as Viewer."), "{page}");
+    assert!(html.contains(r#"aria-current="page">Passkey"#), "a passkey first: {html}");
     assert!(html.contains(r#"value="passkey""#) && html.contains(r#"name="webauthnResponse""#), "the pilot's passkey: {html}");
     assert!(html.contains(r#"name="attempt""#), "a passkey's acceptance is an attempt too: {html}");
     assert!(!html.contains("http://localhost:7753/invite/"), "no longer marketplace's: {html}");
@@ -21316,19 +21323,19 @@ async fn an_invitation_says_who_sent_it_and_offers_a_passkey_or_a_password() {
     assert_eq!(sent, json!({ "invitationId": "ivt_1", "token": "good" }));
 
     let (_, _, html) = pilot.send(get("/invite/ivt_1?token=good&credentialMethod=password", None)).await;
-    assert!(html.contains(r#"aria-current="true">Password"#) && html.contains(r#"autocomplete="new-password""#), "{html}");
+    assert!(html.contains(r#"aria-current="page">Password"#) && html.contains(r#"autocomplete="new-password""#), "{html}");
     assert!(html.contains(r#"name="attempt""#), "the form's attempt: {html}");
     assert!(html.contains(r#"action="/invite/ivt_1?token=good""#), "{html}");
 
     for (at, says) in [
         ("/invite/ivt_old?token=good", "This invitation has expired"),
-        ("/invite/ivt_1?token=wrong", "This invitation is unavailable"),
-        ("/invite/ivt_1", "This invitation is unavailable"),
+        ("/invite/ivt_1?token=wrong", "This invitation isn&#39;t available"),
+        ("/invite/ivt_1", "This invitation isn&#39;t available"),
     ] {
         let (status, _, html) = pilot.send(get(at, None)).await;
         assert_eq!(status, StatusCode::OK, "{at}");
         let page = text(&html);
-        assert!(page.contains(says) && page.contains("send you a new invitation"), "{at}: {page}");
+        assert!(page.contains(says) && page.contains("Ask the person who invited you to send a new one."), "{at}: {page}");
         assert!(!html.contains(r#"type="password""#), "{at}: {html}");
     }
 }
@@ -21371,7 +21378,7 @@ async fn an_acceptance_that_is_not_a_session_says_where_the_attempt_stands_and_c
         pilot.send(sign_in_post("/invite/ivt_1?token=good", None, &format!("attempt={INVITE_ATTEMPT}&password=clash"))).await;
     assert_eq!(status, StatusCode::OK);
     let page = text(&html);
-    assert!(page.contains("does not match the original attempt") && page.contains("Do not submit another acceptance"), "{page}");
+    assert!(page.contains("This invitation is already being used") && page.contains("Check where it stands before you try again."), "{page}");
     assert!(
         html.contains(r#"href="/sign-in""#) && html.contains(&format!(r#"name="attempt" value="{INVITE_ATTEMPT}""#)),
         "{html}"
@@ -21381,7 +21388,7 @@ async fn an_acceptance_that_is_not_a_session_says_where_the_attempt_stands_and_c
     // An ambiguous answer asks for the attempt's status with the same key.
     let (_, _, html) =
         pilot.send(sign_in_post("/invite/ivt_1?token=good", None, &format!("attempt={INVITE_ATTEMPT}&password=lost"))).await;
-    assert!(text(&html).contains("Confirming invitation acceptance"), "{html}");
+    assert!(text(&html).contains("We&#39;re adding you to the account"), "{html}");
     let asked = auth_calls(&pilot, "/api/auth/invitations/acceptance-status");
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0].headers["idempotency-key"], INVITE_ATTEMPT);
@@ -21389,7 +21396,7 @@ async fn an_acceptance_that_is_not_a_session_says_where_the_attempt_stands_and_c
     // Check status asks again.
     let (_, _, html) =
         pilot.send(sign_in_post("/invite/ivt_1?token=good", None, &format!("intent=status&attempt={INVITE_ATTEMPT}"))).await;
-    assert!(text(&html).contains("Confirming invitation acceptance"), "{html}");
+    assert!(text(&html).contains("We&#39;re adding you to the account"), "{html}");
     assert_eq!(auth_calls(&pilot, "/api/auth/invitations/acceptance-status").len(), 2);
     assert_eq!(auth_calls(&pilot, "/api/auth/invitations/accept").len(), 2, "Check status accepts nothing");
 
@@ -21398,7 +21405,7 @@ async fn an_acceptance_that_is_not_a_session_says_where_the_attempt_stands_and_c
         pilot.send(sign_in_post("/invite/ivt_1?token=good", None, &format!("attempt={INVITE_ATTEMPT}&password=short"))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let page = text(&html);
-    assert!(page.contains("Invitation could not be accepted") && page.contains("Review your input"), "{page}");
+    assert!(page.contains("You haven&#39;t joined yet") && page.contains("Check your password"), "{page}");
     assert!(html.contains(r#"type="password""#), "the form again: {html}");
 
     // No attempt the API could apply: nothing is sent.
@@ -21475,7 +21482,7 @@ async fn a_social_sign_in_goes_through_auth_and_comes_back_to_the_pages_origin()
     assert!(cookies_set(&headers).is_empty());
     let (status, _, html) = pilot.send(get(&back, None)).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(text(&html).contains("Social login could not be completed."), "{html}");
+    assert!(text(&html).contains("We couldn&#39;t finish signing you in with that service."), "{html}");
 
     // Only a lowercase provider and Auth's two steps: nothing else reaches Auth.
     let before = pilot.stand.calls.lock().unwrap().len();
@@ -21506,7 +21513,7 @@ async fn a_passkey_signs_in_with_its_credential_and_without_one_says_it_failed()
     // No credential: the step's script did not run. Nothing is sent.
     let (status, _, html) = pilot.send(sign_in_post(at, None, "intent=passkey-sign-in&email=collector%40example.test")).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Passkey sign-in failed."), "{html}");
+    assert!(text(&html).contains("This browser couldn&#39;t use a passkey."), "{html}");
     assert!(html.contains(r#"value="passkey-sign-in""#), "the passkey's step again: {html}");
     assert_eq!(auth_calls(&pilot, "/api/auth/passkeys/sign-in").len(), 1);
 
@@ -21515,7 +21522,7 @@ async fn a_passkey_signs_in_with_its_credential_and_without_one_says_it_failed()
     let (status, headers, html) = pilot.send(sign_in_post(at, None, &refused)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(headers.get(header::SET_COOKIE).is_none());
-    assert!(text(&html).contains("This request could not be completed."), "{html}");
+    assert!(text(&html).contains("Something went wrong."), "{html}");
 }
 
 #[tokio::test]
@@ -21550,8 +21557,8 @@ async fn a_passkey_registration_lands_on_the_new_account_or_says_to_sign_in_with
     let bare = "intent=passkey-register&displayName=New+Seller&email=new%40example.test";
     let (status, _, html) = pilot.send(sign_in_post("/register", None, bare)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Passkey registration failed."), "{html}");
-    assert!(html.contains(r#"value="New Seller""#) && html.contains(r#"aria-current="true">Passkey"#), "{html}");
+    assert!(text(&html).contains("This browser couldn&#39;t create a passkey."), "{html}");
+    assert!(html.contains(r#"value="New Seller""#) && html.contains(r#"aria-current="page">Passkey"#), "{html}");
     assert_eq!(auth_calls(&pilot, "/api/auth/passkeys/register").len(), 2);
 }
 
@@ -21577,7 +21584,7 @@ async fn a_passkey_accepts_an_invitation_as_one_attempt_and_without_a_credential
     let (status, _, html) =
         pilot.send(sign_in_post("/invite/ivt_1?token=good", None, &format!("attempt={INVITE_ATTEMPT}&intent=passkey"))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Invitation could not be accepted"), "{html}");
+    assert!(text(&html).contains("You haven&#39;t joined yet"), "{html}");
     assert!(html.contains(r#"value="passkey""#), "the passkey's form again: {html}");
     assert_eq!(auth_calls(&pilot, "/api/auth/invitations/accept").len(), 1, "nothing sent without a credential");
 }
@@ -21588,14 +21595,14 @@ async fn a_phone_code_is_sent_then_entered() {
     let at = "/sign-in?returnTo=%2Fsearch&signInIdentifier=%2B15550100";
     let (status, _, html) = pilot.send(sign_in_post(at, None, "intent=phone-code-request&phone=%2B15550100")).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("Phone code sent") && html.contains(r#"name="tokenId" value="pc_1""#), "{html}");
+    assert!(html.contains("Check your phone") && html.contains(r#"name="tokenId" value="pc_1""#), "{html}");
     assert!(html.contains(r#"autocomplete="one-time-code""#), "{html}");
 
     let wrong = "intent=phone-code-consume&tokenId=pc_1&phone=%2B15550100&code=000000";
     let (status, _, html) = pilot.send(sign_in_post(at, None, wrong)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(
-        html.contains("Phone code is invalid or has expired.") && html.contains(r#"name="tokenId" value="pc_1""#),
+        html.contains("That code is wrong or has expired.") && html.contains(r#"name="tokenId" value="pc_1""#),
         "another try: {html}"
     );
 
