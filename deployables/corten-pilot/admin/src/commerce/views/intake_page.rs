@@ -10,6 +10,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    buttons::{outline, primary},
     search::{SearchBox, SearchGlyph},
     ui::stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
 };
@@ -223,7 +224,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                 <div class={Alert} role="alert">
                     <p class={Strong}>{t.ri_not_saved()}</p>
                     <p>{error}</p>
-                    <a class={(Button, Secondary)} href={&here}>{t.ri_reload_current_state()}</a>
+                    <a class={outline()} href={&here}>{t.ri_reload_current_state()}</a>
                 </div>
             }
             if let Some(status) = status {
@@ -241,7 +242,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                             <span>{t.ri_facility_identifier()}</span>
                             <input type="text" name="facilityId" required autofocus autocomplete="off">
                         </label>
-                        <button type="submit" class={Button}>{t.ri_open_facility_station()}</button>
+                        <button type="submit" class={primary()}>{t.ri_open_facility_station()}</button>
                     </form>
                 </section>
             }
@@ -265,7 +266,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                         >
                     </span>
                 </label>
-                <button type="submit" class={Button} disabled={!open}>{t.ri_resolve_package()}</button>
+                <button type="submit" class={primary()} disabled={!open}>{t.ri_resolve_package()}</button>
             </form>
             <dl class={KitStats { surface: StatsSurface::Cards }}>
                 <Stat
@@ -314,7 +315,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                         if intake.is_some() {
                             <button
                                 type="button"
-                                class={(Button, Secondary)}
+                                class={outline()}
                                 hidden
                                 on:connect={js::reveal(target)}
                                 on:click={js::print()}
@@ -361,7 +362,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                                     <span>{t.ri_corrected_custody_identifier()}</span>
                                     <input type="text" name={f.custody_identifier} autocomplete="off">
                                 </label>
-                                <button type="submit" class={Button}>{t.ri_record_correction()}</button>
+                                <button type="submit" class={primary()}>{t.ri_record_correction()}</button>
                             </form>
                         </section>
                     } else {
@@ -421,7 +422,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                                     <textarea name={f.notes} rows="3"></textarea>
                                 </label>
                                 <p id="intake-help" role="note" class={Muted}>{t.ri_physical_truth_reminder()}</p>
-                                <button type="submit" class={Button}>{t.ri_complete_facility_intake()}</button>
+                                <button type="submit" class={primary()}>{t.ri_complete_facility_intake()}</button>
                             </form>
                         </section>
                     }
@@ -450,7 +451,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                             <span>{t.ri_next_action()}</span>
                             <input type="text" name={f.next_action} value={t.ri_hold_for_review()} required>
                         </label>
-                        <button type="submit" class={Button}>{t.ri_record_unidentified()}</button>
+                        <button type="submit" class={primary()}>{t.ri_record_unidentified()}</button>
                     </form>
                 </section>
             }
@@ -527,7 +528,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                                                     <span>{t.ri_reason()}</span>
                                                     <input type="text" name={f.reason} required>
                                                 </label>
-                                                <button type="submit" class={(Button, Secondary)}>{t.ri_reconcile()}</button>
+                                                <button type="submit" class={outline()}>{t.ri_reconcile()}</button>
                                             </form>
                                         }
                                     </td>

@@ -5,6 +5,7 @@
 //! makes it modal with JavaScript. Every form is a plain post or get; the script only re-reads Create
 //! account override when its account changes, which Review does without it.
 use corten::prelude::*;
+use platform::buttons::{outline, primary};
 
 use crate::{
     commerce::{
@@ -171,7 +172,7 @@ fn TermsFields<'a>(t: Com, form: &'a TermsForm, submit: &'a str, follows_schedul
             <span>{t.ct_effective_until()}</span>
             <input type="text" name={f.effective_until} value={&form.effective_until}>
         </label>
-        <button type="submit" class={Button}>{submit}</button>
+        <button type="submit" class={primary()}>{submit}</button>
     }
 }
 
@@ -380,7 +381,7 @@ fn CreateAgreementSheet<'a>(t: Com, form: TermsForm, accounts: &'a [AccountOptio
                     </select>
                 </label>
                 <TermsFields t={t} form={form} submit={t.ct_save_account_override()} follows_schedule_when_blank={true} />
-                <button type="submit" class={(Button, Secondary)} name={f.review} value="account" formnovalidate>
+                <button type="submit" class={outline()} name={f.review} value="account" formnovalidate>
                     {t.ct_review()}
                 </button>
             </form>
@@ -420,7 +421,7 @@ fn TermCard<'a>(t: Com, term: &'a Term) -> impl Render {
             }
             <p class={Strong}>{when}</p>
             <p class={Small}>{fee(t, fees.marketplace_sales_fee_percentage_bps, &fees.marketplace_sales_fee_fixed_amount)}</p>
-            <a class={(Button, Secondary)} href={href(open)}>{t.ct_review()}</a>
+            <a class={outline()} href={href(open)}>{t.ct_review()}</a>
         </li>
     }
 }
@@ -444,12 +445,12 @@ pub fn TermsPage<'a>(t: Com, p: Pilot, screen: &'a TermsScreen) -> impl Render {
                 </div>
                 <div class={Actions}>
                     <a
-                        class={(Button, Secondary)}
+                        class={outline()}
                         href={href(url::Open { create: Some("schedule".into()), ..url::Open::default() })}
                     >
                         {t.ct_create_schedule()}
                     </a>
-                    <a class={Button} href={href(url::Open { create: Some("agreement".into()), ..url::Open::default() })}>
+                    <a class={primary()} href={href(url::Open { create: Some("agreement".into()), ..url::Open::default() })}>
                         {t.ct_create_account_override()}
                     </a>
                 </div>

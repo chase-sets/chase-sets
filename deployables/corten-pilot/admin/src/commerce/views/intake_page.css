@@ -136,7 +136,7 @@
   gap: var(--space-3);
   margin: 0;
 }
-.inline .button {
+.inline button {
   justify-self: start;
 }
 .form {
@@ -145,7 +145,7 @@
   min-width: 0;
   margin: 0;
 }
-.form .button {
+.form button {
   justify-self: start;
 }
 .grid {
@@ -179,31 +179,6 @@
 }
 .field input[type="file"] {
   padding-block: var(--space-2);
-}
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 2.75rem;
-  padding: 0 var(--space-4);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font: inherit;
-  font-weight: 600;
-  text-align: center;
-  text-decoration: none;
-  cursor: pointer;
-}
-.button:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-.secondary {
-  border-color: var(--color-border-strong);
-  background: var(--color-secondary);
-  color: var(--color-secondary-foreground);
 }
 .workstation {
   display: grid;

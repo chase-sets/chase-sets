@@ -8,7 +8,10 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::ui::table::{CellLabel, Table as KitTable, TableLayout, TableNumeric};
+use platform::{
+    buttons::{destructive, outline, primary},
+    ui::table::{CellLabel, Table as KitTable, TableLayout, TableNumeric},
+};
 
 use crate::{
     api::segment,
@@ -20,6 +23,7 @@ use crate::{
         },
     },
     text::Com,
+    views::small,
 };
 
 fn when(t: Com, at: &str) -> String {
@@ -106,7 +110,7 @@ fn Refused<'a>(t: Com, refusal: &'a Refusal, sign_in: &'a str) -> impl Render {
                 </ul>
             }
             if again {
-                <a class={(Button, Secondary, Small)} href={sign_in} target="_blank" rel="noreferrer">
+                <a class={small::outline()} href={sign_in} target="_blank" rel="noreferrer">
                     {t.wa_reauth_sign_in_again_in_new_tab()}
                 </a>
             }
@@ -142,9 +146,9 @@ fn Ask<'a, C: Render>(
     children: C,
 ) -> impl Render {
     let f = CommandForm::FIELDS;
-    let tone = if danger { Danger } else { Primary };
+    let tone = if danger { destructive() } else { primary() };
     html! {
-        <button type="button" class={(Button, tone)} command="show-modal" commandfor={id} disabled={disabled}>{label}</button>
+        <button type="button" class={tone} command="show-modal" commandfor={id} disabled={disabled}>{label}</button>
         <dialog class={Confirm} id={id} role="alertdialog" aria-label={title}>
             <form method="post" action={action}>
                 <input type="hidden" name={f.intent} value={intent}>
@@ -155,8 +159,8 @@ fn Ask<'a, C: Render>(
                 <p class={Muted}>{description}</p>
                 {children}
                 <div class={Buttons}>
-                    <button type="button" class={(Button, Secondary)} command="close" commandfor={id}>{cancel}</button>
-                    <button type="submit" class={(Button, tone)}>{confirm}</button>
+                    <button type="button" class={outline()} command="close" commandfor={id}>{cancel}</button>
+                    <button type="submit" class={tone}>{confirm}</button>
                 </div>
             </form>
         </dialog>
@@ -360,7 +364,7 @@ fn Request<'a>(t: Com, screen: &'a WalletScreen, sign_in: &'a str) -> impl Rende
                     <input type="text" name={f.evidence_references} value={&form.evidence_references} autocomplete="off">
                     <span class={Hint}>{t.wa_flow_related_references_description()}</span>
                 </label>
-                <button type="submit" class={(Button, Secondary)}>{t.wa_flow_request_preview()}</button>
+                <button type="submit" class={outline()}>{t.wa_flow_request_preview()}</button>
             </form>
             if let Some(preview) = preview {
                 let before = money_display(t, &preview.available_balance_before, &preview.currency_code);
@@ -439,10 +443,10 @@ fn Pager<'a>(t: Com, label: &'a str, previous: Option<url::Wallet<'a>>, next: Op
         if previous.is_some() || next.is_some() {
             <nav class={Buttons} aria-label={label}>
                 if let Some(href) = &previous {
-                    <a class={(Button, Secondary, Small)} href={href}>{t.ww_previous()}</a>
+                    <a class={small::outline()} href={href}>{t.ww_previous()}</a>
                 }
                 if let Some(href) = &next {
-                    <a class={(Button, Secondary, Small)} href={href}>{t.ww_next()}</a>
+                    <a class={small::outline()} href={href}>{t.ww_next()}</a>
                 }
             </nav>
         }
@@ -554,9 +558,9 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
                 <nav class={Filters} aria-label={t.ww_status()}>
                     for (status, href, on) in &filters {
                         if *on {
-                            <a class={(Button, Primary, Small)} href={href} aria-current="page">{status_label(t, status)}</a>
+                            <a class={small::primary()} href={href} aria-current="page">{status_label(t, status)}</a>
                         } else {
-                            <a class={(Button, Secondary, Small)} href={href}>{status_label(t, status)}</a>
+                            <a class={small::outline()} href={href}>{status_label(t, status)}</a>
                         }
                     }
                 </nav>
@@ -719,7 +723,7 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
                                                 <CellLabel>{t.ww_related()}</CellLabel>
                                                 if let Some(href) = &link {
                                                     <a
-                                                        class={(Button, Secondary, Small)}
+                                                        class={small::outline()}
                                                         href={href}
                                                         target="_blank"
                                                         rel="noreferrer"

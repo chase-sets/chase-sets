@@ -1,4 +1,8 @@
 use corten::prelude::*;
+use platform::{
+    buttons::{destructive, outline, primary},
+    ui::button::{Button, ButtonSize, ButtonVariant},
+};
 
 use super::{
     Draft,
@@ -65,17 +69,17 @@ pub fn ActivateForm<'a>(t: Msg, id: &'a str, enabled: bool, form: &'a Draft<Acti
                 required
                 errors={&e}
             />
-            <button type="button" command="show-modal" commandfor={ActivateDialogId} disabled={!enabled}>
+            <button type="button" class={primary()} command="show-modal" commandfor={ActivateDialogId} disabled={!enabled}>
                 {t.detail_activate()}
             </button>
             <dialog class={Confirm} id={ActivateDialogId} role="alertdialog" aria-label={&title}>
                 <h3>{&title}</h3>
                 <p>{t.detail_activate_confirm_description()}</p>
                 <div class={Buttons}>
-                    <button type="button" class={Cancel} command="close" commandfor={ActivateDialogId}>
+                    <button type="button" class={outline()} command="close" commandfor={ActivateDialogId}>
                         {t.detail_confirm_cancel()}
                     </button>
-                    <button type="submit" class={Warning}>{t.detail_activate()}</button>
+                    <button type="submit" class={Button { variant: ButtonVariant::Warning, size: ButtonSize::Md }}>{t.detail_activate()}</button>
                 </div>
             </dialog>
         </form>
@@ -100,17 +104,17 @@ pub fn RetireForm<'a>(t: Msg, id: &'a str, enabled: bool, form: &'a Draft<Retire
                 required
                 errors={&e}
             />
-            <button type="button" class={Danger} command="show-modal" commandfor={RetireDialogId} disabled={!enabled}>
+            <button type="button" class={destructive()} command="show-modal" commandfor={RetireDialogId} disabled={!enabled}>
                 {t.detail_retire()}
             </button>
             <dialog class={Confirm} id={RetireDialogId} role="alertdialog" aria-label={&title}>
                 <h3>{&title}</h3>
                 <p>{t.detail_retire_confirm_description()}</p>
                 <div class={Buttons}>
-                    <button type="button" class={Cancel} command="close" commandfor={RetireDialogId}>
+                    <button type="button" class={outline()} command="close" commandfor={RetireDialogId}>
                         {t.detail_confirm_cancel()}
                     </button>
-                    <button type="submit" class={Danger}>{t.detail_retire()}</button>
+                    <button type="submit" class={destructive()}>{t.detail_retire()}</button>
                 </div>
             </dialog>
         </form>
@@ -149,7 +153,7 @@ pub fn CloneForm<'a>(t: Msg, id: &'a str, form: &'a Draft<CloneInput>) -> impl P
                 required={false}
                 errors={&e}
             />
-            <button type="submit" class={Cancel}>{t.detail_clone_rollback_draft()}</button>
+            <button type="submit" class={outline()}>{t.detail_clone_rollback_draft()}</button>
         </form>
     }
 }

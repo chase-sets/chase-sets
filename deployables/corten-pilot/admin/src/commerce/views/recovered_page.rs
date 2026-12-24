@@ -6,7 +6,10 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
+use platform::{
+    buttons::primary,
+    ui::table::{CellLabel, Table as KitTable, TableLayout},
+};
 
 use crate::{
     commerce::{
@@ -245,7 +248,7 @@ pub fn RecoveredPage<'a>(t: Com, p: Pilot, screen: &'a RecoveredScreen) -> impl 
                             value={&form.canonical_recovered_item_id}
                         />
                     </div>
-                    <button type="submit" class={Button}>{t.rr_submit()}</button>
+                    <button type="submit" class={primary()}>{t.rr_submit()}</button>
                 </form>
             </section>
         </div>
