@@ -44,7 +44,7 @@ export const mcpToolCatalog = [
     name: "channels.get-sale-earnings",
     title: "Get Sale Earnings",
     description:
-      "Read what imported TCGplayer sales earned after refunds, fees, postage and the cards' cost, and which parts are still unknown.",
+      "Read what TCGplayer and eBay sales earned after refunds, fees, postage and the cards' cost, and which parts are still unknown.",
     availability: "available",
     serviceId: "channels",
     risk: "read",
@@ -113,15 +113,19 @@ export const mcpToolCatalog = [
           type: "object",
           description: "How many of the sales left out of the totals lack each part. One sale can lack several.",
           additionalProperties: false,
-          required: ["total", "fees", "postage", "cost"],
+          required: ["total", "refund", "fees", "postage", "cost"],
           properties: {
             total: {
               type: "integer",
               description: "Sales whose order total is not known.",
             },
+            refund: {
+              type: "integer",
+              description: "Sales whose refunds are not known.",
+            },
             fees: {
               type: "integer",
-              description: "Sales whose marketplace fees are not known.",
+              description: "Sales whose TCGplayer or eBay fees are not known.",
             },
             postage: {
               type: "integer",
@@ -135,7 +139,8 @@ export const mcpToolCatalog = [
         },
         gross: {
           type: "string",
-          description: "What buyers paid for the complete sales, in US dollars.",
+          description:
+            "Order totals of the complete sales before refunds, in US dollars. eBay's leave out the sales tax eBay collects.",
         },
         refund: {
           type: "string",
@@ -143,7 +148,7 @@ export const mcpToolCatalog = [
         },
         fees: {
           type: "string",
-          description: "Marketplace fees on the complete sales, in US dollars.",
+          description: "Fees TCGplayer and eBay reported on the complete sales, in US dollars.",
         },
         postage: {
           type: "string",
@@ -169,6 +174,7 @@ export const mcpToolCatalog = [
             description: "What one sale earned. An amount is null when it is not known, never zero.",
             additionalProperties: false,
             required: [
+              "channel",
               "orderNumber",
               "soldAt",
               "quantity",
@@ -183,6 +189,11 @@ export const mcpToolCatalog = [
               "uncostedItemId",
             ],
             properties: {
+              channel: {
+                type: "string",
+                description: "Where the order was sold.",
+                enum: ["tcgplayer", "ebay"],
+              },
               orderNumber: {
                 type: "string",
                 description: "The channel's order number.",
@@ -197,15 +208,16 @@ export const mcpToolCatalog = [
               },
               gross: {
                 type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
-                description: "What the buyer paid, in US dollars.",
+                description:
+                  "The order total before refunds, in US dollars. For eBay, items and delivery after discounts, without the sales tax eBay collects.",
               },
               refund: {
-                type: "string",
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
                 description: "What was refunded, in US dollars.",
               },
               fees: {
                 type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
-                description: "Marketplace fees, in US dollars.",
+                description: "The fees TCGplayer or eBay reported on the order, in US dollars.",
               },
               postage: {
                 type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
@@ -226,7 +238,7 @@ export const mcpToolCatalog = [
                 items: {
                   type: "string",
                   description: "Part.",
-                  enum: ["total", "fees", "postage", "cost"],
+                  enum: ["total", "refund", "fees", "postage", "cost"],
                 },
               },
               estimated: {
@@ -283,15 +295,7 @@ export const mcpToolCatalog = [
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      required: [
-        "accountId",
-        "catalogItemId",
-        "productId",
-        "itemTitle",
-        "quantity",
-        "idempotencyKey",
-        "confirmationText",
-      ],
+      required: ["accountId", "catalogItemId", "productId", "quantity", "idempotencyKey", "confirmationText"],
       properties: {
         accountId: {
           type: "string",
@@ -307,15 +311,15 @@ export const mcpToolCatalog = [
         },
         itemTitle: {
           type: "string",
-          description: "Buyer-visible item title snapshot.",
+          description: "Ignored. The cart shows the catalog's item title.",
         },
         itemSubtitle: {
           type: "string",
-          description: "Optional buyer-visible item subtitle snapshot.",
+          description: "Ignored. The cart shows the catalog's item subtitle.",
         },
         itemImageUrl: {
           type: "string",
-          description: "Optional buyer-visible item image URL snapshot.",
+          description: "Ignored. The cart shows the catalog's picture.",
         },
         selectedOptions: {
           type: "array",
@@ -339,7 +343,7 @@ export const mcpToolCatalog = [
         },
         productSummary: {
           type: "string",
-          description: "Optional buyer-visible product summary.",
+          description: "Ignored. The cart shows the catalog's names for the selected options.",
         },
         quantity: {
           type: "integer",
@@ -3212,6 +3216,26 @@ export const mcpToolCatalog = [
                 description: "Catalog resolution status.",
                 enum: ["native", "resolved", "unresolved"],
               },
+              item_title: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Name of the matched item. Null until the row is matched and its item has arrived.",
+              },
+              item_language_code: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Language of that item, such as en. An English and a Japanese printing can share a title.",
+              },
+              item_subtitle: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Set and number, or other detail, of that item.",
+              },
+              card_variant: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Printing of that item, such as Reverse Foil. Two printings of a card can share a title.",
+              },
+              product_summary: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Chosen options in words, such as a condition or a grade.",
+              },
               validation_errors: {
                 type: "array",
                 description: "Validation errors for the row.",
@@ -4600,7 +4624,8 @@ export const mcpToolCatalog = [
   {
     name: "marketplace.get-seller-attention-queue",
     title: "Get Seller Attention Queue",
-    description: "Read the same aggregated, work-ordered attention queue used by the Seller Desk home.",
+    description:
+      "Read the seller's attention queue in the Seller Desk's order. Work the caller has no permission to view is left out, and its source is reported as unavailable.",
     availability: "available",
     serviceId: "marketplace",
     risk: "read",
@@ -4622,7 +4647,7 @@ export const mcpToolCatalog = [
       properties: {
         items: {
           type: "array",
-          description: "Seller Desk work ordered by the canonical attention policy.",
+          description: "Seller Desk work ordered by the canonical attention policy. At most the first 100 items.",
           items: {
             type: "object",
             description: "One account-owned item that needs seller attention.",
@@ -4688,7 +4713,8 @@ export const mcpToolCatalog = [
         },
         rollup: {
           type: "object",
-          description: "Counts derived from the returned items.",
+          description:
+            "Counts of the work that could be read, including items past the first 100. An unavailable source counts as 0.",
           additionalProperties: true,
           required: ["total", "bySeverity", "bySource"],
           properties: {
@@ -4728,7 +4754,17 @@ export const mcpToolCatalog = [
               },
               itemCount: {
                 type: "integer",
-                description: "Items contributed by the source.",
+                description: "Items the source has.",
+              },
+              reason: {
+                type: "string",
+                description: "Why the source is unavailable.",
+              },
+              reasonCode: {
+                type: "string",
+                description:
+                  "Present when the source is unavailable: the caller has no permission to view it, or reading it failed and can be tried again.",
+                enum: ["permission-required", "read-failed"],
               },
             },
           },

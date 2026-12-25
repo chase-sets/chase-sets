@@ -155,6 +155,11 @@ function fixture(overrides: Partial<CheckoutSessionRow> = {}) {
   const sessions = {
     ...writes,
     resolveEntryAttempt,
+    describeCatalogLine: vi.fn<CheckoutSessionServices["describeCatalogLine"]>(async () => ({
+      itemTitle: line.itemTitle,
+      itemSubtitle: line.itemSubtitle,
+      productSummary: line.productSummary,
+    })),
     firstPreviewShippingAddress: vi.fn<CheckoutSessionServices["firstPreviewShippingAddress"]>(async () => null),
     getLastRecordedQuote: vi.fn(async () => ({
       revision: "retained_quote_revision",

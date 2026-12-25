@@ -54,6 +54,16 @@ type DisplayIdentityRecomputeWorkRow = Readonly<{
   catalog_item_id: string;
 }>;
 
+// A row is claimed just before its own item is processed, so this is the age of
+// one item's work, not of the batch. A claim older than this belongs to a worker
+// that stopped.
+const RUNNING_CLAIM_EXPIRY_MS = 15 * 60_000;
+
+const DUE_WORK_SQL = `(
+       (status = 'pending' AND available_at <= now())
+       OR (status = 'running' AND updated_at <= now() - ($2::text || ' milliseconds')::interval)
+     )`;
+
 export async function enqueueCatalogItemDisplayIdentityRecomputeWork(
   db: PgQueryable,
   itemIds: readonly string[],
@@ -118,17 +128,24 @@ export async function processCatalogItemDisplayIdentityRecomputeBatch(
   db: PgQueryable,
   commandHandler: CommandHandler<CatalogItemCommand, CatalogItemState, CatalogItemEvent>,
   context: EventStoreContext,
-  options: Readonly<{ limit?: number; afterPersist?: (catalogItemId: string) => Promise<void> }> = {},
+  options: Readonly<{
+    limit?: number;
+    /** Stop claiming items once this much time has passed. The item in hand is always finished. */
+    maxDurationMs?: number;
+    afterPersist?: (catalogItemId: string) => Promise<void>;
+  }> = {},
 ): Promise<DisplayIdentityRecomputeBatchResult> {
   const limit = Math.max(1, Math.min(options.limit ?? 50, 250));
+  const startedAt = Date.now();
+  // Only a list of candidates: another worker may read the same rows. The
+  // conditional UPDATE in claimDisplayIdentityWork decides who processes each one.
   const work = await db.query<DisplayIdentityRecomputeWorkRow>(
     `SELECT catalog_item_id
      FROM catalog_item_display_identity_recompute_work
-     WHERE status = 'pending' AND available_at <= now()
+     WHERE ${DUE_WORK_SQL}
      ORDER BY updated_at ASC, catalog_item_id ASC
-     LIMIT $1
-     FOR UPDATE SKIP LOCKED`,
-    [limit],
+     LIMIT $1`,
+    [limit, RUNNING_CLAIM_EXPIRY_MS],
   );
 
   let processed = 0;
@@ -138,26 +155,29 @@ export async function processCatalogItemDisplayIdentityRecomputeBatch(
   let failed = 0;
 
   for (const row of work.rows) {
+    if (options.maxDurationMs !== undefined && Date.now() - startedAt >= options.maxDurationMs) {
+      break;
+    }
+    const claimedAt = await claimDisplayIdentityWork(db, row.catalog_item_id);
+    if (claimedAt === null) {
+      continue;
+    }
     try {
-      const claimed = await markDisplayIdentityWorkRunning(db, row.catalog_item_id);
-      if (!claimed) {
-        continue;
-      }
       const item = await loadDisplayIdentityItem(db, row.catalog_item_id);
 
       if (!item) {
         missing += 1;
-        await markDisplayIdentityWorkCompleted(db, row.catalog_item_id);
+        await markDisplayIdentityWorkCompleted(db, row.catalog_item_id, claimedAt);
         continue;
       }
 
       const result = await resolveAndPersistCatalogItemDisplayIdentity(db, item, new Date().toISOString());
-      const published = await publishDisplayIdentityIfNeeded(commandHandler, context, result);
+      const published = await publishDisplayIdentityIfNeeded(db, commandHandler, context, result);
       if (published) {
         await markDisplayIdentityPublished(db, result);
       }
       await options.afterPersist?.(row.catalog_item_id);
-      await markDisplayIdentityWorkCompleted(db, row.catalog_item_id);
+      await markDisplayIdentityWorkCompleted(db, row.catalog_item_id, claimedAt);
 
       processed += 1;
       if (published) {
@@ -167,7 +187,7 @@ export async function processCatalogItemDisplayIdentityRecomputeBatch(
       }
     } catch (error) {
       failed += 1;
-      await markDisplayIdentityWorkFailed(db, row.catalog_item_id, error);
+      await markDisplayIdentityWorkFailed(db, row.catalog_item_id, claimedAt, error);
     }
   }
 
@@ -196,8 +216,9 @@ export async function getCatalogItemDisplayIdentityRecomputeHealth(
   }>(
     `SELECT
        COUNT(*) FILTER (WHERE status = 'pending' AND last_error IS NOT NULL)::text AS pending_with_error,
-       MIN(created_at) FILTER (WHERE status = 'pending')::text AS oldest_pending_at,
-       (ARRAY_AGG(last_error ORDER BY updated_at DESC) FILTER (WHERE last_error IS NOT NULL))[1] AS latest_failure_message
+       MIN(updated_at) FILTER (WHERE status = 'pending')::text AS oldest_pending_at,
+       (ARRAY_AGG(last_error ORDER BY updated_at DESC)
+         FILTER (WHERE last_error IS NOT NULL AND status <> 'completed'))[1] AS latest_failure_message
      FROM catalog_item_display_identity_recompute_work`,
   );
   const countByStatus = new Map(counts.rows.map((row) => [row.status, Number(row.count)]));
@@ -242,11 +263,12 @@ async function loadDisplayIdentityItem(db: PgQueryable, itemId: string): Promise
 }
 
 async function publishDisplayIdentityIfNeeded(
+  db: PgQueryable,
   commandHandler: CommandHandler<CatalogItemCommand, CatalogItemState, CatalogItemEvent>,
   context: EventStoreContext,
   result: PersistedDisplayIdentityResult,
 ): Promise<boolean> {
-  if (!result.publicationRequired) {
+  if (!result.publicationRequired || (await lastPublishedCopyMatches(db, result))) {
     return false;
   }
 
@@ -274,6 +296,33 @@ async function publishDisplayIdentityIfNeeded(
   return true;
 }
 
+// The hash also covers resolver inputs such as unrelated Field values, so a new
+// hash does not mean new words. The public slug is built from the title, the
+// subtitle and the item ID, so equal words also mean an equal slug.
+async function lastPublishedCopyMatches(
+  db: PgQueryable,
+  { identity }: PersistedDisplayIdentityResult,
+): Promise<boolean> {
+  const result = await db.query<{ language_code: string | null; title: string | null; subtitle: string | null }>(
+    `SELECT payload->>'languageCode' AS language_code,
+            payload->>'title' AS title,
+            payload->>'subtitle' AS subtitle
+     FROM event_store_events
+     WHERE stream_id = $1
+       AND event_type = 'catalog.catalog-item.display-identity-resolved'
+     ORDER BY stream_version DESC
+     LIMIT 1`,
+    [`catalog.item-${identity.catalogItemId}`],
+  );
+  const last = result.rows[0];
+  return (
+    last !== undefined &&
+    last.language_code === identity.languageCode &&
+    last.title === identity.title.trim() &&
+    last.subtitle === (identity.subtitle?.trim() || null)
+  );
+}
+
 async function markDisplayIdentityPublished(db: PgQueryable, result: PersistedDisplayIdentityResult): Promise<void> {
   await db.query(
     `UPDATE catalog_item_display_identities
@@ -287,34 +336,41 @@ async function markDisplayIdentityPublished(db: PgQueryable, result: PersistedDi
   );
 }
 
-async function markDisplayIdentityWorkRunning(db: PgQueryable, itemId: string): Promise<boolean> {
-  const result = await db.query(
+/** Returns the claim's timestamp, which later updates must present, or null when another worker has the row. */
+async function claimDisplayIdentityWork(db: PgQueryable, itemId: string): Promise<string | null> {
+  const result = await db.query<{ claimed_at: string }>(
     `UPDATE catalog_item_display_identity_recompute_work
      SET status = 'running', attempts = attempts + 1, updated_at = now()
-     WHERE catalog_item_id = $1 AND status = 'pending'`,
-    [itemId],
+     WHERE catalog_item_id = $1 AND ${DUE_WORK_SQL}
+     RETURNING updated_at::text AS claimed_at`,
+    [itemId, RUNNING_CLAIM_EXPIRY_MS],
   );
-  return (result.rowCount ?? 0) === 1;
+  return result.rows[0]?.claimed_at ?? null;
 }
 
-async function markDisplayIdentityWorkCompleted(db: PgQueryable, itemId: string): Promise<void> {
+async function markDisplayIdentityWorkCompleted(db: PgQueryable, itemId: string, claimedAt: string): Promise<void> {
   await db.query(
     `UPDATE catalog_item_display_identity_recompute_work
      SET status = 'completed', updated_at = now(), completed_at = now()
-     WHERE catalog_item_id = $1 AND status = 'running'`,
-    [itemId],
+     WHERE catalog_item_id = $1 AND status = 'running' AND updated_at = $2::timestamptz`,
+    [itemId, claimedAt],
   );
 }
 
-async function markDisplayIdentityWorkFailed(db: PgQueryable, itemId: string, error: unknown): Promise<void> {
+async function markDisplayIdentityWorkFailed(
+  db: PgQueryable,
+  itemId: string,
+  claimedAt: string,
+  error: unknown,
+): Promise<void> {
   const message = error instanceof Error ? error.message : String(error);
   await db.query(
     `UPDATE catalog_item_display_identity_recompute_work
      SET status = 'pending',
-       last_error = $2,
+       last_error = $3,
        available_at = now() + interval '1 minute',
        updated_at = now()
-     WHERE catalog_item_id = $1 AND status = 'running'`,
-    [itemId, message],
+     WHERE catalog_item_id = $1 AND status = 'running' AND updated_at = $2::timestamptz`,
+    [itemId, claimedAt, message],
   );
 }
