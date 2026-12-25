@@ -316,11 +316,14 @@ pub const ENQUEUE_SQL: &str = r#"INSERT INTO catalog_item_display_identity_recom
        source_stream_id = EXCLUDED.source_stream_id,
        source_recorded_at = EXCLUDED.source_recorded_at,
        status = 'pending',
-       attempts = 0,
-       last_error = NULL,
+       attempts = CASE WHEN work.status = 'completed' THEN 0 ELSE work.attempts END,
+       last_error = CASE WHEN work.status = 'completed' THEN NULL ELSE work.last_error END,
        available_at = CASE
          WHEN work.status = 'completed' THEN EXCLUDED.available_at
-         ELSE LEAST(EXCLUDED.available_at, work.created_at + interval '15 minutes')
+         ELSE GREATEST(
+           LEAST(EXCLUDED.available_at, work.created_at + interval '15 minutes'),
+           LEAST(work.available_at, now() + interval '15 minutes')
+         )
        END,
        created_at = CASE WHEN work.status = 'completed' THEN now() ELSE work.created_at END,
        updated_at = now(),

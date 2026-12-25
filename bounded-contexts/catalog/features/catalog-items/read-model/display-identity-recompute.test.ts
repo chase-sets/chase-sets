@@ -5,7 +5,9 @@ import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import type { PgQueryResult, PgQueryable } from "@chase-sets/event-core-postgres";
 import { buildDiscoverySearchItemProjectionHandlers } from "../../../../discovery/features/search/read-model/projection";
 import type { CatalogItemCommand } from "../domain/domain";
+import { buildCatalogItemProjectionHandlers } from "./projection";
 import {
+  DISPLAY_IDENTITY_ITEM_INPUT_EVENT_TYPES,
   enqueueCatalogItemDisplayIdentityRecomputeWork,
   getCatalogItemDisplayIdentityRecomputeHealth,
   processCatalogItemDisplayIdentityRecomputeBatch,
@@ -107,6 +109,145 @@ describe("display identity recomputation work", () => {
     );
   });
 
+  it("asks whether its sources are current after choosing the items and before claiming any", async () => {
+    const queries: string[] = [];
+    const db = recomputeDb({ existingHash: null, queries });
+
+    await processCatalogItemDisplayIdentityRecomputeBatch(db, commandHandler(), {} as never, {
+      sourcesAreCurrent: async () => {
+        queries.push("CHECK");
+        return true;
+      },
+    });
+
+    expect(queries[0]).toContain("FROM catalog_item_display_identity_recompute_work");
+    expect(queries[1]).toBe("CHECK");
+    expect(queries[2]).toContain("SET status = 'running'");
+  });
+
+  it("claims nothing while its sources are not current", async () => {
+    const published = commandHandler();
+    const db = recomputeDb({ existingHash: null });
+
+    await expect(
+      processCatalogItemDisplayIdentityRecomputeBatch(db, published, {} as never, {
+        sourcesAreCurrent: async () => false,
+      }),
+    ).resolves.toMatchObject({ processed: 0, postponed: 0, failed: 0 });
+
+    expect(published).not.toHaveBeenCalled();
+    expect(db.work.status).toBe("pending");
+  });
+
+  it("leaves an item that was queued again after it was chosen for a later pass", async () => {
+    const published = commandHandler();
+    const db = recomputeDb({ existingHash: null });
+
+    // The change that queued it may be newer than the check, so the check says
+    // nothing about it.
+    await expect(
+      processCatalogItemDisplayIdentityRecomputeBatch(db, published, {} as never, {
+        sourcesAreCurrent: async () => {
+          db.work.queuedAt = "queued-again";
+          return true;
+        },
+      }),
+    ).resolves.toMatchObject({ selected: 1, processed: 0, failed: 0 });
+
+    expect(published).not.toHaveBeenCalled();
+    expect(db.work.status).toBe("pending");
+  });
+
+  it("postpones an item whose row has not taken its newest change yet", async () => {
+    const published = commandHandler();
+    const queries: string[] = [];
+    const db = recomputeDb({ existingHash: null, queries, versions: { row: "3", input: "4", stream: "4" } });
+
+    await expect(processCatalogItemDisplayIdentityRecomputeBatch(db, published, {} as never)).resolves.toMatchObject({
+      processed: 0,
+      postponed: 1,
+      failed: 0,
+      newFailures: 0,
+    });
+
+    expect(published).not.toHaveBeenCalled();
+    expect(db.persistedWrites).toHaveLength(0);
+    expect(db.work.status).toBe("pending");
+    // Waiting is not a failure: the attempt is not counted and no error is written.
+    const postponed = queries.at(-1)!.replace(/\s+/g, " ");
+    expect(postponed).toContain("attempts = GREATEST(attempts - 1, 0)");
+    expect(postponed).not.toContain("last_error");
+  });
+
+  it.each([
+    ["later events that do not change its words", { row: "4", input: "4", stream: "9" }, 9],
+    ["a row from before versions were recorded", { row: "0", input: "4", stream: "4" }, 4],
+  ])("publishes against the stream version it checked, with %s", async (_case, versions, expectedVersion) => {
+    const published = commandHandler();
+    const db = recomputeDb({ existingHash: null, versions });
+
+    await expect(processCatalogItemDisplayIdentityRecomputeBatch(db, published, {} as never)).resolves.toMatchObject({
+      changed: 1,
+      postponed: 0,
+    });
+
+    expect(published).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ expectedVersion }));
+  });
+
+  it("postpones an item that changed between the check and the publication", async () => {
+    const publicationMarks: unknown[][] = [];
+    const db = recomputeDb({ existingHash: null, publicationMarks });
+    const refuse = vi.fn(async () => {
+      throw Object.assign(new Error("Expected stream version does not match."), { code: "concurrency_conflict" });
+    });
+
+    await expect(processCatalogItemDisplayIdentityRecomputeBatch(db, refuse, {} as never)).resolves.toMatchObject({
+      processed: 0,
+      postponed: 1,
+      failed: 0,
+    });
+
+    expect(refuse).toHaveBeenCalledTimes(1);
+    expect(publicationMarks).toEqual([]);
+    expect(db.work.status).toBe("pending");
+  });
+
+  it("knows every item event that changes a column the resolver reads", async () => {
+    const statements: string[] = [];
+    const handlers = buildCatalogItemProjectionHandlers({
+      query: async (sql: string) => {
+        statements.push(sql);
+        return { rows: [], rowCount: 0 };
+      },
+    } as never);
+    const data = { itemId: "cat_1", title: "Title", subtitle: null, description: "" };
+    const inputEventTypes: string[] = [];
+    for (const [type, handler] of Object.entries(handlers)) {
+      statements.length = 0;
+      await handler!(buildTransportEvent(type, data, { streamId: "catalog.item-cat_1" } as never));
+      const itemWrites = statements.filter((sql) => /(INSERT INTO|UPDATE) catalog_items\b/.test(sql));
+      if (
+        itemWrites.some((sql) => /\b(language_code|title|subtitle|blueprint_id|field_values|category_ids)\b/.test(sql))
+      ) {
+        inputEventTypes.push(type);
+        expect(itemWrites.join(), type).toContain("source_stream_version");
+      }
+    }
+
+    expect([...DISPLAY_IDENTITY_ITEM_INPUT_EVENT_TYPES].sort()).toEqual(inputEventTypes.sort());
+  });
+
+  it("keeps the retry delay of a failing item that is queued again, for at most 15 minutes", async () => {
+    const query = vi.fn(async () => ({ rows: [], rowCount: 1 }));
+
+    await enqueueCatalogItemDisplayIdentityRecomputeWork({ query } as never, ["cat_1"], "catalog-item-changed");
+
+    const sql = (query.mock.calls as unknown as [string][])[0]![0].replace(/\s+/g, " ");
+    expect(sql).toContain("attempts = CASE WHEN work.status = 'completed' THEN 0 ELSE work.attempts END");
+    expect(sql).toContain("last_error = CASE WHEN work.status = 'completed' THEN NULL ELSE work.last_error END");
+    expect(sql).toContain("LEAST(work.available_at, now() + interval '15 minutes')");
+  });
+
   it("queues an item with a settle delay that repeated changes cannot extend past its limit", async () => {
     const query = vi.fn(async () => ({ rows: [], rowCount: 1 }));
 
@@ -114,7 +255,7 @@ describe("display identity recomputation work", () => {
 
     const sql = (query.mock.calls as unknown as [string][])[0]![0].replace(/\s+/g, " ");
     expect(sql).toContain("'pending', 0, NULL, now() + interval '2 minutes', now(), NULL");
-    expect(sql).toContain("ELSE LEAST(EXCLUDED.available_at, work.created_at + interval '15 minutes')");
+    expect(sql).toContain("LEAST(EXCLUDED.available_at, work.created_at + interval '15 minutes')");
     expect(sql).toContain("created_at = CASE WHEN work.status = 'completed' THEN now() ELSE work.created_at END");
   });
 
@@ -513,13 +654,16 @@ function recomputeDb(options: {
   claimRowCount?: number;
   lastError?: string | null;
   work?: { status: "pending" | "running"; ageMinutes: number };
+  versions?: { row: string; input: string; stream: string };
 }) {
   const persistedWrites = options.persistedWrites ?? [];
   const publicationMarks = options.publicationMarks ?? [];
   const statusUpdates = options.statusUpdates ?? [];
-  const work: { status: string; ageMinutes: number; claimedAt: string | null } = {
+  const versions = options.versions ?? { row: "1", input: "1", stream: "1" };
+  const work: { status: string; ageMinutes: number; claimedAt: string | null; queuedAt: string } = {
     ...(options.work ?? { status: "pending", ageMinutes: 0 }),
     claimedAt: null,
+    queuedAt: "queued",
   };
   // Reads the lease from the query, so a query without one only finds pending work.
   const isDue = (sql: string, params: readonly unknown[] = []) =>
@@ -539,7 +683,9 @@ function recomputeDb(options: {
     async query<T>(sql: string, params?: readonly unknown[]): Promise<{ rows: T[]; rowCount: number }> {
       options.queries?.push(sql);
       if (sql.includes("FROM catalog_item_display_identity_recompute_work")) {
-        const rows = isDue(sql, params) ? (options.itemIds ?? ["cat_1"]).map((id) => ({ catalog_item_id: id })) : [];
+        const rows = isDue(sql, params)
+          ? (options.itemIds ?? ["cat_1"]).map((id) => ({ catalog_item_id: id, queued_at: work.queuedAt }))
+          : [];
         return { rows: rows as T[], rowCount: rows.length };
       }
 
@@ -550,7 +696,8 @@ function recomputeDb(options: {
 
       if (sql.includes("SET status = 'running'")) {
         statusUpdates.push("running");
-        if (options.claimRowCount === 0 || !isDue(sql, params)) {
+        const queuedAgain = sql.includes("updated_at = $3") && params?.[2] !== work.queuedAt;
+        if (options.claimRowCount === 0 || queuedAgain || !isDue(sql, params)) {
           return { rows: [], rowCount: 0 };
         }
         Object.assign(work, { status: "running", ageMinutes: 0, claimedAt: "claimed-by-this-worker" });
@@ -571,11 +718,14 @@ function recomputeDb(options: {
         return { rows: [], rowCount };
       }
 
-      if (sql.includes("SELECT * FROM catalog_items WHERE catalog_item_id = $1")) {
+      if (/FROM catalog_items\b/.test(sql)) {
         return {
           rows: [
             {
               catalog_item_id: params?.[0],
+              source_stream_version: versions.row,
+              resolver_input_version: versions.input,
+              stream_version: versions.stream,
               language_code: "en",
               title: "Pikachu",
               subtitle: null,
