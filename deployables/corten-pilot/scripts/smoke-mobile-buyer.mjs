@@ -620,7 +620,7 @@ async function listingEvidence(page, js, theme) {
   await page.keyboard.press("Enter");
   await expect(page.locator("#listing-buy-heading")).toBeFocused();
   await expect(page.locator("#listing-buy-heading")).toBeInViewport();
-  // The header changes height once the page has moved, so both are read at the same moment.
+  // With a script the header slides away once the page has moved, so both are read at the same moment.
   const clear = () =>
     page.evaluate(() => {
       const heading = document.querySelector("#listing-buy-heading").getBoundingClientRect();
