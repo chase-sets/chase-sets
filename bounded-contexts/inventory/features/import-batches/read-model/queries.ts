@@ -9,6 +9,7 @@ import type {
   InventoryImportQuantityMode,
   InventoryImportSourceKey,
 } from "../domain/import-source-adapters";
+import { listInventoryImportSourceProfiles } from "../domain/import-source-profiles";
 import { importBatchCommitReadiness, importRowNeedsSeller } from "../domain/import-batch-review";
 import {
   connectorShadowColumnSql,
@@ -107,6 +108,12 @@ export type InventoryImportBatchDetail = InventoryImportBatch &
     commit_ready_count: number;
     /** Rows across the whole batch that read back with a held_reason: rejected, uncommitted and held. */
     held_count: number;
+    /**
+     * Rows ready to import that add stock from a marketplace file and have no price we could read, so they start no
+     * listing. A TCGplayer pricing export never starts one, so its rows don't count. Absent from a read that asked
+     * for no rows, which a check makes once per row and never shows: it isn't counted there.
+     */
+    unpriced_count?: number;
     rows: readonly InventoryImportBatchRow[];
   }>;
 
@@ -142,6 +149,10 @@ type RawImportBatchRow = Omit<
   }>;
 
 const IMPORT_BATCH_CREATE_JOB_KINDS_SQL = INVENTORY_IMPORT_CREATE_JOB_KINDS.map((kind) => `'${kind}'`).join(", ");
+const MARKETPLACE_FILE_SOURCE_KEYS_SQL = listInventoryImportSourceProfiles()
+  .filter((profile) => !profile.nativePassthrough)
+  .map((profile) => `'${profile.sourceKey}'`)
+  .join(", ");
 const IMPORT_COMMIT_CENSUS_PAGE_SIZE = 100;
 const IMPORT_ITEM_NAMES_PAGE_SIZE = 500;
 const UNNAMED_ITEM: ImportBatchRowItemNames = {
@@ -292,7 +303,7 @@ export async function censusImportCommitParent(
       if (
         outcome.row_id !== row.row_id ||
         outcome.batch_id !== input.batchId ||
-        !["accepted", "committed"].includes(outcome.status)
+        !["accepted", "committed", "rejected"].includes(outcome.status)
       ) {
         return commitCensusReconciliationRequired();
       }
@@ -305,14 +316,20 @@ export async function censusImportCommitParent(
         sawNonterminal = true;
         continue;
       }
-      if (unit.state !== "completed") return commitCensusReconciliationRequired();
+      // A row settles as committed, or as refused because its item couldn't give up the stock.
+      const refused = unit.state === "skipped";
+      if (!refused && unit.state !== "completed") return commitCensusReconciliationRequired();
       if (!isRecord(unit.payload) || Number(unit.payload.rowNumber) !== rowNumber)
         return commitCensusReconciliationRequired();
-      if (!isRecord(unit.result) || unit.result.rowId !== row.row_id || unit.result.status !== "committed")
-        return commitCensusReconciliationRequired();
       if (
-        outcome.row_id !== row.row_id ||
-        outcome.batch_id !== input.batchId ||
+        !isRecord(unit.result) ||
+        unit.result.rowId !== row.row_id ||
+        unit.result.status !== (refused ? "rejected" : "committed")
+      )
+        return commitCensusReconciliationRequired();
+      if (refused) {
+        if (outcome.status !== "rejected" || outcome.committed_at !== null) return commitCensusReconciliationRequired();
+      } else if (
         outcome.status !== "committed" ||
         !Number.isSafeInteger(Number(outcome.commit_generation)) ||
         Number(outcome.commit_generation) < 1 ||
@@ -382,6 +399,16 @@ const IMPORT_BATCH_STATUS_SQL = `CASE
   WHEN total_count > 0 THEN 'ready-to-commit'
   ELSE 'uploaded'
 END`;
+
+/** Skipped for a shadow, a TCGplayer export that can hold every listing a seller has. */
+const UNPRICED_COUNT_SQL = `CASE WHEN ${isConnectorShadowSql("inventory_import_batches.batch_id")} THEN 0 ELSE
+         (SELECT count(*)::integer FROM inventory_import_batch_rows AS unpriced_row
+          WHERE unpriced_row.batch_id = inventory_import_batches.batch_id
+            AND inventory_import_batches.source_key IN (${MARKETPLACE_FILE_SOURCE_KEYS_SQL})
+            AND unpriced_row.status = 'accepted' AND unpriced_row.total_quantity > 0
+            AND unpriced_row.source_price_amount IS NULL
+            AND unpriced_row.raw_row->>'pendingQuantityDelta' IS NULL)
+       END`;
 
 function normalizeRow(row: RawImportBatchRow, sourceKey: InventoryImportSourceKey): InventoryImportBatchRow {
   const importSkipReason =
@@ -508,7 +535,10 @@ export async function getImportBatch(
     itemNames?: boolean;
   }>,
 ): Promise<InventoryImportBatchDetail | null> {
-  const batchResult = await db.query<InventoryImportBatch & Readonly<{ held_count?: number | string | null }>>(
+  const countsUnpriced = page?.limit !== 0;
+  const batchResult = await db.query<
+    InventoryImportBatch & Readonly<{ held_count?: number | string | null; unpriced_count?: number | string | null }>
+  >(
     `SELECT
        batch_id,
        account_id,
@@ -528,7 +558,8 @@ export async function getImportBatch(
         WHERE held_row.batch_id = inventory_import_batches.batch_id
           AND held_row.status = 'rejected' AND held_row.committed_at IS NULL
           AND held_row.held_reason IN (${INVENTORY_IMPORT_ROW_HELD_REASONS.map((reason) => `'${reason}'`).join(", ")})
-       ) AS held_count
+       ) AS held_count,
+       ${countsUnpriced ? UNPRICED_COUNT_SQL : "NULL::integer"} AS unpriced_count
      FROM inventory_import_batches
      WHERE batch_id = $1
        AND account_id = $2`,
@@ -538,7 +569,7 @@ export async function getImportBatch(
   if (!stored) {
     return null;
   }
-  const { held_count: heldCount, ...batch } = stored;
+  const { held_count: heldCount, unpriced_count: unpricedCount, ...batch } = stored;
 
   const rows = await db.query<RawImportBatchRow>(
     `SELECT
@@ -600,10 +631,99 @@ export async function getImportBatch(
   return {
     ...batch,
     held_count: Number(heldCount ?? 0),
+    ...(countsUnpriced ? { unpriced_count: Number(unpricedCount ?? 0) } : {}),
     can_commit: readiness.canCommit && !shadow,
     commit_ready_count: shadow ? 0 : readiness.commitReadyCount,
     rows: options?.itemNames === false ? normalizedRows : await nameImportBatchRows(db, normalizedRows),
   };
+}
+
+/** The item, printing and location a row stocks. */
+export type InventoryImportStockTarget = Readonly<{
+  catalog_item_id: string;
+  product_id: string;
+  storage_location_id: string;
+}>;
+
+/**
+ * The Replace rows whose stock takes more than their own quantity to decide, and only those: a file can hold
+ * thousands. Either another row of the file sets the same stock, or the seller has several entries of it.
+ */
+export async function listSharedStockRows(db: PgQueryable, batchId: string, accountId: string) {
+  const result = await db.query<
+    InventoryImportStockTarget &
+      Pick<InventoryImportBatchRow, "row_id" | "row_number" | "status" | "quantity_mode" | "raw_row" | "set_quantity">
+  >(
+    `WITH replacing AS (
+       SELECT row_id, catalog_item_id, product_id, storage_location_id,
+         count(*) OVER (PARTITION BY catalog_item_id, product_id, storage_location_id) AS rows_for_stock
+       FROM inventory_import_batch_rows
+       WHERE batch_id = $1 AND quantity_mode = 'replace' AND status IN ('accepted', 'committed')
+         AND catalog_item_id IS NOT NULL AND product_id IS NOT NULL AND storage_location_id IS NOT NULL
+     ), several AS (
+       SELECT catalog_catalog_item_id, product_id, storage_location_id
+       FROM inventory_items
+       WHERE account_id = $2
+       GROUP BY catalog_catalog_item_id, product_id, storage_location_id
+       HAVING count(*) > 1
+     )
+     SELECT import_row.row_id, import_row.row_number, import_row.status, import_row.quantity_mode,
+       import_row.raw_row, import_row.set_quantity, import_row.catalog_item_id, import_row.product_id,
+       import_row.storage_location_id
+     FROM replacing
+     LEFT JOIN several ON several.catalog_catalog_item_id = replacing.catalog_item_id
+       AND several.product_id = replacing.product_id
+       AND several.storage_location_id = replacing.storage_location_id
+     JOIN inventory_import_batch_rows AS import_row ON import_row.row_id = replacing.row_id
+     WHERE replacing.rows_for_stock > 1 OR several.product_id IS NOT NULL
+     ORDER BY import_row.row_number`,
+    [batchId, accountId],
+  );
+  return result.rows;
+}
+
+/** Every inventory item the seller has for these targets, oldest first. */
+export async function listStockEntries(
+  db: PgQueryable,
+  accountId: string,
+  targets: readonly InventoryImportStockTarget[],
+) {
+  const result = await db.query<
+    InventoryImportStockTarget & Readonly<{ item_id: string; total_quantity: number; held_quantity: number }>
+  >(
+    `SELECT
+       item.item_id,
+       item.catalog_catalog_item_id AS catalog_item_id,
+       item.product_id,
+       item.storage_location_id,
+       item.total_quantity,
+       COALESCE(active_holds.held_quantity, 0)::integer AS held_quantity
+     FROM jsonb_to_recordset($2::jsonb) AS target(catalog_item_id text, product_id text, storage_location_id text)
+     JOIN inventory_items AS item
+       ON item.account_id = $1
+      AND item.catalog_catalog_item_id = target.catalog_item_id
+      AND item.product_id = target.product_id
+      AND item.storage_location_id = target.storage_location_id
+     LEFT JOIN LATERAL (
+       SELECT SUM(quantity)::integer AS held_quantity
+       FROM inventory_holds
+       WHERE inventory_holds.item_id = item.item_id
+         AND status = 'active'
+     ) AS active_holds
+       ON true
+     ORDER BY item.created_at ASC, item.item_id ASC`,
+    [
+      accountId,
+      JSON.stringify(
+        targets.map(({ catalog_item_id, product_id, storage_location_id }) => ({
+          catalog_item_id,
+          product_id,
+          storage_location_id,
+        })),
+      ),
+    ],
+  );
+  return result.rows;
 }
 
 export async function listImportBatches(

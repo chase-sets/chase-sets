@@ -60,10 +60,53 @@ tcg_sku_pikachu_jungle_nm,Pikachu,Jungle,Near Mint,5,8.50,USD,box-a-002
 
 `TCGplayer SKU` maps to a Chase Sets product, including the selected options. `Product ID` maps only to the Catalog Item, so rows resolved by Product ID still need option values from the file or review before they can become inventory.
 
+## Marketplace Files: Stock, Price And Drafts
+
+These rules apply to TCGplayer, eBay, Shopify, Whatnot and CardTrader files, except a TCGplayer Live export, which only ever changes stock. A Chase Sets CSV asks for a draft with its own listing columns, so it keeps requiring `listingPriceAmount`, `listingPriceCurrencyCode` and `listingQuantityCap` together.
+
+| Row | Result |
+| --- | --- |
+| Stock, a price and a currency | Changes stock and creates a draft listing. The file's quantity is the listing's quantity cap. |
+| No price | Changes stock only. A currency on its own is ignored. |
+| Quantity 0 with `replace`, with or without a price | Sets all stock of the item at the row's storage location to 0 and creates no draft. The price stays as source evidence. An item with no stock there is left as it is. |
+| A negative quantity with `add`, with or without a price | Removes stock and creates no draft. The price stays as source evidence. |
+| Stock and a price, but a missing or invalid currency | Rejected. The message names the currency; imports never guess one. |
+| Stock and a price that is not an amount above 0, such as `N/A` | Rejected. A row that adds no stock ignores such a price. |
+
+When two columns could hold the same value, the first one that is not empty is used. A price column whose header is not recognized counts as no price, so the review says how many rows have no price before the import starts.
+
+A comma is read only as a thousands separator: `1,050.00` is accepted, and `10,50` is rejected instead of being read as 1050. The largest price is 9,999,999,999.99.
+
+```csv
+Item number,Available quantity,Current price,Currency
+123456789012,3,10.00,USD
+123456789013,4,,
+123456789014,0,10.00,USD
+```
+
+With `replace`, the first row creates a draft, the second changes stock only, and the third sets stock to 0.
+
 ## Quantity Modes
 
 - `add` treats `totalQuantity` as a signed adjustment.
 - `replace` treats `totalQuantity` as the exact stock count to sync to.
+
+A seller can have several inventory items for one product at one storage location; every graded card is its own. A `replace` row, or the sum of the `replace` rows that name the same product and location, is compared with all of them together:
+
+| Stock and file | Result |
+| --- | --- |
+| The totals match, as in an unedited export | Accepted. Stock stays as it is. |
+| The file says 0 | Every item is set to 0, or none is when one of them is held. Rows that each name one graded card are rejected instead when the items hold more cards than that. |
+| One item or none, and one row | The item is set to the row's quantity, or created. |
+| No item, and every row is an eBay graded card with a grader and a certificate number | Each row creates an item of its own. |
+| One item or none, and any other set of several rows | All rows are rejected, and the message names them and what to change. |
+| Several items, and the totals differ | Rejected. Nothing in the file says which item to change, so change each one from its stock page. |
+
+The import does not keep the grader or certificate number of a row, only that it had both, so it never matches a row to an item by certificate number. When one of several graded cards is sold, change that card from its stock page.
+
+A row that would take stock below what active holds need, or below zero, is rejected when it is imported, and none of it is applied. The other rows still import.
+
+After fixing rejected rows, upload only those rows. Uploading a whole `add` file again counts the rows that were already imported twice; `replace` does not, but in either mode rows with a price can start another draft.
 
 Current-inventory exports contain exact stock counts. Use `replace` when reuploading an edited export for repricing or restock sync; use `add` only when the rows are intentional stock adjustments.
 
