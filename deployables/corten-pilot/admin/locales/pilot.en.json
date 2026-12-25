@@ -56,7 +56,21 @@
     "breadcrumbs": "Breadcrumbs",
     "action": "This action is not available here.",
     "edit_option": "Edit {code}",
-    "options_label": "Options of {name}"
+    "options_label": "Options of {name}",
+    "field_rules_one": "{count} field rule",
+    "field_rules_other": "{count} field rules",
+    "dimension_rules_one": "{count} dimension rule",
+    "dimension_rules_other": "{count} dimension rules",
+    "content_lines_one": "{count} line",
+    "content_lines_other": "{count} lines",
+    "containers_one": "{count} product",
+    "containers_other": "{count} products",
+    "image_urls_one": "{count} image URL",
+    "image_urls_other": "{count} image URLs",
+    "references_one": "{count} reference",
+    "references_other": "{count} references",
+    "unresolved_lines_one": "{count} line",
+    "unresolved_lines_other": "{count} lines"
   },
   "access": {
     "view": "View",

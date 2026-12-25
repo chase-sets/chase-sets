@@ -14,6 +14,7 @@ use corten::{
 use platform::callout::Callout;
 use platform::{
     buttons::{outline, primary},
+    fold::Fold,
     ui::table::{CellLabel, TableLayout},
 };
 use serde_json::Value;
@@ -126,14 +127,11 @@ pub enum ItemBack {
     Row(String, Errors),
 }
 
-/// A part of the page that folds (admin-web's \`ProgressiveDisclosure\`), drawn open when the
-/// write before changed it.
+/// A part of the page that folds, drawn open when the write before changed it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Fold {
+pub enum ItemFold {
     Contents,
-    Tags,
     Urls,
-    Fallback,
     CatalogRefs,
     ProductRefs,
 }
@@ -298,7 +296,7 @@ pub fn item_page<'a>(
     p: Pilot,
     screen: &'a ItemScreen,
     notice: Option<String>,
-    open: Option<Fold>,
+    open: Option<ItemFold>,
     back: ItemBack,
 ) -> impl Render + 'a {
     let item = &screen.item;
@@ -361,33 +359,34 @@ pub fn item_page<'a>(
                     t={t}
                     p={p}
                     screen={screen}
-                    open={changed || open == Some(Fold::Contents)}
+                    open={changed || open == Some(ItemFold::Contents)}
                     changed={changed}
                     refused={row_errors.as_ref()}
                 />
-                <Tags t={t} item={item} editable={editable} open={open == Some(Fold::Tags)} />
-                <ImageUrls t={t} item={item} editable={editable} open={open == Some(Fold::Urls)} />
+                <Tags t={t} item={item} editable={editable} />
+                <ImageUrls t={t} p={p} item={item} editable={editable} open={open == Some(ItemFold::Urls)} />
                 <ImageFallback
                     t={t}
                     item={item}
                     editable={editable}
-                    open={open == Some(Fold::Fallback)}
                     refused={row_errors.as_ref()}
                 />
                 <References
                     t={t}
+                    p={p}
                     item={item}
                     product={false}
                     editable={editable}
-                    open={open == Some(Fold::CatalogRefs)}
+                    open={open == Some(ItemFold::CatalogRefs)}
                     refused={row_errors.as_ref()}
                 />
                 <References
                     t={t}
+                    p={p}
                     item={item}
                     product
                     editable={editable}
-                    open={open == Some(Fold::ProductRefs)}
+                    open={open == Some(ItemFold::ProductRefs)}
                     refused={row_errors.as_ref()}
                 />
             </PartList>
@@ -584,26 +583,6 @@ pub fn ItemPage<'a, C: Render>(title: &'a str, children: C) -> impl Render {
 #[component(css = ItemPage)]
 fn PartList<C: Render>(children: C) -> impl Render {
     html! { <div class={Parts}>{children}</div> }
-}
-
-/// A part that folds: its title, a summary, and what it holds. `attention` marks one that somebody has to act on.
-#[component(css = ItemPage)]
-pub(super) fn Disclosure<'a, C: Render>(
-    title: &'a str,
-    summary: &'a str,
-    attention: bool,
-    open: bool,
-    children: C,
-) -> impl Render {
-    html! {
-        <details class={Fold} data-attention={attention} open={open}>
-            <summary>
-                <span class={FoldTitle}>{title}</span>
-                <span class={Muted}>{summary}</span>
-            </summary>
-            <div class={FoldBody}>{children}</div>
-        </details>
-    }
 }
 
 /// A row's one-button form (clear, remove, unlink), its refusal next to it. `id`: its key
@@ -826,21 +805,9 @@ pub fn ContentsPart<'a>(
     let containers = screen.containers.as_deref().unwrap_or_default();
     let resolved: Vec<&ContentLine> = lines.iter().filter(|l| l.resolution_status == "resolved").collect();
     let unresolved: Vec<&ContentLine> = lines.iter().filter(|l| l.resolution_status == "unresolved").collect();
-    let summary = if lines.is_empty() {
-        t.item_no_product_contents().to_owned()
-    } else {
-        t.item_product_contents_summary(lines.len()).to_string()
-    };
-    let evidence = if unresolved.is_empty() {
-        t.item_no_unresolved_provider_evidence().to_owned()
-    } else {
-        t.item_unresolved_provider_evidence_summary(unresolved.len()).to_string()
-    };
-    let contained_in = if containers.is_empty() {
-        t.item_no_product_containers().to_owned()
-    } else {
-        t.item_product_containers_summary(containers.len()).to_string()
-    };
+    let summary = p.catalog_content_lines(resolved.len()).to_string();
+    let evidence = p.catalog_unresolved_lines(unresolved.len()).to_string();
+    let contained_in = p.catalog_containers(containers.len()).to_string();
     let add = at::Contents::of(id).href();
     html! {
         <div id={ids::CONTENTS}>
@@ -851,46 +818,28 @@ pub fn ContentsPart<'a>(
                 if changed {
                     <p class={Callout::WARNING} role="alert">{p.item_contents_changed()}</p>
                 }
-                <Disclosure title={t.item_contents()} summary={&summary} attention={false} open={open}>
-                    if editable && screen.contents.is_some() {
-                        <form class={Opener} method="get" action={&add} data-patch>
-                            <input type="hidden" name={VersionInput::FIELDS.expected_version} value={&version}>
-                            <button type="submit" class={small::primary()}>{t.item_add_content_line()}</button>
-                        </form>
-                    }
-                    <LineTable
-                        t={t}
-                        screen={screen}
-                        lines={&resolved}
-                        empty={t.item_no_resolved_contents()}
-                        editable={editable}
-                        refused={refused}
-                    />
-                </Disclosure>
-                <Disclosure
-                    title={t.item_unresolved_provider_evidence()}
-                    summary={&evidence}
-                    attention={!unresolved.is_empty()}
-                    open={open && !unresolved.is_empty()}
-                >
-                    <LineTable
-                        t={t}
-                        screen={screen}
-                        lines={&unresolved}
-                        empty={t.item_no_unresolved_provider_evidence()}
-                        editable={editable}
-                        refused={refused}
-                    />
-                </Disclosure>
-                <Disclosure
-                    title={t.item_included_in()}
-                    summary={&contained_in}
-                    attention={false}
-                    open={false}
-                >
-                    if containers.is_empty() {
-                        <p class={Muted}>{t.item_no_product_containers()}</p>
-                    } else {
+                if editable && screen.contents.is_some() {
+                    <form class={Opener} method="get" action={&add} data-patch>
+                        <input type="hidden" name={VersionInput::FIELDS.expected_version} value={&version}>
+                        <button type="submit" class={small::primary()}>{t.item_add_content_line()}</button>
+                    </form>
+                }
+                if !resolved.is_empty() {
+                    <Fold title={t.item_contents()} note={Some(&summary)} open={open}>
+                        <LineTable t={t} screen={screen} lines={&resolved} editable={editable} refused={refused} />
+                    </Fold>
+                } else if screen.contents.is_some() {
+                    <p class={Muted}>
+                        {if unresolved.is_empty() { t.item_no_product_contents() } else { t.item_no_resolved_contents() }}
+                    </p>
+                }
+                if !unresolved.is_empty() {
+                    <Fold title={t.item_unresolved_provider_evidence()} note={Some(&evidence)} open>
+                        <LineTable t={t} screen={screen} lines={&unresolved} editable={editable} refused={refused} />
+                    </Fold>
+                }
+                if !containers.is_empty() {
+                    <Fold title={t.item_included_in()} note={Some(&contained_in)} open={false}>
                         let head = [t.item_container_catalog_item(), t.item_content_type(), t.item_quantity(), t.item_selected_options()];
                         <Table label={t.item_included_in()} head={&head} all={None} layout={TableLayout::Stack}>
                             for line in containers {
@@ -914,8 +863,10 @@ pub fn ContentsPart<'a>(
                                 </tr>
                             }
                         </Table>
-                    }
-                </Disclosure>
+                    </Fold>
+                } else if screen.containers.is_some() {
+                    <p class={Muted}>{t.item_no_product_containers()}</p>
+                }
             </ItemPage>
         </div>
     }
@@ -927,7 +878,6 @@ fn LineTable<'a>(
     t: Cat,
     screen: &'a ItemScreen,
     lines: &'a [&'a ContentLine],
-    empty: &'a str,
     editable: bool,
     refused: Option<&'a (String, Errors)>,
 ) -> impl Render {
@@ -942,93 +892,80 @@ fn LineTable<'a>(
         "",
     ];
     html! {
-        if lines.is_empty() {
-            <p class={Muted}>{empty}</p>
-        } else {
-            <Table label={t.item_contents()} head={&head} all={None} layout={TableLayout::Stack}>
-                for line in lines {
-                    <tr>
-                        <td>
-                            <CellLabel>{t.item_contained_catalog_item()}</CellLabel>
-                            match &line.contained_catalog_item_id {
-                                Some(contained) => { {screen.labels.item(contained)} }
-                                None => { {t.item_unresolved_provider_evidence()} }
-                            }
-                        </td>
-                        <td>
-                            <CellLabel>{t.item_content_type()}</CellLabel>
-                            {screen.labels.content_type(&line.content_type_id)}
-                        </td>
-                        <td>
-                            <CellLabel>{t.item_quantity()}</CellLabel>
-                            {quantity(t, line.quantity)}
-                        </td>
-                        <td>
-                            <CellLabel>{t.item_selected_options()}</CellLabel>
-                            {options_label(t, line.contained_selected_options.as_ref())}
-                        </td>
-                        <td>
-                            <CellLabel>{t.item_inclusion_policy()}</CellLabel>
-                            {line.inclusion_policy_id.as_deref().map_or(t.item_none(), |policy| screen.labels.policy(policy))}
-                        </td>
-                        <td>
-                            if editable && screen.contents.is_some() {
-                                let form = ids::row("line", &line.line_id);
-                                let action = at::ContentRemove { id, line_id: &line.line_id }.href();
-                                let hidden = [(VersionInput::FIELDS.expected_version.untyped(), version.as_str())];
-                                <RowForm id={&form} action={&action} label={t.item_remove()} hidden={&hidden} refused={refused} />
-                            }
-                        </td>
-                    </tr>
-                }
-            </Table>
-        }
+        <Table label={t.item_contents()} head={&head} all={None} layout={TableLayout::Stack}>
+            for line in lines {
+                <tr>
+                    <td>
+                        <CellLabel>{t.item_contained_catalog_item()}</CellLabel>
+                        match &line.contained_catalog_item_id {
+                            Some(contained) => { {screen.labels.item(contained)} }
+                            None => { {t.item_unresolved_provider_evidence()} }
+                        }
+                    </td>
+                    <td>
+                        <CellLabel>{t.item_content_type()}</CellLabel>
+                        {screen.labels.content_type(&line.content_type_id)}
+                    </td>
+                    <td>
+                        <CellLabel>{t.item_quantity()}</CellLabel>
+                        {quantity(t, line.quantity)}
+                    </td>
+                    <td>
+                        <CellLabel>{t.item_selected_options()}</CellLabel>
+                        {options_label(t, line.contained_selected_options.as_ref())}
+                    </td>
+                    <td>
+                        <CellLabel>{t.item_inclusion_policy()}</CellLabel>
+                        {line.inclusion_policy_id.as_deref().map_or(t.item_none(), |policy| screen.labels.policy(policy))}
+                    </td>
+                    <td>
+                        if editable && screen.contents.is_some() {
+                            let form = ids::row("line", &line.line_id);
+                            let action = at::ContentRemove { id, line_id: &line.line_id }.href();
+                            let hidden = [(VersionInput::FIELDS.expected_version.untyped(), version.as_str())];
+                            <RowForm id={&form} action={&action} label={t.item_remove()} hidden={&hidden} refused={refused} />
+                        }
+                    </td>
+                </tr>
+            }
+        </Table>
     }
 }
 
 #[component(css = ItemPage)]
-fn Tags<'a>(t: Cat, item: &'a ItemDetail, editable: bool, open: bool) -> impl Render {
-    let summary =
-        if item.tags.is_empty() { t.item_no_tags().to_owned() } else { t.item_tags_summary(item.tags.len()).to_string() };
+fn Tags<'a>(t: Cat, item: &'a ItemDetail, editable: bool) -> impl Render {
     html! {
         <ItemPage title={t.item_tags()}>
-            <Disclosure title={t.item_tags()} summary={&summary} attention={false} open={open}>
-                if editable {
-                    <div><Trigger dialog={ids::TAGS_DIALOG} label={t.item_set_tags()} secondary={false} /></div>
-                }
-                if item.tags.is_empty() {
-                    <p class={Muted}>{t.item_no_tags()}</p>
-                } else {
-                    <p class={Text}>{item.tags.join(", ")}</p>
-                }
-            </Disclosure>
+            if editable {
+                <div><Trigger dialog={ids::TAGS_DIALOG} label={t.item_set_tags()} secondary={false} /></div>
+            }
+            if item.tags.is_empty() {
+                <p class={Muted}>{t.item_no_tags()}</p>
+            } else {
+                <p class={Text}>{item.tags.join(", ")}</p>
+            }
         </ItemPage>
     }
 }
 
 #[component(css = ItemPage)]
-fn ImageUrls<'a>(t: Cat, item: &'a ItemDetail, editable: bool, open: bool) -> impl Render {
-    let summary = if item.image_urls.is_empty() {
-        t.item_no_image_urls().to_owned()
-    } else {
-        t.item_image_urls_summary(item.image_urls.len()).to_string()
-    };
+fn ImageUrls<'a>(t: Cat, p: Pilot, item: &'a ItemDetail, editable: bool, open: bool) -> impl Render {
     html! {
         <ItemPage title={t.item_image_urls()}>
-            <Disclosure title={t.item_image_urls()} summary={&summary} attention={false} open={open}>
-                if editable {
-                    <div><Trigger dialog={ids::URLS_DIALOG} label={t.item_set_image_urls()} secondary={false} /></div>
-                }
-                if item.image_urls.is_empty() {
-                    <p class={Muted}>{t.item_no_image_urls()}</p>
-                } else {
+            if editable {
+                <div><Trigger dialog={ids::URLS_DIALOG} label={t.item_set_image_urls()} secondary={false} /></div>
+            }
+            if item.image_urls.is_empty() {
+                <p class={Muted}>{t.item_no_image_urls()}</p>
+            } else {
+                <Fold title={&p.catalog_image_urls(item.image_urls.len()).to_string()} note={None} open={open}>
                     <ul class={Urls}>
                         for url in &item.image_urls {
                             <li>{url}</li>
                         }
                     </ul>
-                }
-            </Disclosure>
+                </Fold>
+            }
         </ItemPage>
     }
 }
@@ -1038,44 +975,37 @@ fn ImageFallback<'a>(
     t: Cat,
     item: &'a ItemDetail,
     editable: bool,
-    open: bool,
     refused: Option<&'a (String, Errors)>,
 ) -> impl Render {
     let id = item.catalog_item_id.as_str();
-    let summary = item
-        .image_fallback
-        .as_ref()
-        .map_or_else(|| t.item_no_image_fallback().to_owned(), |f| t.item_image_fallback_summary(&f.usage).to_string());
     let clear = at::FallbackClear { id }.href();
     html! {
         <ItemPage title={t.item_image_fallback()}>
-            <Disclosure title={t.item_image_fallback()} summary={&summary} attention={false} open={open}>
-                if editable {
-                    <div class={Buttons}>
-                        <Trigger dialog={ids::FALLBACK_DIALOG} label={t.item_set_image_fallback()} secondary={false} />
-                        if item.image_fallback.is_some() {
-                            <RowForm
-                                id={ids::FALLBACK_CLEAR}
-                                action={&clear}
-                                label={t.item_clear_image_fallback()}
-                                hidden={&[]}
-                                refused={refused}
-                            />
-                        }
-                    </div>
-                }
-                if let Some(fallback) = &item.image_fallback {
-                    let values = [
-                        (t.item_url(), fallback.url.clone()),
-                        (t.item_alt_text(), fallback.alt.clone()),
-                        (t.item_usage(), fallback.usage.clone()),
-                        (t.item_variants(), fallback.variants.to_string()),
-                    ];
-                    <KeyValues items={&values} />
-                } else {
-                    <p class={Muted}>{t.item_no_image_fallback()}</p>
-                }
-            </Disclosure>
+            if editable {
+                <div class={Buttons}>
+                    <Trigger dialog={ids::FALLBACK_DIALOG} label={t.item_set_image_fallback()} secondary={false} />
+                    if item.image_fallback.is_some() {
+                        <RowForm
+                            id={ids::FALLBACK_CLEAR}
+                            action={&clear}
+                            label={t.item_clear_image_fallback()}
+                            hidden={&[]}
+                            refused={refused}
+                        />
+                    }
+                </div>
+            }
+            if let Some(fallback) = &item.image_fallback {
+                let values = [
+                    (t.item_url(), fallback.url.clone()),
+                    (t.item_alt_text(), fallback.alt.clone()),
+                    (t.item_usage(), fallback.usage.clone()),
+                    (t.item_variants(), fallback.variants.to_string()),
+                ];
+                <KeyValues items={&values} />
+            } else {
+                <p class={Muted}>{t.item_no_image_fallback()}</p>
+            }
         </ItemPage>
     }
 }
@@ -1084,6 +1014,7 @@ fn ImageFallback<'a>(
 #[component(css = ItemPage)]
 fn References<'a>(
     t: Cat,
+    p: Pilot,
     item: &'a ItemDetail,
     product: bool,
     editable: bool,
@@ -1108,11 +1039,6 @@ fn References<'a>(
             t.item_link_external_catalog_item_reference(),
         )
     };
-    let summary = match (refs.is_empty(), product) {
-        (true, _) => none.to_owned(),
-        (false, true) => t.item_external_references_summary(refs.len()).to_string(),
-        (false, false) => t.item_external_catalog_item_references_summary(refs.len()).to_string(),
-    };
     let head: Vec<&str> = if product {
         vec![t.item_provider(), t.item_external_key(), t.item_selected_options(), ""]
     } else {
@@ -1122,13 +1048,13 @@ fn References<'a>(
     let f = ReferenceInput::FIELDS;
     html! {
         <ItemPage title={title}>
-            <Disclosure title={title} summary={&summary} attention={false} open={open}>
-                if editable {
-                    <div><Trigger dialog={dialog} label={link} secondary={false} /></div>
-                }
-                if refs.is_empty() {
-                    <p class={Muted}>{none}</p>
-                } else {
+            if editable {
+                <div><Trigger dialog={dialog} label={link} secondary={false} /></div>
+            }
+            if refs.is_empty() {
+                <p class={Muted}>{none}</p>
+            } else {
+                <Fold title={&p.catalog_references(refs.len()).to_string()} note={None} open={open}>
                     <Table label={title} head={&head} all={None} layout={TableLayout::Stack}>
                         for r in refs {
                             <tr>
@@ -1167,8 +1093,8 @@ fn References<'a>(
                             </tr>
                         }
                     </Table>
-                }
-            </Disclosure>
+                </Fold>
+            }
         </ItemPage>
     }
 }

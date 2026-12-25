@@ -18,7 +18,7 @@ use super::{
         AccountHeader, AskFirst, ConfirmDialog, LastWrite, RecordActions, outcome, role_does, role_name, to_account,
     },
     account_home_page::humanized,
-    fold::Fold,
+    Fold,
     form_fields::{FormBody, FormChoice, FormField, FormFields, FormRefusal, Kind},
     record_card::{RecordCard, RecordList},
 };

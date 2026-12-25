@@ -23,7 +23,7 @@ use platform::{
 
 use super::{
     account_frame::{AskFirst, ConfirmDialog, Fact, FactList, RecordActions},
-    fold::Fold,
+    Fold,
     form_fields::{FormBody, FormFields},
     record_card::{RecordCard, RecordCards},
     submitted_offers_page::money,

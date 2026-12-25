@@ -17,7 +17,7 @@ use platform::{
     ui::badge::{Badge, BadgeEmphasis, BadgeTone},
 };
 
-use super::{account_home_page::humanized, fold::Fold};
+use super::{Fold, account_home_page::humanized};
 use crate::{
     agents::{
         ConsentAsk, ConsentScreen, DecideInput, GrantScreen, ListScreen, MandateInput, Place, Posted, RAILS, Revocation,

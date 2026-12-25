@@ -3,7 +3,7 @@
 use corten::{i18n::Decimal, prelude::*, style::Class};
 use platform::callout::Callout;
 
-use super::fold::Fold;
+use super::Fold;
 use crate::{
     api::{PricingHealth, TurnaroundCurrency, TurnaroundHop},
     app::url,

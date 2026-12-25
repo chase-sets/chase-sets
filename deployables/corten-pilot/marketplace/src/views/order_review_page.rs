@@ -23,7 +23,7 @@ use platform::{
 
 use super::{
     account_frame::AccountHeader,
-    fold::Fold,
+    Fold,
     order_page::display_reference,
     review_card::{Guidance, NotPosted, unsettled},
 };
