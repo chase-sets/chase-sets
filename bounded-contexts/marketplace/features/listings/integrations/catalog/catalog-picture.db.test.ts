@@ -162,7 +162,8 @@ describeDb("Marketplace's catalog pictures from Catalog's stored events", () => 
     const runner = pictureRunner();
 
     const steps: number[] = [];
-    for (let step = await runner.runOnce(); step.processed > 0; step = await runner.runOnce()) steps.push(step.processed);
+    for (let step = await runner.runOnce(); step.processed > 0; step = await runner.runOnce())
+      steps.push(step.processed);
 
     expect(steps).toEqual([100, 20]);
     const stored = await pools.marketplace.query<{ count: string }>(

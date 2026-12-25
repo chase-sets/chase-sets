@@ -14447,8 +14447,8 @@ fn seller_listing(id: &str) -> Value {
 /// The catalog's picture of Charizard, as Marketplace returns it with a listing.
 fn catalog_picture() -> Value {
     json!({
-        "url": "https://cdn.example/charizard-224.webp",
-        "srcset": "https://cdn.example/charizard-224.webp 224w, https://cdn.example/charizard-448.webp 448w",
+        "url": "https://assets.chasesets.com/charizard-224.webp",
+        "srcset": "https://assets.chasesets.com/charizard-224.webp 224w, https://assets.chasesets.com/charizard-448.webp 448w",
         "width": 224, "height": 312,
     })
 }
@@ -14663,7 +14663,7 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
             "items": [({
                 let mut active = row("lst_active", "active", true);
                 active["evidence"][0]["assetSet"] = json!({ "kind": "listing-photo", "source": null, "variants": [
-                    { "role": "thumbnail", "publicUrl": "https://cdn.example/ph_1-96.webp", "width": 96, "height": 134, "density": 1 },
+                    { "role": "thumbnail", "publicUrl": "https://cdn.example/ph_1_t.jpg", "width": 96, "height": 134, "density": 1 },
                 ] });
                 active["catalog_picture"] = catalog_picture();
                 active
@@ -15802,10 +15802,10 @@ async fn a_listing_shows_its_sellers_photo_else_the_catalogs_picture_labelled_as
     let (_, _, html) = pilot.send(get(LISTINGS, Some("lister"))).await;
     let (_, rows) = html.split_once(r#"value="lst_active""#).expect("the first row");
     let (with_photo, without) = rows.split_once(r#"value="lst_draft""#).expect("the second row");
-    assert!(with_photo.contains(r#"src="https://cdn.example/ph_1-96.webp" alt="Your photo of Charizard""#), "{with_photo}");
+    assert!(with_photo.contains(r#"src="https://cdn.example/ph_1_t.jpg" alt="Your photo of Charizard""#), "{with_photo}");
     assert!(!with_photo.contains("charizard-224") && !text(with_photo).contains("Catalog picture"), "{with_photo}");
     assert!(without.contains(r#"alt="Catalog picture of Charizard, not a photo of your item""#), "{without}");
-    assert!(without.contains(r#"srcset="https://cdn.example/charizard-224.webp 224w, https://cdn.example/charizard-448.webp 448w""#), "{without}");
+    assert!(without.contains(r#"srcset="https://assets.chasesets.com/charizard-224.webp 224w, https://assets.chasesets.com/charizard-448.webp 448w""#), "{without}");
     assert!(without.contains(r#"width="224" height="312""#), "{without}");
     assert!(text(without).contains("Catalog picture"), "{without}");
     assert!(!html.contains("data-missing-picture"), "{html}");
