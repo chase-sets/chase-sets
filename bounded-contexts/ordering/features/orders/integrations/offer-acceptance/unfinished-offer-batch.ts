@@ -1,15 +1,11 @@
 import type { ChaseSetsEventPayloads } from "@chase-sets/event-core";
 import {
-  createTransientProjectionError,
   defineProjectorHandlers,
   resolveProjectionDb,
   type ProjectorHandlerMap,
 } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { OrderingDomainError } from "../../domain/common";
-
-const acceptedOfferWaitMs = 15 * 60 * 1000;
 
 /** Creates the orders for every accepted Offer Ordering has recorded for the batch, unless it already did. */
 export type OrderAcceptedOfferBatch = (
@@ -29,15 +25,31 @@ export async function lockAcceptedOfferBatch(db: PgQueryable, acceptanceBatchId:
 }
 
 /**
+ * How many Offers a batch whose sale ended early is ordered with, or null while its sale has not
+ * ended early. Read it under the batch's lock.
+ */
+export async function findEndedOfferBatchSize(db: PgQueryable, acceptanceBatchId: string): Promise<number | null> {
+  const { rows } = await db.query<{ offer_count: number }>(
+    `SELECT offer_count
+     FROM ordering_ended_offer_batches
+     WHERE acceptance_batch_id = $1`,
+    [acceptanceBatchId],
+  );
+  return rows[0]?.offer_count ?? null;
+}
+
+/**
  * Orders the accepted part of a batch whose sale ended before every Offer in it was accepted.
  * Ordering otherwise waits for the whole batch, and the buyers already accepted would get no order.
  *
- * Ending a batch lowers the recorded size of its Offers to how many Ordering has. That marks it as
- * ordered: a repeated fact finds the batch whole and does nothing, and an Offer that arrives afterwards
- * still carries the larger size, so it is ordered on its own. An accepted Offer Ordering still lacks
- * after the wait is left to that rule. With no Offer recorded there is nothing to mark, and Offers
- * arriving later would wait for the whole batch unseen. The fact then fails, which holds back only this
- * seller's later sales here until an operator retries it. Waiting on would hold back every seller's.
+ * Ending a batch records how many Offers the sale accepted, so the fact never waits for them: whichever
+ * comes last, this fact or an acceptance, orders the batch. An Offer beyond that number gets its own
+ * order. A repeated fact finds the batch ended and does nothing.
+ *
+ * One wait is left, in ordering the batch: for up to 15 minutes after an Offer was accepted, its Listing
+ * and stock may still be on their way to Ordering. Nothing would start the batch again once they arrive,
+ * so the fact is tried again, and other sales behind it wait too. After that it fails, which holds back
+ * only this seller until an operator retries it.
  */
 export function buildUnfinishedOfferBatchReactionHandlers(
   db: PgQueryable,
@@ -52,33 +64,36 @@ export function buildUnfinishedOfferBatchReactionHandlers(
         if (!acceptanceBatchId || offerIds.length === 0) continue;
 
         await lockAcceptedOfferBatch(reactionDb, acceptanceBatchId);
-        const { rows } = await reactionDb.query<{ offer_id: string; acceptance_batch_size: number | null }>(
-          `SELECT offer_id, acceptance_batch_size
+        const { rows } = await reactionDb.query<{
+          offer_id: string;
+          acceptance_batch_size: number | null;
+          orderable: boolean | null;
+        }>(
+          `SELECT offer_id, acceptance_batch_size, price_currency_code = 'USD' AS orderable
            FROM ordering_offer_acceptance_inputs
            WHERE acceptance_batch_id = $1`,
           [acceptanceBatchId],
         );
-        const recorded = new Set(rows.map((row) => row.offer_id));
-        const missing = offerIds.filter((offerId) => !recorded.has(offerId));
-        if (missing.length > 0 && Date.now() - Date.parse(event.timing.recordedAt) <= acceptedOfferWaitMs) {
-          throw createTransientProjectionError(`Waiting for accepted Offer ${missing[0]} of an unfinished batch.`);
-        }
-        if (rows.length === 0) {
-          throw new OrderingDomainError(`Accepted Offer ${missing[0]} is not available in Ordering.`);
-        }
-        if (rows.some((row) => (row.acceptance_batch_size ?? 0) <= rows.length)) continue;
+        // Ordering only orders Offers in US dollars, so it must not count or wait for any other.
+        const orderable = rows.filter((row) => row.orderable);
+        const unorderable = new Set(rows.filter((row) => !row.orderable).map((row) => row.offer_id));
+        if (orderable.some((row) => (row.acceptance_batch_size ?? 0) <= orderable.length)) continue;
 
-        await reactionDb.query(
-          `UPDATE ordering_offer_acceptance_inputs
-           SET acceptance_batch_size = $2
-           WHERE acceptance_batch_id = $1`,
-          [acceptanceBatchId, rows.length],
+        const offerCount = new Set(offerIds.filter((offerId) => !unorderable.has(offerId))).size;
+        const ended = await reactionDb.query(
+          `INSERT INTO ordering_ended_offer_batches (acceptance_batch_id, offer_count, ended_at)
+           VALUES ($1, $2, $3)
+           ON CONFLICT (acceptance_batch_id) DO NOTHING
+           RETURNING acceptance_batch_id`,
+          [acceptanceBatchId, offerCount, event.timing.recordedAt],
         );
-        await orderBatch(reactionDb, acceptanceBatchId, {
-          tenantId: event.tenantId,
-          audit: event.audit,
-          trace: event.trace,
-        });
+        if (ended.rows.length > 0 && orderable.length > 0 && orderable.length >= offerCount) {
+          await orderBatch(reactionDb, acceptanceBatchId, {
+            tenantId: event.tenantId,
+            audit: event.audit,
+            trace: event.trace,
+          });
+        }
       }
     },
   });

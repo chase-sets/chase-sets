@@ -1,18 +1,22 @@
 import { describe, expect, it, vi } from "vitest";
-import { isTransientProjectionError } from "@chase-sets/event-core/projector";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import { module as orderingModule } from "../index";
 import type { OrderingServices } from "../support/runtime-support/services";
 
 const batchId = "ofb_1";
 const now = () => new Date().toISOString();
-const sixteenMinutesAgo = () => new Date(Date.now() - 16 * 60_000).toISOString();
 
-type InputRow = { offer_id: string; acceptance_batch_id: string | null; acceptance_batch_size: number | null };
+type InputRow = {
+  offer_id: string;
+  acceptance_batch_id: string | null;
+  acceptance_batch_size: number | null;
+  currency: string | null;
+};
 
 /** The two reactions that decide when an Offer batch is ordered, over one in-memory input table. */
 function createOrdering() {
   const inputs = new Map<string, InputRow>();
+  const endedBatches = new Map<string, number>();
   const orders: { source: string; offerIds: string[] }[] = [];
   const statements: string[] = [];
   const query = vi.fn(async (text: string, values: readonly unknown[] = []) => {
@@ -30,23 +34,35 @@ function createOrdering() {
       if (inputs.has(offerId)) return [];
       inputs.set(offerId, {
         offer_id: offerId,
+        currency: values[13] as string | null,
         acceptance_batch_id: values[32] as string | null,
         acceptance_batch_size: values[33] as number | null,
       });
       return [{ offer_id: offerId }];
     }
-    if (text.includes("UPDATE ordering_offer_acceptance_inputs")) {
+    if (text.includes("INSERT INTO ordering_ended_offer_batches")) {
       statements.push("end batch");
-      for (const row of inputs.values()) {
-        if (row.acceptance_batch_id === values[0]) row.acceptance_batch_size = Number(values[1]);
-      }
-      return [];
+      if (endedBatches.has(String(values[0]))) return [];
+      endedBatches.set(String(values[0]), Number(values[1]));
+      return [{ acceptance_batch_id: values[0] }];
+    }
+    if (text.includes("FROM ordering_ended_offer_batches")) {
+      statements.push("read end");
+      const size = endedBatches.get(String(values[0]));
+      return size === undefined ? [] : [{ offer_count: size }];
     }
     if (text.includes("FROM ordering_offer_acceptance_inputs")) {
       statements.push("read batch");
+      const onlyOrderable = text.includes("AND price_currency_code = 'USD'");
       return [...inputs.values()]
-        .filter((row) => row.acceptance_batch_id === values[0])
-        .map((row) => ({ ...row, recorded_at: new Date(), selected_options: [], inventory_item_version: null }));
+        .filter((row) => row.acceptance_batch_id === values[0] && (!onlyOrderable || row.currency === "USD"))
+        .map((row) => ({
+          ...row,
+          orderable: row.currency === null ? null : row.currency === "USD",
+          recorded_at: new Date(),
+          selected_options: [],
+          inventory_item_version: null,
+        }));
     }
     if (text.includes("FROM ordering_order_pages")) {
       return orders.filter((order) => order.source === values[1]).map((order) => ({ order_id: `ord_${order.source}` }));
@@ -79,13 +95,7 @@ function createOrdering() {
     if (!found) throw new Error(`${subscriptionName} does not handle ${eventType}.`);
     return found;
   };
-  const deliver = (
-    subscriptionName: string,
-    type: string,
-    streamId: string,
-    data: Record<string, unknown>,
-    recordedAt = now(),
-  ) =>
+  const deliver = (subscriptionName: string, type: string, streamId: string, data: Record<string, unknown>) =>
     handler(
       subscriptionName,
       type,
@@ -96,15 +106,14 @@ function createOrdering() {
         tenantId: "tnt_1",
         audit: { performedByUserId: "usr_seller", forAccountId: "acc_seller" },
         trace: { traceId: "trace_1" },
-        timing: { occurredAt: recordedAt, recordedAt },
+        timing: { occurredAt: now(), recordedAt: now() },
       }),
     );
 
   return {
     orders,
-    inputs,
     statements,
-    accept: (offerId: string, acceptanceBatchSize: number | null = 3, acceptanceBatchId: string | null = batchId) =>
+    accept: (offerId: string, { priceCurrencyCode = "USD" as string | null, acceptanceBatchId = batchId } = {}) =>
       deliver("ordering.marketplace-offer-acceptance", "marketplace.offer.accepted", `marketplace.offer-${offerId}`, {
         offerId,
         buyerAccountId: "acc_buyer",
@@ -114,13 +123,13 @@ function createOrdering() {
         listingVersion: 1,
         selectedOptions: [],
         priceAmount: "10.00",
-        priceCurrencyCode: "USD",
+        priceCurrencyCode,
         quantityRequested: 1,
         acceptanceBatchId,
-        acceptanceBatchSize,
+        acceptanceBatchSize: 3,
         acceptedAt: now(),
       }),
-    finishSale: (lineOutcomes: readonly object[] | undefined, recordedAt?: string) =>
+    finishSale: (lineOutcomes: readonly object[] | undefined) =>
       deliver(
         "ordering.unfinished-offer-batch",
         "checkout.sell-list.checkout-confirmed",
@@ -133,19 +142,14 @@ function createOrdering() {
           remainingLineQuantities: [],
           handoffSummary: { lineOutcomes },
         },
-        recordedAt,
       ),
   };
 }
 
-const unfinished = (...offerIds: string[]) => [
-  { lineId: "sll_1", references: { offerIds, unfinishedOfferBatchId: batchId } },
+const unfinishedBatch = (unfinishedOfferBatchId: string, ...offerIds: string[]) => [
+  { lineId: "sll_1", references: { offerIds, unfinishedOfferBatchId } },
 ];
-const outcome = async (work: PromiseLike<unknown> | unknown) =>
-  Promise.resolve(work).then(
-    () => null,
-    (error: unknown) => error,
-  );
+const unfinished = (...offerIds: string[]) => unfinishedBatch(batchId, ...offerIds);
 
 describe("ordering an Offer batch whose sale ended early", () => {
   it("orders the accepted Offers once the sale is recorded, and only once", async () => {
@@ -168,7 +172,7 @@ describe("ordering an Offer batch whose sale ended early", () => {
   it("holds the batch's lock before it reads or ends the batch", async () => {
     const ordering = createOrdering();
     await ordering.accept("off_a");
-    expect(ordering.statements).toEqual([`lock ordering.accepted-offer-batch:${batchId}`, "read batch"]);
+    expect(ordering.statements).toEqual([`lock ordering.accepted-offer-batch:${batchId}`, "read batch", "read end"]);
 
     ordering.statements.length = 0;
     await ordering.finishSale(unfinished("off_a"));
@@ -180,11 +184,10 @@ describe("ordering an Offer batch whose sale ended early", () => {
     ]);
   });
 
-  it("waits for an accepted Offer it has not recorded yet", async () => {
+  it("orders the accepted Offers together when the last of them arrives after the sale ended", async () => {
     const ordering = createOrdering();
     await ordering.accept("off_a");
-    const early = await outcome(ordering.finishSale(unfinished("off_a", "off_b")));
-    expect(isTransientProjectionError(early)).toBe(true);
+    await ordering.finishSale(unfinished("off_a", "off_b"));
     expect(ordering.orders).toEqual([]);
 
     await ordering.accept("off_b");
@@ -192,41 +195,49 @@ describe("ordering an Offer batch whose sale ended early", () => {
     expect(ordering.orders).toEqual([{ source: batchId, offerIds: ["off_a", "off_b"] }]);
   });
 
-  it("waits when the sale is recorded before any of its Offers arrive, then orders them together", async () => {
+  it("orders the accepted Offers together when the sale ended before any of them arrived", async () => {
     const ordering = createOrdering();
-    const early = await outcome(ordering.finishSale(unfinished("off_a", "off_b")));
-    expect(isTransientProjectionError(early)).toBe(true);
-
-    await ordering.accept("off_a");
-    await ordering.accept("off_b");
-    expect(ordering.orders).toEqual([]);
     await ordering.finishSale(unfinished("off_a", "off_b"));
+    await ordering.accept("off_a");
+    expect(ordering.orders).toEqual([]);
+
+    await ordering.accept("off_b");
     expect(ordering.orders).toEqual([{ source: batchId, offerIds: ["off_a", "off_b"] }]);
   });
 
-  it("orders what it has when an Offer is still missing after 15 minutes, and that Offer on its own later", async () => {
+  it("does not hold up another sale while Offers of the first are missing", async () => {
+    const ordering = createOrdering();
+    await ordering.accept("off_other", { acceptanceBatchId: "ofb_other" });
+    await ordering.finishSale(unfinished("off_a", "off_b"));
+    await ordering.finishSale(unfinishedBatch("ofb_other", "off_other"));
+
+    expect(ordering.orders).toEqual([{ source: "ofb_other", offerIds: ["off_other"] }]);
+  });
+
+  it("orders every Offer once when one the sale did not name arrives before one it did", async () => {
     const ordering = createOrdering();
     await ordering.accept("off_a");
-    await ordering.finishSale(unfinished("off_a", "off_b"), sixteenMinutesAgo());
-    expect(ordering.orders).toEqual([{ source: batchId, offerIds: ["off_a"] }]);
-
+    await ordering.finishSale(unfinished("off_a", "off_b"));
+    await ordering.accept("off_unnamed");
     await ordering.accept("off_b");
-    await ordering.finishSale(unfinished("off_a", "off_b"), sixteenMinutesAgo());
+
     expect(ordering.orders).toEqual([
-      { source: batchId, offerIds: ["off_a"] },
+      { source: batchId, offerIds: ["off_a", "off_unnamed"] },
       { source: "off_b", offerIds: ["off_b"] },
     ]);
   });
 
-  it("fails after 15 minutes when no Offer of the batch was recorded, because nothing can mark it ended", async () => {
+  it.each(["EUR", null])("does not order or wait for an Offer priced in %s", async (priceCurrencyCode) => {
     const ordering = createOrdering();
-    const late = await outcome(ordering.finishSale(unfinished("off_a", "off_b"), sixteenMinutesAgo()));
-    expect(late).toMatchObject({ message: "Accepted Offer off_a is not available in Ordering." });
-    expect(isTransientProjectionError(late)).toBe(false);
-
     await ordering.accept("off_a");
-    await ordering.finishSale(unfinished("off_a", "off_b"), sixteenMinutesAgo());
+    await ordering.accept("off_b", { priceCurrencyCode });
+    await ordering.finishSale(unfinished("off_a", "off_b"));
     expect(ordering.orders).toEqual([{ source: batchId, offerIds: ["off_a"] }]);
+
+    const nothingToOrder = createOrdering();
+    await nothingToOrder.accept("off_b", { priceCurrencyCode });
+    await nothingToOrder.finishSale(unfinished("off_b"));
+    expect(nothingToOrder.orders).toEqual([]);
   });
 
   it("orders an Offer accepted after its batch ended on its own", async () => {
@@ -249,7 +260,7 @@ describe("ordering an Offer batch whose sale ended early", () => {
     await ordering.finishSale(unfinished("off_a", "off_b"));
 
     expect(ordering.orders).toEqual([{ source: batchId, offerIds: ["off_a", "off_b", "off_c"] }]);
-    expect([...ordering.inputs.values()].map((row) => row.acceptance_batch_size)).toEqual([3, 3, 3]);
+    expect(ordering.statements).not.toContain("end batch");
   });
 
   it("ignores sales recorded without an unfinished batch", async () => {

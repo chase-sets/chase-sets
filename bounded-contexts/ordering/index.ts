@@ -35,6 +35,7 @@ import {
 import { buildOrderingFulfillmentCancellationProjectionHandlers } from "./features/orders/integrations/fulfillment/fulfillment-projection";
 import {
   buildUnfinishedOfferBatchReactionHandlers,
+  findEndedOfferBatchSize,
   lockAcceptedOfferBatch,
 } from "./features/orders/integrations/offer-acceptance/unfinished-offer-batch";
 import { buildOrderingReputationProjectionHandlers } from "./features/orders/integrations/reputation/reputation-projection";
@@ -311,10 +312,10 @@ const baseModule = defineBoundedContextModule<OrderingServices, PgTransactionalP
                 if (params.acceptanceBatchId) {
                   await lockAcceptedOfferBatch(db, params.acceptanceBatchId);
                   const batchRows = await listAcceptedOfferBatchInputs(db, params.acceptanceBatchId);
-                  const expectedSize = params.acceptanceBatchSize ?? batchRows.length;
-                  // Checkout ended the sale without this Offer and the rest was ordered, so it gets its own order.
-                  const ended = batchRows.some((row) => (row.acceptance_batch_size ?? expectedSize) < expectedSize);
-                  if (!ended) {
+                  const endedSize = await findEndedOfferBatchSize(db, params.acceptanceBatchId);
+                  const expectedSize = endedSize ?? params.acceptanceBatchSize ?? batchRows.length;
+                  // A batch whose sale ended early was already ordered without this Offer, so it gets its own order.
+                  if (endedSize === null || batchRows.length <= endedSize) {
                     if (batchRows.length >= expectedSize) {
                       await orderAcceptedOfferBatch(services.orders, db, params.acceptanceBatchId, params.context);
                     }
