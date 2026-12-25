@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ConfigurationEpochError } from "@chase-sets/event-core/configuration-epoch";
 import { InventoryDomainError } from "../../../support/runtime-support/common";
+import { InventoryStockChangePending } from "../../inventory-items/api/stock-reservations";
 import { InventoryOfflineSaleUnconfirmedError, runOfflineSale } from "./offline-sale-outcome";
 
 const rollBack = <T>(sale: () => Promise<T>) => sale();
@@ -25,7 +26,7 @@ describe("offline sale outcome", () => {
   });
 
   it.each([
-    ["a refusal", new InventoryDomainError("Synthetic settlement pending")],
+    ["a refusal", new InventoryDomainError("Synthetic late refusal")],
     ["a version conflict", conflict],
     ["a database failure", new Error("Connection terminated unexpectedly")],
   ])("does not trust %s that arrives after the sale succeeded", async (_name, error) => {
@@ -36,5 +37,14 @@ describe("offline sale outcome", () => {
     await expect(runOfflineSale(commit, async () => "sold")).rejects.toBeInstanceOf(
       InventoryOfflineSaleUnconfirmedError,
     );
+  });
+
+  it("keeps a pending stock change, which rolled the sale back", async () => {
+    const pending = new InventoryStockChangePending(["inventory.item-synthetic"]);
+    const settle = async <T>(sale: () => Promise<T>): Promise<T> => {
+      await sale().catch(() => undefined);
+      throw pending;
+    };
+    await expect(runOfflineSale(settle, () => Promise.reject(new Error("Synthetic closure")))).rejects.toBe(pending);
   });
 });
