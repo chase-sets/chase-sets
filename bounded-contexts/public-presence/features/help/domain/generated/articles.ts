@@ -1196,7 +1196,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "A payment problem asks you for the charge reference or the payment error you saw, or a refund reference if your question is about a refund. One of these is enough to open the request, and it lets support and the payment team trace the exact charge without a back-and-forth.",
+              "You can open a payment problem without a reference. After you open it, the case asks for the charge reference or the payment error you saw, or a refund reference if your question is about a refund. One of these is enough, and it helps support and the payment team trace the exact charge.",
           },
         ],
       },
@@ -5163,7 +5163,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: ", and ",
+              value: ", ",
             },
             {
               type: "code",
@@ -5171,7 +5171,15 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " when you want stock, condition, and a starting listing price carried into review.",
+              value: ", and ",
+            },
+            {
+              type: "code",
+              value: "Currency",
+            },
+            {
+              type: "text",
+              value: ", so that stock, condition, and a starting listing price carry into review.",
             },
           ],
           [
@@ -5292,7 +5300,7 @@ export const helpArticles = [
         content: [
           {
             type: "text",
-            value: "A row with a price also needs a currency. If your file has a price column but no ",
+            value: "Every row with stock needs both a price and a currency. If your file has no ",
           },
           {
             type: "code",
@@ -5308,7 +5316,8 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: ", or clear the prices. Otherwise those rows stay in review.",
+            value:
+              ". For a sold-out row with a quantity of 0, or a row that takes stock away, leave both the price and the currency blank. Rows that do not follow these rules stay in review and are not imported.",
           },
         ],
       },
@@ -5341,7 +5350,8 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: ", is read for stock only. Upload it with ",
+            value:
+              ", is the exception. It is read for stock only, so it needs no currency and you can leave its prices as they are. Upload it with ",
           },
           {
             type: "strong",
@@ -5519,7 +5529,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              ". Chase Sets refuses the whole file if it finds either problem and tells you which rows to fix. The currency rule for prices is the same as for TCGplayer files.",
+              ". Chase Sets refuses the whole file if it finds either problem and tells you which rows to fix. The price and currency rules are the same as for TCGplayer files: both for a row with stock, neither for a sold-out row.",
           },
         ],
       },
