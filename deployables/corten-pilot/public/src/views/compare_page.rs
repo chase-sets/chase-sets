@@ -266,7 +266,11 @@ pub fn FeeCalculator<'a>(t: HomeMsg, c: CompareMsg, p: Pilot, calculator: &'a Ca
                                 </tr>
                                 <tr>
                                     <th scope="row">{t.home_fee_calculator_row_you_keep()}</th>
-                                    <td class={Amount}><span class={Kept}>{money(t, ours.kept)}</span></td>
+                                    <td class={Amount}>
+                                        <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Solid }}>
+                                            {money(t, ours.kept)}
+                                        </span>
+                                    </td>
                                     <td class={Amount}>{money(t, tcgplayer.kept)}</td>
                                     <td class={Amount}>{money(t, ebay.kept)}</td>
                                 </tr>

@@ -74,8 +74,9 @@
   gap: var(--space-3);
   min-width: 0;
   padding: var(--space-4);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-  background: var(--color-surface-2);
+  background: var(--color-surface);
 }
 @media (--md) {
   .card {
@@ -92,14 +93,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-}
-.kept {
-  display: inline-flex;
-  padding: 0.125rem var(--space-2);
-  border-radius: var(--radius-md);
-  background: var(--color-success);
-  color: var(--color-primary-foreground);
-  font-weight: 600;
 }
 .table-box {
   overflow-x: auto;
@@ -198,7 +191,7 @@
   padding: var(--space-2) var(--space-4);
   border: 1px solid var(--color-input);
   border-radius: var(--radius-md);
-  background: var(--color-surface-2);
+  background: var(--color-surface);
   color: var(--color-text);
   font: inherit;
 }
@@ -235,9 +228,6 @@
   }
   .results .table thead th:first-child {
     white-space: normal;
-  }
-  .results .kept {
-    padding-inline: var(--space-1);
   }
 }
 .group {

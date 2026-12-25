@@ -213,9 +213,7 @@ pub fn MarketPage<'a>(t: MarketMsg, p: Pilot, screen: &'a Screen) -> impl Render
                             />
                         </dl>
                         if let Some(rate) = &group.sell_through {
-                            <div>
-                                <span class={Badge { tone: BadgeTone::Info, emphasis: BadgeEmphasis::Soft }}>{rate}</span>
-                            </div>
+                            <span class={Badge { tone: BadgeTone::Info, emphasis: BadgeEmphasis::Soft }}>{rate}</span>
                         }
                     </section>
                 </div>

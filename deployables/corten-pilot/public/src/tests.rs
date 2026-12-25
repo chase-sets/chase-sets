@@ -959,6 +959,7 @@ async fn a_policy_page_draws_its_document_and_says_counsel_review_is_pending() {
     assert!(page.contains(r#"<meta property="og:title" content="Founders Offer Draft | Chase Sets""#), "{page}");
     assert!(page.contains(r#"<meta name="twitter:description" content="Read the proposed eligibility rules"#), "{page}");
     assert!(page.contains("The Founders offer is still under review and is not yet in effect."), "{page}");
+    assert!(page.contains("Counsel-approved language required"), "each unapproved part says so: {page}");
     assert!(
         page.contains(r#"<meta property="og:image" content="https://chasesets.com/assets/"#)
             && page.contains("chase-sets-og-founders"),
