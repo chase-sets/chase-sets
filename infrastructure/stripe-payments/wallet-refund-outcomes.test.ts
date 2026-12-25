@@ -286,6 +286,8 @@ describe("wallet-refund-absence-proof", () => {
           refundId: "wfr_340f55b48b",
           paymentId: "wfp_d66262b920",
           purpose: "wallet-funding",
+          amount: "3.00",
+          currencyCode: "usd",
         },
       ],
     });
@@ -331,7 +333,11 @@ describe("wallet-refund-absence-proof", () => {
   it("reads to the last page before it calls a refund absent", async () => {
     const fetch = pages(
       json({ data: [refund("re_a", "wfr_other_a")], has_more: true }, 200, "req_first"),
-      json({ data: [refund("re_b", "wfr_other_b", { status: "failed" })], has_more: false }, 200, "req_last"),
+      json(
+        { data: [refund("re_b", "wfr_other_b", { status: "failed", amount: 1.5, currency: "USD" })], has_more: false },
+        200,
+        "req_last",
+      ),
     );
     expect(await gateway().retrieveWalletFundingRefund!(input)).toEqual({
       outcome: "absent",
@@ -343,6 +349,8 @@ describe("wallet-refund-absence-proof", () => {
           refundId: "wfr_other_a",
           paymentId: "wfp_synthetic",
           purpose: "wallet-funding",
+          amount: "2.00",
+          currencyCode: "usd",
         },
         {
           processorRefundReference: "re_b",
@@ -350,6 +358,9 @@ describe("wallet-refund-absence-proof", () => {
           refundId: "wfr_other_b",
           paymentId: "wfp_synthetic",
           purpose: "wallet-funding",
+          // An amount or currency that cannot be read is listed as unknown, never guessed.
+          amount: null,
+          currencyCode: null,
         },
       ],
     });

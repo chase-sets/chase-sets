@@ -369,8 +369,8 @@ describe("payments terms artifact", () => {
     expect(section.reviewManifest.productTruthRefs).toEqual([
       "bounded-contexts/commercial-terms/features/checkout-processing-fee/domain/policy.ts:42-53",
       "bounded-contexts/identity/features/accounts/api/wallet-funding-eligibility.ts:6-23",
-      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:54-58",
-      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:114-143",
+      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:55-59",
+      "bounded-contexts/payments/features/wallet-funding/api/runtime.ts:115-144",
     ]);
     expect(section.reviewManifest.assumptions).toContainEqual({
       assertion: rolloutStatement,

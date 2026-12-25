@@ -311,6 +311,9 @@ export type ProcessorListedRefund = Readonly<{
   refundId: string | null;
   paymentId: string | null;
   purpose: string | null;
+  /** The listed amount as money and the currency as lower-case text. Null when either cannot be read. */
+  amount?: string | null;
+  currencyCode?: string | null;
 }>;
 /**
  * What the processor holds for one Wallet Funding Refund.

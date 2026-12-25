@@ -42,7 +42,9 @@ describe("Payment reconciliation registration", () => {
       checked: 1,
       attention: [],
       attentionCount: 0,
+      operatorAttentionCount: 0,
       recordedAttentionCount: 0,
+      operatorAttention: [],
       refusedCreations: { sinceHours: 24, total: 0, byCode: {} },
     };
     const reconcile = vi.fn(async () => clear);
@@ -62,18 +64,34 @@ describe("Payment reconciliation registration", () => {
     await runner!.runOnce();
     expect(warn).not.toHaveBeenCalled();
 
+    // A refund that is only still on its way, or a funding the pass could not finish, does not warn.
     reconcile.mockResolvedValueOnce({
       ...clear,
-      attentionCount: 1,
+      attentionCount: 2,
+      attention: [
+        { fundingId: "wfd_1", refundId: "wfr_1", classification: "refund-pending" },
+        { fundingId: "wfd_2", classification: "funding-provider-outcome-unknown" },
+      ],
+    } as never);
+    await runner!.runOnce();
+    expect(warn).not.toHaveBeenCalled();
+
+    const operatorAttention = [
+      { kind: "recorded", fundingId: "wfd_1", refundId: "wfr_1", reason: "refund_terminal_outcome_conflict" },
+    ];
+    reconcile.mockResolvedValueOnce({
+      ...clear,
+      operatorAttentionCount: 1,
       recordedAttentionCount: 1,
-      attention: [{ fundingId: "wfd_1", refundId: "wfr_1", classification: "refund_terminal_outcome_conflict" }],
+      operatorAttention,
     } as never);
     await runner!.runOnce();
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0]![1]).toMatchObject({
       type: "payments.wallet-funding-refund-attention",
-      attentionCount: 1,
+      operatorAttentionCount: 1,
       recordedAttentionCount: 1,
+      operatorAttention,
     });
 
     reconcile.mockResolvedValueOnce({

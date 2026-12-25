@@ -18,7 +18,7 @@ import {
   quoteMarketplaceCheckoutFee,
 } from "../../payments/api/marketplace-checkout-fee-policy";
 import { getSavedCheckoutInstrument } from "../../payments/read-model/queries";
-import { compareMoney, normalizeMoneyAmount } from "../../../support/runtime-support/common";
+import { compareMoney, normalizeMoneyAmount, PaymentsDomainError } from "../../../support/runtime-support/common";
 import { buildWalletFundingProjectionHandlers } from "../read-model/projection";
 import {
   fundingIdForProcessorReference,
@@ -31,6 +31,7 @@ import {
   evolveWalletFunding,
   initialWalletFundingState,
   fundingRule,
+  refundSettlementHold,
   type WalletFundingCommand,
   type WalletFundingEvent,
   type WalletFundingId,
@@ -159,6 +160,10 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
       operation.status !== "failure-awaiting-credit"
     )
       return operation;
+    // While a report that the refund was paid stands against the failure on record, or has not been
+    // checked yet, the money may have gone to the card: it is neither released nor credited. A person
+    // decides what follows a recorded contradiction; an unchecked report is read again first.
+    if (operation.status !== "success-awaiting-commit" && refundSettlementHold(state, refundId)) return operation;
     // A refused creation has no refund to name. Its evidence is the refusal and the complete list.
     const refusedCreation = operation.status === "failure-awaiting-release" && !operation.processorRefundReference;
     fundingRule(
@@ -258,12 +263,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
    * After a refused creation, asks the processor for every refund of the payment. Only a complete
    * list without this refund lets its reservation go. The creation itself is never sent again.
    */
-  async function proveRefundNotMade(
-    fundingId: WalletFundingId,
-    refundId: string,
-    context: EventStoreContext,
-    acknowledgement?: Readonly<{ reason: string; refundReferences: readonly string[] }>,
-  ) {
+  async function proveRefundNotMade(fundingId: WalletFundingId, refundId: string, context: EventStoreContext) {
     const state = await stateFor(fundingId);
     const operation = state.refunds[refundId];
     if (
@@ -293,7 +293,6 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
           refundId,
           absenceEvidenceId: lookup.evidenceId,
           listedRefunds: lookup.refunds,
-          ...(acknowledgement ? { acknowledgement } : {}),
           at: now(),
         },
         context,
@@ -326,6 +325,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
     const operation = state.refunds[refundId];
     if (!operation?.unverifiedSuccess || !operation.processorRefundReference || !state.processorPaymentReference)
       return;
+    const checked = operation.unverifiedSuccess.evidenceId;
     let lookup: ProcessorRefundLookup | undefined;
     try {
       lookup = await deps.processorGateway.retrieveWalletFundingRefund?.({
@@ -352,6 +352,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
       {
         type: "RecordRefundSuccessCheck",
         refundId,
+        evidenceId: checked,
         confirmed: status === "succeeded" ? lookedUp(lookup.refund) : null,
         at: now(),
       },
@@ -876,7 +877,12 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
               await executeRefund(fundingId, operation.refundId, context);
             }
             const settled = await settle(fundingId, operation.refundId, context);
-            if (settled.exception) note(fundingId, settled.exception, operation.refundId);
+            const hold =
+              settled.status === "failure-awaiting-release" || settled.status === "failure-awaiting-credit"
+                ? refundSettlementHold(await stateFor(fundingId), operation.refundId)
+                : null;
+            if (hold === "contradicted") note(fundingId, "refund-failure-contradicted", operation.refundId);
+            else if (settled.exception) note(fundingId, settled.exception, operation.refundId);
           }
         } catch {
           note(fundingId, "funding-reconciliation-required");
@@ -887,17 +893,12 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
           );
         }
       }
-      // Recorded contradictions never end by themselves, so every pass counts them until a person
-      // has dealt with each; the refused creations of the last day are counted so a run of them shows.
-      const recorded = await listWalletFundingRefundAttention(deps.pool, { limit: 100 });
-      for (const item of recorded.items) {
-        if (item.kind === "recorded" && attention.length < 100)
-          attention.push({
-            fundingId: item.fundingId as WalletFundingId,
-            classification: item.reason,
-            ...(item.refundId ? { refundId: item.refundId } : {}),
-          });
-      }
+      // `attention` and `attentionCount` are what this pass could not finish, an ordinary pending
+      // refund included. What waits for a person is counted apart, by the operator read itself, so
+      // the job and that read never disagree: matters on record that no operator has acknowledged,
+      // and refunds that cannot go on by themselves. The refused creations of the last day are
+      // counted so that a run of them shows.
+      const operator = await listWalletFundingRefundAttention(deps.pool, { limit: 100 });
       const refusedCreations = await countRefusedRefundCreations(
         deps.pool,
         new Date(Date.parse(now()) - 24 * 60 * 60 * 1000).toISOString(),
@@ -905,42 +906,77 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
       return {
         checked: candidates.rows.length,
         attention,
-        attentionCount: attentionCount + recorded.recordedTotal,
-        recordedAttentionCount: recorded.recordedTotal,
+        attentionCount,
+        operatorAttentionCount: operator.total,
+        recordedAttentionCount: operator.recordedTotal,
+        operatorAttention: operator.items.map((item) => ({
+          kind: item.kind,
+          fundingId: item.fundingId,
+          reason: item.reason,
+          ...(item.refundId ? { refundId: item.refundId } : {}),
+        })),
         refusedCreations: { sinceHours: 24, ...refusedCreations },
       };
     },
     /** What waits for a person across accounts. See `listWalletFundingRefundAttention`. */
-    listRefundAttention: (params: Readonly<{ limit?: number; offset?: number }> = {}) =>
+    listRefundAttention: (params: Readonly<{ limit?: number; offset?: number; includeAcknowledged?: boolean }> = {}) =>
       listWalletFundingRefundAttention(deps.pool, params),
     /**
-     * An operator's way out for a refused creation that is held because the payment has refunds this
-     * funding did not make. The operator names the refunds they looked at and says why they are not
-     * this refund. The processor is read again, and only what it says then settles the refund: the
-     * reservation is released when the complete list holds no refund for this creation and nothing
-     * live beyond the named refunds; a refund the list does hold is followed instead. Nothing here
-     * lets the operator choose the outcome.
+     * Why a refund's recorded failure must not be settled now, read from the funding's own stream.
+     * Settlement asks this before it returns a failed refund to the balance from the fact alone.
      */
-    async recheckRejectedRefund(
-      input: Readonly<{
-        fundingId: WalletFundingId;
-        refundId: string;
-        reason: string;
-        acknowledgedRefundReferences: readonly string[];
-      }>,
+    refundSettlementHold: async (fundingId: string, refundId: string) =>
+      refundSettlementHold(await stateFor(fundingId as WalletFundingId), refundId),
+    /**
+     * Records that an operator has taken on one recorded matter, by its place in the funding's list.
+     * The matter stays on record and still holds what it held; it only stops being counted as new.
+     */
+    async acknowledgeRefundAttention(
+      input: Readonly<{ fundingId: WalletFundingId; index: number; by: string; reason: string }>,
       context: EventStoreContext,
     ) {
-      fundingRule(input.reason.trim(), "refund_acknowledgement_reason_required");
+      const result = await command(
+        input.fundingId,
+        { type: "AcknowledgeRefundAttention", index: input.index, by: input.by, reason: input.reason, at: now() },
+        context,
+      );
+      const entry = (result.state.refundAttention ?? [])[input.index];
+      fundingRule(entry?.acknowledgement, "refund_attention_not_found");
+      return {
+        fundingId: input.fundingId,
+        index: input.index,
+        reason: entry.reason,
+        acknowledgement: entry.acknowledgement,
+      };
+    },
+    /**
+     * Has the processor read again, now, for a refund creation it refused, and keeps who asked and
+     * why with the refund. Only what the processor says settles the refund, by the same rules as the
+     * scheduled pass: the reservation is released when the complete list holds no refund for this
+     * creation, no live refund this funding did not make, and live refunds that leave the amount
+     * covered; a refund the list does hold for it is followed instead; anything else leaves it held.
+     * Nothing here lets the operator choose the outcome or set a listed refund aside. Asked again for
+     * a refund that has already moved on, it answers with where the refund stands.
+     */
+    async recheckRejectedRefund(
+      input: Readonly<{ fundingId: WalletFundingId; refundId: string; reason: string; by: string }>,
+      context: EventStoreContext,
+    ) {
+      fundingRule(input.reason.trim() && input.by.trim(), "refund_recheck_reason_required");
       const before = (await stateFor(input.fundingId)).refunds[input.refundId];
       fundingRule(before, "refund_not_found");
-      fundingRule(
-        before.status === "unknown" && before.rejection && before.processorRefundReference === null,
-        "refund_recheck_not_applicable",
+      fundingRule(before.rejection, "refund_recheck_not_applicable");
+      try {
+        await proveRefundNotMade(input.fundingId, input.refundId, context);
+      } catch (error) {
+        // Something else moved the refund on between the read and the record. Where it stands now is the answer.
+        if (!(error instanceof PaymentsDomainError) || error.code !== "refund_rejection_required") throw error;
+      }
+      await command(
+        input.fundingId,
+        { type: "RecordRefundRecheck", refundId: input.refundId, by: input.by, reason: input.reason, at: now() },
+        context,
       );
-      await proveRefundNotMade(input.fundingId, input.refundId, context, {
-        reason: input.reason,
-        refundReferences: input.acknowledgedRefundReferences,
-      });
       return settle(input.fundingId, input.refundId, context);
     },
   };

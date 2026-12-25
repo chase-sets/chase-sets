@@ -207,6 +207,44 @@ function harness(
     },
   };
 }
+/**
+ * A Settlement that can be made unable to act, as it is while it is unreachable or while the
+ * Prepaid Balance setting is off: it then throws on commit, release and credit. `calls` holds only
+ * what it carried out.
+ */
+function switchableAuthority() {
+  const calls: string[] = [];
+  let on = true;
+  const act = (name: string) => {
+    if (!on) throw new Error("synthetic: Prepaid Balance is off");
+    calls.push(name);
+  };
+  const authority: PrepaidRefundAuthority = {
+    reserve: vi.fn<PrepaidRefundAuthority["reserve"]>(async (input) => {
+      calls.push("reserve");
+      return { outcome: "reserved", reservation: { ...input, reservationId: `synthetic:${input.refundId}` } };
+    }),
+    commit: vi.fn<PrepaidRefundAuthority["commit"]>(async () => {
+      act("commit");
+      return { outcome: "committed" };
+    }),
+    release: vi.fn<PrepaidRefundAuthority["release"]>(async (input) => {
+      act(`release:${input.refundId}`);
+      return { outcome: "released" };
+    }),
+    credit: vi.fn<PrepaidRefundAuthority["credit"]>(async () => {
+      act("credit");
+      return { outcome: "credited" };
+    }),
+  };
+  return {
+    authority,
+    calls,
+    set: (value: boolean) => {
+      on = value;
+    },
+  };
+}
 const REFUNDS = "POST /v1/refunds";
 const LIST = "GET /v1/refunds";
 afterEach(() => vi.unstubAllGlobals());
@@ -328,43 +366,180 @@ describe("wallet-refund-create-rejected-release", () => {
     expect(unknown.calls).toEqual(["reserve"]);
   });
 
-  it("lets an operator have a held refusal looked at again, and settles only on what the list then says", async () => {
+  it("keeps a refused creation held beside a refund this funding did not make, however often an operator looks", async () => {
     const identity = identityOf(rejected.amountParameter);
-    const listed = lists.amountParameter.response.data[0].id;
+    const listed = lists.amountParameter.response.data[0];
+    const foreign = { processorRefundReference: listed.id, amount: "3.00", currencyCode: "usd", status: "succeeded" };
     const h = harness(identity, { requestedAmount: "20.00" });
     await h.fund();
     h.stripe.push([REFUNDS, captured(rejected.amountParameter)], [LIST, captured(lists.amountParameter)]);
-    expect(await h.refund(identity)).toMatchObject({ exception: "create-rejected-unknown-live-refund" });
-    const recheck = (reason: string, acknowledgedRefundReferences: readonly string[]) =>
+    // What the list showed is kept with the refund: the other refund's id, amount, currency and status.
+    expect(await h.refund(identity)).toMatchObject({
+      exception: "create-rejected-unknown-live-refund",
+      otherRefunds: {
+        foreignRefunds: [foreign],
+        liveRefundTotal: "3.00",
+        evidenceId: lists.amountParameter.requestId,
+      },
+    });
+    const shownAt = (await h.operation(identity.refundId)).otherRefunds!.at;
+    const recheck = (reason: string, by = "usr_operator") =>
       h.runtime.recheckRejectedRefund(
-        { fundingId: identity.fundingId, refundId: identity.refundId, reason, acknowledgedRefundReferences },
+        { fundingId: identity.fundingId, refundId: identity.refundId, reason, by },
         context,
       );
 
     // No reason, no look.
-    await expect(recheck("  ", [listed])).rejects.toMatchObject({ code: "refund_acknowledgement_reason_required" });
+    await expect(recheck("  ")).rejects.toMatchObject({ code: "refund_recheck_reason_required" });
+    await expect(recheck("A reason", " ")).rejects.toMatchObject({ code: "refund_recheck_reason_required" });
     expect(h.requests).toEqual([REFUNDS, LIST]);
-    // A reason alone settles nothing while the list holds a refund the operator did not name.
+    // The list still holds the other refund: nothing is released, whatever the operator says of it.
+    // Its money went to the card and was never taken off the balance. The look itself is on record.
+    h.setClock(dayAfter);
     h.stripe.push([LIST, captured(lists.amountParameter)]);
-    expect(await recheck("Looked at the payment", ["re_another"])).toMatchObject({
+    expect(await recheck(" Refund of another order made in the dashboard ")).toMatchObject({
       status: "unknown",
       exception: "create-rejected-unknown-live-refund",
+      otherRefunds: { foreignRefunds: [foreign], liveRefundTotal: "3.00", at: shownAt },
+      recheck: { by: "usr_operator", reason: "Refund of another order made in the dashboard", at: dayAfter },
     });
-    // The list cannot be read: the refund stays held whatever the operator named.
+    // The list cannot be read: the refund stays held, and that look is on record too.
     h.stripe.push([LIST, synthetic({ error: { type: "api_error" } }, 500)]);
-    expect(await recheck("Looked at the payment", [listed])).toMatchObject({ status: "unknown" });
-    expect(h.calls).toEqual(["reserve"]);
-
-    // Named, with a reason, and the complete list holds nothing else: the reservation is released once.
+    expect(await recheck("Second look", "usr_second")).toMatchObject({
+      status: "unknown",
+      otherRefunds: { foreignRefunds: [foreign], at: shownAt },
+      recheck: { by: "usr_second", reason: "Second look" },
+    });
+    // A pass that reads the same list again writes nothing and leaves what was shown as it was.
     h.stripe.push([LIST, captured(lists.amountParameter)]);
-    expect(await recheck(" Refund of another order made in the dashboard ", [listed])).toMatchObject({
+    await h.runtime.reconcile(context);
+    const length = (await h.recorded()).length;
+    h.stripe.push([LIST, captured(lists.amountParameter)]);
+    await h.runtime.reconcile(context);
+    expect((await h.recorded()).length).toBe(length);
+    expect(await h.operation(identity.refundId)).toMatchObject({
+      exception: "create-rejected-unknown-live-refund",
+      otherRefunds: { at: shownAt },
+    });
+    expect(h.calls).toEqual(["reserve"]);
+    expect(h.authority.release).not.toHaveBeenCalled();
+    expect(JSON.stringify(await h.recorded())).toContain("Refund of another order made in the dashboard");
+    await expect(
+      h.runtime.recheckRejectedRefund(
+        { fundingId: identity.fundingId, refundId: "wfr_missing", reason: "r", by: "usr_operator" },
+        context,
+      ),
+    ).rejects.toMatchObject({ code: "refund_not_found" });
+  });
+
+  it("writes what the list showed once when stored events are read back with their members in another order", async () => {
+    // Postgres gives a stored event's members back shortest name first, not in the order written.
+    const stored = (value: unknown): unknown =>
+      Array.isArray(value)
+        ? value.map(stored)
+        : value && typeof value === "object"
+          ? Object.fromEntries(
+              Object.entries(value)
+                .sort(([a], [b]) => a.length - b.length || (a < b ? -1 : 1))
+                .map(([name, member]) => [name, stored(member)]),
+            )
+          : value;
+    const memory = createInMemoryEventStore().eventStore;
+    const eventStore: EventStore = {
+      ...memory,
+      readStream: async (input) =>
+        (await memory.readStream(input)).map((event) => ({ ...event, payload: stored(event.payload) as never })),
+    };
+    const identity = identityOf(rejected.amountParameter);
+    const h = harness(identity, { requestedAmount: "20.00", eventStore });
+    await h.fund();
+    h.stripe.push([REFUNDS, captured(rejected.amountParameter)], [LIST, captured(lists.amountParameter)]);
+    await h.refund(identity);
+    const shown = (await h.operation(identity.refundId)).otherRefunds!;
+    const length = (await h.recorded()).length;
+    h.setClock(dayAfter);
+    h.stripe.push([LIST, captured(lists.amountParameter)]);
+    await h.runtime.reconcile(context);
+    expect((await h.recorded()).length).toBe(length);
+    expect((await h.operation(identity.refundId)).otherRefunds).toEqual(shown);
+  });
+
+  it("keeps the money reserved when the whole payment was refunded by a refund this funding did not make", async () => {
+    // The processor's own answers: the payment already has a 10.00 refund, and this 3.00 one is refused.
+    const identity = identityOf(rejected.chargeAlreadyRefunded);
+    const h = harness(identity);
+    await h.fund();
+    h.stripe.push([REFUNDS, captured(rejected.chargeAlreadyRefunded)], [LIST, captured(lists.chargeAlreadyRefunded)]);
+    const whole = {
+      processorRefundReference: lists.chargeAlreadyRefunded.response.data[0].id,
+      amount: "10.00",
+      currencyCode: "usd",
+      status: "succeeded",
+    };
+    expect(await h.refund(identity)).toMatchObject({
+      status: "unknown",
+      exception: "create-rejected-unknown-live-refund",
+      rejection: { code: "charge_already_refunded" },
+      otherRefunds: { foreignRefunds: [whole], liveRefundTotal: "10.00" },
+    });
+    // An operator looks, twice, and a day of passes goes by: the 3.00 stays reserved.
+    for (const reason of ["The other refund was made in the dashboard", "Looked again"]) {
+      h.stripe.push([LIST, captured(lists.chargeAlreadyRefunded)]);
+      expect(
+        await h.runtime.recheckRejectedRefund(
+          { fundingId: identity.fundingId, refundId: identity.refundId, reason, by: "usr_operator" },
+          context,
+        ),
+      ).toMatchObject({ status: "unknown", exception: "create-rejected-unknown-live-refund" });
+    }
+    h.setClock(dayAfter);
+    h.stripe.push([LIST, captured(lists.chargeAlreadyRefunded)]);
+    await h.runtime.reconcile(context);
+    expect(h.calls).toEqual(["reserve"]);
+    expect(h.authority.release).not.toHaveBeenCalled();
+    expect(h.reservations.size).toBe(1);
+    // The reserved amount still counts against the funding: the whole of it cannot be asked for again.
+    await expect(
+      h.runtime.command(
+        identity.fundingId,
+        {
+          type: "RequestRefund",
+          identity: {
+            accountId,
+            fundingId: identity.fundingId,
+            refundId: "wfr_again",
+            amount: "10.00",
+            currencyCode: "usd",
+          },
+          at,
+        },
+        context,
+      ),
+    ).rejects.toMatchObject({ code: "funding_refund_exceeds_requested" });
+  });
+
+  it("releases a held refusal once the other refund is no longer live, and answers a repeated look with where it stands", async () => {
+    const identity = identityOf(rejected.amountParameter);
+    const listed = lists.amountParameter.response.data[0];
+    const h = harness(identity, { requestedAmount: "20.00" });
+    await h.fund();
+    h.stripe.push([REFUNDS, captured(rejected.amountParameter)], [LIST, captured(lists.amountParameter)]);
+    await h.refund(identity);
+    const recheck = (reason: string) =>
+      h.runtime.recheckRejectedRefund(
+        { fundingId: identity.fundingId, refundId: identity.refundId, reason, by: "usr_operator" },
+        context,
+      );
+    // The processor now lists the other refund as failed: its money did not go to the card.
+    h.stripe.push([
+      LIST,
+      captured(lists.amountParameter, { ...lists.amountParameter.response, data: [{ ...listed, status: "failed" }] }),
+    ]);
+    expect(await recheck("The other refund failed")).toMatchObject({
       status: "released",
       exception: null,
-      acknowledgement: {
-        reason: "Refund of another order made in the dashboard",
-        refundReferences: [listed],
-        at: expect.any(String),
-      },
+      otherRefunds: null,
+      recheck: { by: "usr_operator", reason: "The other refund failed" },
     });
     expect(h.calls).toEqual(["reserve", "release"]);
     expect(h.authority.release).toHaveBeenCalledWith(
@@ -374,17 +549,25 @@ describe("wallet-refund-create-rejected-release", () => {
         absenceEvidenceId: lists.amountParameter.requestId,
       }),
     );
-    // The statement is on record with the refund, and a settled refund cannot be looked at this way again.
-    expect(JSON.stringify(await h.recorded())).toContain("Refund of another order made in the dashboard");
-    await expect(recheck("Again", [listed])).rejects.toMatchObject({ code: "refund_recheck_not_applicable" });
+    // Asked again after a lost answer: no request to the processor, no second release, the same answer.
+    expect(await recheck("Asked again")).toMatchObject({ status: "released", recheck: { reason: "Asked again" } });
+    expect(h.requests).toEqual([REFUNDS, LIST, LIST]);
+    expect(h.authority.release).toHaveBeenCalledOnce();
+  });
+
+  it("does not look again at a refund whose creation was not refused", async () => {
+    const identity = identityOf(rejected.chargeDisputed);
+    const h = harness(identity);
+    await h.fund();
+    h.stripe.push([REFUNDS, synthetic({ id: "re_synthetic", status: "succeeded" })]);
+    expect(await h.refund(identity)).toMatchObject({ status: "committed" });
     await expect(
       h.runtime.recheckRejectedRefund(
-        { fundingId: identity.fundingId, refundId: "wfr_missing", reason: "r", acknowledgedRefundReferences: [] },
+        { fundingId: identity.fundingId, refundId: identity.refundId, reason: "r", by: "usr_operator" },
         context,
       ),
-    ).rejects.toMatchObject({ code: "refund_not_found" });
-    expect(h.requests).toEqual([REFUNDS, LIST, LIST, LIST, LIST]);
-    expect(h.authority.release).toHaveBeenCalledOnce();
+    ).rejects.toMatchObject({ code: "refund_recheck_not_applicable" });
+    expect(h.requests).toEqual([REFUNDS]);
   });
 
   it("follows the refund itself when a look by an operator finds it in the list", async () => {
@@ -415,7 +598,7 @@ describe("wallet-refund-create-rejected-release", () => {
           fundingId: identity.fundingId,
           refundId: identity.refundId,
           reason: "Looked at the payment",
-          acknowledgedRefundReferences: ["re_synthetic"],
+          by: "usr_operator",
         },
         context,
       ),
@@ -868,16 +1051,17 @@ describe("wallet-refund-failed-after-commit-credit", () => {
     expect(await h.operation(identity.refundId)).toMatchObject({ status: "released", processorStatus: "failed" });
     expect((await h.operation(identity.refundId)).unverifiedSuccess ?? null).toBeNull();
 
-    // The same report again, another one, and a restart add nothing and move no money.
-    await h.webhook(
-      { ...event("refund.updated"), id: "evt_synthetic_late_success" },
-      capture.chargeAfterSuccess,
-      readsPaid(),
-    );
-    await h.webhook(event("refund.created"), capture.chargeAfterSuccess, readsPaid());
+    // The same report again, another one, and a restart add nothing and move no money. With the
+    // contradiction on record they open no new question: nothing is written and the refund is not read again.
+    const length = (await h.recorded()).length;
+    await h.webhook({ ...event("refund.updated"), id: "evt_synthetic_late_success" }, capture.chargeAfterSuccess);
+    await h.webhook(event("refund.created"), capture.chargeAfterSuccess);
+    await h.webhook({ ...event("refund.updated"), id: "evt_synthetic_later_success" }, capture.chargeAfterSuccess);
     const restarted = harness(identity, { eventStore: h.store, authority: h.authority });
     await restarted.runtime.reconcile(context);
     expect(restarted.requests).toEqual([]);
+    expect((await h.recorded()).length).toBe(length);
+    expect(h.requests.filter((request) => request === READ)).toHaveLength(1);
     expect(await conflicts(h)).toHaveLength(1);
     expect(h.calls).toEqual(["reserve", "release"]);
     expect(await failureFacts(h)).toEqual([]);
@@ -954,6 +1138,260 @@ describe("wallet-refund-failed-after-commit-credit", () => {
     ]);
     expect(await conflicts(h)).toEqual([]);
     expect(await h.operation(identity.refundId)).toMatchObject({ unverifiedSuccess: { at: expect.any(String) } });
+  });
+
+  describe("a failure that Settlement could not take when it was recorded", () => {
+    const lateSuccess = () => ({ ...event("refund.updated"), id: "evt_synthetic_late_success" });
+    const unread = (): [string, Answer] => [READ, synthetic({ error: { type: "api_error" } }, 500)];
+    const timeout: [string, Answer] = [
+      REFUNDS,
+      () => {
+        throw new ProviderTimeoutError(30_000);
+      },
+    ];
+    // How the refund came to its recorded failure, with Settlement unable to act from the failure on.
+    const paths = {
+      "a refund paid on creation and then failed": {
+        waiting: "failure-awaiting-credit",
+        before: ["reserve", "commit"],
+        settled: ["reserve", "commit", "commit", "credit"],
+        status: "credited",
+        async reach(h: ReturnType<typeof harness>) {
+          h.stripe.push([REFUNDS, captured(capture.create)]);
+          expect(await h.refund(identity)).toMatchObject({ status: "committed" });
+        },
+      },
+      "a refund reported paid after its creation answer was lost and then failed": {
+        waiting: "failure-awaiting-credit",
+        before: ["reserve", "commit"],
+        settled: ["reserve", "commit", "commit", "credit"],
+        status: "credited",
+        async reach(h: ReturnType<typeof harness>) {
+          h.stripe.push(timeout);
+          await h.refund(identity);
+          await h.webhook(event("refund.updated"), capture.chargeAfterSuccess);
+          expect(await h.operation(identity.refundId)).toMatchObject({ status: "committed" });
+        },
+      },
+      "a refund whose failure was the first thing known of it": {
+        waiting: "failure-awaiting-release",
+        before: ["reserve"],
+        settled: ["reserve", `release:${identity.refundId}`],
+        status: "released",
+        async reach(h: ReturnType<typeof harness>) {
+          h.stripe.push(timeout);
+          expect(await h.refund(identity)).toMatchObject({ status: "unknown" });
+        },
+      },
+    } as const;
+    const names = Object.keys(paths) as (keyof typeof paths)[];
+    async function failedWhileSettlementCannotAct(name: keyof typeof paths) {
+      const path = paths[name];
+      const settlement = switchableAuthority();
+      const h = harness(identity, { authority: settlement.authority });
+      await h.fund();
+      await path.reach(h);
+      settlement.set(false);
+      await h.webhook(failed(), capture.chargeAfterFailure);
+      expect(await h.operation(identity.refundId)).toMatchObject({
+        status: path.waiting,
+        exception: "authority-unavailable",
+      });
+      expect(settlement.calls).toEqual(path.before);
+      return { path, settlement, h };
+    }
+    const passes = async (h: ReturnType<typeof harness>, settlement: ReturnType<typeof switchableAuthority>) => {
+      h.setClock(dayAfter);
+      const pass = await h.runtime.reconcile(context);
+      await h.runtime.reconcile(context);
+      const restarted = harness(identity, { eventStore: h.store, authority: settlement.authority });
+      await restarted.runtime.reconcile(context);
+      expect(restarted.requests).toEqual([]);
+      return pass;
+    };
+
+    it.each(names)(
+      "returns nothing for %s once the processor confirms, when the report arrives, that it was paid",
+      async (name) => {
+        const { path, settlement, h } = await failedWhileSettlementCannotAct(name);
+        await h.webhook(lateSuccess(), capture.chargeAfterSuccess, readsPaid());
+        expect(await conflicts(h)).toHaveLength(1);
+        // Settlement can act again, as after an outage or after the setting was turned off and on.
+        settlement.set(true);
+        expect((await passes(h, settlement)).attention).toEqual([
+          { fundingId: identity.fundingId, refundId: identity.refundId, classification: "refund-failure-contradicted" },
+        ]);
+        expect(await h.operation(identity.refundId)).toMatchObject({ status: path.waiting });
+        expect(settlement.calls).toEqual(path.before);
+        expect(await h.runtime.refundSettlementHold(identity.fundingId, identity.refundId)).toBe("contradicted");
+      },
+    );
+
+    it.each(names)(
+      "returns nothing for %s when Settlement is back before the processor could be read, and it then confirms",
+      async (name) => {
+        const { path, settlement, h } = await failedWhileSettlementCannotAct(name);
+        // Settlement is back first. The report that the refund was paid arrives, and the read fails.
+        settlement.set(true);
+        await h.webhook(lateSuccess(), capture.chargeAfterSuccess, unread());
+        expect(await h.operation(identity.refundId)).toMatchObject({
+          status: path.waiting,
+          unverifiedSuccess: { evidenceId: "evt_synthetic_late_success" },
+        });
+        expect(settlement.calls).toEqual(path.before);
+        expect(await h.runtime.refundSettlementHold(identity.fundingId, identity.refundId)).toBe("unverified");
+        // A pass that still cannot read it returns nothing either.
+        h.stripe.push(unread());
+        expect((await h.runtime.reconcile(context)).attention).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ classification: "refund-success-after-failure-unverified" }),
+          ]),
+        );
+        expect(settlement.calls).toEqual(path.before);
+        // The pass that reads it finds the refund paid: the contradiction is recorded and nothing moves.
+        h.stripe.push(readsPaid());
+        await passes(h, settlement);
+        expect(await conflicts(h)).toHaveLength(1);
+        expect(await h.operation(identity.refundId)).toMatchObject({ status: path.waiting });
+        expect((await h.operation(identity.refundId)).unverifiedSuccess ?? null).toBeNull();
+        expect(settlement.calls).toEqual(path.before);
+      },
+    );
+
+    it.each(names)(
+      "returns the money for %s once, after the processor says the late report was only late",
+      async (name) => {
+        const { path, settlement, h } = await failedWhileSettlementCannotAct(name);
+        // The report arrives while Settlement still cannot act, and the read fails.
+        await h.webhook(lateSuccess(), capture.chargeAfterSuccess, unread());
+        settlement.set(true);
+        h.stripe.push([READ, synthetic({ ...event("refund.updated").data.object, status: "pending" })]);
+        await h.runtime.reconcile(context);
+        expect(settlement.calls).toEqual(path.before);
+        // The processor still says failed: the question is closed and the failure is settled once.
+        h.stripe.push(readsFailed());
+        await passes(h, settlement);
+        expect(await conflicts(h)).toEqual([]);
+        expect(await h.operation(identity.refundId)).toMatchObject({ status: path.status, exception: null });
+        expect(settlement.calls).toEqual(path.settled);
+        expect(await h.runtime.refundSettlementHold(identity.fundingId, identity.refundId)).toBeNull();
+      },
+    );
+  });
+
+  it("records a success one reader confirms although another reader has already closed the question", async () => {
+    const h = harness(identity);
+    await h.fund();
+    h.stripe.push([REFUNDS, captured(capture.create)]);
+    await h.refund(identity);
+    await h.webhook(failed(), capture.chargeAfterFailure);
+    await h.webhook({ ...event("refund.updated"), id: "evt_synthetic_late_success" }, capture.chargeAfterSuccess, [
+      READ,
+      synthetic({ error: { type: "api_error" } }, 500),
+    ]);
+    const open = (await h.operation(identity.refundId)).unverifiedSuccess!;
+    const check = (confirmed: boolean, evidenceId = open.evidenceId) =>
+      h.runtime.command(
+        identity.fundingId,
+        {
+          type: "RecordRefundSuccessCheck",
+          refundId: identity.refundId,
+          evidenceId,
+          confirmed: confirmed
+            ? {
+                refundId: identity.refundId,
+                processorRefundReference: "re_d9b3faa319",
+                amount: "3.00",
+                currencyCode: "usd",
+                status: "succeeded",
+                evidenceId: "lookup:re_d9b3faa319:succeeded",
+                at: dayAfter,
+              }
+            : null,
+          at: dayAfter,
+        },
+        context,
+      );
+    // An answer for another question than the one that is open closes nothing.
+    expect((await check(false, "evt_synthetic_other")).newEvents).toEqual([]);
+    expect((await h.operation(identity.refundId)).unverifiedSuccess).toEqual(open);
+    // Both readers saw the question open. The first read "failed" and closes it.
+    expect((await check(false)).newEvents).toHaveLength(1);
+    expect((await h.operation(identity.refundId)).unverifiedSuccess ?? null).toBeNull();
+    // The second read "succeeded": that is recorded although the question is already closed.
+    expect((await check(true)).newEvents).toHaveLength(1);
+    expect(await conflicts(h)).toEqual([
+      expect.objectContaining({
+        reason: "refund_terminal_outcome_conflict",
+        observation: expect.objectContaining({ refundId: identity.refundId, status: "succeeded" }),
+      }),
+    ]);
+    // Said again, it is recorded once.
+    expect((await check(true)).newEvents).toEqual([]);
+    expect(await conflicts(h)).toHaveLength(1);
+  });
+
+  it("keeps a recorded matter on record, and what it holds, after an operator takes it on", async () => {
+    const settlement = switchableAuthority();
+    const h = harness(identity, { authority: settlement.authority });
+    await h.fund();
+    h.stripe.push([REFUNDS, captured(capture.create)]);
+    await h.refund(identity);
+    settlement.set(false);
+    await h.webhook(failed(), capture.chargeAfterFailure);
+    await h.webhook(
+      { ...event("refund.updated"), id: "evt_synthetic_late_success" },
+      capture.chargeAfterSuccess,
+      readsPaid(),
+    );
+    settlement.set(true);
+    const acknowledge = (index: number, by: string, reason: string) =>
+      h.runtime.acknowledgeRefundAttention({ fundingId: identity.fundingId, index, by, reason }, context);
+    await expect(acknowledge(1, "usr_operator", "Seen")).rejects.toMatchObject({ code: "refund_attention_not_found" });
+    await expect(acknowledge(-1, "usr_operator", "Seen")).rejects.toMatchObject({ code: "refund_attention_not_found" });
+    await expect(acknowledge(0.5, "usr_operator", "Seen")).rejects.toMatchObject({
+      code: "refund_attention_not_found",
+    });
+    await expect(acknowledge(0, "usr_operator", "  ")).rejects.toMatchObject({
+      code: "refund_attention_acknowledgement_invalid",
+    });
+    await expect(acknowledge(0, " ", "Seen")).rejects.toMatchObject({
+      code: "refund_attention_acknowledgement_invalid",
+    });
+
+    h.setClock(dayAfter);
+    const acknowledgement = {
+      by: "usr_operator",
+      reason: "Money sent to the card; balance being corrected",
+      at: dayAfter,
+    };
+    expect(await acknowledge(0, " usr_operator ", " Money sent to the card; balance being corrected ")).toEqual({
+      fundingId: identity.fundingId,
+      index: 0,
+      reason: "refund_terminal_outcome_conflict",
+      acknowledgement,
+    });
+    // The first acknowledgement stands; a second one writes nothing.
+    const length = (await h.recorded()).length;
+    expect(await acknowledge(0, "usr_second", "Later")).toMatchObject({ acknowledgement });
+    expect((await h.recorded()).length).toBe(length);
+    // The matter is still on record, once, with the acknowledgement beside it.
+    expect(await conflicts(h)).toEqual([
+      expect.objectContaining({
+        reason: "refund_terminal_outcome_conflict",
+        observation: expect.objectContaining({ refundId: identity.refundId }),
+        acknowledgement,
+      }),
+    ]);
+    // The same matter reported again neither adds an entry nor drops the acknowledgement.
+    await h.webhook({ ...event("refund.updated"), id: "evt_synthetic_later_success" }, capture.chargeAfterSuccess);
+    expect(await conflicts(h)).toHaveLength(1);
+    expect((await conflicts(h))[0]).toMatchObject({ acknowledgement });
+    // Taking it on moves no money: the failure is still not credited.
+    await h.runtime.reconcile(context);
+    expect(await h.runtime.refundSettlementHold(identity.fundingId, identity.refundId)).toBe("contradicted");
+    expect(await h.operation(identity.refundId)).toMatchObject({ status: "failure-awaiting-credit" });
+    expect(settlement.calls).toEqual(["reserve", "commit"]);
   });
 
   it("treats a refund cancelled after it was paid the same way", async () => {
@@ -1068,20 +1506,20 @@ describe("wallet-refund-unknown-retained", () => {
       listedRefunds: [],
       at,
     };
-    // Neither a complete list nor an operator's statement stands in for the processor's refusal.
+    // Neither a complete list nor an operator's look stands in for the processor's refusal.
     await expect(h.runtime.command(identity.fundingId, absent, context)).rejects.toMatchObject({
       code: "refund_rejection_required",
     });
     await expect(
       h.runtime.command(
         identity.fundingId,
-        { ...absent, acknowledgement: { reason: "Looked at the payment", refundReferences: [] } },
+        { type: "RecordRefundRecheck", refundId: identity.refundId, by: "usr_operator", reason: "Looked", at },
         context,
       ),
-    ).rejects.toMatchObject({ code: "refund_rejection_required" });
+    ).rejects.toMatchObject({ code: "refund_recheck_not_applicable" });
     await expect(
       h.runtime.recheckRejectedRefund(
-        { fundingId: identity.fundingId, refundId: identity.refundId, reason: "r", acknowledgedRefundReferences: [] },
+        { fundingId: identity.fundingId, refundId: identity.refundId, reason: "r", by: "usr_operator" },
         context,
       ),
     ).rejects.toMatchObject({ code: "refund_recheck_not_applicable" });

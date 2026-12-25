@@ -19,8 +19,9 @@ import {
   settleRefundAuthority,
   normalizeRefundOperation,
   refundAttentionKey,
+  refundAttentionRefundId,
   refundObservationConflict,
-  unknownLiveRefunds,
+  refusedCreationCover,
   type WalletFundingListedRefund,
   type WalletFundingRefundAttention,
   type WalletFundingRefundOperation,
@@ -163,14 +164,30 @@ export type WalletFundingCommand =
       refundId: string;
       absenceEvidenceId: string;
       listedRefunds: readonly WalletFundingListedRefund[];
-      /** An operator's statement that these listed refunds are not this refund, with the reason. */
-      acknowledgement?: Readonly<{ reason: string; refundReferences: readonly string[] }>;
+      at: string;
+    }>
+  | Readonly<{
+      /** An operator had a refused creation looked at again. It records who and why, and settles nothing. */
+      type: "RecordRefundRecheck";
+      refundId: string;
+      by: string;
+      reason: string;
+      at: string;
+    }>
+  | Readonly<{
+      /** An operator has taken on the recorded matter at `index` of the funding's attention list. */
+      type: "AcknowledgeRefundAttention";
+      index: number;
+      by: string;
+      reason: string;
       at: string;
     }>
   | Readonly<{
       /** What reading the processor said of a success that was reported after a recorded failure. */
       type: "RecordRefundSuccessCheck";
       refundId: string;
+      /** The `evidenceId` of the kept success that was read for. Only that one is closed. */
+      evidenceId: string;
       /** The processor's own succeeded refund when it confirms the success; null when it does not. */
       confirmed: WalletFundingRefundObservation | null;
       at: string;
@@ -234,10 +251,19 @@ export function evolveWalletFunding(state: WalletFundingState, event: WalletFund
       return { ...state, status: "cancelled" };
     case "payments.wallet-funding-refund-operation-recorded":
       return { ...state, refunds: { ...state.refunds, [event.data.refundId]: normalizeRefundOperation(event.data) } };
-    case "payments.wallet-funding-refund-attention-recorded":
-      return (state.refundAttention ?? []).some((entry) => refundAttentionKey(entry) === refundAttentionKey(event.data))
-        ? state
-        : { ...state, refundAttention: [...(state.refundAttention ?? []), event.data] };
+    case "payments.wallet-funding-refund-attention-recorded": {
+      const entries = state.refundAttention ?? [];
+      const at = entries.findIndex((entry) => refundAttentionKey(entry) === refundAttentionKey(event.data));
+      if (at < 0) return { ...state, refundAttention: [...entries, event.data] };
+      // The same matter again is not news. An operator's acknowledgement of it is kept, once, in place.
+      const acknowledgement = event.data.acknowledgement;
+      return acknowledgement && !entries[at]!.acknowledgement
+        ? {
+            ...state,
+            refundAttention: entries.map((entry, index) => (index === at ? { ...entry, acknowledgement } : entry)),
+          }
+        : state;
+    }
     case "payments.wallet-funding-refunded": {
       const next = { ...state, refundedAmount: addMoney(state.refundedAmount, event.data.refundAmount) };
       return { ...next, status: state.status === "disputed" ? "disputed" : capturedStatus(next) };
@@ -259,22 +285,23 @@ export function evolveWalletFunding(state: WalletFundingState, event: WalletFund
   }
 }
 
-/** A refused creation the list shows was not made, with what an operator acknowledged to get there. */
-function acknowledgedNonExecution(
-  prior: WalletFundingRefundOperation,
-  command: Extract<WalletFundingCommand, { type: "RecordRefundNonExecution" }>,
-): WalletFundingRefundOperation {
-  const next = recordRefundNonExecution(prior, command.absenceEvidenceId, command.at);
-  return next === prior || !command.acknowledgement
-    ? next
-    : {
-        ...next,
-        acknowledgement: {
-          reason: command.acknowledgement.reason.trim(),
-          refundReferences: [...command.acknowledgement.refundReferences],
-          at: command.at,
-        },
-      };
+/**
+ * Why a refund's recorded failure must not be settled now. `contradicted`: a report that the refund
+ * was paid, or is on its way, is on record against it, acknowledged or not. `unverified`: a success
+ * was reported after the failure and the processor has not been read for it yet. Either way the money
+ * may have gone to the card, so it is neither released nor credited to the balance.
+ */
+export function refundSettlementHold(
+  state: WalletFundingState,
+  refundId: string,
+): "contradicted" | "unverified" | null {
+  if (
+    (state.refundAttention ?? []).some(
+      (entry) => entry.reason === "refund_terminal_outcome_conflict" && refundAttentionRefundId(entry) === refundId,
+    )
+  )
+    return "contradicted";
+  return state.refunds[refundId]?.unverifiedSuccess ? "unverified" : null;
 }
 
 export function decideWalletFunding(
@@ -429,6 +456,23 @@ export function decideWalletFunding(
       ? []
       : [{ type: "payments.wallet-funding-refund-attention-recorded", data: attention }];
   if (command.type === "RecordRefundAttention") return attentionEvents(command.attention);
+  if (command.type === "AcknowledgeRefundAttention") {
+    const entry = (state.refundAttention ?? [])[command.index];
+    fundingRule(Number.isInteger(command.index) && entry, "refund_attention_not_found");
+    fundingRule(command.reason.trim() && command.by.trim(), "refund_attention_acknowledgement_invalid");
+    // The first acknowledgement stands. The matter itself stays on record either way.
+    return entry.acknowledgement
+      ? []
+      : [
+          {
+            type: "payments.wallet-funding-refund-attention-recorded",
+            data: {
+              ...entry,
+              acknowledgement: { by: command.by.trim(), reason: command.reason.trim(), at: command.at },
+            },
+          },
+        ];
+  }
   const refundId =
     command.type === "ReserveRefund"
       ? command.reservation.refundId
@@ -454,14 +498,24 @@ export function decideWalletFunding(
           confirmed.processorRefundReference === prior.processorRefundReference),
       "refund_success_check_invalid",
     );
-    const closed = closeRefundSuccessCheck(prior);
+    // A success the processor confirms is recorded whether or not the question is still open: another
+    // reader may have closed it on an older answer. Recording the same contradiction again adds nothing.
+    const closed = closeRefundSuccessCheck(prior, command.evidenceId);
     return [
-      ...(confirmed && prior.unverifiedSuccess
-        ? attentionEvents({ reason: "refund_terminal_outcome_conflict", observation: confirmed })
-        : []),
+      ...(confirmed ? attentionEvents({ reason: "refund_terminal_outcome_conflict", observation: confirmed }) : []),
       ...(closed === prior
         ? []
         : [{ type: "payments.wallet-funding-refund-operation-recorded" as const, data: closed }]),
+    ];
+  }
+  if (command.type === "RecordRefundRecheck") {
+    fundingRule(command.reason.trim() && command.by.trim(), "refund_recheck_reason_required");
+    fundingRule(prior.rejection, "refund_recheck_not_applicable");
+    return [
+      {
+        type: "payments.wallet-funding-refund-operation-recorded",
+        data: { ...prior, recheck: { by: command.by.trim(), reason: command.reason.trim(), at: command.at } },
+      },
     ];
   }
   // A complete list can also show that a refund on record as not made or failed was paid after all.
@@ -481,27 +535,48 @@ export function decideWalletFunding(
     prior.rejection &&
     prior.processorRefundReference === null
   ) {
-    const acknowledged = new Set(command.acknowledgement?.refundReferences ?? []);
-    fundingRule(
-      !command.acknowledgement || command.acknowledgement.reason.trim(),
-      "refund_acknowledgement_reason_required",
-    );
-    const unknown = unknownLiveRefunds(
-      state.quote.fundingId,
-      new Set(Object.keys(state.refunds)),
-      command.listedRefunds,
-    ).filter((refund) => !acknowledged.has(refund.processorRefundReference));
-    if (unknown.length > 0) {
-      // The payment holds a refund this funding did not make, so the list cannot show that the refused
-      // creation left it untouched. The reservation stays until a person has looked at each of them.
+    const cover = refusedCreationCover({
+      fundingId: state.quote.fundingId,
+      requestedAmount: state.quote.requestedAmount,
+      currencyCode: state.quote.currencyCode,
+      amount: prior.amount,
+      knownRefundIds: new Set(Object.keys(state.refunds)),
+      listed: command.listedRefunds,
+    });
+    if (cover.held) {
+      // The payment holds a refund this funding did not make, or its live refunds do not leave this
+      // amount covered. Money that went to the card by such a refund was never taken off the balance,
+      // so the reservation stays. What the list showed is kept for an operator, and written again
+      // only when it changes.
+      const shown = { foreignRefunds: cover.foreignRefunds, liveRefundTotal: cover.liveRefundTotal };
+      const before = prior.otherRefunds;
+      // Compared member by member: a stored event is read back with its members in another order.
+      const members = (refunds: typeof shown.foreignRefunds) =>
+        JSON.stringify(
+          refunds
+            .map((refund) => [refund.processorRefundReference, refund.amount, refund.currencyCode, refund.status])
+            .sort(),
+        );
+      const unchanged =
+        before &&
+        before.liveRefundTotal === shown.liveRefundTotal &&
+        members(before.foreignRefunds) === members(shown.foreignRefunds);
       return [
         ...contradictions,
-        ...(prior.exception === "create-rejected-unknown-live-refund"
+        ...(unchanged && prior.exception === "create-rejected-unknown-live-refund"
           ? []
           : [
               {
                 type: "payments.wallet-funding-refund-operation-recorded" as const,
-                data: { ...prior, exception: "create-rejected-unknown-live-refund" as const, updatedAt: command.at },
+                data: {
+                  ...prior,
+                  exception: "create-rejected-unknown-live-refund" as const,
+                  // What was shown before stays as it was shown, with its time, when nothing in it changed.
+                  otherRefunds: unchanged
+                    ? before
+                    : { ...shown, evidenceId: command.absenceEvidenceId, at: command.at },
+                  updatedAt: command.at,
+                },
               },
             ]),
       ];
@@ -529,7 +604,7 @@ export function decideWalletFunding(
             : command.type === "RecordRefundRejection"
               ? rejectRefundCreation(prior, command.rejection, command.at)
               : command.type === "RecordRefundNonExecution"
-                ? acknowledgedNonExecution(prior, command)
+                ? recordRefundNonExecution(prior, command.absenceEvidenceId, command.at)
                 : prior.exception === command.exception &&
                     !(prior.status === "submitting" && command.exception === "provider-outcome-unknown")
                   ? // The same exception again is not news: a pass that finds nothing new records nothing.
@@ -547,6 +622,14 @@ export function decideWalletFunding(
                       updatedAt: command.at,
                     };
   if (next === prior || JSON.stringify(next) === JSON.stringify(prior)) return [...contradictions];
+  // A success reported again after its contradiction is on record opens no new question.
+  if (
+    command.type === "ObserveRefund" &&
+    next.unverifiedSuccess &&
+    !prior.unverifiedSuccess &&
+    refundSettlementHold(state, refundId) === "contradicted"
+  )
+    return [];
   const events: WalletFundingEvent[] = [
     ...contradictions,
     { type: "payments.wallet-funding-refund-operation-recorded", data: next },

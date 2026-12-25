@@ -1,6 +1,6 @@
 import type { PrepaidRefundIdentity, PrepaidRefundReservation } from "../api/prepaid-refund-authority";
 import { matchesPrepaidRefundIdentity } from "../api/prepaid-refund-authority";
-import { PaymentsDomainError } from "../../../support/runtime-support/common";
+import { addMoney, compareMoney, PaymentsDomainError } from "../../../support/runtime-support/common";
 
 export type WalletFundingRefundStatus =
   | "intent"
@@ -37,6 +37,17 @@ export type WalletFundingListedRefund = Readonly<{
   refundId: string | null;
   paymentId: string | null;
   purpose: string | null;
+  /** What the processor lists as the refund's amount and currency; absent when it gave none that can be read. */
+  amount?: string | null;
+  currencyCode?: string | null;
+}>;
+
+/** A refund of the payment that this funding did not make, as an operator needs to see it. */
+export type WalletFundingForeignRefund = Readonly<{
+  processorRefundReference: string;
+  amount: string | null;
+  currencyCode: string | null;
+  status: string;
 }>;
 
 /**
@@ -52,6 +63,52 @@ export function isDefiniteRefundRejection(rejection: WalletFundingRefundRejectio
     rejection.code !== "idempotency_key_in_use" &&
     rejection.code !== "lock_timeout"
   );
+}
+
+/** A listed refund that was paid or may still be: anything the processor has not failed or cancelled. */
+export function isLiveListedRefund(refund: WalletFundingListedRefund): boolean {
+  return refund.status !== "failed" && refund.status !== "canceled" && refund.status !== "cancelled";
+}
+
+/**
+ * Every live refund of the payment added up, in the funding's currency. Null when one of them has
+ * no amount that can be read or is in another currency: then nothing can be said of what is left.
+ */
+export function liveRefundTotal(listed: readonly WalletFundingListedRefund[], currencyCode: string): string | null {
+  let total = "0.00";
+  for (const refund of listed) {
+    if (!isLiveListedRefund(refund)) continue;
+    if (refund.currencyCode !== currencyCode || !refund.amount || !/^\d+\.\d{2}$/.test(refund.amount)) return null;
+    total = addMoney(total, refund.amount);
+  }
+  return total;
+}
+
+/**
+ * What a complete list says of the payment's other refunds beside a refused creation of `amount`.
+ * The creation's money may go back to the balance only when `held` is false: every live refund is
+ * this funding's own, and they leave the amount covered by what was added. A refund this funding did
+ * not make sent money to the card that was never taken off the balance, so it always holds.
+ */
+export function refusedCreationCover(
+  input: Readonly<{
+    fundingId: string;
+    requestedAmount: string;
+    currencyCode: string;
+    amount: string;
+    knownRefundIds: ReadonlySet<string>;
+    listed: readonly WalletFundingListedRefund[];
+  }>,
+): Readonly<{ held: boolean; foreignRefunds: readonly WalletFundingForeignRefund[]; liveRefundTotal: string | null }> {
+  const foreignRefunds = unknownLiveRefunds(input.fundingId, input.knownRefundIds, input.listed).map((refund) => ({
+    processorRefundReference: refund.processorRefundReference,
+    amount: refund.amount ?? null,
+    currencyCode: refund.currencyCode ?? null,
+    status: refund.status,
+  }));
+  const total = liveRefundTotal(input.listed, input.currencyCode);
+  const covered = total !== null && compareMoney(addMoney(total, input.amount), input.requestedAmount) <= 0;
+  return { held: foreignRefunds.length > 0 || !covered, foreignRefunds, liveRefundTotal: total };
 }
 
 /** The one code that names a refused creation to Settlement and to an operator. */
@@ -70,9 +127,7 @@ export function unknownLiveRefunds(
 ): readonly WalletFundingListedRefund[] {
   return listed.filter(
     (refund) =>
-      refund.status !== "failed" &&
-      refund.status !== "canceled" &&
-      refund.status !== "cancelled" &&
+      isLiveListedRefund(refund) &&
       !(
         refund.refundId !== null &&
         knownRefundIds.has(refund.refundId) &&
@@ -103,20 +158,29 @@ export type WalletFundingRefundOperation = PrepaidRefundIdentity &
       | null;
     /** Present once the processor refused the creation for good. Absent on every other operation. */
     rejection?: WalletFundingRefundRejection | null;
+    /** When the refusal was recorded. It does not move when the operation later changes. */
+    rejectedAt?: string | null;
     /** The processor's complete list that showed the refused creation left no refund. */
     absenceEvidenceId?: string | null;
     /** What the processor said of a refund that failed or was cancelled after it had been paid. */
     failure?: Readonly<{ reason: string | null; balanceTransactionReference: string | null }> | null;
     /**
      * A success reported after the failure on record, not yet checked with the processor. It stays
-     * until the processor has been read; settling the recorded failure does not wait for it.
+     * until the processor has been read, and while it stays nothing is released or credited.
      */
     unverifiedSuccess?: Readonly<{ evidenceId: string; at: string }> | null;
     /**
-     * What an operator stated so that a refused creation could be settled beside refunds of the
-     * payment that are not this funding's: the refunds they looked at and why they are unrelated.
+     * Why a refused creation stays held although the list holds no refund for it: what the last
+     * complete list showed of the payment's other refunds. `at` moves only when that changes.
      */
-    acknowledgement?: Readonly<{ reason: string; refundReferences: readonly string[]; at: string }> | null;
+    otherRefunds?: Readonly<{
+      foreignRefunds: readonly WalletFundingForeignRefund[];
+      liveRefundTotal: string | null;
+      evidenceId: string;
+      at: string;
+    }> | null;
+    /** The last time an operator had a refused creation looked at again: who, why and when. */
+    recheck?: Readonly<{ by: string; reason: string; at: string }> | null;
   }>;
 
 export type WalletFundingRefundObservation = Readonly<{
@@ -138,7 +202,10 @@ export type WalletFundingRefundObservationConflict =
   | "refund_submission_required"
   | "refund_terminal_outcome_conflict";
 
-export type WalletFundingRefundAttention =
+/** An operator's statement that they have taken a recorded matter on. It ends nothing by itself. */
+export type WalletFundingRefundAttentionAcknowledgement = Readonly<{ by: string; reason: string; at: string }>;
+
+export type WalletFundingRefundAttention = (
   | Readonly<{ reason: "reservation-after-refusal"; reservation: PrepaidRefundReservation; at: string }>
   | Readonly<{
       reason: WalletFundingRefundObservationConflict | "unknown-refund-identity";
@@ -151,7 +218,16 @@ export type WalletFundingRefundAttention =
         evidenceId: string;
         at: string;
       }>;
-    }>;
+    }>
+) &
+  Readonly<{ acknowledgement?: WalletFundingRefundAttentionAcknowledgement | null }>;
+
+/** The refund a recorded matter is about, when it names one. */
+export function refundAttentionRefundId(attention: WalletFundingRefundAttention): string | null {
+  return attention.reason === "reservation-after-refusal"
+    ? attention.reservation.refundId
+    : attention.observation.refundId;
+}
 
 export function refundAttentionKey(attention: WalletFundingRefundAttention): string {
   if (attention.reason === "reservation-after-refusal") {
@@ -271,7 +347,8 @@ export function observeRefund(
     };
   }
   // A success reported after the failure on record may only be late. It may also mean the money went
-  // out after all, so it is kept until the processor has been read; it never changes the outcome.
+  // out after all, so it is kept until the processor has been read. It never changes the recorded
+  // outcome, and while it is kept the failure is not settled.
   if (
     observation.status === "succeeded" &&
     operation.processorRefundReference !== null &&
@@ -309,9 +386,15 @@ export function observeRefund(
   };
 }
 
-/** Ends the question a success after a recorded failure left open, once the processor has been read. */
-export function closeRefundSuccessCheck(operation: WalletFundingRefundOperation): WalletFundingRefundOperation {
-  return operation.unverifiedSuccess ? { ...operation, unverifiedSuccess: null } : operation;
+/**
+ * Ends the question a success after a recorded failure left open, once the processor has been read
+ * for it. Only the question that was read is ended: one opened since stays for the next read.
+ */
+export function closeRefundSuccessCheck(
+  operation: WalletFundingRefundOperation,
+  evidenceId: string,
+): WalletFundingRefundOperation {
+  return operation.unverifiedSuccess?.evidenceId === evidenceId ? { ...operation, unverifiedSuccess: null } : operation;
 }
 
 function listedStatus(status: string): WalletFundingRefundOperation["processorStatus"] {
@@ -384,7 +467,14 @@ export function rejectRefundCreation(
 ): WalletFundingRefundOperation {
   if (operation.status !== "submitting") return operation;
   if (!isDefiniteRefundRejection(rejection)) refuse("refund_rejection_not_definite");
-  return { ...operation, status: "unknown", rejection, updatedAt: at, exception: "create-rejected-proof-pending" };
+  return {
+    ...operation,
+    status: "unknown",
+    rejection,
+    rejectedAt: at,
+    updatedAt: at,
+    exception: "create-rejected-proof-pending",
+  };
 }
 
 /**
@@ -400,7 +490,14 @@ export function recordRefundNonExecution(
   if (operation.status !== "unknown" || !operation.rejection || operation.processorRefundReference !== null)
     refuse("refund_rejection_required");
   if (!absenceEvidenceId.trim()) refuse("refund_absence_evidence_required");
-  return { ...operation, status: "failure-awaiting-release", absenceEvidenceId, updatedAt: at, exception: null };
+  return {
+    ...operation,
+    status: "failure-awaiting-release",
+    absenceEvidenceId,
+    updatedAt: at,
+    exception: null,
+    ...(operation.otherRefunds ? { otherRefunds: null } : {}),
+  };
 }
 
 export function settleRefundAuthority(

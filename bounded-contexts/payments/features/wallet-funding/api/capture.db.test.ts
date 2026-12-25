@@ -421,30 +421,84 @@ describe("wallet-funding-capture-once", () => {
     expect(authority.commit).toHaveBeenCalledTimes(commitCalls);
     expect(authority.release).not.toHaveBeenCalled();
     // What was recorded reaches an operator: the read across accounts holds it and every pass counts it.
+    const item = {
+      kind: "recorded",
+      fundingId,
+      accountId: "acc_synthetic",
+      refundId: null,
+      reason,
+      processorRefundReference: "re_synthetic_db",
+      status: "succeeded",
+      operationStatus: null,
+      at: expect.any(String),
+      attentionIndex: 0,
+      acknowledgement: null,
+      foreignRefunds: null,
+      liveRefundTotal: null,
+    };
     expect(await runtime.walletFunding.listRefundAttention()).toEqual({
       total: 1,
       recordedTotal: 1,
-      items: [
-        {
-          kind: "recorded",
-          fundingId,
-          accountId: "acc_synthetic",
-          refundId: null,
-          reason,
-          processorRefundReference: "re_synthetic_db",
-          status: "succeeded",
-          at: expect.any(String),
-        },
-      ],
+      acknowledgedTotal: 0,
+      items: [item],
     });
     for (let pass = 0; pass < 2; pass++) {
+      // The pass had nothing of its own to finish; what waits for an operator is counted from the read.
       expect(await runtime.walletFunding.reconcile(context)).toMatchObject({
-        attentionCount: 1,
+        attentionCount: 0,
+        operatorAttentionCount: 1,
         recordedAttentionCount: 1,
-        attention: [{ fundingId, classification: reason }],
+        operatorAttention: [{ kind: "recorded", fundingId, reason }],
         refusedCreations: { sinceHours: 24, total: 0, byCode: {} },
       });
     }
+    // An operator takes it on: it is no longer counted or listed by default, and it stays on record.
+    await expect(
+      runtime.walletFunding.acknowledgeRefundAttention(
+        { fundingId, index: 1, by: "usr_operator", reason: "Seen" },
+        context,
+      ),
+    ).rejects.toMatchObject({ code: "refund_attention_not_found" });
+    const taken = await runtime.walletFunding.acknowledgeRefundAttention(
+      { fundingId, index: 0, by: "usr_operator", reason: "Refund identified by hand" },
+      context,
+    );
+    expect(taken).toMatchObject({
+      fundingId,
+      index: 0,
+      reason,
+      acknowledgement: { by: "usr_operator", reason: "Refund identified by hand", at: expect.any(String) },
+    });
+    await runtime.walletFunding.acknowledgeRefundAttention(
+      { fundingId, index: 0, by: "usr_second", reason: "Again" },
+      context,
+    );
+    for (let replay = 0; replay < 2; replay++) await project(fundingId);
+    expect(await runtime.walletFunding.listRefundAttention()).toEqual({
+      total: 0,
+      recordedTotal: 0,
+      acknowledgedTotal: 1,
+      items: [],
+    });
+    expect(await runtime.walletFunding.listRefundAttention({ includeAcknowledged: true })).toEqual({
+      total: 0,
+      recordedTotal: 0,
+      acknowledgedTotal: 1,
+      items: [{ ...item, acknowledgement: taken.acknowledgement }],
+    });
+    expect(await runtime.walletFunding.reconcile(context)).toMatchObject({
+      operatorAttentionCount: 0,
+      recordedAttentionCount: 0,
+      operatorAttention: [],
+    });
+    expect(
+      (
+        await pools.payments.query(
+          "SELECT event_id FROM event_store_events WHERE event_type = 'payments.wallet-funding-refund-attention-recorded'",
+        )
+      ).rows,
+    ).toHaveLength(2);
+    expect((await runtime.walletFunding.stateFor(fundingId)).refundAttention).toHaveLength(1);
   });
   it("lists the refunds that wait for a person across accounts and counts the creations refused in the last day", async () => {
     const runtime = services();
@@ -461,15 +515,35 @@ describe("wallet-funding-capture-once", () => {
       declineCode: null,
       param: null,
     });
-    const refunds = {
-      wfr_held: {
-        refundId: "wfr_held",
-        status: "unknown",
-        exception: "create-rejected-unknown-live-refund",
-        processorRefundReference: null,
-        updatedAt: now,
-        rejection: rejection("balance_insufficient"),
+    const earlier = new Date(Date.parse(now) - 60_000).toISOString();
+    const foreign = {
+      processorRefundReference: "re_synthetic_foreign",
+      amount: "7.00",
+      currencyCode: "usd",
+      status: "succeeded",
+    };
+    const held = (refundId: string, shownAt: string, recheckAt: string | null) => ({
+      refundId,
+      status: "unknown",
+      exception: "create-rejected-unknown-live-refund",
+      processorRefundReference: null,
+      updatedAt: shownAt,
+      rejectedAt: earlier,
+      rejection: rejection("balance_insufficient"),
+      otherRefunds: {
+        foreignRefunds: [foreign],
+        liveRefundTotal: "7.00",
+        evidenceId: "req_synthetic_list",
+        at: shownAt,
       },
+      ...(recheckAt ? { recheck: { by: "usr_operator", reason: "Seen", at: recheckAt } } : {}),
+    });
+    const refunds = {
+      wfr_held: held("wfr_held", now, null),
+      // Looked at since what the list shows last changed: an operator has it.
+      wfr_looked: held("wfr_looked", earlier, now),
+      // The list has shown something new since the last look: it counts again.
+      wfr_changed: held("wfr_changed", now, earlier),
       wfr_late: {
         refundId: "wfr_late",
         status: "credited",
@@ -484,14 +558,17 @@ describe("wallet-funding-capture-once", () => {
         exception: null,
         processorRefundReference: null,
         updatedAt: now,
+        rejectedAt: now,
         rejection: rejection("account_invalid"),
       },
+      // Refused long ago and released only now: it is not a refusal of the last day.
       wfr_old: {
         refundId: "wfr_old",
         status: "released",
         exception: null,
         processorRefundReference: null,
-        updatedAt: "2020-01-01T00:00:00.000Z",
+        updatedAt: now,
+        rejectedAt: "2020-01-01T00:00:00.000Z",
         rejection: rejection("balance_insufficient"),
       },
     };
@@ -500,18 +577,45 @@ describe("wallet-funding-capture-once", () => {
       [fundingId, JSON.stringify(refunds)],
     );
     const attention = await runtime.walletFunding.listRefundAttention();
-    expect(attention).toMatchObject({ total: 2, recordedTotal: 0 });
+    expect(attention).toMatchObject({ total: 3, recordedTotal: 0, acknowledgedTotal: 1 });
     expect(attention.items.map((item) => [item.kind, item.accountId, item.refundId, item.reason]).sort()).toEqual([
+      ["waiting", "acc_synthetic", "wfr_changed", "create-rejected-unknown-live-refund"],
       ["waiting", "acc_synthetic", "wfr_held", "create-rejected-unknown-live-refund"],
       ["waiting", "acc_synthetic", "wfr_late", "refund-success-after-failure-unverified"],
     ]);
+    // A held refusal shows the refunds of the payment that this funding did not make.
+    expect(attention.items.find((item) => item.refundId === "wfr_held")).toMatchObject({
+      operationStatus: "unknown",
+      attentionIndex: null,
+      acknowledgement: null,
+      foreignRefunds: [foreign],
+      liveRefundTotal: "7.00",
+    });
+    expect(attention.items.find((item) => item.refundId === "wfr_late")).toMatchObject({
+      operationStatus: "credited",
+      foreignRefunds: null,
+      liveRefundTotal: null,
+    });
+    const all = await runtime.walletFunding.listRefundAttention({ includeAcknowledged: true });
+    expect(all).toMatchObject({ total: 3, acknowledgedTotal: 1 });
+    expect(all.items.find((item) => item.refundId === "wfr_looked")).toMatchObject({
+      acknowledgement: { by: "usr_operator", reason: "Seen", at: now },
+      foreignRefunds: [foreign],
+    });
+    expect(all.items).toHaveLength(4);
     const second = await runtime.walletFunding.listRefundAttention({ limit: 1, offset: 1 });
-    expect([second.total, second.items.length]).toEqual([2, 1]);
+    expect([second.total, second.items.length]).toEqual([3, 1]);
     const pass = await runtime.walletFunding.reconcile(context);
+    expect(pass).toMatchObject({ attentionCount: 0, operatorAttentionCount: 3, recordedAttentionCount: 0 });
+    expect(pass.operatorAttention.map((entry) => entry.refundId).sort()).toEqual([
+      "wfr_changed",
+      "wfr_held",
+      "wfr_late",
+    ]);
     expect(pass.refusedCreations).toEqual({
       sinceHours: 24,
-      total: 2,
-      byCode: { account_invalid: 1, balance_insufficient: 1 },
+      total: 4,
+      byCode: { account_invalid: 1, balance_insufficient: 3 },
     });
     // A late success that is still unread is by itself a reason for the pass to take the funding up.
     const setRefunds = (value: object) =>

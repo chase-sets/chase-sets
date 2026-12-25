@@ -56,12 +56,14 @@ export function createPaymentsWalletFundingReconciliationRunners({
           });
           // A refund that waits for a person never ends by itself, and a run of refused creations
           // means refunds are being turned away: both are logged apart so that an alert can watch them.
-          if (result.attentionCount > 0 || result.refusedCreations.total > 0) {
+          // What a pass could not finish yet, such as a refund still on its way, is not a reason to warn,
+          // and neither is a matter an operator has already acknowledged.
+          if (result.operatorAttentionCount > 0 || result.refusedCreations.total > 0) {
             logger.warn("Wallet funding refunds need a person to look.", {
               type: "payments.wallet-funding-refund-attention",
-              attentionCount: result.attentionCount,
+              operatorAttentionCount: result.operatorAttentionCount,
               recordedAttentionCount: result.recordedAttentionCount,
-              attention: result.attention,
+              operatorAttention: result.operatorAttention,
               refusedCreations: result.refusedCreations,
             });
           }

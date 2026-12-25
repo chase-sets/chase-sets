@@ -2479,6 +2479,12 @@ export function createStripePaymentProcessorGateway(
                 refundId: boundedText(listed.metadata?.refund_id),
                 paymentId: boundedText(listed.metadata?.payment_id),
                 purpose: boundedText(listed.metadata?.purpose),
+                amount:
+                  Number.isSafeInteger(listed.amount) && listed.amount! > 0
+                    ? centsToMoneyAmount(BigInt(listed.amount!))
+                    : null,
+                currencyCode:
+                  typeof listed.currency === "string" && /^[a-z]{3}$/.test(listed.currency) ? listed.currency : null,
               });
               if (listed.metadata?.refund_id === input.refundId) matches.push(listed);
             }
