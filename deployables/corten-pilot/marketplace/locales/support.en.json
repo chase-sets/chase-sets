@@ -253,6 +253,7 @@
   "resolution.no_action": "No action",
   "shipping.title": "Return shipping",
   "shipping.pending": "Creating label",
+  "shipping.closed": "No return label",
   "shipping.ready": "Ready to ship",
   "shipping.delivered": "Return delivered",
   "shipping.failed": "Label needs attention",
