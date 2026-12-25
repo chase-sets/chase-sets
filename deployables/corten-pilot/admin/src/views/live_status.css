@@ -25,6 +25,10 @@ corten-live[status="closed"] > .status .stale {
   align-items: center;
   justify-content: space-between;
 }
+/* It stands in a row, so it needs no room above it. */
+.status .stale > form {
+  margin-block-start: 0;
+}
 .title {
   margin: 0;
   font-weight: 600;

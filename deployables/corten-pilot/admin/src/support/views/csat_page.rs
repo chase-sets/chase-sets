@@ -185,7 +185,7 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
         <section class={Part}>
             <h2 class={Heading}>{t.csat_filters()}</h2>
             if let Some(reason) = &screen.refused {
-                <p class={(Callout::DANGER, CalloutApart {})} role="alert">
+                <p class={Callout::DANGER} role="alert">
                     <strong>{t.csat_refused_title()}</strong>
                     {" "}
                     {refusal(t, reason)}

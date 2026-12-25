@@ -262,11 +262,13 @@ pub fn ListingEvidencePage<'a>(o: Ops, p: Pilot, here: &'a Here, zone: &'a DrawZ
                         {o.lep_diff(crate::text::ops::LepDiff { added: &ids(&validation.semantic_diff.added_rule_ids), changed: &ids(&validation.semantic_diff.changed_rule_ids), removed: &ids(&validation.semantic_diff.removed_rule_ids) }).to_string()}
                     </p>
                     if !validation.diagnostics.is_empty() {
-                        <ul class={Callout::DANGER} role="alert">
-                            for diagnostic in &validation.diagnostics {
-                                <li class={Words}>{format!("{}: {}", diagnostic.path, diagnostic.message)}</li>
-                            }
-                        </ul>
+                        <div class={Callout::DANGER} role="alert">
+                            <ul>
+                                for diagnostic in &validation.diagnostics {
+                                    <li class={Words}>{format!("{}: {}", diagnostic.path, diagnostic.message)}</li>
+                                }
+                            </ul>
+                        </div>
                     }
                     if validation.valid && screen.can_activate {
                         <form class={Form} method="post" action={url::Evidence::default()} data-patch>

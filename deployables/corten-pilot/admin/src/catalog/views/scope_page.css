@@ -71,7 +71,6 @@
   flex-wrap: wrap;
   gap: var(--space-1);
 }
-/* The inbox's summary stands in the page, which leaves the space under a part to it. */
 .banner-title {
   font-weight: 600;
 }

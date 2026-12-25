@@ -586,11 +586,11 @@ fn PartList<C: Render>(children: C) -> impl Render {
     html! { <div class={Parts}>{children}</div> }
 }
 
-/// A part that folds (\`ProgressiveDisclosure\`): its title, a summary, and what it holds.
+/// A part that folds: its title, a summary, and what it holds. `attention` marks one that somebody has to act on.
 #[component(css = ItemPage)]
-pub(super) fn Disclosure<'a, C: Render>(title: &'a str, summary: &'a str, tone: &'a str, open: bool, children: C) -> impl Render {
+pub(super) fn Disclosure<'a, C: Render>(title: &'a str, summary: &'a str, attention: bool, open: bool, children: C) -> impl Render {
     html! {
-        <details class={Fold} data-tone={tone} open={open}>
+        <details class={Fold} data-attention={attention} open={open}>
             <summary>
                 <span class={FoldTitle}>{title}</span>
                 <span class={Muted}>{summary}</span>
@@ -836,7 +836,6 @@ pub fn ContentsPart<'a>(
         t.item_product_containers_summary(containers.len()).to_string()
     };
     let add = at::Contents::of(id).href();
-    let tone = |any: bool, on: &'static str| if any { on } else { "neutral" };
     html! {
         <div id={ids::CONTENTS}>
             <ItemPage title={t.item_product_contents()}>
@@ -846,7 +845,7 @@ pub fn ContentsPart<'a>(
                 if changed {
                     <p class={Callout::WARNING} role="alert">{p.item_contents_changed()}</p>
                 }
-                <Disclosure title={t.item_contents()} summary={&summary} tone={tone(!lines.is_empty(), "info")} open={open}>
+                <Disclosure title={t.item_contents()} summary={&summary} attention={false} open={open}>
                     if editable && screen.contents.is_some() {
                         <form class={Opener} method="get" action={&add} data-patch>
                             <input type="hidden" name={VersionInput::FIELDS.expected_version} value={&version}>
@@ -865,7 +864,7 @@ pub fn ContentsPart<'a>(
                 <Disclosure
                     title={t.item_unresolved_provider_evidence()}
                     summary={&evidence}
-                    tone={tone(!unresolved.is_empty(), "warning")}
+                    attention={!unresolved.is_empty()}
                     open={open && !unresolved.is_empty()}
                 >
                     <LineTable
@@ -880,7 +879,7 @@ pub fn ContentsPart<'a>(
                 <Disclosure
                     title={t.item_included_in()}
                     summary={&contained_in}
-                    tone={tone(!containers.is_empty(), "info")}
+                    attention={false}
                     open={false}
                 >
                     if containers.is_empty() {
@@ -987,7 +986,7 @@ fn Tags<'a>(t: Cat, item: &'a ItemDetail, editable: bool, open: bool) -> impl Re
         if item.tags.is_empty() { t.item_no_tags().to_owned() } else { t.item_tags_summary(item.tags.len()).to_string() };
     html! {
         <ItemPage title={t.item_tags()}>
-            <Disclosure title={t.item_tags()} summary={&summary} tone="info" open={open}>
+            <Disclosure title={t.item_tags()} summary={&summary} attention={false} open={open}>
                 if editable {
                     <div><Trigger dialog={ids::TAGS_DIALOG} label={t.item_set_tags()} secondary={false} /></div>
                 }
@@ -1010,7 +1009,7 @@ fn ImageUrls<'a>(t: Cat, item: &'a ItemDetail, editable: bool, open: bool) -> im
     };
     html! {
         <ItemPage title={t.item_image_urls()}>
-            <Disclosure title={t.item_image_urls()} summary={&summary} tone="info" open={open}>
+            <Disclosure title={t.item_image_urls()} summary={&summary} attention={false} open={open}>
                 if editable {
                     <div><Trigger dialog={ids::URLS_DIALOG} label={t.item_set_image_urls()} secondary={false} /></div>
                 }
@@ -1044,7 +1043,7 @@ fn ImageFallback<'a>(
     let clear = at::FallbackClear { id }.href();
     html! {
         <ItemPage title={t.item_image_fallback()}>
-            <Disclosure title={t.item_image_fallback()} summary={&summary} tone="info" open={open}>
+            <Disclosure title={t.item_image_fallback()} summary={&summary} attention={false} open={open}>
                 if editable {
                     <div class={Buttons}>
                         <Trigger dialog={ids::FALLBACK_DIALOG} label={t.item_set_image_fallback()} secondary={false} />
@@ -1115,10 +1114,9 @@ fn References<'a>(
     };
     let unlink = if product { at::ProductRefUnlink { id }.href() } else { at::CatalogRefUnlink { id }.href() };
     let f = ReferenceInput::FIELDS;
-    let tone = if refs.is_empty() { "neutral" } else { "info" };
     html! {
         <ItemPage title={title}>
-            <Disclosure title={title} summary={&summary} tone={tone} open={open}>
+            <Disclosure title={title} summary={&summary} attention={false} open={open}>
                 if editable {
                     <div><Trigger dialog={dialog} label={link} secondary={false} /></div>
                 }
