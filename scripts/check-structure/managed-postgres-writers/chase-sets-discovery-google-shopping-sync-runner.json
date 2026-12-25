@@ -1,0 +1,15 @@
+{
+  "dir": "bounded-contexts/discovery/features/google-shopping-operations/api/sync-job-runner",
+  "holds": "The Discovery Google Shopping sync runner holds the reads of the feed rows due for a sync or a diagnostics refresh and the inserts of the job that follows and its event, and binds both scheduled jobs to the shared runner.",
+  "manifest": "bc0dcbedf9dc4a5a9f1c68d986e06c053e71c0671be82b136d34d91541f3061a",
+  "consumers": {
+    "examples/discovery_google_shopping_sync_runner_parity.rs": "3aa3ddd458e47dffef4e42709820da9ca272945a125372a121ddf5e2fd209c31",
+    "src/issues.rs": "d7039b1f3c4fff9654b8bfc82f788e34abda7cf32534238c1aeb85058b53ee53",
+    "src/lib.rs": "9d6bdc701097ba6ced524e1876a3b02aea71dd2dee2e3ba3c781fd90e4f3f123",
+    "src/postgres.rs": "ef57782818c33806b93e6724fdf07f244e491242daf8d643ce67a2c923a75b1e",
+    "src/progress.rs": "df9112e4f7eb2ff155c9a485d3e18499b172b0f16593097c3bd3f382bd704ed7",
+    "src/row_tests.rs": "f96ec062c1ebb1230528edf027670fae65af42e00d7079586a4619c20ac88d2c",
+    "src/rows.rs": "f6d9dd1479a6de085942990b3cf72f643fa6d83db8b2531a3461c4ab364666f3",
+    "src/tests.rs": "d632e47ecf0671717b2946e6cdf24b3a86eba4b88c9f5ce1621c6e7b367eb928"
+  }
+}
