@@ -7083,34 +7083,14 @@ cat "$GITHUB_OUTPUT"`,
     expect(representativeStep).not.toContain("continue-on-error");
     expect(representativeStep).not.toContain("|| true");
     expect(representativeStep).toContain("KUBECONFIG: ${{ runner.temp }}/chase-sets-staging.kubeconfig");
-    expect(representativeStep).toContain('[ -z "${KUBECONFIG:-}" ] || [ ! -s "$KUBECONFIG" ]');
     expect(representativeStep).toContain(
       "EXPECTED_RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}",
     );
     expect(representativeStep).toContain("EXPECTED_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}");
-    expect(representativeStep).toContain("app.kubernetes.io/component=platform-api");
-    expect(representativeStep).toContain('name == "platform-api" and .ready == true');
-    expect(representativeStep).toContain(".imageID | endswith($image_digest)");
-    expect(representativeStep).toContain('--namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"');
-    expect(representativeStep).toContain("--container platform-api");
-    expect(representativeStep).toContain("DEPLOYMENT_ENVIRONMENT=staging");
-    expect(representativeStep).toContain("REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS");
     expect(representativeStep).toContain("STAGING_CATALOG_PROJECTION_RECOVERY_TIMEOUT_MS || '1800000'");
-    expect(representativeStep).toContain(
-      'REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS="$REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS"',
-    );
-    expect(representativeStep).toContain("REPRESENTATIVE_COMMERCE_STATE_CONFIRM='seed staging commerce'");
-    expect(representativeStep).toContain(
-      "pnpm --filter @chase-sets/app-platform-api run representative-commerce-state:production",
-    );
-    expect(representativeStep).toContain("kubectl cp");
-    expect(representativeStep).toContain('test -s "$evidence_path"');
-    expect(representativeStep).toContain("representative-commerce-state.evidence/v2");
-    expect(representativeStep).toContain('.type == "representative-commerce-state.complete"');
-    expect(representativeStep).toContain('.environmentName == "staging"');
-    expect(representativeStep).toContain('representative-commerce-state"\n            ]');
-    expect(representativeStep).toContain("staging-representative-commerce-state-release-binding/v1");
-    expect(representativeStep).toContain("evidenceSha256: $evidenceSha256");
+    // staging-commerce-seed.test.mjs covers what the script does with these values.
+    expect(representativeStep).toContain('git archive "$GITHUB_SHA" scripts/staging-commerce-seed.mjs | tar -x');
+    expect(representativeStep).toContain('node "$seeder/scripts/staging-commerce-seed.mjs"');
     expect(uploadStep).toContain("if: always()");
     expect(uploadStep).toContain("steps.projection_convergence_gate.conclusion != 'skipped'");
     expect(uploadStep).toContain("artifacts/release-health/staging-representative-commerce-state");
@@ -7118,37 +7098,12 @@ cat "$GITHUB_OUTPUT"`,
 
     expect(deployStagingJob.indexOf(deployStep)).toBeLessThan(deployStagingJob.indexOf(representativeStep));
     expect(deployStagingJob.indexOf(representativeStep)).toBeLessThan(deployStagingJob.indexOf(buyNowStep));
-    expect(deployProductionJob).not.toContain("representative-commerce-state:production");
+    expect(deployProductionJob).not.toMatch(/representative-commerce-state:production|staging-commerce-seed/);
 
     const propagatesCommandFailure = (source) =>
       source.includes("set -euo pipefail") && !source.includes("continue-on-error") && !source.includes("|| true");
-    const threadsKubernetesCredential = (source) =>
-      source.includes("KUBECONFIG: ${{ runner.temp }}/chase-sets-staging.kubeconfig") &&
-      source.includes('[ -z "${KUBECONFIG:-}" ] || [ ! -s "$KUBECONFIG" ]');
-    const validatesEvidence = (source) =>
-      source.includes('test -s "$evidence_path"') &&
-      source.includes("representative-commerce-state.evidence/v2") &&
-      source.includes('.type == "representative-commerce-state.complete"') &&
-      source.includes('.environmentName == "staging"');
     expect(propagatesCommandFailure(representativeStep)).toBe(true);
     expect(propagatesCommandFailure(representativeStep.replace("set -euo pipefail", "set +e"))).toBe(false);
-    expect(threadsKubernetesCredential(representativeStep)).toBe(true);
-    expect(
-      threadsKubernetesCredential(
-        representativeStep.replace("KUBECONFIG: ${{ runner.temp }}/chase-sets-staging.kubeconfig", ""),
-      ),
-    ).toBe(false);
-    expect(validatesEvidence(representativeStep)).toBe(true);
-    expect(validatesEvidence(representativeStep.replace('test -s "$evidence_path"', "true"))).toBe(false);
-    expect(
-      validatesEvidence(representativeStep.replace("representative-commerce-state.evidence/v2", "malformed")),
-    ).toBe(false);
-    expect(deployProductionJob.includes("representative-commerce-state:production")).toBe(false);
-    expect(
-      `${deployProductionJob}\n pnpm --filter @chase-sets/app-platform-api run representative-commerce-state:production`.includes(
-        "representative-commerce-state:production",
-      ),
-    ).toBe(true);
   });
 
   it("checks rollback image availability without starting a builder", () => {
