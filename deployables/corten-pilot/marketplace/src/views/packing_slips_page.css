@@ -54,15 +54,6 @@
   font-size: 0.875rem;
   font-weight: 600;
 }
-.button,
-.print {
-  min-height: 2.75rem;
-}
-.button[data-tone="secondary"] {
-  border-color: var(--color-border-strong);
-  background: var(--color-surface);
-  color: var(--color-text);
-}
 
 .sheets {
   display: grid;
@@ -185,8 +176,7 @@
   }
   .actions,
   .chooser,
-  .chooser > *,
-  .actions > .button {
+  .chooser > * {
     width: 100%;
   }
   .sheets[data-format] .sheet {

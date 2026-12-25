@@ -180,10 +180,9 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, screen: &'a PaymentScreen) ->
                     if let Some(says) = says {
                         <p>{says}</p>
                     }
-                    <p class={Muted}>{t.payment_title(&payment.payment_id)}</p>
                 </div>
                 if !screen.guest {
-                    <a class={(Button, Secondary)} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
+                    <a class={outline()} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
                 }
             </header>
             <PhoneSummary title={t.payment_summary()} note={None} amount={&total}>
@@ -214,12 +213,12 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, screen: &'a PaymentScreen) ->
                         </div>
                         if screen.guest {
                             <form method="post" action={url::GuestPayment { id: &payment.payment_id, place: Default::default() }}>
-                                <button type="submit" class={Button} name={GuestForm::FIELDS.intent} value="retry-payment">
+                                <button type="submit" class={primary()} name={GuestForm::FIELDS.intent} value="retry-payment">
                                     {t.retry_payment()}
                                 </button>
                             </form>
                         } else {
-                            <p><a class={Button} href={&retry}>{t.retry_payment()}</a></p>
+                            <p><a class={primary()} href={&retry}>{t.retry_payment()}</a></p>
                         }
                     }
                     if let Some(deadline) = deadline {
@@ -234,7 +233,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, screen: &'a PaymentScreen) ->
                     // page cannot tell whether Auth can claim the order, so the link promises nothing.
                     if screen.guest && payment.status == "captured" {
                         <p>
-                            <a class={Button} href={url::GuestClaim { id: &payment.payment_id, place: claim_place(screen) }}>
+                            <a class={primary()} href={url::GuestClaim { id: &payment.payment_id, place: claim_place(screen) }}>
                                 {t.account_options()}
                             </a>
                         </p>
@@ -314,7 +313,7 @@ fn Summary<'a>(t: PaymentMsg, payment: &'a AccountPayment) -> impl Render {
                 }
                 if some(&payment.balance_credit_amount) {
                     <div>
-                        <dt>{t.wallet_balance()}</dt>
+                        <dt>{t.wallet_balance_used()}</dt>
                         <dd>{money(t, &payment.balance_credit_amount, currency)}</dd>
                     </div>
                 }
@@ -357,6 +356,14 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
     let parts = js::Parts { fields, skeleton, error, error_text, processing, status, until };
     let status_action = screen.status_action();
     let w = Watch::FIELDS;
+    // With wallet balance in the payment, Confirm payment charges the card or bank account only its
+    // part, so the bar beside the button says that amount and not the whole payment's.
+    let (bar_label, bar_amount) = if some(&payment.balance_credit_amount) && some(&payment.processor_amount) {
+        let method = if payment.payment_method_category.as_deref() == Some("bank-account") { t.bank_account() } else { t.card() };
+        (method, money(t, &payment.processor_amount, &payment.currency_code))
+    } else {
+        (t.total(), total.to_owned())
+    };
     html! {
         <section
             class={(Section, Entry, Surface { elevation: Elevation::Elevated })}
@@ -391,9 +398,10 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
                                 <input type="hidden" name={w.since} value={&payment.status}>
                                 <input type="hidden" ref={until} name={w.until} value="">
                             </form>
+                            // A phone has the bar's button, so this one is drawn from 48rem only.
                             <button
                                 type="button"
-                                class={(Button, Wide)}
+                                class={(primary(), Wide, InCard)}
                                 data-payment-confirm
                                 disabled
                                 on:click={js::confirm(scope, parts, t.the_secure_processor_could_not_complete(), t.stripe_is_still_loading(), t.confirming_payment(), t.processing_payment())}
@@ -402,12 +410,12 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
                             </button>
                             <div class={Bar} role="group" aria-label={t.payment_actions()}>
                                 <p class={BarTotal}>
-                                    <span class={Muted}>{t.total()}</span>
-                                    <span class={Strong}>{total}</span>
+                                    <span class={Muted}>{bar_label}</span>
+                                    <span class={Strong}>{&bar_amount}</span>
                                 </p>
                                 <button
                                     type="button"
-                                    class={(Button, Wide)}
+                                    class={(primary(), Wide)}
                                     data-payment-confirm
                                     disabled
                                     on:click={js::confirm(scope, parts, t.the_secure_processor_could_not_complete(), t.stripe_is_still_loading(), t.confirming_payment(), t.processing_payment())}
@@ -427,7 +435,7 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
                     if let Some(redirect) = &payment.processor_redirect_url {
                         <div class={Body}>
                             <p>{t.payment_is_ready_continue_to_the()}</p>
-                            <p><a class={(Button, Wide)} href={redirect.as_str()}>{t.continue_to_secure_checkout()}</a></p>
+                            <p><a class={(primary(), Wide)} href={redirect.as_str()}>{t.continue_to_secure_checkout()}</a></p>
                         </div>
                     } else {
                         <p class={Muted}>{t.secure_payment_confirmation_is_not_configured()}</p>
@@ -526,7 +534,7 @@ fn Purchase<'a>(t: PaymentMsg, p: Pilot, order: &'a PaymentOrder, currency: &'a 
             </div>
             if !guest {
                 <p>
-                    <a class={(Button, Secondary)} href={url::Purchase { id: &order.order_id, after: Default::default() }}>
+                    <a class={outline()} href={url::Purchase { id: &order.order_id, after: Default::default() }}>
                         {t.open_purchase()}
                     </a>
                 </p>

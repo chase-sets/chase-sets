@@ -8,7 +8,10 @@
 //! `dialog::modalClosedBy` makes the sheet modal and sends Escape to the close link's address, so
 //! the address says what is open.
 use corten::prelude::*;
-use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
+use platform::{
+    buttons::{destructive, outline, primary},
+    ui::table::{CellLabel, Table as KitTable, TableLayout},
+};
 use serde_json::Value;
 
 use super::{
@@ -397,16 +400,16 @@ fn Repairs<'a>(
                 <div class={Repairs}>
                     <form method="post" action={&cancel}>
                         <input type="hidden" name={cancel_fields.operation_id} value={&o.operation_id}>
-                        <button type="submit" class={Secondary}>{t.projections_cancel()}</button>
+                        <button type="submit" class={outline()}>{t.projections_cancel()}</button>
                     </form>
                 </div>
             }
             Record::Group(g) if rebuild => {
                 <div class={Repairs}>
-                    <button type="button" class={Secondary} command="show-modal" commandfor={RebuildGroupId}>
+                    <button type="button" class={outline()} command="show-modal" commandfor={RebuildGroupId}>
                         {t.projections_rebuild()}
                     </button>
-                    <button type="button" class={Secondary} command="show-modal" commandfor={RebuildContextId}>
+                    <button type="button" class={outline()} command="show-modal" commandfor={RebuildContextId}>
                         {t.projections_rebuild_context()}
                     </button>
                 </div>
@@ -420,10 +423,10 @@ fn Repairs<'a>(
                         <input type="hidden" name={group_fields.context_name} value={&g.target_context_name}>
                         <input type="hidden" name={group_fields.projection_name} value={&g.projection_name}>
                         <div class={Footer}>
-                            <button type="button" class={Secondary} command="close" commandfor={RebuildGroupId}>
+                            <button type="button" class={outline()} command="close" commandfor={RebuildGroupId}>
                                 {t.projections_cancel()}
                             </button>
-                            <button type="submit" class={Danger}>{t.projections_confirm_rebuild()}</button>
+                            <button type="submit" class={destructive()}>{t.projections_confirm_rebuild()}</button>
                         </div>
                     </form>
                 </dialog>
@@ -434,10 +437,10 @@ fn Repairs<'a>(
                     <form method="post" action={&rebuild_context}>
                         <input type="hidden" name={context_fields.context_name} value={&g.target_context_name}>
                         <div class={Footer}>
-                            <button type="button" class={Secondary} command="close" commandfor={RebuildContextId}>
+                            <button type="button" class={outline()} command="close" commandfor={RebuildContextId}>
                                 {t.projections_cancel()}
                             </button>
-                            <button type="submit" class={Danger}>{t.projections_confirm_rebuild_context()}</button>
+                            <button type="submit" class={destructive()}>{t.projections_confirm_rebuild_context()}</button>
                         </div>
                     </form>
                 </dialog>
@@ -447,7 +450,7 @@ fn Repairs<'a>(
                     <form method="post" action={&retry}>
                         <input type="hidden" name={retry_fields.projection_key} value={*projection_key}>
                         <input type="hidden" name={retry_fields.stream_id} value={&stream.stream_id}>
-                        <button type="submit">{t.projections_retry()}</button>
+                        <button type="submit" class={primary()}>{t.projections_retry()}</button>
                     </form>
                 </div>
             }
@@ -456,7 +459,7 @@ fn Repairs<'a>(
                     <form method="post" action={&retry}>
                         <input type="hidden" name={retry_fields.projection_key} value={*projection_key}>
                         <input type="hidden" name={retry_fields.stream_id} value={&stream.stream_id}>
-                        <button type="submit">{t.projections_retry()}</button>
+                        <button type="submit" class={primary()}>{t.projections_retry()}</button>
                     </form>
                 </div>
             }

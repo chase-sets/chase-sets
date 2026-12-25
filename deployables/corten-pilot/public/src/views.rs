@@ -2,7 +2,7 @@
 //! the element defaults and the fonts.
 use corten::{Component, prelude::*};
 use corten_ui::{Toast, Toaster};
-use platform::{chart::TimeSeries, surface::Surface, theme, ui::toasts::Toasts};
+use platform::{buttons::primary, chart::TimeSeries, surface::Surface, theme, ui::toasts::Toasts};
 
 use crate::{app::url, text::MarketMsg};
 
@@ -37,6 +37,7 @@ pub use welcome_page::{WaveStatus, WelcomePage};
 /// stylesheet is small (README decision 79). The welcome page is where Join lands, so most of
 /// the home page's visitors who act open it next. The kit's `VisuallyHidden` is the market chart's
 /// summary, its `Segmented` the hero's role choice, and its `Progress` the welcome page's referral bar.
+/// Its `Button` is on every page but the policies', the error page's too, so it is here and before the pages' own sheets.
 pub const COMPONENTS: &[Component] = &[
     theme::TOKENS,
     platform::numeric_value::NumericValue,
@@ -46,6 +47,7 @@ pub const COMPONENTS: &[Component] = &[
     theme::BrandFoilText,
     platform::brand_mark::BrandMark,
     platform::ui::icon::Icon,
+    platform::ui::button::Button,
     platform::ui::orientation::OrientationRail,
     platform::ui::motion::Motion,
     platform::ui::motion::page::COMPONENT,
@@ -72,7 +74,7 @@ pub const HELP: &[Component] = &[HelpHub];
 pub const COMPARE: &[Component] = &[ComparePage];
 
 /// The market pages' components (`/market`): the page, its chart and the kit's Stats.
-pub const MARKET: &[Component] = &[MarketPage, TimeSeries, platform::ui::stats::Stats, platform::ui::button::Button];
+pub const MARKET: &[Component] = &[MarketPage, TimeSeries, platform::ui::stats::Stats];
 
 /// Browser chrome accepts concrete colors, not CSS variables. Media queries keep System live.
 #[component]
@@ -257,7 +259,7 @@ fn NotFound<'a>(t: MarketMsg, title: &'a str, text: &'a str, detail: Option<&'a 
                     <pre class={Detail}>{detail}</pre>
                 }
                 <p class={Cue}>{t.root_error_trust_cue()}</p>
-                <a class={Button} href={home}>{t.root_go_home()}</a>
+                <a class={primary()} href={home}>{t.root_go_home()}</a>
             </div>
         </div>
     }

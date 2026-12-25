@@ -11,6 +11,7 @@
 use corten::prelude::*;
 use platform::{
     auth::{PASSKEY_LABEL, passkey},
+    buttons::{outline, primary},
     ui::badge::{Badge, BadgeEmphasis, BadgeTone},
 };
 
@@ -54,7 +55,7 @@ pub fn GuestClaimPage<'a>(t: PaymentMsg, p: Pilot, screen: &'a ClaimScreen) -> i
                             <p>
                                 {if screen.paid { p.guest_claim_unavailable() } else { t.you_can_save_this_order_after_payment() }}
                             </p>
-                            <p><a class={(Button, Secondary)} href={&payment}>{p.guest_back_to_payment()}</a></p>
+                            <p><a class={outline()} href={&payment}>{p.guest_back_to_payment()}</a></p>
                         </div>
                     </section>
                 }
@@ -119,14 +120,14 @@ fn Prompt<'a>(t: PaymentMsg, id: &'a str, claim: &'a Claim, error: Option<&'a st
                         <p class={Strong}>{t.passkey_unavailable()}</p>
                         <p>{t.passkey_registration_failed()}</p>
                     </div>
-                    <button ref={button} class={Button} type="submit">{t.save_with_passkey()}</button>
+                    <button ref={button} class={primary()} type="submit">{t.save_with_passkey()}</button>
                 </form>
                 <hr class={Divider}>
                 <form class={Form} method="post" action={&action}>
                     <input type="hidden" name={f.intent} value="claim-link-request">
                     <input type="hidden" name={f.display_name} value={&claim.display_name}>
                     <p class={Muted}>{t.send_a_claim_link_to(&claim.contact_email)}</p>
-                    <button class={(Button, Secondary)} type="submit">{t.email_me_a_claim_link()}</button>
+                    <button class={outline()} type="submit">{t.email_me_a_claim_link()}</button>
                 </form>
                 if let Some(sent) = &claim.link_sent {
                     <div class={Banner} role="status">
@@ -142,7 +143,7 @@ fn Prompt<'a>(t: PaymentMsg, id: &'a str, claim: &'a Claim, error: Option<&'a st
                             <span class={Label}>{t.claim_token()}</span>
                             <input class={Input} type="text" name={f.token} autocomplete="off" required value={token}>
                         </label>
-                        <button class={Button} type="submit">{t.verify_email_and_save_order()}</button>
+                        <button class={primary()} type="submit">{t.verify_email_and_save_order()}</button>
                     </form>
                 }
                 <details class={Fold}>

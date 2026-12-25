@@ -8,7 +8,10 @@
 //! the Discord share's copied message and the analytics events.
 use corten::prelude::*;
 use corten_ui::{Copied, CopyButton};
-use platform::ui::progress::{Progress as KitProgress, ProgressSize, ProgressTone};
+use platform::{
+    buttons::{outline, primary},
+    ui::progress::{Progress as KitProgress, ProgressSize, ProgressTone},
+};
 
 use super::home_page::handlers;
 use crate::{
@@ -65,7 +68,7 @@ pub fn WelcomePage<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<S
                     <li>{t.welcome_what_next_point_email()}</li>
                     <li>{t.welcome_what_next_point_discord()}</li>
                 </ul>
-                <p><a class={(Button, Secondary, Small)} href={url::Founders}>{t.nav_founders_terms()}</a></p>
+                <p><a class={outline()} href={url::Founders}>{t.nav_founders_terms()}</a></p>
             </section>
             <section class={Section} aria-labelledby="welcome-referral">
                 <div class={SectionHead}>
@@ -103,7 +106,7 @@ pub fn WelcomePage<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<S
                                 text={WelcomeReferralLinkId}
                                 label={t.welcome_referral_copy_action()}
                                 copied={t.welcome_referral_copied_action()}
-                                class={CopyLink}
+                                class={outline()}
                             />
                         </div>
                         <div class={Progress}>
@@ -138,7 +141,7 @@ pub fn WelcomePage<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<S
                         <h3 class={CardTitle}>{t.welcome_referral_share_title()}</h3>
                         <div class={Actions}>
                             <a
-                                class={(Button, Secondary)}
+                                class={outline()}
                                 href={&x}
                                 target="_blank"
                                 rel="noopener noreferrer"
@@ -149,7 +152,7 @@ pub fn WelcomePage<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<S
                             </a>
                             if let Some(discord) = &screen.discord {
                                 <a
-                                    class={(Button, Secondary)}
+                                    class={outline()}
                                     href={discord}
                                     target="_blank"
                                     rel="noopener noreferrer"
@@ -164,7 +167,7 @@ pub fn WelcomePage<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<S
                     </div>
                 </div>
             </section>
-            <p><a class={(Button, Secondary)} href={url::files::Home}>{t.welcome_back_home()}</a></p>
+            <p><a class={outline()} href={url::files::Home}>{t.welcome_back_home()}</a></p>
         </div>
     }
 }
@@ -211,7 +214,7 @@ fn WaveForm<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<Saved>) 
                     </label>
                 </div>
                 <div class={Actions}>
-                    <button class={(Button, Primary)} type="submit" name="field" value="all" data-wave-save>
+                    <button class={primary()} type="submit" name="field" value="all" data-wave-save>
                         {p.welcome_save()}
                     </button>
                     <button type="submit" name="field" value="games" hidden data-wave-field="games"></button>
