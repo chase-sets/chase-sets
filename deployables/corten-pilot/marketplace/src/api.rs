@@ -9729,6 +9729,8 @@ pub struct SupportRequest {
     pub escalation_reason: Option<String>,
     /// Whether a remedy runs: the page reads only that there is one.
     pub remedy: Option<serde_json::Value>,
+    #[serde(rename = "returnEnding")]
+    pub return_ending: Option<ReturnEnding>,
     /// `RemedyCasePresentation`: `decision-pending`, `remedy-in-progress`, ...
     pub case_presentation: String,
     pub evidence: Vec<SupportEvidence>,
@@ -9982,6 +9984,8 @@ pub struct SupportCaseRow {
     pub seller_condition_attestation_due_at: Option<String>,
     pub checklist: Vec<SupportChecklistItem>,
     pub return_shipping: Option<ReturnShipping>,
+    #[serde(rename = "returnEnding")]
+    pub return_ending: Option<ReturnEnding>,
 }
 
 /// Where a case's remedy stands for the list's side (`CustomerRemedyState`).
@@ -10013,6 +10017,8 @@ pub enum RemedyState {
     RefundFailure,
     #[serde(rename = "manual-review")]
     ManualReview,
+    #[serde(rename = "return-ended")]
+    ReturnEnded,
     #[default]
     #[serde(rename = "resolution-in-progress", other)]
     InProgress,
@@ -10055,6 +10061,27 @@ pub struct ReturnShipping {
     pub label_document_url: Option<String>,
     pub postage_amount_cents: Option<i64>,
     pub postage_currency: Option<String>,
+}
+
+/// A return the refund waited for that ended without the item (`SupportReturnEnding`).
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReturnEnding {
+    /// `label-failed`, `no-label`, `not-shipped` or `cancelled`.
+    pub reason: String,
+    pub ship_by_deadline_at: String,
+    /// What the buyer can still do; none for the seller.
+    pub next_step: Option<ReturnNextStep>,
+}
+
+/// The one thing left for the buyer of an ended return (`SupportReturnEndingNextStep`).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", rename_all_fields = "camelCase")]
+pub enum ReturnNextStep {
+    WaitForSupport,
+    NewerRequest { support_request_id: String, display_reference: String },
+    ReportAgain { flow_type: String, report_by: Option<String> },
+    AskSupport { flow_type: String },
 }
 
 /// Which of the account's cases a list reads.

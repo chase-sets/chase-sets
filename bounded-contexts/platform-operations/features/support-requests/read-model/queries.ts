@@ -15,6 +15,7 @@ import {
 } from "../domain/responsibility";
 import type { RemedyCasePresentation, RemedyExecution } from "../domain/remedy";
 import { remedyApprovalExpired, type RemedyApprovalWorkflow } from "../domain/remedy-approval";
+import { projectSupportReturnEnding, type SupportOperationsReturnEnding } from "../domain/return-ending";
 import {
   supportRequestDetailForParty,
   supportRequestForParty,
@@ -25,9 +26,13 @@ import {
 
 export type CustomerSupportRequestListRow = SupportRequestPartyRow & Readonly<{ nextDeadline: string | null }>;
 
-function customerListRow(row: SupportRequestListRow, role: SupportParty): CustomerSupportRequestListRow {
+function customerListRow(
+  row: SupportRequestListRow,
+  role: SupportParty,
+  now = new Date().toISOString(),
+): CustomerSupportRequestListRow {
   return {
-    ...supportRequestForParty(row, role),
+    ...supportRequestForParty(row, role, now),
     nextDeadline: row.seller_response_due_at ?? row.support_review_due_at ?? row.seller_condition_attestation_due_at,
   };
 }
@@ -83,6 +88,10 @@ export type SupportRequestListRow = Readonly<{
     failure_reason: string | null;
     ship_by_deadline_at: string;
     return_by_deadline_at: string;
+    /** When the order arrived; bounds how long the buyer can report the problem again. */
+    order_delivered_at: string | null;
+    /** The request that took over for this order, if there is one. */
+    newer_request: Readonly<{ support_request_id: string; display_reference: string }> | null;
   }> | null;
   /**
    * A case genuinely needs human adjudication: a party challenged with
@@ -112,7 +121,7 @@ export type SupportOperationsRequestListRow = SupportRequestListRow &
   Readonly<{ operatorPolicy: Pick<SupportOperatorPolicy, "deadlineAt"> }>;
 
 export type SupportOperationsRequestDetailRow = SupportRequestDetailRow &
-  Readonly<{ operatorPolicy: SupportOperatorPolicy }>;
+  Readonly<{ operatorPolicy: SupportOperatorPolicy; returnEnding: SupportOperationsReturnEnding | null }>;
 
 type OperatorPolicySource = Pick<
   SupportRequestListRow,
@@ -203,6 +212,44 @@ const contestedCaseSql = `(
     OR offers @> '[{"status":"declined"}]'::jsonb
   )`;
 
+/**
+ * The case's return, with what decides the buyer's next step if it ended: when the order arrived, and the
+ * request that took over for this order, which the buyer opened later or which is still open. One that ended
+ * with no refund, return or replacement took over nothing.
+ */
+const returnShippingSql = `(SELECT jsonb_build_object(
+        'return_shipment_id', source.return_shipment_id,
+        'status', source.status,
+        'label_status', source.label_status,
+        'cost_payer', source.cost_payer,
+        'tracking_identifier', source.tracking_identifier,
+        'label_document_url', source.label_document_url,
+        'postage_amount_cents', source.postage_amount_cents,
+        'postage_currency', source.postage_currency,
+        'failure_reason', source.failure_reason,
+        'ship_by_deadline_at', source.ship_by_deadline_at::text,
+        'return_by_deadline_at', source.return_by_deadline_at::text,
+        'order_delivered_at', (
+          SELECT MAX(shipment.delivered_at)::text
+          FROM support_shipment_sources shipment
+          WHERE shipment.order_id = support_request_pages.order_id),
+        'newer_request', (
+          SELECT jsonb_build_object(
+            'support_request_id', newer.support_request_id,
+            'display_reference', newer.display_reference)
+          FROM support_request_pages AS newer
+          WHERE newer.order_id = support_request_pages.order_id
+            AND newer.support_request_id <> support_request_pages.support_request_id
+            AND newer.opened_at > support_request_pages.opened_at
+            AND newer.status <> 'cancelled'
+            AND (newer.status NOT IN ('resolved', 'closed')
+              OR (newer.opened_by_role = 'buyer'
+                AND COALESCE(newer.resolution->>'resolutionType', '') NOT IN ('no-action', 'support-reviewed')))
+          ORDER BY newer.opened_at DESC, newer.support_request_id DESC
+          LIMIT 1)
+      ) FROM support_return_label_sources source
+      WHERE source.support_request_id = support_request_pages.support_request_id)`;
+
 const listSelect = `
   SELECT
     support_request_id,
@@ -247,20 +294,7 @@ const listSelect = `
     ,closure_blocking_reasons
     ,next_remedy_action
     ,remedy_repair_guidance
-    ,(SELECT jsonb_build_object(
-        'return_shipment_id', source.return_shipment_id,
-        'status', source.status,
-        'label_status', source.label_status,
-        'cost_payer', source.cost_payer,
-        'tracking_identifier', source.tracking_identifier,
-        'label_document_url', source.label_document_url,
-        'postage_amount_cents', source.postage_amount_cents,
-        'postage_currency', source.postage_currency,
-        'failure_reason', source.failure_reason,
-        'ship_by_deadline_at', source.ship_by_deadline_at::text,
-        'return_by_deadline_at', source.return_by_deadline_at::text
-      ) FROM support_return_label_sources source
-      WHERE source.support_request_id = support_request_pages.support_request_id) AS return_shipping
+    ,${returnShippingSql} AS return_shipping
     ,${contestedCaseSql} AS contested
   FROM support_request_pages
 `;
@@ -312,20 +346,7 @@ const detailSelect = `
     ,closure_blocking_reasons
     ,next_remedy_action
     ,remedy_repair_guidance
-    ,(SELECT jsonb_build_object(
-        'return_shipment_id', source.return_shipment_id,
-        'status', source.status,
-        'label_status', source.label_status,
-        'cost_payer', source.cost_payer,
-        'tracking_identifier', source.tracking_identifier,
-        'label_document_url', source.label_document_url,
-        'postage_amount_cents', source.postage_amount_cents,
-        'postage_currency', source.postage_currency,
-        'failure_reason', source.failure_reason,
-        'ship_by_deadline_at', source.ship_by_deadline_at::text,
-        'return_by_deadline_at', source.return_by_deadline_at::text
-      ) FROM support_return_label_sources source
-      WHERE source.support_request_id = support_request_pages.support_request_id) AS return_shipping
+    ,${returnShippingSql} AS return_shipping
     ,${contestedCaseSql} AS contested
   FROM support_request_pages
 `;
@@ -402,7 +423,7 @@ function withBuyerReturnLabel<T extends SupportRequestListRow>(row: T): T {
 
 export async function listBuyerSupportRequests(
   db: PgQueryable,
-  params: Readonly<{ buyerAccountId: string; limit?: number; offset?: number }>,
+  params: Readonly<{ buyerAccountId: string; limit?: number; offset?: number; now?: string }>,
 ): Promise<{ items: CustomerSupportRequestListRow[]; total: number }> {
   const { limit, offset } = normalizePageParams(params);
   const [countResult, itemsResult] = await Promise.all([
@@ -422,14 +443,14 @@ export async function listBuyerSupportRequests(
   ]);
 
   return {
-    items: itemsResult.rows.map((row) => customerListRow(withBuyerReturnLabel(customerRow(row)), "buyer")),
+    items: itemsResult.rows.map((row) => customerListRow(withBuyerReturnLabel(customerRow(row)), "buyer", params.now)),
     total: Number(countResult.rows[0]?.count ?? 0),
   };
 }
 
 export async function listSellerSupportRequests(
   db: PgQueryable,
-  params: Readonly<{ sellerAccountId: string; limit?: number; offset?: number }>,
+  params: Readonly<{ sellerAccountId: string; limit?: number; offset?: number; now?: string }>,
 ): Promise<{ items: CustomerSupportRequestListRow[]; total: number }> {
   const { limit, offset } = normalizePageParams(params);
   const [countResult, itemsResult] = await Promise.all([
@@ -449,7 +470,9 @@ export async function listSellerSupportRequests(
   ]);
 
   return {
-    items: itemsResult.rows.map((row) => customerListRow(withoutBuyerReturnLabel(customerRow(row)), "seller")),
+    items: itemsResult.rows.map((row) =>
+      customerListRow(withoutBuyerReturnLabel(customerRow(row)), "seller", params.now),
+    ),
     total: Number(countResult.rows[0]?.count ?? 0),
   };
 }
@@ -664,13 +687,14 @@ export async function getAccountSupportRequest(
   db: PgQueryable,
   supportRequestId: string,
   accountId: string,
+  now = new Date().toISOString(),
 ): Promise<SupportRequestPartyDetailRow | null> {
   const row = await findAccountSupportRequestRecord(db, supportRequestId, accountId);
   if (!row) return null;
   const visible = withoutUnusedLabel(row);
   return visible.seller_account_id === accountId && visible.buyer_account_id !== accountId
-    ? supportRequestDetailForParty(withoutBuyerReturnLabel(visible), "seller")
-    : supportRequestDetailForParty(withBuyerReturnLabel(visible), "buyer");
+    ? supportRequestDetailForParty(withoutBuyerReturnLabel(visible), "seller", now)
+    : supportRequestDetailForParty(withBuyerReturnLabel(visible), "buyer", now);
 }
 
 export async function getSupportOperationsRequest(
@@ -690,6 +714,7 @@ export async function getSupportOperationsRequest(
   return {
     ...compatible,
     operatorPolicy: projectSupportOperatorPolicy(compatible, now),
+    returnEnding: projectSupportReturnEnding(compatible, now),
   };
 }
 

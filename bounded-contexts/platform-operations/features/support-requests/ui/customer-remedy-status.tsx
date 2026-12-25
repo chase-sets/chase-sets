@@ -11,8 +11,8 @@ type CustomerRemedyStatusView = Readonly<{
   outcome: string;
   coverageExplanation: string | null;
   faultExplanation: string | null;
-  returnInstructions: string;
-  refundTiming: string;
+  returnInstructions: string | null;
+  refundTiming: string | null;
   nextAction: string | null;
   terminal: boolean;
 }>;
@@ -82,6 +82,11 @@ function statePresentation(state: CustomerRemedyState): Pick<CustomerRemedyStatu
     case "manual-review":
       return {
         title: t("support.features.supportRequests.ui.customerRemedyStatus.state.manualReview"),
+        tone: "warning",
+      };
+    case "return-ended":
+      return {
+        title: t("support.features.supportRequests.ui.customerRemedyStatus.state.returnEnded"),
         tone: "warning",
       };
     case "resolution-in-progress":
@@ -192,6 +197,9 @@ function nextActionCopy(action: CustomerRemedyStatusProjection["nextAction"]) {
 export function CustomerRemedyStatus({ request }: Readonly<{ request: CustomerSupportRequestListItem }>) {
   const status = request.customerRemedyStatus;
   if (!status) return null;
+  // Once the return ended nothing moves any more, unless a refund is proposed that asks for no return.
+  const returnOver =
+    status.state === "return-ended" || (request.returnEnding !== null && status.returnDirective !== "no-return");
   const view: CustomerRemedyStatusView = {
     state: status.state,
     ...statePresentation(status.state),
@@ -201,8 +209,8 @@ export function CustomerRemedyStatus({ request }: Readonly<{ request: CustomerSu
     faultExplanation: status.noFaultFinding
       ? t("support.features.supportRequests.ui.customerRemedyStatus.coverage.noFaultFinding")
       : null,
-    returnInstructions: returnCopy(status),
-    refundTiming: refundTimingCopy(status),
+    returnInstructions: returnOver ? null : returnCopy(status),
+    refundTiming: returnOver ? null : refundTimingCopy(status),
     nextAction: nextActionCopy(status.nextAction),
   };
 
@@ -218,12 +226,16 @@ export function CustomerRemedyStatus({ request }: Readonly<{ request: CustomerSu
           {view.faultExplanation}
         </Text>
       ) : null}
-      <Text size="sm" tone="secondary">
-        {view.returnInstructions}
-      </Text>
-      <Text size="sm" tone="secondary">
-        {view.refundTiming}
-      </Text>
+      {view.returnInstructions ? (
+        <Text size="sm" tone="secondary">
+          {view.returnInstructions}
+        </Text>
+      ) : null}
+      {view.refundTiming ? (
+        <Text size="sm" tone="secondary">
+          {view.refundTiming}
+        </Text>
+      ) : null}
       {!view.terminal && view.nextAction ? (
         <Surface tone="muted" elevation="tinted" data-elevation-role="furniture">
           <Stack gap={1}>

@@ -570,7 +570,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "case_reader" => return party("usr_cr", "acc_case_buyer", &["support.view"]),
             "case_stranger" => return party("usr_cx", "acc_case_other", &["support.view", "support.manage"]),
             // The buyer, while the case lists cannot be read.
-            "case_unread" => return party("usr_cb", "acc_case_buyer", &["support.view", "support.manage"]),
+            "case_unread" | "case_ended" => return party("usr_cb", "acc_case_buyer", &["support.view", "support.manage"]),
+            "case_ended_seller" => return party("usr_cs", "acc_case_seller", &["support.view", "support.manage"]),
             _ => {}
         }
     }
@@ -4507,6 +4508,11 @@ async fn times_are_written_in_the_zone_the_browser_says() {
         ("/account/sales/ord_open", "merchant", "They have until Oct 25, 2026, 10:10 AM CDT."),
         ("/account/purchases/ord_paid", "shopper", "Paid Oct 25, 2026, 9:12 AM CDT"),
         (SUPPORT_CASE, "case_seller", "Dec 31, 2098, 6:00 PM CST"),
+        // A return that ended: when to send it by, and when to report again by.
+        ("/account/support/sup_unsent", "case_ended", "scan your package by Jan 19, 2099, 6:00 PM CST"),
+        ("/account/support/sup_unsent", "case_ended_seller", "scan the buyer&#39;s package by Jan 19, 2099, 6:00 PM CST"),
+        ("/account/support/sup_failed", "case_ended", "report the problem again until Feb 2, 2099, 6:00 PM CST"),
+        (SUPPORT_LIST, "case_ended", "report the problem again until Feb 2, 2099, 6:00 PM CST"),
     ] {
         let (status, _, html) = pilot.send(get_in(path, session, "America/Chicago")).await;
         let shown = text(&html);
@@ -25511,6 +25517,9 @@ fn support_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, b
     let lost = |attempt: &str| [APPLIED_BEFORE, NO_RECORD, CHECK_DOWN].contains(&attempt);
     let attempt = headers.get("idempotency-key").and_then(|v| v.to_str().ok()).unwrap_or_default();
     Some(match (method.as_str(), path) {
+        ("GET", id) if ended_return(id, session == "case_ended").is_some() => {
+            Json(ended_return(id, session == "case_ended").unwrap()).into_response()
+        }
         ("GET", "sup_1" | "sup_offer") => {
             let seller = session == "case_seller";
             let offer = path == "sup_offer";
@@ -25912,6 +25921,8 @@ fn support_list_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
         ] }))
         .into_response(),
         ("GET", "purchases" | "sales") if session == "case_unread" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        ("GET", "purchases") if session == "case_ended" => ended_returns(true),
+        ("GET", "sales") if session == "case_ended_seller" => ended_returns(false),
         ("GET", "purchases") if session == "case_buyer" => Json(json!({ "items": [support_row("buyer")], "total": 1, "count": 1 })).into_response(),
         ("GET", "sales") if session == "case_seller" => {
             // Its return ended before it had a label.
@@ -25987,6 +25998,62 @@ fn support_row(side: &str) -> Value {
         "return_shipping": { "return_shipment_id": "rsh_1", "status": "label-created", "label_status": "ready", "cost_payer": "seller",
             "tracking_identifier": "9400TEST", "label_document_url": "/labels/rsh_1.pdf", "postage_amount_cents": 550, "postage_currency": "USD" },
     })
+}
+
+/// The cases whose return ended without the item: each way it can end, with each next step the API answers.
+const ENDED_RETURNS: [&str; 6] = ["sup_failed", "sup_late", "sup_unsent", "sup_called_off", "sup_reviewed", "sup_replaced"];
+
+/// One of them as its buyer or seller reads it, in the list and on its page.
+fn ended_return(id: &str, buyer: bool) -> Option<Value> {
+    let again = |by: Value| json!({ "kind": "report-again", "flowType": "product-damaged", "reportBy": by });
+    let (reason, status, label, next) = match id {
+        "sup_failed" => ("label-failed", "requested", "failed", again(json!("2099-02-03T00:00:00.000Z"))),
+        "sup_late" => ("no-label", "expired", "failed", again(Value::Null)),
+        "sup_unsent" => ("not-shipped", "expired", "voided", json!({ "kind": "ask-support", "flowType": "refund-status" })),
+        "sup_called_off" => ("cancelled", "cancelled", "pending", json!({ "kind": "ask-support", "flowType": "refund-status" })),
+        "sup_reviewed" => ("no-label", "expired", "pending", json!({ "kind": "wait-for-support" })),
+        "sup_replaced" => (
+            "no-label",
+            "expired",
+            "pending",
+            json!({ "kind": "newer-request", "supportRequestId": "sup_new", "displayReference": "SUP-9001" }),
+        ),
+        _ => return None,
+    };
+    let mut row = support_row(if buyer { "buyer" } else { "seller" });
+    row["support_request_id"] = json!(id);
+    row["status"] = json!("resolved");
+    row["customerRemedyStatus"] = Value::Null;
+    row["remedy"] = Value::Null;
+    row["buyer_account_id"] = json!("acc_case_buyer");
+    row["seller_account_id"] = json!("acc_case_seller");
+    row["resolution"] = json!({ "resolutionType": "return-for-refund", "summary": "Return it for a refund.", "refundAmount": "25.00",
+        "resolvedAt": "2026-10-28T10:00:00.000Z", "resolvedByRole": "support" });
+    row["return_shipping"]["status"] = json!(status);
+    row["return_shipping"]["label_status"] = json!(label);
+    row["returnEnding"] = json!({ "reason": reason, "shipByDeadlineAt": "2099-01-20 00:00:00+00",
+        "nextStep": if buyer { next } else { Value::Null } });
+    // A refund was approved for the first and waits for the return; one is proposed for the second.
+    let approved = id == "sup_unsent";
+    if approved || id == "sup_reviewed" {
+        let status = &mut support_row(if buyer { "buyer" } else { "seller" })["customerRemedyStatus"];
+        status["state"] = json!(if approved { "return-ended" } else { "proposed-under-review" });
+        status["nextAction"] = if approved { Value::Null } else { json!("none") };
+        if !approved {
+            status["outcome"] = json!("underReview");
+        }
+        row["customerRemedyStatus"] = status.take();
+    }
+    if approved {
+        row["remedy"] = json!({ "status": "in-progress" });
+        row["case_presentation"] = json!("remedy-in-progress");
+    }
+    Some(row)
+}
+
+fn ended_returns(buyer: bool) -> Response {
+    let items: Vec<Value> = ENDED_RETURNS.iter().filter_map(|id| ended_return(id, buyer)).collect();
+    Json(json!({ "total": items.len(), "count": items.len(), "items": items })).into_response()
 }
 
 /// The intake's calls sent: method and path (with its query), and body.
@@ -26075,6 +26142,104 @@ async fn the_support_page_lists_each_sides_cases_with_their_remedy_and_the_flows
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Some of your cases could not load.") && html.contains(">Load support again</a>"), "{html}");
     assert!(!html.contains("No support cases"), "{html}");
+}
+
+/// What each ended return tells its buyer and its seller: why it ended, then the buyer's next step and its link.
+const ENDED_RETURN_WORDS: [(&str, &str, &str, &str, &str); 6] = [
+    (
+        "sup_failed",
+        "We couldn&#39;t create your return label.",
+        "We couldn&#39;t create a return label, so the buyer has no label to send the item back with.",
+        "You can report the problem again until Feb 3, 2099",
+        r#"href="/account/support?orderId=ord_case&amp;flow=product-damaged""#,
+    ),
+    (
+        "sup_late",
+        "We couldn&#39;t create your return label in time, so the return ended.",
+        "The return ended before it had a label.",
+        "You can report the problem again.",
+        r#"href="/account/support?orderId=ord_case&amp;flow=product-damaged""#,
+    ),
+    (
+        "sup_unsent",
+        "The carrier didn&#39;t scan your package by Jan 20, 2099",
+        "The carrier didn&#39;t scan the buyer&#39;s package by Jan 20, 2099",
+        "Support can check what happened to your refund.",
+        r#"href="/account/support?orderId=ord_case&amp;flow=refund-status""#,
+    ),
+    (
+        "sup_called_off",
+        "Your return was cancelled. If you have a return label, don&#39;t use it.",
+        "The return was cancelled.",
+        "Support can check what happened to your refund.",
+        r#"href="/account/support?orderId=ord_case&amp;flow=refund-status""#,
+    ),
+    (
+        "sup_reviewed",
+        "We couldn&#39;t create your return label in time, so the return ended.",
+        "The return ended before it had a label.",
+        "Support is reviewing your refund. You don&#39;t need to do anything right now.",
+        "",
+    ),
+    (
+        "sup_replaced",
+        "We couldn&#39;t create your return label in time, so the return ended.",
+        "The return ended before it had a label.",
+        "You have a newer support request for this order. Follow that one.",
+        r#"href="/account/support/sup_new""#,
+    ),
+];
+
+/// Nothing an ended return's reader could still act on: a label, its postage, or a wait for either.
+fn waits_for_no_return(html: &str) {
+    for stale in [
+        "Creating label",
+        "Label needs attention",
+        "Label voided",
+        "replacement shipping instructions",
+        "Open return label",
+        "Tracking: 9400TEST",
+        "Return postage will be deducted",
+        "Return the item to",
+        "The item is being returned",
+        "The refund can be submitted after",
+        "Refund pending",
+        "Wait for your return label",
+    ] {
+        assert!(!html.contains(stale), "{stale}: {html}");
+    }
+}
+
+#[tokio::test]
+async fn an_ended_return_says_why_and_the_one_thing_left_to_do() {
+    let pilot = Pilot::new().await;
+    let (status, _, buyer) = pilot.send(get(SUPPORT_LIST, Some("case_ended"))).await;
+    assert_eq!(status, StatusCode::OK, "{buyer}");
+    let (status, _, seller) = pilot.send(get(SUPPORT_LIST, Some("case_ended_seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{seller}");
+    waits_for_no_return(&buyer);
+    waits_for_no_return(&seller);
+    assert_eq!(buyer.matches("The refund for this return hasn&#39;t been sent.").count(), ENDED_RETURNS.len(), "{buyer}");
+    for (id, told, seller_told, next, link) in ENDED_RETURN_WORDS {
+        let (status, _, case) = pilot.send(get(&format!("{SUPPORT_LIST}/{id}"), Some("case_ended"))).await;
+        assert_eq!(status, StatusCode::OK, "{case}");
+        waits_for_no_return(&case);
+        for (page, html) in [("list", &buyer), ("case", &case)] {
+            for words in [told, next, link] {
+                assert!(html.contains(words), "{id}, {page}: {words}: {html}");
+            }
+        }
+        assert!(case.contains("<dd>Not sent</dd>"), "the refund's progress: {case}");
+
+        let (status, _, case) = pilot.send(get(&format!("{SUPPORT_LIST}/{id}"), Some("case_ended_seller"))).await;
+        assert_eq!(status, StatusCode::OK, "{case}");
+        waits_for_no_return(&case);
+        for (page, html) in [("list", &seller), ("case", &case)] {
+            assert!(html.contains(seller_told), "{id}, {page}: {seller_told}: {html}");
+            assert!(html.contains("No action is needed right now."), "{id}, {page}: {html}");
+            assert!(!html.contains(next), "the buyer's next step is not the seller's: {id}, {page}: {html}");
+        }
+    }
 }
 
 #[tokio::test]

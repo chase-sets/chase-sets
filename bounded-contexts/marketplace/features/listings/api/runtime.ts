@@ -168,7 +168,7 @@ import {
   listSellerListings,
 } from "../read-model/queries";
 
-const MARKETPLACE_SYSTEM_TENANT_ID = "tnt_marketplace_system" as TenantId;
+const SELLER_LISTING_TENANT_ID = "tnt_identity" as TenantId;
 const MARKETPLACE_SYSTEM_USER_ID = "usr_marketplace_system" as UserId;
 const LISTING_PHOTO_UPLOAD_CONTENT_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const LISTING_PHOTO_JPEG_BACKGROUND = { r: 255, g: 255, b: 255 };
@@ -193,7 +193,7 @@ const MARKETPLACE_LISTING_SNAPSHOT_EVERY_N_EVENTS = 100;
 
 function createMarketplaceSystemContext(accountId: string): EventStoreContext {
   return {
-    tenantId: MARKETPLACE_SYSTEM_TENANT_ID,
+    tenantId: SELLER_LISTING_TENANT_ID,
     audit: {
       performedByUserId: MARKETPLACE_SYSTEM_USER_ID,
       forAccountId: accountId as AccountId,

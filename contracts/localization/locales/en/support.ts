@@ -110,6 +110,7 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.customerRemedyStatus.state.carrierException": "Return exception",
   "support.features.supportRequests.ui.customerRemedyStatus.state.refundFailure": "Refund needs attention",
   "support.features.supportRequests.ui.customerRemedyStatus.state.manualReview": "Manual review",
+  "support.features.supportRequests.ui.customerRemedyStatus.state.returnEnded": "Refund not sent",
   "support.features.supportRequests.ui.customerRemedyStatus.state.inProgress": "Resolution in progress",
   "support.features.supportRequests.ui.customerRemedyStatus.outcome.underReview":
     "A refund of {amount} is under review.",
@@ -440,6 +441,34 @@ export const supportEnglishTranslations = {
     "The carrier won't refund a label that was bought for this return but never used.",
   "support.features.supportRequests.ui.supportOperationsPage.return.label.unconfirmed":
     "A label for this return may have been bought, but we can't find it with the postage account we use now. Check in the account that was used then. If a label was bought and the return doesn't use it, request its refund.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended": "Return ended",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.labelFailed":
+    "The return label couldn't be created, and this return can't get another one.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.noLabel":
+    "The return ended before it had a label.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.notShipped":
+    "The carrier didn't scan the package by {date}, so the return ended.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.cancelled": "The return was cancelled.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.action.proposeRefund":
+    "No refund has been sent. To refund the buyer without a return, propose one under Remedy lifecycle before this case closes.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.action.finishProposal":
+    "No refund has been sent. A proposed refund is waiting under Remedy lifecycle.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.action.checkRemedy":
+    "The approved refund still waits for this return, so it hasn't been sent. Check its steps under Remedy lifecycle.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.action.newerRequest":
+    "No refund has been sent from this case. This order has a newer request.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.action.none":
+    "No refund has been sent, and one can't be started from this case.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.buyer.reportUntil":
+    "The buyer is told they can report the problem again until {date}.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.buyer.report":
+    "The buyer is told they can report the problem again.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.buyer.askSupport":
+    "The buyer is told to ask support about the refund.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.buyer.wait":
+    "The buyer is told support is reviewing the refund.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.ended.buyer.newerRequest":
+    "The buyer is told to follow the newer request.",
   "support.features.supportRequests.ui.supportOperationsPage.no.return.context": "No return context",
   "support.features.supportRequests.ui.supportOperationsPage.no.return.context.description":
     "Order-line and graded-card snapshots appear here when available.",
@@ -579,15 +608,40 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.returnShipping.closed": "No return label",
   "support.features.supportRequests.ui.returnShipping.ready": "Ready to ship",
   "support.features.supportRequests.ui.returnShipping.delivered": "Return delivered",
-  "support.features.supportRequests.ui.returnShipping.failed": "Label needs attention",
   "support.features.supportRequests.ui.returnShipping.voided": "Label voided",
-  "support.features.supportRequests.ui.returnShipping.fallback":
-    "We couldn't create the label automatically. Support will provide replacement shipping instructions.",
   "support.features.supportRequests.ui.returnShipping.openLabel": "Open return label",
   "support.features.supportRequests.ui.returnShipping.tracking": "Tracking: {tracking}",
   "support.features.supportRequests.ui.returnShipping.buyerPays": "{amount} will be deducted from the buyer refund.",
   "support.features.supportRequests.ui.returnShipping.sellerPays":
     "Return postage will be deducted from the seller balance.",
+  "support.features.supportRequests.ui.returnEnding.title": "Return ended",
+  "support.features.supportRequests.ui.returnEnding.title.labelFailed": "No return label",
+  "support.features.supportRequests.ui.returnEnding.buyer.labelFailed": "We couldn't create your return label.",
+  "support.features.supportRequests.ui.returnEnding.buyer.noLabel":
+    "We couldn't create your return label in time, so the return ended.",
+  "support.features.supportRequests.ui.returnEnding.buyer.notShipped":
+    "The carrier didn't scan your package by {date}, so the return ended. Don't use the return label.",
+  "support.features.supportRequests.ui.returnEnding.buyer.cancelled":
+    "Your return was cancelled. If you have a return label, don't use it.",
+  "support.features.supportRequests.ui.returnEnding.buyer.refundNotSent":
+    "The refund for this return hasn't been sent.",
+  "support.features.supportRequests.ui.returnEnding.seller.labelFailed":
+    "We couldn't create a return label, so the buyer has no label to send the item back with.",
+  "support.features.supportRequests.ui.returnEnding.seller.noLabel": "The return ended before it had a label.",
+  "support.features.supportRequests.ui.returnEnding.seller.notShipped":
+    "The carrier didn't scan the buyer's package by {date}, so the return ended.",
+  "support.features.supportRequests.ui.returnEnding.seller.cancelled": "The return was cancelled.",
+  "support.features.supportRequests.ui.returnEnding.next.reportUntil": "You can report the problem again until {date}.",
+  "support.features.supportRequests.ui.returnEnding.next.report": "You can report the problem again.",
+  "support.features.supportRequests.ui.returnEnding.next.report.link": "Report the problem again",
+  "support.features.supportRequests.ui.returnEnding.next.askSupport": "Support can check what happened to your refund.",
+  "support.features.supportRequests.ui.returnEnding.next.askSupport.link": "Ask about your refund",
+  "support.features.supportRequests.ui.returnEnding.next.wait":
+    "Support is reviewing your refund. You don't need to do anything right now.",
+  "support.features.supportRequests.ui.returnEnding.next.newer":
+    "You have a newer support request for this order. Follow that one.",
+  "support.features.supportRequests.ui.returnEnding.next.newer.link": "Open {reference}",
+  "support.features.supportRequests.ui.returnEnding.refundProgress": "Not sent",
   "support.routes.admin.operationsQueue.request.failed": "Support operations request failed.",
   "support.routes.admin.operationsQueue.meta.title": "Support operations | Admin",
   "support.routes.admin.operationsRequestDetail.meta.title": "Support request {id} | Admin",

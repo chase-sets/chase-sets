@@ -474,7 +474,31 @@ pub struct Detail {
     pub remedy_offer: RemedyOffer,
     #[serde(default)]
     pub return_shipping: Option<ReturnShipping>,
+    #[serde(default, rename = "returnEnding")]
+    pub return_ending: Option<ReturnEnding>,
     pub flow: Flow,
+}
+
+/// A return the refund waited for that ended without the item (`SupportOperationsReturnEnding`).
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ReturnEnding {
+    pub reason: String,
+    pub ship_by_deadline_at: String,
+    /// What the buyer is told to do.
+    pub next_step: ReturnNextStep,
+    /// What support can do about it.
+    pub support_action: String,
+}
+
+/// The buyer's next step (`SupportReturnEndingNextStep`): its `kind` says which fields it has.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ReturnNextStep {
+    pub kind: String,
+    pub support_request_id: Option<String>,
+    pub display_reference: Option<String>,
+    pub report_by: Option<String>,
 }
 
 /// A case's return shipment (`return_shipping`), as far as the sheet shows it.
