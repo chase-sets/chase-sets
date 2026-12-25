@@ -1014,8 +1014,9 @@ export type InventoryServices = Existing & { syntheticNew: Existing["holds"] };`
     // Counting a set into inventory reads the account's items, cards and locations and records stock through
     // Inventory's own commands (eight retained callers).
     // Its cost preview, in the API and as an MCP tool, adds two retained readers.
+    // Both ways to import a row share one function that creates or adjusts its stock (four retained callers became two).
     expect([partition.callers.length, retained.length, partition.callers.length - retained.length]).toEqual([
-      142, 129, 13,
+      140, 127, 13,
     ]);
     expect(built.diagnostics).toEqual(result.diagnostics);
     expect(built.scanned).toEqual(result.scanned);
