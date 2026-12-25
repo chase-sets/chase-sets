@@ -12,6 +12,11 @@ export class ProviderAdapterError extends Error {
     public readonly category: ProviderFailureCategory,
     message: string,
     public readonly providerStatus?: number,
+    /**
+     * The provider answered and will keep refusing this request as it stands: nothing was created, and trying again
+     * cannot help. False for anything a later attempt could change, and whenever that is not certain.
+     */
+    public readonly definiteRefusal: boolean = false,
     /** The provider's own machine-readable reason, when it gave one. */
     public readonly providerCode?: string,
   ) {
@@ -28,6 +33,10 @@ export class ProviderAdapterError extends Error {
   public static idempotencyConflict(message: string, providerStatus: number): ProviderAdapterError {
     return new ProviderIdempotencyConflictError(message, providerStatus);
   }
+}
+
+export function isDefiniteProviderRefusal(error: unknown): boolean {
+  return error instanceof ProviderAdapterError && error.definiteRefusal;
 }
 
 /**
@@ -50,7 +59,7 @@ export class ProviderTimeoutError extends ProviderAdapterError {
  */
 export class ProviderDefinitiveRefusalError extends ProviderAdapterError {
   public constructor(message: string, providerStatus: number, providerCode: string) {
-    super("provider_declined", message, providerStatus, providerCode);
+    super("provider_declined", message, providerStatus, true, providerCode);
   }
 }
 
@@ -61,7 +70,7 @@ export class ProviderDefinitiveRefusalError extends ProviderAdapterError {
  */
 export class ProviderIdempotencyConflictError extends ProviderAdapterError {
   public constructor(message: string, providerStatus: number) {
-    super("provider_declined", message, providerStatus, "idempotency_conflict");
+    super("provider_declined", message, providerStatus, false, "idempotency_conflict");
   }
 }
 

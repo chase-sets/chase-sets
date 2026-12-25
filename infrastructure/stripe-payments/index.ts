@@ -818,7 +818,7 @@ function parseStripeResponse<T>(response: Response, body: unknown, paymentCreate
     if (rejection) throw new PaymentCreateRejected(rejection, message, category);
     if (paymentCreate && pinned && response.status === 400)
       throw new PaymentCreateUnqualifiedBadRequest(message, category);
-    throw new ProviderAdapterError(category, message, response.status, typeof code === "string" ? code : undefined);
+    throw new ProviderAdapterError(category, message, response.status, false, code);
   }
 
   return body as T;
@@ -2695,9 +2695,10 @@ export function createStripePaymentProcessorGateway(
 const idempotencyKeyReusedCode = "idempotency_error";
 
 /** Stripe's error code. An error that has only the reused-idempotency-key type reads as that type. */
-function stripeErrorCode(body: unknown): unknown {
+function stripeErrorCode(body: unknown): string | undefined {
   const error = (body as { error?: { code?: unknown; type?: unknown } } | null)?.error;
-  return error?.code ?? (error?.type === idempotencyKeyReusedCode ? idempotencyKeyReusedCode : undefined);
+  const code = error?.code ?? (error?.type === idempotencyKeyReusedCode ? idempotencyKeyReusedCode : undefined);
+  return typeof code === "string" ? code : undefined;
 }
 
 /**
