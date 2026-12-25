@@ -8,7 +8,6 @@ The opt-in `native-postgres` feature runs three of the worker's scheduled jobs.
 - `fulfillment.return-label-purchase-reconciliation` finds out what became of a label
   purchase that was started and never settled. It attaches a label it finds to a
   return that still waits for one, and marks the purchase failed when there is none.
-
 - `fulfillment.support-return-labels` asks for the return a resolved support case is
   to have and buys its label, and asks for the money back on a cancelled case's label.
   Its work is queued by the projection of the support facts, and is recorded for
@@ -43,9 +42,9 @@ account with `chase_sets_easypost::keep` before the first pass.
   longest ends after about 55 seconds. If the database is slow as well, it can pass its
   60 seconds, which restarts the host; the next pass asks the carrier how the refund
   stands before it asks for another. Until it ends, a pass holds back the native
-  jobs that run under the same admission, which are the other of these two jobs, the
-  label void job, the notification dispatchers and Pricing's long jobs, and no
-  projection. What it did not reach is first at the next interval, except that failed
+  jobs that run under the same admission, which are the others of this crate, the two
+  postage operation jobs, the notification dispatchers, the channel SKU rematch and
+  Pricing's long jobs, and no projection. What it did not reach is first at the next interval, except that failed
   returns come after those never tried.
 
 The support label job differs in these too:
@@ -105,7 +104,7 @@ Before the cutover, confirm that the worker's pods reach EasyPost directly, sinc
 host uses no proxy, and that the configured address is the one that sells labels. At an
 address that answers 404 to every request the first two jobs settle nothing: a stale
 purchase is `not-purchased` only when EasyPost lists the account's latest hundred
-shipments and none of them is this one. The support label job fails every label that is due
+shipments and none of them is this one, or shows this one without a label. The support label job fails every label that is due
 there for good (`carrier-refused-404`), and so it does with a key that EasyPost refuses
 (`carrier-refused-401` or `carrier-refused-403`). Before turning that job on, count the
 work that is due: with a production account its first passes buy a label for each case that

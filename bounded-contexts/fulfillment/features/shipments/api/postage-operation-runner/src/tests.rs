@@ -280,9 +280,9 @@ mod shipment {
         assert_eq!(attach(&packed(), &bought()), whole);
         // A label it knows is no news, whatever became of the shipment.
         let own = json!({ "postageProviderLabelId": "pl_1", "trackingIdentifier": "9400" });
-        let has = with(packed(), ATTACHED, own);
-        let sent = with(has.clone(), "fulfillment.shipment.dispatched", json!({}));
-        for history in [has, sent] {
+        let has = || with(packed(), ATTACHED, own.clone());
+        let sent = with(has(), "fulfillment.shipment.dispatched", json!({}));
+        for history in [has(), sent] {
             assert_eq!(
                 attach(&history, &bought()),
                 Ok(Some((vec![], AT.to_owned())))
@@ -331,11 +331,11 @@ mod shipment {
             label,
             tracking,
         };
-        let first = with(packed(), ATTACHED, label("shp_1", "pl_1", " 94 00 ab"));
+        let has = with(packed(), ATTACHED, label("shp_1", "pl_1", " 94 00 ab"));
+        let first = fold(&has);
         let voided = json!({ "refundStatus": "submitted", "refundReference": null });
-        let second = with(first.clone(), VOIDED, voided);
-        let second = with(second, ATTACHED, label("shp_2", "pl_2", "9500"));
-        let (first, second) = (fold(&first), fold(&second));
+        let has = with(has, VOIDED, voided);
+        let second = fold(&with(has, ATTACHED, label("shp_2", "pl_2", "9500")));
         for known in [
             sold("shp_1", "pl_9", "9"),
             sold("shp_9", "pl_1", "9"),
@@ -354,7 +354,11 @@ mod shipment {
 
         let bought = bought();
         assert_eq!(Sold::read(&bought), Some(sold("shp_e", "pl_1", "9400")));
-        for field in ["providerShipmentId", "providerLabelId", "trackingIdentifier"] {
+        for field in [
+            "providerShipmentId",
+            "providerLabelId",
+            "trackingIdentifier",
+        ] {
             let mut lacks = bought.clone();
             lacks[field] = Value::Null;
             assert_eq!(Sold::read(&lacks), None, "{field}");
@@ -510,7 +514,10 @@ mod shipment {
         assert_eq!(Kind::named("void-label"), Some(Kind::Void));
         assert_eq!(Kind::named("orphan-label-void"), Some(Kind::Unused));
         assert_eq!(Kind::named("purchase-return-label"), None);
-        assert_eq!(fold(&packed()).takes(Kind::Unused, &json!({}), None), Ok(()));
+        assert_eq!(
+            fold(&packed()).takes(Kind::Unused, &json!({}), None),
+            Ok(())
+        );
     }
 }
 
@@ -686,8 +693,8 @@ mod sql {
         assert!(shipments::LOOKED + shipments::STORING * 2 < schedule.pass_timeout);
         // The last label to be taken back is asked for and recorded in time when the
         // database is quick. A pass cut off before that is safe to repeat.
-        let refunded = shipments::LOOKING
-            + chase_sets_easypost::LIMIT * chase_sets_easypost::REFUND_REQUESTS;
+        let refunded =
+            shipments::LOOKING + chase_sets_easypost::LIMIT * chase_sets_easypost::REFUND_REQUESTS;
         assert!(refunded + shipments::STORING < schedule.pass_timeout);
         // The host's own limit counts from before the pass opens its two sessions, for
         // each of which connecting alone may take five seconds.

@@ -5,7 +5,7 @@ use crate::{
     PROVIDER,
     shipment::{Halt, Kind, Shipment, Sold},
 };
-use chase_sets_easypost::{EasyPost, Label, Order, Refusal, RefundStatus, Unsold};
+use chase_sets_easypost::{EasyPost, Label, Order, RefundStatus, Refusal, Unsold};
 use chase_sets_fulfillment_order_source_runner::{postgres::one_tenant, shipment::stream};
 use chase_sets_projection_runner::{
     js,
@@ -567,8 +567,8 @@ async fn give_back<'a>(
     claim: Claim<'a>,
 ) -> Result<Next<'a>, Fault> {
     let operation = &claim.operation;
-    let label = Sold::read(&operation.request)
-        .ok_or_else(|| Fault::Failed("request-unreadable".into()))?;
+    let label =
+        Sold::read(&operation.request).ok_or_else(|| Fault::Failed("request-unreadable".into()))?;
     let refund = easypost.refund(label.shipment).await;
     let at = now()?;
     let refund = match refund {
@@ -593,9 +593,8 @@ async fn give_back<'a>(
         completed: Some(&at),
         ..Move::to(if refused { FAILED } else { APPLIED })
     };
-    let storing = async |handler: &mut Handler<'_>| {
-        go(handler, &claim, &operation.status, to, &at).await
-    };
+    let storing =
+        async |handler: &mut Handler<'_>| go(handler, &claim, &operation.status, to, &at).await;
     Ok(if persist(steps, storing).await? {
         Next::Done
     } else {

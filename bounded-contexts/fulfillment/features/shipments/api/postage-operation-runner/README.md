@@ -64,9 +64,21 @@ unfinished for five minutes:
 - A purchase that is `ambiguous` is looked for at the carrier by its key. A label found
   there is recorded on the shipment. If there is none 30 minutes after the operation was
   last touched, it is closed (`provider-not-purchased`). A look buys nothing. An
-  `ambiguous` void is left for an operator.
+  `ambiguous` void of a shipment's own label is left for an operator.
+- A label that was bought for a shipment that no longer takes it, because the shipment has
+  another label or was cancelled for example, is given back. Its purchase is closed
+  (`label-voided`) and a void of its own is reserved in the same statement
+  (`orphan-label-void`), at most one for each label. The shipment records neither.
+- That void asks the carrier how the refund stands before it asks for one, so it never asks
+  twice. It is applied when the carrier takes the refund and closed when the carrier
+  refuses it. Without an answer it stays as it was, and a later pass takes it up again,
+  also when it is `ambiguous`. If the shipment turns out to have the label after all, it is
+  closed and nothing is asked (`label-in-use`). One that belongs to another EasyPost
+  account or mode waits 48 hours for that account to come back, and is closed then
+  (`postage-account-changed`).
 
-**The carrier is asked to sell or void at most once for each operation.** The operation is
+**The carrier is asked to sell a label, or to void a shipment's own, at most once for each
+operation.** The operation is
 `invoking`, in a transaction that has ended, before the first request. A purchase that
 ends before the label itself is asked for has bought nothing, and is closed
 (`refused-before-buying`). After any later error, a missing answer or an answer that cannot
@@ -84,15 +96,14 @@ later pass takes the shipment's operations until an operator restores the bindin
 
 It differs from the incumbent:
 
-- The carrier has 15 seconds to rate a label or to void one, and 30 to sell it. The
-  incumbent gives a sale 40 seconds and a void no limit. A label sold by a slower answer is
-  found by a later look.
+- The carrier has 15 seconds to rate a label or to void one, and 30 to sell it. A label
+  sold by a slower answer is found by a later look.
 - A pass takes at most 100 operations, and starts none after its first three seconds, or
   after ten for a look. What it did not reach is first at the next interval. The incumbent
   goes on to the last one. An operation that cannot be read stays among the oldest, so 100
   of those would keep a pass from the others. Each pass names them.
-- Looks come after everything else and in no order, so that one the carrier never answers
-  does not keep the others waiting. The incumbent takes all operations by age.
+- Looks, and voids of unused labels that are `ambiguous`, come after everything else and in
+  no order, so that one the carrier never answers does not keep the others waiting. The incumbent takes all operations by age.
 - An `ambiguous` purchase that has no key, or that another EasyPost account or mode
   reserved, is not read at all. The incumbent reads it and leaves it.
 - A stored request that lacks something is closed with one message for all. The incumbent
@@ -101,6 +112,8 @@ It differs from the incumbent:
   `carrier-unreadable`, and the purchase stays open.
 - What a look found later than 45 seconds into a pass is not stored. The next pass looks
   again.
+- The void of an unused label is asked for in the pass that reserved it only during that
+  pass's first ten seconds. Otherwise a later pass takes it up.
 - It claims an operation for two minutes, which is longer than a purchase can take.
 - A statement of this job ends after two seconds, and a pass starts to mark nothing as
   `invoking` after its first five, so that a slow database does not use up the time to
@@ -121,8 +134,8 @@ A pass names each operation it left, by a short code: `invocation-outcome-unknow
 `postage-operation-authority-mismatch`, `shipment-refused`, `shipment-unreadable`,
 `answer-unrecorded`, `too-late-to-ask`, `record-refused`, `record-unavailable`,
 `operation-unknown`, `request-unreadable` for a void, or the carrier's
-`carrier-unreachable`, `carrier-refused-<status>` and `carrier-unreadable`. A look that
-fails has the carrier's code too and is tried again.
+`carrier-unreachable`, `carrier-refused-<status>` and `carrier-unreadable`. A look or the
+void of an unused label that fails has the carrier's code too and is tried again.
 
 ## Evidence and cutover
 
@@ -132,8 +145,8 @@ schemas, with one stand-in for EasyPost on the same machine. It compares what ea
 the operations and wallet facts they record, the row count of every table and the
 schedule. `native-postage-operation-job-parity.db.test.ts` does the same for shipments'
 operations over Fulfillment's schema, including labels bought and voided, refused and
-unanswered requests, purchases looked for, stored answers, contradicting records, lapsed claims, and a handover and
-handback. They are the worker's tests because only a deployable may use the EasyPost
+unanswered requests, purchases looked for, labels nobody used, stored answers,
+contradicting records, lapsed claims, and a handover and handback. They are the worker's tests because only a deployable may use the EasyPost
 adapter.
 
 For the label voids the host binds Fulfillment, Settlement and the control plane. The
@@ -145,12 +158,15 @@ Fulfillment role needs SELECT and UPDATE on `fulfillment_postage_label_operation
 For shipments' operations it binds Fulfillment and the control plane. The Fulfillment
 role needs:
 
-- SELECT and UPDATE on `fulfillment_postage_label_operations` and
-  `fulfillment_shipment_tenant_resolutions`
+- SELECT, INSERT and UPDATE on `fulfillment_postage_label_operations`
+- SELECT and UPDATE on `fulfillment_shipment_tenant_resolutions`
 - SELECT, INSERT and UPDATE on `event_store_streams`
 - SELECT and INSERT on `event_store_events`, and USAGE on its position sequence
 
 Before the cutover, confirm that the worker's pods reach EasyPost directly, since the
-host uses no proxy. Before the one that buys labels, also count the operations each
-status has and how old they are: the first pass asks for every `reserved` one it finds, and
-looks for the `ambiguous` purchases.
+host uses no proxy, and that the configured address and key are the ones that sell labels.
+At a wrong address, or with a key that EasyPost refuses, the job closes every waiting
+purchase and leaves every waiting void of a shipment's own label `ambiguous`, which only an
+operator can settle. Before the job that buys labels, also count the operations each status
+has and how old they are: the first pass asks for every `reserved` one it finds, and looks
+for the `ambiguous` purchases.
