@@ -1246,65 +1246,78 @@ describe("a job on the native host at boot", () => {
     }
   });
 
-  it("runs a listed Discovery job only where this worker would schedule it, and gives the host nothing for another", async () => {
-    const { discoverySearchEmbeddings: embeddings } = DISCOVERY_SETTINGS;
-    const all = [EMBEDDING, MAINTENANCE, DIAGNOSTICS] as const;
-    const unembedded = refusal("host", "voyage", EMBEDDING);
-    const unqueued = [
-      ...refusal("host", "google-shopping", MAINTENANCE),
-      ...refusal("host", "google-shopping", DIAGNOSTICS),
+  /** The Discovery jobs this worker schedules under these settings, and what becomes of all three listed for the host. */
+  const handOverDiscovery = async (changes: Partial<RegisteredScheduledRunnerConfig>) => {
+    const settings = { ...DISCOVERY_SETTINGS, ...changes };
+    const input = {
+      services: {
+        discovery: discoveryModule.createServices(
+          { query: async () => ({ rows: [] }), connect: async () => ({}) } as never,
+          createDiscoverySearchHostPorts(settings.discoverySearchEmbeddings),
+        ),
+      },
+      config: { ...settings, googleShoppingDiagnosticsPreviousIssueChunkSize: 100 },
+      controlPlane: {} as never,
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+    };
+    const { workerJobFactories: own } = discoveryModule;
+    const incumbents = [
+      ...own.createDiscoverySearchEmbeddingEnrichmentRunners(input),
+      ...own.createGoogleShoppingScheduledRunners(input),
     ];
-    const cases: readonly (readonly [Partial<RegisteredScheduledRunnerConfig>, readonly NativeJobName[], unknown[]])[] =
-      [
-        [{}, all, []],
-        [{ discoverySearchEmbeddings: { ...embeddings, rolloutValue: "on" } }, all, []],
-        // The key is set and the job listed, but the enrichment is switched off.
-        [
-          { discoverySearchEmbeddings: { ...embeddings, rolloutValue: " Off " } },
-          [MAINTENANCE, DIAGNOSTICS],
-          unembedded,
-        ],
-        [{ discoverySearchEmbeddings: { ...embeddings, apiKey: null } }, [MAINTENANCE, DIAGNOSTICS], unembedded],
-        // Both schedules are set and listed, but the merchant sync is off.
-        [{ googleMerchant: { syncEnabled: false, dryRun: true } }, [EMBEDDING], unqueued],
-        [{ googleMerchant: { syncEnabled: false, dryRun: false } }, [EMBEDDING], unqueued],
-        [{ googleShoppingMaintenanceIntervalMs: null }, [EMBEDDING, DIAGNOSTICS], []],
-      ];
-    for (const [changes, scheduled, refusals] of cases) {
-      const settings = { ...DISCOVERY_SETTINGS, ...changes };
-      const input = {
-        services: {
-          discovery: discoveryModule.createServices(
-            { query: async () => ({ rows: [] }), connect: async () => ({}) } as never,
-            createDiscoverySearchHostPorts(settings.discoverySearchEmbeddings),
-          ),
-        },
-        config: { ...settings, googleShoppingDiagnosticsPreviousIssueChunkSize: 100 },
-        controlPlane: {} as never,
-        logger: { info: () => {}, warn: () => {}, error: () => {} },
-      };
-      const { workerJobFactories: own } = discoveryModule;
-      const incumbents = [
-        ...own.createDiscoverySearchEmbeddingEnrichmentRunners(input),
-        ...own.createGoogleShoppingScheduledRunners(input),
-      ];
-      expect(
-        incumbents.map(({ name }) => name),
-        JSON.stringify(changes),
-      ).toEqual(scheduled);
-      if (process.platform === "win32") continue;
-      const voyage = nativeVoyageAccount(settings.discoverySearchEmbeddings);
-      const googleShopping = nativeGoogleShopping(settings);
-      const { started, env, errors } = await start({
-        jobs: nativeJobSchedules(all, { ...settings, workSignalCleanupIntervalMs: 60_000 }),
-        ...(voyage ? { voyage } : {}),
-        ...(googleShopping ? { googleShopping } : {}),
+    const voyage = nativeVoyageAccount(settings.discoverySearchEmbeddings);
+    const googleShopping = nativeGoogleShopping(settings);
+    const { started, env, errors } = await start({
+      jobs: nativeJobSchedules([EMBEDDING, MAINTENANCE, DIAGNOSTICS], {
+        ...settings,
+        workSignalCleanupIntervalMs: 60_000,
+      }),
+      ...(voyage ? { voyage } : {}),
+      ...(googleShopping ? { googleShopping } : {}),
+    });
+    const names = incumbents.map(({ name }) => name);
+    return { incumbents: names, native: Object.keys(started.jobRunners), env: JSON.stringify(env), errors };
+  };
+
+  it("embeds search texts on the host only where this worker would, and gives it no key otherwise", async () => {
+    if (process.platform === "win32") return;
+    const settings = DISCOVERY_SETTINGS.discoverySearchEmbeddings;
+    for (const [changes, embeds] of [
+      [{}, true],
+      [{ rolloutValue: "on" }, true],
+      // The key is set and the job is listed, but the enrichment is switched off.
+      [{ rolloutValue: " Off " }, false],
+      [{ apiKey: null }, false],
+    ] as const) {
+      const { incumbents, native, env, errors } = await handOverDiscovery({
+        discoverySearchEmbeddings: { ...settings, ...changes },
       });
-      expect(Object.keys(started.jobRunners), JSON.stringify(changes)).toEqual(scheduled);
-      expect(errors).toEqual(refusals);
-      const given = JSON.stringify(env);
-      expect(given.includes(VOYAGE.apiKey)).toBe(scheduled.includes(EMBEDDING));
-      expect(given.includes("GOOGLE")).toBe(scheduled.includes(DIAGNOSTICS));
+      const why = JSON.stringify(changes);
+      expect(incumbents, why).toEqual([...(embeds ? [EMBEDDING] : []), MAINTENANCE, DIAGNOSTICS]);
+      expect(native, why).toEqual(incumbents);
+      expect(env.includes(VOYAGE.apiKey), why).toBe(embeds);
+      expect(errors, why).toEqual(embeds ? [] : refusal("host", "voyage", EMBEDDING));
+    }
+  });
+
+  it("queues work for Google on the host only where this worker would", async () => {
+    if (process.platform === "win32") return;
+    const both = [MAINTENANCE, DIAGNOSTICS] as const;
+    const refusedBoth = both.flatMap((name) => refusal("host", "google-shopping", name));
+    for (const [changes, queued, refusals] of [
+      [{}, both, []],
+      // Both schedules are set and listed, but the merchant sync is off.
+      [{ googleMerchant: { syncEnabled: false, dryRun: true } }, [], refusedBoth],
+      [{ googleMerchant: { syncEnabled: false, dryRun: false } }, [], refusedBoth],
+      [{ googleShoppingMaintenanceIntervalMs: null }, [DIAGNOSTICS], []],
+    ] as const) {
+      const { incumbents, native, env, errors } = await handOverDiscovery(changes);
+      const why = JSON.stringify(changes);
+      expect(incumbents, why).toEqual([EMBEDDING, ...queued]);
+      expect(native, why).toEqual(incumbents);
+      // Without a socket for a job nobody can ask the host for it, so it queues nothing.
+      expect(env.includes("GOOGLE"), why).toBe(queued.length > 0);
+      expect(errors, why).toEqual(refusals);
     }
   });
 
