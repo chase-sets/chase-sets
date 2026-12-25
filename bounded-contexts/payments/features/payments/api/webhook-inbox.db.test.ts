@@ -519,6 +519,7 @@ describe("payments atomic webhook inbox (real Postgres)", () => {
       await seed();
       await pool.query("UPDATE payments_payment_pages SET updated_at = now() - interval '1 day'");
       const runtime = services([]);
+      let provided = method;
       Object.assign(runtime.gateway, {
         retrievePaymentResult: async () => ({
           processorName: "stripe",
@@ -532,13 +533,23 @@ describe("payments atomic webhook inbox (real Postgres)", () => {
           failureCode: null,
           failureMessage: null,
           occurredAt: at,
-          savedPaymentMethod: method,
+          savedPaymentMethod: provided,
         }),
       });
-      await expect(
-        runtime.payments.scanPaymentsNeedingReconciliation({ claimOwnerId: "synthetic-worker" }, platform),
-      ).resolves.toMatchObject({ repaired: 1 });
+      const scan = () =>
+        runtime.payments.scanPaymentsNeedingReconciliation({ claimOwnerId: "synthetic-worker" }, platform);
+      await expect(scan()).resolves.toMatchObject({ checked: 1, repaired: 1 });
       expect(await published()).toEqual([ready]);
+
+      // The payment's page is still behind, so the next pass reads the payment again. Nothing changed.
+      await expect(scan()).resolves.toMatchObject({ checked: 1, repaired: 0 });
+      expect(await published()).toEqual([ready]);
+
+      // A later pass that finds the method removed at the provider publishes that once too.
+      provided = { ...method, removed: true };
+      await expect(scan()).resolves.toMatchObject({ checked: 1, repaired: 0 });
+      await expect(scan()).resolves.toMatchObject({ checked: 1, repaired: 0 });
+      expect(await published()).toEqual([ready, removed]);
     });
   });
 

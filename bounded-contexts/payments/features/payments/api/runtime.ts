@@ -1648,6 +1648,14 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       publishedAt,
     );
 
+  /** The account's saved methods as readers see them, without the times that saving one again moves. */
+  const savedMethodsWithoutTimes = async (db: PaymentTransaction["db"], accountId: AccountId) =>
+    JSON.stringify(
+      (await listSavedCheckoutInstruments(db, accountId))
+        .map((row) => ({ ...mapCheckoutAffordanceInstrument(row), removedAt: null, updatedAt: null }))
+        .sort((left, right) => (left.instrumentId < right.instrumentId ? -1 : 1)),
+    );
+
   /**
    * Publishes the account's saved methods, for that account whoever caused the change. The transaction
    * holds the account's lock.
@@ -1811,10 +1819,12 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 })
               )?.provider_customer_reference;
             if (customer) {
+              const accountId = payment.buyer_account_id as AccountId;
+              const before = await savedMethodsWithoutTimes(db, accountId);
               await persistProcessorSavedPaymentMethod(
                 { db },
                 {
-                  accountId: payment.buyer_account_id as AccountId,
+                  accountId,
                   providerCustomerReference: customer,
                   savedPaymentMethod: result.savedPaymentMethod,
                   consentId: result.savedPaymentConsentId ?? null,
@@ -1823,11 +1833,9 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                   auditAction: "payment-reconciliation-saved",
                 },
               );
-              await publishCheckoutAffordances(payment.buyer_account_id as AccountId, context, {
-                db,
-                eventStore,
-                lock,
-              });
+              // A payment whose page is behind comes back on every pass, and saves the same method again.
+              if (outcome.newEvents.length > 0 || before !== (await savedMethodsWithoutTimes(db, accountId)))
+                await publishCheckoutAffordances(accountId, context, { db, eventStore, lock });
             }
           }
           return { repaired, attention: null };
