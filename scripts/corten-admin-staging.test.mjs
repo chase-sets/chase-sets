@@ -54,7 +54,8 @@ describe("Corten admin staging deployment", () => {
       // Then for giving the worker production's tax-provider requirement (#13447).
       // Then for resolving the release record's metadata in one script shared with staging.
       // Then for checking its configuration through one tested script shared with preview and staging.
-      "deploy-production": "cd752e7ff715150e46f5bb6e471727eb6dbd921995b1bbbc538d0a0d86729b43",
+      // Then for reporting a rollback that stopped before it wrote a result as a failed rollback (job outputs only).
+      "deploy-production": "515a9d913244bde12c69777a1446fe36680e5f40292642a7bafcbaf3911d7c9d",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
       "notify-production-deploy-incident": "0bd071714dad34aef5d4c6a6d7c361f90c79ed8914cfe043ae5af8de30607b4d",
