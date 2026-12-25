@@ -94,6 +94,22 @@ async fn history(handler: &Handler<'_>, stream: &str) -> Result<Vec<Stored>, Err
     facts.into_iter().zip(authors).map(read).collect()
 }
 
+/// The applied acceptance's own stream up to it, which holds its order's parts.
+async fn reported(handler: &Handler<'_>) -> Result<Vec<Stored>, Error> {
+    let facts = handler.source_prefix().await?;
+    let audits = handler.source_audits().await?;
+    if audits.len() != facts.len() {
+        // The stream moved between the two reads.
+        return Err(Error::Source);
+    }
+    let pair = |(fact, audit): (Fact, Audit)| Stored {
+        fact,
+        tenant: audit.tenant_id,
+        account: audit.for_account_id,
+    };
+    Ok(facts.into_iter().zip(audits).map(pair).collect())
+}
+
 /// What the package plan needs of Ordering, Catalog and Inventory.
 async fn reads(handler: &Handler<'_>, data: &Map<String, Value>) -> Result<Reads, Error> {
     let products = crate::products(data).map_err(stopped)?;
@@ -153,6 +169,13 @@ impl Projection for OrderObservations {
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
         let Some(data) = crate::observation(row).map_err(stopped)? else {
             return Ok(());
+        };
+        let whole;
+        let data = if crate::in_parts(row, data) {
+            whole = crate::whole_order(data, &reported(handler).await?).map_err(stopped)?;
+            &whole
+        } else {
+            data
         };
         let stream = format!("{}{}", crate::STREAM, crate::record_id(data));
         let history = history(handler, &stream).await?;
