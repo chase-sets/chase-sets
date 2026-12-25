@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/auth/features/agent-grants/api/revocation-recovery-runner",
+  "holds": "The Auth revocation recovery runner holds the lease and completion statements of open agent grant revocations, the closing of a grant's configuration keys, the removal of the payment methods and webhook deliveries it permitted, and appends the revocation's events through the shared runner.",
+  "manifest": "ab179d69acb0a4f3173e9bdcc03d8a21ae299ef3a6d82ddffe06e5ab83ec09ea",
+  "consumers": {
+    "examples/auth_revocation_recovery_runner_parity.rs": "b73f8134d9807e2f8d9524d19061790ff021d1bbb77a91420734978a11b25012",
+    "src/epoch.rs": "f3866eb5a3c564b4f70aec6c393ce41c39a0b60d560de74b15fdabf1885bff10",
+    "src/lib.rs": "dcc2e81826970767e13809aaacfd9c0a90e91429a8cef4317a2dd19744cb6740",
+    "src/postgres.rs": "bdb221becce9e5bbdf1d60bceaff0c875e645934f60b7707c7cc0be55c54285e",
+    "src/tests.rs": "7d55039b6e9460ca42fa6371ad0b8433e5c201e77f117c9b71e3258165236f52"
+  }
+}

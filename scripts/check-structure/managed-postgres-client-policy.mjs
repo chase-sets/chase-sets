@@ -348,16 +348,16 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "1462e4bd59133663ae06f535717c7510d2f7a1ddfce75629445f830e7761e4cc",
+  manifest: "ff80baafd010aa92427a152139007b6d900434bf5843860966c46bcf1b6d2012",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "290396e19d199942d45a59bb3714ce926f17080e65a60c034364e22f29c77677",
-    "src/bin/discovery-projections.rs": "910f950ab9b5e44d36f2bfdb9ee9357483fe8383965a0d5a2ebeaf3016f51e10",
-    "src/projections/config.rs": "63abcf0a9c05e90bcabeb60c5435553634afc90c1ae98b62f8ce41429a96d0e3",
+    "src/bin/discovery-projections.rs": "6c5fbaf62027ddcf5fb5a0b60c4938f64f8e81eefd738c01e5b60bd6dcb4fdba",
+    "src/projections/config.rs": "03b6ff091d846afa99fb8c5f40156c16c1b53b87afbf843f16c59ebd4ee10087",
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "32326a9a256bb5facda55fccd932e8e5a8422a81e33bdd2f5afd54d3d1b8fcb5",
     // The registry of scheduled jobs served through the shared runner's job pass.
-    "src/projections/jobs.rs": "8bf1d57fc7536e09667361aa342922885759203c553abe09ce9f752ab1389c00",
+    "src/projections/jobs.rs": "9877aeed1a4765b0cdab17fac4e795c68181a589eaa9bf4d9980cd886f08b66f",
     // Every retention sweep, run by the one job that crosses contexts.
     "src/projections/retention.rs": "a5576b0993e68385b1930ee3360ab512e7b580861521b1cf33e1f0d766affd4e",
     // Runs the retention job against the parity test's databases.
@@ -373,7 +373,7 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "b0633c180248cc951abf0fe35e6c5ae7740d7e53109d90e415179c7587f70067",
+    "src/projections/tests.rs": "9e8c533d92934f2ed1b4bde8e04362c13f6038dc3652e15762f066a57964482b",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "82f7f2a1c7117fd68a8a39d279b33c974d34c17352890b9baf72c887c6a2d538",
   },

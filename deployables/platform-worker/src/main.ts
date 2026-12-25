@@ -180,6 +180,7 @@ import { nativeGoogleMerchant, nativeGoogleShopping, nativeVoyageAccount } from 
 import {
   composedNativeJobs,
   nativeEmail,
+  nativeEvidence,
   nativeJobRunsApart,
   nativeJobSchedules,
   placeNativeJobs,
@@ -510,6 +511,10 @@ const nativeJobEmail = nativeEmail(config.notificationEmail, config.mobileMessag
 const nativeJobVoyage = nativeVoyageAccount(config.discoverySearchEmbeddings);
 const nativeJobGoogleShopping = nativeGoogleShopping(config);
 const nativeJobGoogleMerchant = nativeGoogleMerchant(config.googleMerchant, (secretName) => process.env[secretName]);
+const nativeJobEvidence = nativeEvidence(
+  supportEvidenceCleanupHostPort.supportEvidenceCleanup,
+  config.supportEvidenceStorage,
+);
 
 // This worker's direct startup sessions (its Settlement bootstrap pool, then a
 // native category host's first verification) wait for the fleet-wide host
@@ -627,6 +632,9 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // How this worker sends email; the host is told only with a job that sends
   // notifications. Without it such a job stays here.
   ...(nativeJobEmail ? { email: nativeJobEmail } : {}),
+  // The binding this worker's own evidence cleanup runs under and the bucket it deletes from; the
+  // host is told only with the job that takes its place. Without them that job stays here.
+  ...(nativeJobEvidence ? { evidence: nativeJobEvidence } : {}),
   // While this worker refuses the zero-tax quote, so must whoever turns accepted
   // offers into orders: a group whose runner knows only that quote stays here.
   zeroTaxOrders: taxQuoteHostPort.taxQuoteResolver === undefined,

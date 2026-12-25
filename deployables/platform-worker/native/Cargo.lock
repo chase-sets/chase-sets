@@ -213,6 +213,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-auth-revocation-recovery-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "chase-sets-auth-session-runner"
 version = "0.1.0"
 dependencies = [
@@ -222,6 +231,24 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "url",
+]
+
+[[package]]
+name = "chase-sets-auth-webhook-dispatch-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-auth-revocation-recovery-runner",
+ "chase-sets-projection-runner",
+ "hmac",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-rustls",
+ "url",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -2074,6 +2101,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-object-storage"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "hmac",
+ "md-5",
+ "reqwest",
+ "sha2 0.11.3",
+ "tokio",
+]
+
+[[package]]
 name = "chase-sets-ordering-account-runner"
 version = "0.1.0"
 dependencies = [
@@ -2382,7 +2422,9 @@ dependencies = [
  "chase-sets-auth-identity-invitation-runner",
  "chase-sets-auth-identity-membership-runner",
  "chase-sets-auth-identity-user-runner",
+ "chase-sets-auth-revocation-recovery-runner",
  "chase-sets-auth-session-runner",
+ "chase-sets-auth-webhook-dispatch-runner",
  "chase-sets-authenticity-case-runner",
  "chase-sets-bounded-context-runtime",
  "chase-sets-catalog-admin-blueprint-runner",
@@ -2526,6 +2568,7 @@ dependencies = [
  "chase-sets-marketplace-seller-metrics-runner",
  "chase-sets-notification-dispatch-runner",
  "chase-sets-notification-source-facts-runner",
+ "chase-sets-object-storage",
  "chase-sets-ordering-account-runner",
  "chase-sets-ordering-inventory-supply-runner",
  "chase-sets-ordering-marketplace-supply-runner",
@@ -2591,6 +2634,7 @@ dependencies = [
  "chase-sets-stripe",
  "chase-sets-support-affected-line-amount-runner",
  "chase-sets-support-cleanup-locator-runner",
+ "chase-sets-support-evidence-cleanup-runner",
  "chase-sets-support-hold-collision-runner",
  "chase-sets-support-order-source-runner",
  "chase-sets-support-request-email-runner",
@@ -3120,6 +3164,17 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "url",
+]
+
+[[package]]
+name = "chase-sets-support-evidence-cleanup-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-object-storage",
+ "chase-sets-projection-runner",
+ "chase-sets-support-cleanup-locator-runner",
+ "serde_json",
+ "sha2 0.11.3",
 ]
 
 [[package]]

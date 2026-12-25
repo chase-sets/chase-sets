@@ -1,0 +1,43 @@
+[package]
+name = "chase-sets-auth-webhook-dispatch-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-projection-runner/native-postgres",
+  "dep:chase-sets-auth-revocation-recovery-runner",
+  "dep:chase-sets-projection-runner",
+  "dep:http-body-util",
+  "dep:hyper",
+  "dep:hyper-util",
+  "dep:serde_json",
+  "dep:tokio",
+  "dep:tokio-rustls",
+  "dep:webpki-roots",
+]
+# For tests: a sender that reaches this machine and nothing else. A release build refuses it.
+loopback-receiver = ["native-postgres"]
+
+[dependencies]
+chase-sets-auth-revocation-recovery-runner = { path = "../../../../features/agent-grants/api/revocation-recovery-runner", optional = true }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner", optional = true }
+hmac = "0.13"
+http-body-util = { version = "0.1", optional = true }
+hyper = { version = "1", features = ["client", "http1"], optional = true }
+hyper-util = { version = "0.1", features = ["tokio"], optional = true }
+serde_json = { version = "1", optional = true }
+sha2 = "0.11"
+tokio = { version = "1", features = ["net", "rt", "time"], optional = true }
+# Bundled roots and ring, as the host's PostgreSQL connections use: nothing to install in the image.
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
+url = "2"
+webpki-roots = { version = "1", optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+
+[[example]]
+name = "auth_webhook_dispatch_runner_parity"
+required-features = ["loopback-receiver"]

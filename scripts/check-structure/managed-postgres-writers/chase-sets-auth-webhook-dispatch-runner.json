@@ -1,0 +1,13 @@
+{
+  "dir": "bounded-contexts/auth/support/ucp-support/agent-webhooks/dispatch-runner",
+  "holds": "The Auth webhook dispatch runner holds the claim and outcome statements of the agent webhook outbox and the read that holds a delivery's grants while it is sent, and binds the job to the shared runner.",
+  "manifest": "c919a43ae02d7d8d5173744000ef38bf797b80b3e937eca56e63e0c7d8efd9ec",
+  "consumers": {
+    "examples/auth_webhook_dispatch_runner_parity.rs": "0965e742669a027618929fcac69c1a5ff6d9a5c4afc84659a68c099936625f13",
+    "src/destination.rs": "b84adc9316ce05220714656edb0c2652f5c917ad517132241964a3c8e3f2b3c4",
+    "src/lib.rs": "6a92ee66ef763cb26aff2c19e3a30ed9778a9cf26c0603508dbd42ae5092900f",
+    "src/postgres.rs": "e24eb24411ea24e1190b899ea0214445bebfe37c85b52dff3066c9710dec7b28",
+    "src/send.rs": "5088325b99da3e6982b4293ef9f5d460aa59ab4a08fc16885bc785610e532484",
+    "src/tests.rs": "aa7e5b5738c2e3144e592affc8aab4505ea208ba2f6fc7241d8ded01e2824cce"
+  }
+}

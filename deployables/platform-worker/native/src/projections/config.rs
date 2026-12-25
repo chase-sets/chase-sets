@@ -8,9 +8,11 @@ use chase_sets_discovery_search_runner::postgres::Endpoints as SearchEndpoints;
 use chase_sets_discovery_voyage::{self as voyage, Voyage};
 use chase_sets_easypost::{EasyPost, Mode};
 use chase_sets_google_merchant::{self as merchant, Approval, Merchant};
+use chase_sets_object_storage::{Bucket, Settings as BucketSettings};
 use chase_sets_projection_runner::postgres::Endpoints as SharedEndpoints;
 use chase_sets_ses_email::{Ses, Settings};
 use chase_sets_stripe::Stripe;
+use chase_sets_support_evidence_cleanup_runner::{Binding, Scope};
 #[cfg(unix)]
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
@@ -77,14 +79,14 @@ pub struct Multi {
 }
 
 /// A registered scheduled job the worker configured: its private socket, its
-/// interval and whether its appends notify the wake relay. All three come
-/// together, with the binding of the context it works on. So do the recipients
-/// of the job that addresses people; any other has none.
+/// interval and which of its contexts' appends notify the wake relay. All three
+/// come together, with the binding of every context it works on. So do the
+/// recipients of the job that addresses people; any other has none.
 pub struct Scheduled {
     pub job: &'static HostedJob,
     pub socket: String,
     pub interval_ms: i32,
-    pub wakes: bool,
+    pub wakes: Vec<&'static str>,
     pub recipients: Option<Vec<String>>,
 }
 
@@ -111,6 +113,9 @@ pub struct Config {
     /// The account the jobs that send notifications email with. None with one of
     /// them is a worker that sends no email.
     pub ses: Option<Ses>,
+    /// What allows the job that deletes evidence files to do so, and the bucket they are
+    /// in: present exactly with that job.
+    pub evidence: Option<(Binding, Bucket)>,
     targets: [Target; 3],
     /// The bindings beyond Catalog, Discovery and control, by context name.
     contexts: Vec<(&'static str, Target)>,
@@ -400,11 +405,7 @@ impl Config {
                         job,
                         socket,
                         interval_ms: jobs::interval(&interval)?,
-                        wakes: match wakes.as_str() {
-                            "on" => true,
-                            "off" => false,
-                            _ => return None,
-                        },
+                        wakes: jobs::wakes(job, &wakes)?,
                         recipients: match recipients {
                             Some(text) => Some(jobs::recipients(&text)?),
                             None => None,
@@ -509,6 +510,55 @@ impl Config {
             }
             _ => return None,
         };
+        let deletes = jobs.iter().any(|j| j.job.name() == jobs::DELETING);
+        let evidence = match (
+            jobs::EVIDENCE_BINDING.map(&get),
+            jobs::EVIDENCE_BUCKET.map(&get),
+            get(jobs::EVIDENCE_ENDPOINT),
+        ) {
+            (binding, bucket, None)
+                if !deletes && binding.iter().chain(&bucket).all(Option::is_none) =>
+            {
+                None
+            }
+            (
+                [
+                    Some(declared),
+                    Some(environment),
+                    Some(instance),
+                    Some(implementation),
+                ],
+                [
+                    Some(bucket),
+                    Some(region),
+                    Some(access_key_id),
+                    Some(secret_access_key),
+                    Some(path_style),
+                ],
+                endpoint,
+            ) if deletes => {
+                let scope = Scope {
+                    environment: &environment,
+                    instance: Some(&instance),
+                    implementation: Some(&implementation),
+                };
+                let settings = BucketSettings {
+                    bucket: &bucket,
+                    region: &region,
+                    endpoint: endpoint.as_deref(),
+                    access_key_id: &access_key_id,
+                    secret_access_key: &secret_access_key,
+                    path_style: match path_style.as_str() {
+                        "on" => true,
+                        "off" => false,
+                        _ => return None,
+                    },
+                };
+                let binding = Binding::parse(Some(&declared), scope).ok()?;
+                Some((binding, Bucket::new(settings)?))
+            }
+            _ => return None,
+        };
         // Every further socket is a private endpoint of its own.
         let sockets: Vec<&str> = search
             .iter()
@@ -589,6 +639,7 @@ impl Config {
             merchant,
             catalog_providers,
             ses,
+            evidence,
             targets,
             contexts,
             comment,
@@ -698,11 +749,7 @@ impl Config {
             .filter(|m| m.wakes)
             .filter_map(|m| m.group.members.first())
             .map(|m| m.replay.target);
-        let jobs = self
-            .jobs
-            .iter()
-            .filter(|j| j.wakes)
-            .map(|j| j.job.schedule.target);
+        let jobs = self.jobs.iter().flat_map(|j| j.wakes.iter().copied());
         let mut contexts: Vec<String> = Vec::new();
         for target in shared.chain(multi).chain(jobs) {
             if !contexts.iter().any(|c| c == target) {
