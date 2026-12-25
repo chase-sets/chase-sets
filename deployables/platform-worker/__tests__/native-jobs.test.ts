@@ -64,7 +64,9 @@ const DISPATCHER = "settlement.notification-dispatcher";
 const REMATCH = "inventory.channel-sku-rematch";
 const SWEEP = "fulfillment.return-shipment-deadline-sweep";
 const PURCHASES = "fulfillment.return-label-purchase-reconciliation";
+const SUPPORT = "fulfillment.support-return-labels";
 const VOIDS = "fulfillment.postage-label-void-reconciliation";
+const OPERATIONS = "fulfillment.postage-operation-reconciliation";
 const EMBEDDING = "discovery.search-embedding-enrichment";
 const MAINTENANCE = "discovery.google-shopping-maintenance";
 const DIAGNOSTICS = "discovery.google-shopping-diagnostics";
@@ -357,7 +359,7 @@ describe("native scheduled jobs", () => {
       return Object.fromEntries(Object.entries(env).filter(([key]) => key.includes("EASYPOST")));
     };
     const { apiKey, apiBaseUrl } = EASYPOST;
-    for (const name of [SWEEP, PURCHASES, VOIDS] as const) {
+    for (const name of [SWEEP, PURCHASES, SUPPORT, VOIDS, OPERATIONS] as const) {
       expect(environment(name, EASYPOST)).toEqual({
         NATIVE_EASYPOST_API_KEY: apiKey,
         NATIVE_EASYPOST_MODE: "test",
@@ -632,7 +634,9 @@ describe("native scheduled jobs", () => {
       "pricing.demand-curve-closer",
       SWEEP,
       PURCHASES,
+      SUPPORT,
       VOIDS,
+      OPERATIONS,
       EMBEDDING,
       // Up to 50 of a seller's cards a pass.
       REMATCH,
@@ -717,6 +721,17 @@ describe("native scheduled jobs", () => {
     expect(NATIVE_JOBS[REMATCH].pendingSql).toBe(
       `SELECT 1 FROM inventory_channel_sku_links WHERE ${waiting?.replace("clock.now", "statement_timestamp()")} LIMIT 1`,
     );
+    // The support labels' question is the condition their claim takes work by.
+    const support = readFileSync(
+      new URL(
+        "../../../bounded-contexts/fulfillment/features/return-shipments/api/return-label-runner/src/postgres/support.rs",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const claimed = /CLAIM: &str = r#"WITH due AS \(\s*SELECT [^;]*?(FROM [^;]*?)\s+ORDER BY /u.exec(support)?.[1];
+    const tight = (text: string | undefined) => flat(text)?.replace(/\( /gu, "(").replace(/ \)/gu, ")");
+    expect(NATIVE_JOBS[SUPPORT].pendingSql).toBe(`SELECT 1 ${tight(claimed)} LIMIT 1`);
     // Any other job due this often would hold the admission each time too.
     for (const [name, job] of Object.entries(NATIVE_JOBS))
       if ("intervalMs" in job && job.intervalMs < 60_000) expect(job, name).toHaveProperty("pendingSql");
