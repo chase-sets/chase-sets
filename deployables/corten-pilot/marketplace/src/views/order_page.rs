@@ -1135,7 +1135,7 @@ fn Review<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>, review: ReviewState<
                     <p class={Muted}>{p.order_review_held()}</p>
                 }
                 ReviewState::Expired => { <p class={Muted}>{t.outcome_review_expired_description()}</p> }
-                ReviewState::Open(opportunity) => { <Callout t={t} facts={facts} opportunity={opportunity} /> }
+                ReviewState::Open(opportunity) => { <ReviewPrompt t={t} facts={facts} opportunity={opportunity} /> }
             }
         </section>
     }
@@ -1143,7 +1143,7 @@ fn Review<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>, review: ReviewState<
 
 /// A review the account may write, or has written.
 #[component(css = OrderPage)]
-fn Callout<'a>(t: OrdersMsg, facts: &'a Known<'a>, opportunity: &'a ReviewOpportunity) -> impl Render {
+fn ReviewPrompt<'a>(t: OrdersMsg, facts: &'a Known<'a>, opportunity: &'a ReviewOpportunity) -> impl Render {
     let id = &facts.order.order_id;
     let (counterparty, new) = match facts.side {
         Side::Buyer => ("seller", crate::app::url::PurchaseReview { id, ask: Default::default() }.href()),
