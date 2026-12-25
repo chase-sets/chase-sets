@@ -324,6 +324,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-catalog-authoring-jobs-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-catalog-admin-item-runner",
+ "chase-sets-catalog-item-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-catalog-blueprint-runner"
 version = "0.1.0"
 dependencies = [
@@ -461,6 +474,22 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "url",
+]
+
+[[package]]
+name = "chase-sets-catalog-provider-scope-refresh-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "icu_collator",
+ "icu_locale_core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -2362,6 +2391,7 @@ dependencies = [
  "chase-sets-catalog-admin-item-runner",
  "chase-sets-catalog-alias-runner",
  "chase-sets-catalog-attention-dismissal-runner",
+ "chase-sets-catalog-authoring-jobs-runner",
  "chase-sets-catalog-blueprint-runner",
  "chase-sets-catalog-category-runner",
  "chase-sets-catalog-component-runner",
@@ -2373,6 +2403,7 @@ dependencies = [
  "chase-sets-catalog-measures-runner",
  "chase-sets-catalog-product-contents-runner",
  "chase-sets-catalog-provider-scope-mapping-runner",
+ "chase-sets-catalog-provider-scope-refresh-runner",
  "chase-sets-catalog-reference-data-runner",
  "chase-sets-catalog-scope-registry-runner",
  "chase-sets-catalog-source-observation-runner",

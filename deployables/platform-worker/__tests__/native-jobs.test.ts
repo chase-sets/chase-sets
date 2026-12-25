@@ -30,6 +30,7 @@ import {
   loadNativeJobs,
   NATIVE_JOBS,
   nativeEmail,
+  nativeJobAsksCatalogProviders,
   nativeJobFurtherContexts,
   nativeJobIncumbent,
   nativeJobSchedules,
@@ -78,6 +79,8 @@ const GOOGLE_LANES = [
   "job:discovery.google-shopping-incremental-sync-jobs.lane-1",
   "job:discovery.google-shopping-diagnostics-jobs.lane-1",
 ] as const;
+const SCOPES = "catalog.provider-scope-refresh";
+const AUTHORING = "job:catalog.authoring-bulk-jobs.lane-1";
 const EASYPOST: NativeEasyPostAccount = {
   apiKey: "EZTK_fixture",
   apiBaseUrl: "https://easypost.example.test/v2",
@@ -267,6 +270,7 @@ describe("native scheduled jobs", () => {
       workSignalCleanupIntervalMs: 60_000,
       googleShoppingMaintenanceIntervalMs: 86_400_000,
       googleShoppingDiagnosticsIntervalMs: null,
+      catalogProviderScopeRefreshIntervalMs: null,
       discoverySearchEmbeddings: { intervalMs: 1_000 },
     };
     expect(nativeJobSchedules([RESTORES, STARTS], intervals)).toEqual([{ name: RESTORES, intervalMs: 60_000 }]);
@@ -288,6 +292,8 @@ describe("native scheduled jobs", () => {
       { name: EMBEDDING, intervalMs: 1_000 },
       { name: MAINTENANCE, intervalMs: 86_400_000 },
     ]);
+    // The refresh runs in neither runtime until it is given an interval; the lane is always due.
+    expect(nativeJobSchedules([SCOPES, AUTHORING], intervals)).toEqual([{ name: AUTHORING, intervalMs: 1_000 }]);
   });
 
   it("tells the host whom the job that addresses people is for, and no other job", () => {
@@ -524,6 +530,48 @@ describe("native scheduled jobs", () => {
     expect(names("QUEUING: &\\[&str\\]")).toEqual(flagged("queuesForGoogle"));
     expect(names("MERCHANDISING: &\\[&str\\]")).toEqual(flagged("asksGoogle"));
     expect(flagged("asksGoogle")).toEqual(GOOGLE_LANES);
+  });
+
+  it("gives the host each stop on asking Catalog's providers with the job that asks them, and never without it", () => {
+    const environment = (name: NativeJobName, inherited: Readonly<Record<string, string>> = {}) => {
+      const listed = [{ name, intervalMs: 86_400_000 }];
+      const env = categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        categoryHostTargets({ ...urls, marketplace }, false, [], {}, listed),
+        inherited,
+        undefined,
+        undefined,
+        undefined,
+        {},
+        undefined,
+        () => true,
+        listed.map((job) => ({ ...job, socket: "/tmp/x/job-0.sock" })),
+      );
+      return Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith("CATALOG_")));
+    };
+    const windows = "CATALOG_PROVIDER_SEND_WINDOW_ENABLED";
+    // The names the host reads them by.
+    const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+    const runner =
+      "../../../bounded-contexts/catalog/features/provider-scope-discovery/api/provider-scope-refresh-runner/src";
+    const settings = /pub const SETTINGS: \[&str; 9\] = \[([^\]]*)\];/u.exec(read(`${runner}/rollout.rs`))![1]!;
+    const stops = [...settings.matchAll(/"([^"]+)"/gu)].map((match) => match[1]!);
+    expect(read(`${runner}/postgres.rs`)).toContain(`pub const WINDOWS: &str = "${windows}";`);
+    // One that is not set is given as empty, since the host refuses to start without it.
+    const unset = { ...Object.fromEntries(stops.map((name) => [name, ""])), [windows]: "false" };
+    expect(stops).toHaveLength(9);
+    expect(environment(SCOPES)).toEqual(unset);
+    // One that is set is given as it is written, and nothing beside them.
+    const set = Object.fromEntries(stops.map((name, at) => [name, ` Stop ${at} `]));
+    expect(environment(SCOPES, { ...set, CATALOG_INTEGRATION_WORKER_MODE: "disabled" })).toEqual({ ...unset, ...set });
+    const armed = { [windows]: "true", DEPLOYMENT_ENVIRONMENT: "staging" };
+    expect(environment(SCOPES, armed)).toEqual({ ...unset, [windows]: "true" });
+    expect(() => environment(SCOPES, { ...armed, DEPLOYMENT_ENVIRONMENT: "production" })).toThrow("requires staging");
+    for (const name of [RESTORES, AUTHORING] as const) expect(environment(name, { ...set, ...armed })).toEqual({});
+    expect(read("../native/src/projections/jobs.rs")).toContain(`pub const LISTING: &str = "${SCOPES}";`);
+    expect(Object.keys(NATIVE_JOBS).filter((name) => nativeJobAsksCatalogProviders(name as NativeJobName))).toEqual([
+      SCOPES,
+    ]);
   });
 
   it("tells the host how to send email with a job that sends notifications, and never without one", () => {
@@ -768,6 +816,10 @@ describe("native scheduled jobs", () => {
       ...GOOGLE_LANES,
       // Up to 50 of a seller's cards a pass.
       REMATCH,
+      // Asks up to seven providers for their whole lists.
+      SCOPES,
+      // Up to a minute of an operator's queued changes.
+      AUTHORING,
     ]);
     expect(apart.filter(nativeJobSends)).toHaveLength(10);
   });
@@ -911,6 +963,24 @@ describe("native scheduled jobs", () => {
     }
   });
 
+  it("asks for bulk authoring work of every kind the TypeScript lane claims, in the question its parity proof asks", () => {
+    const support = new URL("../../../bounded-contexts/catalog/support/authoring-support/", import.meta.url);
+    const lane = readFileSync(new URL("bulk-authoring-jobs.ts", support), "utf8");
+    const kinds = (list: RegExp) =>
+      [...list.exec(lane)![1]!.matchAll(/"(catalog\.authoring\.[a-z.-]+)"/gu)].map((match) => match[1]!);
+    const whole = kinds(/const CATALOG_AUTHORING_PARENT_CLAIM_KINDS[^=]*= \[([^\]]*)\]/u);
+    const inUnits = kinds(/\bjobKinds: \[([^\]]*)\]/u);
+    expect([...whole, ...inUnits].sort()).toEqual(kinds(/type CatalogAuthoringBulkJobKind =([^;]*);/u).sort());
+    const { pendingSql } = NATIVE_JOBS[AUTHORING];
+    const listed = (names: readonly string[]) => names.map((name) => `'${name}'`).join(", ");
+    expect(pendingSql).toContain(`FROM catalog_authoring_bulk_jobs WHERE job_kind IN (${listed(whole)}) AND `);
+    expect(pendingSql.split(`job.job_kind IN (${listed(inUnits)}) AND `)).toHaveLength(3);
+    // The proof keeps a copy, since a bounded context imports nothing of a deployable.
+    const proof = readFileSync(new URL("bulk-authoring-jobs-native-runner-parity.db.test.ts", support), "utf8");
+    const asked = /const PENDING =([^;]*);/u.exec(proof)![1]!;
+    expect([...asked.matchAll(/"([^"]*)"/gu)].map((match) => match[1]).join("")).toBe(pendingSql);
+  });
+
   it("gives the host a job's socket, interval and wake decision with its context, or refuses", () => {
     const targets = categoryHostTargets({ ...urls, marketplace }, false, [], {}, jobs);
     expect(Object.keys(targets)).toEqual(["catalog", "discovery", "control", "marketplace"]);
@@ -1033,6 +1103,15 @@ describe("a native job's runner", () => {
       ["ordering.order.confirmed", "ses-refused-429-TooManyRequestsException"],
       ["message", "unrenderable"],
     ]);
+    // Every code the provider scope refresh has.
+    const refused = { mtgjson: "refresh-failed", tcgdex: "out-of-time", lorcast: "record-refused" };
+    const named = { ...refused, scryfall: "record-unavailable", "provider-send-window": "in-force" };
+    const listed = Object.entries(named);
+    const refresh = await setup(() => `ran 7 0 0 ${listed.map((pair) => pair.join("=")).join(" ")}\n`, {
+      name: SCOPES,
+    });
+    await refresh.dispatch.runner.runOnce();
+    expect(refresh.error.mock.calls.map(([, fields]) => [fields.item, fields.errorCode])).toEqual(listed);
   });
 
   it("reports an idle pass only of a job that runs a minute apart or more", async () => {
@@ -1442,6 +1521,24 @@ describe("a job on the native host at boot", () => {
       expect(errors).toEqual(GOOGLE_LANES.flatMap((name) => refusal("host", "google-merchant", name)));
       expect(JSON.stringify(errors)).not.toMatch(/fixture|OPS-41|tbd/iu);
     }
+  });
+
+  it("takes over the job that asks Catalog's providers with the stops this worker runs under", async () => {
+    if (process.platform === "win32") return;
+    vi.stubEnv("CATALOG_INTEGRATION_PROVIDER_OPTION_QUERY_PROVIDERS_DISABLED", "scrydex");
+    vi.stubEnv("CATALOG_INTEGRATION_PROVIDER_API_EMERGENCY_STOP", undefined);
+    cleanups.push(async () => vi.unstubAllEnvs());
+    const both = [...jobs, { name: SCOPES, intervalMs: 86_400_000 }] as const;
+    const { started, env, errors, acquired } = await start({ jobs: both });
+    expect(errors).toEqual([]);
+    expect(Object.keys(started.jobRunners)).toEqual([RESTORES, SCOPES]);
+    expect(env).toMatchObject({
+      CATALOG_INTEGRATION_PROVIDER_OPTION_QUERY_PROVIDERS_DISABLED: "scrydex",
+      CATALOG_INTEGRATION_PROVIDER_API_EMERGENCY_STOP: "",
+    });
+    // A pass that waits on a provider holds back no pass of another job.
+    await started.jobRunners[SCOPES]!.runOnce().catch(() => undefined);
+    expect(acquired.at(-1)).toBe(NOTIFICATION_DISPATCH_ADMISSION_LEASE);
   });
 
   it("takes over a job that sends notifications only beside a mail account the host accepts", async () => {

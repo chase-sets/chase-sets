@@ -17,12 +17,13 @@ import { createPrivateKey } from "node:crypto";
  * the account the worker embeds with, one that queues work for Google only with what
  * the worker would queue, one that asks Google only beside the merchant account the
  * worker syncs with, and one that sends notifications only once the host knows how the
- * worker sends email. One that looks for something wrong acts only when it finds it, so
- * its pass is then a warning. A long one works through many products or cards one at a
- * time, for seconds where the others take milliseconds. A lane of durable work has its
- * TypeScript runner's name, `job:<workflow>.lane-<n>`, is long and due every second, and
- * asks `durableLaneWork`; one that says `lane` instead has a name of its own and stands
- * in for its workflow's only lane.
+ * worker sends email. The one that asks Catalog's providers comes with every stop an
+ * operator can set on asking them. One that looks for something wrong acts only when it
+ * finds it, so its pass is then a warning. A long one works through many products or cards
+ * one at a time, for seconds where the others take milliseconds. A lane of durable work has
+ * its TypeScript runner's name, `job:<workflow>.lane-<n>`, is long and due every second, and
+ * asks `durableLaneWork`; one that says `lane` instead has a name of its own and stands in
+ * for its workflow's only lane.
  *
  * Both runtimes take the same lease and claim the same schedule row, so while a
  * job moves between them only one runs it for each interval. A lane's TypeScript
@@ -344,6 +345,47 @@ export const NATIVE_JOBS = Object.freeze({
     lane: true,
     long: true,
   }),
+  // Catalog: asks each provider whose turn it is which sets it has, and proposes which of Catalog's each one is.
+  "catalog.provider-scope-refresh": Object.freeze({
+    targetContextName: "catalog",
+    intervalKey: "catalogProviderScopeRefreshIntervalMs",
+    asksCatalogProviders: true,
+    long: true,
+  }),
+  // Catalog: works through the jobs operators queue to publish, retire, edit or remove many records at once.
+  "job:catalog.authoring-bulk-jobs.lane-1": Object.freeze({
+    targetContextName: "catalog",
+    // An item that joins or leaves a category closes the repricing requests that counted on where it was.
+    furtherContextNames: Object.freeze(["marketplace"] as const),
+    intervalMs: 1_000,
+    pendingSql: durableLaneWork("job:catalog.authoring-bulk-jobs.lane-1", {
+      jobs: "catalog_authoring_bulk_jobs",
+      kinds: [
+        "catalog.authoring.dimensions.lifecycle",
+        "catalog.authoring.fields.lifecycle",
+        "catalog.authoring.components.lifecycle",
+        "catalog.authoring.blueprints.lifecycle",
+        "catalog.authoring.categories.lifecycle",
+        "catalog.authoring.reference-types.lifecycle",
+        "catalog.authoring.reference-records.lifecycle",
+        "catalog.authoring.items.lifecycle",
+        "catalog.authoring.items.edit",
+      ],
+      units: {
+        table: "catalog_authoring_bulk_work_units",
+        kinds: ["catalog.authoring.items.publish", "catalog.authoring.items.remove-drafts"],
+      },
+      also: [
+        // A job no unit is left to end, once it is old enough for a pass to end it.
+        "SELECT 1 FROM catalog_authoring_bulk_jobs AS job WHERE job.status IN ('queued', 'running')" +
+          " AND job.job_kind IN ('catalog.authoring.items.publish', 'catalog.authoring.items.remove-drafts')" +
+          " AND (job.claimed_until IS NULL OR job.claimed_until <= now()) AND job.created_at <= now() - interval '5 minutes'" +
+          " AND NOT EXISTS (SELECT 1 FROM catalog_authoring_bulk_work_units AS unit WHERE unit.job_id = job.job_id" +
+          " AND unit.state NOT IN ('completed', 'failed', 'skipped'))",
+      ],
+    }),
+    long: true,
+  }),
   // Every context and the control plane: deletes the rows each no longer keeps.
   // It runs hourly, as DEFAULT_RETENTION_SWEEP_RUNNER_INTERVAL_MS has it.
   "retention-sweeps": Object.freeze({
@@ -508,6 +550,10 @@ export function nativeJobQueuesForGoogle(name: NativeJobName) {
 
 export function nativeJobAsksGoogle(name: NativeJobName) {
   return "asksGoogle" in NATIVE_JOBS[name];
+}
+
+export function nativeJobAsksCatalogProviders(name: NativeJobName) {
+  return "asksCatalogProviders" in NATIVE_JOBS[name];
 }
 
 export function nativeJobSends(name: NativeJobName) {
