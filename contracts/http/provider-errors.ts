@@ -12,10 +12,19 @@ export class ProviderAdapterError extends Error {
     public readonly category: ProviderFailureCategory,
     message: string,
     public readonly providerStatus?: number,
+    /**
+     * The provider answered and will keep refusing this request as it stands: nothing was created, and trying again
+     * cannot help. False for anything a later attempt could change, and whenever that is not certain.
+     */
+    public readonly definiteRefusal: boolean = false,
   ) {
     super(message);
     this.name = "ProviderAdapterError";
   }
+}
+
+export function isDefiniteProviderRefusal(error: unknown): boolean {
+  return error instanceof ProviderAdapterError && error.definiteRefusal;
 }
 
 /**
