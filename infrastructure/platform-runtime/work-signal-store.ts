@@ -384,6 +384,11 @@ export type WorkSignalReadConsistencyGatewayOptions = Readonly<{
   priorityLane?: WorkSignalPriorityLane;
   observer?: WorkSignalReadConsistencyGatewayObserver;
   waitForReadinessNotifications?: boolean;
+  /**
+   * The direct pool the readiness LISTEN holds its session on. The store's queries can run on a
+   * transaction pool, which cannot LISTEN. Defaults to the store's own pool.
+   */
+  readinessListenerPool?: PgTransactionalPool;
   readinessListenRetryCooldownMs?: number;
   /**
    * Durable waiter rows are reserved for offline diagnostics and future
@@ -619,11 +624,12 @@ export function createPostgresWorkSignalStore(
     0,
     Math.floor(options.orphanedWakeTransactionMinAgeMs ?? DEFAULT_ORPHANED_WAKE_TRANSACTION_MIN_AGE_MS),
   );
+  const readinessListenerPool = options.readConsistencyGateway?.readinessListenerPool ?? db;
   const checkpointReadyWaiter =
     options.readConsistencyGateway?.waitForReadinessNotifications &&
-    isTransactionalPool(db) &&
-    !isTransactionPooledPgPool(db)
-      ? createPostgresWorkSignalWaiter(db, {
+    isTransactionalPool(readinessListenerPool) &&
+    !isTransactionPooledPgPool(readinessListenerPool)
+      ? createPostgresWorkSignalWaiter(readinessListenerPool, {
           channel: CHECKPOINT_READY_WORK_SIGNAL_CHANNEL,
           listenRetryCooldownMs: options.readConsistencyGateway.readinessListenRetryCooldownMs,
         })
