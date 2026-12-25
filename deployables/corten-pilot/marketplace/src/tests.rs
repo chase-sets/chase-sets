@@ -32587,17 +32587,21 @@ fn postage_api(action: &str, body: &str) -> Response {
 
 /// Fulfillment's answers about where a ready order ships. `a` ships to its channel's address, `3`
 /// to the seller's correction, `1`'s address changed on its channel after it was corrected, `7`
-/// has a label, `8` is on a channel that keeps its buyers' addresses and `d` cannot be read now.
+/// has a label, `c` has a label and its channel's address changed afterwards, `8` is on a channel
+/// that keeps its buyers' addresses and `d` cannot be read now. Each address its channel gives has
+/// a `basis`, which a change must send back.
 fn ship_to_api(action: &str, sent: &Value) -> Response {
     let id = |digit: char| format!("cfr_{}", digit.to_string().repeat(64));
     let record = sent["recordId"].as_str().expect("the order").to_owned();
     let address = |line1: &str| json!({"name":"Synthetic Recipient","line1":line1,"city":"Chicago","state":"IL","postalCode":"60601","country":"US"});
     let correction =
         || json!({"shipTo":address("12 Corrected Ave"),"correctedAt":"2026-12-20T15:00:00.000Z","correctedByUserId":"usr_1"});
+    // A digest that names the channel's address without holding it.
+    let basis = |line1: &str| if line1 == "30 Moved Rd" { "3d".repeat(32) } else { "1e".repeat(32) };
     let view = |reference: &str, state: &str, line1: &str, revision: u64| {
         let mut view = json!({
             "recordId":record,"externalOrderReference":reference,"providerKey":"tcgplayer","state":state,
-            "marketplace":address(line1),"revision":revision,"canCorrect":true
+            "marketplace":address(line1),"revision":revision,"basis":basis(line1),"canCorrect":true
         });
         if state != "marketplace" {
             view["correction"] = correction();
@@ -32611,7 +32615,7 @@ fn ship_to_api(action: &str, sent: &Value) -> Response {
     };
     let labeled = json!({
         "recordId":record,"externalOrderReference":"SHOP-58","providerKey":"tcgplayer","state":"marketplace",
-        "marketplace":address("1 Test St"),"revision":0,"canCorrect":false,
+        "marketplace":address("1 Test St"),"revision":0,"basis":basis("1 Test St"),"canCorrect":false,
         "blocked":{"code":"labeled","reason":"Order SHOP-58 already has a label, so its address can't be changed.","nextAction":"Void the label first if the order should ship somewhere else."}
     });
     let standing = if record == id('a') {
@@ -32622,16 +32626,22 @@ fn ship_to_api(action: &str, sent: &Value) -> Response {
         view("SHOP-57", "marketplace-changed", "30 Moved Rd", 1)
     } else if record == id('7') {
         labeled.clone()
+    } else if record == id('c') {
+        // Its label went to the correction before the channel's address changed.
+        let mut view = view("SHOP-64", "marketplace-changed", "30 Moved Rd", 1);
+        view["canCorrect"] = json!(false);
+        view["blocked"] = labeled["blocked"].clone();
+        view
     } else if record == id('f') {
         // Its correction was deleted when its time ran out: no correction is shown and none is on record.
         json!({
             "recordId":record,"externalOrderReference":"SHOP-63","providerKey":"tcgplayer","state":"correction-expired",
-            "marketplace":address("1 Test St"),"revision":0,"canCorrect":true
+            "marketplace":address("1 Test St"),"revision":0,"basis":basis("1 Test St"),"canCorrect":true
         })
     } else if record == id('8') {
         json!({
             "recordId":record,"externalOrderReference":"SHOP-60","providerKey":"ebay","state":"marketplace",
-            "marketplace":null,"revision":0,"canCorrect":false,
+            "marketplace":null,"revision":0,"basis":null,"canCorrect":false,
             "blocked":{"code":"channel-address","reason":"eBay keeps the address for order SHOP-60, so it can't be changed here.","nextAction":"Change it on eBay, then review your labels again."}
         })
     } else if record == id('d') {
@@ -32655,8 +32665,11 @@ fn ship_to_api(action: &str, sent: &Value) -> Response {
         assert_eq!(sent.as_object().map(|sent| sent.len()), Some(1), "only the order is named: {sent}");
         return Json(standing).into_response();
     }
-    // A change names its order, its own attempt, the revision the page showed and the address or null.
-    assert_eq!(sent.as_object().map(|sent| sent.len()), Some(4), "{sent}");
+    // A change names its order, its own attempt, the revision and the channel's address the page
+    // showed, and the address or null.
+    assert_eq!(sent.as_object().map(|sent| sent.len()), Some(5), "{sent}");
+    let named = sent["basis"].as_str().expect("the basis");
+    assert!(named.len() == 64 && named.bytes().all(|byte| byte.is_ascii_hexdigit()), "{sent}");
     let attempt = sent["attempt"].as_str().expect("the attempt");
     assert!(uuid::Uuid::try_parse(attempt).is_ok() && attempt != "123e4567-e89b-42d3-a456-426614174000", "{sent}");
     let revision = sent["revision"].as_u64().expect("the revision");
@@ -32687,7 +32700,7 @@ fn ship_to_api(action: &str, sent: &Value) -> Response {
     if to["name"] == "Lost Answer" {
         return StatusCode::BAD_GATEWAY.into_response();
     }
-    if revision != standing["revision"].as_u64().unwrap() {
+    if revision != standing["revision"].as_u64().unwrap() || standing["basis"] != named {
         return refused(
             StatusCode::CONFLICT,
             "address_stale",
@@ -33278,12 +33291,18 @@ async fn a_ready_orders_address_is_checked_and_corrected_from_the_review_without
     assert!(own.contains(&format!(r#"method="post" action="{}""#, address('a'))), "{own}");
     assert!(page.contains(r#"value="1 Test St""#) && page.contains(r#"value="Synthetic Recipient""#), "{page}");
     assert_eq!(hidden(&page, "revision"), "0");
+    // The form names the channel's address it shows, as a digest, and sends it back with the change.
+    let basis = hidden(&page, "basis");
+    assert_eq!(basis, "1e".repeat(32));
+    // It is a buyer's address: the browser is told not to fill it in or remember it.
+    assert_eq!(main_of(own).matches(r#"autocomplete="off""#).count(), 6, "{own}");
+    assert!(!main_of(own).contains("address-line1") && !main_of(own).contains("postal-code"), "{own}");
     let first = hidden(&page, "attempt");
     assert!(uuid::Uuid::try_parse(&first).is_ok(), "{first}");
 
     let entered = |attempt: &str, more: &str| {
         format!(
-            "attempt={attempt}&revision=0&step=save&name=Synthetic+Recipient&line1=12+Corrected+Ave&line2=Unit+3&city=Chicago&postal_code=60601{more}"
+            "attempt={attempt}&revision=0&basis={basis}&step=save&name=Synthetic+Recipient&line1=12+Corrected+Ave&line2=Unit+3&city=Chicago&postal_code=60601{more}"
         )
     };
     let (status, headers, sent) = pilot.send(post(&address('a'), "shipper", &entered(&first, "&state=IL"), false)).await;
@@ -33299,7 +33318,8 @@ async fn a_ready_orders_address_is_checked_and_corrected_from_the_review_without
     assert_eq!(status, StatusCode::BAD_REQUEST, "{wrong}");
     let shown = text(&wrong);
     assert!(shown.contains("Nothing was saved. Check the name, street, city, two-letter state and ZIP code."), "{shown}");
-    assert!(shown.contains("Use the two-letter state, like IL.") && shown.contains("Use a five-digit ZIP code"), "{shown}");
+    assert!(shown.contains("Use a two-letter state, territory or military code, like IL, PR or AE."), "{shown}");
+    assert!(shown.contains("Use a five-digit ZIP code"), "{shown}");
     assert!(wrong.contains(r#"value="Illinois""#) && wrong.contains(r#"value="12 Corrected Ave""#), "{wrong}");
     assert_ne!(hidden(&wrong, "attempt"), first);
 
@@ -33323,6 +33343,9 @@ async fn a_ready_orders_address_is_checked_and_corrected_from_the_review_without
         ("/account/sales/shipments/postage/address?order=first".to_owned(), entered(&first, "&state=IL"), StatusCode::NOT_FOUND),
         (address('a'), entered("first", "&state=IL"), StatusCode::BAD_REQUEST),
         (address('a'), entered(&first, "&state=IL").replace("revision=0", "revision=-1"), StatusCode::BAD_REQUEST),
+        // A change that does not say which address from the channel its page showed is not sent.
+        (address('a'), entered(&first, "&state=IL").replace(&format!("&basis={basis}"), ""), StatusCode::BAD_REQUEST),
+        (address('a'), entered(&first, "&state=IL").replace(&basis, "1+Test+St"), StatusCode::BAD_REQUEST),
     ] {
         let (status, _, page) = pilot.send(post(&uri, "shipper", &body, false)).await;
         assert_eq!(status, expected, "{uri}: {page}");
@@ -33363,7 +33386,9 @@ async fn a_corrected_address_is_kept_changed_or_given_up_and_a_bought_label_keep
     // Going back to the channel's address is its own button and sends no address.
     let back = form(&page, r#"value="marketplace""#);
     assert!(text(&back).contains("Ship to the address from TCGplayer") && !back.contains(r#"name="line1""#), "{back}");
-    let body = format!("attempt={}&revision=2&step=marketplace", hidden(&back, "attempt"));
+    assert_eq!(hidden(&back, "basis"), "1e".repeat(32));
+    assert_eq!(hidden(&change, "basis"), "1e".repeat(32));
+    let body = format!("attempt={}&revision=2&basis={}&step=marketplace", hidden(&back, "attempt"), "1e".repeat(32));
     let (status, headers, sent) = pilot.send(post(&address('3'), "shipper", &body, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{sent}");
     assert_eq!(headers["location"].to_str().unwrap(), format!("{}&saved=1", address('3')));
@@ -33382,8 +33407,13 @@ async fn a_corrected_address_is_kept_changed_or_given_up_and_a_bought_label_keep
     assert_eq!(hidden(&keep, "line1"), "12 Corrected Ave");
     assert_eq!(hidden(&keep, "revision"), "1");
     assert_ne!(hidden(&keep, "attempt"), hidden(&theirs, "attempt"));
+    // Each of the three buttons names the address from the channel this page shows.
+    let now = "3d".repeat(32);
+    for button in [&theirs, &keep, &form(&moved, "Save address")] {
+        assert_eq!(hidden(button, "basis"), now, "{button}");
+    }
     let kept = format!(
-        "attempt={}&revision=1&step=save&name=Synthetic+Recipient&line1=12+Corrected+Ave&line2=&city=Chicago&state=IL&postal_code=60601",
+        "attempt={}&revision=1&basis={now}&step=save&name=Synthetic+Recipient&line1=12+Corrected+Ave&line2=&city=Chicago&state=IL&postal_code=60601",
         hidden(&keep, "attempt")
     );
     let (status, _, sent) = pilot.send(post(&address('1'), "shipper", &kept, false)).await;
@@ -33396,6 +33426,26 @@ async fn a_corrected_address_is_kept_changed_or_given_up_and_a_bought_label_keep
     assert!(shown.contains("This address was changed somewhere else while you had it open. Nothing was saved."), "{shown}");
     assert!(shown.contains("Check the address shown now, then save again."), "{shown}");
     assert_eq!(hidden(&form(&stale, "Save address"), "revision"), "1");
+
+    // So is any of the three choices made on a page that showed the address the channel gave
+    // before: nothing is saved against an address the seller has not seen, and the page drawn in
+    // answer shows the one given now and names it in every form.
+    let before = "1e".repeat(32);
+    let on_old_page = |step: &str| kept.replace(&now, &before).replace("step=save", step);
+    for body in [
+        on_old_page("step=save"),
+        on_old_page("step=save").replace("12+Corrected+Ave", "14+Other+Ave"),
+        format!("attempt={}&revision=1&basis={before}&step=marketplace", hidden(&theirs, "attempt")),
+    ] {
+        let (status, _, unseen) = pilot.send(post(&address('1'), "shipper", &body, false)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}: {unseen}");
+        let shown = text(&unseen);
+        assert!(shown.contains("Nothing was saved. Check the address shown now, then save again."), "{shown}");
+        assert!(shown.contains("30 Moved Rd"), "{shown}");
+        for marker in [r#"value="marketplace""#, "Keep the corrected address", "Save address"] {
+            assert_eq!(hidden(&form(&unseen, marker), "basis"), now, "{marker}: {unseen}");
+        }
+    }
 
     // A correction that was deleted when its time ran out: the order waits for the seller to choose
     // again, and the channel's address is offered, never used on its own.
@@ -33419,7 +33469,7 @@ async fn a_corrected_address_is_kept_changed_or_given_up_and_a_bought_label_keep
     assert!(text(&theirs).contains("Ship to the address from TCGplayer") && hidden(&theirs, "revision") == "0", "{theirs}");
     let again = form(&expired, "Save address");
     assert!(again.contains(r#"value="1 Test St""#) && text(&again).contains("Correct this address"), "{again}");
-    let body = format!("attempt={}&revision=0&step=marketplace", hidden(&theirs, "attempt"));
+    let body = format!("attempt={}&revision=0&basis={}&step=marketplace", hidden(&theirs, "attempt"), hidden(&theirs, "basis"));
     let (status, headers, sent) = pilot.send(post(&address('f'), "shipper", &body, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{sent}");
     assert_eq!(headers["location"].to_str().unwrap(), format!("{}&saved=1", address('f')));
@@ -33435,6 +33485,15 @@ async fn a_corrected_address_is_kept_changed_or_given_up_and_a_bought_label_keep
     let (status, _, refused) = pilot.send(post(&address('7'), "shipper", &late, false)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     assert!(!own_forms(&refused) && text(&refused).contains("already has a label"), "{refused}");
+
+    // A label bought before the channel's address changed is not waiting for anyone to choose: the
+    // page says what changed and why nothing can be, and does not say a label can't be bought.
+    let (status, _, done) = pilot.send(get(&address('c'), Some("shipper"))).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    let shown = text(&done);
+    assert!(shown.contains("The address on TCGplayer changed after it was corrected here."), "{shown}");
+    assert!(!shown.contains("can’t be bought until") && !done.contains(r#"role="alert""#), "{done}");
+    assert!(shown.contains("already has a label") && shown.contains("12 Corrected Ave") && !own_forms(&done), "{shown}");
 
     // A channel that keeps its buyers' addresses gives none here, and says where to change it.
     let (status, _, theirs) = pilot.send(get(&address('8'), Some("shipper"))).await;

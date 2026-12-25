@@ -76,18 +76,24 @@ pub struct ShipTo {
     pub correction: Option<Correction>,
     /// What the next change must name.
     pub revision: u64,
+    /// Names the marketplace address shown, never the address. Every change sends it back, so a
+    /// choice made while looking at an address the marketplace has since replaced is refused.
+    #[serde(default)]
+    pub basis: Option<String>,
     pub can_correct: bool,
     #[serde(default)]
     pub blocked: Option<Blocked>,
 }
 
 /// A change to where the order ships: the address entered, or `step` `marketplace` to go back to
-/// the marketplace's. `attempt` names the change and `revision` is the one the page was drawn from.
+/// the marketplace's. `attempt` names the change; `revision` and `basis` are the ones the page was
+/// drawn from, which say what correction and what marketplace address the seller was looking at.
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(default)]
 pub struct AddressInput {
     pub attempt: String,
     pub revision: String,
+    pub basis: String,
     pub step: String,
     pub name: String,
     pub line1: String,
@@ -133,8 +139,8 @@ pub struct Screen {
     /// The change before this page was saved.
     pub saved: bool,
     /// What the address form starts from: what was entered when the last change was not saved,
-    /// otherwise the address the label would be bought to. It carries the form's attempt and the
-    /// revision every form on the page names.
+    /// otherwise the address the label would be bought to. It carries the form's attempt, and the
+    /// revision and basis every form on the page names.
     pub form: AddressInput,
     /// What was wrong with the address entered.
     pub errors: Errors,
@@ -164,8 +170,14 @@ impl Screen {
         };
         form.attempt = attempt;
         form.revision = ship_to.revision.to_string();
+        form.basis = ship_to.basis.clone().unwrap_or_default();
         Screen { ship_to, can_manage, saved, form, errors, back, keep: new_attempt(), notice }
     }
+}
+
+/// Whether this is the name an address read gives a marketplace address: a SHA-256 digest in hex.
+fn basis_name(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// A new attempt, which names one change.
@@ -212,7 +224,7 @@ pub(crate) async fn save(
     let Some(order) = route.order.filter(|order| record_id(order)) else {
         return refused(&req, &viewer, StatusCode::NOT_FOUND, t.postage_address_missing());
     };
-    let (true, Ok(revision)) = (attempt_id(&input.attempt), input.revision.parse::<u64>()) else {
+    let (true, Ok(revision)) = (attempt_id(&input.attempt) && basis_name(&input.basis), input.revision.parse::<u64>()) else {
         return refused(&req, &viewer, StatusCode::BAD_REQUEST, t.postage_unavailable());
     };
     let entered = |text: &str| text.trim().to_owned();
@@ -232,7 +244,9 @@ pub(crate) async fn save(
         }
         address
     };
-    let body = json!({ "recordId": order, "attempt": input.attempt, "revision": revision, "shipTo": ship_to });
+    let body = json!({
+        "recordId": order, "attempt": input.attempt, "revision": revision, "basis": input.basis, "shipTo": ship_to
+    });
     let draft = |errors: Errors, again: bool| Some(Draft { input: input.clone(), errors, again });
     let outcome = match call(&config, &headers, "ship-to/correct", &body).await {
         Ok((status, _)) if status.is_success() => {
@@ -244,7 +258,8 @@ pub(crate) async fn save(
             notice: words(t, &value),
             ..Default::default()
         },
-        // Changed elsewhere, or a label is bought or being bought: the page says how it stands now.
+        // Changed here or on the marketplace since the page was drawn, or a label is bought or being
+        // bought: the page says how it stands now, and its forms name what it shows now.
         Ok((StatusCode::CONFLICT, value)) => Outcome {
             status: Some(StatusCode::CONFLICT),
             draft: draft(Errors::new(), false),
@@ -349,5 +364,13 @@ mod tests {
         let input = AddressInput::of(&address);
         assert_eq!((input.name.as_str(), input.line2.as_str(), input.postal_code.as_str()), ("Synthetic Recipient", "", "60601"));
         assert!(!input.to_marketplace() && input.attempt.is_empty());
+    }
+
+    #[test]
+    fn a_basis_is_a_digest_and_never_an_address() {
+        assert!(basis_name(&"0f".repeat(32)));
+        for other in ["", "1 Test St", &"0F".repeat(32), &"0f".repeat(31), &"0g".repeat(32)] {
+            assert!(!basis_name(other), "{other}");
+        }
     }
 }

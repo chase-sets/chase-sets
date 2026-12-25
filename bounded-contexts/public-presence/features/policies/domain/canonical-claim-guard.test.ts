@@ -1154,10 +1154,10 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // new pilot-evidenced ref moves the registration ref from productTruthRefs[30] to [31] with its citation
   // unchanged. C1-C7 normalization is unchanged.
   // Repinned for #13726: the categories section says a seller's correction of a TCGplayer order's address is kept
-  // beside the original, no longer than it, and used for the label and slip. Its two new pilot-evidenced refs move
-  // the registration ref from productTruthRefs[31] to [33] with its citation unchanged. C1-C7 normalization is
-  // unchanged.
-  [citationFencePaths.privacyPolicy]: "962d9cbd86d2098848cb68b54f2fcc2fe99f279fef5d206e2f3c07967af6ed7e",
+  // beside the original, used for the label and slip, and deleted no later than the original and when the account
+  // closes. Its two new pilot-evidenced refs move the registration ref from productTruthRefs[31] to [33] with its
+  // citation unchanged. C1-C7 normalization is unchanged.
+  [citationFencePaths.privacyPolicy]: "7f4258c16ef208984c14774bc464d7fdb4af591bf26f799eeb1bc93ec70a9f15",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.

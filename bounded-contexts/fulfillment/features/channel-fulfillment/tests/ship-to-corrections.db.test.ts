@@ -270,6 +270,41 @@ describeDb("a seller's corrected ship-to address (hosted DB)", () => {
     expect(await corrections.unchanged({ ...seller, stamps: new Map([[recordId, "1:x"]]) })).toBe(false);
   });
 
+  it("keeps a correction as long as a newer read of the address it stands beside, and only the correction named", async () => {
+    const { corrections } = setup();
+    const { correction } = await corrections.change(change());
+    const stamp = shipToCorrectionStamp(correction!);
+    const renew = (over: Partial<Parameters<typeof corrections.renew>[0]> = {}) =>
+      corrections.renew({
+        sellerAccountId: seller.sellerAccountId,
+        recordId,
+        stamp,
+        originalReceivedAt: "2026-12-22T08:00:00.000Z",
+        ...over,
+      });
+    expect(await read(corrections)).toMatchObject({ originalReceivedAt: "2026-12-20T08:00:00.000Z" });
+
+    // Not for another seller, nor for a correction that has changed since it was read.
+    await renew({ sellerAccountId: "acc_other" });
+    await renew({ stamp: "1:22222222-2222-4222-8222-222222222222" });
+    expect(await received()).toBe("2026-12-20T08:00:00.000Z");
+
+    await renew();
+    expect(await received()).toBe("2026-12-22T08:00:00.000Z");
+    // It changes nothing a purchase compares, and never moves back.
+    expect(await read(corrections)).toMatchObject({ revision: 1, attempt: correction!.attempt, shipTo: corrected });
+    expect(await corrections.unchanged({ ...seller, stamps: new Map([[recordId, stamp]]) })).toBe(true);
+    await renew({ originalReceivedAt: "2026-12-21T08:00:00.000Z" });
+    expect(await received()).toBe("2026-12-22T08:00:00.000Z");
+
+    // A correction that was taken back holds no address, so nothing is kept longer for it.
+    const back = await corrections.change(
+      change({ attempt: "33333333-3333-4333-8333-333333333333", expectedRevision: 1, shipTo: null, changed: [] }),
+    );
+    await renew({ stamp: shipToCorrectionStamp(back.correction!), originalReceivedAt: "2026-12-23T08:00:00.000Z" });
+    expect(await received()).toBe("2026-12-20T08:00:00.000Z");
+  });
+
   it("deletes a closed account's corrections at once, and no other account's", async () => {
     const { corrections } = setup();
     await corrections.change(change({ now: new Date().toISOString(), originalReceivedAt: new Date().toISOString() }));

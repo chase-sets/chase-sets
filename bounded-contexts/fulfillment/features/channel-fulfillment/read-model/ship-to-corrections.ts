@@ -13,10 +13,12 @@ import { identicalShipTo, type CorrectedShipTo, type ShipToField } from "../doma
  * A seller's correction of where one channel order ships. The marketplace's address is never
  * changed or copied: the correction is kept beside it, with a hash of the address it corrects. It
  * holds a buyer's name and address, so it is private to Fulfillment, never put in an event, and
- * kept no longer than the address it corrects: `original_received_at` is when Chase Sets received
- * that address, and both are deleted 90 days after it. A correction the seller took back keeps its
- * row, without an address, so its revision never starts again while a purchase could still be
- * comparing it.
+ * kept no longer than the marketplace's own read of the address it stands beside:
+ * `original_received_at` is when Chase Sets received that read, and both are deleted 90 days after
+ * it. When the marketplace order is read again with the same address, that newer read is kept
+ * longer, and `original_received_at` moves to when it was received. A correction the seller took
+ * back keeps its row, without an address, so its revision never starts again while a purchase could
+ * still be comparing it.
  */
 const correctionTableSql = `CREATE TABLE IF NOT EXISTS fulfillment_channel_ship_to_corrections (
   record_id text PRIMARY KEY,
@@ -53,8 +55,9 @@ export const channelShipToCorrectionSchemaMigrations: readonly BcSchemaMigration
 export const shipToCorrectionRetentionSeconds = 90 * 24 * 60 * 60;
 
 /**
- * When a correction is deleted: 90 days after Chase Sets received the marketplace address it sits
- * beside, which is when that address is deleted too, and as soon as its seller's account is closed.
+ * When a correction is deleted: 90 days after Chase Sets received the latest read of the
+ * marketplace address it stands beside, which is when that read is deleted too, and as soon as its
+ * seller's account is closed.
  */
 export const shipToCorrectionExpirySql = `candidate.original_received_at < CURRENT_TIMESTAMP - make_interval(secs => ${shipToCorrectionRetentionSeconds})
       OR EXISTS (
@@ -73,6 +76,8 @@ export type ShipToCorrection = Readonly<{
   attempt: string;
   correctedByUserId: string;
   correctedAt: string;
+  /** When Chase Sets received the marketplace read this is kept as long as. */
+  originalReceivedAt: string;
 }>;
 
 export type ShipToCorrectionChange = Readonly<{
@@ -127,6 +132,14 @@ export type ShipToCorrections = Readonly<{
    * seen by it.
    */
   unchanged: (input: Readonly<{ sellerAccountId: string; stamps: ReadonlyMap<string, string> }>) => Promise<boolean>;
+  /**
+   * Keeps one correction as long as a newer read of the marketplace address it stands beside:
+   * `originalReceivedAt` is when that read was received. Only the correction `stamp` names, only
+   * while it holds an address, and never to an earlier time. It changes nothing a purchase compares.
+   */
+  renew: (
+    input: Readonly<{ sellerAccountId: string; recordId: string; stamp: string; originalReceivedAt: string }>,
+  ) => Promise<void>;
 }>;
 
 /**
@@ -176,9 +189,11 @@ type Row = Readonly<{
   attempt: string;
   corrected_by_user_id: string;
   corrected_at: Date | string;
+  original_received_at: Date | string;
 }>;
 
-const columns = "record_id, revision, basis, ship_to, attempt, corrected_by_user_id, corrected_at";
+const columns =
+  "record_id, revision, basis, ship_to, attempt, corrected_by_user_id, corrected_at, original_received_at";
 
 function correction(row: Row): ShipToCorrection {
   return {
@@ -189,6 +204,7 @@ function correction(row: Row): ShipToCorrection {
     attempt: row.attempt,
     correctedByUserId: row.corrected_by_user_id,
     correctedAt: new Date(row.corrected_at).toISOString(),
+    originalReceivedAt: new Date(row.original_received_at).toISOString(),
   };
 }
 
@@ -316,6 +332,23 @@ export async function shipToCorrectionsUnchanged(
   });
 }
 
+/**
+ * Moves one correction's time to that of a newer read of the address it stands beside. The row is
+ * named by its revision and attempt, so a correction that changed meanwhile is left alone.
+ */
+export async function renewShipToCorrection(
+  db: PgQueryable,
+  input: Readonly<{ sellerAccountId: string; recordId: string; stamp: string; originalReceivedAt: string }>,
+) {
+  await db.query(
+    `UPDATE fulfillment_channel_ship_to_corrections
+     SET original_received_at = $4
+     WHERE record_id = $1 AND seller_account_id = $2 AND revision::text || ':' || attempt = $3
+       AND ship_to IS NOT NULL AND original_received_at < $4`,
+    [input.recordId, input.sellerAccountId, input.stamp, input.originalReceivedAt],
+  );
+}
+
 export function postgresShipToCorrections(
   pool: PgTransactionalPool,
   store: Pick<PostgresEventStore, "appendToStreamInTransaction">,
@@ -325,5 +358,6 @@ export function postgresShipToCorrections(
     change: (input) => changeShipToCorrection(pool, store, input),
     lapsed: (input) => readLapsedShipToCorrections(pool, input),
     unchanged: (input) => shipToCorrectionsUnchanged(pool, input),
+    renew: (input) => renewShipToCorrection(pool, input),
   };
 }

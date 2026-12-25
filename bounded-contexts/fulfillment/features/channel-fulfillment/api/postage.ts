@@ -532,6 +532,8 @@ const voidText: Record<LabelVoid, string> = {
 };
 /** How many label voids one sweep settles. */
 const voidSweepLimit = 100;
+/** A correction beside a marketplace read older than this is checked for a newer read of the same address. */
+const shipToRenewAfterMs = 24 * 60 * 60_000;
 
 /** How the seller reads a package: its first order, with any orders it also holds. */
 function named(pkg: Pick<FrozenBatchPackage, "externalOrderReference" | "orders">) {
@@ -765,7 +767,10 @@ export function createChannelPostage(deps: Deps) {
    * An order the seller corrected ships to their correction for as long as the marketplace still
    * gives the address they corrected (`corrected`). Once the marketplace gives another, neither is
    * used: the order is left without an address and named in `marketChanged`, for the seller to
-   * choose. A correction is deleted when its time runs out, and the record of it, which holds no
+   * choose. Unless the address it gives now is the corrected one itself: then nothing is left to
+   * choose, and the order ships to the marketplace's address (`settled`). A correction that stands
+   * or is settled is kept as long as the marketplace's latest read of that address, and no longer.
+   * A correction is deleted when its time runs out, and the record of it, which holds no
    * address, stays. An order whose last recorded change gave an address that is no longer kept is
    * named in `lapsed` and left without an address too: the seller chooses again, and the
    * marketplace's address is never used in place of the one they last chose. `market` holds each
@@ -821,7 +826,9 @@ export function createChannelPostage(deps: Deps) {
     const stamps = new Map<string, string>();
     const corrected = new Set<string>();
     const marketChanged = new Set<string>();
-    return {
+    const settled = new Set<string>();
+    const renewable: (readonly [ChannelRecordEntry, ShipToCorrection])[] = [];
+    const result = {
       entries: entries.map((entry) => {
         const { record } = entry;
         const id = record.channelFulfillmentRecordId;
@@ -837,6 +844,10 @@ export function createChannelPostage(deps: Deps) {
               // The buyer's phone number is the marketplace's: a correction never holds one.
               shipTo = { ...correction.shipTo, ...(given.phone ? { phone: given.phone } : {}) };
               corrected.add(id);
+              renewable.push([entry, correction]);
+            } else if (sameShipTo(given, correction.shipTo)) {
+              settled.add(id);
+              renewable.push([entry, correction]);
             } else {
               shipTo = null;
               marketChanged.add(id);
@@ -858,8 +869,41 @@ export function createChannelPostage(deps: Deps) {
       stamps,
       corrected,
       marketChanged,
+      settled,
       lapsed: lapsed ?? new Set<string>(),
     };
+    await Promise.all(renewable.map(([entry, correction]) => renew(access, entry, correction)));
+    return result;
+  }
+
+  /**
+   * Keeps a correction as long as the marketplace's latest read of the address it stands beside.
+   * When the order is read again with the same address, that read is kept for its own 90 days, and
+   * without this the correction would be deleted first and the order held for no reason the seller
+   * can see. The correction's time moves to when that read was received, never later, so it is
+   * never kept longer than the marketplace's own copy. An address the order's record holds is kept
+   * with the record and has no such read. It is not asked about a read less than a day old, and a
+   * time that cannot be read or moved is left: the correction is then deleted on time and the
+   * seller chooses again.
+   */
+  async function renew(access: PickAccess, { record }: ChannelRecordEntry, correction: ShipToCorrection) {
+    const { shipToKept, corrections } = deps;
+    if (!shipToKept || !corrections || record.shipTo || !correction.shipTo) return;
+    if (now().getTime() - Date.parse(correction.originalReceivedAt) < shipToRenewAfterMs) return;
+    const kept = await shipToKept(access.accountId, {
+      connectionId: record.connectionId,
+      externalOrderReference: record.externalOrderReference,
+    }).catch(() => null);
+    if (!kept || Date.parse(kept.receivedAt) <= Date.parse(correction.originalReceivedAt)) return;
+    if (shipToBasis(kept.shipTo) !== correction.basis && !sameShipTo(kept.shipTo, correction.shipTo)) return;
+    await corrections
+      .renew({
+        sellerAccountId: access.accountId,
+        recordId: record.channelFulfillmentRecordId,
+        stamp: shipToCorrectionStamp(correction),
+        originalReceivedAt: kept.receivedAt,
+      })
+      .catch(() => {});
   }
 
   /**
@@ -880,6 +924,7 @@ export function createChannelPostage(deps: Deps) {
         state: "marketplace",
         marketplace: null,
         revision: 0,
+        basis: null,
         canCorrect: false,
         blocked: blocked(entry, record.label === "channel" ? "channel-label" : "channel-address"),
       };
@@ -890,6 +935,7 @@ export function createChannelPostage(deps: Deps) {
     if (!read.correctionsRead || !read.market.has(recordId)) return { error: "sources_unavailable" } as const;
     const market = read.market.get(recordId) ?? null;
     const correction = read.corrections.get(recordId);
+    const settled = read.settled.has(recordId);
     const held = (await holding(access.accountId, [recordId])).get(recordId);
     const block: ShipToBlock | null =
       entry.labeled || held?.status === "effect-applied" ? "labeled" : held ? "busy" : market ? null : "on-hold";
@@ -904,8 +950,9 @@ export function createChannelPostage(deps: Deps) {
             : "marketplace",
       marketplace: market && printed(market),
       // A correction is shown only beside the address it corrects. The two are deleted by separate
-      // sweeps, so once the marketplace gives none, the correction is not shown on its own.
-      ...(correction?.shipTo && market
+      // sweeps, so once the marketplace gives none, the correction is not shown on its own. Nor is
+      // one the marketplace's address has become: there is one address then, and it is shown once.
+      ...(correction?.shipTo && market && !settled
         ? {
             correction: {
               shipTo: printed(correction.shipTo),
@@ -915,10 +962,11 @@ export function createChannelPostage(deps: Deps) {
           }
         : {}),
       revision: correction?.revision ?? 0,
+      basis: market && shipToBasis(market),
       canCorrect: !block,
       ...(block ? { blocked: blocked(entry, block) } : {}),
     };
-    return { entry, view, market, correction };
+    return { entry, view, market, correction, settled };
   }
 
   /**
@@ -2116,9 +2164,13 @@ export function createChannelPostage(deps: Deps) {
     },
 
     /** Where one ready order ships, and whether the seller may correct it before its label is bought. */
-    async shipTo(access: PickAccess, recordId: string) {
+    async shipTo(
+      access: PickAccess,
+      recordId: string,
+    ): Promise<ChannelShipToView | Readonly<{ error: "sources_unavailable" | "selection_unavailable" }>> {
       const found = await shipToOf(access, recordId);
-      return "error" in found ? found : found.view;
+      if (found.error) return { error: found.error };
+      return found.view;
     },
 
     /**
@@ -2132,20 +2184,26 @@ export function createChannelPostage(deps: Deps) {
      * marketplace's is not a correction: it takes one back, or does nothing. For an order whose
      * correction was deleted when its time ran out, it records that the seller chose the
      * marketplace's address. A correction is kept no longer than the address it corrects: it is
-     * saved with when that address was received.
+     * saved with when that address was received. A change names the marketplace address its page
+     * showed (`basis`). When the marketplace gives another by the time it arrives, it is refused as
+     * stale and nothing is saved: the seller corrects, keeps or chooses only against an address they
+     * have seen, and an order held for their choice stays held.
      */
     async correctShipTo(access: PickAccess, context: EventStoreContext, input: ShipToChange) {
       if (context.audit.forAccountId !== access.accountId) return { error: "selection_unavailable" } as const;
       const found = await shipToOf(access, input.recordId);
       if ("error" in found) return found;
-      const { entry, view, market, correction } = found;
+      const { entry, view, market, correction, settled } = found;
       const shipTo = input.shipTo && !(market && sameShipTo(input.shipTo, market)) ? input.shipTo : null;
       if (correction?.attempt === input.attempt)
         return identicalShipTo(correction.shipTo, shipTo) ? view : ({ error: "address_stale", shipTo: view } as const);
       if (!view.canCorrect || !market || !deps.corrections) return { error: "address_locked", shipTo: view } as const;
-      // Going back to the marketplace's address with no correction on record changes nothing, unless
-      // a correction was deleted: then the seller's choice is what lets the order ship again.
-      if (!shipTo && !correction?.shipTo && view.state !== "correction-expired") return view;
+      // The marketplace gives another address than the page showed: the seller has not seen it.
+      if (view.basis !== input.basis) return { error: "address_stale", shipTo: view } as const;
+      // Going back to the marketplace's address with no correction on record, or with one the
+      // marketplace's address has become, changes nothing. Unless a correction was deleted: then
+      // the seller's choice is what lets the order ship again.
+      if (!shipTo && (settled || !correction?.shipTo) && view.state !== "correction-expired") return view;
       const originalReceivedAt = await received(access, entry, market);
       if (originalReceivedAt === "unavailable") return { error: "sources_unavailable" } as const;
       // The marketplace's address changed while this was being saved: the seller has not seen it.
@@ -2272,7 +2330,7 @@ export function createChannelPostage(deps: Deps) {
         frozen.packages.flatMap((pkg) => pkg.orders.map((order) => order.recordId)),
         true,
       );
-      const { entries, corrections, marketChanged } = await addressed(access, recorded);
+      const { entries, corrections, market, marketChanged, settled } = await addressed(access, recorded);
       const byId = new Map(entries.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
       const origins = new Map(recorded.map(({ record }) => [record.channelFulfillmentRecordId, record.origins]));
       const packageStates = deps.packageState
@@ -2283,14 +2341,35 @@ export function createChannelPostage(deps: Deps) {
         // A correction cannot change while its order's label stands. So when the marketplace gives
         // another address after the label was bought, the label still went to the correction, and
         // its slip says so.
-        const members = pkg.orders
-          .map((order) => byId.get(order.recordId))
-          .map((member) => {
-            const id = member?.record.channelFulfillmentRecordId;
-            const kept = id && bought.state === "bought" && marketChanged.has(id) ? corrections.get(id)?.shipTo : null;
-            return member && kept ? { ...member, record: { ...member.record, shipTo: kept } } : member;
-          });
+        const found = pkg.orders.map((order) => byId.get(order.recordId));
+        const members = found.map((member) => {
+          const id = member?.record.channelFulfillmentRecordId;
+          const kept = id && bought.state === "bought" && marketChanged.has(id) ? corrections.get(id)?.shipTo : null;
+          return member && kept ? { ...member, record: { ...member.record, shipTo: kept } } : member;
+        });
         if (members.some((member) => !member)) return null;
+        // The label of a corrected order went out with the phone number the marketplace gave then,
+        // which is kept nowhere. Once the marketplace's address has changed, or has become the
+        // correction, the label's own inputs are looked for with the correction and the phone
+        // number given now, then with none, so its sender can still be named.
+        const asBought = (phone: boolean) =>
+          found.map((member, index) => {
+            const id = member!.record.channelFulfillmentRecordId;
+            const kept = marketChanged.has(id) || settled.has(id) ? corrections.get(id)?.shipTo : null;
+            const given = phone ? market.get(id)?.phone : undefined;
+            return kept
+              ? { ...member!, record: { ...member!.record, shipTo: { ...kept, ...(given ? { phone: given } : {}) } } }
+              : members[index]!;
+          });
+        const recorded = origins.get(pkg.recordId)!;
+        const corrected =
+          bought.state === "bought" && pkg.orders.some(({ recordId: id }) => corrections.get(id)?.shipTo);
+        const shipFrom =
+          (await labelSender(pkg, members as ChannelRecordEntry[], recorded)) ??
+          (corrected
+            ? ((await labelSender(pkg, asBought(true), recorded)) ??
+              (await labelSender(pkg, asBought(false), recorded)))
+            : null);
         const records = members.map((member) => member!.record);
         const lead = records[0]!;
         const stored = packageStates.get(pkg.recordId);
@@ -2304,7 +2383,7 @@ export function createChannelPostage(deps: Deps) {
         const slip: PackageSlip = {
           number: index + 1,
           shipTo: lead.shipTo && printed(lead.shipTo),
-          shipFrom: await labelSender(pkg, members as ChannelRecordEntry[], origins.get(pkg.recordId)!),
+          shipFrom,
           orders: records.map((record) => ({
             externalOrderReference: record.externalOrderReference,
             lines: record.lines.map(({ itemTitle, quantity }) => ({ itemTitle, quantity })),

@@ -45,24 +45,29 @@ pub fn ShipToPage<'a>(t: Pilot, c: ChannelsMsg, screen: &'a Screen) -> impl Rend
     let ship_to = &screen.ship_to;
     let channel = provider_word(c, &ship_to.provider_key);
     let here = || url::PostageAddress { order: Some(&ship_to.record_id), saved: None };
-    let (input, revision) = (&screen.form, &screen.form.revision);
-    let standing = match ship_to.state {
-        Standing::Marketplace => t.postage_address_from(channel).to_string(),
-        Standing::Corrected => t.postage_address_corrected().to_owned(),
-        Standing::MarketplaceChanged => t.postage_address_changed(channel).to_string(),
-        Standing::CorrectionExpired => t.postage_address_expired(channel).to_string(),
-    };
+    let (input, revision, basis) = (&screen.form, &screen.form.revision, &screen.form.basis);
     let correction = ship_to.correction.as_ref();
     let open = ship_to.can_correct && ship_to.blocked.is_none();
+    // Only an order whose address can still be changed waits for the seller to choose. One with a
+    // label, or whose label is being bought, is told what happened and, below, why nothing changes.
+    let choose = ship_to.state.undecided() && open;
+    let standing = match (ship_to.state, choose) {
+        (Standing::Marketplace, _) => t.postage_address_from(channel).to_string(),
+        (Standing::Corrected, _) => t.postage_address_corrected().to_owned(),
+        (Standing::MarketplaceChanged, true) => t.postage_address_changed(channel).to_string(),
+        (Standing::MarketplaceChanged, false) => t.postage_address_changed_only(channel).to_string(),
+        (Standing::CorrectionExpired, true) => t.postage_address_expired(channel).to_string(),
+        (Standing::CorrectionExpired, false) => t.postage_address_expired_only().to_owned(),
+    };
     let errors = screen.errors.within(ShipToFormId);
     let heading = if correction.is_some() { t.postage_address_change() } else { t.postage_address_correct() };
     let fields = [
-        (t.postage_address_name(), f.name, &input.name, "name", true, None),
-        (t.postage_address_line1(), f.line1, &input.line1, "address-line1", true, None),
-        (t.postage_address_line2(), f.line2, &input.line2, "address-line2", false, None),
-        (t.postage_address_city(), f.city, &input.city, "address-level2", true, None),
-        (t.postage_address_state(), f.state, &input.state, "address-level1", true, Some(t.postage_address_state_hint())),
-        (t.postage_address_zip(), f.postal_code, &input.postal_code, "postal-code", true, None),
+        (t.postage_address_name(), f.name, &input.name, true, None),
+        (t.postage_address_line1(), f.line1, &input.line1, true, None),
+        (t.postage_address_line2(), f.line2, &input.line2, false, None),
+        (t.postage_address_city(), f.city, &input.city, true, None),
+        (t.postage_address_state(), f.state, &input.state, true, Some(t.postage_address_state_hint())),
+        (t.postage_address_zip(), f.postal_code, &input.postal_code, true, None),
     ];
     html! {
         <section id={ShipToPageId} class={Page}>
@@ -77,7 +82,7 @@ pub fn ShipToPage<'a>(t: Pilot, c: ChannelsMsg, screen: &'a Screen) -> impl Rend
                     <a href={url::Postage{batch:None}}>{t.postage_review()}</a>
                 </div>
             }
-            if ship_to.state.undecided() {
+            if choose {
                 <div role="alert" class={Warning}><p>{standing}</p></div>
             } else {
                 <p>{standing}</p>
@@ -115,6 +120,7 @@ pub fn ShipToPage<'a>(t: Pilot, c: ChannelsMsg, screen: &'a Screen) -> impl Rend
                             <form method="post" action={here()}>
                                 <input type="hidden" name={f.attempt} value={&screen.back}>
                                 <input type="hidden" name={f.revision} value={revision}>
+                                <input type="hidden" name={f.basis} value={basis}>
                                 <button
                                     class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
                                     type="submit"
@@ -130,6 +136,7 @@ pub fn ShipToPage<'a>(t: Pilot, c: ChannelsMsg, screen: &'a Screen) -> impl Rend
                                 <Kept address={&correction.ship_to} />
                                 <input type="hidden" name={f.attempt} value={&screen.keep}>
                                 <input type="hidden" name={f.revision} value={revision}>
+                                <input type="hidden" name={f.basis} value={basis}>
                                 <button
                                     class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
                                     type="submit"
@@ -146,13 +153,15 @@ pub fn ShipToPage<'a>(t: Pilot, c: ChannelsMsg, screen: &'a Screen) -> impl Rend
                     <h2>{heading}</h2>
                     <p class={Muted}>{t.postage_address_help(channel)}</p>
                     <FormFields>
-                        for (label, name, value, auto, required, hint) in fields {
+                        // This is a buyer's address: the browser must not offer the seller's own
+                        // for it, nor keep it to offer elsewhere.
+                        for (label, name, value, required, hint) in fields {
                             <FormField
                                 label={label}
                                 name={name}
                                 value={value}
                                 kind={Kind::Text}
-                                auto={auto}
+                                auto="off"
                                 required={required}
                                 hint={hint}
                                 errors={&errors}
@@ -161,6 +170,7 @@ pub fn ShipToPage<'a>(t: Pilot, c: ChannelsMsg, screen: &'a Screen) -> impl Rend
                     </FormFields>
                     <input type="hidden" name={f.attempt} value={&input.attempt}>
                     <input type="hidden" name={f.revision} value={revision}>
+                    <input type="hidden" name={f.basis} value={basis}>
                     <div class={Actions}>
                         <button
                             class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
@@ -176,6 +186,7 @@ pub fn ShipToPage<'a>(t: Pilot, c: ChannelsMsg, screen: &'a Screen) -> impl Rend
                     <form method="post" action={here()}>
                         <input type="hidden" name={f.attempt} value={&screen.back}>
                         <input type="hidden" name={f.revision} value={revision}>
+                        <input type="hidden" name={f.basis} value={basis}>
                         <button
                             class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
                             type="submit"

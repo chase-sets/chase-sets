@@ -28,6 +28,22 @@ const longest: Readonly<Record<ShipToField, number>> = {
   postalCode: 10,
 };
 
+/**
+ * The two letters the Postal Service uses for each state, the District of Columbia, each territory
+ * and freely associated state, and each military region. A marketplace order to any of them gets its
+ * label here, so a correction may name any of them and nothing else.
+ */
+export const usStateCodes = [
+  ...["AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS", "KY"],
+  ...["LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND"],
+  ...["OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY"],
+  "DC",
+  ...["AS", "GU", "MP", "PR", "VI"],
+  ...["FM", "MH", "PW"],
+  ...["AA", "AE", "AP"],
+] as const;
+const stateCodes: ReadonlySet<string> = new Set(usStateCodes);
+
 /** Half of a surrogate pair on its own: text that is not well-formed Unicode. */
 const loneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
@@ -45,8 +61,8 @@ function line(value: unknown) {
 /**
  * The address a seller entered, as it is kept, or the parts that cannot be a US address a label
  * prints: a missing name, street, city, state or ZIP code, a part that is too long or is not
- * well-formed text, a state that is not two letters, or a ZIP code that is not five digits or five
- * and four.
+ * well-formed text, a state that is not one of the Postal Service's two-letter codes, or a ZIP code
+ * that is not five digits or five and four.
  */
 export function correctedShipTo(
   input: unknown,
@@ -67,7 +83,7 @@ export function correctedShipTo(
   const city = read("city");
   const state = read("state").toUpperCase();
   const postalCode = read("postalCode");
-  if (!invalid.includes("state") && !/^[A-Z]{2}$/.test(state)) invalid.push("state");
+  if (!invalid.includes("state") && !stateCodes.has(state)) invalid.push("state");
   if (!invalid.includes("postalCode") && !/^\d{5}(-\d{4})?$/.test(postalCode)) invalid.push("postalCode");
   if (invalid.length) return { invalid };
   return { shipTo: { name, line1, ...(line2 ? { line2 } : {}), city, state, postalCode, country: "US" } };

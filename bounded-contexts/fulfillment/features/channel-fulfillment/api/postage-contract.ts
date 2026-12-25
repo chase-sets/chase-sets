@@ -284,6 +284,12 @@ export type ChannelShipToView = Readonly<{
   correction?: Readonly<{ shipTo: DocumentAddress; correctedAt: string; correctedByUserId: string }>;
   /** What the next change must name: 0 when the order has no correction on record. */
   revision: number;
+  /**
+   * Names the marketplace address shown, as a digest and never the address. The next change sends
+   * it back, so a choice is only ever saved against the address the seller was looking at. Null
+   * when no marketplace address is shown.
+   */
+  basis: string | null;
   canCorrect: boolean;
   blocked?: Readonly<{ code: ShipToBlock; reason: string; nextAction: string }>;
 }>;
@@ -293,6 +299,8 @@ export type ShipToChange = Readonly<{
   recordId: string;
   attempt: string;
   revision: number;
+  /** The `basis` of the page the seller chose from: the marketplace address they were shown. */
+  basis: string;
   /** The corrected address, or null to go back to the marketplace's. */
   shipTo: Readonly<{
     name: string;

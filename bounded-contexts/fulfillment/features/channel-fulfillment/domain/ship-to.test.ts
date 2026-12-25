@@ -6,6 +6,7 @@ import {
   sameShipTo,
   shipToBasis,
   shipToCorrectable,
+  usStateCodes,
 } from "./ship-to";
 
 const entered = {
@@ -59,10 +60,16 @@ describe("a corrected ship-to address", () => {
     expect(correctedShipTo({ ...entered, name: "n".repeat(80), line1: "l".repeat(80) })).toHaveProperty("shipTo");
   });
 
-  it("takes a state of two letters and a ZIP code of five digits or five and four", () => {
-    for (const state of ["Illinois", "I", "1L", "I L"]) {
+  it("takes a state, territory or military code the Postal Service uses, and a ZIP code of five digits or five and four", () => {
+    for (const state of ["Illinois", "I", "1L", "I L", "ZZ", "XX", "UK", "ON"]) {
       expect(correctedShipTo({ ...entered, state })).toEqual({ invalid: ["state"] });
     }
+    // A marketplace order to a territory or a military address gets its label here, so its correction does too.
+    for (const state of ["il", "DC", "ak", "HI", "PR", "gu", "VI", "AS", "MP", "AA", "AE", "ap", "FM", "MH", "PW"]) {
+      expect(correctedShipTo({ ...entered, state })).toMatchObject({ shipTo: { state: state.toUpperCase() } });
+    }
+    expect(usStateCodes).toHaveLength(62);
+    expect(new Set(usStateCodes).size).toBe(62);
     for (const postalCode of ["6060", "606011234", "60601-12", "6O601", "60601 1234", "K1A 0B1"]) {
       expect(correctedShipTo({ ...entered, postalCode })).toEqual({ invalid: ["postalCode"] });
     }
