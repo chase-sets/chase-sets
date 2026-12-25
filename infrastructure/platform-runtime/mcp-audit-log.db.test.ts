@@ -60,7 +60,7 @@ describe("Postgres MCP audit log", () => {
       agentGrantScopes: ["dev.ucp.shopping.checkout:manage"],
       auditEventName: "payout.requested",
       targetType: "payout",
-      reason: "Missing scope payouts:request.",
+      reason: "Missing required OAuth scope: payouts:request.",
     };
 
     await auditLog.record(allowed, new Date("2026-07-10T10:00:00.000Z"));
@@ -74,9 +74,11 @@ describe("Postgres MCP audit log", () => {
     expect(page.items.map((item) => item.toolName)).toEqual(["request_payout", "list_cart"]);
     expect(page.items[0]).toMatchObject({
       outcome: "denied",
-      reason: "Missing scope payouts:request.",
+      reason: "Missing required OAuth scope: payouts:request.",
+      reasonCode: "permission-not-granted",
       auditEventName: "payout.requested",
     });
+    expect(page.items[1]).toMatchObject({ outcome: "allowed", reason: null, reasonCode: null });
   });
 
   it("never returns activity for a grant that does not belong to the requesting account", async () => {

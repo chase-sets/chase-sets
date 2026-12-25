@@ -481,6 +481,9 @@ export async function resolveAndPersistCatalogItemDisplayIdentity(
   );
   const changed = existing.rows[0]?.display_identity_hash !== identity.hash;
   const publicationRequired = existing.rows[0]?.last_published_display_identity_hash !== identity.hash;
+  if (!changed) {
+    return { identity, changed, publicationRequired, resolvedAt };
+  }
 
   await db.query(
     `INSERT INTO catalog_item_display_identities (
