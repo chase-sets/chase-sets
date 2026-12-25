@@ -186,11 +186,18 @@ describe("production database restore point", () => {
     failure.stderr = "Error: database fork quota exceeded\n";
     failure.stdout = '{"id":""}';
 
-    const result = await createProductionDbRestorePoint(baseOptions, async (_command, args) => {
-      if (args[1] === "list") {
-        return { stdout: noRestorePointForks };
-      }
-      throw failure;
+    let nowMs = 0;
+    const result = await createProductionDbRestorePoint(baseOptions, {
+      now: () => nowMs,
+      sleep: async (ms) => {
+        nowMs += ms;
+      },
+      execFile: async (_command, args) => {
+        if (args[1] === "list") {
+          return { stdout: noRestorePointForks };
+        }
+        throw failure;
+      },
     });
 
     expect(result.passesRestorePointGate).toBe(false);
@@ -207,6 +214,41 @@ describe("production database restore point", () => {
     ]);
     expect(result.record.failure).toMatchObject({ type: "restore-point-quota-limit" });
     expect(result.record.remediation.workflow).toBe(".github/workflows/platform-production-restore-point-cleanup.yml");
+  });
+
+  describe("when an earlier release made two requests", () => {
+    const firstName = `cs-prod-rp-${basePreMigrateStateFingerprint}-12344-1`;
+    const first = { id: "db-first", name: firstName, status: "online", createdAt: "2026-06-28T08:05:00Z" };
+    const second = { id: "db-second", name: `${firstName}-r2`, status: "online", createdAt: "2026-06-28T08:00:00Z" };
+
+    async function restorePointWith(listed) {
+      const clusters = [...JSON.parse(noRestorePointForks), ...listed];
+      const result = await createProductionDbRestorePoint(baseOptions, async (_command, args) => {
+        if (args[1] === "fork") {
+          clusters.push({ id: "db-new", name: args[2], status: "online", createdAt: baseOptions.checkedAt });
+          return { stdout: "" };
+        }
+        if (args[1] === "list") {
+          return { stdout: JSON.stringify(clusters) };
+        }
+        throw new Error(`Unexpected doctl call: ${args.join(" ")}`);
+      });
+      expect(result.passesRestorePointGate).toBe(true);
+      return result.record.restorePoint.clusterId;
+    }
+
+    it.each([
+      ["both forks are online", [first, second]],
+      ["the second fork is not online yet", [first, { ...second, status: "forking" }]],
+      ["only the second fork is listed", [second]],
+    ])("takes a new fork when %s", async (_case, listed) => {
+      expect(await restorePointWith(listed)).toBe("db-new");
+    });
+
+    it("still reuses a fork from a release that made one request", async () => {
+      const other = { ...first, id: "db-other", name: `cs-prod-rp-${basePreMigrateStateFingerprint}-12343-1` };
+      expect(await restorePointWith([first, second, other])).toBe("db-other");
+    });
   });
 
   it("preflights stale restore-point forks before attempting a new fork", async () => {
@@ -409,7 +451,8 @@ describe("production database restore point", () => {
     }
 
     // `creates` holds one entry per fork request: the error to throw, and when a fork of that name becomes listed.
-    async function runWithFakeDoctl(creates, { listing = (rows) => rows, status = "online" } = {}) {
+    // A request that `hangs` ends only when its time limit kills it. `reads` holds the first answers to status reads.
+    async function runWithFakeDoctl(creates, { listing = (rows) => rows, status = "online", reads = [] } = {}) {
       let nowMs = 0;
       const calls = [];
       const forks = [];
@@ -419,13 +462,20 @@ describe("production database restore point", () => {
           nowMs += ms;
         },
         log: () => {},
-        execFile: async (_command, args) => {
+        execFile: async (_command, args, execOptions) => {
           calls.push(args);
           const [, verb, target] = args;
           if (verb === "fork") {
-            const { error, listedAfterMs } = creates.shift();
+            const { error, listedAfterMs, hangs } = creates.shift();
             if (listedAfterMs !== undefined) {
               forks.push({ id: `db-${target}`, name: target, listedAtMs: nowMs + listedAfterMs });
+            }
+            if (hangs) {
+              if (!execOptions.timeout) {
+                throw new Error("This request would never end.");
+              }
+              nowMs += execOptions.timeout;
+              throw doctlError("", { code: null, killed: true, signal: "SIGTERM" });
             }
             if (error) {
               throw error;
@@ -446,6 +496,13 @@ describe("production database restore point", () => {
           }
           if (verb === "get") {
             nowMs += 60_000;
+            const read = reads.shift();
+            if (read instanceof Error) {
+              throw read;
+            }
+            if (read !== undefined) {
+              return { stdout: read };
+            }
             const fork = forks.find(({ id }) => id === target);
             return { stdout: `${fork.id}\t${fork.name}\t${status}\t2026-06-28T09:31:00Z\n` };
           }
@@ -564,9 +621,7 @@ describe("production database restore point", () => {
 
     it.each([
       ["authentication", "Error: Unauthorized\nUnable to authenticate you\nstatus 401\n"],
-      ["quota", "Error: Precondition Failed\nreached their limit\nstatus 412\n"],
       ["validation", `Error: Unprocessable Entity\ninvalid size\nstatus 422\nrequest ${requestId}\n`],
-      ["rate limit", "Error: Too Many Requests\nstatus 429\n"],
       ["a local doctl error", "Error: unknown flag: --restore-from-cluster-id\n"],
     ])("fails at once on a refusal: %s", async (_case, stderr) => {
       const run = await runWithFakeDoctl([{ error: doctlError(stderr) }]);
@@ -584,6 +639,89 @@ describe("production database restore point", () => {
 
       expect(run.result.passesRestorePointGate).toBe(false);
       expect(run.deleted).toEqual([`db-${baseRestorePointName}`]);
+    });
+
+    describe.each([
+      ["a quota refusal", "Error: Precondition Failed\nreached their limit\nstatus 412\n"],
+      ["a rate limit", "Error: Too Many Requests\nstatus 429\n"],
+    ])("after %s", (_case, stderr) => {
+      it("uses the fork that an earlier try made", async () => {
+        const run = await runWithFakeDoctl([{ error: doctlError(stderr), listedAfterMs: 45_000 }]);
+
+        expect(run.result.passesRestorePointGate).toBe(true);
+        expect(run.requested).toEqual([baseRestorePointName]);
+        expect(run.record.restorePoint.clusterId).toBe(`db-${baseRestorePointName}`);
+      });
+
+      it("fails without a second request when no fork appears", async () => {
+        const run = await runWithFakeDoctl([{ error: doctlError(stderr) }]);
+
+        expect(run.result.passesRestorePointGate).toBe(false);
+        expect(run.requested).toEqual([baseRestorePointName]);
+        expect(run.elapsedMs).toBe(2 * 60 * 1000);
+        expect(run.record.restorePoint).toMatchObject({ clusterId: null, status: "create-failed" });
+      });
+    });
+
+    it("ends a request that hangs and uses the fork it made", async () => {
+      const run = await runWithFakeDoctl([{ hangs: true, listedAfterMs: 0 }]);
+
+      expect(run.result.passesRestorePointGate).toBe(true);
+      expect(run.requested).toEqual([baseRestorePointName]);
+      // More than doctl can spend waiting between the retries of its two API requests.
+      expect(run.elapsedMs).toBeGreaterThan(2 * 5 * 30 * 1000);
+    });
+
+    const accepted = () => [{ listedAfterMs: 0 }];
+    const badGateway = () => doctlError("Error: Bad Gateway\nstatus 502\n");
+
+    it.each([
+      ["a 5xx", badGateway()],
+      ["a rate limit", doctlError("Error: Too Many Requests\nstatus 429\n")],
+      ["a lost answer", doctlError('Error: Get "https://api.digitalocean.com/v2/databases/x": i/o timeout\n')],
+      ["a killed read", doctlError("", { code: null, killed: true, signal: "SIGTERM" })],
+      ["empty output", ""],
+      ["cut-off JSON", '{"id":'],
+      ["a line that is not the fork", "<html> 502 online gateway"],
+    ])("keeps waiting after %s from a status read", async (_case, read) => {
+      const run = await runWithFakeDoctl(accepted(), { reads: [read, read] });
+
+      expect(run.result.passesRestorePointGate).toBe(true);
+      expect(run.deleted).toEqual([]);
+      expect(run.record.restorePoint).toMatchObject({ name: baseRestorePointName, status: "online" });
+      expect(run.calls.filter(([, verb]) => verb === "get")).toHaveLength(3);
+    });
+
+    it("stops after ten unreadable statuses in a row and keeps the fork", async () => {
+      const run = await runWithFakeDoctl(accepted(), { reads: Array.from({ length: 20 }, badGateway) });
+
+      expect(run.result.passesRestorePointGate).toBe(false);
+      expect(run.calls.filter(([, verb]) => verb === "get")).toHaveLength(10);
+      expect(run.deleted).toEqual([]);
+      expect(run.record).toMatchObject({
+        result: "failure",
+        restorePoint: { clusterId: `db-${baseRestorePointName}`, status: "status-check-failed" },
+        restorePointCleanup: { attempted: false, status: "kept" },
+      });
+      expect(run.record.errors.join("\n")).toContain("status 502");
+    });
+
+    it("counts only failures in a row", async () => {
+      const creating = `db-${baseRestorePointName}\t${baseRestorePointName}\tcreating\t2026-06-28T09:30:01Z\n`;
+      const nine = () => Array.from({ length: 9 }, badGateway);
+      const run = await runWithFakeDoctl(accepted(), { reads: [...nine(), creating, ...nine()] });
+
+      expect(run.result.passesRestorePointGate).toBe(true);
+    });
+
+    it.each([401, 403, 404])("stops at once when a status read is refused with %i", async (httpStatus) => {
+      const run = await runWithFakeDoctl(accepted(), {
+        reads: [doctlError(`Error: Refused\nstatus ${httpStatus}\n`)],
+      });
+
+      expect(run.result.passesRestorePointGate).toBe(false);
+      expect(run.calls.filter(([, verb]) => verb === "get")).toHaveLength(1);
+      expect(run.record.restorePoint.status).toBe("status-check-failed");
     });
 
     it("waits for an accepted fork that is not listed yet", async () => {
