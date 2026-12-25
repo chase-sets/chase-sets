@@ -4,7 +4,7 @@ title: "Prohibited and restricted items"
 description: What you can list on Chase Sets, why every listing starts from the catalog, which items and photos are never allowed, and how reports and removal work.
 audience: seller
 category: selling
-reviewedAt: "2026-08-02"
+reviewedAt: "2026-12-25"
 citedPolicies: []
 relatedFlows: []
 claimCategories: []
@@ -55,7 +55,7 @@ Some listings are allowed but carry extra requirements before they can go live:
 
 - A listing at the top raw conditions needs a condition photo of the actual card.
 - A graded listing needs slab, front, and back photos plus the grading company, grade, and certification number.
-- Listings above a price threshold carry an added seller-trust requirement, so your account needs a track record or a qualifying badge first.
+- Listings at or above a price threshold need at least one photo and carry an added seller-trust requirement, so your account needs a track record or a qualifying badge first.
 
 These requirements come from the active listing-evidence policy, and the listing composer blocks publication until every requirement is satisfied. [Condition and photo standards](/help/selling/condition-and-photo-standards) explains each one.
 
@@ -63,6 +63,6 @@ These requirements come from the active listing-evidence policy, and the listing
 
 Anyone who sees a problem listing, signed in or not, can report it with a structured reason: counterfeit concern, stolen photos, prohibited item, pricing scam, or other. Each person can report a given listing once, and an optional explanation helps the review.
 
-Reports go to Trust & Safety review, where a person looks at the listing and decides what to do; each recorded action captures who took it and why. If enough distinct reporters flag the same active listing, it is unlisted automatically while review happens. Serious or repeated problems can escalate to account-level enforcement, described in [Community guidelines and enforcement](/help/buying/community-guidelines-and-enforcement).
+Reports go to Trust & Safety review, where a person looks at the listing and decides what to do; each recorded action captures what was done and who took it. If enough distinct reporters flag the same active listing within a short period, it is unlisted automatically while review happens. Serious or repeated problems can escalate to account-level enforcement, described in [Community guidelines and enforcement](/help/buying/community-guidelines-and-enforcement).
 
 If your listing was removed and you believe that was a mistake, contact [support](/contact) and ask for the decision to be looked at again.

@@ -11,7 +11,7 @@ export const helpArticles = [
       "The conduct rules for buying, reviewing, and reporting on Chase Sets, why transactions stay on the platform, and how recorded, human moderation and account enforcement work.",
     audience: "buyer",
     category: "buying",
-    reviewedAt: "2026-08-02",
+    reviewedAt: "2026-12-25",
     citedPolicies: [],
     relatedFlows: [],
     claimCategories: [],
@@ -285,7 +285,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Reports feed a Trust & Safety queue where a person reviews each case and decides the outcome. Depending on what the review finds, the reviewer may dismiss the report, contact the seller, unlist a listing, withdraw a review or redact its written feedback, or escalate the account for suspension. Every action is recorded with who took it and why, and review-scoped actions always carry a written reason.",
+              "Reports feed a Trust & Safety queue where a person reviews each case and decides the outcome. Depending on what the review finds, the reviewer may dismiss the report, contact the seller, unlist a listing, withdraw a review or redact its written feedback, withdraw a public response, remove an account's display name, or escalate the account for suspension. Every action is recorded with what was done and who took it. Withdrawing or redacting a review, withdrawing a response, and removing a display name also need a written reason.",
           },
         ],
       },
@@ -295,7 +295,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Two automatic behaviors exist, and only two: an active listing is unlisted automatically when enough distinct people report it, and duplicate reports from the same person are rejected. A reported review is never removed automatically — a person decides.",
+              "A few checks are automatic. An active listing is unlisted when enough distinct people report it within a short period. Duplicate reports from the same person are rejected, and sending many reports quickly can be limited. Review text with unsafe or repeated links is refused when it is submitted. A reported review is never removed automatically — a person decides.",
           },
         ],
       },
@@ -4400,7 +4400,7 @@ export const helpArticles = [
       "What you can list on Chase Sets, why every listing starts from the catalog, which items and photos are never allowed, and how reports and removal work.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-08-02",
+    reviewedAt: "2026-12-25",
     citedPolicies: [],
     relatedFlows: [],
     claimCategories: [],
@@ -4637,7 +4637,7 @@ export const helpArticles = [
             {
               type: "text",
               value:
-                "Listings above a price threshold carry an added seller-trust requirement, so your account needs a track record or a qualifying badge first.",
+                "Listings at or above a price threshold need at least one photo and carry an added seller-trust requirement, so your account needs a track record or a qualifying badge first.",
             },
           ],
         ],
@@ -4689,7 +4689,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Reports go to Trust & Safety review, where a person looks at the listing and decides what to do; each recorded action captures who took it and why. If enough distinct reporters flag the same active listing, it is unlisted automatically while review happens. Serious or repeated problems can escalate to account-level enforcement, described in ",
+              "Reports go to Trust & Safety review, where a person looks at the listing and decides what to do; each recorded action captures what was done and who took it. If enough distinct reporters flag the same active listing within a short period, it is unlisted automatically while review happens. Serious or repeated problems can escalate to account-level enforcement, described in ",
           },
           {
             type: "link",
@@ -4728,10 +4728,10 @@ export const helpArticles = [
     locale: "en",
     title: "Sales tax for sellers",
     description:
-      "How U.S. marketplace facilitator laws work, how Chase Sets tracks state-by-state activity and fails closed on collection, and which sales-tax responsibilities stay yours.",
+      "How U.S. marketplace facilitator laws work, how Chase Sets measures state-by-state activity and fails closed on collection, and which sales-tax responsibilities stay yours.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-08-02",
+    reviewedAt: "2026-12-25",
     citedPolicies: [],
     relatedFlows: [],
     claimCategories: [],
@@ -4744,7 +4744,7 @@ export const helpArticles = [
       },
       {
         claim:
-          "In production, when a state requires live tax collection and no provider-backed tax-quote resolver is composed, the quote request is rejected before an order can record an implicit zero-tax snapshot.",
+          "In production, when live tax collection is set as required and no provider-backed tax-quote resolver is composed, the quote request is rejected before an order can record an implicit zero-tax snapshot.",
         issues: ["#5693"],
         tests: ["deployables/platform-api/__tests__/tax-readiness.test.ts"],
       },
@@ -4797,7 +4797,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Sales tax on a marketplace involves two different questions that are easy to blur together: what the marketplace is responsible for under state law, and what remains your responsibility as a seller. This article explains both sides for U.S. sales, as reviewed on August 2, 2026. It is general information, not tax or legal advice — whether any rule applies to your situation depends on facts a help article cannot know.",
+              "Sales tax on a marketplace involves two different questions that are easy to blur together: what the marketplace is responsible for under state law, and what remains your responsibility as a seller. This article explains both sides for U.S. sales, as reviewed on December 25, 2026. It is general information, not tax or legal advice — whether any rule applies to your situation depends on facts a help article cannot know.",
           },
         ],
       },
@@ -4829,7 +4829,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              " (accessed August 2, 2026). Thresholds vary by state: a common benchmark is $100,000 in sales or 200 transactions, with some states setting higher or lower marks.",
+              " (accessed December 25, 2026). Thresholds vary by state: a common benchmark is $100,000 in sales or 200 transactions, some states set higher or lower marks, and some no longer count transactions.",
           },
         ],
       },
@@ -4861,7 +4861,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Chase Sets tracks its marketplace activity in every U.S. state and the District of Columbia against per-state registration thresholds. Each state carries a readiness status that moves from monitoring through approaching-threshold and prepare-registration to registration-required and collection-required as activity grows. States with no statewide sales tax are kept out of collection requirements, and a small set of states with complex local tax administration is always held for manual review rather than automated threshold logic.",
+              "Chase Sets measures its marketplace activity in every U.S. state and the District of Columbia against per-state registration thresholds. People run and review that measurement; it is not a live counter. The result is a readiness status for each state: monitoring, approaching-threshold, prepare-registration, registration-required, collection-required, or collecting. States with no statewide sales tax are kept out of collection requirements, and a small set of states with complex local tax administration is always held for manual review rather than automated threshold logic.",
           },
         ],
       },
@@ -4871,7 +4871,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "The system is built to fail closed. In production, if a state requires live collection and no provider-backed tax-quote service is composed, the checkout quote request is rejected — an order is never created with a silently missing tax amount. Every order that is created records an immutable tax snapshot, and the order total must reconcile the item subtotal, shipping, sales tax, and any authenticity-check fee exactly.",
+              "The system is built to fail closed. Once Chase Sets sets live collection as required in production, checkout rejects the quote if no provider-backed tax-quote service is connected, so an order cannot be created with a silently missing tax amount. Every order that is created records an immutable tax snapshot, and the order total must reconcile the item subtotal, shipping, sales tax, and any authenticity-check fee exactly.",
           },
         ],
       },
@@ -6194,7 +6194,7 @@ export const helpArticles = [
       "What Form 1099-K is, the current federal reporting threshold, which reporting questions are still being resolved for Chase Sets, and how taxpayer information fits into payout setup.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-08-02",
+    reviewedAt: "2026-12-25",
     citedPolicies: [],
     relatedFlows: [],
     claimCategories: [],
@@ -6273,7 +6273,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "As of this article's August 2, 2026 review, the IRS states that third-party settlement organizations are required to file Form 1099-K when the gross amount of payments to a payee for goods or services exceeds $20,000 and the number of transactions exceeds 200, per ",
+              "As of this article's December 25, 2026 review, the IRS states that third-party settlement organizations are required to file Form 1099-K when the gross amount of payments to a payee for goods or services exceeds $20,000 and the number of transactions exceeds 200, per ",
           },
           {
             type: "link",
@@ -6292,7 +6292,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              " (both accessed August 2, 2026). The FAQs note this threshold was retroactively reinstated by legislation, so older articles you find elsewhere may describe thresholds that no longer apply.",
+              " (both accessed December 25, 2026). The FAQs note this threshold was retroactively reinstated by legislation, so older articles you find elsewhere may describe thresholds that no longer apply. The IRS also says a company may send you a form when your payments are below the threshold.",
           },
         ],
       },

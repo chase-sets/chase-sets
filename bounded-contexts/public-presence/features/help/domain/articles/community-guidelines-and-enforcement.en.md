@@ -4,7 +4,7 @@ title: "Community guidelines and enforcement"
 description: The conduct rules for buying, reviewing, and reporting on Chase Sets, why transactions stay on the platform, and how recorded, human moderation and account enforcement work.
 audience: buyer
 category: buying
-reviewedAt: "2026-08-02"
+reviewedAt: "2026-12-25"
 citedPolicies: []
 relatedFlows: []
 claimCategories: []
@@ -62,9 +62,9 @@ If you see a listing or review that breaks the rules, report it from the page it
 
 ## How enforcement works
 
-Reports feed a Trust & Safety queue where a person reviews each case and decides the outcome. Depending on what the review finds, the reviewer may dismiss the report, contact the seller, unlist a listing, withdraw a review or redact its written feedback, or escalate the account for suspension. Every action is recorded with who took it and why, and review-scoped actions always carry a written reason.
+Reports feed a Trust & Safety queue where a person reviews each case and decides the outcome. Depending on what the review finds, the reviewer may dismiss the report, contact the seller, unlist a listing, withdraw a review or redact its written feedback, withdraw a public response, remove an account's display name, or escalate the account for suspension. Every action is recorded with what was done and who took it. Withdrawing or redacting a review, withdrawing a response, and removing a display name also need a written reason.
 
-Two automatic behaviors exist, and only two: an active listing is unlisted automatically when enough distinct people report it, and duplicate reports from the same person are rejected. A reported review is never removed automatically — a person decides.
+A few checks are automatic. An active listing is unlisted when enough distinct people report it within a short period. Duplicate reports from the same person are rejected, and sending many reports quickly can be limited. Review text with unsafe or repeated links is refused when it is submitted. A reported review is never removed automatically — a person decides.
 
 At the account level, an account can be suspended and later reactivated once the underlying issue is resolved, or closed, which is final. Serious or repeated violations are what put an account on that path.
 
