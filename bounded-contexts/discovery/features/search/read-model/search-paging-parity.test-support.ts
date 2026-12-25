@@ -67,7 +67,7 @@ const cases = [
       limit: 1,
       dimensionFilters: dimensions,
     },
-    4,
+    3,
   ),
   sample(
     "selected descending null price continues by ID only",
@@ -77,7 +77,7 @@ const cases = [
       limit: 1,
       dimensionFilters: dimensions,
     },
-    4,
+    3,
     [{ ...row, lowestPriceAmount: null }, rows[1]!],
   ),
   sample(
@@ -90,7 +90,7 @@ const cases = [
       includeTotal: true,
       dimensionFilters: dimensions,
     },
-    4,
+    3,
   ),
   sample(
     "selected price rejects signed amount",
@@ -100,7 +100,7 @@ const cases = [
       limit: 1,
       dimensionFilters: dimensions,
     },
-    4,
+    3,
   ),
   sample(
     "selected price restarts when the version is an object",
@@ -111,7 +111,7 @@ const cases = [
       limit: 1,
       dimensionFilters: dimensions,
     },
-    4,
+    3,
   ),
   sample("relevance before cursor", { search: "pikachu", limit: 1, includeTotal: true }, 3),
   sample(
