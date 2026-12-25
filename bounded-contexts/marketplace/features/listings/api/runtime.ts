@@ -3457,7 +3457,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
 
       return { checked: candidates.length, started, skipped };
     },
-    listSellerListings: (params) => listSellerListings(deps.db, params),
+    listSellerListings: (params) =>
+      listSellerListings(deps.db, { ...params, photoDelivery: deps.listingPhotoStorage?.publicDelivery }),
     getSellerListingStatusCounts: (accountId) => getSellerListingStatusCounts(deps.db, accountId),
     listSellerInventoryItemSupply: (params) => listSellerInventoryItemSupply(deps.db, params),
     hasSellerSupplyLocationNamed: (params) => hasSellerSupplyLocationNamed(deps.db, params),
