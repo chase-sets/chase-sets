@@ -16,6 +16,10 @@ A **Channel Pick List** groups the exact products needed for a selection of read
 
 A **Channel Package** is the seller's physical package for one or more Channel Fulfillment Records sharing a destination. Packing, the packing slip, the bought label and dispatch belong to the package, while each member record retains its own external reference and shipment write-back history.
 
+## Unshipped Orders
+
+**Unshipped Orders** are counts of what a seller still has to ship: each channel's orders that the channel shows as not shipped and that were not marked shipped here, and Shipments of Chase Sets orders that have not left. An operator sees them before closing the account. Orders that cannot be counted are never shown as none.
+
 ## Shipment
 
 A **Shipment** is the physical delivery workflow that fulfills an order.

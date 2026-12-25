@@ -62,6 +62,7 @@ import {
   connectorAuditMiddleware,
   listHeldChannelPickOrders,
   listReadyChannelPickOrders,
+  listUnshippedChannelOrders,
   readReadyChannelPickSales,
   acceptedChannelSkus,
 } from "@chase-sets/channels/server";
@@ -510,6 +511,7 @@ export function createPlatformApiHost(
             },
             channelItemSetResolver: (catalogItemIds) => readChannelItemSets(catalogPool, catalogItemIds),
             channelPickHeldResolver: (seller) => listHeldChannelPickOrders(channelsPool, seller),
+            channelUnshippedOrderResolver: (seller) => listUnshippedChannelOrders(channelsPool, seller),
             channelShipToResolver: async (seller, orders) => {
               const services = runtime?.services.channels;
               if (!isChannelsServices(services)) throw new Error("Channel addresses are unavailable.");

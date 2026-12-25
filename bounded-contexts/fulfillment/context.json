@@ -394,6 +394,11 @@
       "purpose": "List the seller's channel orders that need them before they can be prepared here."
     },
     {
+      "portName": "channelUnshippedOrderResolver",
+      "providedBy": "platform-api",
+      "purpose": "List every channel order a seller has not shipped, so an operator can warn them before their account closes."
+    },
+    {
       "portName": "channelShipToResolver",
       "providedBy": "platform-api",
       "purpose": "Read a buyer's address from the channel that keeps it, for one label or slip, without storing it."

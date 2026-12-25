@@ -19,6 +19,7 @@ import {
   visibleChannelRecords,
 } from "../read-model/pick-orders";
 import { readyQueue, type PickAccess } from "../read-model/pick-queue";
+import { readUnshippedOrders } from "../read-model/unshipped-orders";
 import type { PostageLabelProvider } from "@chase-sets/postage-labels";
 import {
   claimAmbiguousPostageOperation,
@@ -119,6 +120,7 @@ export function createChannelFulfillmentRuntime(
     },
     postage,
     packageShipping,
+    unshippedOrders: (sellerAccountId: string) => readUnshippedOrders(pool, ports ?? {}, sellerAccountId),
     observationHandlers,
     trackingWriteBackHandlers,
     projector: createProjectionHandlerSet({

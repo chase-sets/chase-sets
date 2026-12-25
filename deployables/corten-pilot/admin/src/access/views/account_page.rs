@@ -26,7 +26,7 @@ use crate::{
     access::{
         self,
         account::{self, AUTH_METHODS, CONTACT_METHOD_TYPES, GRANTABLE_ROLES, HubForm, HubScreen, Tab},
-        api::{self, ApiKey, Hub, Invitation, Membership, User},
+        api::{self, ApiKey, Hub, Invitation, Membership, Unshipped, User},
         people,
         sessions::{self, SessionForm, SessionScreen},
         url,
@@ -106,7 +106,7 @@ pub fn AccountPage<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScre
             Tab::ApiAccess => format!("{} ({keys})", tab_label(t, tab)),
             _ => tab_label(t, tab).to_owned(),
         });
-        let overview = html! { <Overview t={t} p={p} viewer={viewer} hub={hub} /> };
+        let overview = html! { <Overview t={t} p={p} viewer={viewer} hub={hub} unshipped={screen.unshipped.as_ref()} /> };
         let team_panel = html! { <Team t={t} p={p} viewer={viewer} hub={hub} /> };
         let api = html! { <ApiAccess t={t} p={p} viewer={viewer} hub={hub} secret={screen.secret.as_ref()} /> };
         let audit = html! { <Audit t={t} hub={hub} /> };
@@ -187,6 +187,7 @@ fn Confirmed<'a>(
     label: &'a str,
     title: &'a str,
     description: &'a str,
+    note: Option<&'a dyn Render>,
     confirm: &'a str,
     small: bool,
 ) -> impl Render {
@@ -206,6 +207,7 @@ fn Confirmed<'a>(
                 }
                 <h3>{title}</h3>
                 <p>{description}</p>
+                {note}
                 <div class={Buttons}>
                     <button type="button" class={(Button, Secondary)} command="close" commandfor={&dialog}>
                         {p.access_close()}
@@ -214,6 +216,43 @@ fn Confirmed<'a>(
                 </div>
             </form>
         </dialog>
+    }
+}
+
+/// In the close dialog, what the account still has to ship. It warns and never stops the closing;
+/// `orders` is none when they could not be counted, which is not the same as no orders.
+#[component(css = AccountPage)]
+fn ToShip<'a>(p: Pilot, orders: Option<&'a Unshipped>) -> impl Render {
+    html! {
+        if let Some(orders) = orders {
+            if orders.channels.is_empty() && orders.shipments == 0 {
+                <p>{p.access_to_ship_none()}</p>
+            } else {
+                <div class={Caution}>
+                    <p>{p.access_to_ship()}</p>
+                    <ul>
+                        for channel in &orders.channels {
+                            match channel.provider_key.as_str() {
+                                "tcgplayer" => <li>{p.access_to_ship_tcgplayer(channel.orders)}</li>,
+                                "ebay" => <li>{p.access_to_ship_ebay(channel.orders)}</li>,
+                                _ => <li>{p.access_to_ship_other_channel(channel.orders)}</li>,
+                            }
+                        }
+                        if orders.shipments > 0 {
+                            <li>{p.access_to_ship_chase_sets(orders.shipments)}</li>
+                        }
+                    </ul>
+                    if !orders.channels.is_empty() {
+                        <p>{p.access_to_ship_addresses()}</p>
+                    }
+                    <p>{p.access_to_ship_tell_seller()}</p>
+                </div>
+            }
+        } else {
+            <div class={Caution}>
+                <p>{p.access_to_ship_unknown()}</p>
+            </div>
+        }
     }
 }
 
@@ -245,7 +284,7 @@ fn Act<'a>(
 }
 
 #[component(css = AccountPage)]
-fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Render {
+fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, unshipped: Option<&'a Unshipped>) -> impl Render {
     let account = &hub.account;
     let id = account.account_id.as_str();
     let manage = viewer.can("accounts.manage");
@@ -253,6 +292,7 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Rend
     let f = HubForm::FIELDS;
     let name = account.display_name.as_str();
     let badges = access::badges(t, account);
+    let to_ship = html! { <ToShip p={p} orders={unshipped} /> };
     html! {
         <section class={Card}>
             <h2 class={CardTitle}>{t.account_overview_profile()}</h2>
@@ -301,6 +341,7 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Rend
                         label={t.account_detail_suspend()}
                         title={&t.account_detail_suspend_confirm_title(name).to_string()}
                         description={&t.account_detail_suspend_confirm_description(name).to_string()}
+                        note={None}
                         confirm={t.account_detail_suspend_confirm_action()}
                         small={false}
                     />
@@ -325,6 +366,7 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Rend
                         label={t.account_detail_close()}
                         title={&t.account_close_confirm_title(name).to_string()}
                         description={&t.account_close_confirm_description(name).to_string()}
+                        note={Some(&to_ship)}
                         confirm={t.account_close_confirm_action()}
                         small={false}
                     />
@@ -557,6 +599,7 @@ fn MembershipRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, m: &'a Mem
                             label={t.membership_detail_revoke()}
                             title={&t.membership_detail_revoke_confirm_title(who).to_string()}
                             description={&t.membership_detail_revoke_confirm_description(crate::text::acc::MembershipDetailRevokeConfirmDescription { user: who, account }).to_string()}
+                            note={None}
                             confirm={t.membership_detail_revoke_confirm_action()}
                             small={true}
                         />
@@ -615,6 +658,7 @@ fn InvitationRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, i: &'a Inv
                             label={t.invitation_detail_cancel()}
                             title={&t.invitation_detail_cancel_confirm_title(&i.email).to_string()}
                             description={&t.invitation_detail_cancel_confirm_description(crate::text::acc::InvitationDetailCancelConfirmDescription { email: &i.email, account }).to_string()}
+                            note={None}
                             confirm={t.invitation_detail_cancel_confirm_action()}
                             small={true}
                         />
@@ -671,6 +715,7 @@ fn UserCard<'a>(t: Acc, p: Pilot, id: &'a str, user: &'a User) -> impl Render {
                         label={t.user_detail_suspend()}
                         title={&t.user_detail_suspend_confirm_title(who).to_string()}
                         description={&t.user_detail_suspend_confirm_description(who).to_string()}
+                        note={None}
                         confirm={t.user_detail_suspend_confirm_action()}
                         small={false}
                     />
@@ -889,6 +934,7 @@ fn KeyRow<'a>(t: Acc, p: Pilot, id: &'a str, key_: &'a ApiKey, manage: bool) -> 
                             label={t.api_key_detail_revoke()}
                             title={&t.api_key_detail_revoke_confirm_title(&key_.name).to_string()}
                             description={&t.api_key_detail_revoke_confirm_description(&key_.name).to_string()}
+                            note={None}
                             confirm={t.api_key_detail_revoke_confirm_action()}
                             small={true}
                         />
