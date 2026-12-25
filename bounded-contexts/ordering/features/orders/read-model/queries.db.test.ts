@@ -12,6 +12,7 @@ import {
   getPendingPaymentOrderPastDeadline,
   getPurchase,
   getSale,
+  listOrdersPastPaymentDeadline,
   listPendingPaymentOrdersPastDeadline,
   listPurchases,
   listSales,
@@ -139,6 +140,43 @@ describeDb("ordering order read-model queries against live Postgres", () => {
     ).resolves.toBeNull();
     await db.query(`UPDATE ordering_order_pages SET status = 'ready-for-fulfillment' WHERE order_id = 'ord_unpaid_1'`);
     await expect(getPendingPaymentOrderPastDeadline(db, { now, orderId: "ord_unpaid_1" })).resolves.toBeNull();
+  });
+
+  it("lists the unpaid orders still held past their effective deadline for operators, oldest first", async () => {
+    const db = pools.ordering;
+    for (const orderId of ["ord_a", "ord_b", "ord_c", "ord_recent", "ord_paid"]) {
+      await insertOrderPage(db, { orderId, buyerAccountId: "acc_buyer", sellerAccountId: "acc_seller" });
+    }
+    await db.query(
+      `UPDATE ordering_order_pages
+       SET payment_deadline_at = '2026-03-31T01:00:00.000Z', display_reference = 'ORD-' || order_id`,
+    );
+    await db.query(`UPDATE ordering_order_pages SET status = 'ready-for-fulfillment' WHERE order_id = 'ord_paid'`);
+    await db.query(
+      `INSERT INTO ordering_payment_deadline_inputs (order_id, payment_id, payment_deadline_at, payment_deadline_policy, updated_at)
+       VALUES ('ord_a', 'pay_a', '2026-03-31T01:30:00.000Z', 'test', now()),
+              ('ord_recent', 'pay_recent', '2026-03-31T01:45:00.001Z', 'test', now())`,
+    );
+    // A capture Ordering has not applied yet still holds the order, so operators see it too.
+    await db.query(
+      `INSERT INTO ordering_payment_capture_inputs (
+         payment_id, buyer_account_id, order_ids, amount, currency_code, processor_name,
+         processor_payment_reference, processor_status, captured_at, updated_at
+       ) VALUES ('pay_b', 'acc_buyer', '["ord_b"]', '24.99', 'USD', 'stripe', 'pi_b', 'succeeded', now(), now())`,
+    );
+
+    const params = { deadlineBefore: "2026-03-31T01:45:00.000Z", limit: 3 };
+    const all = await listOrdersPastPaymentDeadline(db, params);
+    expect(all.items).toEqual([
+      { order_id: "ord_b", display_reference: "ORD-ord_b", payment_deadline_at: "2026-03-31T01:00:00.000Z" },
+      { order_id: "ord_c", display_reference: "ORD-ord_c", payment_deadline_at: "2026-03-31T01:00:00.000Z" },
+      { order_id: "ord_a", display_reference: "ORD-ord_a", payment_deadline_at: "2026-03-31T01:30:00.000Z" },
+    ]);
+    expect(all.total).toBe(3);
+    await expect(listOrdersPastPaymentDeadline(db, { ...params, limit: 2 })).resolves.toMatchObject({
+      items: [{ order_id: "ord_b" }, { order_id: "ord_c" }],
+      total: "unknown",
+    });
   });
 
   it("orders item_titles by line_index for a multi-line purchase", async () => {

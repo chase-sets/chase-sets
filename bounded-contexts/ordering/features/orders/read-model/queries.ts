@@ -744,3 +744,36 @@ export async function getPendingPaymentOrderPastDeadline(
   );
   return result.rows[0] ?? null;
 }
+
+export type OrderPastPaymentDeadline = Readonly<{
+  order_id: string;
+  display_reference: string;
+  payment_deadline_at: string;
+}>;
+
+/** Unpaid orders whose stock is still reserved after their payment deadline, oldest deadline first. */
+export async function listOrdersPastPaymentDeadline(
+  db: PgQueryable,
+  params: Readonly<{ deadlineBefore: string; limit: number }>,
+): Promise<Readonly<{ items: readonly OrderPastPaymentDeadline[]; total: number | "unknown" }>> {
+  const result = await db.query<{ order_id: string; display_reference: string; payment_deadline_at: Date | string }>(
+    `SELECT
+       page.order_id,
+       page.display_reference,
+       COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at) AS payment_deadline_at
+     FROM ordering_order_pages AS page
+     LEFT JOIN ordering_payment_deadline_inputs AS payment_deadline
+       ON payment_deadline.order_id = page.order_id
+     WHERE page.status = 'pending-payment'
+       AND COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at) <= $1::timestamptz
+     ORDER BY COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at), page.order_id
+     LIMIT $2`,
+    [params.deadlineBefore, params.limit + 1],
+  );
+  return {
+    items: result.rows
+      .slice(0, params.limit)
+      .map((row) => ({ ...row, payment_deadline_at: new Date(row.payment_deadline_at).toISOString() })),
+    total: result.rows.length > params.limit ? "unknown" : result.rows.length,
+  };
+}

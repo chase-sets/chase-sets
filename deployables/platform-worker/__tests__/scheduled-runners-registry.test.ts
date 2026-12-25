@@ -159,6 +159,10 @@ describe("static worker job registry", () => {
       cancelled: 0,
       deferred: 2,
       deferredByReason: { "payment-unverified": 1, "capture-not-recorded": 1 },
+      deferredOrders: [
+        { orderId: "ord_1", reason: "payment-unverified" },
+        { orderId: "ord_2", reason: "capture-not-recorded" },
+      ],
       failed: 0,
     };
     const sweepBreachedPaymentDeadlines = vi.fn(async () => result);

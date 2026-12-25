@@ -355,6 +355,7 @@ describe("ordering order runtime: payment deadlines", () => {
       progressed: 0,
       deferred: 1,
       deferredByReason: { "payment-unverified": 1, "capture-not-recorded": 0 },
+      deferredOrders: [{ orderId: "ord_deadline", reason: "payment-unverified" }],
       failed: 0,
     });
     expect(reconcilePayment).toHaveBeenNthCalledWith(
@@ -369,10 +370,12 @@ describe("ordering order runtime: payment deadlines", () => {
     ).toEqual([expect.objectContaining({ orderId: "ord_unpaid" })]);
   });
 
-  it("cancels at the deferral limit even when every reconciliation attempt throws", async () => {
+  it("keeps an order for as long as its payment cannot be verified and cancels it once it can", async () => {
     const { eventStore, readAllEvents } = createInMemoryEventStore();
+    let processorAvailable = false;
     const reconcilePayment = vi.fn(async () => {
-      throw new Error("processor unavailable");
+      if (!processorAvailable) throw new Error("processor unavailable");
+      return "not-captured" as const;
     });
     const services = createOrderingOrderRuntimeForTest({
       eventStore,
@@ -382,21 +385,26 @@ describe("ordering order runtime: payment deadlines", () => {
     });
     await createPendingPaymentOrder(services);
 
-    await expect(
-      services.sweepBreachedPaymentDeadlines(
-        { ...deadline, now: "2026-03-31T01:04:59.999Z", reconcilePayment },
-        context,
-      ),
-    ).resolves.toMatchObject({ checked: 1, deferred: 1, cancelled: 0, failed: 0 });
+    for (const now of ["2026-03-31T01:04:59.999Z", "2026-03-31T01:05:00.000Z", "2026-04-07T01:00:00.000Z"]) {
+      await expect(
+        services.sweepBreachedPaymentDeadlines({ ...deadline, now, reconcilePayment }, context),
+      ).resolves.toMatchObject({
+        checked: 1,
+        deferred: 1,
+        deferredOrders: [{ orderId: "ord_deadline", reason: "payment-unverified" }],
+        cancelled: 0,
+        failed: 0,
+      });
+    }
     expect(readAllEvents().some((event) => event.eventType === "ordering.order.cancelled")).toBe(false);
 
+    processorAvailable = true;
     await expect(
       services.sweepBreachedPaymentDeadlines(
-        { ...deadline, now: "2026-03-31T01:05:00.000Z", reconcilePayment },
+        { ...deadline, now: "2026-04-07T01:01:00.000Z", reconcilePayment },
         context,
       ),
     ).resolves.toMatchObject({ checked: 1, deferred: 0, cancelled: 1, failed: 0 });
-    expect(reconcilePayment).toHaveBeenCalledTimes(2);
     expect(readAllEvents().filter((event) => event.eventType === "ordering.order.cancelled")).toHaveLength(1);
   });
 
@@ -421,6 +429,7 @@ describe("ordering order runtime: payment deadlines", () => {
       progressed: 0,
       deferred: 100,
       deferredByReason: { "payment-unverified": 0, "capture-not-recorded": 100 },
+      deferredOrders: stuckOrderIds.slice(0, 100).map((orderId) => ({ orderId, reason: "capture-not-recorded" })),
       failed: 0,
     });
     await expect(services.sweepBreachedPaymentDeadlines(sweep, context)).resolves.toMatchObject({

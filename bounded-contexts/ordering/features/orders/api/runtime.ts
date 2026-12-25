@@ -1526,14 +1526,16 @@ async function getPurchaseWithDeliverySummary(
   return { ...purchase, delivery_summary: await getOrderingOrderDeliverySummary(db, orderId) };
 }
 
-const MAX_UNVERIFIED_PAYMENT_DEADLINE_DEFERRAL_MS = 5 * 60 * 1000;
+type PaymentDeadlineDeferralReason = "payment-unverified" | "capture-not-recorded";
 
 type PaymentDeadlineSweepResult = Readonly<{
   checked: number;
   cancelled: number;
   progressed: number;
   deferred: number;
-  deferredByReason: Readonly<Record<"payment-unverified" | "capture-not-recorded", number>>;
+  deferredByReason: Readonly<Record<PaymentDeadlineDeferralReason, number>>;
+  /** The orders this pass kept. Operators find the ones that stay kept in Operations Attention. */
+  deferredOrders: readonly Readonly<{ orderId: string; reason: PaymentDeadlineDeferralReason }>[];
   failed: number;
 }>;
 
@@ -2875,11 +2877,15 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       });
       // Rotate through overdue orders without letting a full page of deferred captures consume every tick.
       paymentDeadlineCursor = nextCursor;
-      const deferralCutoff = Date.parse(now) - MAX_UNVERIFIED_PAYMENT_DEADLINE_DEFERRAL_MS;
       let cancelled = 0;
       let progressed = 0;
       let failed = 0;
       const deferredByReason = { "payment-unverified": 0, "capture-not-recorded": 0 };
+      const deferredOrders: { orderId: string; reason: PaymentDeadlineDeferralReason }[] = [];
+      const defer = (orderId: string, reason: PaymentDeadlineDeferralReason) => {
+        deferredByReason[reason] += 1;
+        deferredOrders.push({ orderId, reason });
+      };
 
       for (const candidate of candidates) {
         try {
@@ -2896,17 +2902,16 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
             continue;
           }
           if (payment === "capture-not-recorded") {
-            deferredByReason["capture-not-recorded"] += 1;
+            defer(candidate.order_id, "capture-not-recorded");
             continue;
           }
           if (payment !== "not-captured") {
             throw new Error("Payment reconciliation did not return a deadline decision.");
           }
         } catch {
-          if (Date.parse(candidate.payment_deadline_at) > deferralCutoff) {
-            deferredByReason["payment-unverified"] += 1;
-            continue;
-          }
+          // Only an answer that nothing was captured cancels an order, however long that answer takes.
+          defer(candidate.order_id, "payment-unverified");
+          continue;
         }
 
         try {
@@ -2917,7 +2922,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
             continue;
           }
           if (current.payment_id !== candidate.payment_id) {
-            deferredByReason["payment-unverified"] += 1;
+            defer(candidate.order_id, "payment-unverified");
             continue;
           }
           const result = await commandHandler({
@@ -2947,8 +2952,15 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         }
       }
 
-      const deferred = deferredByReason["payment-unverified"] + deferredByReason["capture-not-recorded"];
-      return { checked: candidates.length, cancelled, progressed, deferred, deferredByReason, failed };
+      return {
+        checked: candidates.length,
+        cancelled,
+        progressed,
+        deferred: deferredOrders.length,
+        deferredByReason,
+        deferredOrders,
+        failed,
+      };
     },
     listPurchases: (params) => listPurchases(deps.db, params),
     getPurchase: (orderId, buyerAccountId) =>
