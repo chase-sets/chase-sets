@@ -4244,6 +4244,8 @@ pub struct OrderCard {
     pub total_amount: String,
     pub seller_payout_amount: String,
     pub item_titles: Vec<String>,
+    /// As [`OrderDetail::cancellation_unavailable_reason`].
+    pub cancellation_unavailable_reason: Option<String>,
 }
 
 /// An order as its page shows it (`PurchaseDetail` or `SaleDetail`, the fields shown). Each

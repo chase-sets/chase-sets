@@ -717,16 +717,16 @@ async fn the_home_page_draws_the_waitlists_landing_with_a_private_theme() {
         "the social card is absolute: {page}"
     );
     assert!(page.contains(r#"href="https://marketplace.chasesets.com/search""#));
-    assert!(page.contains(r#"href="https://marketplace.chasesets.com/account/sales""#));
     assert!(page.contains(r#"id="home-orientation-rail-title""#), "home uses the shared orientation rail: {page}");
     assert!(
-        page.contains(r#"<h2 id="home-orientation-rail-title">Already invited?</h2>"#),
-        "the rail says who it is for: {page}"
+        page.contains(r#"<h2 id="home-orientation-rail-title">Take a look</h2>"#),
+        "the rail says what can be done today: {page}"
     );
-    // Two ways in for the invited. Asking for an invitation is the form, not a third choice.
-    assert!(page.contains("<h3>Buy</h3>") && page.contains("<h3>Sell</h3>"), "{page}");
+    // Trading is not open, so nothing here sends anyone in to buy or sell.
+    assert!(page.contains("Browse the catalog now. Buying and selling open later, by invitation."), "{page}");
+    assert!(page.contains("<h3>Catalog</h3>") && page.contains("<h3>Early access</h3>"), "{page}");
     assert_eq!(page.matches("orientation-rail__orientation-action").count(), 2, "{page}");
-    assert!(!page.contains("Not invited yet?") && !page.contains("href=\"#waitlist-form\""), "{page}");
+    assert!(!page.contains("Already invited?") && !page.contains("/account/sales"), "{page}");
     // The sample order is read as it is drawn: a table labelled as a sample, with both carts' totals.
     let sample = page.split_once(r#"id="compare-shipping""#).expect("the sample order").1;
     let sample = sample.split_once("</table>").expect("the sample order's table").0;
@@ -1128,7 +1128,7 @@ async fn the_pages_after_signup_call_the_founders_offer_a_draft_and_access_by_in
     }
 
     // Help: the questions, the fees page and the press sheet.
-    assert!(faq.contains("Trading is by invitation.") && faq.contains(r#"href="/founders""#), "{faq}");
+    assert!(faq.contains("Trading isn&#39;t open yet. When it opens, it starts by invitation.") && faq.contains(r#"href="/founders""#), "{faq}");
     assert!(faq.contains("The Founders offer is a draft under review and is not a current discount"), "{faq}");
     assert!(fees.contains(">Founders offer (draft)</h2>") && fees.contains("It is not in effect"), "{fees}");
     assert!(fees.contains("joining the waitlist does not guarantee an invitation"), "{fees}");

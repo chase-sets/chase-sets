@@ -22080,7 +22080,16 @@
               "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
               "run": false,
               "if": null,
-              "outputReferences": ["needs.released.outputs.commit"],
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": "source",
+              "name": "Read the commit being pictured",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": [],
               "artifact": null
             },
             {
@@ -22121,8 +22130,8 @@
             },
             {
               "id": null,
-              "name": "Cache Playwright Chromium",
-              "uses": "actions/cache@caa296126883cff596d87d8935842f9db880ef25",
+              "name": "Restore Playwright Chromium",
+              "uses": "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25",
               "run": false,
               "if": null,
               "outputReferences": ["steps.browser-cache.outputs.key", "steps.browser-cache.outputs.path"],
@@ -22161,7 +22170,7 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["needs.released.outputs.commit"],
+              "outputReferences": ["steps.source.outputs.commit"],
               "artifact": null
             },
             {
@@ -22170,11 +22179,11 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "${{ !cancelled() }}",
-              "outputReferences": ["needs.released.outputs.commit"],
+              "outputReferences": ["steps.source.outputs.commit"],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
-                "name": "route-pictures-${{ needs.released.outputs.commit }}${{ steps.complete.outcome != 'success' && format('-incomplete-{0}', github.run_attempt) || '' }}",
+                "name": "route-pictures-${{ steps.source.outputs.commit }}${{ steps.complete.outcome != 'success' && format('-incomplete-{0}', github.run_attempt) || '' }}",
                 "path": "artifacts/corten-pilot/routes",
                 "ifNoFilesFound": "warn",
                 "runId": null
@@ -22198,7 +22207,6 @@
           },
           "strategyKeys": [],
           "outputs": {
-            "commit": "${{ steps.release.outputs.commit }}",
             "pictured": "${{ steps.release.outputs.pictured }}"
           },
           "steps": [
