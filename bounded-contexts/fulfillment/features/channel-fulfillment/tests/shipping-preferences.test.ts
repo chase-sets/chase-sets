@@ -239,7 +239,7 @@ describe("channel shipping preferences", () => {
 
   it("still reads what a later version saved with a field this one does not know", async () => {
     const { store, services, as } = setup();
-    const append = (preferences: object) =>
+    const append = (preferences: Record<string, string | number | boolean>) =>
       store.appendToStream({
         streamId: "fulfillment.channel-shipping-preferences-acc_seller",
         expectedVersion: "any",
