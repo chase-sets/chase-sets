@@ -230,7 +230,7 @@ The source run is the Platform Deploy run whose release commit equals the served
 gh workflow run platform-production-marker-recovery-receipt.yml --ref main --field source_run_id="$SOURCE_RUN_ID"
 ```
 
-The receipt publishes by itself after a failed Platform Deploy run. After a cancelled run it must be dispatched by hand.
+The receipt is the artifact `production-marker-recovery-<source run id>-<attempt>`, and the run summary shows its verdict. A failed Platform Deploy run also gets one without a dispatch, but not at once: automatic deploys are dispatched with `GITHUB_TOKEN`, so GitHub sends no event when they fail. The next merge group to finish, or the hourly schedule, publishes every receipt missing from the last 24 hours. GitHub can delay a scheduled run by hours, so during an incident dispatch it by hand instead of waiting. After a cancelled run it must always be dispatched by hand.
 
 ### What An Interrupted Job Reports
 
