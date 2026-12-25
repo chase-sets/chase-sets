@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { checkSectionPanel } from "./check-section-panel.mjs";
 import { looseFolds } from "./closed-folds.mjs";
+import { fixturePicture } from "./fixture-pictures.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
 import { unreadableWhenHovered } from "./hovered-buttons.mjs";
 import { readerZone, timesAreTheReaders, zoneIsKnown } from "./reader-zone.mjs";
@@ -744,9 +745,12 @@ async function panels(width, theme) {
     colorScheme: theme,
     serviceWorkers: "block",
   });
-  await context.route("**/*", (route) =>
-    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
-  );
+  await context.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin === origin) return route.continue();
+    const picture = fixturePicture(url);
+    return picture ? route.fulfill(picture) : route.abort();
+  });
   const page = await context.newPage();
   for (const [name, session, path, heading] of [
     ["payment", "payer", "/account/payments/pay_1"],
@@ -834,6 +838,12 @@ async function panels(width, theme) {
     ["listing", "lister", "/account/listings/lst_active"],
     ["listing-draft", "lister", "/account/listings/lst_draft"],
     ["listing-photos", "lister", "/account/listings/lst_draft", "Photos"],
+    [
+      "listing-no-photos",
+      "lister",
+      "/account/listings/lst_bare",
+      "This is the catalog's picture, not a photo of your item.",
+    ],
     ["listing-unpriced", "lister", "/account/listings/lst_unpriced"],
     ["listing-paused", "lister", "/account/listings/lst_paused"],
     ["listing-paused-stock", "lister", "/account/listings/lst_paused_stock"],
@@ -1179,7 +1189,9 @@ async function cancelOrder(width, theme, forcedColors) {
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("button", { name: action, exact: true })).toBeVisible();
     // The dialog fades in. Its text is judged once it has, not part way through.
-    await dialog.evaluate((box) => Promise.all(box.getAnimations({ subtree: true }).map((fade) => fade.finished)));
+    await dialog.evaluate((box) =>
+      Promise.allSettled(box.getAnimations({ subtree: true }).map((fade) => fade.finished)),
+    );
     await audit(page, dialog, theme);
     await capture(page, name + "-cancel", theme);
     await dialog.getByRole("button", { name: keep, exact: true }).click();

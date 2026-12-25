@@ -25,11 +25,12 @@ use platform::{
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         icon::Icon,
+        missing_picture::MissingPicture,
         motion::{Effect, Motion},
     },
 };
 
-use super::product_options::options;
+use super::{product_options::options, product_picture, srcset_on_marketplace};
 use crate::{
     api::{FeeLockRow, ListingPage, ListingRow, SellerMetrics, StatusCounts},
     app::url,
@@ -829,41 +830,91 @@ fn Rows<'a>(t: SellerListingsMsg, p: Pilot, page: &'a ListingPage, filters: &'a 
     }
 }
 
-/// A listing's title, badges and facts, and Open.
+/// The seller's first photo of the listing, else the catalog's picture, which says it is not one, else
+/// a space for one.
+#[component(css = SellerListingsPage)]
+fn ListingPicture<'a>(p: Pilot, row: &'a ListingRow, title: &'a str) -> impl Render {
+    let photos = row.active_photos();
+    let photo = photos.iter().find_map(|photo| Some((*photo, photo.asset_set.as_ref()?.public_thumbnail()?)));
+    let catalog = row.catalog_picture.as_ref().filter(|_| photo.is_none());
+    let catalog = catalog.and_then(|picture| Some((picture, product_picture(Some(&picture.url))?)));
+    html! {
+        <div class={Media}>
+            <div class={Thumb}>
+                if let Some((photo, src)) = photo {
+                    <img
+                        src={src}
+                        alt={photo.alt_text.clone().filter(|text| !text.trim().is_empty()).unwrap_or_else(|| p.seller_listings_photo_alt(title).to_string())}
+                        loading="lazy"
+                        decoding="async"
+                    >
+                } else if let Some((picture, src)) = &catalog {
+                    <img
+                        src={src}
+                        srcset={picture.srcset.as_deref().map(srcset_on_marketplace)}
+                        sizes="4rem"
+                        width={picture.width}
+                        height={picture.height}
+                        alt={p.seller_listings_catalog_picture_alt(title)}
+                        loading="lazy"
+                        decoding="async"
+                    >
+                } else {
+                    <MissingPicture caption={None} />
+                }
+            </div>
+            if catalog.is_some() {
+                // The picture's own text says this and more.
+                <span class={Caption} aria-hidden="true">{p.seller_listings_catalog_picture()}</span>
+            }
+        </div>
+    }
+}
+
+/// A listing's picture, title, badges and facts, and Open.
 #[component(css = SellerListingsPage)]
 fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl Render {
     let title = row.item_title.as_deref().unwrap_or(&row.catalog_catalog_item_id);
     let open = url::SellerListing { id: &row.listing_id, place: crate::seller_listing::Place::default() };
-    let photos = row.evidence.iter().filter(|p| p.status == "active").count();
+    let photos = row.active_photos().len();
     html! {
-        <div class={Main}>
-            <p class={Strong}>{title}</p>
-            <p class={Badges}>
-                <span class={Badge { tone: tone(&row.status), emphasis: BadgeEmphasis::Soft }}>{status(p, &row.status)}</span>
-                if let Some(code) = &row.item_language_code {
-                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{language(t, code)}</span>
-                }
-                if row.product_measure_snapshot.is_none() {
-                    <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
-                        {t.list_shipping_measure_missing()}
+        <div class={Pictured}>
+            <ListingPicture p={p} row={row} title={title} />
+            <div class={Main}>
+                <p class={Strong}>{title}</p>
+                <p class={Badges}>
+                    <span class={Badge { tone: tone(&row.status), emphasis: BadgeEmphasis::Soft }}>
+                        {status(p, &row.status)}
                     </span>
-                }
-            </p>
-            if let Some(subtitle) = &row.item_subtitle {
-                <p class={Hint}>{subtitle}</p>
-            }
-            if row.product_summary.is_some() {
-                <p class={Tags}>
-                    for option in options(row.product_summary.as_deref()) {
-                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</span>
+                    if let Some(code) = &row.item_language_code {
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                            {language(t, code)}
+                        </span>
+                    }
+                    if row.product_measure_snapshot.is_none() {
+                        <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                            {t.list_shipping_measure_missing()}
+                        </span>
                     }
                 </p>
-            }
-            if photos == 1 {
-                <p class={Hint}>{p.seller_listings_one_photo()}</p>
-            } else if photos > 1 {
-                <p class={Hint}>{t.list_photo_count(photos)}</p>
-            }
+                if let Some(subtitle) = &row.item_subtitle {
+                    <p class={Hint}>{subtitle}</p>
+                }
+                if row.product_summary.is_some() {
+                    <p class={Tags}>
+                        for option in options(row.product_summary.as_deref()) {
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                {option}
+                            </span>
+                        }
+                    </p>
+                }
+                if photos == 1 {
+                    <p class={Hint}>{p.seller_listings_one_photo()}</p>
+                } else if photos > 1 {
+                    <p class={Hint}>{t.list_photo_count(photos)}</p>
+                }
+            </div>
         </div>
         <dl class={Lines}>
             <div>
