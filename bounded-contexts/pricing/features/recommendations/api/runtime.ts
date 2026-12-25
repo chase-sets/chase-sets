@@ -67,6 +67,14 @@ export type PricingMarketplaceListingOutcome = Readonly<{
   message?: string;
 }>;
 
+/** Marketplace refused the command and wrote nothing. Any other failure of a command may have been applied. */
+export class PricingListingRefusedError extends Error {
+  public constructor(message: string) {
+    super(message);
+    this.name = "PricingListingRefusedError";
+  }
+}
+
 export type PricingMarketplaceListing = Pick<
   Awaited<ReturnType<MarketplaceListingServices["loadListingState"]>>,
   "priceAmount" | "priceCurrencyCode" | "quantityCap" | "status"
@@ -85,6 +93,7 @@ export type PricingMarketplaceListingGateway = Readonly<{
   applyBulkListingPriceUpdates: (
     ...args: Parameters<MarketplaceApiClient["applyBulkListingPriceUpdates"]>
   ) => Promise<Readonly<{ items: readonly PricingMarketplaceListingOutcome[] }>>;
+  /** Rejects with `PricingListingRefusedError` when Marketplace refuses the draft. */
   createListing: (
     body: MarketplaceCreateListingInput,
     options?: Readonly<{ signal?: AbortSignal }>,
@@ -132,8 +141,24 @@ export type PricingRecommendationJobResult = Readonly<{
   noRecommendationCount?: number;
   appliedCount?: number;
   failedCount?: number;
+  /** Recommendations whose outcome is not known. They keep their status and can be applied again. */
+  unconfirmedCount?: number;
   dismissedCount?: number;
 }>;
+
+export type PricingRecommendationApplyResult = Readonly<{
+  appliedCount: number;
+  failedCount: number;
+  unconfirmedCount?: number;
+}>;
+
+/** `refused` is recorded with its reason. `unconfirmed` is not recorded: it may have been applied, or may pass later. */
+type RecommendationDecision =
+  | Readonly<{ status: "applied"; listingId: string }>
+  | Readonly<{ status: "refused"; reason: string }>
+  | Readonly<{ status: "unconfirmed" }>;
+
+const RECORD_DECISION_ATTEMPTS = 3;
 
 type PricingRecommendationWorkUnitPayload = Readonly<{
   recommendationId: string;
@@ -534,10 +559,12 @@ export type PricingRecommendationServices = Readonly<{
       requestId: string;
       recommendationIds: readonly string[];
       marketplaceListings: PricingMarketplaceListingGateway;
+      /** Told the error behind an unconfirmed outcome, which the seller only sees counted. */
+      onUnconfirmed?: (error: unknown) => void;
     }>,
     context: EventStoreContext,
     jobContext?: DurableJobExecutionContext<PricingRecommendationJobProgress, PricingRecommendationJobResult>,
-  ) => Promise<{ appliedCount: number; failedCount: number }>;
+  ) => Promise<PricingRecommendationApplyResult>;
   dismissRecommendations: (
     params: Readonly<{ accountId: string; recommendationIds: readonly string[] }>,
     context: EventStoreContext,
@@ -571,6 +598,7 @@ export type PricingRecommendationServices = Readonly<{
     jobMaxActiveClaims?: number;
     laneName?: string | null;
     marketplaceListingGatewayForAccount: (accountId: string) => PricingMarketplaceListingGateway;
+    onUnconfirmed?: (error: unknown) => void;
     signal?: AbortSignal;
     throwIfLeaseLost?: () => void;
   }) => Promise<number>;
@@ -716,23 +744,9 @@ export function createPricingRecommendationRuntime(
     });
     const selectedRows = rows.filter(isSelectedProposedRecommendation);
     const progressCheckpoint = jobContext ? createPricingJobProgressCheckpoint(jobContext) : null;
-    let appliedCount = 0;
-    let failedCount = 0;
-    let completed = 0;
+    const { marketplaceListings } = params;
+    const counts = { applied: 0, refused: 0, unconfirmed: 0 };
 
-    // m113 repricing-at-scale throughput lane: every listing-price-update
-    // row for this account batches into ONE Marketplace bulk call instead
-    // of a previewListingTerms + updateListingPrice round trip per row --
-    // Marketplace resolves the account's terms session once and applies
-    // each listing's price server-side. Draft-listing-create rows are
-    // unaffected; they never previewed terms (createListing quotes
-    // internally).
-    const priceUpdateOutcomeByRecommendationId = new Map<
-      string,
-      | Readonly<{ status: "applied"; appliedListingId: string }>
-      | Readonly<{ status: "failed"; errorMessage: string }>
-      | Readonly<{ status: "unknown" }>
-    >();
     type PriceUpdate = Readonly<{
       recommendationId: string;
       listingId: string;
@@ -743,35 +757,27 @@ export function createPricingRecommendationRuntime(
     // A listing keeps an earlier suggestion of the other kind after it is published or unpublished, so one request
     // can hold two for it. Only the newest is sent. Rows this request already applied count too, so a rerun
     // cannot send the older price after the newer one.
-    const priceUpdates: PriceUpdate[] = [];
+    const priceUpdates = new Map<string, PriceUpdate>();
     const newestByListingId = new Map<string, PriceUpdate>();
+    const refusedBeforeSending = new Map<string, string>();
 
     for (const row of rows) {
-      if (row.status === "dismissed") {
-        continue;
-      }
-      if (row.action_type !== "active-listing-price-update" && row.action_type !== "draft-listing-price-update") {
+      if (row.status === "dismissed" || row.action_type === "draft-listing-create") {
         continue;
       }
       if (row.recommended_list_amount === null) {
-        priceUpdateOutcomeByRecommendationId.set(row.recommendation_id, {
-          status: "failed",
-          errorMessage: "Recommendation is missing a recommended price.",
-        });
+        refusedBeforeSending.set(row.recommendation_id, "Recommendation is missing a recommended price.");
         continue;
       }
       if (!row.listing_id) {
-        priceUpdateOutcomeByRecommendationId.set(row.recommendation_id, {
-          status: "failed",
-          errorMessage: "Recommendation is missing a listing target.",
-        });
+        refusedBeforeSending.set(row.recommendation_id, "Recommendation is missing a listing target.");
         continue;
       }
       if (!row.current_price_currency_code) {
-        priceUpdateOutcomeByRecommendationId.set(row.recommendation_id, {
-          status: "failed",
-          errorMessage: "Listing price is incomplete. A seller-authored currency is required.",
-        });
+        refusedBeforeSending.set(
+          row.recommendation_id,
+          "Listing price is incomplete. A seller-authored currency is required.",
+        );
         continue;
       }
       const update: PriceUpdate = {
@@ -781,176 +787,211 @@ export function createPricingRecommendationRuntime(
         priceCurrencyCode: row.current_price_currency_code,
         observedAt: new Date(row.market_observed_at).getTime(),
       };
-      priceUpdates.push(update);
+      priceUpdates.set(update.recommendationId, update);
       const newest = newestByListingId.get(update.listingId);
       if (!newest || update.observedAt > newest.observedAt) {
         newestByListingId.set(update.listingId, update);
       }
     }
+    for (const update of priceUpdates.values()) {
+      const newest = newestByListingId.get(update.listingId)!;
+      if (update.priceAmount !== newest.priceAmount || update.priceCurrencyCode !== newest.priceCurrencyCode) {
+        refusedBeforeSending.set(
+          update.recommendationId,
+          "Another recommendation for this listing is newer, so only that one was used.",
+        );
+      }
+    }
 
+    // m113 repricing-at-scale throughput lane: every listing-price-update
+    // row for this account batches into ONE Marketplace bulk call instead
+    // of a previewListingTerms + updateListingPrice round trip per row --
+    // Marketplace resolves the account's terms session once and applies
+    // each listing's price server-side. Draft-listing-create rows are
+    // unaffected; they never previewed terms (createListing quotes
+    // internally).
     const selectedIds = new Set(selectedRows.map((row) => row.recommendation_id));
     const bulkUpdates = [...newestByListingId.values()].filter((update) => selectedIds.has(update.recommendationId));
     const outcomeByListingId = new Map<string, PricingMarketplaceListingOutcome>();
 
     if (bulkUpdates.length > 0) {
       jobContext?.throwIfCancelled();
-      // One batch per request, and one target attempt per recommendation in it: a target whose commit cannot be
-      // established stays proposed, so a rerun re-sends only it and its attempt replays any first receipt.
-      const bulkResult = await runPricingJobSideEffect(jobContext, (signal) =>
-        params.marketplaceListings.applyBulkListingPriceUpdates(
-          {
-            batchId: pricingRecommendationBatchId(params.accountId, params.requestId),
-            updates: bulkUpdates.map(({ recommendationId, listingId, priceAmount, priceCurrencyCode }) => ({
-              listingId,
-              priceAmount,
-              priceCurrencyCode,
-              idempotencyKey: pricingRecommendationAttemptKey(params.accountId, params.requestId, recommendationId),
-            })),
-          },
-          { signal },
-        ),
-      );
-      for (const outcome of bulkResult.items) {
-        outcomeByListingId.set(outcome.listingId, outcome);
-      }
-    }
-
-    for (const update of priceUpdates) {
-      const newest = newestByListingId.get(update.listingId)!;
-      const outcome = outcomeByListingId.get(update.listingId);
-      if (update.priceAmount !== newest.priceAmount || update.priceCurrencyCode !== newest.priceCurrencyCode) {
-        priceUpdateOutcomeByRecommendationId.set(update.recommendationId, {
-          status: "failed",
-          errorMessage: "Another recommendation for this listing is newer, so only that one was used.",
-        });
-      } else if (!selectedIds.has(newest.recommendationId) || isSettledPriceOutcome(outcome)) {
-        priceUpdateOutcomeByRecommendationId.set(update.recommendationId, {
-          status: "applied",
-          appliedListingId: update.listingId,
-        });
-      } else if (!outcome || outcome.outcome === "unknown") {
-        priceUpdateOutcomeByRecommendationId.set(update.recommendationId, { status: "unknown" });
-      } else {
-        priceUpdateOutcomeByRecommendationId.set(update.recommendationId, {
-          status: "failed",
-          errorMessage: outcome.message ?? "Bulk listing price update did not apply.",
-        });
-      }
-    }
-
-    for (const row of selectedRows) {
-      jobContext?.throwIfCancelled();
       try {
-        const priceAmount = row.recommended_list_amount;
-        if (priceAmount === null) {
-          throw new Error("Recommendation is missing a recommended price.");
-        }
-        const price = moneyString(Number(priceAmount));
-        let appliedListingId = row.listing_id;
-
-        if (row.action_type === "active-listing-price-update" || row.action_type === "draft-listing-price-update") {
-          const outcome = priceUpdateOutcomeByRecommendationId.get(row.recommendation_id);
-          if (outcome?.status === "unknown") {
-            completed += 1;
-            await progressCheckpoint?.checkpoint(
-              pricingJobProgress("processing", completed, selectedRows.length, "Recommendation outcome unknown."),
-              { appliedCount, failedCount },
-            );
-            continue;
-          }
-          if (!outcome || outcome.status === "failed") {
-            throw new Error(outcome?.status === "failed" ? outcome.errorMessage : "Recommendation apply failed.");
-          }
-          appliedListingId = outcome.appliedListingId;
-          // An attempt that ran before answers from its receipt, whatever the seller did to the listing since.
-          const listing = await params.marketplaceListings.readListing(appliedListingId);
-          if (!listingHasPrice(listing, price, row.current_price_currency_code)) {
-            throw new Error("This price was applied, but the listing's price has changed since.");
-          }
-        } else {
-          if (!row.inventory_item_id) {
-            throw new Error("Recommendation is missing an inventory target.");
-          }
-          if (!row.quantity_cap) {
-            throw new Error("Recommendation is missing a draft quantity cap.");
-          }
-          const inventoryItemId = row.inventory_item_id;
-          const quantityCap = row.quantity_cap;
-          const drafts = await readRecommendationDrafts(row.recommendation_id);
-          if (drafts.currentListingId) {
-            appliedListingId = drafts.currentListingId;
-          } else {
-            const created = await runPricingJobSideEffect(jobContext, (signal) =>
-              params.marketplaceListings.createListing(
-                {
-                  inventoryItemId,
-                  idempotencyKey: pricingRecommendationAttemptKey(
-                    params.accountId,
-                    params.requestId,
-                    row.recommendation_id,
-                  ),
-                  priceAmount: price,
-                  priceCurrencyCode: row.market_currency,
-                  quantityCap,
-                  listingIdOverride: listingIdForPricingRecommendation(row.recommendation_id, drafts.appliedCount),
-                },
-                { signal },
-              ),
-            );
-            appliedListingId = created.id ?? created.listing_id ?? row.inventory_item_id;
-          }
-          // Creating under an id that already has a listing answers that listing as it is.
-          const listing = await params.marketplaceListings.readListing(appliedListingId);
-          if (!listing || listing.status === "withdrawn") {
-            throw new Error(
-              "The listing made from this recommendation was withdrawn. To sell this item, create a new listing.",
-            );
-          }
-          if (!listingHasPrice(listing, price, row.market_currency) || listing.quantityCap !== quantityCap) {
-            throw new Error(
-              "This item already has a listing with a different price or quantity. Change that listing instead.",
-            );
-          }
-        }
-
-        await runPricingJobSideEffect(jobContext, () =>
-          commandHandler({
-            streamId: `pricing.recommendation-${row.recommendation_id}`,
-            command: {
-              type: "MarkRecommendationApplied",
-              appliedListingId: appliedListingId ?? row.recommendation_id,
-              appliedAt: new Date().toISOString(),
+        // One batch per request, and one target attempt per recommendation in it: a target whose commit cannot be
+        // established stays proposed, so a rerun re-sends only it and its attempt replays any first receipt.
+        const bulkResult = await runPricingJobSideEffect(jobContext, (signal) =>
+          marketplaceListings.applyBulkListingPriceUpdates(
+            {
+              batchId: pricingRecommendationBatchId(params.accountId, params.requestId),
+              updates: bulkUpdates.map(({ recommendationId, listingId, priceAmount, priceCurrencyCode }) => ({
+                listingId,
+                priceAmount,
+                priceCurrencyCode,
+                idempotencyKey: pricingRecommendationAttemptKey(params.accountId, params.requestId, recommendationId),
+              })),
             },
-            context,
-          }),
+            { signal },
+          ),
         );
-        appliedCount += 1;
+        for (const outcome of bulkResult.items) {
+          outcomeByListingId.set(outcome.listingId, outcome);
+        }
       } catch (error) {
         if (isPricingRecommendationJobHandoff(error, jobContext)) {
           throw error;
         }
-
-        await runPricingJobSideEffect(jobContext, () =>
-          commandHandler({
-            streamId: `pricing.recommendation-${row.recommendation_id}`,
-            command: {
-              type: "MarkRecommendationFailed",
-              errorMessage: error instanceof Error ? error.message : "Recommendation apply failed.",
-              failedAt: new Date().toISOString(),
-            },
-            context,
-          }),
-        );
-        failedCount += 1;
+        // The call may have applied any of its prices. Each listing is read below.
+        params.onUnconfirmed?.(error);
       }
-      completed += 1;
+    }
+
+    const decidePriceUpdate = async (row: AccountRecommendationListItem): Promise<RecommendationDecision> => {
+      const refusal = refusedBeforeSending.get(row.recommendation_id);
+      if (refusal !== undefined) {
+        return { status: "refused", reason: refusal };
+      }
+      const update = priceUpdates.get(row.recommendation_id)!;
+      const outcome = outcomeByListingId.get(update.listingId);
+      // The listing decides, not the answer: an attempt that ran before answers from its receipt whatever the
+      // seller did since, and a failed or refused call can leave a listing that has the price.
+      const listing = await marketplaceListings.readListing(update.listingId);
+      if (listingHasPrice(listing, update.priceAmount, update.priceCurrencyCode)) {
+        return { status: "applied", listingId: update.listingId };
+      }
+      if (
+        !selectedIds.has(newestByListingId.get(update.listingId)!.recommendationId) ||
+        outcome?.outcome === "applied" ||
+        outcome?.outcome === "no_op"
+      ) {
+        return { status: "refused", reason: "This price was applied, but the listing's price has changed since." };
+      }
+      return outcome?.outcome === "error"
+        ? { status: "refused", reason: outcome.message ?? "Marketplace did not accept this price." }
+        : { status: "unconfirmed" };
+    };
+
+    const decideDraft = async (row: AccountRecommendationListItem): Promise<RecommendationDecision> => {
+      const {
+        recommendation_id: recommendationId,
+        inventory_item_id: inventoryItemId,
+        quantity_cap: quantityCap,
+      } = row;
+      if (row.recommended_list_amount === null) {
+        return { status: "refused", reason: "Recommendation is missing a recommended price." };
+      }
+      if (!inventoryItemId) {
+        return { status: "refused", reason: "Recommendation is missing an inventory target." };
+      }
+      if (!quantityCap) {
+        return { status: "refused", reason: "Recommendation is missing a draft quantity cap." };
+      }
+      const priceAmount = moneyString(Number(row.recommended_list_amount));
+      const drafts = await readRecommendationDrafts(recommendationId);
+      let listingId = drafts.currentListingId;
+      let refusal: string | null = null;
+      if (!listingId) {
+        const listingIdOverride = listingIdForPricingRecommendation(recommendationId, drafts.appliedCount);
+        listingId = listingIdOverride;
+        try {
+          const created = await runPricingJobSideEffect(jobContext, (signal) =>
+            marketplaceListings.createListing(
+              {
+                inventoryItemId,
+                idempotencyKey: pricingRecommendationAttemptKey(params.accountId, params.requestId, recommendationId),
+                priceAmount,
+                priceCurrencyCode: row.market_currency,
+                quantityCap,
+                listingIdOverride,
+              },
+              { signal },
+            ),
+          );
+          listingId = created.id ?? created.listing_id ?? listingIdOverride;
+        } catch (error) {
+          if (isPricingRecommendationJobHandoff(error, jobContext)) {
+            throw error;
+          }
+          if (error instanceof PricingListingRefusedError) {
+            refusal = error.message;
+          } else {
+            params.onUnconfirmed?.(error);
+          }
+        }
+      }
+      // Creating under an id that already has a listing answers that listing as it is.
+      const listing = await marketplaceListings.readListing(listingId);
+      if (!listing) {
+        return refusal === null ? { status: "unconfirmed" } : { status: "refused", reason: refusal };
+      }
+      if (listing.status === "withdrawn") {
+        return {
+          status: "refused",
+          reason: "The listing made from this recommendation was withdrawn. To sell this item, create a new listing.",
+        };
+      }
+      return listingHasPrice(listing, priceAmount, row.market_currency) && listing.quantityCap === quantityCap
+        ? { status: "applied", listingId }
+        : {
+            status: "refused",
+            reason: "This item already has a listing with a different price or quantity. Change that listing instead.",
+          };
+    };
+
+    /** A refresh can hold the recommendation's stream for a moment, so a failed record is tried again. */
+    const recordDecision = async (
+      row: AccountRecommendationListItem,
+      decision: Exclude<RecommendationDecision, { status: "unconfirmed" }>,
+    ) => {
+      const at = new Date().toISOString();
+      const priceAmount = row.recommended_list_amount ?? undefined;
+      const command: PricingRecommendationCommand =
+        decision.status === "applied"
+          ? { type: "MarkRecommendationApplied", appliedListingId: decision.listingId, appliedAt: at, priceAmount }
+          : { type: "MarkRecommendationFailed", errorMessage: decision.reason, failedAt: at, priceAmount };
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          await runPricingJobSideEffect(jobContext, () =>
+            commandHandler({ streamId: `pricing.recommendation-${row.recommendation_id}`, command, context }),
+          );
+          return;
+        } catch (error) {
+          if (isPricingRecommendationJobHandoff(error, jobContext) || attempt === RECORD_DECISION_ATTEMPTS) {
+            throw error;
+          }
+        }
+      }
+    };
+
+    const result = (): PricingRecommendationApplyResult => ({
+      appliedCount: counts.applied,
+      failedCount: counts.refused,
+      ...(counts.unconfirmed > 0 ? { unconfirmedCount: counts.unconfirmed } : {}),
+    });
+
+    for (const [index, row] of selectedRows.entries()) {
+      jobContext?.throwIfCancelled();
+      let decision: RecommendationDecision;
+      try {
+        decision = await (row.action_type === "draft-listing-create" ? decideDraft(row) : decidePriceUpdate(row));
+        if (decision.status !== "unconfirmed") {
+          await recordDecision(row, decision);
+        }
+      } catch (error) {
+        if (isPricingRecommendationJobHandoff(error, jobContext)) {
+          throw error;
+        }
+        // Nothing was refused, so the recommendation stays as it was and the seller can apply it again.
+        params.onUnconfirmed?.(error);
+        decision = { status: "unconfirmed" };
+      }
+      counts[decision.status] += 1;
       await progressCheckpoint?.checkpoint(
-        pricingJobProgress("processing", completed, selectedRows.length, "Applied recommendation."),
-        { appliedCount, failedCount },
+        pricingJobProgress("processing", index + 1, selectedRows.length, "Applying recommendations."),
+        result(),
       );
     }
 
-    return { appliedCount, failedCount };
+    return result();
   };
 
   const dismissRecommendations: PricingRecommendationServices["dismissRecommendations"] = async (
@@ -1134,6 +1175,7 @@ export function createPricingRecommendationRuntime(
                     requestId: claimed.jobId,
                     recommendationIds: claimed.payload.recommendationIds,
                     marketplaceListings: input.marketplaceListingGatewayForAccount(claimed.payload.accountId),
+                    onUnconfirmed: input.onUnconfirmed,
                   },
                   claimed.eventContext,
                   jobContext,
@@ -1155,7 +1197,7 @@ export function createPricingRecommendationRuntime(
               "completed",
               claimed.payload.recommendationIds.length,
               claimed.payload.recommendationIds.length,
-              "Recommendation job completed.",
+              "appliedCount" in result ? appliedRecommendationsMessage(result) : "Recommendation job completed.",
             ),
             result,
           }),
@@ -1363,8 +1405,19 @@ function pricingRecommendationCommandSnapshot(
   };
 }
 
-function isSettledPriceOutcome(outcome: PricingMarketplaceListingOutcome | undefined): boolean {
-  return outcome?.outcome === "applied" || outcome?.outcome === "no_op";
+/** What the seller reads when an apply request ends. */
+export function appliedRecommendationsMessage(result: PricingRecommendationApplyResult): string {
+  const { appliedCount: applied, failedCount: refused, unconfirmedCount: unconfirmed = 0 } = result;
+  const parts = [
+    applied > 0 && `${applied} ${applied === 1 ? "recommendation" : "recommendations"} applied.`,
+    refused === 1 && "1 wasn't applied. The reason is next to it.",
+    refused > 1 && `${refused} weren't applied. The reason is next to each one.`,
+    unconfirmed === 1 && "1 couldn't be confirmed. Check its price, then try again.",
+    unconfirmed > 1 && `${unconfirmed} couldn't be confirmed. Check their prices, then try again.`,
+  ].filter(Boolean);
+  return parts.length > 0
+    ? parts.join(" ")
+    : "Nothing to apply. These recommendations were already applied or dismissed.";
 }
 
 function listingHasPrice(

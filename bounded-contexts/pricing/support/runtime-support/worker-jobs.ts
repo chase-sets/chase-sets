@@ -7,7 +7,8 @@ import {
 } from "@chase-sets/platform-runtime/worker-jobs";
 import type { InventoryServices } from "@chase-sets/inventory/server";
 import type { PricingServices } from "./services";
-import { listingCommandInput, type MarketplaceServices } from "@chase-sets/marketplace/server";
+import { listingCommandInput, listingCommandRefusal, type MarketplaceServices } from "@chase-sets/marketplace/server";
+import { PricingListingRefusedError } from "../../features/recommendations/api/runtime";
 import type { RepricingEngineServices } from "../../features/repricing-engine/api/runtime";
 
 export function createPricingDurableJobRetentionTasks(
@@ -218,7 +219,10 @@ export function createPricingJobRunners({
                       listingIdOverride: body.listingIdOverride as never,
                     }),
                     sellerSystemContext(accountId),
-                  );
+                  ).catch((error: unknown) => {
+                    const refusal = listingCommandRefusal(error);
+                    throw refusal === null ? error : new PricingListingRefusedError(refusal);
+                  });
                   return {
                     id: result.listingId,
                     listing_id: result.listingId,
@@ -229,6 +233,11 @@ export function createPricingJobRunners({
                   return listing.listingId !== null && listing.accountId === accountId ? listing : null;
                 },
               }),
+              onUnconfirmed: (error) =>
+                logger.warn("Pricing could not confirm an applied recommendation.", {
+                  type: "pricing.recommendation-jobs",
+                  error,
+                }),
               signal: lane.runnerContext?.signal,
               throwIfLeaseLost: lane.runnerContext?.throwIfLeaseLost,
             }),

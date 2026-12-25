@@ -684,13 +684,13 @@ describe("pricing recommendation runtime", () => {
     });
   });
 
-  it("records failed when the bulk listing price update reports a conflict or error outcome", async () => {
+  it("records failed when the bulk listing price update reports an error outcome", async () => {
     const gateway: PricingMarketplaceListingGateway = {
       applyBulkListingPriceUpdates: vi.fn(async () => ({
         items: [{ listingId: "lst_1", outcome: "error" as const, version: 0, message: "Fee quote changed." }],
       })),
       createListing: vi.fn(async () => ({ id: "lst_created" })),
-      readListing: readListingAt({ lst_1: "17.99" }),
+      readListing: readListingAt({ lst_1: "20.00" }),
     };
     const { services, events } = createRuntime(
       queryStub({
@@ -718,7 +718,7 @@ describe("pricing recommendation runtime", () => {
     });
   });
 
-  it("leaves an unknown target proposed and re-sends only it under its first target attempt", async () => {
+  it("leaves an unknown or conflicting target proposed and re-sends only it under its first target attempt", async () => {
     const recommendations = [
       proposedRecommendation,
       {
@@ -761,7 +761,10 @@ describe("pricing recommendation runtime", () => {
         },
       ),
       createListing: vi.fn(async () => ({ id: "lst_created" })),
-      readListing: readListingAt({ lst_1: "17.99", lst_2: "24.99" }),
+      readListing: async (listingId) =>
+        listingId === "lst_1" || batchIds.length > 1
+          ? readListingAt({ lst_1: "17.99", lst_2: "24.99" })(listingId)
+          : null,
     };
     const { services, events } = createRuntime(queryStub(rows));
     for (const recommendation of recommendations) await seedRecommendation(services, recommendation);
@@ -776,7 +779,7 @@ describe("pricing recommendation runtime", () => {
         context,
       );
 
-    await expect(apply()).resolves.toEqual({ appliedCount: 1, failedCount: 1 });
+    await expect(apply()).resolves.toEqual({ appliedCount: 1, failedCount: 0, unconfirmedCount: 2 });
     // Only the unknown target is still a selected proposed recommendation on the retry.
     rows.recommendations = recommendations.filter((row) => row.recommendation_id === "rec_unknown");
     await expect(apply()).resolves.toEqual({ appliedCount: 1, failedCount: 0 });
@@ -793,8 +796,8 @@ describe("pricing recommendation runtime", () => {
       pricingRecommendationBatchId("acc_1", "job_1"),
       pricingRecommendationBatchId("acc_1", "job_1"),
     ]);
+    expect(events.map((event) => event.eventType)).not.toContain("pricing.recommendation.failed");
     const unknownEvents = events.filter((event) => event.streamId === "pricing.recommendation-rec_unknown");
-    expect(unknownEvents.map((event) => event.eventType)).not.toContain("pricing.recommendation.failed");
     expect(unknownEvents.at(-1)?.eventType).toBe("pricing.recommendation.applied");
   });
 

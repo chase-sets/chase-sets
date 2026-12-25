@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
+import { createEventStoreError } from "@chase-sets/event-core/event-store";
 import { initialMarketplaceListingState } from "../domain/domain";
+import { MarketplaceListingDomainError } from "../domain/listing-error";
 import type { MarketplaceListingServices } from "./runtime";
 import {
   createPricingJobRunners,
@@ -13,9 +15,17 @@ import { listingCommandInput } from "../../../support/request-support/listing-at
 import { listingBatchStreamId, lookupListingBatch, runListingBatch } from "./listing-batch";
 
 describe("Pricing worker seller audit composition", () => {
-  it("reads a seller's own listing as Marketplace holds it, and no other", async () => {
+  it("reads a seller's own listing only, and tells a refused draft from one that may pass later", async () => {
     const owners: Record<string, string | null> = { lst_own: "acc_seller", lst_other: "acc_other", lst_absent: null };
-    const listings: Pick<MarketplaceListingServices, "loadListingState"> = {
+    const failures = [
+      new MarketplaceListingDomainError("inventory-item-not-found", "Inventory item not found."),
+      createEventStoreError("concurrency_conflict", "Stream is locked."),
+      createEventStoreError("infrastructure_failure", "Database is away."),
+    ];
+    const pending = [...failures];
+    const refusals: unknown[] = [];
+    const listings: Pick<MarketplaceListingServices, "createListing" | "loadListingState"> = {
+      createListing: async () => Promise.reject(pending.shift()),
       loadListingState: async (listingId) => ({
         ...initialMarketplaceListingState,
         listingId: (owners[listingId] ? listingId : null) as never,
@@ -29,6 +39,10 @@ describe("Pricing worker seller audit composition", () => {
     const processNext: PricingRecommendationServices["processNextRecommendationJob"] = async (input) => {
       const gateway = input.marketplaceListingGatewayForAccount("acc_seller");
       for (const listingId of Object.keys(owners)) seen.push(await gateway.readListing(listingId));
+      const draft = { inventoryItemId: "inv_1", priceAmount: "9.99", priceCurrencyCode: "USD", quantityCap: 1 };
+      const idempotencyKey = "synthetic_worker_draft_identity_000001";
+      while (pending.length > 0)
+        refusals.push(await gateway.createListing({ ...draft, idempotencyKey }).catch((error: unknown) => error));
       return 1;
     };
     const runners = createPricingJobRunners({
@@ -52,6 +66,11 @@ describe("Pricing worker seller audit composition", () => {
       expect.objectContaining({ priceAmount: "9.99", priceCurrencyCode: "USD", quantityCap: 3 }),
       null,
       null,
+    ]);
+    expect(refusals).toEqual([
+      expect.objectContaining({ name: "PricingListingRefusedError", message: "Inventory item not found." }),
+      failures[1],
+      failures[2],
     ]);
   });
 

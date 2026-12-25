@@ -3586,3 +3586,9 @@ const decideUnfencedMarketplaceListing: typeof decideMarketplaceListing = (state
   );
   return decideMarketplaceListing(state, command);
 };
+
+/** Why a Listing command provably wrote nothing, or null when it may have been applied or may pass when sent again. */
+export function listingCommandRefusal(error: unknown): string | null {
+  const decision = listingBatchFailure(error);
+  return decision.outcome === "error" ? (decision.message ?? null) : null;
+}
