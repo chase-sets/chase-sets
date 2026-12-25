@@ -132,6 +132,10 @@
   .row {
     grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
   }
+  /* Beside its fields, a form's button is as wide as its words. */
+  .row > button {
+    justify-self: start;
+  }
 }
 .field {
   display: grid;

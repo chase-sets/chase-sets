@@ -7,6 +7,10 @@
   color: var(--color-text);
   box-shadow: var(--shadow-overlay);
 }
+/* What a bulk change would do, or did, is a table: it takes the room its columns need. */
+.dialog:has(table) {
+  width: min(60rem, calc(100vw - 2rem));
+}
 .dialog::backdrop {
   background: var(--color-overlay);
 }

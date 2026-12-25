@@ -1499,7 +1499,7 @@ fn CandidateRow<'a>(t: Cat, p: Pilot, row: &'a Candidate, context: &'a str, mana
             </td>
             <td>
                 <CellLabel>{t.wb_table_action()}</CellLabel>
-                <span class={CellBlock}>
+                <span class={CellActions}>
                     <button
                         type="button"
                         class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}

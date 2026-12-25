@@ -124,7 +124,7 @@ const recorder = createVisualEvidenceRecorder({
 const problems = [];
 
 /** Runs in the page: controls too small to tap, words cut off by their control, controls past the
- * edge of the box that scrolls or clips them, uneven rows. */
+ * edge of the box that scrolls or clips them, tables wider than their box, uneven rows. */
 function measure({ phone, scope }) {
   const root = document.querySelector(scope);
   const visible = (el) => el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().width > 1;
@@ -167,6 +167,13 @@ function measure({ phone, scope }) {
     if (!box || box === document.body || box === document.documentElement) continue;
     const [own, edge] = [el.getBoundingClientRect(), box.getBoundingClientRect()];
     if (own.right > edge.right + 1 || own.left < edge.left - 1) found.push(`past its box's edge: ${name(el)}`);
+  }
+  for (const table of [...root.querySelectorAll("table")].filter(visible)) {
+    let box = table;
+    while (box && getComputedStyle(box).overflowX === "visible") box = box.parentElement;
+    if (!box || box === document.body || box === document.documentElement) continue;
+    const hidden = box.scrollWidth - box.clientWidth;
+    if (hidden > 1) found.push(`a table hides ${hidden}px sideways: ${table.textContent.trim().slice(0, 40)}`);
   }
   const drawn = buttons.filter((el) => /button__button/.test(el.className));
   for (const [i, el] of drawn.entries()) {

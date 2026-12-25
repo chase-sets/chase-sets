@@ -1331,29 +1331,36 @@ async fn operator_workbench() {
 #[tokio::test]
 #[ignore = "requires Playwright Chromium; run explicitly for admin page changes"]
 async fn operator_pages() {
-    // Two sign-in pages are drawn from the answer to a POST: Auth reads the accounts to choose from
-    // that way, and opening a magic link tries it (the fixture's is used, so nobody is signed in).
+    // Three pages are drawn from the answer to a POST: Auth reads the accounts to choose from that
+    // way, opening a magic link tries it (the fixture's is used, so nobody is signed in), and
+    // Catalog reads what a bulk change would do.
     let opened = [
-        ("/api/auth/account-selection/resolve", r#"{"selectionToken":"sel_1"}"#),
-        ("/api/auth/magic-link/consume", r#"{"token":"used"}"#),
+        ("/api/auth/account-selection/resolve", json!({ "selectionToken": "sel_1" })),
+        ("/api/auth/magic-link/consume", json!({ "token": "used" })),
+        (
+            "/api/catalog/dimensions/bulk-lifecycle/preview",
+            json!({ "action": "deprecate", "selection": { "mode": "ids", "ids": ["dim_seed"] } }),
+        ),
     ];
     only_reads(&exercise_browser("../scripts/smoke-operator-pages.mjs", "pages").await, &opened);
 }
 
 /// Every call is a read, or one of `opened`: the path and exact body of a POST that draws a page.
-fn only_reads(calls: &Calls, opened: &[(&str, &str)]) {
-    // Catalog reads a scope's durable status by sending the scope descriptor as a JSON body.
-    for call in calls.lock().unwrap().iter() {
-        assert!(
-            call.method == Method::GET
-                || (call.method == Method::POST
-                    && (call.path == "/api/catalog/source-observations/catalog-sync-scope/state"
-                        || opened.contains(&(call.path.as_str(), call.body.as_str())))),
-            "review must not execute a command: {} {}",
-            call.method,
-            call.path
-        );
-    }
+fn only_reads(calls: &Calls, opened: &[(&str, Value)]) {
+    let draws = |call: &Call| {
+        // Catalog reads a scope's durable status by sending the scope descriptor as a JSON body.
+        call.path == "/api/catalog/source-observations/catalog-sync-scope/state"
+            || opened.iter().any(|(path, body)| {
+                call.path == *path && serde_json::from_str::<Value>(&call.body).is_ok_and(|sent| sent == *body)
+            })
+    };
+    let calls = calls.lock().unwrap();
+    let commands: Vec<_> = calls
+        .iter()
+        .filter(|call| call.method != Method::GET && !(call.method == Method::POST && draws(call)))
+        .map(|call| format!("{} {} {}", call.method, call.path, call.body))
+        .collect();
+    assert!(commands.is_empty(), "review must not execute a command: {commands:#?}");
 }
 
 #[tokio::test]
