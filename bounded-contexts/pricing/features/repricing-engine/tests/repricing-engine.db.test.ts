@@ -184,7 +184,10 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     return { listingIds, policyId };
   }
 
-  function gateway(outcomeForListing: (listingId: string) => "applied" | "no_op" | "conflict" | "error") {
+  function gateway(
+    outcomeForListing: (listingId: string) => "applied" | "no_op" | "conflict" | "error",
+    beforePublish?: (listingId: string) => void,
+  ) {
     const calls: Array<
       readonly { listingId: string; priceAmount: string; priceCurrencyCode: string; expectedVersion: number }[]
     > = [];
@@ -211,6 +214,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         pauseCalls.push(listingId);
       },
       publishListing: async (listingId) => {
+        beforePublish?.(listingId);
         publishCalls.push(listingId);
       },
     };
@@ -2493,7 +2497,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     async function resumeRound(
       outcomeForListing: Parameters<typeof gateway>[0],
       change: Readonly<{
-        publishListing?: (listingId: string) => void;
+        beforePublish?: (listingId: string) => void;
         beforeResume?: (pool: PgTransactionalPool) => Promise<unknown>;
       }>,
     ) {
@@ -2513,15 +2517,10 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         },
       });
       const attempted: string[] = [];
-      const answering = gateway(outcomeForListing);
-      const marketplace: typeof answering = {
-        ...answering,
-        publishListing: async (listingId, body) => {
-          attempted.push(listingId);
-          change.publishListing?.(listingId);
-          return answering.publishListing(listingId, body);
-        },
-      };
+      const marketplace = gateway(outcomeForListing, (listingId) => {
+        attempted.push(listingId);
+        change.beforePublish?.(listingId);
+      });
       const runtime = createRepricingEngineRuntime({
         economics: economicsNeverResolved,
         eventStore: createPostgresEventStore({ pool }),
@@ -2579,7 +2578,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     afterEach(() => vi.restoreAllMocks());
 
     it("counts every applied price and still puts the other listing back on sale", async () => {
-      expect(await resumeRound(() => "applied", { publishListing: refuseFirst })).toMatchObject({
+      expect(await resumeRound(() => "applied", { beforePublish: refuseFirst })).toMatchObject({
         attempted: ["lst_policy_1", "lst_policy_2"],
         published: ["lst_policy_2"],
         traces: [
@@ -2599,7 +2598,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     it("puts the listing back on sale in the next round once it can be published", async () => {
       let refusals = 0;
       const round = await resumeRound(() => "applied", {
-        publishListing: (listingId) => {
+        beforePublish: (listingId) => {
           if (listingId === "lst_policy_1" && refusals++ === 0) throw new Error("synthetic publish refusal");
         },
       });
@@ -2609,7 +2608,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     });
 
     it("reports only the listing that changed nothing, and gives back only its change", async () => {
-      expect(await resumeRound(() => "no_op", { publishListing: refuseFirst })).toMatchObject({
+      expect(await resumeRound(() => "no_op", { beforePublish: refuseFirst })).toMatchObject({
         attempted: ["lst_policy_1", "lst_policy_2"],
         published: ["lst_policy_2"],
         traces: [
@@ -2648,7 +2647,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
       const lost = new RowLeaseLostError("synthetic_round_leases");
       await expect(
         resumeRound(() => "applied", {
-          publishListing: () => {
+          beforePublish: () => {
             throw lost;
           },
         }),
