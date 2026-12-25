@@ -1,30 +1,9 @@
-import { AUTH_GUEST_CHECKOUT_COOKIE_NAME } from "@chase-sets/auth-context";
+import { AUTH_GUEST_CHECKOUT_COOKIE_NAME, parseCookieHeader } from "@chase-sets/auth-context";
 import { serializeCookie } from "@chase-sets/http/cookies";
 import { getSafeSameSitePath } from "./same-site-path";
 import { AUTH_ACCOUNT_SELECTION_COOKIE_NAME, AUTH_SESSION_COOKIE_NAME } from "../request-support/cookies";
 
 const DOCUMENT_REDIRECT_HEADER = "X-Remix-Reload-Document";
-
-export function parseCookieHeader(cookieHeader: string | null) {
-  if (!cookieHeader) {
-    return new Map<string, string>();
-  }
-
-  return new Map(
-    cookieHeader
-      .split(";")
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .map((part) => {
-        const separatorIndex = part.indexOf("=");
-        if (separatorIndex < 0) {
-          return [part, ""];
-        }
-
-        return [part.slice(0, separatorIndex), decodeURIComponent(part.slice(separatorIndex + 1))];
-      }),
-  );
-}
 
 export function readCookie(request: Request, name: string) {
   return parseCookieHeader(request.headers.get("cookie")).get(name) ?? null;

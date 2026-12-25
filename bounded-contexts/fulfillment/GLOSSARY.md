@@ -16,6 +16,28 @@ A **Channel Pick List** groups the exact products needed for a selection of read
 
 A **Channel Package** is the seller's physical package for one or more Channel Fulfillment Records sharing a destination. Packing, the packing slip, the bought label and dispatch belong to the package, while each member record retains its own external reference and shipment write-back history.
 
+## Corrected Ship-To Address
+
+A **Corrected Ship-To Address** is where a seller says a channel order really ships, kept beside the marketplace's address and never in place of it. It exists only for an order whose address Chase Sets holds from the seller's own read and whose label is bought here, and only until that label is bought: a label that is bought, being bought or not yet known keeps the address it was reviewed with.
+
+Notes:
+
+- The marketplace's address is the original. It is read again each time and is never changed or copied; the correction keeps a hash of the address it corrects.
+- A correction applies only while the marketplace still gives the address that was corrected. When the marketplace gives another one, the order gets no label until the seller chooses the marketplace's new address or keeps their own. When the address it gives is the corrected address itself, nothing is left to choose and the order ships to it.
+- Saving, changing or taking back a correction voids any review that held the order, and an order whose address no longer matches the others leaves their combined package.
+- Each change records who made it, when and which parts changed. The address itself is never put in an event.
+- A change names the marketplace address the seller was shown. One made while the marketplace gives another is refused, so a seller corrects, keeps or chooses only against an address they have seen.
+- A correction is kept no longer than the marketplace's own read of the address it stands beside: its row is deleted 90 days after Chase Sets received the latest read of that address, or once the seller's account is closed. It is shown only beside that address.
+- The record of a change outlives the row. An order whose last recorded change gave an address that is no longer kept gets no label until the seller enters it again or chooses the marketplace's address: the marketplace's address is never used in place of the one the seller last chose.
+
+## Channel Shipping Preferences
+
+**Channel Shipping Preferences** are one seller account's choice of how its channel orders are packed and sent: the most cards in a letter, what an envelope and a parcel's packing weigh, and the service for expedited orders. Until a seller saves their own, the active postage policy decides. They never change a carrier or value rule: a package too thick, heavy or valuable for a letter ships as a parcel. A postage review pins the preferences it used, and a confirmed batch keeps them whatever is saved later.
+
+## Service Choice
+
+A **Service Choice** is the USPS service a seller picks for one Channel Package in its postage review, from those its size, value and the buyer's shipping choice allow. It belongs to that review and its purchase, not to later packages.
+
 ## Shipment
 
 A **Shipment** is the physical delivery workflow that fulfills an order.
@@ -59,7 +81,8 @@ A **Postage Operation** is Fulfillment's durable provider-command receipt for a 
 
 Notes:
 
-- `ambiguous` means provider invocation may have occurred and no reissue is authorized. The reconciliation job asks the provider for a Shipment purchase's label by the operation's key: it attaches one it finds, and closes the operation when there is still none 30 minutes later.
+- `ambiguous` means provider invocation may have occurred and no reissue is authorized. The reconciliation job asks the provider for a Shipment purchase's label by the operation's key: it attaches one it finds, and closes the operation when there is still none 30 minutes later. It asks how an `orphan-label-void` refund stands before it requests one.
+- `orphan-label-void` gives back a label bought for a Shipment that takes no label any more, because it was cancelled or already has another one. The label never becomes a Shipment fact, so the seller is not charged for it and its refund changes only the operation. It closes as `failed-safe` when the provider refuses the refund, when the postage account that bought the label has not been the configured one for 48 hours, and when the Shipment uses the label after all.
 - `failed-safe` means the operation no longer holds its label target, so a new one may start. A purchase closed this way bought nothing, or its label was voided since.
 - `confirming` is a client read-only state while a keyed owner receipt is absent or unavailable.
 - `effect-applied` means the matching subject fact is authoritative; it is the only provider-operation success state exposed by recovery.

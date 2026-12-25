@@ -89,6 +89,23 @@ export type CheckoutFulfillmentPreview = Readonly<{
   }> | null;
 }>;
 
+type CheckoutFulfillmentPreviewLine = CheckoutFulfillmentPreview["sellerGroups"][number]["lines"][number];
+
+/**
+ * What a checkout holds: each inventory item once, for all its units, under its first line's key. A preview
+ * can split one item over several lines, for example when its units have different fees, but an order
+ * reserves the item once and can only use a hold for that whole quantity.
+ */
+export function checkoutHoldLines(preview: CheckoutFulfillmentPreview): readonly CheckoutFulfillmentPreviewLine[] {
+  const holds = new Map<string, CheckoutFulfillmentPreviewLine>();
+  for (const line of preview.sellerGroups.flatMap((group) => group.lines)) {
+    const key = JSON.stringify([line.sellerAccountId, line.inventoryItemId]);
+    const earlier = holds.get(key);
+    holds.set(key, earlier ? { ...earlier, quantity: earlier.quantity + line.quantity } : line);
+  }
+  return [...holds.values()];
+}
+
 export function readCheckoutFulfillmentPreview(value: unknown): CheckoutFulfillmentPreview | null {
   if (!value || typeof value !== "object") {
     return null;

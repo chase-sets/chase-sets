@@ -5,6 +5,7 @@ import {
   getAccountSupportRequest,
   getSupportOperationsRequest,
   getSupportRequestByDisplayReference,
+  listBuyerSupportRequests,
   listSupportRequestsReadyForAutoClose,
   listSupportOperationsQueue,
   listSellerSupportRequests,
@@ -405,6 +406,9 @@ describe("support operations queue read-model query", () => {
       support_request_id: "sup_1",
       buyer_account_id: "acc_buyer",
       seller_account_id: "acc_seller",
+      evidence: [],
+      responses: [],
+      offers: [],
       return_shipping: shipping,
     };
     const sellerList = await listSellerSupportRequests(buildDb([], "1", [row]), {
@@ -419,5 +423,305 @@ describe("support operations queue read-model query", () => {
     });
     expect(sellerDetail?.return_shipping?.label_document_url).toBeNull();
     expect(buyerDetail?.return_shipping?.label_document_url).toBe("https://labels.test/private");
+  });
+
+  it("returns only what the buyer needs about a return label", async () => {
+    const row = (costPayer: string) => ({
+      support_request_id: "sup_1",
+      buyer_account_id: "acc_buyer",
+      seller_account_id: "acc_seller",
+      evidence: [],
+      responses: [],
+      offers: [],
+      return_shipping: {
+        label_status: "ready",
+        cost_payer: costPayer,
+        postage_amount_cents: 451,
+        postage_currency: "USD",
+        failure_reason: "provider-timeout",
+      },
+    });
+    const read = async (costPayer: string) => {
+      const list = await listBuyerSupportRequests(buildDb([], "1", [row(costPayer)]), { buyerAccountId: "acc_buyer" });
+      const detail = await getAccountSupportRequest(buildDb([], "0", [row(costPayer)]), "sup_1", "acc_buyer");
+      expect(list.items[0]?.return_shipping).toEqual(detail?.return_shipping);
+      expect(detail?.return_shipping).not.toHaveProperty("failure_reason");
+      return detail?.return_shipping;
+    };
+
+    expect(await read("seller")).toMatchObject({ postage_amount_cents: null, postage_currency: null });
+    expect(await read("buyer")).toMatchObject({ postage_amount_cents: 451, postage_currency: "USD" });
+
+    const seller = await getAccountSupportRequest(buildDb([], "0", [row("seller")]), "sup_1", "acc_seller");
+    expect(seller?.return_shipping).toMatchObject({ postage_amount_cents: 451, postage_currency: "USD" });
+  });
+});
+
+describe("what each party reads of a support case", () => {
+  const operator = "acc_operator";
+  const operatorText = "for operators";
+
+  /** The names a support request query selects, in order. */
+  function selectedColumns(sql: string) {
+    const list = sql.slice(sql.indexOf("SELECT") + "SELECT".length, sql.search(/^\s*FROM support_request_pages/m));
+    const columns = [""];
+    let depth = 0;
+    for (const character of list) {
+      if (character === "(") depth += 1;
+      if (character === ")") depth -= 1;
+      if (character === "," && depth === 0) columns.push("");
+      else columns[columns.length - 1] += character;
+    }
+    return columns.map((column) => /(\w+)\s*$/.exec(column)?.[1] ?? "");
+  }
+
+  const offer = {
+    offerId: "sof_1",
+    responseId: "srp_1",
+    offeredByAccountId: operator,
+    offeredByRole: "support",
+    pendingWithRole: "buyer",
+    responseType: "offer-partial-refund",
+    resolutionType: "partial-refund",
+    refundAmount: "5.00",
+    summary: "Support offers a partial refund.",
+    offeredAt: "2026-06-01T00:00:00.000Z",
+    status: "pending",
+    decidedByAccountId: null,
+    decidedByRole: null,
+    decidedAt: null,
+    decisionSummary: null,
+  };
+  const terms = {
+    remedy: { kind: "full-refund", amount: "25.00", currencyCode: "usd" },
+    allocation: {
+      sellerFundedAmount: "0.00",
+      platformFundedAmount: "25.00",
+      currencyCode: "usd",
+      fundingKind: "platform-funded",
+    },
+    returnDirective: "no-return",
+    refundTrigger: "operator-release",
+  };
+
+  /** A case with a value in every column the query selects, so a new column shows up here. */
+  function fullRow(sql: string, overrides: Record<string, unknown> = {}) {
+    const returnShippingColumns = [...sql.matchAll(/'(\w+)', source\./g)].map((match) => match[1] ?? "");
+    const values: Record<string, unknown> = {
+      ...Object.fromEntries(selectedColumns(sql).map((name) => [name, `the ${name}`])),
+      buyer_account_id: "acc_buyer",
+      seller_account_id: "acc_seller",
+      flow_type: "product-damaged",
+      escalated_by_account_id: operator,
+      escalated_by_role: "support",
+      escalation_reason: operatorText,
+      cancellation_reason: operatorText,
+      closure_blocking_reasons: [operatorText],
+      next_remedy_action: operatorText,
+      remedy_repair_guidance: [operatorText],
+      pending_offer: offer,
+      resolution: {
+        resolutionType: "full-refund",
+        summary: "Support approved a refund.",
+        refundAmount: "25.00",
+        resolvedByAccountId: operator,
+        resolvedByRole: "support",
+        resolvedAt: "2026-06-02T00:00:00.000Z",
+        responsibility: "carrier",
+        evidenceBasis: { type: "operator-finding", reference: operatorText },
+        responsibilityReasonCode: "product-damaged.carrier-damage",
+      },
+      remedy: {
+        ...terms,
+        status: "in-progress",
+        authorizationReasonCode: operatorText,
+        effects: [
+          {
+            effect: "operator-release",
+            status: "waived",
+            facts: [],
+            waiver: { actorAccountId: operator, rationale: operatorText },
+          },
+        ],
+        refundReleasedAt: "2026-06-03T00:00:00.000Z",
+      },
+      remedy_approval: {
+        terms,
+        status: "authorized",
+        proposedByAccountId: operator,
+        rationale: operatorText,
+        reservationExpiresAt: null,
+      },
+      return_shipping: Object.fromEntries(returnShippingColumns.map((name) => [name, `the ${name}`])),
+    };
+    if (selectedColumns(sql).includes("evidence")) {
+      const evidence = {
+        submittedByAccountId: operator,
+        submittedByRole: "support",
+        summary: "The carrier's scan.",
+        occurredAt: null,
+        submittedAt: "2026-06-01T00:00:00.000Z",
+        attachments: [],
+      };
+      values.evidence = [
+        { ...evidence, evidenceId: "sev_note", evidenceType: "support-note", summary: operatorText },
+        { ...evidence, evidenceId: "sev_scan", evidenceType: "tracking-status" },
+        {
+          ...evidence,
+          evidenceId: "sev_buyer",
+          evidenceType: "support-note",
+          submittedByAccountId: "acc_buyer",
+          submittedByRole: "buyer",
+        },
+      ];
+      values.responses = [
+        {
+          responseId: "srp_1",
+          responseType: "offer-partial-refund",
+          submittedByAccountId: operator,
+          submittedByRole: "support",
+          summary: "Support offers a partial refund.",
+          submittedAt: "2026-06-01T00:00:00.000Z",
+          offerId: "sof_1",
+        },
+      ];
+      values.offers = [offer];
+    }
+    return { ...values, ...overrides };
+  }
+
+  function caseDb(overrides: Record<string, unknown> = {}): PgQueryable {
+    return {
+      async query<Row = Record<string, unknown>>(sql: string) {
+        return { rows: [(sql.includes("COUNT(*)") ? { count: "1" } : fullRow(sql, overrides)) as Row] };
+      },
+    };
+  }
+
+  const partyColumns = [
+    "affected_line_items",
+    "buyer_account_id",
+    "case_presentation",
+    "checklist",
+    "closed_at",
+    "customerRemedyStatus",
+    "display_reference",
+    "escalated_at",
+    "escalated_by_role",
+    "escalation_reason",
+    "flow_type",
+    "opened_at",
+    "opened_by_account_id",
+    "opened_by_role",
+    "order_id",
+    "order_return_context",
+    "pending_offer",
+    "priority",
+    "remedy",
+    "resolution",
+    "return_condition_disputed_at",
+    "return_delivered_at",
+    "return_investigation",
+    "return_refund_gate_status",
+    "return_refund_release_due_at",
+    "return_shipping",
+    "seller_account_id",
+    "seller_condition_attestation_due_at",
+    "seller_response_due_at",
+    "status",
+    "support_request_id",
+    "support_review_due_at",
+    "updated_at",
+  ];
+  const partyReturnShipping = [
+    "cost_payer",
+    "label_document_url",
+    "label_status",
+    "postage_amount_cents",
+    "postage_currency",
+    "return_by_deadline_at",
+    "return_shipment_id",
+    "ship_by_deadline_at",
+    "status",
+    "tracking_identifier",
+  ];
+
+  function expectPartyView(row: object | null | undefined, columns: readonly string[]) {
+    const sent = JSON.parse(JSON.stringify(row)) as Record<string, object>;
+    expect(Object.keys(sent).sort()).toEqual([...columns].sort());
+    expect(Object.keys(sent.return_shipping ?? {}).sort()).toEqual(partyReturnShipping);
+    expect(JSON.stringify(sent)).not.toContain(operator);
+    expect(JSON.stringify(sent)).not.toContain(operatorText);
+  }
+
+  it("returns only what each party needs from the list", async () => {
+    const buyer = await listBuyerSupportRequests(caseDb(), { buyerAccountId: "acc_buyer" });
+    const seller = await listSellerSupportRequests(caseDb(), { sellerAccountId: "acc_seller" });
+
+    expectPartyView(buyer.items[0], [...partyColumns, "nextDeadline"]);
+    expectPartyView(seller.items[0], [...partyColumns, "nextDeadline"]);
+    expect(buyer.items[0]?.customerRemedyStatus).toMatchObject({ role: "buyer", state: "refund-submitted" });
+    expect(seller.items[0]?.customerRemedyStatus).toMatchObject({ role: "seller", state: "refund-submitted" });
+  });
+
+  it.each(["buyer", "seller"])("returns only what the %s needs from the case", async (role) => {
+    const detail = await getAccountSupportRequest(caseDb(), "sup_1", `acc_${role}`);
+
+    expectPartyView(detail, [...partyColumns, "evidence", "offers", "responses"]);
+    expect(detail?.customerRemedyStatus).toMatchObject({ role, state: "refund-submitted" });
+    expect(detail?.remedy).toEqual({ status: "in-progress" });
+    expect(detail?.resolution).toEqual({
+      resolutionType: "full-refund",
+      summary: "Support approved a refund.",
+      refundAmount: "25.00",
+      resolvedByAccountId: null,
+      resolvedByRole: "support",
+      resolvedAt: "2026-06-02T00:00:00.000Z",
+      responsibility: "carrier",
+      evidenceBasis: { type: "operator-finding" },
+    });
+    expect(detail?.evidence.map((entry) => [entry.evidenceId, entry.submittedByAccountId])).toEqual([
+      ["sev_scan", null],
+      ["sev_buyer", "acc_buyer"],
+    ]);
+  });
+
+  it("tells a party where a proposed remedy stands before one runs", async () => {
+    const status = async (approval: Record<string, unknown>) =>
+      (
+        await getAccountSupportRequest(
+          caseDb({ remedy: null, remedy_approval: { terms, reservationExpiresAt: null, ...approval } }),
+          "sup_1",
+          "acc_buyer",
+        )
+      )?.customerRemedyStatus?.state;
+
+    expect(await status({ status: "reservation-pending" })).toBe("awaiting-coverage-approval");
+    expect(await status({ status: "expired" })).toBe("expired-deadline");
+  });
+
+  it("keeps a party's own reason for asking for review", async () => {
+    const detail = await getAccountSupportRequest(
+      caseDb({ escalated_by_role: "buyer", escalation_reason: "We could not agree." }),
+      "sup_1",
+      "acc_seller",
+    );
+
+    expect(detail?.escalation_reason).toBe("We could not agree.");
+  });
+
+  it("keeps every column for operators", async () => {
+    let selected = "";
+    const db: PgQueryable = {
+      async query<Row = Record<string, unknown>>(sql: string) {
+        selected = sql;
+        return { rows: [(sql.includes("COUNT(*)") ? { count: "1" } : fullRow(sql)) as Row] };
+      },
+    };
+
+    const detail = await getSupportOperationsRequest(db, "sup_1");
+    expect(detail).toMatchObject(fullRow(selected));
+    const queue = await listSupportOperationsQueue(db, {});
+    expect(queue.items[0]).toMatchObject(fullRow(selected));
   });
 });

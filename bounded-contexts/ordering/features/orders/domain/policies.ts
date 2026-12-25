@@ -59,6 +59,8 @@ export type MarketplaceSupplyCandidate = Readonly<{
   termsResolvedAt: string;
   feeLocks?: readonly MarketplaceSupplyFeeLock[];
   availableQuantity: number;
+  /** The item's stock across all its listings: what nobody holds, and the asking checkout's own holds. */
+  itemStock: Readonly<{ unheldQuantity: number; ownHoldQuantities: readonly number[] }>;
   maxUnitsPerOrder: number | null;
   maxUnitsPerDay: number | null;
   maxUnitsPerCustomerAccount: number | null;

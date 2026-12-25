@@ -21,6 +21,9 @@ pub struct Stored {
     pub payload: Value,
     /// Whether it is stored for the tenant the command runs for.
     pub ours: bool,
+    /// The tenant and the account it is stored for.
+    pub tenant: String,
+    pub account: String,
 }
 
 /// An item as its own stream records it.
@@ -52,7 +55,7 @@ pub fn item(events: &[Stored], id: &str, seller: &str) -> Result<Option<Item>, S
             Err(Stop::Poison)
         };
     }
-    envelope(events)?;
+    envelope(events, |event| sellers(event, seller))?;
     let mut total = 0;
     for (index, event) in events.iter().enumerate() {
         let data = &event.payload;
@@ -101,7 +104,7 @@ enum Purpose {
 
 /// `foldInventoryStockHold` over a hold's whole stream.
 pub fn hold(events: &[Stored], item: &str, seller: &str) -> Result<Held, Stop> {
-    envelope(events)?;
+    envelope(events, |event| event.ours)?;
     let (first, rest) = events.split_first().ok_or(Stop::Poison)?;
     let placed = closed(
         &first.payload,
@@ -239,9 +242,25 @@ fn contiguous(events: &[Stored]) -> bool {
         .all(|(event, at)| event.version == at)
 }
 
+/// `channelSaleTenantIds`.
+const CHANNELS: [&str; 2] = ["tnt_channels_worker", "tnt_channels_api"];
+
+/// `isInventoryItemOwnersEvent`: an item's stock changes may carry a Channels
+/// label in place of the seller's tenant, if they name the seller's account.
+fn sellers(event: &Stored, seller: &str) -> bool {
+    event.ours
+        || (event.version > 1
+            && CHANNELS.contains(&event.tenant.as_str())
+            && event.account == seller
+            && matches!(
+                event.kind.as_str(),
+                "inventory.item.adjusted" | "inventory.item.stock-authority-claimed"
+            ))
+}
+
 /// `assertEnvelope`.
-fn envelope(events: &[Stored]) -> Result<(), Stop> {
-    require(!events.is_empty() && contiguous(events) && events.iter().all(|event| event.ours))
+fn envelope(events: &[Stored], owned: impl Fn(&Stored) -> bool) -> Result<(), Stop> {
+    require(!events.is_empty() && contiguous(events) && events.iter().all(owned))
 }
 
 fn require(condition: bool) -> Result<(), Stop> {

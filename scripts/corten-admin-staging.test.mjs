@@ -54,9 +54,11 @@ describe("Corten admin staging deployment", () => {
       // Then for giving the worker production's tax-provider requirement (#13447).
       // Then for resolving the release record's metadata in one script shared with staging.
       // Then for checking its configuration through one tested script shared with preview and staging.
+      // Then for keying the restore point to the Helm revision, which moves the Kubernetes context before it, running its
+      // script from the workflow's commit and renewing the registry login on retries.
       // Then for reporting a rollback that stopped before it wrote a result as a failed rollback (job outputs only).
       // Then for keeping Terraform recovery state in private storage.
-      "deploy-production": "3b3fa159bebdc132c13f149fe11c0417dbbbb0106971db18281731fdd5d93d43",
+      "deploy-production": "f8db9840916a3d06d948200d550c7a42dac2069f0f5120902441722dd790e4e5",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
       "notify-production-deploy-incident": "0bd071714dad34aef5d4c6a6d7c361f90c79ed8914cfe043ae5af8de30607b4d",

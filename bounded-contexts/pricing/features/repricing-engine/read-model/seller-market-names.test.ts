@@ -30,6 +30,13 @@ function database() {
 }
 
 describe("seller market names", () => {
+  it("reads the round's instant as a time, so a sale recorded earlier the same day still counts", async () => {
+    const { db, query } = database();
+    await readSellerMarketNames(db, [listing("acc_a", "prod_shared")], window);
+    // PostgreSQL gives a parameter one type, from its first cast. A date there drops the time of day everywhere.
+    expect(query.mock.calls[0]![0].match(/\$3::\w+/g)).toEqual(["$3::timestamptz", "$3::timestamptz"]);
+  });
+
   it("asks each seller once, and only for the raw products no shared sale names", async () => {
     const { db, query } = database();
     const ownNames = vi.fn<OwnMarketNamesReader>(async ({ accountId, products }) =>
