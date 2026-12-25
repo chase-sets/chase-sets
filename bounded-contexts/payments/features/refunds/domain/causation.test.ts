@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { normalizeRefundCausation, refundCausationsEqual, refundIdForRemedy } from "./causation";
+import {
+  normalizeRefundCausation,
+  refundCausationsEqual,
+  refundIdForCancelledOrder,
+  refundIdForRemedy,
+  refundIdForSupportRequest,
+} from "./causation";
 
 const platformAllocation = {
   sellerFundedAmount: "0.00",
@@ -171,6 +177,13 @@ describe("refund causation", () => {
   it("derives a stable refund id from the remedy id, independent of request timing", () => {
     expect(refundIdForRemedy("rmd_01ABC")).toBe("rfd_01ABC");
     expect(refundIdForRemedy("rmd_01ABC")).toBe(refundIdForRemedy("rmd_01ABC"));
+  });
+
+  it("derives one refund id for each cancelled order and support request", () => {
+    expect(refundIdForCancelledOrder("ord_01ABC")).toBe("rfd_cancelled_01ABC");
+    expect(refundIdForSupportRequest("sup_01ABC")).toBe("rfd_support_01ABC");
+    expect(() => refundIdForCancelledOrder(" ")).toThrow("An order id is required");
+    expect(() => refundIdForSupportRequest("")).toThrow("A support request id is required");
   });
 
   it("treats structurally identical causations as equal and different ones as unequal", () => {
