@@ -110,7 +110,7 @@ Production currently sets `CHASE_SETS_CHECKOUT_CLOSED` to `true`, so creating a 
 
 Once checkout is open, an operator can run the script's **authenticated proof-mode probe** by hand when production Buy Now evidence is asked for:
 
-- Use `--environment production-proof` with `--flow account`. The script rejects `--environment production` outright and rejects proof mode without the account flow, operator credentials (`GUEST_BUY_NOW_PROBE_ACCOUNT_EMAIL` and `GUEST_BUY_NOW_PROBE_ACCOUNT_PASSWORD`), and the approved proof reference (`--production-proof-reference` or `GUEST_BUY_NOW_PROBE_PRODUCTION_PROOF_REFERENCE`).
+- Use `--environment production-proof` with `--flow account`, and pass `--base-url`, `--fixture-key` and either `--item-path` or `--search-query`, which every run needs. The script rejects `--environment production` outright and rejects proof mode without the account flow, operator credentials (`GUEST_BUY_NOW_PROBE_ACCOUNT_EMAIL` and `GUEST_BUY_NOW_PROBE_ACCOUNT_PASSWORD`), and the approved proof reference (`--production-proof-reference` or `GUEST_BUY_NOW_PROBE_PRODUCTION_PROOF_REFERENCE`).
 - It uses the same script, readiness SLO, attempt budget, negative probe and evidence schema as staging.
 - It signs in to production as an operator, so run it only as an approved production operation.
 - No release waits for it or fails on its result. Attach its evidence to the issue or release record that asked for it.

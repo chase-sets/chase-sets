@@ -811,11 +811,11 @@ describe("recovered database cluster validation", () => {
     });
   }
 
-  async function runMain(argv, dependencies) {
+  async function runMain(argv, dependencies, env = {}) {
     const output = [];
     vi.spyOn(console, "log").mockImplementation((...values) => output.push(...values));
     vi.spyOn(console, "error").mockImplementation((...values) => output.push(...values));
-    const exitCode = await main(argv, { DIGITALOCEAN_ACCESS_TOKEN: "token-value" }, dependencies);
+    const exitCode = await main(argv, { DIGITALOCEAN_ACCESS_TOKEN: "token-value", ...env }, dependencies);
     return { exitCode, output: output.map((value) => (typeof value === "string" ? value : inspect(value))).join("\n") };
   }
 
@@ -953,6 +953,29 @@ describe("recovered database cluster validation", () => {
     expect(existsSync(recoveredOptions.caPath)).toBe(false);
   });
 
+  it("names a missing doctl instead of blaming the CA file", async () => {
+    const { exitCode, output } = await runMain(
+      recoveredArgs().map((value) => (value === SYNTHETIC_DOCTL_PATH ? MISSING_DOCTL_PATH : value)),
+      { ...recoveredDependencies(), execFile: realExecFile },
+    );
+
+    expect(exitCode).toBe(1);
+    expect(JSON.parse(output).errors).toEqual([
+      JSON.stringify({ classification: "doctl-unavailable", code: "ENOENT" }),
+    ]);
+  });
+
+  it("still names the CA file when its directory is missing", async () => {
+    const { record } = await validateRecoveredDatabaseCluster(
+      { ...recoveredOptions, caPath: join(directory, "missing", "recovery-ca.pem") },
+      recoveredDependencies(),
+    );
+
+    expect(record.errors).toEqual([
+      JSON.stringify({ classification: "certificate-authority-file-unavailable", code: "ENOENT" }),
+    ]);
+  });
+
   it("reports a database error by code, never by its message", async () => {
     const Client = class extends fakeClientClass({
       queryOverrides: { "FROM pg_database": [{ database_name: "chase_sets_production_catalog" }] },
@@ -996,16 +1019,52 @@ describe("recovered database cluster validation", () => {
     expect(output).not.toContain("super-secret");
   });
 
-  it("refuses an unrecognised command instead of starting the staging fork drill", async () => {
-    const doctl = vi.fn();
-    const { exitCode, output } = await runMain(
-      ["validate-recoverd", ...recoveredArgs().slice(1)],
-      recoveredDependencies({ execFile: doctl }),
-    );
+  describe("with everything the staging fork drill needs in the environment", () => {
+    const drillEnv = {
+      DOCTL_PATH: SYNTHETIC_DOCTL_PATH,
+      STAGING_DATABASE_CLUSTER_ID: "db-staging",
+      MANAGED_POSTGRES_CA_PATH: baseOptions.caPath,
+      GITHUB_RUN_ID: "987654321",
+      GITHUB_RUN_ATTEMPT: "2",
+    };
 
-    expect(exitCode).toBe(2);
-    expect(JSON.parse(output)).toEqual({ classification: "unsupported-command" });
-    expect(doctl).not.toHaveBeenCalled();
+    it.each([
+      ["a misspelt command", ["validate-recoverd", "--cluster-id", "db-recovered"]],
+      ["a command after its options", ["--cluster-id", "db-recovered", "validate-recovered"]],
+      ["a command after a drill option", ["--environment", "staging", "validate-recovered"]],
+      ["a forgotten command", ["--cluster-id", "db-recovered"]],
+      ["an option joined to its value", ["--environment=production"]],
+      ["an option without a value", ["--environment"]],
+      ["a stray argument after the command", ["validate-recovered", "--cluster-id", "db-recovered", "production"]],
+    ])("refuses %s before any provider call", async (_label, argv) => {
+      const provider = vi.fn(async () => ({ stdout: "" }));
+      const { exitCode, output } = await runMain(
+        argv,
+        { ...recoveredDependencies(), execFile: provider, fetchManagedPostgresCa: provider },
+        drillEnv,
+      );
+
+      expect(exitCode).toBe(2);
+      expect(JSON.parse(output)).toEqual({ classification: "unsupported-arguments" });
+      expect(provider).not.toHaveBeenCalled();
+    });
+
+    it("starts the drill when it is given only drill options", async () => {
+      const calls = [];
+      await runMain(
+        ["--source-cluster-id", "db-other"],
+        recoveredDependencies({
+          execFile: async (_command, args) => {
+            calls.push(args);
+            throw new Error("stop after the first call");
+          },
+        }),
+        drillEnv,
+      );
+
+      expect(calls[0].slice(0, 2)).toEqual(["databases", "fork"]);
+      expect(calls[0]).toContain("db-other");
+    });
   });
 
   it("prints a thrown error as safe fields only", async () => {

@@ -77,7 +77,7 @@ Variables other than those named above are unset in Helm in every environment; t
 | --- | --- | --- |
 | `WORKER_PROJECTION_WAKE_SCHEDULER_ENABLED` | `true` | Consumer-side kill switch for the wake scheduler runners. |
 | `WORKER_WAKE_PUSH_DISPATCH_ENABLED` | `true` | Enables push nudges and the wake-store listener in `deployables/platform-worker/src/main.ts`; disabling it leaves scheduler polling intact. |
-| `WORKER_WAKE_MAX_CONCURRENT_RUNNERS` | `2` (`3` in staging) | Concurrency budget for the `wakes` runner group (counted by the worker capacity assertion and the Terraform worker capacity check). Keep it at least the hot lane runner count + 1 so the hot-lane reservation is effective. |
+| `WORKER_WAKE_MAX_CONCURRENT_RUNNERS` | `2` (`3` in staging) | Concurrency budget for the `wakes` runner group (counted by the worker capacity assertion). Keep it at least the hot lane runner count + 1 so the hot-lane reservation is effective. |
 | `WORKER_WAKE_POLL_INTERVAL_MS` | `1000` | Poll cadence of the `wakes` runner group loop. |
 | `WORKER_WAKE_HOT_LANE_RUNNER_COUNT` | `1` | Hot lane runner instances; also the requested reserved-slot count for the wakes loop (clamped to wake concurrency - 1 while other lanes exist). |
 | `WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT` | `1` (`2` in staging) | Standard lane runner instances. |
@@ -90,7 +90,7 @@ Variables other than those named above are unset in Helm in every environment; t
 | `WORKER_WAKE_MAX_ATTEMPTS` | `10` | Attempt budget before attempts-exhausted alerting. |
 | `WORK_SIGNAL_CLEANUP_INTERVAL_MS` | `60000` | Work-signal retention cleanup interval. |
 
-Staging and production share this contract; only scale values differ. The Terraform worker capacity check includes the wake concurrency so deployed concurrency cannot exceed the worker database pool.
+Staging and production share this contract; only scale values differ. The worker's startup capacity assertion includes the wake concurrency, so a worker whose concurrency exceeds its database pool does not start.
 
 ## Observability
 

@@ -400,17 +400,31 @@ UPDATED_HOLDS="$(printf '%s\n%s\n' "$EXISTING_HOLDS" "$RECOVERY_NAME" | tr ',' '
 gh variable set PRODUCTION_DB_RESTORE_POINT_CLEANUP_HOLD_NAMES --env production --body "$UPDATED_HOLDS"
 ```
 
-For either source, compare the complete database inventory and run the repository-owned restore validation against the fork. The validation is read-only. It reads `DIGITALOCEAN_ACCESS_TOKEN` from the environment, verifies TLS against the fork's own CA certificate, checks every `chase_sets_production_*` context database it finds, and never prints or persists the connection string. Run the whole block, including the parentheses: they stop it at the first failure without closing your shell.
+For either source, run the two blocks below in order. Run each one whole, including the parentheses: they stop it at the first failure without closing your shell. Both refuse a recovery cluster that is really the source.
+
+First compare the complete database inventory. This is what catches a database missing from the fork:
 
 ```bash
 (
   set -euo pipefail
+  test "$RECOVERY_CLUSTER_ID" != "$SOURCE_CLUSTER_ID" || { echo "RECOVERY_CLUSTER_ID is the source cluster." >&2; exit 1; }
   doctl databases db list "$SOURCE_CLUSTER_ID" --format Name --no-header | sort \
     > artifacts/recovery/source-databases.txt
   doctl databases db list "$RECOVERY_CLUSTER_ID" --format Name --no-header | sort \
     > artifacts/recovery/recovered-databases.txt
   diff --unified artifacts/recovery/source-databases.txt artifacts/recovery/recovered-databases.txt
+)
+echo "Database inventory exit code: $?"
+```
 
+When the exit code is `0`, go on to the validation. When `diff` prints a difference, stop: the incident owner decides whether it is expected, for example a database created after the recovery point. If it is, the owner records the difference and the reason in the incident record, and only then runs the validation block. If it is not, choose another recovery point. A non-zero code without a difference means a command failed; fix that and run the block again.
+
+Then run the repository-owned restore validation against the fork. It is read-only. It reads `DIGITALOCEAN_ACCESS_TOKEN` from the environment, verifies TLS against the fork's own CA certificate, checks every `chase_sets_production_*` context database it finds, and never prints or persists the connection string:
+
+```bash
+(
+  set -euo pipefail
+  test "$RECOVERY_CLUSTER_ID" != "$SOURCE_CLUSTER_ID" || { echo "RECOVERY_CLUSTER_ID is the source cluster." >&2; exit 1; }
   RECOVERY_CA_DIR="$(mktemp -d)"
   trap 'rm -rf -- "$RECOVERY_CA_DIR"' EXIT
   node ./scripts/digitalocean-database-restore-drill.mjs validate-recovered \
@@ -421,10 +435,9 @@ For either source, compare the complete database inventory and run the repositor
 echo "Recovery validation exit code: $?"
 ```
 
-Continue only when the exit code is `0` and the record says `"result": "success"`. A non-zero code without a record usually means a `doctl` or `diff` step stopped the block. The two checks cover different things:
+Continue only when this exit code is `0` and the record says `"result": "success"`. The validation counts only the context databases it finds on the fork, so its counts still match when one is missing; only the inventory shows that.
 
-- `diff` is what catches a database missing from the fork. The validation counts only the context databases it finds there, so its counts still match when one is missing.
-- The validation connects to each database and, except for `control` and the retired `reputation` database, reads its event-store tables. The record names a failure class for each database that did not validate. It also fails when the fork has no production context database.
+The validation connects to each database and, except for `control` and the retired `reputation` database, reads its event-store tables. The record names a failure class for each database that did not validate. It also fails when the fork has no production context database.
 
 The command refuses a `--ca-path` that already exists, and removes the CA file it wrote, also when interrupted.
 

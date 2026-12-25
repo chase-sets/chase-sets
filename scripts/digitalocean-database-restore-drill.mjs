@@ -124,6 +124,21 @@ const DOCTL_STATUS_READ_FAILURE_MATCHES = Object.freeze([
   },
 ]);
 const SAFE_DOCTL_SPAWN_CODES = new Set(["EACCES", "ENOENT", "ENOEXEC", "EPERM"]);
+const DRILL_OPTIONS = [
+  "--ca-path",
+  "--checked-at",
+  "--commit-sha",
+  "--database-checks",
+  "--doctl",
+  "--environment",
+  "--fork-poll-seconds",
+  "--fork-timeout-seconds",
+  "--out",
+  "--source-cluster-id",
+  "--workflow-run-attempt",
+  "--workflow-run-id",
+];
+const RECOVERED_VALIDATION_OPTIONS = ["--ca-path", "--cluster-id", "--database-checks", "--doctl", "--environment"];
 
 export const DEFAULT_STAGING_DATABASE_CHECKS = Object.freeze([
   { contextName: "auth", databaseName: "chase_sets_staging_auth", eventStoreTables: true },
@@ -458,7 +473,10 @@ export async function readConnectionUri(doctlPath, clusterId, exec) {
     {
       maxBuffer: 1024 * 1024,
     },
-  );
+  ).catch((error) => {
+    // Without a name, ENOENT here reads as a missing CA file.
+    throw safeDoctlSpawnCode(error) ? Object.assign(error, { classification: "doctl-unavailable" }) : error;
+  });
   const uri = stdout.trim();
   if (!uri) {
     throw new Error("doctl database connection did not return a connection URI.");
@@ -833,9 +851,21 @@ function isPositiveNumber(value) {
   return Number.isFinite(value) && value > 0;
 }
 
+// The default action pays for a staging fork, so it must never start from a
+// misplaced command, a stray argument or an option it would ignore.
+function assertNamedOptions(argv, names) {
+  for (let index = 0; index < argv.length; index += 2) {
+    const value = argv[index + 1];
+    if (!names.includes(argv[index]) || !value || value.startsWith("--")) {
+      throw Object.assign(new Error("Unsupported arguments."), { classification: "unsupported-arguments" });
+    }
+  }
+}
+
 export async function main(argv, env = process.env, dependencies = {}) {
   try {
     if (argv[0] === "validate-recovered") {
+      assertNamedOptions(argv.slice(1), RECOVERED_VALIDATION_OPTIONS);
       const validation = await validateRecoveredDatabaseCluster(
         parseRecoveredDatabaseValidationArgs(argv.slice(1), env),
         dependencies,
@@ -843,10 +873,7 @@ export async function main(argv, env = process.env, dependencies = {}) {
       console.log(JSON.stringify(validation.record, null, 2));
       return validation.passesValidation ? 0 : 1;
     }
-    // The default action forks staging, so a mistyped command must not reach it.
-    if (argv[0] && !argv[0].startsWith("--")) {
-      throw Object.assign(new Error("Unsupported command."), { classification: "unsupported-command" });
-    }
+    assertNamedOptions(argv, DRILL_OPTIONS);
     const result = await runDigitalOceanDatabaseRestoreDrill(
       parseDigitalOceanDatabaseRestoreDrillArgs(argv, env),
       dependencies,

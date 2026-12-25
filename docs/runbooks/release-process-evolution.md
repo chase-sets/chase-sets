@@ -170,7 +170,7 @@ The Deploy Production job runs these checks, in this order, before it advances t
 
 1. when `PRODUCTION_DOKS_INGRESS_TARGET` is set, the live hosts answer and their certificates are issued;
 2. the production domains answer;
-3. the served marketplace returns its page but refuses an uninvited registration;
+3. only while `PRODUCTION_MARKETPLACE_SERVED` is `true` and `PRODUCTION_MARKETPLACE_PUBLIC_ENABLED` is not, the marketplace returns its page but refuses an uninvited registration;
 4. the readiness gate waits until the audited contexts' projection checkpoints reach the event-store head;
 5. the platform smoke check passes and the catalog asset root stays protected;
 6. the `Stage 1 production canary` step gets an answer to a HEAD request from the public host, the admin host and, when one is configured, the first marketplace host.
