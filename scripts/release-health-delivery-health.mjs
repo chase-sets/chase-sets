@@ -28,7 +28,9 @@ import {
   laneForJob,
   parseCircuitMarker,
   thresholdForObservations,
-  unsettledDeployFailures,
+  failedDeployJobs,
+  failureKey,
+  unsettledDeployRuns,
 } from "./release-health-merge-group-failure-signatures.mjs";
 import {
   evaluateMergeQualificationPolicy,
@@ -324,7 +326,7 @@ async function collectSourceData({ options, policy, client, queryStart }) {
   const jobRuns = [...actualRuns, ...ephemeralRuns];
   const jobsByRun = new Map(
     await mapConcurrent(jobRuns, policy.collection.concurrency, async (run) => {
-      const jobs = await safely(`jobs:${run.id}`, () => fetchRunJobs(client, run.id, policy.collection.maxPages));
+      const jobs = await safely(`jobs:${run.id}`, () => fetchRunJobs(client, run.id, policy.collection.maxPages), null);
       return [String(run.id), jobs];
     }),
   );
@@ -3190,26 +3192,22 @@ function assessMutationCircuitEvidence(issues, openCandidates) {
 function unrecordedDeployFailures({ deployRuns, jobsByRun, circuits, historyComplete }) {
   if (circuits.some(isOpenMutationCircuit)) return [];
   if (!historyComplete) return ["deploy-history-incomplete"];
-  const key = (runId, runAttempt, jobId) => [runId, runAttempt, jobId].join(":");
-  const currentJobs = (run) => currentPlatformDeployJobs(run, jobsByRun.get(String(run.id)) ?? []);
+  const jobsOf = (run) => jobsByRun.get(String(run.id)) ?? [];
   const deployed = (run) =>
     ["Deploy Staging", "Deploy Production"].every((name) =>
-      currentJobs(run).some((job) => job.name === name && job.conclusion === "success"),
+      currentPlatformDeployJobs(run, jobsOf(run)).some((job) => job.name === name && job.conclusion === "success"),
     );
-  const recorded = new Set(
-    circuits.flatMap((circuit) =>
-      (circuit.observations ?? []).map((entry) => key(entry.runId, entry.runAttempt, entry.jobId)),
-    ),
-  );
-  return unsettledDeployFailures(deployRuns, deployed)
+  const recorded = new Set(circuits.flatMap((circuit) => circuit.observations ?? []).map(failureKey));
+  return unsettledDeployRuns(deployRuns, deployed)
     .filter((run) => {
-      const jobs = currentJobs(run);
-      if (jobs.length === 0) return true;
-      return jobs.some(
+      const jobs = jobsByRun.get(String(run.id));
+      if (!jobs) return true;
+      // A run that is waiting, or was cancelled while it waited, has no jobs. Any other empty list is unknown.
+      if (jobs.length === 0) return Boolean(run.conclusion) && run.conclusion !== "cancelled";
+      return failedDeployJobs(jobs).some(
         (job) =>
-          job.conclusion === "failure" &&
           ["staging", "production"].includes(laneForJob("Platform Deploy", job.name)) &&
-          !recorded.has(key(run.id, run.run_attempt, job.id)),
+          !recorded.has(failureKey({ runId: run.id, runAttempt: job.run_attempt, jobId: job.id })),
       );
     })
     .map((run) => `unrecorded-deploy-failure:${run.id}`);

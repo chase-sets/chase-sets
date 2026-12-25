@@ -9,6 +9,7 @@ import {
   collectMergeGroupFailureSignatures,
   evaluateCircuitGuardDecision,
   extractFailureSignatures,
+  laneForJob,
   mergeCircuitRecord,
   normalizeFailureFingerprint,
   repeatedFailureEjectionCandidates,
@@ -16,7 +17,9 @@ import {
   parseMergeGroupFailureSignaturesArgs,
   renderCircuitMarker,
   thresholdForObservations,
-  unsettledDeployFailures,
+  DEPLOY_STAGE_LIMIT_MINUTES,
+  failedDeployJobs,
+  unsettledDeployRuns,
 } from "./release-health-merge-group-failure-signatures.mjs";
 
 const FIXTURE_ROOT = new URL("./fixtures/release-health-merge-group-failure-signatures/", import.meta.url);
@@ -677,6 +680,20 @@ describe("delivery circuit state", () => {
     expect(advance("2026-07-17T12:00:00.000Z")).toBeNull();
     expect(advance("2026-07-17T12:01:00.000Z")).toMatchObject({ record: { consecutiveSuccesses: 1 } });
   });
+
+  it("lets a retry clear only failures older than itself", () => {
+    const held = circuit({
+      lastObservedAt: "2026-07-17T12:00:00.000Z",
+      observations: [
+        occurrence({ runId: 77, runAttempt: 1, observedAt: "2026-07-17T11:00:00.000Z" }),
+        occurrence({ runId: 78, runAttempt: 1, observedAt: "2026-07-17T12:00:00.000Z" }),
+      ],
+    });
+    const retry = { runId: 77, runAttempt: 2, workflow: "Platform PR", lanes: ["merge-group"] };
+    const advance = (observedAt) => advanceCircuitRecovery(held, { ...retry, observedAt }, "2026-07-17T13:00:00.000Z");
+    expect(advance("2026-07-17T11:30:00.000Z")).toBeNull();
+    expect(advance("2026-07-17T12:30:00.000Z")).toMatchObject({ record: { state: "recovered" }, flake: true });
+  });
 });
 
 describe("known failure guard", () => {
@@ -900,7 +917,7 @@ describe("GitHub event evaluation", () => {
     { label: "staging-only failure", conclusion: "failure", full: false, stageFailed: true },
     { label: "current failure with a stale resolver", conclusion: "failure", resolveAttempt: 1, stageFailed: true },
     { label: "current failure with no resolver", conclusion: "failure", noResolver: true, stageFailed: true },
-    { label: "stale staging failure", conclusion: "failure", stageAttempt: 1 },
+    { label: "staging failure of an earlier attempt", conclusion: "failure", stageAttempt: 1, stageFailed: true },
     { label: "current staging success with a stale resolver", conclusion: "success", resolveAttempt: 1 },
     { label: "current staging success with no resolver", conclusion: "success", noResolver: true },
     { label: "cancelled before staging", conclusion: "cancelled", full: false, stage: "skipped" },
@@ -1064,9 +1081,10 @@ describe("GitHub event evaluation", () => {
     if (stagingIncident) {
       expect(stagingIncident.observations).toEqual([
         expect.objectContaining({
-          runAttempt: 2,
+          runAttempt: control.stageAttempt ?? 2,
           jobId: 12,
-          candidateSha: control.resolveAttempt === 1 || control.noResolver ? null : candidateSha,
+          candidateSha:
+            control.resolveAttempt === 1 || control.stageAttempt === 1 || control.noResolver ? null : candidateSha,
         }),
       ]);
     }
@@ -1564,8 +1582,26 @@ describe("automatic deploys without a workflow_run event", () => {
     };
   }
 
-  function fakeGitHub({ issues = [], deploys = [] }) {
+  // One job per attempt of a deploy that was run again and then cancelled.
+  function retried(id, at, stages) {
+    const entry = deploy(id, at, "cancelled");
+    entry.run.run_attempt = stages.length;
+    entry.jobs = stages.map((stage, index) => ({
+      id: id * 10 + index,
+      name: "Deploy Staging",
+      run_id: id,
+      run_attempt: index + 1,
+      started_at: minute(at - 15 + index),
+      completed_at: minute(at - 14 + index),
+      steps: [{ name: "Apply staging", conclusion: stage.conclusion }],
+      ...stage,
+    }));
+    return entry;
+  }
+
+  function fakeGitHub({ issues = [], deploys = [], afterDeploysRead = () => {} }) {
     const state = { issues: issues.map((issue) => ({ ...issue })), deploys, writes: [], now: 0 };
+    state.jobReads = 0;
     const mergeGroup = { id: 1, name: "Platform PR", event: "merge_group", conclusion: "success", run_attempt: 1 };
     const fetchImpl = async (url, request) => {
       const { pathname } = new URL(url);
@@ -1587,14 +1623,20 @@ describe("automatic deploys without a workflow_run event", () => {
         return Response.json(issue);
       }
       if (pathname.endsWith("/workflows/platform-production.yml/runs")) {
-        return Response.json({ workflow_runs: state.deploys.map((entry) => entry.run) });
+        const listed = Response.json({ workflow_runs: state.deploys.map((entry) => entry.run) });
+        afterDeploysRead(state);
+        return listed;
       }
       if (pathname.endsWith("/logs")) return new Response("");
       if (pathname.endsWith("/actions/runs/1")) return Response.json({ ...mergeGroup, updated_at: minute(state.now) });
       if (pathname.endsWith("/actions/runs/1/jobs")) return Response.json({ jobs: [] });
       const runId = Number(pathname.match(/\/actions\/runs\/(\d+)\/jobs$/)?.[1]);
       const found = state.deploys.find((entry) => entry.run.id === runId);
-      if (found) return Response.json({ jobs: found.jobs });
+      if (found) {
+        state.jobReads += 1;
+        expect(new URL(url).searchParams.get("filter")).toBe("all");
+        return Response.json({ jobs: found.jobs });
+      }
       throw new Error(`Unexpected request: ${request.method} ${url}`);
     };
     const pass = async (at) => {
@@ -1683,9 +1725,121 @@ describe("automatic deploys without a workflow_run event", () => {
     const successes = [30, 60, 90].map((at, index) => deploy(101 + index, at, "success").run);
     const recovery = { ...successes[2], display_title: "Platform Deploy (staging recovery only)" };
     const cancelled = deploy(105, 95, "cancelled").run;
-    expect(unsettledDeployFailures([failed, cancelled, ...successes.slice(0, 2), recovery])).toEqual([failed]);
-    expect(unsettledDeployFailures([failed, ...successes])).toEqual([]);
-    expect(unsettledDeployFailures([failed, ...successes], (run) => run.id !== 102)).toEqual([failed]);
+    const running = { ...deploy(106, 96, "failure").run, conclusion: null };
+    const passedOnRetry = { ...successes[0], run_attempt: 2 };
+    expect(unsettledDeployRuns([failed, ...successes.slice(0, 2), recovery])).toEqual([failed]);
+    expect(unsettledDeployRuns([failed, ...successes])).toEqual([]);
+    expect(unsettledDeployRuns([failed, ...successes], (run) => run.id !== 102)).toEqual([failed]);
+    expect(unsettledDeployRuns([cancelled, running, passedOnRetry])).toEqual([cancelled, running, passedOnRetry]);
+  });
+
+  it("adopts an incident that is filed while the pass reads GitHub", async () => {
+    const deploys = [];
+    const github = fakeGitHub({
+      deploys,
+      issues: [],
+      afterDeploysRead: (state) => {
+        if (state.issues.length === 0) state.issues.push(incident(50, 100));
+      },
+    });
+    deploys.push(deploy(100, 0, "failure"));
+    await github.pass(5);
+    expect(github.marker(50)).toMatchObject({ state: "observed", canonicalIssueNumber: 50 });
+    expect(github.state.issues).toHaveLength(1);
+  });
+
+  it("records every failed attempt of a deploy whose last attempt was cancelled", async () => {
+    const failed = { conclusion: "failure" };
+    const github = fakeGitHub({
+      issues: [incident(50, 100)],
+      deploys: [retried(100, 0, [failed, failed, { conclusion: "cancelled" }])],
+    });
+    await github.pass(5);
+    expect(github.marker(50).observations.map((entry) => [entry.runAttempt, entry.jobId, entry.observedAt])).toEqual([
+      [1, 1000, minute(-14)],
+      [2, 1001, minute(-13)],
+    ]);
+    await github.pass(10);
+    expect(github.state.writes).toEqual([]);
+  });
+
+  it("reads the finished attempts of a deploy that is running again, not the current one", async () => {
+    const failed = { conclusion: "failure" };
+    const rerunning = retried(100, 0, [failed, failed]);
+    rerunning.run.conclusion = null;
+    const github = fakeGitHub({ issues: [incident(50, 100)], deploys: [rerunning] });
+    await github.pass(5);
+    expect(github.marker(50).observations.map((entry) => entry.runAttempt)).toEqual([1]);
+    rerunning.run.conclusion = "failure";
+    await github.pass(10);
+    expect(github.marker(50).observations.map((entry) => entry.runAttempt)).toEqual([1, 2]);
+  });
+
+  it("records a stage that ran to its time limit, but not one that was stopped early", async () => {
+    const stopped = (minutes) => ({
+      conclusion: "cancelled",
+      started_at: minute(-minutes),
+      completed_at: minute(0),
+    });
+    const github = fakeGitHub({
+      deploys: [retried(101, 0, [stopped(180)]), retried(100, 0, [stopped(179)])],
+    });
+    const record = await github.pass(5);
+    expect(record.circuits).toHaveLength(1);
+    expect(record.circuits[0]).toMatchObject({ lane: "staging", step: "Apply staging", runId: 101 });
+  });
+
+  it("counts a failed job once, and not at all when a later attempt passed it", () => {
+    const job = (id, run_attempt, conclusion, started_at) => ({
+      id,
+      name: "Deploy Staging",
+      run_attempt,
+      conclusion,
+      started_at,
+    });
+    const first = job(1, 1, "failure", minute(0));
+    const kept = job(2, 2, "failure", minute(0));
+    const again = job(3, 3, "timed_out", minute(9));
+    expect(failedDeployJobs([first, kept, again])).toEqual([first, again]);
+    expect(failedDeployJobs([first, kept, job(4, 3, "success", minute(9))])).toEqual([]);
+    expect(failedDeployJobs([first, job(5, 2, "skipped", minute(9))])).toEqual([first]);
+  });
+
+  it("knows the time limit of each deploy stage", async () => {
+    const workflow = parse(
+      await readFile(new URL("../.github/workflows/platform-production.yml", import.meta.url), "utf8"),
+    );
+    const stages = Object.values(workflow.jobs).filter((job) =>
+      ["staging", "production"].includes(laneForJob("Platform Deploy", job.name)),
+    );
+    expect(DEPLOY_STAGE_LIMIT_MINUTES).toEqual(
+      Object.fromEntries(stages.map((job) => [job.name, job["timeout-minutes"]])),
+    );
+  });
+
+  it("keeps the issue of a hold open until the hold is lifted", async () => {
+    const github = fakeGitHub({
+      issues: [incident(50, 100, { state: "closed", closed_at: minute(30) })],
+      deploys: [deploy(101, 20, "failure"), deploy(100, 0, "failure")],
+    });
+    await github.pass(35);
+    expect(github.marker(50)).toMatchObject({ state: "holding" });
+    expect(github.issue(50).state).toBe("open");
+
+    // A successful production deploy closes the incident before this pass counts that success.
+    Object.assign(github.issue(50), { state: "closed", closed_at: minute(60) });
+    github.state.deploys.unshift(deploy(102, 60, "success"));
+    await github.pass(61);
+    expect(github.marker(50)).toMatchObject({ state: "holding", consecutiveSuccesses: 1 });
+    expect(github.issue(50).state).toBe("open");
+  });
+
+  it("bounds the job reads of one pass", async () => {
+    const deploys = Array.from({ length: 100 }, (_, index) => deploy(200 - index, -index, "cancelled"));
+    for (const entry of deploys) entry.jobs = [];
+    const github = fakeGitHub({ deploys });
+    await github.pass(5);
+    expect(github.state.jobReads).toBe(30);
   });
 
   it("reads recent deploys on every command-line pass", () => {
