@@ -475,6 +475,52 @@ kubectl --namespace chase-sets-platform get pods \
 
 A failed `helm rollback` whose resource patch is rejected (for example the cert-manager webhook refusing a Certificate patch, as in #8104) leaves Helm history with zero deployed revisions: Helm marks the previous head superseded and records the rollback revision as failed with the description `Rollback "chase-sets-platform" failed: <error>`, discarding the target number. The production deploy's `Capture production rollback target` step heals exactly that shape before it captures the rollback target: it identifies the target T from a trailing tail of one to three failed rollback revisions, either from a surviving `Rollback to <T>` description or, for the failure form, as the newest superseded revision before the tail whose `helm get values --all` output equals the failed revision's values (Helm copies T's values into the rollback revision verbatim). It then requires T's image tag to equal the last-known-good commit, every live application workload to already run T's image, no active Helm hook Job or Pod, and an unchanged history across two reads, and only then runs the existing exact `helm rollback chase-sets-platform <T>` once. The capture record carries the heal under `failedRollbackRecovery` and proceeds from the new deployed `Rollback to <T>` head; any other zero-deployed history, any mismatch, or a failed heal stops the deploy with `Failed-rollback recovery to revision <T> failed` or the usual `observed 0` refusal and never runs the upgrade, so the operator steps above remain the fallback.
 
+#### Interrupted Helm Client
+
+A Helm client that dies during a production upgrade leaves the newest revision in `pending-upgrade`, or in `pending-rollback` if it died during the automatic rollback. Every later release then refuses to start. If it died after the bootstrap hook began, `platform-worker` can also stay at 0 replicas: production has no autoscaler to bring it back. The database may already be migrated, and this recovery does not undo that.
+
+**Platform Production Stale Helm Recovery** handles two shapes, where N is the only `deployed` revision and N's image tag is the production marker commit:
+
+1. `N deployed`, `N+1 pending-upgrade` ("Preparing upgrade").
+2. `N deployed`, `N+1 failed` in its pre-upgrade hooks, `N+2 pending-rollback` ("Rollback to N").
+
+It refuses unless every live workload already runs N's image, no Helm hook is still active, no other production writer is running, and two reads of the history agree. It then runs one Helm rollback to N, and fails unless every service and worker has the replica count in N's values with that many pods ready. It never moves the production marker.
+
+To use it:
+
+1. Keep the release lock on and open the incident issue. Save `helm history` and the workload list as in section 4.
+2. Open a pull request that changes only `incident` in `.github/deployment/production-stale-helm-recovery.json`. Get it independently reviewed against the saved evidence and merge it through the queue.
+
+   ```json
+   {
+     "schemaVersion": "production-stale-helm-recovery-incident/v1",
+     "incident": {
+       "issueNumber": 9001,
+       "sourceRevision": 801,
+       "sourceDescription": "Upgrade complete",
+       "pendingRevision": 802,
+       "pendingStatus": "pending-upgrade",
+       "markerCommit": "<origin/production commit>",
+       "releaseTag": "<newest release-* tag on that commit>",
+       "ociIndexDigest": "<TARGET_DIGEST from section 4>",
+       "platformDigest": "<global.image.digest in the values of sourceRevision>"
+     }
+   }
+   ```
+
+3. From `main`, dispatch the workflow with the issue URL and the confirmation `recover issue <number> stale <pendingStatus>`. It refuses if `main` moved after the dispatch; check that no newer run replaced it, and dispatch again.
+4. Continue with section 5. Then set `incident` back to `null` in a second pull request. A record left behind cannot recover anything twice, because the history no longer matches it.
+
+If the workflow reports `failure` rather than `refused`, the rollback was attempted. Read `recovery.json` and the current history before doing anything else, and do not dispatch it again.
+
+**Any other shape, including partly patched workloads, stays manual.** Once Helm has started to patch, the live objects are a mix of two releases, and new pods may already have written to the migrated database. The history does not show how far Helm got, so no automatic check can prove that going back is safe. Use section 4 with these extra steps:
+
+1. Confirm that the interrupted run has ended and that no hook Job or Pod is active: `kubectl --namespace chase-sets-platform get jobs,pods --selector app.kubernetes.io/instance=chase-sets-platform`.
+2. Compare `helm get manifest chase-sets-platform --revision <N>` with the failed or pending upgrade's manifest. Have the reviewer confirm that N can run against the migrated schema. If it cannot, fix forward instead.
+3. Run `node ./scripts/agent-grant-revocation-release.mjs check-rollback --namespace chase-sets-platform --commit "$TARGET_COMMIT"`. Stop if it refuses.
+4. After the section 4 rollback, compare each Deployment's `spec.replicas` with N's values. A rollout check also passes at 0 replicas.
+5. If the newest revision was `pending-rollback`, look for objects that only the failed upgrade's manifest contains. Helm compares with the newest revision, so it does not remove them. Record them on the incident and have their removal reviewed.
+
 ### 5. Verify, Reconcile, And Unlock
 
 Check readiness for every application workload in the restored Helm revision. Use `rollbackIdentity.workloadIdentities` in `artifacts/recovery/production-rollback.json` as the inventory. Verify the authoritative live surfaces, then run the production-profile smoke with protected admin credentials already exported:

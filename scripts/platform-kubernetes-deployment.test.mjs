@@ -339,7 +339,7 @@ const rollbackValues = {
     },
   },
   components: {
-    "platform-worker": { enabled: true, kind: "worker" },
+    "platform-worker": { enabled: true, kind: "worker", replicas: 1 },
     "platform-bootstrap": { enabled: true, kind: "job", job: { hook: { enabled: true } } },
   },
 };
@@ -348,7 +348,7 @@ function helmHistory(entries) {
   return JSON.stringify(entries);
 }
 
-function rollbackWorkloadList(image = rollbackImageRef) {
+function rollbackWorkloadList(image = rollbackImageRef, { replicas = 1, readyReplicas = replicas } = {}) {
   return JSON.stringify({
     apiVersion: "v1",
     kind: "List",
@@ -364,12 +364,14 @@ function rollbackWorkloadList(image = rollbackImageRef) {
           },
         },
         spec: {
+          replicas,
           template: {
             spec: {
               containers: [{ name: "platform-worker", image }],
             },
           },
         },
+        status: { readyReplicas },
       },
       {
         apiVersion: "batch/v1",
@@ -487,8 +489,14 @@ function successfulSpawn(calls) {
   return (command, args, options) => {
     calls.push({ command, args, options });
     const child = new EventEmitter();
+    child.stdout = new EventEmitter();
     child.stdin = { end: () => {} };
-    queueMicrotask(() => child.emit("close", 0));
+    queueMicrotask(() => {
+      if (args[0] === "get" && args[1]?.startsWith("rollout/")) {
+        child.stdout.emit("data", '{"status":{"phase":"Healthy"}}');
+      }
+      child.emit("close", 0);
+    });
     return child;
   };
 }
@@ -4111,8 +4119,10 @@ describe("platform Kubernetes deployment", () => {
         { code: 0, stdout: helmHistory(admittedHistory) },
         { code: 0, stdout: JSON.stringify(rollbackValues) },
         { code: 0, stdout: rollbackWorkloadList() },
+        { code: 0, stdout: rollbackWorkloadList(rollbackImageRef, { replicas: 0 }) },
         { code: 0, stdout: helmHistory(admittedHistory) },
         { code: 0, stdout: helmHistory(recoveredHistory) },
+        { code: 0, stdout: rollbackWorkloadList() },
         { code: 0, stdout: helmHistory(recoveredHistory) },
       ]),
     });
@@ -4126,8 +4136,11 @@ describe("platform Kubernetes deployment", () => {
         pendingRevision: 309,
         sourceUpdated: "2026-08-24T15:35:51Z",
         pendingUpdated: "2026-08-24T16:57:26Z",
+        pendingStatus: "pending-upgrade",
+        workloadReplicas: [{ releaseReplicas: 1, desiredReplicas: 0, readyReplicas: 0 }],
       },
       rollback: { result: "success", rollbackIdentity: { resultingRevision: 310 } },
+      postRecoveryReplicas: [{ releaseReplicas: 1, desiredReplicas: 1, readyReplicas: 1 }],
     });
     expect(admissions).toHaveLength(1);
     expect(rollback).toHaveBeenCalledTimes(1);
@@ -4247,6 +4260,7 @@ describe("platform Kubernetes deployment", () => {
         { code: 0, stdout: helmHistory(history) },
         { code: 0, stdout: JSON.stringify(rollbackValues) },
         { code: 0, stdout: rollbackWorkloadList() },
+        { code: 0, stdout: rollbackWorkloadList() },
         {
           code: 0,
           stdout: helmHistory([
@@ -4289,6 +4303,7 @@ describe("platform Kubernetes deployment", () => {
 
   it.each([
     ["wrong source revision", { sourceRevision: 307 }],
+    ["pending rollback under the pending-upgrade shape", { pendingStatus: "pending-rollback" }],
     ["wrong source status", { sourceStatus: "superseded" }],
     ["wrong source description", { sourceDescription: "Install complete" }],
     ["wrong pending status", { pendingStatus: "failed" }],
@@ -4317,6 +4332,200 @@ describe("platform Kubernetes deployment", () => {
         pendingDescription: "Preparing upgrade",
       }),
     ).toThrow(/Stale pending-upgrade recovery/);
+  });
+
+  describe("stale Helm recovery of workload replicas and interrupted rollbacks", () => {
+    const hookFailure = 'Upgrade "proof" failed: pre-upgrade hooks failed: timed out waiting for the condition';
+    const at = (revision, status, description) => ({
+      revision,
+      status,
+      description,
+      updated: `2026-12-24T10:0${revision % 10}:00Z`,
+    });
+    const pendingUpgrade = [at(801, "deployed", "Rollback to 799"), at(802, "pending-upgrade", "Preparing upgrade")];
+    const pendingRollback = [
+      at(801, "deployed", "Rollback to 799"),
+      at(802, "failed", hookFailure),
+      at(803, "pending-rollback", "Rollback to 801"),
+    ];
+    const recovered = (history) => [
+      { ...history[0], status: "superseded" },
+      ...history.slice(1),
+      at(history.at(-1).revision + 1, "deployed", "Rollback to 801"),
+    ];
+    const frontier = (history) => ({
+      release: "proof",
+      sourceRevision: 801,
+      sourceDescription: "Rollback to 799",
+      pendingRevision: history.at(-1).revision,
+      pendingDescription: history.at(-1).description,
+      pendingStatus: history.at(-1).status,
+    });
+    const quiesced = () => rollbackWorkloadList(rollbackImageRef, { replicas: 0 });
+
+    async function recover(history, { values = rollbackValues, live = rollbackWorkloadList(), after } = {}) {
+      const calls = [];
+      const rollback = vi.fn(async () => ({
+        action: "rollback",
+        result: "success",
+        rollbackIdentity: { sourceRevision: 801, resultingRevision: history.at(-1).revision + 1 },
+      }));
+      const result = await recoverStableStalePendingUpgrade({
+        ...frontier(history),
+        namespace: "production",
+        issueNumber: 9001,
+        registryName: "chase-sets",
+        repository: "chase-sets-platform",
+        tag: rollbackTag,
+        digest: rollbackDigest,
+        lastKnownGoodCommit: rollbackTag,
+        releaseTag: "release-synthetic-proof",
+        env: { GITHUB_RUN_ID: "9001" },
+        readWriterCensus: async () => ({
+          schemaVersion: "github-actions-production-writer-census/v1",
+          currentRunId: "9001",
+          writerRuns: [{ id: 9001, name: "Platform Production Stale Helm Recovery", status: "in_progress" }],
+        }),
+        readOperationCensus: async () => ({
+          schemaVersion: "platform-kubernetes-helm-operation-census/v1",
+          activeOperations: [],
+        }),
+        rollback,
+        spawn: completedSpawn(
+          calls,
+          [
+            helmHistory(history),
+            JSON.stringify(values),
+            live,
+            quiesced(),
+            helmHistory(history),
+            helmHistory(recovered(history)),
+            after ?? rollbackWorkloadList(),
+            helmHistory(recovered(history)),
+          ].map((stdout) => ({ code: 0, stdout })),
+        ),
+      });
+      return { result, rollback };
+    }
+
+    it.each([
+      ["pending upgrade", pendingUpgrade],
+      ["pending rollback", pendingRollback],
+    ])("recovers a %s that left the worker at 0 and records both replica counts", async (_label, history) => {
+      const { result, rollback } = await recover(history);
+      expect(result).toMatchObject({
+        result: "success",
+        admission: {
+          pendingStatus: history.at(-1).status,
+          workloadReplicas: [{ releaseReplicas: 1, desiredReplicas: 0, readyReplicas: 0 }],
+        },
+        postRecoveryReplicas: [{ releaseReplicas: 1, desiredReplicas: 1, readyReplicas: 1 }],
+      });
+      expect(rollback).toHaveBeenCalledTimes(1);
+      expect(rollback.mock.calls[0][0].revision).toBe(801);
+    });
+
+    it.each([
+      ["still asks for 0", { replicas: 0 }, "needs 1, asks for 0 and has 0 ready"],
+      ["has no ready pod", { replicas: 1, readyReplicas: 0 }, "needs 1, asks for 1 and has 0 ready"],
+    ])("fails when the worker %s after the rollback", async (_label, replicas, reason) => {
+      const { result, rollback } = await recover(pendingUpgrade, {
+        after: rollbackWorkloadList(rollbackImageRef, replicas),
+      });
+      expect(rollback).toHaveBeenCalledTimes(1);
+      expect(result).toMatchObject({
+        result: "failure",
+        reason: expect.stringContaining(reason),
+        observations: { postRecoveryReplicas: [{ releaseReplicas: 1 }] },
+      });
+    });
+
+    it.each([
+      ["autoscaled", { replicas: 1, autoscaling: { enabled: true } }, "is autoscaled"],
+      ["without a replica count", { replicas: undefined }, "has no fixed replica count"],
+    ])("refuses a source worker %s before the rollback", async (_label, worker, reason) => {
+      const values = structuredClone(rollbackValues);
+      Object.assign(values.components["platform-worker"], worker);
+      const { result, rollback } = await recover(pendingUpgrade, { values });
+      expect(result).toMatchObject({ result: "refused", reason: expect.stringContaining(reason) });
+      expect(rollback).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["pending upgrade", pendingUpgrade],
+      ["pending rollback", pendingRollback],
+    ])("refuses a %s whose workloads were already partly patched", async (_label, history) => {
+      const { result, rollback } = await recover(history, {
+        live: rollbackWorkloadList(`registry.digitalocean.com/chase-sets/chase-sets-platform@${failedCandidateDigest}`),
+      });
+      expect(result).toMatchObject({ result: "refused", reason: expect.stringContaining("does not match") });
+      expect(rollback).not.toHaveBeenCalled();
+    });
+
+    const failedWith = (description) => [pendingRollback[0], at(802, "failed", description), pendingRollback[2]];
+    it.each([
+      ["an upgrade that failed while patching", failedWith('Upgrade "proof" failed: cannot patch "x"')],
+      [
+        "an upgrade that failed in its post-upgrade hooks",
+        failedWith('Upgrade "proof" failed: post-upgrade hooks failed: x'),
+      ],
+      ["a canceled upgrade", failedWith('Upgrade "proof" failed: context canceled')],
+      ["another release's hook failure", failedWith(hookFailure.replace("proof", "other"))],
+      [
+        "an upgrade that is not failed",
+        [pendingRollback[0], { ...pendingRollback[1], status: "superseded" }, pendingRollback[2]],
+      ],
+      ["no failed upgrade", [pendingRollback[0], at(802, "pending-rollback", "Rollback to 801")]],
+      ["another rollback target", [...pendingRollback.slice(0, 2), at(803, "pending-rollback", "Rollback to 799")]],
+      ["a missing revision", [...pendingRollback.slice(0, 2), at(804, "pending-rollback", "Rollback to 801")]],
+      [
+        "a second failed upgrade",
+        [
+          ...pendingRollback.slice(0, 2),
+          at(803, "failed", hookFailure),
+          at(804, "pending-rollback", "Rollback to 801"),
+        ],
+      ],
+      ["a later revision", [...pendingRollback, at(804, "failed", hookFailure)]],
+    ])("refuses a pending rollback after %s", (_label, history) => {
+      expect(selectStableStalePendingUpgrade(pendingRollback, frontier(pendingRollback)).pending.revision).toBe(803);
+      const pending = history.findLast(({ status }) => status === "pending-rollback");
+      expect(() => selectStableStalePendingUpgrade(history, frontier([pending]))).toThrow(
+        "Stale pending-rollback recovery requires",
+      );
+    });
+
+    it("refuses other pending states and requires the failed upgrade to stay in the history", () => {
+      expect(() =>
+        selectStableStalePendingUpgrade(pendingUpgrade, {
+          ...frontier(pendingUpgrade),
+          pendingStatus: "pending-install",
+        }),
+      ).toThrow("pendingStatus must be pending-upgrade or pending-rollback");
+      const revisions = { sourceRevision: 801, pendingRevision: 803 };
+      const after = recovered(pendingRollback);
+      expect(verifyStalePendingRecoveryTransition(pendingRollback, after, revisions)).toEqual(after.at(-1));
+      expect(() =>
+        verifyStalePendingRecoveryTransition(
+          pendingRollback,
+          after.filter(({ revision }) => revision !== 802),
+          revisions,
+        ),
+      ).toThrow("removed required revision 802");
+    });
+  });
+
+  it("does not read an empty Argo Rollout answer as a finished rollout", async () => {
+    await expect(
+      promotePlatformRollouts({
+        values: sampleValues,
+        rolloutsEnabled: true,
+        release: "proof",
+        namespace: "staging",
+        timeout: "30s",
+        spawn: completedSpawn([], []),
+      }),
+    ).rejects.toThrow("kubectl returned no output for Argo Rollout");
   });
 
   it("verifies only the exact post-recovery revision and preserved pending frontier", () => {
@@ -5352,6 +5561,7 @@ describe("platform Kubernetes deployment", () => {
           "recover-stale-pending-upgrade",
           "--revision=308",
           "--pending-revision=309",
+          "--pending-status=pending-rollback",
           "--source-description=Upgrade complete",
           "--pending-description=Preparing upgrade",
           "--issue-number=7504",
@@ -5363,6 +5573,7 @@ describe("platform Kubernetes deployment", () => {
       command: "recover-stale-pending-upgrade",
       sourceRevision: "308",
       pendingRevision: "309",
+      pendingStatus: "pending-rollback",
       sourceDescription: "Upgrade complete",
       pendingDescription: "Preparing upgrade",
       issueNumber: "7504",
