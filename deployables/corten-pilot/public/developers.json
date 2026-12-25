@@ -9079,8 +9079,7 @@
         "listings:read"
       ],
       "usage": [
-        "Use before repricing, listing maintenance, or seller workflow recommendations.",
-        "catalog_picture is the catalog's reference picture of the item, never a photo of the seller's item. The seller's own photos are in evidence."
+        "Use before repricing, listing maintenance, or seller workflow recommendations."
       ],
       "confirmation": false,
       "idempotency": "not-applicable",
@@ -9142,8 +9141,7 @@
           ]
         },
         "expectedUsage": [
-          "Use before repricing, listing maintenance, or seller workflow recommendations.",
-          "catalog_picture is the catalog's reference picture of the item, never a photo of the seller's item. The seller's own photos are in evidence."
+          "Use before repricing, listing maintenance, or seller workflow recommendations."
         ]
       }
     },
@@ -9573,8 +9571,7 @@
         "listings:read"
       ],
       "usage": [
-        "Use before listing price or publication changes.",
-        "catalog_picture is the catalog's reference picture of the item, never a photo of the seller's item. The seller's own photos are in evidence."
+        "Use before listing price or publication changes."
       ],
       "confirmation": false,
       "idempotency": "not-applicable",
@@ -9636,8 +9633,7 @@
           ]
         },
         "expectedUsage": [
-          "Use before listing price or publication changes.",
-          "catalog_picture is the catalog's reference picture of the item, never a photo of the seller's item. The seller's own photos are in evidence."
+          "Use before listing price or publication changes."
         ]
       }
     },

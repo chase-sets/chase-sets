@@ -172,9 +172,6 @@
   align-items: center;
   grid-template-columns: 5.5rem minmax(0, 1fr);
 }
-.reference {
-  margin: 0;
-}
 .thumb,
 .about {
   display: grid;

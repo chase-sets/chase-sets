@@ -5464,10 +5464,7 @@ export const mcpToolCatalog = [
       dryRunSupported: false,
       notes: ["Return only account-scoped data that the actor can already view."],
     },
-    expectedUsage: [
-      "Use before repricing, listing maintenance, or seller workflow recommendations.",
-      "catalog_picture is the catalog's reference picture of the item, never a photo of the seller's item. The seller's own photos are in evidence.",
-    ],
+    expectedUsage: ["Use before repricing, listing maintenance, or seller workflow recommendations."],
   },
   {
     name: "marketplace.get-unlisted-stock-review",
@@ -5802,10 +5799,7 @@ export const mcpToolCatalog = [
       dryRunSupported: false,
       notes: ["Return only account-scoped data that the actor can already view."],
     },
-    expectedUsage: [
-      "Use before listing price or publication changes.",
-      "catalog_picture is the catalog's reference picture of the item, never a photo of the seller's item. The seller's own photos are in evidence.",
-    ],
+    expectedUsage: ["Use before listing price or publication changes."],
   },
   {
     name: "marketplace.list-offers",

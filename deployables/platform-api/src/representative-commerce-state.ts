@@ -131,19 +131,10 @@ function scopeRepresentativeProjectionRuntime(
   // The native Discovery host alone applies its groups where it is required; see awaitNativeHostProjection.
   const runtime = nativeHostRequired ? withoutNativeHostProjections(hostRuntime) : hostRuntime;
   const sourceObservationProjection = "catalog-source-observation-projection";
-  const workerOwned = [
-    // Source Observation review isn't a prerequisite for commerce.
-    { targetContextName: "catalog", projectionName: sourceObservationProjection },
-    // Each replays all of Catalog's picture history on its first deploy, and a listing or a cart line
-    // without its picture still sells.
-    { targetContextName: "marketplace", projectionName: "marketplace-catalog-picture-projection" },
-    { targetContextName: "checkout", projectionName: "checkout-catalog-picture-projection" },
-  ];
   const isCommerceGroup = (group: Readonly<{ targetContextName: string; projectionName: string }>) =>
-    !workerOwned.some(
-      (owned) => owned.targetContextName === group.targetContextName && owned.projectionName === group.projectionName,
-    );
+    group.targetContextName !== "catalog" || group.projectionName !== sourceObservationProjection;
 
+  // Source Observation review is worker-owned and isn't a prerequisite for commerce.
   return {
     ...runtime,
     projectionGroups: runtime.projectionGroups.filter(isCommerceGroup),

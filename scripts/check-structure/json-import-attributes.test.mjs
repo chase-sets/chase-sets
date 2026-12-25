@@ -651,13 +651,12 @@ describe("real repository execution membership", () => {
       // vite-excluded declarations (its context registry and the admin route
       // modules) and four vitest-excluded ones in deleted route tests. The
       // listing photo invalidation unit test added two vitest-excluded manifest
-      // imports (Discovery's and Marketplace's), and the listing picture database
-      // test added one (Marketplace's).
-      expect(result.inventory.declarations).toHaveLength(81);
+      // imports (Discovery's and Marketplace's).
+      expect(result.inventory.declarations).toHaveLength(80);
       expect(result.inventory.partition).toEqual({
         "node-enforced": 58,
         "vite-excluded": 0,
-        "vitest-excluded": 23,
+        "vitest-excluded": 22,
         "manifest-only": 0,
         indeterminate: 0,
       });
@@ -675,7 +674,7 @@ describe("real repository execution membership", () => {
       expect(normalized.filter((entry) => entry.disposition === "vite-excluded")).toEqual([]);
       expect(normalized.filter((entry) => /\/(?:ui\/)?routes\//.test(entry.relativeFile))).toEqual([]);
       expect(createHash("sha256").update(JSON.stringify(normalized)).digest("hex")).toBe(
-        "cafce5773bc46ab0224757b56126c15d33dbfaaf1f35ee8811fa3580256f320c",
+        "71785b20dd11576c9c84ae81132755fe77c56b1027a8481f2b5b757951ace3a0",
       );
       expect(
         normalized.filter(
