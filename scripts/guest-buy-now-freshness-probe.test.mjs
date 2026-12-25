@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -2408,7 +2409,23 @@ describe("guest Buy Now freshness probe", () => {
     expect(summary.split("\n")).toEqual(expect.arrayContaining(["## Staging gate", row]));
   });
 
-  it("forced non-convergence: the real CLI path warns and exits zero so probes still proceed", async () => {
+  it.each([
+    [
+      "writes the summary it was given a title for",
+      ["--summary-title", "Staging gate"],
+      [
+        "## Staging gate",
+        "",
+        "| Converged | Converged after (ms) | Budget (ms) | Lagging groups |",
+        "| --- | --- | --- | --- |",
+        "| false | did not converge | 0 | auth-session-projection, auth-session-transactional-email-projection, collections-catalog-product-projection |",
+        "",
+        "This wait never fails the run by itself. The checks after it still apply their own limits.",
+        "",
+      ].join("\n"),
+    ],
+    ["writes no summary without a title", [], null],
+  ])("forced non-convergence: the real CLI path warns, exits zero and %s", async (_case, titleArgs, expected) => {
     const directory = await mkdtemp(join(tmpdir(), "chase-sets-projection-gate-cli-"));
     temporaryDirectories.push(directory);
     const summaryFile = join(directory, "summary.md");
@@ -2445,8 +2462,7 @@ describe("guest Buy Now freshness probe", () => {
           "0",
           "--convergence-projection-names",
           "all",
-          "--summary-title",
-          "Staging gate",
+          ...titleArgs,
           "--out",
           outFile,
         ],
@@ -2471,7 +2487,7 @@ describe("guest Buy Now freshness probe", () => {
       );
       expect(stderr).toContain("Proceeding to probes; steady-state SLO breaches still fail loudly.");
       expect(JSON.parse(await readFile(outFile, "utf8"))).toEqual(evidence);
-      expect(await readFile(summaryFile, "utf8")).toBe(renderProjectionConvergenceSummary(evidence, "Staging gate"));
+      expect(existsSync(summaryFile) ? await readFile(summaryFile, "utf8") : null).toBe(expected);
     } finally {
       await new Promise((resolveClose, rejectClose) =>
         server.close((error) => (error ? rejectClose(error) : resolveClose())),
