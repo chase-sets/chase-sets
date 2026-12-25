@@ -1,5 +1,6 @@
 //! `gradeLedgerScope` with `buildForecastCohort` and `gradeForecast`: what a
 //! goal version's forecasts scored over the listings it priced.
+use chase_sets_pricing_js_math::pow;
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -174,7 +175,7 @@ pub(crate) fn grade(members: &[Member], horizon_days: i64) -> Option<Value> {
     if members.is_empty() {
         return None;
     }
-    let probability = |member: &Member| 1.0 - 0.5_f64.powf(horizon_days as f64 / member.days);
+    let probability = |member: &Member| 1.0 - pow(0.5, horizon_days as f64 / member.days);
     let outcome = |member: &Member| if member.sold { 1.0 } else { 0.0 };
     let square = |x: f64| x * x;
     let mut sorted: Vec<&Member> = members.iter().collect();

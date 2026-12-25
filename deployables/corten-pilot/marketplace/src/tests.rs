@@ -728,8 +728,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             ]),
             "payout_reader" => actor(&["payouts.view"]),
             // Payout setup: `setter` has not started, `restricted_setter` is restricted with a
-            // provider account (its management session asks it to sign in again).
-            "setter" | "restricted_setter" => actor(&["payouts.view", "payouts.setup"]),
+            // provider account (its management session asks it to sign in again), `dated_setter`
+            // still has time.
+            "setter" | "restricted_setter" | "dated_setter" => actor(&["payouts.view", "payouts.setup"]),
             // An owner whose offers.manage Auth withholds until its email is verified.
             "offers_unverified" => Json(json!({ "actor": {
                 "userId": "usr_seller", "accountId": "acc_seller", "roleKey": "owner", "permissions": ["offers.view", "listings.view"],
@@ -23340,11 +23341,12 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
 
 /// Settlement's payout setup for `setter` (not started: the provider's onboarding and the seller
 /// agreement are missing, two details for verification review), `restricted_setter` (restricted for
-/// overdue details, with a provider account and a missing payout account) and `banker` (ready).
+/// overdue details, with a provider account and a missing payout account), `dated_setter` (started,
+/// with details due in 2099) and `banker` (ready).
 /// Refresh is committed at position 51 (`banker`'s comes back ready); a session is
 /// `accs_secret_{which}`, but `restricted_setter`'s management session needs a recent sign-in.
 fn payout_setup_api(session: &str, method: &Method, uri: &Uri) -> Option<Response> {
-    if !matches!(session, "setter" | "restricted_setter" | "banker") {
+    if !matches!(session, "setter" | "restricted_setter" | "dated_setter" | "banker") {
         return None;
     }
     let restricted = session == "restricted_setter";
@@ -23358,10 +23360,17 @@ fn payout_setup_api(session: &str, method: &Method, uri: &Uri) -> Option<Respons
     } else if restricted {
         json!({ "account_id": "acc_seller", "status": "restricted", "missing_requirements": ["external_account"],
                 "advisory_requirements": ["company.tax_id"], "disabled_reason": "requirements.past_due",
-                "requirements_deadline": "2026-11-05T00:00:00.000Z", "provider_reference": "acct_9",
+                "requirements_deadline": "2026-10-20T12:00:00.000Z", "provider_reference": "acct_9",
                 "onboarding_status": "pending", "transfer_capability_status": "inactive", "payout_capability_status": "inactive",
                 "payout_destination_status": "missing", "updated_at": "2026-10-28T12:00:00.000Z",
                 "next_step": "restricted_past_due", "support_recommended": true, "provider_setup_available": true,
+                "provider_management_available": true })
+    } else if session == "dated_setter" {
+        json!({ "account_id": "acc_seller", "status": "pending", "missing_requirements": ["individual.verification.document"],
+                "requirements_deadline": "2099-11-05T12:00:00.000Z", "provider_reference": "acct_8",
+                "onboarding_status": "pending", "transfer_capability_status": "pending", "payout_capability_status": "pending",
+                "payout_destination_status": "ready", "updated_at": "2026-10-28T12:00:00.000Z",
+                "next_step": "complete_requirements", "support_recommended": false, "provider_setup_available": true,
                 "provider_management_available": true })
     } else {
         json!({ "account_id": "acc_seller", "status": "not-started", "missing_requirements": ["provider-onboarding", "seller-agreement"],
@@ -23453,7 +23462,8 @@ async fn restricted_payout_setup_says_why_offers_support_and_manages_with_a_prov
     let shown = text(&html);
     assert!(shown.contains("Payouts are paused Some details Stripe asked for are overdue."), "past_due: {shown}");
     assert!(shown.contains("Contact support"), "{shown}");
-    assert!(shown.contains("What’s still needed Finish by Nov"), "{shown}");
+    assert!(shown.contains("What’s still needed Something here was due Oct 20, 2026, 12:00 PM UTC."), "{shown}");
+    assert!(!shown.contains("Finish by"), "nothing overdue still has time: {shown}");
     assert!(shown.contains("Payout account Add or confirm where we send your money."), "{shown}");
     assert!(shown.contains("Needed later These don’t stop your payouts today. Identity and business details"), "{shown}");
     // The approval is Stripe's to give, so it is not the seller's to do.
@@ -23470,6 +23480,12 @@ async fn restricted_payout_setup_says_why_offers_support_and_manages_with_a_prov
     // Management without a provider account is setup (`resolvePayoutSetupMode`).
     let (_, _, html) = pilot.send(get(&format!("{PAYOUT_SETUP}?mode=manage"), Some("setter"))).await;
     assert!(html.contains("which=onboarding") && !html.contains("which=management"), "{html}");
+
+    // Details with time left say when to finish by.
+    let (_, _, html) = pilot.send(get(PAYOUT_SETUP, Some("dated_setter"))).await;
+    let shown = text(&html);
+    assert!(shown.contains("What’s still needed Finish by Nov 5, 2099, 12:00 PM UTC"), "{shown}");
+    assert!(!shown.contains("was due"), "nothing is overdue: {shown}");
 
     // Ready: no form and nothing left to list, Request a payout instead.
     let (_, _, html) = pilot.send(get(PAYOUT_SETUP, Some("banker"))).await;
@@ -27136,7 +27152,8 @@ fn import_job(id: &str, status: &str) -> Value {
 /// The stand-in Inventory import API. Batches: `imb_1` (3 rows: one accepted, one rejected that
 /// needs the seller, one rejected with a product, which does not), `imb_big` (150 rows, 100 a page),
 /// `imb_done` (committed, nothing to commit), `imb_held` (accepted rows Inventory will not commit
-/// yet), `imb_names` (rows with and without their item's name), `imb_gone` unknown; a read that waits for 43 is
+/// yet), `imb_names` (rows with and without their item's name), `imb_added` and `imb_replaced` (imported, one row
+/// refused), `imb_gone` unknown; a read that waits for 43 is
 /// still catching up. Jobs: `job_run` running, `job_done` finished with `imb_1` and a receipt at
 /// 42, `job_fail` failed, `job_code` failed with only a code, `job_other` another account's. A create needs its attempt and refuses
 /// rows that say `bad`; a commit needs its attempt and refuses `imb_done`. A row's fix needs its
@@ -27216,7 +27233,11 @@ fn imports_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> O
                     ]);
                     detail
                 }
-                "imb_big" => import_batch("imb_big", "ready-to-commit", 150, 150, 0, 0),
+                "imb_big" => {
+                    let mut detail = import_batch("imb_big", "ready-to-commit", 150, 150, 0, 0);
+                    detail["unpriced_count"] = json!(1);
+                    detail
+                }
                 "imb_done" => {
                     let mut detail = import_batch("imb_done", "committed", 1, 1, 0, 1);
                     let mut row = import_row("row_1", 1, "committed", "resolved", Some("prd_1"), &[]);
@@ -27230,6 +27251,7 @@ fn imports_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> O
                 }
                 "imb_names" => {
                     let mut detail = import_batch("imb_names", "ready-to-commit", 8, 6, 2, 0);
+                    detail["unpriced_count"] = json!(3);
                     let named = |mut row: Value, printing: &str| {
                         row["catalog_item_id"] = json!("cat_card");
                         row["item_title"] = json!("Charizard");
@@ -27270,6 +27292,23 @@ fn imports_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> O
                         // The subtitle already says the printing.
                         named(accepted(8), "BASE set"),
                     ]);
+                    detail
+                }
+                // Imported, with a row that found nothing to change and one that was refused.
+                id @ ("imb_added" | "imb_replaced") => {
+                    let mut detail = import_batch(id, "committed", 3, 2, 1, 2);
+                    let mut stocked = import_row("row_1", 1, "committed", "resolved", Some("prd_1"), &[]);
+                    stocked["committed_inventory_item_id"] = json!("inv_done");
+                    let mut rows = vec![
+                        stocked,
+                        import_row("row_2", 2, "committed", "resolved", Some("prd_2"), &[]),
+                        import_row("row_3", 3, "rejected", "resolved", Some("prd_3"), &["2 of this item are held."]),
+                    ];
+                    if id == "imb_replaced" {
+                        detail["quantity_mode"] = json!("replace");
+                        rows.iter_mut().for_each(|row| row["quantity_mode"] = json!("replace"));
+                    }
+                    detail["rows"] = json!(rows);
                     detail
                 }
                 "imb_held" => {
@@ -27755,6 +27794,49 @@ async fn an_import_row_leads_with_its_matched_item_beside_the_sellers_own_text()
     let (_, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_names?resolveRowId=row_5"), Some("seller"))).await;
     let drawer = text(html.split_once(r#"id="fix-dialog""#).unwrap().1.split_once("</dialog>").unwrap().0);
     assert!(drawer.contains("Item Alakazam 082/167 TCGplayer sku:7001 Quantity 2"), "{drawer}");
+}
+
+#[tokio::test]
+async fn an_import_says_which_rows_start_no_draft_and_which_found_nothing_to_change() {
+    let pilot = Pilot::new().await;
+    // Before Import: how many rows only change stock, above the button.
+    for (batch, said) in [
+        ("imb_big", Some("1 row has no price we can read. It only changes stock and won&#39;t start a draft listing.")),
+        ("imb_names", Some("3 rows have no price we can read. They only change stock and won&#39;t start draft listings.")),
+        ("imb_1", None),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/{batch}"), Some("seller"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        match said {
+            Some(said) => {
+                let above = html.split_once(&format!("action=\"/account/inventory/imports/{batch}/commit\"")).unwrap().0;
+                assert!(text(above).contains(said), "{batch}: {}", text(above));
+            }
+            None => assert!(!html.contains("data-unpriced"), "{batch}: {html}"),
+        }
+    }
+
+    // The upload form says what starts a draft before a file is chosen.
+    let (_, _, html) = pilot.send(get(IMPORTS_SCREEN, Some("seller"))).await;
+    assert!(text(&html).contains("A TCGplayer Live export only changes stock."), "{html}");
+
+    // After it: a row that set nothing says so, and refused rows warn what sending the whole file again would do.
+    let only_fixed = "If you fix the rows that weren&#39;t imported, upload only those rows.";
+    let twice = "Adding the whole file again would count the others twice.";
+    let drafts = "Uploading the whole file again can start second draft listings.";
+    for (batch, warning) in [("imb_added", Some(twice)), ("imb_replaced", Some(drafts)), ("imb_done", None)] {
+        let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/{batch}"), Some("seller"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let shown = text(&html);
+        assert_eq!(shown.contains(only_fixed), warning.is_some(), "{batch}: {shown}");
+        for said in [twice, drafts] {
+            assert_eq!(shown.contains(&format!("{only_fixed} {said}")), warning == Some(said), "{batch}: {shown}");
+        }
+        assert!(!shown.contains("Not imported yet"), "{batch}: {shown}");
+        let nothing = shown.matches("You had none of this item at this location, so there was nothing to change.").count();
+        assert_eq!(nothing, usize::from(batch != "imb_done"), "{batch}: {shown}");
+        assert_eq!(shown.contains("2 of this item are held."), batch != "imb_done", "{batch}: {shown}");
+    }
 }
 
 #[tokio::test]

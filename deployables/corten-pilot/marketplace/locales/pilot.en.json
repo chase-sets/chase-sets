@@ -1321,7 +1321,12 @@
     "shadow_refused": "This is a check of your TCGplayer listings. Nothing in it can be applied.",
     "add_hint": "Adds each row's quantity to what you have.",
     "replace_hint": "Sets each item's quantity at its location to the number in the row. Items not in the file stay as they are.",
-    "draft_hint": "A row with a listing price, its currency and a listing quantity limit also gets a draft listing.",
+    "draft_hint": "A row with stock, a price and its currency also starts a draft listing. In a Chase Sets CSV it needs a listing quantity limit too. A TCGplayer Live export only changes stock.",
+    "unpriced_one": "{count} row has no price we can read. It only changes stock and won't start a draft listing.",
+    "unpriced_other": "{count} rows have no price we can read. They only change stock and won't start draft listings.",
+    "upload_fixed_only": "If you fix the rows that weren't imported, upload only those rows. Adding the whole file again would count the others twice.",
+    "upload_fixed_only_replace": "If you fix the rows that weren't imported, upload only those rows. Uploading the whole file again can start second draft listings.",
+    "nothing_to_change": "You had none of this item at this location, so there was nothing to change.",
     "paste_rows": "Paste rows instead",
     "check_again": "Check again",
     "back_to_import": "Back to this import",
@@ -2501,6 +2506,7 @@
     "needed": {
       "title": "What’s still needed",
       "deadline": "Finish by {time}",
+      "deadline_passed": "Something here was due {time}.",
       "later": "Needed later",
       "later_note": "These don’t stop your payouts today."
     },

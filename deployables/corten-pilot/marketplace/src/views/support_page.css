@@ -138,9 +138,6 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
-.form {
-  max-width: 40rem;
-}
 .plain {
   display: grid;
   gap: var(--space-3);

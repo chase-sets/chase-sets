@@ -28,8 +28,8 @@ The following is the actual Inventory API surface. The profile accepts the provi
 
 ```bash
 cat > tcgplayer-migration.csv <<'CSV'
-TCGplayer SKU,Product Name,Set Name,Condition,Quantity,TCG Marketplace Price,Seller SKU
-tcg_sku_1,Charizard,Base Set,Near Mint,2,125.00,box-a-001
+TCGplayer SKU,Product Name,Set Name,Condition,Quantity,TCG Marketplace Price,Currency,Seller SKU
+tcg_sku_1,Charizard,Base Set,Near Mint,2,125.00,USD,box-a-001
 CSV
 
 curl --fail-with-body -sS -b "$COOKIE_JAR" \
@@ -44,7 +44,7 @@ CREATE_JSON=$(curl --fail-with-body -sS -b "$COOKIE_JAR" \
   "quantityMode": "replace",
   "defaultStorageLocationId": "<storage-location-id>",
   "sourceFilename": "tcgplayer-migration.csv",
-  "csvText": "TCGplayer SKU,Product Name,Set Name,Condition,Quantity,TCG Marketplace Price,Seller SKU\ntcg_sku_1,Charizard,Base Set,Near Mint,2,125.00,box-a-001"
+  "csvText": "TCGplayer SKU,Product Name,Set Name,Condition,Quantity,TCG Marketplace Price,Currency,Seller SKU\ntcg_sku_1,Charizard,Base Set,Near Mint,2,125.00,USD,box-a-001"
 }
 JSON
 )
@@ -75,7 +75,7 @@ The validation job's response is a durable snapshot. If it reports a rejected re
 
 ## eBay import proof
 
-Run the same Import Batch flow with `sourceKey: ebay-csv` and the fields the eBay export contains. The shipped profile recognizes `Item ID`, `Variation ID`, `Custom label` or `SKU`, `ePID`, `GTIN`/`UPC`, `Available quantity`, `Current price`, and `Condition`.
+Run the same Import Batch flow with `sourceKey: ebay-csv` and the fields the eBay export contains. The shipped profile recognizes `Item ID`, `Variation ID`, `Custom label` or `SKU`, `ePID`, `GTIN`/`UPC`, `Available quantity`, `Current price`, `Currency`, and `Condition`. As in the TCGplayer example, a row with stock and a price needs its currency.
 
 ```bash
 CREATE_JSON=$(curl --fail-with-body -sS -b "$COOKIE_JAR" \
@@ -87,7 +87,7 @@ CREATE_JSON=$(curl --fail-with-body -sS -b "$COOKIE_JAR" \
   "quantityMode": "replace",
   "defaultStorageLocationId": "<storage-location-id>",
   "sourceFilename": "ebay-migration.csv",
-  "csvText": "Item ID,Custom label,Title,Condition,Available quantity,Current price,ePID,UPC\n1001,box-a-001,Charizard,Near Mint,2,125.00,epid-1,012345678905"
+  "csvText": "Item ID,Custom label,Title,Condition,Available quantity,Current price,Currency,ePID,UPC\n1001,box-a-001,Charizard,Near Mint,2,125.00,USD,epid-1,012345678905"
 }
 JSON
 )
