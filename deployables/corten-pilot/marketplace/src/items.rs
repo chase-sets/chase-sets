@@ -45,6 +45,7 @@ use crate::{
     auth::Session,
     buying::{self, ADDED, BuyNotice},
     category_names::{self, CategoryName, NamedCategory},
+    clock::Clock,
     listing, saving, search, selling,
     text::ItemMsg,
     views, watching,
@@ -1322,6 +1323,7 @@ pub(crate) async fn live(
     Params(route): Params<url::ItemLive<'_>>,
     Form(raw): Form<Raw>,
 ) -> LiveResponse {
+    let clock = Clock::of_stream(&req);
     let id = route.id;
     let session = session.as_deref();
     let (t, viewing, address): (ItemMsg, _, _) = (req.t(), Viewing::of(session), Address::read(&raw));
@@ -1368,7 +1370,7 @@ pub(crate) async fn live(
                 let mut screen = viewing.screen(with_selected(item, selected), &address, &matches);
                 screen.history = history;
                 screen.categories = category_names::of_item(&screen.item.categories, &categories);
-                Some((cursor, change.sync, views::item_live_parts(t, &screen, &address, &slug)))
+                Some((cursor, change.sync, views::item_live_parts(clock, t, &screen, &address, &slug)))
             }
         })
         .filter_map(std::future::ready)
@@ -1388,6 +1390,7 @@ pub fn render(
     status: StatusCode,
     reads: PageReads,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let mut screen = Viewing::of(session).screen(with_selected(item, reads.selected), address, &reads.matches);
     screen.offer_terms = reads.terms;
     screen.listing_setup = reads.setup;
@@ -1433,7 +1436,7 @@ pub fn render(
             <ReadAgain after={Duration::from_secs(2)} />
         }
     };
-    let view = views::item_page(t, &screen, address, slug, notice);
+    let view = views::item_page(clock, t, &screen, address, slug, notice);
     req.screen_with_status(
         status,
         &screen,

@@ -63,6 +63,7 @@ use crate::{
     app::{ORDERS_MANAGE, Shared, read_failed, sign_in, url},
     auth::{ChannelsManager, EbayReturn, Viewer},
     channels::refusal_status,
+    clock::Clock,
     text::ChannelsMsg,
     views::{self, Layout},
 };
@@ -479,6 +480,7 @@ impl EbayScreen {
 
 /// The journey at `place`, as `drawn` says.
 async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, place: &EbayPlace, drawn: Drawn) -> HtmlResult {
+    let clock = Clock::of(req);
     let t: ChannelsMsg = req.t();
     let caller = config.platform.caller(headers, config.proto, None);
     let read_error = |error: ApiError| match error.status() {
@@ -563,7 +565,7 @@ async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
     };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.ebay_title()} head={html! { <meta name="robots" content="noindex"> }}>
-            <views::EbayPage t={t} p={req.t()} screen={&screen} place={place} />
+            <views::EbayPage t={t} p={req.t()} clock={clock} screen={&screen} place={place} />
         </Layout>
     };
     if drawn.status == StatusCode::OK { req.page(page) } else { req.page_with_status(drawn.status, page) }
@@ -684,6 +686,7 @@ pub(crate) async fn answer_order(
     Params(route): Params<url::ebay::EbayOrders<'_>>,
     Form(form): Form<EbayOrderForm>,
 ) -> HtmlResult {
+    let clock = Clock::of(&req);
     if !viewer.actor.can(ORDERS_MANAGE) {
         return Err(corten::Error::status(StatusCode::FORBIDDEN));
     }
@@ -719,7 +722,7 @@ pub(crate) async fn answer_order(
     };
     let t: ChannelsMsg = req.t();
     let panel = EbaySalesScreen::of(&viewer, id, &connection, failed);
-    script.patch_with_status(status, html! { <views::EbaySalesPanel t={t} p={req.t()} panel={panel.as_ref()} /> })
+    script.patch_with_status(status, html! { <views::EbaySalesPanel t={t} p={req.t()} clock={clock} panel={panel.as_ref()} /> })
 }
 
 /// `address` when it is eBay's consent, for real or test accounts, else `None`.

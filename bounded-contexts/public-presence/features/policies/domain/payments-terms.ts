@@ -176,7 +176,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
         productTruthRefs: [
           "bounded-contexts/settlement/GLOSSARY.md:125-133",
           "bounded-contexts/settlement/features/payouts/domain/reason-codes.ts",
-          "bounded-contexts/settlement/features/payout-readiness/api/runtime.ts:610-635",
+          "bounded-contexts/settlement/features/payout-readiness/api/runtime.ts:611-636",
         ],
         openQuestions: [agreementSpecificGateOpenQuestion],
         assumptions: [
@@ -185,7 +185,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
             assertion:
               "Chase Sets already models a payout-readiness status distinguishing account clearance, " +
               "outstanding provider requirements, and active holds, without publishing a numeric clearance SLA.",
-            evidenceRef: "bounded-contexts/settlement/features/payout-readiness/api/runtime.ts:610-635",
+            evidenceRef: "bounded-contexts/settlement/features/payout-readiness/api/runtime.ts:611-636",
           },
         ],
       },
@@ -212,8 +212,8 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
         decisionRefs: [7818, 7819],
         productTruthRefs: [
           "bounded-contexts/settlement/features/payouts/domain/payout-policy.ts (settlement.payout-fee; quotePayoutFee)",
-          "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:940-973 (Settlement net payout and Payout Fee Ledger Entry posting)",
-          "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:332-392 (commitPayoutRequest monthly fee determination)",
+          "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:943-976 (Settlement net payout and Payout Fee Ledger Entry posting)",
+          "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:334-394 (commitPayoutRequest monthly fee determination)",
           "bounded-contexts/settlement/features/payouts/ui/payout-request-panel.tsx (fee preview before confirmation)",
         ],
         openQuestions: [
@@ -344,7 +344,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
         decisionRefs: [5685],
         productTruthRefs: [
           "infrastructure/stripe-connect/index.ts:390-425",
-          "bounded-contexts/settlement/features/payout-readiness/api/runtime.ts:610-635",
+          "bounded-contexts/settlement/features/payout-readiness/api/runtime.ts:611-636",
         ],
         openQuestions: [],
         assumptions: [

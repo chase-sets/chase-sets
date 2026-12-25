@@ -39,6 +39,7 @@ use crate::{
     api::{ApiError, MethodChange, PaymentMethod, PaymentMethodCalls as _, SetupSession},
     app::{ORDERS_MANAGE, Shared, read_failed, sign_in, url},
     auth::{PaymentBuyer, Viewer},
+    clock::Clock,
     recovery::valid_attempt,
     text::Pilot,
     views::{self, Layout},
@@ -282,6 +283,7 @@ async fn render(
     drawn: Drawn,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let caller = config.platform.caller(headers, config.proto, receipt);
     let methods = match caller.payment_methods().await {
         Ok(methods) => methods,
@@ -312,7 +314,7 @@ async fn render(
             <ReadAgain after={SETUP_EVERY} />
         }
     };
-    let view = html! { <views::PaymentMethodsPage t={req.t()} p={p} viewer={viewer} screen={&screen} /> };
+    let view = html! { <views::PaymentMethodsPage t={req.t()} p={p} clock={clock} viewer={viewer} screen={&screen} /> };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={p.payment_methods_title()} head={head}>{view}</Layout>
     };

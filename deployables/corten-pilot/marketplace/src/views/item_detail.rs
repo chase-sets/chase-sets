@@ -32,6 +32,7 @@ use crate::{
     app::url,
     buying::{BuyFields, BuyNotice, Intent as BuyIntent, RailForm, field},
     category_names::CategoryName,
+    clock::Clock,
     items::{
         Address, Book, History, ItemScreen, ListingSetup, Market, OptionMarket, Picks, Range, active_dimensions, available,
         normalize, option_label, ordered_options,
@@ -376,13 +377,14 @@ fn detail_rows(fields: &[FieldValue]) -> Vec<DetailRow<'_>> {
 
 /// The page.
 pub fn item_page<'a>(
+    clock: Clock,
     t: ItemMsg,
     screen: &'a ItemScreen,
     address: &'a Address,
     slug: &'a str,
     notice: Option<&'a BuyNotice>,
 ) -> impl Render + 'a {
-    html! { <ItemDetail t={t} screen={screen} address={address} slug={slug} notice={notice} /> }
+    html! { <ItemDetail t={t} clock={clock} screen={screen} address={address} slug={slug} notice={notice} /> }
 }
 
 /// The page: breadcrumbs; the summary, the picture, the options and the market; the rail with
@@ -391,6 +393,7 @@ pub fn item_page<'a>(
 #[component(css)]
 pub fn ItemDetail<'a>(
     t: ItemMsg,
+    clock: Clock,
     screen: &'a ItemScreen,
     address: &'a Address,
     slug: &'a str,
@@ -488,7 +491,7 @@ pub fn ItemDetail<'a>(
                 <Rail t={t} screen={screen} address={address} slug={slug} notice={notice} />
             </div>
             <div class={Below}>
-                <MarketBook t={t} screen={screen} address={address} slug={slug} />
+                <MarketBook t={t} clock={clock} screen={screen} address={address} slug={slug} />
                 if !screen.similar.is_empty() {
                     <Similar t={t} items={&screen.similar} />
                 }
@@ -496,13 +499,13 @@ pub fn ItemDetail<'a>(
         </div>
         <Dock t={t} screen={screen} address={address} slug={slug} />
         // The market parts again on each change to the item (`items::live`).
-        <corten-live src={&url::ItemLive { id: &item.catalog_item_id, state: address.clone() }.href()}></corten-live>
+        <corten-live src={&clock.keep(url::ItemLive { id: &item.catalog_item_id, state: address.clone() }.href())}></corten-live>
     }
 }
 
 /// The parts of the page `<corten-live>` draws again on a change to the item: the market
 /// summary, selected seller evidence, market book and mobile dock. Don't replace purchase drafts.
-pub fn item_live_parts(t: ItemMsg, screen: &ItemScreen, address: &Address, slug: &str) -> (String, String) {
+pub fn item_live_parts(clock: Clock, t: ItemMsg, screen: &ItemScreen, address: &Address, slug: &str) -> (String, String) {
     let gallery = html! {
         if address.market == Market::Buy && address.listing.is_some() {
             <SelectedEvidence screen={screen} address={address} slug={slug} />
@@ -511,7 +514,7 @@ pub fn item_live_parts(t: ItemMsg, screen: &ItemScreen, address: &Address, slug:
     .to_html();
     let controls = html! {
         <MarketSummary t={t} screen={screen} />
-        <MarketBook t={t} screen={screen} address={address} slug={slug} />
+        <MarketBook t={t} clock={clock} screen={screen} address={address} slug={slug} />
         <Dock t={t} screen={screen} address={address} slug={slug} />
     }
     .to_html();
@@ -735,7 +738,7 @@ pub fn similar_image(item: &SimilarItem) -> Option<Image> {
 /// sold in its last sale, its 30- and 90-day medians and its sale prices over the range, which are
 /// links. Neutral words only, as marketplace's: counts, prices and dates.
 #[component(css = ItemDetail)]
-fn Sales<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a str) -> impl Render {
+fn Sales<'a>(t: ItemMsg, clock: Clock, screen: &'a ItemScreen, address: &'a Address, slug: &'a str) -> impl Render {
     let p = Pilot::default();
     let again = url::Item { slug, state: address.clone(), after: Default::default() }.href();
     html! {
@@ -754,7 +757,15 @@ fn Sales<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a
                     </div>
                 }
                 Some(History::Read { stats, series }) => {
-                    <SalesRead t={t} stats={stats} series={series} title={&screen.item.title} address={address} slug={slug} />
+                    <SalesRead
+                        t={t}
+                        clock={clock}
+                        stats={stats}
+                        series={series}
+                        title={&screen.item.title}
+                        address={address}
+                        slug={slug}
+                    />
                 }
                 // A refused form's page does not read the history again: the page itself does.
                 None => {
@@ -787,6 +798,7 @@ struct CurrencySales {
 #[component(css = ItemDetail)]
 fn SalesRead<'a>(
     t: ItemMsg,
+    clock: Clock,
     stats: &'a crate::api::MarketStats,
     series: &'a [(String, Vec<RollupPoint>)],
     title: &'a str,
@@ -807,7 +819,7 @@ fn SalesRead<'a>(
                 series.iter().find(|(c, _)| Some(c.as_str()) == currency).map_or(&[], |(_, points)| points.as_slice());
             CurrencySales {
                 heading: currency.filter(|_| several).map(|c| t.panel_currency_group(c).to_string()),
-                sold: last_sold(t, aggregate),
+                sold: last_sold(clock, t, aggregate),
                 m30: median(t, aggregate, 30, minimum),
                 m90: median(t, aggregate, 90, minimum),
                 chart: SalesChart::of(t, points, currency, markers),
@@ -935,13 +947,11 @@ fn spread(t: ItemMsg, state: Option<&MarketState>) -> (MoneyDisplay, Option<Stri
 }
 
 /// The last sale and when (`formatLastSold`).
-fn last_sold(t: ItemMsg, aggregate: Option<&MarketAggregate>) -> (MoneyDisplay, Option<String>) {
+fn last_sold(clock: Clock, t: ItemMsg, aggregate: Option<&MarketAggregate>) -> (MoneyDisplay, Option<String>) {
     let Some((aggregate, at)) = aggregate.and_then(|a| a.last_sold_at.as_deref().map(|at| (a, at))) else {
         return (MoneyDisplay::Fallback(t.panel_no_sales_yet().to_owned()), None);
     };
-    let date = corten::i18n::parse_timestamp(at)
-        .map(|at| t.date_time(at, corten::i18n::DateStyle::Medium, corten::i18n::TimeStyle::Short).to_string())
-        .unwrap_or_else(|| at.to_owned());
+    let date = clock.moment(at);
     (
         money(t, aggregate.last_sold_price_amount.as_deref(), Some(&aggregate.currency_code)),
         Some(t.panel_sold_on(&date).to_string()),
@@ -2304,7 +2314,7 @@ fn Reputation<'a>(t: ItemMsg, name: &'a str, slug: Option<&'a str>, rating: Opti
 /// The market book (`ItemDetailMarketBook`): the listings, the offers, the sales (the market's
 /// history, `Sales`) and the details, a tab each, as links.
 #[component(css = ItemDetail)]
-fn MarketBook<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a str) -> impl Render {
+fn MarketBook<'a>(t: ItemMsg, clock: Clock, screen: &'a ItemScreen, address: &'a Address, slug: &'a str) -> impl Render {
     let book = address.book();
     let schema = screen.item.product_schema.as_ref();
     let filtered = !screen.picks.is_empty();
@@ -2327,8 +2337,8 @@ fn MarketBook<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug
                 Book::Offers => {
                     <Offers t={t} screen={screen} address={address} slug={slug} clear={clear.as_deref().filter(|_| filtered)} />
                 }
-                Book::Sales => { <Sales t={t} screen={screen} address={address} slug={slug} /> }
-                Book::Details => { <Details t={t} item={&screen.item} categories={&screen.categories} /> }
+                Book::Sales => { <Sales t={t} clock={clock} screen={screen} address={address} slug={slug} /> }
+                Book::Details => { <Details t={t} clock={clock} item={&screen.item} categories={&screen.categories} /> }
             }
         </section>
     }
@@ -2556,16 +2566,14 @@ fn Row<'a, W: Render>(
 /// The item's description and details: its fields, the records they relate to, its language,
 /// categories, tags and when it changed.
 #[component(css = ItemDetail)]
-fn Details<'a>(t: ItemMsg, item: &'a Item, categories: &'a [CategoryName]) -> impl Render {
+fn Details<'a>(t: ItemMsg, clock: Clock, item: &'a Item, categories: &'a [CategoryName]) -> impl Render {
     let rows = detail_rows(&item.field_values);
     let categories: Vec<String> = categories.iter().map(CategoryName::label).collect();
     let tags: Vec<&str> = {
         let mut seen = std::collections::BTreeSet::new();
         item.tags.iter().map(|t| t.trim()).filter(|t| !t.is_empty() && seen.insert(*t)).collect()
     };
-    let updated = corten::i18n::parse_timestamp(&item.updated_at)
-        .map(|at| t.date_time(at, corten::i18n::DateStyle::Medium, corten::i18n::TimeStyle::Short).to_string())
-        .unwrap_or_else(|| item.updated_at.clone());
+    let updated = clock.moment(&item.updated_at);
     html! {
         <div class={Panel}>
             if let Some(description) = item.description.as_deref().filter(|d| !d.is_empty()) {

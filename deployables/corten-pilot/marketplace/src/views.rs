@@ -24,6 +24,7 @@ use crate::{
     app::url,
     auth::{Session, Viewer},
     cart::CartScreen,
+    clock::Clock,
     form::LocationInput,
     locations::Screen,
     recovery::{Check, Status},
@@ -964,7 +965,9 @@ pub struct Posted {
 }
 
 /// The restock decisions page: what the last write did, and every pending decision.
+#[allow(clippy::too_many_arguments)]
 pub fn restock_page<'a>(
+    clock: Clock,
     t: Restock,
     m: Msg,
     p: Pilot,
@@ -1010,6 +1013,7 @@ pub fn restock_page<'a>(
                     for (decision, restock, write_off) in &cards {
                         <DecisionCard
                             t={t}
+                            clock={clock}
                             m={m}
                             viewer={viewer}
                             decision={decision}

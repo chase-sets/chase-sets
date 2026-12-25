@@ -235,6 +235,7 @@ export function createPayoutRequestLifecycle(
     | "payoutCodec"
     | "payoutMonthCodec"
     | "recordOperation"
+    | "readPlatformBalance"
     | "claimProviderAttempt"
     | "recordPayoutProviderReferences"
     | "requireAtomicPayoutAppend"
@@ -261,6 +262,7 @@ export function createPayoutRequestLifecycle(
     payoutCodec,
     payoutMonthCodec,
     recordOperation,
+    readPlatformBalance,
     claimProviderAttempt,
     recordPayoutProviderReferences,
     requireAtomicPayoutAppend,
@@ -545,7 +547,10 @@ export function createPayoutRequestLifecycle(
               },
             ]
           : []),
-      ].sort((left, right) => left.occurred_at.localeCompare(right.occurred_at));
+      ]
+        // PostgreSQL's driver reads some of these times as dates and others as text.
+        .map((item) => ({ ...item, occurred_at: new Date(item.occurred_at).toISOString() }))
+        .sort((left, right) => Date.parse(left.occurred_at) - Date.parse(right.occurred_at));
 
       return {
         payout_id: payout.payout_id,
@@ -559,7 +564,7 @@ export function createPayoutRequestLifecycle(
       const payoutQuickAmountContext = await loadPayoutQuickAmountContext(deps, params.accountId);
       const [riskSummary, platformBalance, payoutFeePolicy, payoutMonth] = await Promise.all([
         getAccountPayoutRiskSummary(deps.db, params.accountId),
-        deps.moneyMovementGateway.retrievePlatformBalance({ currencyCode: payoutQuickAmountContext.currencyCode }),
+        readPlatformBalance({ accountId: params.accountId, currencyCode: payoutQuickAmountContext.currencyCode }),
         resolvePayoutFeePolicy(deps, evaluatedAt),
         payoutMonthRepository.load(payoutMonthStreamId(params.accountId, evaluatedAt)),
       ]);
@@ -864,9 +869,7 @@ export function createPayoutRequestLifecycle(
       const maximumNetAmount = quotePayoutFee(amount, payoutFeePolicy.value, {
         isFirstPayoutOfMonth: false,
       }).netAmount;
-      const platformBalance = await deps.moneyMovementGateway.retrievePlatformBalance({
-        currencyCode,
-      });
+      const platformBalance = await readPlatformBalance({ accountId: params.accountId, currencyCode });
       const platformAvailableAmount = normalizeSignedMoneyAmount(
         platformBalance.availableAmount,
         "Platform available amount",
@@ -977,7 +980,7 @@ export function createPayoutRequestLifecycle(
           {
             payoutId,
             accountId: params.accountId,
-            failureReason: "Payout account details need review.",
+            failureReason: "Payout was not sent.",
             providerStatus: "failed",
             providerFailureMessage: failureMessage,
             netAmount,

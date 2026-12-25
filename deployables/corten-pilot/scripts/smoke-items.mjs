@@ -41,7 +41,7 @@ const filters = (page) => page.locator("details", { has: page.locator("summary",
 const browser = await chromium.launch();
 
 async function context(javaScriptEnabled, viewport = { width: 1280, height: 900 }) {
-  const ctx = await browser.newContext({ storageState: stateFile, javaScriptEnabled, viewport });
+  const ctx = await browser.newContext({ storageState: stateFile, javaScriptEnabled, viewport, timezoneId: "UTC" });
   const page = await ctx.newPage();
   page.setDefaultTimeout(20_000);
   const problems = [];
