@@ -42,7 +42,11 @@ export const contextManifest = {
     shipments.notificationOutbox,
   ],
   mcpCapabilities: {
-    tools: [...shipments.mcpCapabilities.tools, ...returnShipments.mcpCapabilities.tools],
+    tools: [
+      ...channelFulfillment.mcpCapabilities.tools,
+      ...shipments.mcpCapabilities.tools,
+      ...returnShipments.mcpCapabilities.tools,
+    ],
     resources: shipments.mcpCapabilities.resources,
   },
   apiDeployables: ["platform-api"],
