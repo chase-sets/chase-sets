@@ -11,6 +11,8 @@ import {
 } from "@chase-sets/platform-runtime/retention-sweep";
 import { WORK_SIGNAL_CLEANUP_RUNNER_NAME } from "@chase-sets/platform-runtime/projection-wake-scheduler";
 import { jobHostFingerprint } from "@chase-sets/platform-runtime/worker";
+import { module as discoveryModule } from "@chase-sets/discovery";
+import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
 import {
   admitDiscoveryCategoryStartup,
   categoryHostEnvironment,
@@ -22,6 +24,7 @@ import {
   startDiscoveryCategoryHost,
   startDiscoveryCategoryNative,
 } from "../src/discovery-category-host";
+import { nativeGoogleShopping, nativeVoyageAccount } from "../src/native-discovery-jobs";
 import {
   loadNativeJobs,
   NATIVE_JOBS,
@@ -34,16 +37,22 @@ import {
   nativeJobRunsApart,
   validNativeEasyPostAccount,
   validNativeEmail,
+  validNativeGoogleShopping,
   validNativeStripeAccount,
+  validNativeVoyageAccount,
   type NativeEasyPostAccount,
   type NativeEmail,
+  type NativeGoogleShopping,
   type NativeJobName,
   type NativeJobSchedule,
   type NativeStripeAccount,
+  type NativeVoyageAccount,
 } from "../src/native-jobs";
 import { hostContexts, NATIVE_HOST_CONTEXTS } from "../src/native-shared-groups";
 import { workerContextRegistry } from "../src/context-registry";
 import { collectNotificationOutboxContextNames } from "@chase-sets/notifications/server";
+import { livenessConfig } from "./channels-liveness-config";
+import type { RegisteredScheduledRunnerConfig } from "./scheduled-job-test-support";
 
 const RESTORES = "marketplace.seller-availability-restore-sweep";
 const STARTS = "marketplace.seller-away-window-start-sweep";
@@ -56,10 +65,49 @@ const REMATCH = "inventory.channel-sku-rematch";
 const SWEEP = "fulfillment.return-shipment-deadline-sweep";
 const PURCHASES = "fulfillment.return-label-purchase-reconciliation";
 const VOIDS = "fulfillment.postage-label-void-reconciliation";
+const EMBEDDING = "discovery.search-embedding-enrichment";
+const MAINTENANCE = "discovery.google-shopping-maintenance";
+const DIAGNOSTICS = "discovery.google-shopping-diagnostics";
 const EASYPOST: NativeEasyPostAccount = {
   apiKey: "EZTK_fixture",
   apiBaseUrl: "https://easypost.example.test/v2",
   mode: "test",
+};
+const VOYAGE: NativeVoyageAccount = {
+  apiKey: "pa-fixture",
+  model: "voyage-4-lite",
+  batchSize: 128,
+  timeoutMs: 15_000,
+  maxAttempts: 4,
+  retryBackoffBaseMs: 500,
+  retryBackoffMaxMs: 10_000,
+};
+const GOOGLE_SHOPPING: NativeGoogleShopping = {
+  mode: "dry-run",
+  maintenanceBatchSize: 100,
+  refreshWindowDays: 25,
+  diagnosticsBatchSize: 200,
+};
+/** The settings of a worker that schedules all three of Discovery's jobs itself. */
+const DISCOVERY_SETTINGS: RegisteredScheduledRunnerConfig = {
+  ...livenessConfig,
+  discoverySearchEmbeddings: { ...livenessConfig.discoverySearchEmbeddings, ...VOYAGE, rolloutValue: null },
+  googleMerchant: {
+    syncEnabled: true,
+    dryRun: true,
+    merchantAccountId: "1",
+    apiDataSourceId: "2",
+    targetCountry: "US",
+    contentLanguage: "en",
+    feedLabel: "US",
+    credentialSecretName: "GOOGLE_FIXTURE",
+    productionSyncApprovalReference: null,
+  },
+  googleShoppingMaintenanceIntervalMs: 86_400_000,
+  googleShoppingMaintenanceBatchSize: GOOGLE_SHOPPING.maintenanceBatchSize,
+  googleShoppingRefreshWindowDays: GOOGLE_SHOPPING.refreshWindowDays,
+  googleShoppingDiagnosticsIntervalMs: 86_400_000,
+  googleShoppingDiagnosticsBatchSize: GOOGLE_SHOPPING.diagnosticsBatchSize,
 };
 const SES: Extract<NativeEmail, { provider: "amazon-ses" }> = {
   provider: "amazon-ses",
@@ -186,6 +234,9 @@ describe("native scheduled jobs", () => {
       channelsConnectorLivenessSweepIntervalMs: null,
       gmvReconciliationIntervalMs: null,
       workSignalCleanupIntervalMs: 60_000,
+      googleShoppingMaintenanceIntervalMs: 86_400_000,
+      googleShoppingDiagnosticsIntervalMs: null,
+      discoverySearchEmbeddings: { intervalMs: 1_000 },
     };
     expect(nativeJobSchedules([RESTORES, STARTS], intervals)).toEqual([{ name: RESTORES, intervalMs: 60_000 }]);
     const at = (interval: number) =>
@@ -201,6 +252,10 @@ describe("native scheduled jobs", () => {
     ]);
     expect(nativeJobSchedules([DIGEST], intervals)).toEqual([
       { name: DIGEST, intervalMs: 900_000, recipients: ["usr_a", "usr_b"] },
+    ]);
+    expect(nativeJobSchedules([EMBEDDING, MAINTENANCE, DIAGNOSTICS], intervals)).toEqual([
+      { name: EMBEDDING, intervalMs: 1_000 },
+      { name: MAINTENANCE, intervalMs: 86_400_000 },
     ]);
   });
 
@@ -325,6 +380,76 @@ describe("native scheduled jobs", () => {
     expect([...postal!.matchAll(/"([^"]+)"/gu)].map((match) => match[1])).toEqual(
       Object.entries(NATIVE_JOBS).flatMap(([name, job]) => ("asksEasyPost" in job ? [name] : [])),
     );
+  });
+
+  it("gives the host the Voyage account and the Google settings with their own jobs, and never without them", () => {
+    const environment = (
+      name: NativeJobName,
+      given: Readonly<{ voyage?: NativeVoyageAccount; googleShopping?: NativeGoogleShopping }>,
+    ) => {
+      const listed = [{ name, intervalMs: 60_000 }];
+      const env = categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        categoryHostTargets({ ...urls, marketplace }, false, [], {}, listed),
+        {},
+        undefined,
+        undefined,
+        undefined,
+        {},
+        undefined,
+        () => true,
+        listed.map((job) => ({ ...job, socket: "/tmp/x/job-0.sock" })),
+        undefined,
+        undefined,
+        undefined,
+        given.voyage,
+        given.googleShopping,
+      );
+      return Object.fromEntries(Object.entries(env).filter(([key]) => /^NATIVE_(?:VOYAGE|GOOGLE)/u.test(key)));
+    };
+    const both = { voyage: VOYAGE, googleShopping: GOOGLE_SHOPPING };
+    const voyage = {
+      NATIVE_VOYAGE_API_KEY: "pa-fixture",
+      NATIVE_VOYAGE_MODEL: "voyage-4-lite",
+      NATIVE_VOYAGE_BATCH_SIZE: "128",
+      NATIVE_VOYAGE_TIMEOUT_MS: "15000",
+      NATIVE_VOYAGE_MAX_ATTEMPTS: "4",
+      NATIVE_VOYAGE_RETRY_BACKOFF_BASE_MS: "500",
+      NATIVE_VOYAGE_RETRY_BACKOFF_MAX_MS: "10000",
+    };
+    const google = {
+      NATIVE_GOOGLE_SHOPPING_MODE: "dry-run",
+      NATIVE_GOOGLE_SHOPPING_MAINTENANCE_BATCH_SIZE: "100",
+      NATIVE_GOOGLE_SHOPPING_REFRESH_WINDOW_DAYS: "25",
+      NATIVE_GOOGLE_SHOPPING_DIAGNOSTICS_BATCH_SIZE: "200",
+    };
+    expect(environment(EMBEDDING, both)).toEqual(voyage);
+    expect(() => environment(EMBEDDING, { googleShopping: GOOGLE_SHOPPING })).toThrow("refused");
+    expect(() => environment(EMBEDDING, { voyage: { ...VOYAGE, apiKey: "" } })).toThrow("refused");
+    for (const name of [MAINTENANCE, DIAGNOSTICS] as const) {
+      expect(environment(name, both)).toEqual(google);
+      expect(environment(name, { googleShopping: { ...GOOGLE_SHOPPING, mode: "live" } })).toEqual({
+        ...google,
+        NATIVE_GOOGLE_SHOPPING_MODE: "live",
+      });
+      expect(() => environment(name, { voyage: VOYAGE })).toThrow("refused");
+      expect(() => environment(name, { googleShopping: { ...GOOGLE_SHOPPING, refreshWindowDays: 0 } })).toThrow(
+        "refused",
+      );
+    }
+    expect(environment(RESTORES, both)).toEqual({});
+    // The names the host reads them by, in this order.
+    const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
+    const names = (constant: string) =>
+      [
+        ...new RegExp(`pub const ${constant} = &?\\[([^\\]]*)\\];`, "u").exec(registry)![1]!.matchAll(/"([^"]+)"/gu),
+      ].map((match) => match[1]);
+    expect(names("VOYAGE: \\[&str; 7\\]")).toEqual(Object.keys(voyage));
+    expect(names("GOOGLE_SHOPPING: \\[&str; 4\\]")).toEqual(Object.keys(google));
+    const flagged = (flag: string) => Object.entries(NATIVE_JOBS).flatMap(([name, job]) => (flag in job ? [name] : []));
+    expect(registry).toContain(`pub const EMBEDDING: &str = "${EMBEDDING}";`);
+    expect(flagged("asksVoyage")).toEqual([EMBEDDING]);
+    expect(names("QUEUING: &\\[&str\\]")).toEqual(flagged("queuesForGoogle"));
   });
 
   it("tells the host how to send email with a job that sends notifications, and never without one", () => {
@@ -463,6 +588,38 @@ describe("native scheduled jobs", () => {
     for (const apiKey of ["", "a key", "a:key", "key\n", "k\u00e9y"]) expect(valid({ apiKey }), apiKey).toBe(false);
   });
 
+  it("knows a Voyage account the host would refuse before it is given one", () => {
+    const valid = (changes: Partial<NativeVoyageAccount>) => validNativeVoyageAccount({ ...VOYAGE, ...changes });
+    expect(valid({})).toBe(true);
+    for (const apiKey of ["", "a key", "key\n", "k\u00e9y"]) expect(valid({ apiKey }), apiKey).toBe(false);
+    for (const model of ["", "a model", "voyage/4", "m".repeat(97)]) expect(valid({ model }), model).toBe(false);
+    for (const setting of [
+      "batchSize",
+      "timeoutMs",
+      "maxAttempts",
+      "retryBackoffBaseMs",
+      "retryBackoffMaxMs",
+    ] as const) {
+      expect(valid({ [setting]: 1 }), setting).toBe(true);
+      for (const value of [0, -1, 1.5, Number.NaN, 2 ** 31])
+        expect(valid({ [setting]: value }), `${setting} ${value}`).toBe(false);
+    }
+    // A batch Voyage takes, and a request that ends within a pass.
+    expect([valid({ batchSize: 1_000 }), valid({ batchSize: 1_001 })]).toEqual([true, false]);
+    expect([valid({ timeoutMs: 45_000 }), valid({ timeoutMs: 45_001 })]).toEqual([true, false]);
+  });
+
+  it("knows what the host would not queue for Google before it is told to", () => {
+    const valid = (changes: Partial<NativeGoogleShopping>) =>
+      validNativeGoogleShopping({ ...GOOGLE_SHOPPING, ...changes });
+    for (const mode of ["dry-run", "live"] as const) expect(valid({ mode }), mode).toBe(true);
+    for (const setting of ["maintenanceBatchSize", "refreshWindowDays", "diagnosticsBatchSize"] as const) {
+      for (const value of [0.5, 1, 1e21]) expect(valid({ [setting]: value }), `${setting} ${value}`).toBe(true);
+      for (const value of [0, -1, Number.NaN, Number.POSITIVE_INFINITY])
+        expect(valid({ [setting]: value }), `${setting} ${value}`).toBe(false);
+    }
+  });
+
   it("runs exactly the jobs that are long or wait on another service beside the host's other passes", () => {
     const apart = (Object.keys(NATIVE_JOBS) as NativeJobName[]).filter(nativeJobRunsApart);
     expect(apart.filter((name) => !nativeJobSends(name))).toEqual([
@@ -476,6 +633,7 @@ describe("native scheduled jobs", () => {
       SWEEP,
       PURCHASES,
       VOIDS,
+      EMBEDDING,
       // Up to 50 of a seller's cards a pass.
       REMATCH,
     ]);
@@ -523,17 +681,29 @@ describe("native scheduled jobs", () => {
   });
 
   it("asks a frequent job's own question before it takes the host", () => {
-    const runner = readFileSync(
-      new URL(
-        "../../../bounded-contexts/marketplace/features/reviews/integrations/opportunity-publication/review-opportunity-publication-runner/src/postgres.rs",
-        import.meta.url,
-      ),
-      "utf8",
-    );
     const flat = (text: string | undefined) => text?.replace(/\s+/gu, " ");
-    const pending = flat(/const PENDING: &str = "([^"]+)";/u.exec(runner)?.[1]);
+    const statement = (runner: string, name: string) =>
+      flat(
+        new RegExp(`const ${name}: &str = "([^"]+)";`, "u").exec(
+          readFileSync(
+            new URL(`../../../bounded-contexts/marketplace/features/${runner}/src/postgres.rs`, import.meta.url),
+            "utf8",
+          ),
+        )?.[1],
+      );
+    const pending = statement(
+      "reviews/integrations/opportunity-publication/review-opportunity-publication-runner",
+      "PENDING",
+    );
     expect(pending).toMatch(/ LIMIT \$1$/u);
     expect(NATIVE_JOBS[PUBLICATION].pendingSql).toBe(pending?.replace(/\$1$/u, "1"));
+    const candidate = statement("offers/integrations/managed-work-runner", "CANDIDATE");
+    expect(NATIVE_JOBS["marketplace.managed-offer-work"].pendingSql).toBe(
+      candidate
+        ?.replace(/^SELECT .* FROM /u, "SELECT 1 FROM ")
+        .replace("$1::text::timestamptz", "now()")
+        .replace(/ ORDER BY .* LIMIT /u, " LIMIT "),
+    );
     const claim = flat(
       readFileSync(
         new URL(
@@ -550,6 +720,22 @@ describe("native scheduled jobs", () => {
     // Any other job due this often would hold the admission each time too.
     for (const [name, job] of Object.entries(NATIVE_JOBS))
       if ("intervalMs" in job && job.intervalMs < 60_000) expect(job, name).toHaveProperty("pendingSql");
+  });
+
+  it("asks whether a search text waits exactly as the embedding job selects them", () => {
+    const runner = readFileSync(
+      new URL(
+        "../../../bounded-contexts/discovery/features/search/read-model/embedding-enrichment-runner/src/postgres.rs",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const selected = /const DIRTY: &str = "[^"]+? (WHERE [^"]+?) ORDER BY [^"]+";/u.exec(
+      runner.replace(/\s+/gu, " "),
+    )?.[1];
+    // Its one parameter is the model, as in the job's own statement.
+    expect(selected).toMatch(/ IS DISTINCT FROM \$1\)$/u);
+    expect(NATIVE_JOBS[EMBEDDING].pendingSql).toBe(`SELECT 1 FROM discovery_search_items AS item ${selected} LIMIT 1`);
   });
 
   it("gives the host a job's socket, interval and wake decision with its context, or refuses", () => {
@@ -753,6 +939,19 @@ describe("a native job's runner", () => {
     await other.runner.runOnce();
     expect(target).not.toHaveBeenCalled();
     expect(runs).toBe(3);
+    // One whose question compares rows with a setting asks it with this worker's own.
+    const compared = vi.fn(async () => ({ rows: [] as unknown[] }));
+    const embedding = createNativeJobDispatch(EMBEDDING, {
+      host: { build, databases, jobs: { [EMBEDDING]: { socket, intervalMs: 1_000 } } },
+      control: { query: async () => ({ rows: [] }) } as never,
+      target: { query: compared } as never,
+      pendingParameters: [VOYAGE.model],
+      admission: { pass } as never,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+    await expect(embedding.runner.runOnce()).resolves.toMatchObject({ processed: 0 });
+    expect(compared).toHaveBeenCalledExactlyOnceWith(NATIVE_JOBS[EMBEDDING].pendingSql, [VOYAGE.model]);
+    expect(runs).toBe(3);
   });
 
   it("asks nothing of the host while the job is not due or the host is not admitted", async () => {
@@ -826,7 +1025,10 @@ describe("a job on the native host at boot", () => {
       jobs?: readonly NativeJobSchedule[];
       stripe?: NativeStripeAccount;
       easyPost?: NativeEasyPostAccount;
+      voyage?: NativeVoyageAccount;
+      googleShopping?: NativeGoogleShopping;
       email?: NativeEmail;
+      pools?: Parameters<typeof startDiscoveryCategoryNative>[0]["pools"];
     }>,
   ) => {
     const listed = options.jobs ?? jobs;
@@ -866,7 +1068,10 @@ describe("a job on the native host at boot", () => {
       jobs: listed,
       ...(options.stripe ? { stripe: options.stripe } : {}),
       ...(options.easyPost ? { easyPost: options.easyPost } : {}),
+      ...(options.voyage ? { voyage: options.voyage } : {}),
+      ...(options.googleShopping ? { googleShopping: options.googleShopping } : {}),
       ...(options.email ? { email: options.email } : {}),
+      ...(options.pools ? { pools: options.pools } : {}),
       ...(options.commitWakes === false ? {} : { commitWakes: () => true }),
       launch: {
         spawnProcess: ((_binary: string, _args: string[], spawned: { env: Record<string, string> }) => {
@@ -981,6 +1186,58 @@ describe("a job on the native host at boot", () => {
     }
   });
 
+  it("takes over the job that asks Voyage only beside an account the host accepts, apart from the other passes", async () => {
+    if (process.platform === "win32") return;
+    const both = [...jobs, { name: EMBEDDING, intervalMs: 1_000 }] as const;
+    const waiting = vi.fn(async () => ({ rows: [{}] }));
+    const served = await start({ jobs: both, voyage: VOYAGE, pools: { discovery: { query: waiting } as never } });
+    expect(served.errors).toEqual([]);
+    expect(Object.keys(served.started.jobRunners)).toEqual([RESTORES, EMBEDDING]);
+    expect(served.env).toMatchObject({
+      NATIVE_VOYAGE_API_KEY: VOYAGE.apiKey,
+      NATIVE_VOYAGE_MODEL: VOYAGE.model,
+    });
+    // It asks Discovery's own pool for texts without a vector of the model the host is given.
+    await served.started.jobRunners[EMBEDDING]!.runOnce().catch(() => undefined);
+    expect(waiting).toHaveBeenCalledExactlyOnceWith(NATIVE_JOBS[EMBEDDING].pendingSql, [VOYAGE.model]);
+    // A pass that waits on Voyage holds back no pass of another job, and the other way round.
+    await served.started.jobRunners[RESTORES]!.runOnce().catch(() => undefined);
+    const passes = served.acquired.slice(-2);
+    expect(passes).toEqual([NOTIFICATION_DISPATCH_ADMISSION_LEASE, DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE]);
+    for (const refused of [undefined, { ...VOYAGE, timeoutMs: 45_001 }]) {
+      const { started, env, errors } = await start({ jobs: both, ...(refused ? { voyage: refused } : {}) });
+      expect(Object.keys(started.jobRunners)).toEqual([RESTORES]);
+      expect(Object.keys(env).filter((name) => /VOYAGE|EMBEDDING/u.test(name))).toEqual([]);
+      expect(errors).toEqual(refusal("host", "voyage", EMBEDDING));
+      expect(JSON.stringify(errors)).not.toContain("fixture");
+    }
+  });
+
+  it("takes over the jobs that queue work for Google only when told what to queue", async () => {
+    if (process.platform === "win32") return;
+    const three = [
+      ...jobs,
+      { name: MAINTENANCE, intervalMs: 86_400_000 },
+      { name: DIAGNOSTICS, intervalMs: 86_400_000 },
+    ] as const;
+    const served = await start({ jobs: three, googleShopping: GOOGLE_SHOPPING });
+    expect(served.errors).toEqual([]);
+    expect(Object.keys(served.started.jobRunners)).toEqual([RESTORES, MAINTENANCE, DIAGNOSTICS]);
+    expect(served.env).toMatchObject({ NATIVE_GOOGLE_SHOPPING_MODE: "dry-run" });
+    // They reach no service, so they pass where the other short jobs do.
+    await served.started.jobRunners[MAINTENANCE]!.runOnce().catch(() => undefined);
+    expect(served.acquired.at(-1)).toBe(DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE);
+    for (const refused of [undefined, { ...GOOGLE_SHOPPING, diagnosticsBatchSize: 0 }]) {
+      const { started, env, errors } = await start({ jobs: three, ...(refused ? { googleShopping: refused } : {}) });
+      expect(Object.keys(started.jobRunners)).toEqual([RESTORES]);
+      expect(Object.keys(env).filter((name) => name.includes("GOOGLE"))).toEqual([]);
+      expect(errors).toEqual([
+        ...refusal("host", "google-shopping", MAINTENANCE),
+        ...refusal("host", "google-shopping", DIAGNOSTICS),
+      ]);
+    }
+  });
+
   it("takes over a job that sends notifications only beside a mail account the host accepts", async () => {
     if (process.platform === "win32") return;
     const both = [...jobs, { name: DISPATCHER, intervalMs: 1_000 }] as const;
@@ -998,6 +1255,81 @@ describe("a job on the native host at boot", () => {
       expect(Object.keys(env).filter((name) => /EMAIL|SES_|SETTLEMENT/u.test(name))).toEqual([]);
       expect(errors).toEqual(refusal("host", "email", DISPATCHER));
       expect(JSON.stringify(errors)).not.toContain("fixture");
+    }
+  });
+
+  /** The Discovery jobs this worker schedules under these settings, and what becomes of all three listed for the host. */
+  const handOverDiscovery = async (changes: Partial<RegisteredScheduledRunnerConfig>) => {
+    const settings = { ...DISCOVERY_SETTINGS, ...changes };
+    const input = {
+      services: {
+        discovery: discoveryModule.createServices(
+          { query: async () => ({ rows: [] }), connect: async () => ({}) } as never,
+          createDiscoverySearchHostPorts(settings.discoverySearchEmbeddings),
+        ),
+      },
+      config: { ...settings, googleShoppingDiagnosticsPreviousIssueChunkSize: 100 },
+      controlPlane: {} as never,
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+    };
+    const { workerJobFactories: own } = discoveryModule;
+    const incumbents = [
+      ...own.createDiscoverySearchEmbeddingEnrichmentRunners(input),
+      ...own.createGoogleShoppingScheduledRunners(input),
+    ];
+    const voyage = nativeVoyageAccount(settings.discoverySearchEmbeddings);
+    const googleShopping = nativeGoogleShopping(settings);
+    const { started, env, errors } = await start({
+      jobs: nativeJobSchedules([EMBEDDING, MAINTENANCE, DIAGNOSTICS], {
+        ...settings,
+        workSignalCleanupIntervalMs: 60_000,
+      }),
+      ...(voyage ? { voyage } : {}),
+      ...(googleShopping ? { googleShopping } : {}),
+    });
+    const names = incumbents.map(({ name }) => name);
+    return { incumbents: names, native: Object.keys(started.jobRunners), env: JSON.stringify(env), errors };
+  };
+
+  it("embeds search texts on the host only where this worker would, and gives it no key otherwise", async () => {
+    if (process.platform === "win32") return;
+    const settings = DISCOVERY_SETTINGS.discoverySearchEmbeddings;
+    for (const [changes, embeds] of [
+      [{}, true],
+      [{ rolloutValue: "on" }, true],
+      // The key is set and the job is listed, but the enrichment is switched off.
+      [{ rolloutValue: " Off " }, false],
+      [{ apiKey: null }, false],
+    ] as const) {
+      const { incumbents, native, env, errors } = await handOverDiscovery({
+        discoverySearchEmbeddings: { ...settings, ...changes },
+      });
+      const why = JSON.stringify(changes);
+      expect(incumbents, why).toEqual([...(embeds ? [EMBEDDING] : []), MAINTENANCE, DIAGNOSTICS]);
+      expect(native, why).toEqual(incumbents);
+      expect(env.includes(VOYAGE.apiKey), why).toBe(embeds);
+      expect(errors, why).toEqual(embeds ? [] : refusal("host", "voyage", EMBEDDING));
+    }
+  });
+
+  it("queues work for Google on the host only where this worker would", async () => {
+    if (process.platform === "win32") return;
+    const both = [MAINTENANCE, DIAGNOSTICS] as const;
+    const refusedBoth = both.flatMap((name) => refusal("host", "google-shopping", name));
+    for (const [changes, queued, refusals] of [
+      [{}, both, []],
+      // Both schedules are set and listed, but the merchant sync is off.
+      [{ googleMerchant: { syncEnabled: false, dryRun: true } }, [], refusedBoth],
+      [{ googleMerchant: { syncEnabled: false, dryRun: false } }, [], refusedBoth],
+      [{ googleShoppingMaintenanceIntervalMs: null }, [DIAGNOSTICS], []],
+    ] as const) {
+      const { incumbents, native, env, errors } = await handOverDiscovery(changes);
+      const why = JSON.stringify(changes);
+      expect(incumbents, why).toEqual([EMBEDDING, ...queued]);
+      expect(native, why).toEqual(incumbents);
+      // Without a socket for a job nobody can ask the host for it, so it queues nothing.
+      expect(env.includes("GOOGLE"), why).toBe(queued.length > 0);
+      expect(errors, why).toEqual(refusals);
     }
   });
 
@@ -1040,6 +1372,27 @@ describe("platform-worker native job wiring", () => {
       '...(config.moneyMovement.kind==="stripe"?{stripe:{secretKey:config.moneyMovement.secretKey,',
     );
     expect(flat).toContain('...(config.postage.kind==="easypost"?{easyPost:{apiKey:config.postage.apiKey,');
+    // What Discovery's jobs need is given only where this worker would schedule them.
+    expect(flat).toContain("constnativeJobVoyage=nativeVoyageAccount(config.discoverySearchEmbeddings);");
+    expect(flat).toContain("...(nativeJobVoyage?{voyage:nativeJobVoyage}:{}),");
+    expect(flat).toContain("constnativeJobGoogleShopping=nativeGoogleShopping(config);");
+    expect(flat).toContain("...(nativeJobGoogleShopping?{googleShopping:nativeJobGoogleShopping}:{}),");
+    // The mode is the one this worker's own Google Shopping schedules queue.
+    const own = readFileSync(
+      new URL(
+        "../../../bounded-contexts/discovery/support/runtime-support/google-shopping-worker-jobs.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    ).replace(/\s+/gu, "");
+    expect(own.split('mode:input.googleMerchant.dryRun?"dry-run":"live",').length).toBeGreaterThan(2);
+    for (const dryRun of [true, false])
+      expect(
+        nativeGoogleShopping({
+          ...DISCOVERY_SETTINGS,
+          googleMerchant: { ...DISCOVERY_SETTINGS.googleMerchant, dryRun },
+        }),
+      ).toEqual({ ...GOOGLE_SHOPPING, mode: dryRun ? "dry-run" : "live" });
   });
 
   it("runs a hosted notification dispatcher in its incumbent's place", () => {
