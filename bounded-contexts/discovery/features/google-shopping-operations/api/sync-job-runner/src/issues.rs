@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 
 /// `knownGoogleShoppingIssueCodes`.
-pub(crate) const KNOWN: [&str; 14] = [
+pub const KNOWN: [&str; 14] = [
     "account_disapproved",
     "adult_oriented_content",
     "image_link_pending_crawl",
@@ -27,7 +27,7 @@ pub(crate) const KNOWN: [&str; 14] = [
 const EPOCH: &str = "1970-01-01T00:00:00.000Z";
 
 #[derive(Debug, PartialEq)]
-pub(crate) struct Normalized {
+pub struct Normalized {
     pub status: Status,
     pub destinations: Value,
     /// Those there are now, then those that ended with this look, then those that had.
@@ -39,7 +39,7 @@ pub(crate) struct Normalized {
 }
 
 /// `diagnostics` is the client's, `previous` what the row holds.
-pub(crate) fn normalize(previous: &Value, diagnostics: &Value, observed_at: &str) -> Normalized {
+pub fn normalize(previous: &Value, diagnostics: &Value, observed_at: &str) -> Normalized {
     let mut active: Vec<_> = list(diagnostics.get("issues"))
         .iter()
         .map(|issue| {

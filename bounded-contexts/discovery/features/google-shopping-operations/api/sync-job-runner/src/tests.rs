@@ -1,6 +1,11 @@
 use super::*;
 
 const INCUMBENT: &str = include_str!("../../sync-job.ts");
+const PROJECTION: &str = include_str!("../../feed-row-projection.ts");
+const WORDS: &str = include_str!("../../../../../../../contracts/localization/locales/en.ts");
+#[cfg(feature = "native-postgres")]
+const JOBS: &str =
+    include_str!("../../../../../support/runtime-support/google-shopping-worker-jobs.ts");
 
 fn ids(ids: &[&str]) -> Vec<String> {
     ids.iter().map(ToString::to_string).collect()
@@ -30,6 +35,25 @@ fn maintenance_names_each_listing_once_with_every_reason_for_it() {
 }
 
 #[test]
+fn a_change_keeps_the_reasons_there_are() {
+    let stored = json!([
+        "price",
+        "scheduled-refresh",
+        7,
+        "manual",
+        "stale-cleanup",
+        null
+    ]);
+    assert_eq!(changes(&stored), ["price", "manual"]);
+    assert!(changes(&Value::Null).is_empty());
+    let theirs: String = CHANGES
+        .iter()
+        .map(|reason| format!("      \"{reason}\",\n"))
+        .collect();
+    assert!(PROJECTION.contains(&format!("    [\n{theirs}    ].includes(reason)")));
+}
+
+#[test]
 fn sizes_are_whole_and_bounded_as_the_incumbent_makes_them() {
     for (given, size) in [
         (0.4, 1),
@@ -56,6 +80,7 @@ fn sizes_are_whole_and_bounded_as_the_incumbent_makes_them() {
 #[test]
 fn the_incumbent_still_queues_this() {
     for constant in [
+        format!("const FULL_SYNC_JOB_KIND = \"{FULL}\""),
         format!("const INCREMENTAL_SYNC_JOB_KIND = \"{INCREMENTAL}\""),
         format!("const DIAGNOSTICS_REFRESH_JOB_KIND = \"{DIAGNOSTICS}\""),
         format!("tenantId: \"{TENANT}\""),
@@ -63,21 +88,29 @@ fn the_incumbent_still_queues_this() {
         format!("forAccountId: \"{ACCOUNT}\""),
         format!("reasons: [\"{CLEANUP}\" as const]"),
         format!("reasons: [\"{REFRESH}\" as const]"),
+        format!("message: input.message ?? \"{CHANGES_QUEUED}\""),
         "const MAX_BATCH_SIZE = 500;".into(),
         "const DEFAULT_BATCH_SIZE = 100;".into(),
         "const DEFAULT_REFRESH_WINDOW_DAYS = 25;".into(),
     ] {
         assert!(INCUMBENT.contains(&constant), "{constant}");
     }
-    let words = include_str!("../../../../../../../contracts/localization/locales/en.ts");
     for (key, message) in [
         ("scheduledMaintenanceQueued", MAINTENANCE_QUEUED),
         ("scheduledDiagnosticsQueued", DIAGNOSTICS_QUEUED),
     ] {
-        let key = format!("discovery.googleShoppingOperations.sync.{key}");
-        assert!(INCUMBENT.contains(&format!("t(\"{key}\")")));
-        assert!(words.contains(&format!("\"{key}\": \"{message}\"")));
+        says(key, message);
     }
+}
+
+/// Under this key the incumbent has this message.
+fn says(key: &str, message: &str) {
+    let key = format!("discovery.googleShoppingOperations.sync.{key}");
+    assert!(INCUMBENT.contains(&format!("t(\"{key}\")")), "{key}");
+    assert!(
+        WORDS.contains(&format!("\"{key}\": \"{message}\"")),
+        "{key}"
+    );
 }
 
 #[cfg(feature = "native-postgres")]
@@ -118,10 +151,8 @@ fn the_incumbent_still_reads_and_writes_this_way() {
     assert!(INCUMBENT.contains(&format!("notifyChannel: \"{events}\"")));
     assert!(NOTIFY.contains(&format!("pg_notify('{events}', $1)")));
 
-    let jobs =
-        include_str!("../../../../../support/runtime-support/google-shopping-worker-jobs.ts");
     for schedule in [Maintenance::SCHEDULE, Diagnostics::SCHEDULE] {
-        assert!(jobs.contains(&format!("\"{}\"", schedule.name)));
+        assert!(JOBS.contains(&format!("\"{}\"", schedule.name)));
         // What was read is queued although both reads took all the time they may.
         assert!(
             Duration::from_secs(2 * u64::from(schedule.statement_seconds.get()))

@@ -27,8 +27,7 @@ fn row(sent: Option<&str>) -> Row {
 }
 
 fn step(row: &Row, reasons: &[&str]) -> String {
-    let reasons: Vec<_> = reasons.iter().map(ToString::to_string).collect();
-    match row.step(&reasons) {
+    match row.step(reasons) {
         Step::Leave(outcome) => format!("{outcome:?}"),
         Step::Empty => "Empty".into(),
         Step::Ask(ask) => ask.operation().into(),
@@ -81,6 +80,32 @@ fn a_row_is_sent_taken_back_or_left_as_it_stands() {
         };
         assert_eq!(step(&nothing, &["price"]), "Empty");
     }
+}
+
+#[test]
+fn a_sync_goes_on_after_the_row_or_listing_it_did_last() {
+    let left = |last: Option<&str>| {
+        let rows = ["a", "b", "c", "stranger"].map(|listing| Row {
+            id: format!("row-{listing}"),
+            listing: listing.into(),
+            ..row(None)
+        });
+        left(&["b", "a", "none", "c"], rows.into(), last)
+    };
+    let all = ["row-b", "row-a", "none", "row-c"];
+    for (last, done) in [
+        (None, 0),
+        (Some("row-b"), 1),
+        // It had no row then.
+        (Some("a"), 2),
+        (Some("none"), 3),
+        (Some("row-c"), 4),
+        (Some("row-stranger"), 0),
+    ] {
+        let ids: Vec<_> = left(last).into_iter().map(|row| row.id).collect();
+        assert_eq!(ids, all[done..], "{last:?}");
+    }
+    assert_eq!(step(&left(None)[2], &["price"]), "Excluded");
 }
 
 fn reply(operation: &'static str, response: Value) -> Reply {
@@ -156,6 +181,13 @@ fn a_row_keeps_what_google_made_of_it() {
     assert_eq!(kept, reply("get-processed-product", said));
     assert_eq!(found.destinations, json!([{ "approvedCountries": ["US"] }]));
 
+    // No column takes a U+0000.
+    let odd = json!({ "diagnostics": { "issues": [{ "code": "odd\0" }] } });
+    let Some(Record::Checked(_, found)) = look(Answer::Success(odd)).1 else {
+        panic!("not recorded");
+    };
+    assert_eq!(found.issues[0]["code"], "odd\u{fffd}");
+
     let refused =
         json!({ "error": { "code": "http_500", "message": "", "providerRequestId": null } });
     let code = "google_shopping_diagnostics_exception";
@@ -181,12 +213,12 @@ fn a_reply_is_kept_without_its_bodies_and_in_the_room_there_is() {
     let said = json!({
         "Body": { "offerId": "1" },
         "list": [{ "body": null, "a\0": "b\0" }],
-        "attempts": 1,
+        "numbers": [1.0, 12_345_678_901_234_567_890_u64, 1e-7],
     });
     let kept = json!({
         "Body": "[omitted]",
         "list": [{ "body": "[omitted]", "a\u{fffd}": "b\u{fffd}" }],
-        "attempts": 1,
+        "numbers": [1, 12_345_678_901_234_567_000_u64, 1e-7],
     });
     assert_eq!(safe(&said), kept);
 
@@ -205,7 +237,7 @@ fn a_reply_is_kept_without_its_bodies_and_in_the_room_there_is() {
 
 #[test]
 fn a_job_counts_on_from_what_it_saved() {
-    let mut progress = Progress::of(9);
+    let mut progress = Progress::read(&json!({ "total": 9 }));
     for (row, outcome) in [
         ("row-1", Outcome::Submitted),
         ("row-2", Outcome::Submitted),

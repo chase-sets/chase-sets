@@ -13,6 +13,10 @@ This crate selects nothing. A host runs a job by naming it, and gives both their
 with `keep` before the first pass. The mode is part of what a job is queued with, so a
 host in dry-run mode queues dry runs only.
 
+The crate also holds what a lane decides about one feed row: what to ask Google, what the
+row then keeps and what the job counts (`rows`, `issues` and `progress`). No lane runs
+natively yet, so only the crate's tests use these.
+
 ## Differences from the incumbent
 
 - When another worker takes the lease, or the process dies, before the job is stored,

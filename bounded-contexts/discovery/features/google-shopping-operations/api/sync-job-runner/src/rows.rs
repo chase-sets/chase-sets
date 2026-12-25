@@ -7,16 +7,17 @@ use crate::{
     progress::{Check, Outcome},
 };
 use chase_sets_google_merchant::{Answer, Ask};
+use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 /// Why requests ask for no more than a new price and availability.
 const PATCHED: [&str; 3] = ["price", "availability", "seller-availability"];
-pub(crate) const EMPTY: &str =
-    "Eligible Google Shopping feed row is missing payload or payload hash.";
+pub const EMPTY: &str = "Eligible Google Shopping feed row is missing payload or payload hash.";
 
 /// `GoogleShoppingFeedRowForSync`.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Row {
+pub struct Row {
     pub id: String,
     pub listing: String,
     pub offer: String,
@@ -32,7 +33,7 @@ pub(crate) struct Row {
 
 /// What a row needs.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum Step<'a> {
+pub enum Step<'a> {
     /// Google knows of it what it should.
     Leave(Outcome),
     /// It should be shown, but there is nothing to show.
@@ -43,7 +44,7 @@ pub(crate) enum Step<'a> {
 impl Row {
     /// `classifyGoogleShoppingSyncRow`, and how the row is sent for these reasons. A full
     /// sync has none.
-    pub fn step(&self, reasons: &[String]) -> Step<'_> {
+    pub fn step(&self, reasons: &[&str]) -> Step<'_> {
         let sent = self.sent.as_deref().filter(|hash| !hash.is_empty());
         let known = sent.is_some() && !self.deleted;
         if self.tombstone != "live" || self.eligibility != "eligible" {
@@ -57,10 +58,10 @@ impl Row {
         if self.payload.is_null() || hash.is_none() {
             return Step::Empty;
         }
-        if known && sent == hash && !reasons.iter().any(|reason| reason == REFRESH) {
+        if known && sent == hash && !reasons.contains(&REFRESH) {
             return Step::Leave(Outcome::Skipped);
         }
-        let patched = |reason: &String| PATCHED.contains(&reason.as_str());
+        let patched = |reason| PATCHED.contains(reason);
         Step::Ask(
             if known && !reasons.is_empty() && reasons.iter().all(patched) {
                 Ask::Patch(&self.offer, &self.payload)
@@ -71,9 +72,32 @@ impl Row {
     }
 }
 
+/// The rows a sync of these listings has left after `last`, the row or listing it did
+/// last. A listing without a row goes by its own id, and is excluded as a row is that
+/// Google never had.
+pub fn left(listings: &[&str], rows: Vec<Row>, last: Option<&str>) -> Vec<Row> {
+    let mut rows: HashMap<_, _> = rows
+        .into_iter()
+        .map(|row| (row.listing.clone(), row))
+        .collect();
+    let without = |listing: &str| Row {
+        id: listing.into(),
+        listing: listing.into(),
+        ..Row::default()
+    };
+    let mut rows: Vec<_> = listings
+        .iter()
+        .map(|listing| rows.remove(*listing).unwrap_or_else(|| without(listing)))
+        .collect();
+    let done = rows
+        .iter()
+        .position(|row| last.is_some_and(|last| row.id == last || row.listing == last));
+    rows.split_off(done.map_or(0, |at| at + 1))
+}
+
 /// What is written to a row. A dry run writes nothing.
 #[derive(Debug, PartialEq)]
-pub(crate) enum Record {
+pub enum Record {
     /// Google has the payload.
     Sent(Reply),
     /// Google was told to forget it.
@@ -86,14 +110,14 @@ pub(crate) enum Record {
 
 /// The question, and the client's result.
 #[derive(Debug, PartialEq)]
-pub(crate) struct Reply {
+pub struct Reply {
     pub operation: &'static str,
     pub response: Value,
 }
 
 /// Why Google did not do as asked, in the lengths the row keeps.
 #[derive(Debug, PartialEq)]
-pub(crate) struct Reason {
+pub struct Reason {
     pub code: String,
     pub message: String,
     pub request_id: Option<String>,
@@ -128,7 +152,7 @@ fn reply(operation: &'static str, response: &Value) -> Reply {
 }
 
 /// What a row without a payload gets.
-pub(crate) fn empty() -> Record {
+pub fn empty() -> Record {
     let why = json!({ "classification": { "action": "fail", "reason": "missing-payload" } });
     let operation = Ask::Insert(&Value::Null).operation();
     Record::Failed(
@@ -138,7 +162,7 @@ pub(crate) fn empty() -> Record {
 }
 
 /// What became of a sync's question.
-pub(crate) fn synced(ask: Ask<'_>, answer: Answer) -> (Outcome, Option<Record>) {
+pub fn synced(ask: Ask<'_>, answer: Answer) -> (Outcome, Option<Record>) {
     let deleted = matches!(ask, Ask::Delete(_));
     let done = if deleted {
         Outcome::Deleted
@@ -177,23 +201,18 @@ pub(crate) fn synced(ask: Ask<'_>, answer: Answer) -> (Outcome, Option<Record>) 
 }
 
 /// What became of a question about a row with these issues, asked at this time.
-pub(crate) fn checked(
-    ask: Ask<'_>,
-    answer: Answer,
-    issues: &Value,
-    at: &str,
-) -> (Check, Option<Record>) {
+pub fn checked(ask: Ask<'_>, answer: Answer, issues: &Value, at: &str) -> (Check, Option<Record>) {
     let (reply, reason) = match answer {
         Answer::DryRun => return (Check::Skipped, None),
         Answer::Success(result) => {
-            let found = issues::normalize(issues, &result["diagnostics"], at);
+            let reply = reply(ask.operation(), &result);
+            let found = issues::normalize(issues, &reply.response["diagnostics"], at);
             let check = Check::Checked {
                 status: found.status,
                 unknown: found.unknown,
                 resolved: found.resolved,
             };
-            let record = Record::Checked(reply(ask.operation(), &result), found);
-            return (check, Some(record));
+            return (check, Some(Record::Checked(reply, found)));
         }
         Answer::Failure(result) => (reply(ask.operation(), &result), Reason::of(&result)),
         Answer::Exception(message) => (
@@ -204,10 +223,12 @@ pub(crate) fn checked(
     (Check::Failed, Some(Record::Unchecked(reply, reason)))
 }
 
-/// `safeProviderResponse`, in text that PostgreSQL can hold.
-pub(crate) fn safe(value: &Value) -> Value {
+/// `safeProviderResponse`, in text that PostgreSQL can hold and numbers as `JSON.parse`
+/// reads them.
+pub fn safe(value: &Value) -> Value {
     match value {
         Value::String(text) => storable(text).into(),
+        Value::Number(_) => serde_json::from_str(&js::stringify(value)).unwrap_or_default(),
         Value::Array(items) => items.iter().map(safe).collect(),
         Value::Object(fields) => fields
             .iter()

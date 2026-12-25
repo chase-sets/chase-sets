@@ -1,17 +1,13 @@
-//! Discovery's scheduled Google Shopping jobs. Each looks for the feed rows Google should
-//! be told about again, or asked about, and queues one job for the lanes that do so.
-//! Neither reaches Google itself.
+//! Discovery's Google Shopping work: the scheduled jobs that look for the feed rows Google
+//! should be told about again, or asked about, and what a lane that does so makes of each
+//! row. Only a lane reaches Google, and none runs natively yet.
+pub mod issues;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
-
-#[cfg(test)]
-mod issues;
-#[cfg(test)]
-mod progress;
+pub mod progress;
 #[cfg(test)]
 mod row_tests;
-#[cfg(test)]
-mod rows;
+pub mod rows;
 #[cfg(test)]
 mod tests;
 
@@ -21,17 +17,32 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 /// `GOOGLE_SHOPPING_SYSTEM_CONTEXT`.
-pub(crate) const TENANT: &str = "tnt_discovery";
-pub(crate) const USER: &str = "usr_discovery_google_shopping_system";
-pub(crate) const ACCOUNT: &str = "acc_discovery_google_shopping_system";
+pub const TENANT: &str = "tnt_discovery";
+pub const USER: &str = "usr_discovery_google_shopping_system";
+pub const ACCOUNT: &str = "acc_discovery_google_shopping_system";
 
-pub(crate) const INCREMENTAL: &str = "incremental-sync";
-pub(crate) const DIAGNOSTICS: &str = "diagnostics-refresh";
+pub const FULL: &str = "full-sync";
+pub const INCREMENTAL: &str = "incremental-sync";
+pub const DIAGNOSTICS: &str = "diagnostics-refresh";
 /// Why maintenance names a listing: Google still has it, or will soon forget it.
-pub(crate) const CLEANUP: &str = "stale-cleanup";
-pub(crate) const REFRESH: &str = "scheduled-refresh";
-pub(crate) const MAINTENANCE_QUEUED: &str = "Google Shopping scheduled maintenance sync queued.";
-pub(crate) const DIAGNOSTICS_QUEUED: &str = "Google Shopping scheduled diagnostics refresh queued.";
+pub const CLEANUP: &str = "stale-cleanup";
+pub const REFRESH: &str = "scheduled-refresh";
+/// Why a change to a listing asks for a sync of it (`incrementalReasons`).
+pub const CHANGES: [&str; 10] = [
+    "listing-created",
+    "price",
+    "availability",
+    "visibility",
+    "seller-availability",
+    "catalog",
+    "image",
+    "canonical",
+    "eligibility",
+    "manual",
+];
+pub const MAINTENANCE_QUEUED: &str = "Google Shopping scheduled maintenance sync queued.";
+pub const DIAGNOSTICS_QUEUED: &str = "Google Shopping scheduled diagnostics refresh queued.";
+pub const CHANGES_QUEUED: &str = "Google Shopping incremental sync queued.";
 
 /// What the worker's environment says of both jobs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,13 +97,13 @@ fn window(days: f64) -> Duration {
 pub struct Queued {
     pub(crate) kind: &'static str,
     pub(crate) payload: Value,
-    total: usize,
+    total: u64,
     message: &'static str,
 }
 
 impl Queued {
     /// `googleShoppingSyncProgress` of a job no lane has started.
-    pub(crate) fn progress(&self) -> Value {
+    pub fn progress(&self) -> Value {
         json!({
             "phase": "queued",
             "completed": 0,
@@ -108,7 +119,7 @@ impl Queued {
     }
 
     /// `toDurableJobPublicSnapshot` of its row, the times as `toISOString` writes them.
-    pub(crate) fn snapshot(&self, job: &str, created_at: &str, updated_at: &str) -> Value {
+    pub fn snapshot(&self, job: &str, created_at: &str, updated_at: &str) -> Value {
         json!({
             "jobId": job,
             "jobKind": self.kind,
@@ -126,7 +137,7 @@ impl Queued {
 
 /// `enqueueIncrementalSyncJob`: a sync of these listings, each named once with all the
 /// reasons it was given with, None when there are none.
-pub(crate) fn incremental<'a>(
+pub fn incremental<'a>(
     mode: Mode,
     requests: impl IntoIterator<Item = (&'a str, Vec<&'a str>)>,
     message: &'static str,
@@ -157,14 +168,22 @@ pub(crate) fn incremental<'a>(
             "requestedByUserId": USER,
             "requestedForAccountId": ACCOUNT,
         }),
-        total: listings.len(),
+        total: listings.len() as u64,
         message,
     })
 }
 
+/// The reasons there are for a change, of what was stored for it.
+pub fn changes(stored: &Value) -> Vec<&'static str> {
+    let stored = stored.as_array().into_iter().flatten();
+    stored
+        .filter_map(|reason| CHANGES.into_iter().find(|change| reason == change))
+        .collect()
+}
+
 /// The sync of what maintenance found. Each list names a listing once, but a row that
 /// changed between the two reads is in both.
-pub(crate) fn maintenance(mode: Mode, cleanup: &[String], refresh: &[String]) -> Option<Queued> {
+pub fn maintenance(mode: Mode, cleanup: &[String], refresh: &[String]) -> Option<Queued> {
     let found = [(cleanup, CLEANUP), (refresh, REFRESH)]
         .into_iter()
         .flat_map(|(listings, why)| listings.iter().map(move |id| (id.as_str(), vec![why])));
@@ -173,7 +192,7 @@ pub(crate) fn maintenance(mode: Mode, cleanup: &[String], refresh: &[String]) ->
 
 /// `processScheduledDiagnosticsRefresh`'s job for the rows Google was sent, None when there
 /// are none.
-pub(crate) fn diagnostics(mode: Mode, batch: i64, rows: usize) -> Option<Queued> {
+pub fn diagnostics(mode: Mode, batch: i64, rows: u64) -> Option<Queued> {
     (rows > 0).then(|| Queued {
         kind: DIAGNOSTICS,
         payload: json!({
@@ -188,7 +207,7 @@ pub(crate) fn diagnostics(mode: Mode, batch: i64, rows: usize) -> Option<Queued>
 }
 
 /// The `EventStoreContext` the queued job keeps.
-pub(crate) fn context() -> Value {
+pub fn context() -> Value {
     json!({
         "tenantId": TENANT,
         "audit": { "performedByUserId": USER, "forAccountId": ACCOUNT },
@@ -196,7 +215,7 @@ pub(crate) fn context() -> Value {
 }
 
 /// `emitDurableJobWorkSignal`'s envelope for a job's first event.
-pub(crate) fn notification(job: &str, emitted_at: &str) -> Value {
+pub fn notification(job: &str, emitted_at: &str) -> Value {
     json!({
         "schemaVersion": 1,
         "payloadVersion": 1,

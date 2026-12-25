@@ -3,11 +3,11 @@ use chase_sets_google_merchant::Mode;
 use serde_json::{Value, json};
 
 /// The message of a job that has more rows to do.
-pub(crate) const PROCESSED: &str = "Processed Google Shopping feed row.";
+pub const PROCESSED: &str = "Processed Google Shopping feed row.";
 
 /// What became of a row in a sync.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Outcome {
+pub enum Outcome {
     Submitted,
     Skipped,
     Deleted,
@@ -17,7 +17,7 @@ pub(crate) enum Outcome {
 
 /// `GoogleShoppingFullSyncJobProgress`, but for its phase and message.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Progress {
+pub struct Progress {
     pub completed: u64,
     pub total: u64,
     /// The row it did last, or the listing if that has no row.
@@ -30,13 +30,6 @@ pub(crate) struct Progress {
 }
 
 impl Progress {
-    pub fn of(total: u64) -> Self {
-        Self {
-            total,
-            ..Self::default()
-        }
-    }
-
     pub fn read(saved: &Value) -> Self {
         let count = |name| count(saved, name);
         Self {
@@ -95,7 +88,7 @@ impl Progress {
 
 /// `GoogleShoppingDiagnosticStatus`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Status {
+pub enum Status {
     Approved,
     ApprovedWithIssues,
     Disapproved,
@@ -117,7 +110,7 @@ impl Status {
 
 /// What became of a row Google was asked about (`GoogleShoppingDiagnosticsRowOutcome`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Check {
+pub enum Check {
     Skipped,
     Failed,
     Checked {
@@ -143,7 +136,7 @@ impl Check {
 
 /// `GoogleShoppingDiagnosticsRefreshResult`, but for its mode.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Checks {
+pub struct Checks {
     checked: u64,
     approved: u64,
     disapproved: u64,

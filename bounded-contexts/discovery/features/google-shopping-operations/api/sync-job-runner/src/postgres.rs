@@ -141,7 +141,7 @@ impl Job for Diagnostics {
             .first()
             .and_then(|row| row.try_get(0).ok())
             .ok_or(Error::State)?;
-        let rows = usize::try_from(rows).map_err(|_| Error::State)?;
+        let rows = u64::try_from(rows).map_err(|_| Error::State)?;
         let Settings {
             mode,
             diagnostics_batch,
