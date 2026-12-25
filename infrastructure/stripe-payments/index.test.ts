@@ -3064,6 +3064,7 @@ describe("Stripe payment processor gateway", () => {
 
     it.each([
       ["expired", null, true, "cancelled"],
+      ["expired", "processing", false, "cancelled"],
       ["complete", "processing", false, "authorized"],
       ["complete", "requires_action", false, "authorized"],
       ["complete", "canceled", true, "cancelled"],
