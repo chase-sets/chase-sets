@@ -29,8 +29,8 @@ account with `chase_sets_easypost::keep` before the first pass.
   is therefore never left at `provider-succeeded`, and one the incumbent left there is
   settled like any other.
 - A purchase that could not be settled, or whose label may still appear, goes behind
-  the others, and is tried again after about ten minutes instead of five. The incumbent leaves it first in line, so
-  a hundred of them would hold up every later one.
+  the others, and is tried again after about ten minutes instead of five. The incumbent
+  leaves it first in line, so a hundred of them would hold up every later one.
 - A fact recorded while the refund is asked for does not matter unless the parcel is
   in custody by then. The incumbent refuses any, and settles on its next pass. If the
   parcel is in custody, the void is not recorded: the operation stays pending although
@@ -44,9 +44,9 @@ account with `chase_sets_easypost::keep` before the first pass.
   60 seconds, which restarts the host; the next pass asks the carrier how the refund
   stands before it asks for another. Until it ends, a pass holds back the native
   jobs that run under the same admission, which are the others of this crate, the two
-  postage operation jobs, the notification dispatchers, the channel SKU rematch and
-  Pricing's long jobs, and no projection. What it did not reach is first at the next interval, except that failed
-  returns come after those never tried.
+  postage operation jobs, the notification dispatchers, the channel SKU rematch, the
+  search embedding job and Pricing's long jobs, and no projection. What it did not reach
+  is first at the next interval, except that failed returns come after those never tried.
 
 The support label job differs in these too:
 

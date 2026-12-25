@@ -940,7 +940,12 @@ it.skipIf(!config)(
         );
         await buys("replaced", answered({ ...label("replaced"), providerShipmentId: "eps_unsaid" }), [
           attach("replaced"),
-          { type: "VoidShipmentLabel", postageProviderLabelId: "pl_replaced", refundStatus: "submitted", voidedAt: at(8) },
+          {
+            type: "VoidShipmentLabel",
+            postageProviderLabelId: "pl_replaced",
+            refundStatus: "submitted",
+            voidedAt: at(8),
+          },
           attach("replacing"),
         ]);
         // Labels of shipments that have another, of which the second was given back with the first.
@@ -956,7 +961,7 @@ it.skipIf(!config)(
           ...refund("submitted", "submitted"),
           ...stands("kept", null),
           "eps_kept/refund": { status: 422, body: refusal },
-          "eps_outage": { status: 500, body: refusal },
+          eps_outage: { status: 500, body: refusal },
           ...stands("surplus", "not_applicable"),
           ...stands("unsettled", "submitted"),
         });
