@@ -4693,6 +4693,15 @@
               "if": null,
               "outputReferences": ["steps.artifact.outputs.artifact-digest", "steps.artifact.outputs.artifact-id"],
               "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Close the recovered alert",
+              "uses": "./.github/actions/report-scheduled-workflow-alert",
+              "run": false,
+              "if": "${{ github.event_name == 'schedule' && github.run_attempt == 1 }}",
+              "outputReferences": [],
+              "artifact": null
             }
           ],
           "secretReferences": []
@@ -5684,6 +5693,15 @@
                 "ifNoFilesFound": "error",
                 "runId": null
               }
+            },
+            {
+              "id": null,
+              "name": "Close the recovered alert",
+              "uses": "./.github/actions/report-scheduled-workflow-alert",
+              "run": false,
+              "if": "${{ github.event_name == 'schedule' && github.run_attempt == 1 }}",
+              "outputReferences": [],
+              "artifact": null
             }
           ],
           "secretReferences": []
@@ -7827,6 +7845,15 @@
                 "ifNoFilesFound": "error",
                 "runId": null
               }
+            },
+            {
+              "id": null,
+              "name": "Close the recovered alert",
+              "uses": "./.github/actions/report-scheduled-workflow-alert",
+              "run": false,
+              "if": "${{ github.event_name == 'schedule' && github.run_attempt == 1 }}",
+              "outputReferences": [],
+              "artifact": null
             }
           ],
           "secretReferences": []
@@ -9892,8 +9919,8 @@
         {
           "id": "change-scope",
           "name": "Change Scope",
-          "needs": ["known-failure-guard"],
-          "if": "!cancelled() && ((github.event_name == 'pull_request' && needs['known-failure-guard'].result == 'skipped') ||\n (github.event_name == 'merge_group' && needs['known-failure-guard'].result == 'success'))\n",
+          "needs": [],
+          "if": null,
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": 5,
@@ -10034,8 +10061,8 @@
         {
           "id": "compose-preview-smoke",
           "name": "Compose Boot Smoke",
-          "needs": ["change-scope", "static", "static-source", "typecheck"],
-          "if": "!cancelled() && needs['change-scope'].result == 'success' && needs['change-scope'].outputs.compose_preview_smoke_required == 'true' && (needs['change-scope'].outputs.static_required != 'true' ||\n (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&\n(needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success')\n",
+          "needs": ["change-scope"],
+          "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.compose_preview_smoke_required == 'true'",
           "uses": "./.github/workflows/platform-compose-boot-smoke.yml",
           "runsOn": null,
           "timeoutMinutes": null,
@@ -10664,8 +10691,8 @@
         {
           "id": "docker-image",
           "name": "Docker Image Build",
-          "needs": ["change-scope"],
-          "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.docker_image_required == 'true'",
+          "needs": ["change-scope", "known-failure-guard"],
+          "if": "!cancelled() && (github.event_name == 'pull_request' || needs['known-failure-guard'].result == 'success') && needs['change-scope'].result == 'success' && needs['change-scope'].outputs.docker_image_required == 'true'\n",
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": 25,
@@ -11173,6 +11200,7 @@
             "db-tests",
             "docker-image",
             "e2e-tests",
+            "known-failure-guard",
             "static",
             "static-source",
             "terraform-preview-plan",
@@ -11182,7 +11210,7 @@
             "unit-tests",
             "workflow-lint"
           ],
-          "if": "always() && needs['change-scope'].result == 'success' && needs['change-scope'].outputs.preview_deploy_smoke_required == 'true' && (needs['change-scope'].outputs.static_required != 'true' ||\n (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&\n(needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success') && (needs['change-scope'].outputs.unit_tests_required != 'true' || needs['unit-tests'].result == 'success') && (needs['change-scope'].outputs.db_tests_required != 'true' ||\n needs['db-tests'].result == 'success') &&\n(needs['change-scope'].outputs.e2e_tests_required != 'true' ||\n needs['e2e-tests'].result == 'success') &&\n(needs['change-scope'].outputs.build_required != 'true' ||\n needs.build.result == 'success') &&\n(needs['change-scope'].outputs.docker_image_required != 'true' ||\n needs['docker-image'].result == 'success') &&\n(needs['change-scope'].outputs.workflow_lint_required != 'true' || needs['workflow-lint'].result == 'success') && (needs['change-scope'].outputs.terraform_preview_plan_required != 'true' ||\n (needs['terraform-preview-plan'].result == 'success' &&\n  needs['terraform-staging-plan'].result == 'success' &&\n  needs['terraform-production-plan'].result == 'success'))\n",
+          "if": "always() && (github.event_name == 'pull_request' || needs['known-failure-guard'].result == 'success') && needs['change-scope'].result == 'success' && needs['change-scope'].outputs.preview_deploy_smoke_required == 'true' && (needs['change-scope'].outputs.static_required != 'true' ||\n (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&\n(needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success') && (needs['change-scope'].outputs.unit_tests_required != 'true' || needs['unit-tests'].result == 'success') && (needs['change-scope'].outputs.db_tests_required != 'true' ||\n needs['db-tests'].result == 'success') &&\n(needs['change-scope'].outputs.e2e_tests_required != 'true' ||\n needs['e2e-tests'].result == 'success') &&\n(needs['change-scope'].outputs.build_required != 'true' ||\n needs.build.result == 'success') &&\n(needs['change-scope'].outputs.docker_image_required != 'true' ||\n needs['docker-image'].result == 'success') &&\n(needs['change-scope'].outputs.workflow_lint_required != 'true' || needs['workflow-lint'].result == 'success') && (needs['change-scope'].outputs.terraform_preview_plan_required != 'true' ||\n (needs['terraform-preview-plan'].result == 'success' &&\n  needs['terraform-staging-plan'].result == 'success' &&\n  needs['terraform-production-plan'].result == 'success'))\n",
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": 75,
@@ -13448,6 +13476,15 @@
               "if": "${{ contains(needs.*.result, 'failure') }}",
               "outputReferences": [],
               "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Close the recovered alert",
+              "uses": "./.github/actions/report-scheduled-workflow-alert",
+              "run": false,
+              "if": "${{ github.event.schedule == '17 10 * * *' && github.run_attempt == 1 && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.discover-preview-cleanup.outputs.result != 'warning' }}",
+              "outputReferences": ["needs.discover-preview-cleanup.outputs.result"],
+              "artifact": null
             }
           ],
           "secretReferences": []
@@ -14409,7 +14446,7 @@
           "id": "recover-production-stale-helm-upgrade",
           "name": "Recover Production Stale Helm Upgrade",
           "needs": ["refuse-unconfirmed"],
-          "if": "always() && needs.refuse-unconfirmed.result == 'skipped'",
+          "if": null,
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": 45,
@@ -14525,18 +14562,38 @@
           "id": "refuse-unconfirmed",
           "name": "Refuse Unconfirmed Production Stale Helm Recovery",
           "needs": [],
-          "if": "inputs.confirm != 'recover issue 7504 stale pending upgrade' || inputs.incident_reference != 'https://github.com/chase-sets/chase-sets/issues/7504' || github.ref != 'refs/heads/main'",
+          "if": null,
           "uses": null,
           "runsOn": "ubuntu-latest",
-          "timeoutMinutes": null,
+          "timeoutMinutes": 5,
           "environment": null,
           "permissions": null,
           "strategyKeys": [],
-          "outputs": null,
+          "outputs": {
+            "issue_number": "${{ steps.incident.outputs.issue_number }}",
+            "marker_commit": "${{ steps.incident.outputs.marker_commit }}",
+            "oci_index_digest": "${{ steps.incident.outputs.oci_index_digest }}",
+            "pending_description": "${{ steps.incident.outputs.pending_description }}",
+            "pending_revision": "${{ steps.incident.outputs.pending_revision }}",
+            "pending_status": "${{ steps.incident.outputs.pending_status }}",
+            "platform_digest": "${{ steps.incident.outputs.platform_digest }}",
+            "release_tag": "${{ steps.incident.outputs.release_tag }}",
+            "source_description": "${{ steps.incident.outputs.source_description }}",
+            "source_revision": "${{ steps.incident.outputs.source_revision }}"
+          },
           "steps": [
             {
               "id": null,
-              "name": "Refuse unconfirmed or non-main recovery",
+              "name": null,
+              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+              "run": false,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": "incident",
+              "name": "Admit only the reviewed and confirmed incident",
               "uses": null,
               "run": true,
               "if": null,
@@ -14903,15 +14960,6 @@
             },
             {
               "id": null,
-              "name": null,
-              "uses": "./.github/actions/setup-pnpm-workspace",
-              "run": false,
-              "if": "steps.release_image.outputs.built == 'true'",
-              "outputReferences": ["steps.release_image.outputs.built"],
-              "artifact": null
-            },
-            {
-              "id": null,
               "name": "Boot smoke release image",
               "uses": null,
               "run": true,
@@ -15118,10 +15166,10 @@
             "rollback_observed_digest": "${{ steps.production_rollback.outputs.rollback_observed_digest || '' }}",
             "rollback_observed_tag": "${{ steps.production_rollback.outputs.rollback_observed_tag || '' }}",
             "rollback_reference": "${{ steps.production_rollback.outputs.rollback_reference || '' }}",
-            "rollback_result": "${{ steps.production_rollback.outputs.result || 'not-attempted' }}",
+            "rollback_result": "${{ steps.production_rollback.outputs.result || ((steps.production_rollback.outcome == 'failure' || steps.production_rollback.outcome == 'cancelled') && 'failure' || 'not-attempted') }}",
             "rollback_resulting_revision": "${{ steps.production_rollback.outputs.rollback_resulting_revision || '' }}",
             "rollback_source_revision": "${{ steps.production_rollback.outputs.rollback_source_revision || '' }}",
-            "rollback_target_commit": "${{ steps.production_rollback.outputs.rollback_target_commit || '' }}",
+            "rollback_target_commit": "${{ steps.production_rollback.outputs.rollback_target_commit || ((steps.production_rollback.outcome == 'failure' || steps.production_rollback.outcome == 'cancelled') && steps.rollback_target.outputs.last_known_good_commit || '') }}",
             "root_cause_code": "${{ steps.production_failure_classification.outputs.root_cause_code || 'unknown' }}",
             "root_cause_phase": "${{ steps.production_failure_classification.outputs.phase || 'unknown' }}",
             "root_cause_provider_reason": "${{ steps.production_failure_classification.outputs.provider_reason || 'No provider reason was captured.' }}",
@@ -17866,7 +17914,7 @@
           "if": null,
           "uses": null,
           "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 5,
+          "timeoutMinutes": 130,
           "environment": null,
           "permissions": {
             "actions": "write",
@@ -17902,6 +17950,15 @@
               "run": true,
               "if": "steps.candidate.outputs.admitted == 'true'",
               "outputReferences": ["steps.candidate.outputs.admitted"],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Let a waiting operator run start first",
+              "uses": null,
+              "run": true,
+              "if": "steps.guard.outcome == 'success'",
+              "outputReferences": [],
               "artifact": null
             },
             {
@@ -22040,6 +22097,182 @@
               "uses": "./.github/actions/report-scheduled-workflow-alert",
               "run": false,
               "if": "${{ success() }}",
+              "outputReferences": [],
+              "artifact": null
+            }
+          ],
+          "secretReferences": []
+        }
+      ],
+      "secretReferences": []
+    },
+    {
+      "file": ".github/workflows/release-route-pictures.yml",
+      "name": "Release Route Pictures",
+      "triggers": ["workflow_dispatch", "workflow_run"],
+      "permissions": {},
+      "concurrency": {
+        "cancel-in-progress": false,
+        "group": "release-route-pictures${{ github.event_name == 'workflow_run' && !(github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.display_title == 'Platform Deploy') && format('-{0}', github.run_id) || '' }}"
+      },
+      "jobs": [
+        {
+          "id": "pictures",
+          "name": "Release Route Pictures",
+          "needs": ["released"],
+          "if": "needs.released.outputs.pictured == 'false'",
+          "uses": null,
+          "runsOn": "ubuntu-24.04",
+          "timeoutMinutes": 90,
+          "environment": null,
+          "permissions": {
+            "contents": "read"
+          },
+          "strategyKeys": [],
+          "outputs": null,
+          "steps": [
+            {
+              "id": null,
+              "name": null,
+              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+              "run": false,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": "source",
+              "name": "Read the commit being pictured",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": null,
+              "uses": "./.github/actions/setup-pnpm-workspace",
+              "run": false,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Export the pilot's text, tokens and nav",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": null,
+              "uses": "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25",
+              "run": false,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": "browser-cache",
+              "name": "Resolve Playwright Chromium cache",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Restore Playwright Chromium",
+              "uses": "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25",
+              "run": false,
+              "if": null,
+              "outputReferences": ["steps.browser-cache.outputs.key", "steps.browser-cache.outputs.path"],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Install Playwright Chromium",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": ["steps.browser-cache.outputs.path"],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Picture the landing page",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": ["steps.browser-cache.outputs.path"],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Picture the marketplace",
+              "uses": null,
+              "run": true,
+              "if": "${{ !cancelled() && steps.browser-cache.outcome == 'success' }}",
+              "outputReferences": ["steps.browser-cache.outputs.path"],
+              "artifact": null
+            },
+            {
+              "id": "complete",
+              "name": "Check that every page and state was pictured",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": ["steps.source.outputs.commit"],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Keep the pictures",
+              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+              "run": false,
+              "if": "${{ !cancelled() }}",
+              "outputReferences": ["steps.source.outputs.commit"],
+              "artifact": {
+                "direction": "upload",
+                "action": "actions/upload-artifact",
+                "name": "route-pictures-${{ steps.source.outputs.commit }}${{ steps.complete.outcome != 'success' && format('-incomplete-{0}', github.run_attempt) || '' }}",
+                "path": "artifacts/corten-pilot/routes",
+                "ifNoFilesFound": "warn",
+                "runId": null
+              }
+            }
+          ],
+          "secretReferences": []
+        },
+        {
+          "id": "released",
+          "name": "Find the Released Commit",
+          "needs": [],
+          "if": "github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.display_title == 'Platform Deploy')",
+          "uses": null,
+          "runsOn": "ubuntu-24.04",
+          "timeoutMinutes": 5,
+          "environment": null,
+          "permissions": {
+            "actions": "read",
+            "contents": "read"
+          },
+          "strategyKeys": [],
+          "outputs": {
+            "pictured": "${{ steps.release.outputs.pictured }}"
+          },
+          "steps": [
+            {
+              "id": "release",
+              "name": "Read the released commit and whether its pictures are kept",
+              "uses": null,
+              "run": true,
+              "if": null,
               "outputReferences": [],
               "artifact": null
             }

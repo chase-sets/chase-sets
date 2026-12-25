@@ -29,7 +29,7 @@ export function sellerOverlayFixturePlan(scope: SellerOverlayFixtureScope): Fixt
   const queries: FixtureSelect[] = [
     reference,
     { digest: "969ec8ba9d0926286747adf93136a2b4a2f3c98c7da477b5eb756bbbca9410e5", params: item, offerRows: true },
-    { digest: "3ba77ad5d307ec72a9a44371eadf2bfd9e8717df88b7696c5e1add0a19e7bc37", params: item },
+    { digest: "0ee7cbe635c4058b4e60cc9bfc373b16cf4dba4764490b761f1b48ac9d4efd65", params: item },
     { digest: "c2750b558fcf2562d541c4592a599e11d87a30c4327a8ab8b1f193e26d54a2d7", params: [scope.actor.accountId] },
   ];
   if (scope.selectedListingId) {

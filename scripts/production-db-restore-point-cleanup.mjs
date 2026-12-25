@@ -11,6 +11,8 @@ const execFile = promisify(execFileCallback);
 export const PRODUCTION_DB_RESTORE_POINT_CLEANUP_VERSION = "production-db-restore-point-cleanup/v1";
 export const DEFAULT_RESTORE_POINT_PREFIX = "cs-prod-rp-";
 export const DEFAULT_MIN_AGE_HOURS = 6;
+// Ends the name of the fork that a release requests when its first request left no fork behind.
+export const SECOND_RESTORE_POINT_SUFFIX = "-r2";
 
 export function parseProductionDbRestorePointCleanupArgs(argv, env = process.env) {
   return {
@@ -138,6 +140,13 @@ export function parseDoctlDatabaseListOutput(stdout) {
 
 export function selectRestorePointCleanupCandidates(clusters, options) {
   const holds = new Set(options.holdNames ?? []);
+  const isOld = (cluster) => {
+    const createdAt = Date.parse(cluster.createdAt);
+    return Number.isFinite(createdAt) && createdAt <= options.cutoff.getTime();
+  };
+  // A listed second fork is what stops a release from reusing the first one, so it stays until the first is old too.
+  const marksRecentFirstFork = (cluster) =>
+    clusters.some((other) => `${other.name}${SECOND_RESTORE_POINT_SUFFIX}` === cluster.name && !isOld(other));
   return clusters.filter((cluster) => {
     if (!cluster.name.startsWith(options.prefix)) {
       return false;
@@ -145,8 +154,7 @@ export function selectRestorePointCleanupCandidates(clusters, options) {
     if (holds.has(cluster.name) || holds.has(cluster.id)) {
       return false;
     }
-    const createdAt = Date.parse(cluster.createdAt);
-    return Number.isFinite(createdAt) && createdAt <= options.cutoff.getTime();
+    return isOld(cluster) && !marksRecentFirstFork(cluster);
   });
 }
 

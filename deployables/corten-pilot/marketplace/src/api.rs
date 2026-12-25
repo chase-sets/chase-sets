@@ -8819,6 +8819,9 @@ pub struct BlockedPayout {
 pub struct PayoutAvailability {
     pub can_request: bool,
     pub unavailable_reasons: Vec<String>,
+    /// When the pause after a failed payout ends (ISO 8601, UTC), while `recent-payout-failure` is
+    /// among the reasons.
+    pub paused_until: Option<String>,
 }
 
 /// Whether the account can be paid out (`SettlementPayoutReadinessRow`), the fields the money and
@@ -9351,7 +9354,7 @@ pub struct PaymentMethod {
     /// `ready`, `setup-required` or `removed`.
     pub readiness: String,
     pub is_default: bool,
-    pub updated_at: String,
+    pub created_at: String,
 }
 
 /// A setup session for a new payment method (`savedCheckoutSetupSessionSnapshot`): Stripe's
