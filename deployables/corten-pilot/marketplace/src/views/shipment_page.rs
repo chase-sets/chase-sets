@@ -317,10 +317,11 @@ pub fn ShipmentPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, screen: &
                     if manages && next == Some(ShipmentAction::BuyLabel) {
                         <BuyLabel t={t} p={p} viewer={viewer} screen={screen} />
                     }
-                    <Inside t={t} s={s} />
+                    // What went wrong is what the reader came for, so it is above what the package holds.
                     if !s.exceptions.is_empty() {
                         <Problems t={t} s={s} />
                     }
+                    <Inside t={t} p={p} s={s} />
                 </div>
                 <div class={Column}>
                     if seller {
@@ -494,30 +495,60 @@ fn LabelNews<'a>(p: Pilot, s: &'a ShipmentDetail) -> impl Render {
                 }
             </Alert>
         }
+        for status in s.postage_label_operations.iter().filter_map(|o| unused_label(p, o)) {
+            <Alert variant={AlertVariant::Neutral} emphasis={AlertEmphasis::Outline}>
+                <strong>{p.shipment_unused_label_title()}</strong>
+                <p>{status}</p>
+                <p>{p.shipment_unused_label_cost()}</p>
+            </Alert>
+        }
     }
 }
 
-/// What the package holds.
+/// What becomes of a label that was bought for the shipment but never used, because it had been
+/// cancelled or had another label by then. None for any other operation, and for a label it did use.
+fn unused_label(p: Pilot, operation: &PostageOperation) -> Option<&'static str> {
+    if operation.operation_kind != "orphan-label-void" {
+        return None;
+    }
+    match operation.refund_status.as_deref() {
+        Some("submitted") => Some(p.shipment_unused_label_submitted()),
+        Some("refunded") => Some(p.shipment_unused_label_refunded()),
+        Some("rejected") => Some(p.shipment_unused_label_rejected()),
+        _ if operation.closed_reason.as_deref() == Some("postage-account-changed") => {
+            Some(p.shipment_unused_label_account_changed())
+        }
+        _ if operation.status == "failed-safe" => None,
+        _ => Some(p.shipment_unused_label_asking()),
+    }
+}
+
+/// What the package holds. Each line leads with how many, where the hand that packs it looks first;
+/// more than one is marked, since that is the count that gets missed.
 #[component(css = ShipmentPage)]
-fn Inside<'a>(t: ShipmentsMsg, s: &'a ShipmentDetail) -> impl Render {
+fn Inside<'a>(t: ShipmentsMsg, p: Pilot, s: &'a ShipmentDetail) -> impl Render {
     html! {
         <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="shipment-lines">
             <h2 id="shipment-lines" class={PartTitle}>{t.detail_lines()}</h2>
-            <ul class={Lines}>
+            <ul class={(Lines, Packed)}>
                 for line in &s.lines {
                     <li>
-                        <p class={Strong}>{&line.item_title}</p>
-                        if let Some(subtitle) = &line.item_subtitle {
-                            <p class={Muted}>{subtitle}</p>
-                        }
-                        if line.product_summary.is_some() {
-                            <ul class={Chips}>
-                                for option in &options(line.product_summary.as_deref()) {
-                                    <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Outline }}>{option}</li>
-                                }
-                            </ul>
-                        }
-                        <p class={Muted}>{t.detail_quantity()}{line.quantity}</p>
+                        <p class={Count} data-many={(line.quantity > 1).then_some("")}>{p.shipment_line_count(line.quantity)}</p>
+                        <div class={What}>
+                            <p class={Strong}>{&line.item_title}</p>
+                            if let Some(subtitle) = &line.item_subtitle {
+                                <p class={Muted}>{subtitle}</p>
+                            }
+                            if line.product_summary.is_some() {
+                                <ul class={Chips}>
+                                    for option in &options(line.product_summary.as_deref()) {
+                                        <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                            {option}
+                                        </li>
+                                    }
+                                </ul>
+                            }
+                        </div>
                     </li>
                 }
             </ul>

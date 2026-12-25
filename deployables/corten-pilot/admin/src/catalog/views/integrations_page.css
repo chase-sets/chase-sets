@@ -174,10 +174,15 @@
   display: grid;
   gap: var(--space-1);
 }
-/* Inside a stacked row's cell the list is one column. */
+/* Inside a row's cell the list is one column, and no wider than the cell once the row stacks. */
 td .pairs {
   grid-template-columns: minmax(0, 1fr);
   min-inline-size: 12rem;
+}
+@media (width < 48rem) {
+  td .pairs {
+    min-inline-size: 0;
+  }
 }
 .cell-text {
   display: grid;

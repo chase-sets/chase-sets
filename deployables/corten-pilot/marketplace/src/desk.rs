@@ -147,7 +147,7 @@ pub(crate) async fn page(
         &screen,
         html! {
             <Layout req={req} viewer={Some(&viewer)} title={t.title()} head={head}>
-                <views::DeskPage t={t} m={req.t()} screen={shown} />
+                <views::DeskPage t={t} m={req.t()} p={req.t()} screen={shown} />
             </Layout>
         },
     )

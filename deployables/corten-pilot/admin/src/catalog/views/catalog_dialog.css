@@ -7,6 +7,10 @@
   color: var(--color-text);
   box-shadow: var(--shadow-overlay);
 }
+/* What a bulk change would do, or did, is a table: it takes the room its columns need. */
+.dialog:has(table) {
+  width: min(60rem, calc(100vw - 2rem));
+}
 .dialog::backdrop {
   background: var(--color-overlay);
 }
@@ -145,26 +149,6 @@
   white-space: nowrap;
   border: 0;
 }
-.small {
-  min-height: 2rem;
-  padding: 0 var(--space-3);
-  font-size: 0.875rem;
-}
-.secondary {
-  background: var(--color-secondary);
-  color: var(--color-secondary-foreground);
-  border-color: var(--color-border-strong);
-}
-.danger {
-  background: var(--color-danger);
-  border-color: var(--color-danger);
-  color: var(--color-danger-contrast);
-}
-@media (hover: hover) {
-  .danger:hover:not(:disabled) {
-    background: var(--color-danger-hover);
-  }
-}
 .toasts {
   position: fixed;
   inset-block-end: var(--space-5);
@@ -189,11 +173,4 @@
   border-color: var(--color-danger);
   background: var(--color-danger-soft);
   color: var(--color-danger);
-}
-
-/* Below the wide breakpoint, a 44px touch target, as admin-web's controls are; wider, the compact size stays. */
-@media not (--wide) {
-  .small {
-    min-height: var(--control-height-sm);
-  }
 }

@@ -136,7 +136,9 @@ describe("Privacy Policy candidate", () => {
   it("cites only product-truth references that resolve to real source lines", () => {
     for (const section of privacyPolicyArtifact.sections) {
       for (const reference of section.reviewManifest.productTruthRefs) {
-        if (!/:\d+(-\d+)?$/.test(reference) && !reference.startsWith("deployables/corten-pilot/")) continue;
+        // Issue comment links also carry a '#'; only repository paths are cited source.
+        const named = /^[^:]+#/.test(reference) || reference.startsWith("deployables/corten-pilot/");
+        if (!named && !/:\d+(-\d+)?$/.test(reference)) continue;
         const slice = readCitedSourceSlice(repoRoot, reference);
         expect(slice.error, `${section.id} -> ${reference}`).toBeUndefined();
       }
@@ -430,21 +432,42 @@ describe(
     });
 
     it("adjacent-ref control: swapping one evidence ref for a resolving adjacent range fails as stale evidence", () => {
-      const adjacent = "bounded-contexts/checkout/support/request-support/guest-checkout.ts:26-32";
+      const cited = "bounded-contexts/checkout/support/request-support/guest-checkout.ts#cart-set";
+      const { relativePath, start, end } = readCitedSourceSlice(repoRoot, cited);
+      const adjacent = `${relativePath}:${start! - 7}-${end! - 7}`;
       expect(readCitedSourceSlice(repoRoot, adjacent).error).toBeUndefined();
       const mutantBindings = privacyProductTruthBindings.map((binding) =>
         binding.factId === "cookie-anonymous-cart"
           ? {
               ...binding,
-              evidenceRefs: binding.evidenceRefs.map((ref) =>
-                ref === "bounded-contexts/checkout/support/request-support/guest-checkout.ts:33-39" ? adjacent : ref,
-              ),
+              evidenceRefs: binding.evidenceRefs.map((ref) => (ref === cited ? adjacent : ref)),
             }
           : binding,
       );
       expectSoleViolation(
         evaluate(privacyPolicyArtifact, mutantBindings),
         /stale evidence on binding 'cookie-anonymous-cart'/,
+      );
+    });
+
+    it("derived-ref controls: a named ref that resolves elsewhere, or not at all, fails its own binding", () => {
+      const cited = "deployables/platform-api/src/main.ts#google-provider";
+      const evaluateReading = (read: typeof readCitedSource) =>
+        evaluatePrivacyProductTruthBindings({
+          inventory,
+          artifact: privacyPolicyArtifact,
+          readCitedSource: (ref) => (ref === cited ? read(ref) : readCitedSource(ref)),
+        });
+      expectSoleViolation(
+        evaluateReading((ref) => {
+          const slice = readCitedSource(ref);
+          return { ...slice, end: slice.end! + 1 };
+        }),
+        /stale evidence on binding 'social-provider-google'/,
+      );
+      expectSoleViolation(
+        evaluateReading((ref) => ({ ref, error: "missing token" })),
+        /derived evidence '.*#google-provider' for binding 'social-provider-google' does not resolve: missing token\./,
       );
     });
 
@@ -532,10 +555,9 @@ describe(
       }
     });
 
-    it("pilot evaluation fails closed without a cited-source reader", () => {
+    it("evaluation fails closed for every binding without a cited-source reader", () => {
       const violations = evaluatePrivacyProductTruthBindings({ inventory, artifact: privacyPolicyArtifact });
-      expect(violations).toHaveLength(privacyPilotEvidencedFacts.length + 1);
-      expect(violations.some((violation) => violation.includes("'cookie-color-mode'"))).toBe(true);
+      expect(violations).toHaveLength(privacyProductTruthBindings.length);
       for (const violation of violations)
         expect(violation).toMatch(/cannot be checked without a cited-source reader\./);
     });

@@ -239,7 +239,7 @@ describeWithMarketplaceSeedDatabase("payments real money feed coverage", () => {
         { staleBefore: "2026-10-04T11:00:00.000Z" },
         context,
       ),
-    ).toEqual({ checked: 1, attached: 1, failed: 0, problems: [] });
+    ).toEqual({ checked: 1, attached: 1, failed: 0, voided: 0, refused: 0, problems: [] });
     expect(recover).toHaveBeenCalledExactlyOnceWith({ idempotencyKey: operationKey });
     await proveFeed("reconcileStaleReturnLabelPurchases", "fulfillment", beforeRecovery);
     expect(

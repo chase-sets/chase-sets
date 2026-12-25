@@ -8,6 +8,7 @@ import { renderPublicPolicyPublicationContracts } from "./compile-policy-publica
 import { computePrivacyCitedSourceDigest, readCitedSourceSlice } from "./privacy-product-truth-inventory.mjs";
 import {
   colorModeWriters,
+  privacyDerivedEvidence,
   privacyPilotEvidencedFacts,
   privacyProductTruthBindings,
 } from "../domain/privacy-policy-product-truth";
@@ -191,17 +192,28 @@ function withPublishedSellerArtifact(
   );
 }
 
-describe("named pilot privacy evidence", () => {
+describe("named privacy evidence", () => {
   const app = resolve(repoRoot, "deployables/corten-pilot/marketplace/src/app.rs");
   const original = readFileSync(app, "utf8");
   const registration = ".pwa(pwa())";
+  const authHttp = resolve(repoRoot, "bounded-contexts/auth/support/auth-support/http.ts");
+  const authSource = readFileSync(authHttp, "utf8");
+  const sessionWrite = "appendCookie(headers, AUTH_SESSION_COOKIE_NAME, sessionToken, {";
 
-  it("keeps the entire publication current when only pilot line positions change", () => {
-    const evidence = [...privacyPilotEvidencedFacts.flatMap((fact) => fact.evidence), ...colorModeWriters];
+  it("keeps the entire publication current when only the positions of cited lines change", () => {
+    const evidence = [
+      ...[...privacyPilotEvidencedFacts, ...privacyDerivedEvidence].flatMap((fact) => fact.evidence),
+      ...colorModeWriters,
+    ];
     const files = new Set(evidence.map(({ ref }) => resolve(repoRoot, ref.split("#")[0])));
     const moved = [...files].map((path) => ({ path, content: "// moved\r\n\r\n" + readFileSync(path, "utf8") }));
     const result = runCompilerCheck(...moved);
     expect(result.status, result.stderr).toBe(0);
+  });
+
+  it("cites no product-truth binding by line number", () => {
+    const refs = privacyProductTruthBindings.flatMap((binding) => binding.evidenceRefs);
+    expect(refs.filter((ref) => !/^[^#:]+#[a-z][a-z0-9-]*$/.test(ref))).toEqual([]);
   });
 
   it("retains the payout policy's preceding lines and each site's full network-only list", () => {
@@ -232,11 +244,13 @@ describe("named pilot privacy evidence", () => {
   });
 
   it.each([
-    ["missing token", original.replace(registration, "")],
-    ["ambiguous token", original.replace(registration, registration.repeat(2))],
-    ["outside the file", "stripe_connect(p)\n" + original.replace("stripe_connect(p)", "")],
-  ])("refuses %s rather than guessing a location", (reason, content) => {
-    const result = runCompilerCheck({ path: app, content });
+    ["a pilot", "missing token", app, original.replace(registration, "")],
+    ["a pilot", "ambiguous token", app, original.replace(registration, registration.repeat(2))],
+    ["a pilot", "outside the file", app, "stripe_connect(p)\n" + original.replace("stripe_connect(p)", "")],
+    ["a derived", "missing token", authHttp, authSource.replace(sessionWrite, "")],
+    ["a derived", "ambiguous token", authHttp, authSource.replace(sessionWrite, sessionWrite.repeat(2))],
+  ])("refuses %s ref with %s rather than guessing a location", (_kind, reason, path, content) => {
+    const result = runCompilerCheck({ path, content });
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain(reason);
   });

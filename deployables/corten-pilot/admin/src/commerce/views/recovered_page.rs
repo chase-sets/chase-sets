@@ -6,7 +6,13 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
+use platform::{
+    buttons::primary,
+    ui::{
+        badge::BadgeTone,
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
+};
 
 use crate::{
     commerce::{
@@ -14,18 +20,19 @@ use crate::{
         usd,
     },
     text::{Com, Pilot},
+    views::toned,
 };
 
 /// A status's pill, toned as admin-web's `statusTone` tones it.
-#[component(css = RecoveredPage)]
+#[component]
 fn Status<'a>(status: &'a str) -> impl Render {
     let tone = match status {
-        "sellable" | "transferred" => Good,
-        "disposed" | "merged" => Neutral,
-        "authenticity-review" | "awaiting-identification" => Warning,
-        _ => Accent,
+        "sellable" | "transferred" => BadgeTone::Success,
+        "disposed" | "merged" => BadgeTone::Neutral,
+        "authenticity-review" | "awaiting-identification" => BadgeTone::Warning,
+        _ => BadgeTone::Info,
     };
-    html! { <span class={(Pill, tone)}>{status}</span> }
+    html! { <span class={toned(tone)}>{status}</span> }
 }
 
 fn when(t: Com, at: &str) -> String {
@@ -52,7 +59,7 @@ fn Figure<'a>(t: Com, label: &'a str, value: String, attention: bool) -> impl Re
             </th>
             <td>
                 <CellLabel>{t.rr_value()}</CellLabel>
-                <span class={(Pill, if attention { Warning } else { Good })}>{value}</span>
+                <span class={toned(if attention { BadgeTone::Warning } else { BadgeTone::Success })}>{value}</span>
             </td>
         </tr>
     }
@@ -245,7 +252,7 @@ pub fn RecoveredPage<'a>(t: Com, p: Pilot, screen: &'a RecoveredScreen) -> impl 
                             value={&form.canonical_recovered_item_id}
                         />
                     </div>
-                    <button type="submit" class={Button}>{t.rr_submit()}</button>
+                    <button type="submit" class={primary()}>{t.rr_submit()}</button>
                 </form>
             </section>
         </div>
