@@ -644,6 +644,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "looker" => actor(&["orders.view"]),
             // The account's shipments, as a buyer and as the seller who sends them.
             "shipper" => actor(&["fulfillment.view", "fulfillment.manage"]),
+            // A seller who prints slips and may open the storage locations their sender comes from.
+            "stock_shipper" => actor(&["fulfillment.view", "fulfillment.manage", "inventory.view"]),
             "pick_support" => actor(&["fulfillment.view", "support.view","support.manage"]),
             "pick_support_view" => actor(&["fulfillment.view", "support.view"]),
             "label_support" => actor(&["fulfillment.view", "fulfillment.manage", "support.view", "support.manage"]),
@@ -32533,6 +32535,12 @@ fn postage_api(action: &str, body: &str) -> Response {
                         2 => package["testLabel"] = json!(true),
                         _ => package["canShip"] = json!(true),
                     }
+                    match number {
+                        3 | 4 => package["shipFromMissing"] = json!("not-set"),
+                        5 => package["shipFromMissing"] = json!("changed"),
+                        6 => package["shipFromMissing"] = json!("unread"),
+                        _ => {}
+                    }
                     package
                 })
                 .collect();
@@ -33384,6 +33392,35 @@ async fn a_label_the_seller_will_not_use_is_given_back_from_its_place_in_the_lis
     assert!(!reader.contains("/void\""), "{reader}");
     let (status, _, _) = pilot.send(post(&to("pkg_1"), "tracker", &form, false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn slips_without_a_sender_say_why_on_the_page_and_never_on_the_slip() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/shipments/postage/documents?batch=123e4567-e89b-42d3-a456-426614174555";
+    let (status, _, page) = pilot.send(get(uri, Some("stock_shipper"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let shown = text(&page);
+    let slips = shown.rfind("Print packing slips").expect("the Print button");
+    for said in [
+        "2 packing slips have no “Ship from” because we don’t have a full name and address for their storage locations.",
+        "1 packing slip has no “Ship from” because we can’t tell which address its label uses. This can happen when you change the address after you confirm a batch.",
+        "We couldn’t load the “Ship from” address for every packing slip. Refresh this page before you print them.",
+    ] {
+        assert_eq!(shown.matches(said).count(), 1, "{said}: {shown}");
+        assert!(shown.find(said).unwrap() < slips, "{said}: {shown}");
+    }
+    assert!(!shown[slips..].contains("Ship from"), "{shown}");
+    let link = r#"href="/account/inventory/locations""#;
+    assert!(page.contains(link) && shown.contains("Check your storage locations"), "{page}");
+    // Someone who cannot open the locations is told why, without a link that would refuse them.
+    let (_, _, page) = pilot.send(get(uri, Some("shipper"))).await;
+    assert!(text(&page).contains("2 packing slips have no “Ship from”"), "{page}");
+    assert!(!page.contains(link) && !page.contains("Check your storage locations"), "{page}");
+    // Slips that name their sender, and an API that gives no reason, say nothing.
+    let named = "/account/sales/shipments/postage/documents?batch=123e4567-e89b-42d3-a456-426614174000";
+    let (_, _, page) = pilot.send(get(named, Some("stock_shipper"))).await;
+    assert!(!text(&page).contains("no “Ship from”") && !page.contains("Check your storage locations"), "{page}");
 }
 
 #[tokio::test]

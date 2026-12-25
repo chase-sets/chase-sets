@@ -3664,17 +3664,32 @@ describe("a seller's own shipping preferences and services", () => {
     expect(await sender()).toMatchObject({ line1: "2 Test St" });
   });
 
-  it("names no sender when neither the current nor the recorded address is the label's", async () => {
+  it("names no sender when neither the current nor the recorded address is the label's, and says why", async () => {
     const flow = setup({ combine: true });
     const id = await flow.accept();
     flow.prefer(preferred);
     flow.moved.add("loc_1");
     const { preview } = await flow.buyAll([id]);
-    const sender = async () =>
-      ((await flow.postage.documents(actor, context, preview.attempt)) as PostageDocuments).packages[0]!.shipFrom;
-    expect(await sender()).toMatchObject({ line1: "5 New St" });
+    const slip = async () =>
+      ((await flow.postage.documents(actor, context, preview.attempt)) as PostageDocuments).packages[0]!;
+    const named = await slip();
+    expect(named.shipFrom).toMatchObject({ line1: "5 New St" });
+    expect(named).not.toHaveProperty("shipFromMissing");
     flow.moved.clear();
-    expect(await sender()).toBeNull();
+    expect(await slip()).toMatchObject({ shipFrom: null, shipFromMissing: "changed" });
+    const locate = flow.resolvers.storageLocationShipFromResolver;
+    const location = (await locate("loc_1", seller))!;
+    // Saved before Inventory required a full address, or no longer there.
+    for (const saved of [
+      { ...location, ship_from_address: { ...location.ship_from_address, name: " " } },
+      { ...location, ship_from_address: {} as typeof location.ship_from_address },
+      null,
+    ]) {
+      locate.mockImplementation(async () => saved);
+      expect(await slip()).toMatchObject({ shipFrom: null, shipFromMissing: "not-set" });
+    }
+    locate.mockRejectedValue(new Error("connection lost"));
+    expect(await slip()).toMatchObject({ shipFrom: null, shipFromMissing: "unread" });
   });
 
   it("reads the policy and each stock location once per review, however many orders it holds", async () => {

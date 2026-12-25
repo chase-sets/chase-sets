@@ -259,7 +259,14 @@ export type PackageSlip = Readonly<{
   number: number;
   /** Null when the channel keeps the address and did not give it now. The label shows it. */
   shipTo: DocumentAddress | null;
+  /** The address its label was bought with. Null when that is not known or not complete. */
   shipFrom: DocumentAddress | null;
+  /**
+   * Why `shipFrom` is null. `not-set`: its storage location has no full name and address now.
+   * `changed`: the location has one, but the label's cannot be told, as when it changed since.
+   * `unread`: the storage locations could not be read just now.
+   */
+  shipFromMissing?: "not-set" | "changed" | "unread";
   orders: readonly Readonly<{
     externalOrderReference: string;
     lines: readonly (CardDetails & Readonly<{ quantity: number }>)[];

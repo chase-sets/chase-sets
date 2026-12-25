@@ -656,6 +656,16 @@ function printedSender({ street1, street2, ...sender }: ChannelLabelPlan["reques
   return printed({ ...sender, line1: street1, line2: street2 });
 }
 
+/** Whether an address has all a slip prints. One saved before Inventory required it all may not. */
+function complete(address: Omit<DocumentAddress, "line2"> | null | undefined) {
+  return Boolean(
+    address &&
+    [address.name, address.line1, address.city, address.state, address.postalCode, address.country].every((part) =>
+      part?.trim(),
+    ),
+  );
+}
+
 /** How marking one order shipped on its channel stands, once its package has shipped. */
 function onChannel(
   record: Pick<ChannelFulfillmentRecordSnapshot, "channelFulfillmentRecordId" | "providerKey">,
@@ -2165,7 +2175,7 @@ export function createChannelPostage(deps: Deps) {
         true,
       );
       const sources = deps.sources();
-      const { entries } = await addressed(sources, access, recorded);
+      const { entries, sendersRead } = await addressed(sources, access, recorded);
       const byId = new Map(entries.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
       const recordedById = new Map(recorded.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
       const ordered = recorded.map((entry) => entry.record);
@@ -2187,16 +2197,20 @@ export function createChannelPostage(deps: Deps) {
         const test = bought.providerMode === "test";
         const refused = bought.void === "refused";
         const canVoid = usable && (!bought.void || refused) && purchase !== undefined && refunds(purchase);
+        const sender = await labelSender(
+          sources,
+          pkg,
+          members as ChannelRecordEntry[],
+          pkg.orders.map((order) => recordedById.get(order.recordId)!),
+          frozen.preferences,
+        );
+        const shipFrom = complete(sender) ? sender : null;
+        const located = records.flatMap(({ origins }) => origins).every((origin) => complete(origin.shipFrom));
         const slip: PackageSlip = {
           number: index + 1,
           shipTo: lead.shipTo && printed(lead.shipTo),
-          shipFrom: await labelSender(
-            sources,
-            pkg,
-            members as ChannelRecordEntry[],
-            pkg.orders.map((order) => recordedById.get(order.recordId)!),
-            frozen.preferences,
-          ),
+          shipFrom,
+          ...(shipFrom ? {} : { shipFromMissing: !sendersRead ? "unread" : located ? "changed" : "not-set" }),
           orders: records.map((record) => ({
             externalOrderReference: record.externalOrderReference,
             lines: cards.lines.get(record.channelFulfillmentRecordId) ?? [],
