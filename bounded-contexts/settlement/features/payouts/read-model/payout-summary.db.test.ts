@@ -10,10 +10,12 @@ import { type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as settlementModule } from "../../../index";
 import { buildPayoutSummary } from "./payout-summary";
 import {
+  FAILED_PAYOUT_HOLDS_UNMATCHED_WALLET_MONEY,
   getAccountPayoutRiskSummary,
   listPayouts,
   listPayoutsNeedingReconciliation,
   listPayoutSummaryRows,
+  recordSettlementProviderOperationPending,
 } from "./queries";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -250,6 +252,39 @@ describeDb("settlement payout summary SQL", () => {
        WHERE work_kind = 'payout-reconciliation' AND entity_id = 'paid_this_week'`,
     );
     expect(await pass()).toEqual(["paid_this_week"]);
+  });
+
+  it("stops taking a failed payout for wallet money a review says cannot be matched, and keeps it listed", async () => {
+    const review = (payoutId: string, reason: string) =>
+      recordSettlementProviderOperationPending(pool, {
+        operationKey: `payout:${payoutId}:review:${reason.length}`,
+        providerName: "fake",
+        operationKind: "payout-review-required",
+        accountId: "acct-1",
+        payoutId,
+        idempotencyKey: `payout:${payoutId}:review:${reason.length}`,
+        request: { reason },
+      });
+    await insertPayout("unmatched", "acct-1", "failed", "2026-10-29T01:00:00.000Z");
+    await insertWalletEntry("unmatched", "debit");
+    // The same, with a transfer that was not returned: a pass still has that to do.
+    await insertPayout("unmatched_unreturned", "acct-1", "failed", "2026-10-29T02:00:00.000Z");
+    await insertWalletEntry("unmatched_unreturned", "debit");
+    await insertProviderOperation("unmatched_unreturned", "platform-transfer-create", "succeeded", "tr_unreturned");
+    // Reviewed for another reason: a pass can still return its money.
+    await insertPayout("refused_return", "acct-1", "failed", "2026-10-29T03:00:00.000Z");
+    await insertWalletEntry("refused_return", "debit");
+
+    expect(await pass()).toEqual(["unmatched", "unmatched_unreturned", "refused_return"]);
+
+    await review("unmatched", FAILED_PAYOUT_HOLDS_UNMATCHED_WALLET_MONEY);
+    await review("unmatched_unreturned", FAILED_PAYOUT_HOLDS_UNMATCHED_WALLET_MONEY);
+    await review("refused_return", "The provider did not return a failed payout's transfer.");
+
+    expect(await pass()).toEqual(["unmatched_unreturned", "refused_return"]);
+    // It still needs a person, so the list of payouts needing attention keeps it.
+    const listed = await listPayoutsNeedingReconciliation(pool, { accountId: "acct-1" });
+    expect(listed.map((row) => row.payout_id)).toEqual(["unmatched", "unmatched_unreturned", "refused_return"]);
   });
 
   it("gives the end of the pause after the latest failed payout of the last week", async () => {

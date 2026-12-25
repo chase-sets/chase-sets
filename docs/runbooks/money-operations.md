@@ -766,7 +766,8 @@ ORDER BY created_at;
 | A payout that must not be sent has a transfer on record. | A payout that failed, or whose amount the wallet never took, has a transfer or a bank payout attempt on record that its failure does not explain. The wallet is not credited. | Whether the transfer and a bank payout exist in Stripe. If the bank payout was paid, the seller has the money. If only the transfer exists, it must be reversed there before any wallet correction. |
 | A failed payout has a transfer attempt on record and no provider account to check it against. / The provider could not be asked whether a failed payout's transfer was made. | The wallet is not credited because a transfer may be out. | The transfer group at Stripe. If a transfer exists, reverse it before any wallet correction. |
 | The provider did not return a failed payout's transfer. | The reversal was refused. Each run asks again and credits the wallet once it succeeds. | Why Stripe refuses the reversal (connected account balance). |
-| A closed payout still has a transfer that was not returned. / A failed payout still holds wallet money that could not be matched to its debit. | The payout is closed but its money is not where it should be. | The transfer and its reversals in Stripe against the payout's ledger entries. |
+| A closed payout still has a transfer that was not returned. | The payout is closed and credited, or has no debit a run can match, while a transfer for it is still with the connected account. Runs keep taking it and change nothing. | The transfer and its reversals in Stripe against the payout's ledger entries. |
+| A failed payout still holds wallet money that could not be matched to its debit. | Everything a run can return has been returned and the wallet still shows a debit for the payout, stored under an entry the run does not know (older payouts). Runs stop taking the payout for that money once this is on record; it stays on the list of payouts needing attention. | The payout's ledger entries against what Stripe shows. The correction is a wallet adjustment. |
 | The provider refused a payout that was already sent or has a provider payout on record. | A create was refused although a bank payout is on record. The payout stays open. | The bank payout on record in Stripe. |
 | Provider reports another payout paid for this payout / Provider reports paid for a locally failed payout | Stripe paid something our records closed or tied to another bank payout. | Whether the seller was paid and credited; this is a possible double payment and goes to finance and engineering. |
 
@@ -795,7 +796,7 @@ Replace the first line with `SELECT t.payout_id, p.account_id, p.status, t.provi
 2. On both accounts, look for a payout with metadata `payout_id` equal to the payout.
 3. If a bank payout exists and is paid, the seller has the money: hand the payout to engineering to record it. Do not credit the wallet.
 4. If no bank payout exists on either account, the money is in the first account's Stripe balance and the wallet is still debited. Finance decides between paying it out from that account in Stripe and reversing the transfer; only after a reversal is confirmed may the wallet be corrected.
-5. Record what was done on the review's support case. Nothing in the app moves these payouts by itself.
+5. Record what was done where the team tracks payout reviews. Nothing in the app moves these payouts by itself.
 
 ## Duplicate Webhook
 

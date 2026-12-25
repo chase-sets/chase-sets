@@ -3896,6 +3896,46 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       );
     });
 
+    it("asks for review once when a failed payout the provider has a payout for holds a debit that cannot be matched", async () => {
+      const payoutId = "pyo_generated_ledger_id_sent";
+      const harness = createRelocationHarness({
+        payoutRows: () => [
+          relocationPayoutRow(payoutId, {
+            ...requestedRow,
+            status: "failed",
+            provider_payout_reference: `po_${payoutId}`,
+          }),
+        ],
+        gateway: {
+          ...createFakeMoneyMovementGateway(),
+          retrieveConnectedAccountPayout: async () => ({
+            providerPayoutReference: `po_${payoutId}`,
+            providerStatus: "failed",
+            failureCode: "account_closed",
+            failureMessage: "The bank account was closed.",
+          }),
+        },
+      });
+      await seedAvailableWallet(harness.wallets);
+      await requestWithoutSending(harness, payoutId);
+      await postDebit(harness, payoutId, "led_generated");
+      await failWithoutRefund(harness, payoutId);
+
+      for (let run = 0; run < 2; run += 1) {
+        await expect(
+          harness.payouts.reconcilePayoutsNeedingAttention({ accountId: "acc_seller", limit: 1 }, context),
+        ).resolves.toMatchObject({ checked: 1, reconciled: 0, ignored: 1, errors: [] });
+      }
+
+      const effects = harness.takeEffects(payoutId);
+      expect(sends(effects)).toEqual([]);
+      expect(returns(effects)).toEqual([]);
+      expect(effects.filter((effect) => effect.startsWith("operation payout-review-required"))).toEqual([
+        "operation payout-review-required: A failed payout still holds wallet money that could not be matched to its debit.",
+      ]);
+      expect(walletEffect(harness, payoutId)).toEqual(["debit 12.21"]);
+    });
+
     it("asks the provider instead of refunding when the transfer's outcome is unknown", async () => {
       let payoutRow: Record<string, unknown> | null = null;
       const harness = createRelocationHarness({

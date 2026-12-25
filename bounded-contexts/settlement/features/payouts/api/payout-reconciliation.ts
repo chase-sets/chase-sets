@@ -17,6 +17,7 @@ import {
   subtractMoney,
 } from "../../../support/runtime-support/common";
 import {
+  FAILED_PAYOUT_HOLDS_UNMATCHED_WALLET_MONEY,
   getPayoutByProviderPayoutReference,
   listSettlementProviderOperationsForPayout,
   listSettlementProviderIdempotencyKeys,
@@ -273,6 +274,11 @@ export function createPayoutReconciliation(
           reason: providerPayout.failureMessage,
         });
       }
+      // Everything that could be returned has been, and the wallet still holds money for this payout: a debit stored
+      // under another entry, which a pass cannot match. A person settles it, and passes stop taking it for that.
+      if (!failure.needsReview && (await loadCommittedPayoutFunds(payout.payout_id, payout.account_id)).heldByWallet) {
+        await requireReview(FAILED_PAYOUT_HOLDS_UNMATCHED_WALLET_MONEY);
+      }
       return { received: true, ignored: !failure.changed };
     }
 
@@ -415,10 +421,7 @@ export function createPayoutReconciliation(
       context,
     );
     if (!closed.needsReview && (await loadCommittedPayoutFunds(payout.payout_id, payout.account_id)).heldByWallet) {
-      return requireReview(
-        "A failed payout still holds wallet money that could not be matched to its debit.",
-        closed.payout.provider_transfer_reference,
-      );
+      return requireReview(FAILED_PAYOUT_HOLDS_UNMATCHED_WALLET_MONEY, closed.payout.provider_transfer_reference);
     }
     return { received: true, ignored: !closed.changed };
   }

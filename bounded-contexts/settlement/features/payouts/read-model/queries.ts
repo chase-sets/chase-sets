@@ -259,15 +259,8 @@ export async function getPayoutByProviderOperationReference(
   return result.rows[0] ?? null;
 }
 
-/**
- * A failed payout still needs work while the wallet holds its money, or while a transfer it has on record was not
- * returned to the platform.
- */
-const unsettledFailedPayout = `(
-  status = 'failed'
-  AND (
-    0 < ${payoutWalletHolding}
-    OR (
+/** A transfer the payout has on record was not returned to the platform. */
+const payoutTransferNotReturned = `(
       (
         provider_transfer_reference IS NOT NULL
         OR EXISTS (
@@ -285,7 +278,45 @@ const unsettledFailedPayout = `(
           AND reversal.operation_kind = 'platform-transfer-reversal'
           AND reversal.status = 'succeeded'
       )
+    )`;
+
+/**
+ * A failed payout still needs work while the wallet holds its money, or while a transfer it has on record was not
+ * returned to the platform.
+ */
+const unsettledFailedPayout = `(
+  status = 'failed'
+  AND (
+    0 < ${payoutWalletHolding}
+    OR ${payoutTransferNotReturned}
+  )
+)`;
+
+/**
+ * Why a failed payout is reviewed when the wallet holds money for it that none of its own debits accounts for. A pass
+ * can return nothing more for such a payout, so only a person can settle it.
+ */
+export const FAILED_PAYOUT_HOLDS_UNMATCHED_WALLET_MONEY =
+  "A failed payout still holds wallet money that could not be matched to its debit.";
+
+/**
+ * The failed payouts a pass still has something to do for. Wallet money already under review as unmatched is not
+ * one of them: taking the payout again would ask the provider and read the wallet on every pass for nothing.
+ */
+const failedPayoutAPassCanSettle = `(
+  status = 'failed'
+  AND (
+    (
+      0 < ${payoutWalletHolding}
+      AND NOT EXISTS (
+        SELECT 1
+        FROM settlement_provider_operations review
+        WHERE review.payout_id = settlement_payout_pages.payout_id
+          AND review.operation_kind = 'payout-review-required'
+          AND review.request_json->>'reason' = '${FAILED_PAYOUT_HOLDS_UNMATCHED_WALLET_MONEY}'
+      )
     )
+    OR ${payoutTransferNotReturned}
   )
 )`;
 
@@ -360,7 +391,7 @@ export async function listPayoutsNeedingReconciliation(
              FROM settlement_payout_pages
              WHERE (
                status = 'in-transit'
-               OR ${unsettledFailedPayout}
+               OR ${failedPayoutAPassCanSettle}
                OR (
                  status = 'requested'
                  AND updated_at < NOW() - INTERVAL '15 minutes'
