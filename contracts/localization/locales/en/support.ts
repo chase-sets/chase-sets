@@ -282,10 +282,16 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.supportRequestDetailPage.offer.amount": "Refund amount",
   "support.features.supportRequests.ui.supportRequestDetailPage.offer.accept": "Accept offer",
   "support.features.supportRequests.ui.supportRequestDetailPage.offer.decline": "Decline offer",
+  "support.features.supportRequests.ui.supportRequestDetailPage.offer.acceptAbout":
+    "If you accept, the case is resolved with this outcome.",
+  "support.features.supportRequests.ui.supportRequestDetailPage.offer.declineAbout":
+    "If you decline, the case goes to support for review.",
   "support.features.supportRequests.ui.supportRequestDetailPage.offer.declineSummary":
     "The offer was declined and the case needs support review.",
   "support.features.supportRequests.ui.supportRequestDetailPage.cancel.sectionTitle": "End this case",
   "support.features.supportRequests.ui.supportRequestDetailPage.cancel.title": "Cancel your case",
+  "support.features.supportRequests.ui.supportRequestDetailPage.cancel.about":
+    "This ends the case with no decision, so no refund, return or replacement comes from it.",
   "support.features.supportRequests.ui.supportRequestDetailPage.cancel.reason": "Cancellation reason",
   "support.features.supportRequests.ui.supportRequestDetailPage.cancel.submit": "Cancel case",
   "support.features.supportRequests.ui.supportRequestDetailPage.resolution.title": "Resolution",

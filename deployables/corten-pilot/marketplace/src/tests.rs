@@ -684,6 +684,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // The account's reviews: one who may read and report them, and one who may only read.
             "reviewer" => actor(&["reputation.view", "reputation.manage"]),
             "review_reader" => actor(&["reputation.view"]),
+            // One who may also open the orders the reviews are about, as a buyer and as a seller.
+            "review_seller" => actor(&["reputation.view", "reputation.manage", "orders.view", "listings.view"]),
+            "review_buyer" => actor(&["reputation.view", "orders.view"]),
             // The Seller Desk's repricing: `pricer` may change policies, `price_reader` may only
             // read them (and its halt is engaged).
             "pricer" | "pricer_empty" => actor(&["pricing.view", "pricing.manage"]),
@@ -10110,6 +10113,18 @@ async fn the_settings_show_the_channels_the_page_has_words_for_and_the_accounts_
     );
     assert!(html.contains(r#"action="/account/notifications/product-alerts/pal_2" data-patch><input type="hidden" name="action" value="resume">"#), "{html}");
     assert!(html.contains(r#"href="/items/cat_charizard">View item</a>"#), "{html}");
+    // Delete is the last of an alert's actions and asks first: its form is the dialog's.
+    let asks = r#"command="show-modal" commandfor="delete-alert-dialog-pal_1""#;
+    assert!(html.find(r#"href="/items/cat_charizard">View item</a>"#).unwrap() < html.find(asks).expect(asks), "{html}");
+    let dialog = html.split(r#"<dialog id="delete-alert-dialog-pal_1""#).nth(1).unwrap().split("</dialog>").next().unwrap();
+    assert!(text(dialog).contains("Stop watching Charizard \u{b7} PSA 8?"), "{dialog}");
+    assert!(
+        dialog.contains(
+            r#"action="/account/notifications/product-alerts/pal_1"><input type="hidden" name="action" value="delete">"#
+        ),
+        "{dialog}"
+    );
+    assert_eq!(html.matches(r#"name="action" value="delete""#).count(), 2, "one per alert, each in its dialog: {html}");
     assert!(!html.contains("autofocus"), "only the alerts' section takes focus: {html}");
     let (_, _, html) = pilot.send(get("/account/notifications?view=settings&section=product-alerts", Some("watcher"))).await;
     assert!(html.contains(r#"tabindex="-1" autofocus>Items you watch</h2>"#), "{html}");
@@ -13234,7 +13249,7 @@ async fn the_list_is_where_the_user_is_signed_in_now_and_every_sign_in_is_a_link
     assert!(html.contains("<title>Where you&#39;re signed in"), "{html}");
     assert!(
         shown.contains(
-            "Signed in Oct 28, 2026 This browser Signed in with Password Account Synthetic Shop Signed in until Nov 11, 2099"
+            "Signed in Oct 28, 2026, 5:54 AM UTC This browser Signed in with Password Account Synthetic Shop Signed in until Nov 11, 2099"
         ),
         "{shown}"
     );
@@ -13552,6 +13567,14 @@ async fn the_list_shows_each_grant_and_how_to_connect_an_assistant() {
     );
     assert!(shown.contains("https://old.example Revoked Permissions 3 Spend Can&#39;t pay for anything"), "{shown}");
     assert!(html.contains(r#"href="/account/agents/lpa_one""#) && html.contains(r#"href="/account/agents/lpa_old""#), "{html}");
+    assert_eq!(
+        html.matches(r#"<details class="fold__fold">"#).count(),
+        1,
+        "with an assistant connected, how to connect one is folded, so the ones connected come first: {html}"
+    );
+    let steps = html.find("Paste the connector URL").expect("the steps");
+    let first = html.find(r#"href="/account/agents/lpa_one""#).expect("a grant");
+    assert!(steps < first, "the steps say a new one shows up below: {html}");
 }
 
 #[tokio::test]
@@ -22454,8 +22477,14 @@ async fn the_consent_history_lists_the_users_consents_and_offers_withdraw_on_a_c
     let shown = text(&html);
     assert!(html.contains("<title>Your agreements | Marketplace</title>"), "{html}");
     assert!(shown.contains("Your agreements The policies you agreed to, and when."), "{shown}");
-    assert!(shown.contains("Terms of Service Agreed Agreed on Oct 1, 2026 Version 2026-05-01 Withdraw"), "{shown}");
-    assert!(shown.contains("Seller Agreement Agreed Agreed on Oct 1, 2026 Version 2026-06-01 Withdraw"), "{shown}");
+    assert!(
+        shown.contains("Terms of Service Agreed Agreed on Oct 1, 2026 Version 2026-05-01 Read the current policy Withdraw"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("Seller Agreement Agreed Agreed on Oct 1, 2026 Version 2026-06-01 Read the current policy Withdraw"),
+        "{shown}"
+    );
     assert!(
         shown.contains("Privacy Policy Withdrawn Agreed on Oct 1, 2026 Withdrawn on Oct 5, 2026 Version 2025-01-01"),
         "{shown}"
@@ -23414,6 +23443,7 @@ fn review_item(id: &str, author: &str, subject: &str, role: &str, rating: Option
     json!({ "review_id": id, "order_id": format!("ord_{id}"), "author_account_id": author, "author_display_name": null,
             "subject_account_id": subject, "subject_display_name": null, "author_role": role, "rating": rating,
             "feedback": rating.map(|_| "Fast shipping, card as described."), "status": "active",
+            "submitted_at": "2026-10-09T15:00:00.000Z",
             "revealed_at": rating.map(|_| "2026-10-10T15:00:00.000Z"), "held": false, "withdrawn_by_actor_type": null,
             "reply_feedback": null, "reply_status": null, "scoring_disposition": "included",
             "disposition_reason_code": "normal-completion", "resolution_context": null, "remedy_kind": null })
@@ -23558,8 +23588,8 @@ async fn an_orders_review_form_needs_reputation_manage_and_asks_a_buyer_to_resol
     let (status, _, html) = pilot.send(post(FORM, "reviewer", "rating=2&feedback=meh", false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(text(&html).contains("Resolve this order first?"), "{html}");
-    assert!(html.contains(r#"href="/account/support?orderId=ord_rev""#), "Open an order issue: {html}");
-    // Shown is counted for a buyer who can open an issue, and Open an order issue keeps the draft.
+    assert!(html.contains(r#"href="/account/support?orderId=ord_rev""#), "Report a problem: {html}");
+    // Shown is counted for a buyer who can open an issue, and Report a problem keeps the draft.
     assert!(html.contains(".shown($t,true,true)") && html.contains(r#".resolveFirst($t,"ord_rev")"#), "{html}");
     assert!(html.contains(r#"value="2" checked"#) && html.contains(">meh</textarea>"), "kept: {html}");
     // A problem ticked asks too, and opens its flow.
@@ -23651,7 +23681,7 @@ async fn a_sellers_review_is_sent_as_rated_and_each_state_says_where_the_review_
             false,
         ))
         .await;
-    assert!(text(&html).contains("An order issue can&#39;t be opened"), "{html}");
+    assert!(text(&html).contains("A problem can&#39;t be reported for this order"), "{html}");
     assert!(html.contains(r#"action="/account/purchases/ord_rev/review?resolution=intake-unavailable""#), "{html}");
 }
 
@@ -23778,16 +23808,21 @@ async fn a_review_page_offers_the_reply_only_to_the_account_reviewed_and_links_i
     let (status, _, html) = pilot.send(get(&format!("{REVIEWS}/rev_good"), Some("review_reader"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let words = text(&html);
-    assert!(words.contains("Review from Binder Bob") && words.contains("Bought from you"), "{words}");
+    assert!(words.contains("Review from Binder Bob") && words.contains("Bought from you, reviewed Oct 9, 2026"), "{words}");
     assert!(!words.contains("acc_seller") && !words.contains("acc_buyer"), "no account is shown by its ID: {words}");
-    assert!(html.contains(r#"href="/account/sales/ord_rev_good""#), "the seller's order is a sale: {html}");
+    assert!(!html.contains("/account/sales/ord_rev_good"), "one who may not open the sale is not sent to it: {html}");
+    let (_, _, seller) = pilot.send(get(&format!("{REVIEWS}/rev_good"), Some("review_seller"))).await;
+    assert_eq!(hrefs(&seller, "View order"), ["/account/sales/ord_rev_good"], "the seller's order is a sale: {seller}");
+    // A sale needs listings.view as well, so one with orders.view alone gets no link to it.
+    let (_, _, buyer) = pilot.send(get(&format!("{REVIEWS}/rev_good"), Some("review_buyer"))).await;
+    assert!(hrefs(&buyer, "View order").is_empty(), "{buyer}");
     assert!(html.contains(r#"href="/account/reviews/received?role=seller""#), "back to where it was received: {html}");
     assert!(html.contains("Respond to this review") && html.contains(r#"<textarea id="reply-feedback""#), "{html}");
     assert!(html.contains(r#"name="intent" value="reply""#) && html.contains(r#"name="intent" value="report-review""#), "{html}");
     assert!(html.contains("Community guidelines") && html.contains(r#"href="http://localhost:7753/contact""#), "{html}");
 
-    let (_, _, html) = pilot.send(get(&format!("{REVIEWS}/rev_mine"), Some("review_reader"))).await;
-    assert!(html.contains(r#"href="/account/purchases/ord_rev_mine""#), "the buyer's order is a purchase: {html}");
+    let (_, _, html) = pilot.send(get(&format!("{REVIEWS}/rev_mine"), Some("review_buyer"))).await;
+    assert_eq!(hrefs(&html, "View order"), ["/account/purchases/ord_rev_mine"], "the buyer's order is a purchase: {html}");
     assert!(html.contains(r#"href="/account/reviews/written?role=buyer""#), "{html}");
     assert!(!html.contains("Respond to this review"), "only the account reviewed replies: {html}");
     assert!(!html.contains("report-review-dialog-"), "nobody reports their own review: {html}");
@@ -23941,7 +23976,17 @@ async fn a_review_list_stands_in_for_reviews_it_cannot_show_and_filters_by_role(
     assert_eq!(status, StatusCode::OK, "{html}");
     let words = text(&html);
     assert!(words.contains("Reviews you\u{2019}ve received") && html.contains("Filter by role"), "{html}");
-    assert!(words.contains("Binder Bob Bought from you") && words.contains("A buyer Bought from you"), "{words}");
+    assert!(
+        words.contains("Binder Bob Bought from you, reviewed Oct 9, 2026")
+            && words.contains("A buyer Bought from you, reviewed Oct 9, 2026"),
+        "{words}"
+    );
+    assert!(hrefs(&html, "View order").is_empty(), "no order is linked for one who may not open it: {html}");
+    let (_, _, seller) = pilot.send(get(&format!("{REVIEWS}/received?role=seller"), Some("review_seller"))).await;
+    assert_eq!(hrefs(&seller, "View order"), ["/account/sales/ord_rev_good"], "{seller}");
+    assert!(seller.contains(r#"aria-label="View order with Binder Bob""#), "each order's link says whose: {seller}");
+    let (_, _, written) = pilot.send(get(&format!("{REVIEWS}/written"), Some("review_buyer"))).await;
+    assert_eq!(hrefs(&written, "View order"), ["/account/purchases/ord_rev_mine"], "what it bought is a purchase: {written}");
     assert!(!words.contains("acc_"), "nobody is shown by their account ID: {words}");
     assert!(words.contains("Removed by Chase Sets") && words.contains("are no longer shown."), "{words}");
     assert!(html.contains("This review is paused while support reviews the order."), "held: {html}");
@@ -23962,7 +24007,11 @@ async fn a_review_list_stands_in_for_reviews_it_cannot_show_and_filters_by_role(
     assert!(html.contains("No reviews as a buyer yet"), "{html}");
     let (_, _, html) = pilot.send(get(&format!("{REVIEWS}/written?role=anyone"), Some("review_reader"))).await;
     let words = text(&html);
-    assert!(words.contains("Reviews you\u{2019}ve written") && words.contains("Card Maker You bought from them"), "{words}");
+    assert!(
+        words.contains("Reviews you\u{2019}ve written")
+            && words.contains("Card Maker You bought from them, reviewed Oct 9, 2026"),
+        "{words}"
+    );
     assert!(!html.contains("report-review-dialog-"), "nobody reports their own review: {html}");
 }
 
@@ -24564,7 +24613,9 @@ async fn a_support_case_shows_who_acts_next_and_only_the_viewers_part() {
     assert!(html.contains("You need to act") && html.contains("Waiting on you"), "{html}");
     assert!(!html.contains("Waiting on seller"), "the seller is not told about the seller: {html}");
     assert!(html.contains("Due in ") && html.contains(" days"), "the seller's deadline counts down: {html}");
-    assert!(html.contains("The seller has 48 hours to respond."), "{html}");
+    assert!(!html.contains("The seller has 48 hours to respond."), "what the flow does alone is for who waits: {html}");
+    assert_eq!(hrefs(&html, "Respond to this case"), ["#support-actions-title"], "who acts is sent to what they do: {html}");
+    assert!(html.contains(r#"<h2 id="support-actions-title""#), "{html}");
     assert!(html.contains(r#"<option value="provide-tracking" selected>Provide tracking</option>"#), "{html}");
     assert!(html.contains(r#"<option value="offer-partial-refund">Offer a partial refund</option>"#), "{html}");
     // corten-ui's RequiredWhen requires the amount for a partial refund only (todd-skelton/corten#269).
@@ -24588,14 +24639,23 @@ async fn a_support_case_shows_who_acts_next_and_only_the_viewers_part() {
     let (status, _, html) = pilot.send(get(SUPPORT_CASE, Some("case_buyer"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("Waiting on seller until the deadline"), "{html}");
+    assert!(html.contains("The seller has 48 hours to respond."), "who waits is told what happens by itself: {html}");
+    assert!(!html.contains(r##"href="#support-actions-title""##), "and is sent nowhere: {html}");
     for intent in ["evidence", "response", "escalate", "cancel", "accept-offer"] {
         assert!(!html.contains(&format!(r#"name="intent" value="{intent}""#)), "nothing for the buyer to do: {intent} {html}");
     }
 
-    let (status, _, _) = pilot.send(get(SUPPORT_CASE, Some("case_stranger"))).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "neither the buyer nor the seller");
-    let (status, _, _) = pilot.send(get("/account/support/sup_missing", Some("case_buyer"))).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    // A case that is not theirs and one that does not exist are the same page: not found, said as a
+    // case that cannot be found, with the way back to their own.
+    for (path, session) in [(SUPPORT_CASE, "case_stranger"), ("/account/support/sup_missing", "case_buyer")] {
+        let (status, _, html) = pilot.send(get(path, Some(session))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        let shown = text(&html);
+        assert!(shown.contains("Support case not found") && !shown.contains("Page not found"), "{shown}");
+        assert!(shown.contains("It may belong to another account, or the link may be incomplete."), "{shown}");
+        assert!(!shown.contains("Something went wrong"), "{shown}");
+        assert_eq!(hrefs(&html, "Back to support"), ["/account/support"], "{html}");
+    }
     let (status, _, _) = pilot.send(get(SUPPORT_CASE, Some("buyer"))).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "without support.view");
     let (status, headers, _) = pilot.send(get(SUPPORT_CASE, None)).await;
@@ -24676,6 +24736,26 @@ async fn an_offer_is_decided_with_its_id_in_the_path_and_the_hash_only() {
     assert!(html.contains("$12.50") && html.contains("Accept offer") && html.contains("Decline offer"), "{html}");
     assert!(html.contains("Cancel your case"), "the buyer opened it and acts next: {html}");
     assert!(!html.contains("Request support review</button>"), "an offer waits first: {html}");
+    assert_eq!(hrefs(&html, "Review the offer"), ["#support-actions-title"], "the buyer is sent to the offer: {html}");
+    let shown = text(&html);
+    for (button, about, says) in [
+        ("Accept offer", "offer-accept-about", "If you accept, the case is resolved with this outcome."),
+        ("Decline offer", "offer-decline-about", "If you decline, the case goes to support for review."),
+        (
+            "Cancel case",
+            "cancel-about",
+            "This ends the case with no decision, so no refund, return or replacement comes from it.",
+        ),
+    ] {
+        assert!(shown.contains(says), "{button}: {shown}");
+        let described = format!(r#"aria-describedby="{about}""#);
+        let at = html.find(&described).unwrap_or_else(|| panic!("{button} is described: {html}"));
+        assert!(
+            text(&html[at..]).trim_start_matches(|c| c != ' ').trim_start().starts_with(button),
+            "{about} describes {button}"
+        );
+        assert_eq!(html.matches(&format!(r#"id="{about}""#)).count(), 1, "{about}: {html}");
+    }
 
     let (status, headers, _) = pilot
         .send(post(SUPPORT_OFFER, "case_buyer", &format!("intent=accept-offer&offer_id=sof_1&attempt={ATTEMPT}"), false))
@@ -24700,6 +24780,7 @@ async fn an_offer_is_decided_with_its_id_in_the_path_and_the_hash_only() {
         pilot.send(post(SUPPORT_OFFER, "case_buyer", &format!("intent=cancel&attempt={ATTEMPT}&reason=+"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("Enter a reason."), "{html}");
+    assert!(html.contains(r#"tabindex="-1" autofocus"#), "why it was refused takes the focus: {html}");
     let (status, _, _) = pilot.send(post(SUPPORT_OFFER, "case_buyer", "intent=cancel&reason=Sorted+it+out", false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "a post without its attempt is still one attempt");
     let (_, sent, attempt, _) = support_writes(&pilot).pop().unwrap();
@@ -24934,8 +25015,7 @@ async fn the_support_page_lists_each_sides_cases_with_their_remedy_and_the_flows
         "Cases on your purchases",
         "Order ord_case",
         "Waiting on seller",
-        "Urgent",
-        "1 of 1 required items done",
+        "Due in ",
         "Jan 1, 2099",
         "Return label ready",
         "Full refund of $25.00 approved.",
@@ -24956,9 +25036,17 @@ async fn the_support_page_lists_each_sides_cases_with_their_remedy_and_the_flows
     for code in ["product-damaged<", "waiting-on-seller<", ">urgent<", "Cases on your sales", "No support cases"] {
         assert!(!html.contains(code), "a code, or a side without cases: {code}: {html}");
     }
+    // Urgent is for who the case waits on, and a checklist with nothing left on it is not counted.
+    let shown = text(&html);
+    assert!(!shown.contains("Waiting on seller Urgent") && !shown.contains("required items done"), "{shown}");
+    let start = "Open the order with the problem, then choose Report a problem.";
+    assert!(html.contains(start), "where to start one: {html}");
+    let (_, _, chosen) = pilot.send(get(&format!("{SUPPORT_LIST}?orderId=ord_two"), Some("case_buyer"))).await;
+    assert!(!chosen.contains(start), "with an order chosen the steps say what is next: {chosen}");
     let (status, _, html) = pilot.send(get(SUPPORT_LIST, Some("case_seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Waiting on you") && !html.contains("Waiting on seller"), "the seller has to act: {html}");
+    assert!(text(&html).contains("Waiting on you Urgent") && html.contains("Due in "), "it is urgent for who has to act: {html}");
     assert!(html.contains("Seller allocation: $0.00. Chase Sets is covering $25.00."), "{html}");
     assert!(html.contains("Platform coverage does not by itself establish seller fault."), "{html}");
     assert!(
@@ -34545,4 +34633,36 @@ async fn a_commit_or_fix_to_a_connector_check_is_not_sent() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("Nothing in it can be applied."), "{}", text(&html));
     assert!(!import_calls(&pilot).iter().any(|c| c.method == Method::POST), "neither is sent");
+}
+
+/// What removes access or a record is the last of its card's actions, marked as that, and asks first.
+#[tokio::test]
+async fn what_removes_something_is_the_last_of_its_cards_actions_and_asks_first() {
+    let pilot = Pilot::new().await;
+    // The action before it on the same card, and the dialog it opens.
+    for (path, session, before, dialog) in [
+        (TEAM, "teamer", r#"value="change-role""#, "revoke-member-dialog-mbr_manager"),
+        (ADDRESSES, "addresser", r#"action="/account/shipping-addresses/adr_work""#, "remove-address-dialog-adr_work"),
+        (CONSENTS, "buyer", ">Read the current policy</a>", "withdraw-consent-dialog-cns_terms"),
+        (SESSIONS, "guard", r#"href="/account/sessions/ses_one""#, "sign-out-dialog-ses_one"),
+        (PAYMENT_METHODS, "payer", r#"name="intent" value="default""#, "remove-payment-method-spm_spare"),
+    ] {
+        let (status, _, html) = pilot.send(get(path, Some(session))).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {html}");
+        let opens = format!(r#"command="show-modal" commandfor="{dialog}""#);
+        let at = html.find(&opens).unwrap_or_else(|| panic!("{path} {opens}: {html}"));
+        let button = &html[html[..at].rfind("<button").unwrap()..at];
+        assert!(button.contains("account-header__removes"), "{path}: marked as what removes: {button}");
+        let earlier = html.find(before).unwrap_or_else(|| panic!("{path} {before}: {html}"));
+        assert!(earlier < at, "{path}: {before} comes before what removes");
+        assert!(html.contains(&format!(r#"<dialog id="{dialog}""#)), "{path}: it asks first: {html}");
+    }
+    // Replacing a key takes nothing away for good, so it is not marked; revoking it is.
+    let (_, _, html) = pilot.send(get(SECURITY, Some("guard"))).await;
+    for (dialog, removes) in [("replace-key-dialog-key_live", false), ("revoke-key-dialog-key_live", true)] {
+        let opens = format!(r#"command="show-modal" commandfor="{dialog}""#);
+        let at = html.find(&opens).unwrap_or_else(|| panic!("{opens}: {html}"));
+        let button = &html[html[..at].rfind("<button").unwrap()..at];
+        assert_eq!(button.contains("account-header__removes"), removes, "{dialog}: {button}");
+    }
 }

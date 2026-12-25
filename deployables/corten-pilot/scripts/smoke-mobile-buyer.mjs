@@ -1820,13 +1820,28 @@ async function accountPages(js, theme, forcedColors = "none") {
     await visit(page, path);
     await expect(page.getByRole("heading", { level: 1, name: heading, exact: true })).toBeVisible();
     await audit(main, name);
-    for (const width of [320, 390, 1280]) {
-      await page.setViewportSize({ width, height: width === 1280 ? 900 : 844 });
+    for (const [width, height] of [
+      [320, 844],
+      [390, 844],
+      [768, 1024],
+      [1280, 900],
+    ]) {
+      await page.setViewportSize({ width, height });
       assert(await fits(), name + " fits at " + width);
-      if (width !== 320) await capture(page, name + "-" + width, theme, js);
+      await capture(page, name + "-" + width, theme, js);
     }
   }
   await page.setViewportSize({ width: 390, height: 844 });
+
+  // What removes access or a record is the last thing its card offers.
+  await visit(page, "/account/team");
+  for (const card of await main
+    .getByRole("listitem")
+    .filter({ has: page.locator("[commandfor^='revoke-member-dialog-']") })
+    .all()) {
+    const last = card.locator("a[href], button:not(dialog button), summary").last();
+    await expect(last).toHaveText("Remove");
+  }
 
   await visit(page, "/account");
   const hub = main.getByRole("navigation", { name: "Manage your account" });
@@ -2027,8 +2042,13 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
       await visit(page, path);
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(heading);
       await audit(main, name);
-      for (const width of [320, 390, 1280]) {
-        await page.setViewportSize({ width, height: width === 1280 ? 900 : 844 });
+      for (const [width, height] of [
+        [320, 844],
+        [390, 844],
+        [768, 1024],
+        [1280, 900],
+      ]) {
+        await page.setViewportSize({ width, height });
         assert(await fits(), name + " fits at " + width);
         await capture(page, name + "-" + width, theme, js);
       }
@@ -2069,6 +2089,19 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
     ["review-paused", "/account/purchases/ord_held/review", "Review Card Shop"],
   ]);
 
+  // One who may open the orders gets the way to each from its review.
+  await as("review_seller");
+  await look([
+    ["reviews-received-orders", "/account/reviews/received", "Your reviews"],
+    ["review-order", "/account/reviews/rev_good", "Review from Binder Bob"],
+  ]);
+  await visit(page, "/account/reviews/received?role=seller");
+  await expect(main.getByRole("link", { name: "View order with Binder Bob" })).toHaveAttribute(
+    "href",
+    "/account/sales/ord_rev_good",
+  );
+  await as("reviewer");
+
   // No star is chosen for the person, and a low one asks a buyer to have the order looked at first.
   await visit(page, "/account/purchases/ord_rev/review");
   const stars = main.getByRole("radio");
@@ -2083,7 +2116,7 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
   await main.getByRole("button", { name: "Submit review" }).tap();
   const first = main.getByRole("group", { name: "Resolve this order first?" });
   await expect(first.getByRole("heading")).toBeInViewport({ ratio: 1 });
-  await expect(first.getByRole("link", { name: "Open an order issue" })).toBeVisible();
+  await expect(first.getByRole("link", { name: "Report a problem" })).toBeVisible();
   await audit(main, "Resolve this order first");
   await capture(page, "review-write-resolve", theme, js);
 
@@ -2115,6 +2148,36 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
     ["notifications", "/account/notifications", "Notifications"],
     ["notifications-settings", "/account/notifications?view=settings", "Notifications"],
   ]);
+  // Deleting a watched item asks first, and says how to watch it again.
+  await visit(page, "/account/notifications?view=settings");
+  const watched = main.locator("#product-alerts").getByRole("listitem").first();
+  await show(watched);
+  await watched.getByRole("button", { name: "Delete", exact: true }).tap();
+  const stop = page.getByRole("dialog", { name: "Stop watching Charizard \u00b7 PSA 8?" });
+  await expect(stop).toBeVisible();
+  assert(await stop.evaluate((el) => el.matches(":modal")), "Delete asks in a modal");
+  await expect(stop).toContainText("To watch it again, open the item and choose Watch.");
+  await audit(stop, "Stop watching");
+  await capture(page, "notifications-delete", theme, js);
+  await stop.getByRole("button", { name: "Cancel", exact: true }).tap();
+  await expect(stop).toBeHidden();
+
+  await as("buyer");
+  await look([
+    ["account-agents", "/account/agents", "Connected agents"],
+    ["account-agent", "/account/agents/lpa_one", "Synthetic Assistant"],
+  ]);
+  // With an assistant connected, how to connect one is folded: the connected one is on a phone's
+  // first screen, and the steps open where they were.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await visit(page, "/account/agents");
+  const howTo = main.locator("details").filter({ hasText: "Connect an AI assistant" });
+  assert(!(await howTo.evaluate((el) => el.open)), "how to connect is folded once one is connected");
+  const connected = await main.getByRole("link", { name: /Synthetic Assistant/ }).boundingBox();
+  assert(connected && connected.y + connected.height <= 844, "a connected assistant is on the first screen");
+  await howTo.locator("summary").tap();
+  await expect(howTo.getByText("Connector URL", { exact: true })).toBeVisible();
+  await capture(page, "account-agents-how", theme, js);
   await as("payer");
   await look([["payment-methods", "/account/payment-methods", "Payment methods"]]);
   await as("card_none");

@@ -112,7 +112,7 @@ describe("existing order issue blocks submission", () => {
       element.classList.contains("rounded-tokenLg"),
     );
     expectTintedCard(heldFeedbackRoot ?? null, "held feedback");
-    const track = screen.getByRole("link", { name: "Track order issue" });
+    const track = screen.getByRole("link", { name: "View support case" });
     expect(track.getAttribute("href")).toBe("/account/support?orderId=ord_1");
     expect(screen.queryByRole("button", { name: "Submit review" })).toBeNull();
   });
@@ -129,7 +129,7 @@ describe("buyer resolution-first funnel", () => {
 
     expect(screen.getByText("Resolve this issue")).toBeTruthy();
     expectTintedCard(screen.getByText("Resolve this issue").closest(".rounded-tokenLg"), "resolution interstitial");
-    expect(screen.getByRole("link", { name: "Open an order issue" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Report a problem" })).toBeTruthy();
     expect(screen.getByText("Leave feedback only")).toBeTruthy();
     expect(events.some((event) => event.event === "review_resolution_interstitial_shown")).toBe(true);
     dispose();
@@ -143,7 +143,7 @@ describe("buyer resolution-first funnel", () => {
     fireEvent.click(screen.getByLabelText("Arrived damaged"));
     fireEvent.click(screen.getByRole("button", { name: "Submit review" }));
 
-    const resolve = screen.getByRole("link", { name: "Open an order issue" });
+    const resolve = screen.getByRole("link", { name: "Report a problem" });
     expect(resolve.getAttribute("href")).toBe("/account/support?orderId=ord_1&flow=product-damaged");
   });
 
@@ -159,7 +159,7 @@ describe("buyer resolution-first funnel", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Submit review" }));
-    fireEvent.click(screen.getByRole("link", { name: "Open an order issue" }));
+    fireEvent.click(screen.getByRole("link", { name: "Report a problem" }));
 
     const stored = window.sessionStorage.getItem("chase-sets:review-draft:ord_1");
     expect(stored).toBeTruthy();
@@ -209,8 +209,8 @@ describe("buyer resolution-first funnel", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Submit review" }));
 
-    expect(screen.getByText("An order issue can't be opened")).toBeTruthy();
-    expect(screen.queryByRole("link", { name: "Open an order issue" })).toBeNull();
+    expect(screen.getByText("A problem can't be reported for this order")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Report a problem" })).toBeNull();
     expect(screen.getByRole("button", { name: "Continue with feedback only" })).toBeTruthy();
     expect(events.some((event) => event.event === "review_resolution_intake_unavailable")).toBe(true);
     dispose();
@@ -248,7 +248,7 @@ describe("seller order-help action", () => {
     expect(screen.queryByText("Leave feedback only")).toBeNull();
     expect(
       screen.queryByText(
-        "Open an order issue so we can review what happened. Eligible payments stay protected while the issue is open.",
+        "Report the problem so we can review what happened. Eligible payments stay protected while the support case is open.",
       ),
     ).toBeNull();
   });
