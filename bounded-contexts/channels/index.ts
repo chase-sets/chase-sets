@@ -115,7 +115,9 @@ import { buildChannelsApi } from "./api";
 import { createEbayAccountDeletionRuntime } from "./features/ebay-account-deletion/api/runtime";
 import { createEbayConnectionRuntime } from "./features/ebay-connection/api/runtime";
 import { createEbayAccountClosure } from "./features/ebay-connection/api/account-closure";
-import { buildEbayAccountClosureReactions } from "./features/ebay-connection/integrations/account-closure";
+import { createAccountClosure } from "./features/account-closure/api/account-closure";
+import { createTcgplayerAccountClosure } from "./features/account-closure/api/tcgplayer";
+import { buildAccountClosureReactions } from "./features/account-closure/integrations/account-closure";
 import { closedEbayAccountMigrations } from "./features/ebay-connection/read-model/closed-account";
 import {
   ebayConnectionRetentionSweeps,
@@ -274,6 +276,7 @@ import {
 import { createConnectorTransportRoutes } from "./features/connector-feed/api/transport-routes";
 import { connectorTransportPolicy, decodeConnectorPolicy } from "./features/connector-feed/domain/policy";
 import { createTcgplayerOrderRuntime } from "./features/tcgplayer-orders/api/runtime";
+import { tcgplayerSellerAccountClosed } from "./features/tcgplayer-orders/read-model/seller-binding";
 import { createLiveExportListingLinks } from "./features/live-export-snapshot/api/listing-links";
 import { createTcgplayerLiveExportSnapshotRuntime } from "./features/live-export-snapshot/api/runtime";
 import type { LiveExportShadowImportPort } from "./features/live-export-snapshot/domain/shadow-import";
@@ -448,6 +451,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         eventStore: connectionStore,
         db: pool,
         disconnectChannelConnection: connectorFeed.disconnectChannelConnection,
+        accountClosed: (accountId) => tcgplayerSellerAccountClosed(pool, accountId),
       },
       {
         ...(ports ?? {}),
@@ -652,11 +656,11 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       credentials: createChannelCredentialRuntime(ports.channelCredentialKeyring, ports.channelCredentialCapabilities),
       ebayAccountDeletionReceipts,
       ebayReceiptExpiry: createEbayReceiptExpiryStore(pool),
-      closeEbayConnections: createEbayAccountClosure({
+      closeAccountConnections: createAccountClosure({
         db: pool,
-        connectionEpochs,
-        connectorFeed,
-        context: accountScopedWorkerContext,
+        parts: [createEbayAccountClosure, createTcgplayerAccountClosure].map((createPart) =>
+          createPart({ db: pool, connectionEpochs, connectorFeed, context: accountScopedWorkerContext }),
+        ),
       }),
       ebayAccountDeletionConsumer: createEbayAccountDeletionConsumer({
         db: pool,
@@ -782,7 +786,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         "inventory.channel-fulfillment-observation-retry": () =>
           buildFulfillmentObservationReactions(services.fulfillmentObservations),
         "identity.channel-seller-market-evidence-erasure": () => buildSellerMarketEvidenceErasureReactions(services.db),
-        "identity.channel-ebay-account-closure": () => buildEbayAccountClosureReactions(services.closeEbayConnections),
+        "identity.channel-account-closure": () => buildAccountClosureReactions(services.closeAccountConnections),
         "channels.channel-fulfillment-observation-retry": () =>
           buildFulfillmentObservationReactions(services.fulfillmentObservations),
         "marketplace.channel-listing-desired-state-reaction": () =>

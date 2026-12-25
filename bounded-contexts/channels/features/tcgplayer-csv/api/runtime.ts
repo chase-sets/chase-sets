@@ -217,7 +217,7 @@ export function createTcgplayerCsvRuntime(dependencies: TcgplayerCsvRuntimeDepen
         capturedAt: input.capturedAt,
         capturedAtSource: input.capturedAtSource,
       });
-      if (!persisted) throw new Error("Snapshot id already exists.");
+      if (!persisted) throw new Error("Snapshot id already exists or the connection has ended.");
       return persisted;
     });
     return { ...parsed, snapshot };
@@ -660,7 +660,7 @@ export function createTcgplayerCsvRuntime(dependencies: TcgplayerCsvRuntimeDepen
 
 /**
  * Persists one parsed export as one Channel Inventory Snapshot inside the caller's transaction.
- * Returns null, writing nothing, when a snapshot with this id already exists.
+ * Returns null, writing nothing, when a snapshot with this id already exists or the connection has ended.
  */
 export async function persistTcgplayerExportSnapshot(
   db: PgQueryable,
@@ -688,6 +688,15 @@ export async function persistTcgplayerExportSnapshot(
   if (input.capturedAtSource === "connector-captured" && input.surface !== "live")
     throw new Error("Only a Live snapshot can carry a connector-captured instant.");
   const parsed = input.parsed;
+  const connectionStream = `channels.connection-${input.connectionId}`;
+  const connectionEnded = async () =>
+    (
+      await db.query(
+        "SELECT 1 FROM event_store_events WHERE stream_id=$1 AND event_type='channels.connection.disconnected' LIMIT 1",
+        [connectionStream],
+      )
+    ).rows.length > 0;
+  if (await connectionEnded()) return null;
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
     `tcgplayer-snapshot:${input.connectionId}:${input.surface}`,
   ]);
@@ -759,6 +768,10 @@ export async function persistTcgplayerExportSnapshot(
       input.capturedAtSource,
     ],
   );
+  // Disconnecting takes this lock too. Checked last so a large insert does not hold it, and thrown so nothing stays
+  // behind the deletion that follows an account's closure.
+  await db.query("SELECT 1 FROM event_store_streams WHERE stream_id=$1 FOR SHARE", [connectionStream]);
+  if (await connectionEnded()) throw new Error("The connection ended while its snapshot was stored.");
   return {
     snapshotId: input.snapshotId,
     snapshotGeneration,

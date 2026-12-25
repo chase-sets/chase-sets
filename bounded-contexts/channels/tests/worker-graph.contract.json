@@ -553,13 +553,13 @@
       "order": 66
     },
     {
-      "subscriptionName": "channels.channel-ebay-account-closure",
+      "subscriptionName": "channels.channel-account-closure",
       "handlerKind": "reaction",
-      "projectionName": "channel-ebay-account-closure",
+      "projectionName": "channel-account-closure",
       "sourceContextName": "identity",
       "targetContextName": "channels",
       "subscriptionVersion": 1,
-      "checkpointKey": "channel-ebay-account-closure:identity:v1",
+      "checkpointKey": "channel-account-closure:identity:v1",
       "handlers": {
         "identity.account.closed": "<function>"
       },
@@ -993,11 +993,11 @@
       "order": 66
     },
     {
-      "subscriptionName": "channels.channel-ebay-account-closure",
+      "subscriptionName": "channels.channel-account-closure",
       "handlerKind": "reaction",
       "sourceContextName": "identity",
-      "projectionName": "channel-ebay-account-closure",
-      "reactionName": "channel-ebay-account-closure",
+      "projectionName": "channel-account-closure",
+      "reactionName": "channel-account-closure",
       "subscriptionVersion": 1,
       "handlers": {
         "identity.account.closed": "<function>"

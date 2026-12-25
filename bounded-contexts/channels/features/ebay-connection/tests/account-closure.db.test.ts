@@ -9,24 +9,24 @@ import { isPgRetryableTransientError, withPgTransaction } from "@chase-sets/even
 import { hashOAuthState } from "../domain/oauth";
 import { createConnectionEpochs } from "../../connections/api/owner-epochs";
 import { loadOwned } from "../../connections/api/runtime";
+import { createAccountClosure } from "../../account-closure/api/account-closure";
 import { createEbayAccountClosure } from "../api/account-closure";
 import { claimCheck, finishCheck, saveProgress } from "../read-model/listing-checks";
 import { config, context, owner, signal } from "./db-support";
 import { refreshFixture } from "./refresh-test-support";
 
 const other = "acc_other";
+const closedAt = new Date("2026-12-25T08:00:00.000Z");
 
 describe("Chase Sets closure of eBay connections", () => {
   const f = refreshFixture("closure");
   function runtime() {
     const r = f.runtime();
-    const closure = (db = f.db(), connectionEpochs = createConnectionEpochs(db)) =>
-      createEbayAccountClosure({
-        db,
-        connectorFeed: r.feed,
-        context,
-        connectionEpochs,
-      });
+    const closure = (db = f.db(), connectionEpochs = createConnectionEpochs(db)) => {
+      const ebay = createEbayAccountClosure({ db, connectorFeed: r.feed, context, connectionEpochs });
+      const close = createAccountClosure({ db, parts: [ebay] });
+      return (accountId: string) => close(accountId, closedAt);
+    };
     return { ...r, closure, close: closure() };
   }
   const rows = async (sql: string, values: readonly unknown[] = []) => (await f.db().query(sql, values)).rows;

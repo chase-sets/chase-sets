@@ -274,7 +274,7 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
       },
       {
         portName: "connectorOAuth",
-        providedBy: "platform-api",
+        providedBy: "platform-api, platform-worker",
         purpose: "Use Auth's separate connection-bound connector grant mechanism without resolving agent authority.",
       },
       {
@@ -551,7 +551,7 @@ describe("channels-context-foundation", () => {
         },
         {
           portName: "connectorOAuth",
-          providedBy: "platform-api",
+          providedBy: "platform-api, platform-worker",
           purpose: "Use Auth's separate connection-bound connector grant mechanism without resolving agent authority.",
         },
         {

@@ -309,7 +309,7 @@ function validChannelsCandidate(
       batch: vi.fn<ChannelsServices["ebayAccountDeletionConsumer"]["batch"]>(),
       consume: vi.fn<ChannelsServices["ebayAccountDeletionConsumer"]["consume"]>(),
     } satisfies ChannelsServices["ebayAccountDeletionConsumer"],
-    closeEbayConnections: vi.fn<ChannelsServices["closeEbayConnections"]>(),
+    closeAccountConnections: vi.fn<ChannelsServices["closeAccountConnections"]>(),
     connections: { getConnection: async () => null },
     connectionAuthority: {
       capture: vi.fn<ChannelsServices["connectionAuthority"]["capture"]>(),

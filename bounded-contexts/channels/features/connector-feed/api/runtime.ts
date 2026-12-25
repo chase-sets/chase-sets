@@ -7,6 +7,7 @@ import {
   withdrawSellerMarketEvidence,
 } from "../read-model/seller-market-evidence";
 import { sellerMarketEvidenceEventContext } from "../domain/seller-market-evidence";
+import { tcgplayerSellerAccountClosed } from "../../tcgplayer-orders/read-model/seller-binding";
 import { parseTypedId } from "@chase-sets/primitives/typed-ids";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import {
@@ -275,7 +276,11 @@ export function createConnectorFeedRuntime(
     await sellerAllowed(seller, input);
     return transact(input, async (db, state) => {
       identify({ connectionId: input.connectionId, pairingId: null });
-      if (state.status !== "active" && state.status !== "paused")
+      // Closure ends every pairing it finds. This refuses one asked for while the account's connection still ends.
+      if (
+        (state.status !== "active" && state.status !== "paused") ||
+        (await tcgplayerSellerAccountClosed(db, input.accountId))
+      )
         throw new ConnectorPairingError("authorization-refused");
       if (options.keepPaired && connectorGrantorActive(await readAuthorityLocked(db, input, state)) === true)
         throw new ConnectorPairingError("conflict");

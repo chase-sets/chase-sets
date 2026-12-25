@@ -210,7 +210,7 @@ describe("channel-listing-composition-scope-fence", () => {
       },
       {
         portName: "connectorOAuth",
-        providedBy: "platform-api",
+        providedBy: "platform-api, platform-worker",
         purpose: "Use Auth's separate connection-bound connector grant mechanism without resolving agent authority.",
       },
       {

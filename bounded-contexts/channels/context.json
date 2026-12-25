@@ -233,7 +233,7 @@
     },
     {
       "portName": "connectorOAuth",
-      "providedBy": "platform-api",
+      "providedBy": "platform-api, platform-worker",
       "purpose": "Use Auth's separate connection-bound connector grant mechanism without resolving agent authority."
     },
     {
@@ -513,12 +513,12 @@
     },
     {
       "sourceContextName": "identity",
-      "reactionName": "channel-ebay-account-closure",
+      "reactionName": "channel-account-closure",
       "subscriptionVersion": 1,
       "filterToEventTypes": true,
       "eventTypes": ["identity.account.closed"],
       "order": 67,
-      "reactionHandlerSetNames": ["channel-ebay-account-closure"]
+      "reactionHandlerSetNames": ["channel-account-closure"]
     }
   ],
   "projectionGroups": [
@@ -541,7 +541,7 @@
       "resetStrategy": "replay-only"
     },
     {
-      "projectionName": "channel-ebay-account-closure",
+      "projectionName": "channel-account-closure",
       "handlerKind": "reaction",
       "sourceContextNames": ["identity"],
       "ownedTables": [],
