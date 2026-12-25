@@ -240,7 +240,9 @@ impl Cursor {
             filter: text("filterHash")?,
         };
         // PostgreSQL has no year 0, and writes one before 1000 otherwise.
-        let is_dated = cursor.created_at.starts_with(|first| matches!(first, '1'..='9'));
+        let is_dated = cursor
+            .created_at
+            .starts_with(|first| matches!(first, '1'..='9'));
         let is_whole = is_dated && is_time(&cursor.created_at) && cursor.total >= 0;
         (is_whole && told["v"].as_i64() == Some(1)).then_some(cursor)
     }
