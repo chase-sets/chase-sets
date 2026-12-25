@@ -624,8 +624,7 @@ async function seller(width, theme, js, forcedColors = "none") {
         () => window.__hydratedAt && !document.querySelector("main")?.hasAttribute("aria-busy"),
       );
       await page.evaluate(() => navigation.transition?.finished);
-      // A Back before `load` can leave this page under the last one's address. That is the
-      // runtime's to fix; this step is about the dock.
+      // e2e/support/early-back.ts covers a Back before `load`; this step is about the dock.
       await page.waitForLoadState("load");
     }
     await page.goBack();
