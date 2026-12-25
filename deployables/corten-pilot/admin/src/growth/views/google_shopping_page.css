@@ -185,7 +185,11 @@
   min-inline-size: 8rem;
 }
 .table td.words {
-  min-inline-size: 14rem;
+  min-inline-size: 13rem;
+}
+/* The last column is a button, which is as wide as its words. */
+.table td:last-child {
+  min-inline-size: 0;
 }
 .table [data-tone] {
   white-space: nowrap;

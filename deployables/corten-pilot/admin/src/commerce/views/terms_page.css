@@ -265,4 +265,12 @@
     padding: var(--space-4);
     border-inline-start: 0;
   }
+  /* The two sets of terms stay side by side, so their columns are narrower. */
+  .table th,
+  .table td {
+    padding-inline: var(--space-3);
+  }
+  .table td {
+    min-inline-size: 7rem;
+  }
 }
