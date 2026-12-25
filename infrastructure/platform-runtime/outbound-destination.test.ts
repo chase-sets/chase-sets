@@ -5,6 +5,7 @@ import {
   isPublicAddress,
   pinnedRequestOptions,
   resolveOutboundDestination,
+  resolveOutboundDestinations,
 } from "./outbound-destination";
 
 const url = (value: string) => new URL(value);
@@ -112,6 +113,29 @@ describe("acceptsOutboundUrl", () => {
     for (const value of ["http://agent.example/hooks", "http://10.0.0.1/hooks", "https://10.0.0.1/hooks"]) {
       expect(acceptsOutboundUrl(url(value), { allowLoopback: true, allowLoopbackHttp: true })).toBe(false);
     }
+  });
+});
+
+describe("resolveOutboundDestinations", () => {
+  const publicAnswers = [
+    { address: "2606:4700:4700::1111", family: 6 },
+    { address: "8.8.8.8", family: 4 },
+  ];
+
+  it("returns every answer in order, from one lookup, when all are public", async () => {
+    const lookup = vi.fn(async () => publicAnswers);
+    await expect(resolveOutboundDestinations(url("https://agent.example/hooks"), { lookup })).resolves.toEqual(
+      publicAnswers,
+    );
+    expect(lookup).toHaveBeenCalledExactlyOnceWith("agent.example");
+  });
+
+  it("returns none of them when any one is not public", async () => {
+    const lookup = async () => [...publicAnswers, { address: "10.0.0.1", family: 4 }];
+    await expect(resolveOutboundDestinations(url("https://agent.example/hooks"), { lookup })).resolves.toEqual([]);
+    await expect(
+      resolveOutboundDestinations(url("https://agent.example/hooks"), { lookup: async () => [] }),
+    ).resolves.toEqual([]);
   });
 });
 

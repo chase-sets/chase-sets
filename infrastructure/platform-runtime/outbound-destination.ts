@@ -104,24 +104,32 @@ export function acceptsOutboundUrl(url: URL, policy: OutboundDestinationPolicy =
 }
 
 /**
- * Resolve the URL's host and return the address to connect to, or `null` when
- * there is no answer or any answer is not an accepted address. A failed lookup
- * rejects. An address literal is checked without a lookup.
+ * Resolve the URL's host once and return every address a request may connect
+ * to, in the order of the answer. The list is empty when there is no answer or
+ * any answer is not an accepted address. A failed lookup rejects. An address
+ * literal is checked without a lookup.
  */
-export async function resolveOutboundDestination(
+export async function resolveOutboundDestinations(
   url: URL,
   options: Readonly<{ lookup?: OutboundDestinationLookup; allowLoopback?: boolean }> = {},
-): Promise<LookupAddress | null> {
+): Promise<readonly LookupAddress[]> {
   const host = outboundHostAddress(url);
   const literal = isIP(host);
   const addresses = literal
     ? [{ address: host, family: literal }]
     : await (options.lookup ?? ((name) => lookupDns(name, { all: true })))(host);
-  if (!addresses.length) return null;
   for (const { address } of addresses) {
-    if (!isPublicAddress(address) && !(options.allowLoopback && isLoopbackAddress(address))) return null;
+    if (!isPublicAddress(address) && !(options.allowLoopback && isLoopbackAddress(address))) return [];
   }
-  return { address: addresses[0].address, family: isIP(addresses[0].address) };
+  return addresses.map(({ address }) => ({ address, family: isIP(address) }));
+}
+
+/** The first of `resolveOutboundDestinations`, or `null` when there is none. */
+export async function resolveOutboundDestination(
+  url: URL,
+  options: Readonly<{ lookup?: OutboundDestinationLookup; allowLoopback?: boolean }> = {},
+): Promise<LookupAddress | null> {
+  return (await resolveOutboundDestinations(url, options))[0] ?? null;
 }
 
 /**

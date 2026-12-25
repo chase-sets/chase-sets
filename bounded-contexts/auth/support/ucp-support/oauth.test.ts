@@ -1098,6 +1098,69 @@ describe("UCP OAuth routes", () => {
     await expect(afterDisable.json()).resolves.toEqual({ webhook: null });
   });
 
+  it("tells the owner why the saved callback's last delivery failed, until one arrives or it is saved again", async () => {
+    const callbackUrl = "https://agent.example/hooks";
+    const delivery = (updatedAt: string, result: Readonly<Record<string, unknown>>) => ({
+      accountId: actor.accountId,
+      callbackUrl,
+      status: "pending",
+      lastError: null,
+      lastResponseStatus: null,
+      updatedAt,
+      ...result,
+    });
+    let deliveries: readonly ReturnType<typeof delivery>[] = [];
+    const listForClient = vi.fn(async () => deliveries);
+    const options = createOAuthOptions({
+      agentWebhookOutbox: { excludeRevokedGrant: async () => true, listForClient } as never,
+    });
+    const app = new Hono().route("/ucp/oauth", createUcpOAuthRoutes(options));
+    const registration = await registerClient(app, {
+      redirect_uris: ["https://agent.example/callback"],
+      scope: "dev.ucp.shopping.order:read",
+      webhook_callback_url: callbackUrl,
+    });
+    const clientId = ((await registration.json()) as { client_id: string }).client_id;
+    await options.linkedPlatformAuthorizations.grant({
+      authorizationId: "lpa_problem",
+      platformProfileUrl: "https://agent.example/.well-known/ucp",
+      clientId,
+      userId: actor.userId,
+      accountId: actor.accountId,
+      scopes: ["dev.ucp.shopping.order:read"],
+      accessTokenHash: "hash:access",
+      accessTokenExpiresAt: "2026-07-13T00:00:00.000Z",
+      grantedAt: "2026-07-12T00:00:00.000Z",
+    });
+    const problem = async () => {
+      const response = await app.request("/ucp/oauth/authorizations/lpa_problem/webhook");
+      expect(response.status).toBe(200);
+      const { webhook } = (await response.json()) as { webhook: { delivery_problem?: unknown } };
+      return webhook.delivery_problem;
+    };
+
+    await expect(problem()).resolves.toBeNull();
+    expect(listForClient).toHaveBeenLastCalledWith(clientId, 50, actor.accountId);
+
+    const failed = delivery("2099-01-01T00:00:00.000Z", {
+      lastError: "callback responded 308",
+      lastResponseStatus: 308,
+    });
+    deliveries = [failed];
+    await expect(problem()).resolves.toEqual({
+      reason: "redirected",
+      response_status: 308,
+      at: "2099-01-01T00:00:00.000Z",
+    });
+
+    deliveries = [failed, delivery("2099-01-02T00:00:00.000Z", { status: "sent", lastResponseStatus: 204 })];
+    await expect(problem()).resolves.toBeNull();
+
+    // The same address saved again: what was recorded before that says nothing about it now.
+    deliveries = [{ ...failed, updatedAt: "2000-01-01T00:00:00.000Z" }];
+    await expect(problem()).resolves.toBeNull();
+  });
+
   it("exposes only account-owned webhook delivery summaries, including dead letters", async () => {
     const options = createOAuthOptions({
       agentWebhookOutbox: {
@@ -2648,7 +2711,7 @@ function createOAuthOptions(overrides: Partial<Parameters<typeof createUcpOAuthR
     },
     linkedPlatformAuthorizations,
     agentGrantRevocations,
-    agentWebhookOutbox: { excludeRevokedGrant: async () => true },
+    agentWebhookOutbox: { excludeRevokedGrant: async () => true, listForClient: async () => [] },
     resolveActor: async () => actor,
     ...overrides,
   } as unknown as Parameters<typeof createUcpOAuthRoutes>[0];
