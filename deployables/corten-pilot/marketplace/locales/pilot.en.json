@@ -2156,7 +2156,7 @@
     "docs_left_gone": "A package no longer in this batch",
     "another_title": "Buy another label",
     "another_headline": "Another label for order {order}: {total}",
-    "another_why_replacement": "It replaces a label that was lost, damaged or wrong.",
+    "another_why_replacement": "It replaces a label that was lost or damaged.",
     "another_why_box": "It is for a second box of this order.",
     "another_buy": "Buy another label for {total}",
     "another_batch_replacement": "This is a replacement label for an order that already had one.",
@@ -2165,12 +2165,17 @@
     "docs_another": "Buy another label",
     "docs_another_hint": "This is a new purchase, not a retry. You will see its price before you buy. The label you have stays bought unless you void it.",
     "docs_another_why": "Why do you need another label?",
-    "docs_another_replacement": "To replace this label. It was lost, damaged or wrong.",
+    "docs_another_replacement": "To replace this label. It was lost or damaged.",
     "docs_another_box": "To send a second box.",
     "docs_another_review": "See the price",
     "docs_another_is_replacement": "Replacement label",
     "docs_another_is_box": "Label for a second box",
-    "docs_replaced": "A newer label replaced this one, so it can’t be marked shipped. Void it if you won’t use it."
+    "docs_another_no_box": "A second box can’t be bought here for an eBay order. A second tracking number sent to eBay would replace the first.",
+    "docs_another_address": "The new label goes to the same address as this one. To change the address, void this label first, then buy a new one.",
+    "docs_replaced": "A newer label replaced this one, so it can’t be marked shipped. Void it if you won’t use it.",
+    "docs_replacing": "A replacement for this label was started and isn’t finished, so this one can’t be marked shipped yet.",
+    "docs_replaced_open": "Open the replacement",
+    "docs_box_contents": "We don’t know which cards are in this box, so none are listed here. The order’s first packing slip lists them all."
   },
   "shipment": {
     "items_one": "{count} item",

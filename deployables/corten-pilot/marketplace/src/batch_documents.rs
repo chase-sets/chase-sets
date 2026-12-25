@@ -168,9 +168,23 @@ pub struct Slip {
     /// A later label was bought in its place and still stands, so this one does not ship.
     #[serde(default)]
     pub replaced: bool,
+    /// A purchase that replaces it is not settled, so it cannot be marked shipped until it is.
+    #[serde(default)]
+    pub replacing: bool,
+    /// The batch that replaced it or is replacing it, for the seller to open.
+    #[serde(default)]
+    pub replaced_by: Option<String>,
+    /// It is a label for a box more of its order, bought without knowing which cards are in the
+    /// box: its slip lists none.
+    #[serde(default)]
+    pub contents_not_listed: bool,
     /// Another label can be asked for from here; its review says whether it can be bought.
     #[serde(default)]
     pub can_buy_another: bool,
+    /// Why another label can be asked for: `replacement`, `second-box`. An eBay order is not
+    /// offered a second box. Absent from an API that does not say, which decides at the review.
+    #[serde(default)]
+    pub another_reasons: Option<Vec<String>>,
 }
 
 impl Slip {

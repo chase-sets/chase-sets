@@ -15,8 +15,11 @@
 //! `Void label`; the package then says how that stands and where to buy a new one.
 //! One more label for the same order is asked for there too, folded under `Buy another label`: the
 //! seller says why, to replace this label or to send a second box, and is taken to its review, which
-//! shows the price and is confirmed on its own. A label that a newer one replaced says so and is
-//! not offered to mark shipped.
+//! shows the price and is confirmed on its own. It says that the new label goes to the same address.
+//! An eBay order is not offered a second box, and the action says why where that choice would be.
+//! A label that a newer one replaced, or that a purchase not yet settled is replacing, says so, links
+//! to that purchase and is not offered to mark shipped. The slip of a label for a second box lists
+//! no cards and says so.
 //!
 //! Last comes Mark as shipped, while a package with a real label is not: one button for all of them,
 //! with the packages to choose from folded above it, all chosen. One package has its own button in
@@ -202,7 +205,14 @@ pub fn BatchDocumentsPage<'a>(
                                             }}
                                         </span>
                                     }
-                                    if slip.replaced { <p class={Note}>{t.postage_docs_replaced()}</p> }
+                                    if slip.replaced || slip.replacing {
+                                        <p class={Note}>
+                                            {if slip.replaced { t.postage_docs_replaced() } else { t.postage_docs_replacing() }}
+                                        </p>
+                                        if let Some(by) = slip.replaced_by.as_deref() {
+                                            <a href={url::Postage{batch:Some(by)}}>{t.postage_docs_replaced_open()}</a>
+                                        }
+                                    }
                                     if let Some(note) = &slip.void_note { <p class={Note}>{note}</p> }
                                     if let Some(href) = &slip.label_url {
                                         if slip.test_label { <strong class={Test}>{t.postage_docs_test_label()}</strong> }
@@ -270,7 +280,7 @@ pub fn BatchDocumentsPage<'a>(
                                         }
                                     }
                                     if let Some(record) = slip.record_id.as_deref().filter(|_| can_ship && slip.can_buy_another) {
-                                        <AnotherLabel t={t} record={record} />
+                                        <AnotherLabel t={t} record={record} reasons={slip.another_reasons.as_deref()} />
                                     }
                                 </li>
                             }
@@ -344,8 +354,9 @@ pub fn BatchDocumentsPage<'a>(
 /// It buys nothing: the seller says why and is taken to the label's review, which shows its price
 /// and what the sales channel is told, and is confirmed there on its own.
 #[component(css = BatchDocumentsPage)]
-fn AnotherLabel<'a>(t: Pilot, record: &'a str) -> impl Render {
+fn AnotherLabel<'a>(t: Pilot, record: &'a str, reasons: Option<&'a [String]>) -> impl Render {
     let f = PostageInput::FIELDS;
+    let offered = |reason: &str| reasons.is_none_or(|reasons| reasons.iter().any(|offered| offered == reason));
     html! {
         <details class={(Each, Void)}>
             <summary>{t.postage_docs_another()}</summary>
@@ -355,15 +366,22 @@ fn AnotherLabel<'a>(t: Pilot, record: &'a str) -> impl Render {
                 <input type="hidden" name={f.step} value="review">
                 <fieldset class={Reasons}>
                     <legend>{t.postage_docs_another_why()}</legend>
-                    <label class={Choice}>
-                        <input type="radio" name={f.another} value="replacement" required>
-                        <span>{t.postage_docs_another_replacement()}</span>
-                    </label>
-                    <label class={Choice}>
-                        <input type="radio" name={f.another} value="second-box" required>
-                        <span>{t.postage_docs_another_box()}</span>
-                    </label>
+                    if offered("replacement") {
+                        <label class={Choice}>
+                            <input type="radio" name={f.another} value="replacement" required>
+                            <span>{t.postage_docs_another_replacement()}</span>
+                        </label>
+                    }
+                    if offered("second-box") {
+                        <label class={Choice}>
+                            <input type="radio" name={f.another} value="second-box" required>
+                            <span>{t.postage_docs_another_box()}</span>
+                        </label>
+                    } else {
+                        <p class={Muted}>{t.postage_docs_another_no_box()}</p>
+                    }
                 </fieldset>
+                <p class={Muted}>{t.postage_docs_another_address()}</p>
                 <button class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}} type="submit">
                     {t.postage_docs_another_review()}
                 </button>
@@ -511,7 +529,13 @@ fn PackageSlip<'a>(t: Pilot, slip: &'a Slip, total: u64) -> impl Render {
                     </div>
                 }
             </section>
-            for order in &slip.orders {
+            if slip.contents_not_listed {
+                for order in &slip.orders {
+                    <section><h3 class={SectionTitle}>{order_heading(t, order, slip.number, total)}</h3></section>
+                }
+                <p class={Line}>{t.postage_docs_box_contents()}</p>
+            }
+            for order in slip.orders.iter().filter(|_| !slip.contents_not_listed) {
                 <section>
                     <table class={Items}>
                         <thead>

@@ -32850,17 +32850,19 @@ fn postage_api(action: &str, body: &str) -> Response {
                 }))
                 .into_response();
             }
-            let mut package = package(&records[0]);
+            let mut package = offered(&records[0]);
             package["packageId"] = json!("cfp_2");
+            let total = package["amountCents"].clone();
             Json(json!({
                 "attempt":"123e4567-e89b-42d3-a456-426614174888","digest":"a".repeat(64),"recordIds":records,
-                "packages":[package],"excluded":[],"packageCount":1,"totalCents":499,"currency":"USD",
-                "byService":[{"service":"GroundAdvantage","count":1,"totalCents":499}],"funding":{"kind":"test"},"canBuy":true,
+                "packages":[package],"excluded":[],"packageCount":1,"totalCents":total,"currency":"USD",
+                "byService":[{"service":"GroundAdvantage","count":1,"totalCents":total}],"funding":{"kind":"test"},"canBuy":true,
                 "combinedPackageCount":0,"combinedOrderCount":0,"separate":[],
                 "another":{"reason":reason,"labelCount":1,"notes":[
                     "This is a new purchase. The label order SHOP-52 already has stays bought until you void it.",
+                    "It goes to the same address as the label the order has. To change the address, void that label first, then buy a new one.",
                     "TCGplayer gets only the new label's tracking number, when you mark it shipped.",
-                    "The buyer gets one shipping message."
+                    "The buyer gets at most one shipping message."
                 ]}
             }))
             .into_response()
@@ -32868,7 +32870,7 @@ fn postage_api(action: &str, body: &str) -> Response {
         // The confirmed label, bought once: the same confirmation sent again reads the same batch,
         // as reading the batch does.
         "buy" | "batch"
-            if sent.get("another").is_some()
+            if (sent.get("another").is_some() && sent["digest"] == "a".repeat(64))
                 || (action == "batch" && sent["attempt"] == "123e4567-e89b-42d3-a456-426614174888") =>
         {
             if action == "buy" {
@@ -32890,7 +32892,8 @@ fn postage_api(action: &str, body: &str) -> Response {
             }))
             .into_response()
         }
-        // Labels another can be asked for from: an order's first label, its second box, and one a newer label replaced.
+        // Labels another can be asked for from: an order's first label, its second box, one a newer label
+        // replaced, an eBay order's, and one whose replacement is not settled.
         "documents" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174777" => {
             let slip = |number: u64, record: char, package: String, more: Value| {
                 let mut slip = json!({"number":number,"recordId":id(record),"packageId":package,"packageVersion":0,"shipTo":null,
@@ -32900,12 +32903,16 @@ fn postage_api(action: &str, body: &str) -> Response {
                 slip
             };
             Json(json!({
-                "attempt":"123e4567-e89b-42d3-a456-426614174777","packageCount":3,"labelCount":3,"testLabelCount":0,"labelsReady":true,
+                "attempt":"123e4567-e89b-42d3-a456-426614174777","packageCount":5,"labelCount":3,"testLabelCount":0,"labelsReady":false,
                 "omittedCount":0,"sheets":[{"size":"4x6","mode":"production","count":3,"testCount":0}],
                 "packages":[
-                    slip(1, 'b', id('b'), json!({"canShip":true,"canVoid":true,"canBuyAnother":true})),
-                    slip(2, 'a', "cfp_2".to_owned(), json!({"canShip":true,"canVoid":true,"canBuyAnother":true,"another":"second-box"})),
-                    slip(3, '7', id('7'), json!({"canVoid":true,"replaced":true}))
+                    slip(1, 'b', id('b'), json!({"canShip":true,"canVoid":true,"canBuyAnother":true,
+                        "anotherReasons":["replacement","second-box"]})),
+                    slip(2, 'a', "cfp_2".to_owned(), json!({"canShip":true,"canVoid":true,"canBuyAnother":true,
+                        "anotherReasons":["replacement","second-box"],"another":"second-box","contentsNotListed":true})),
+                    slip(3, '7', id('7'), json!({"canVoid":true,"replaced":true,"replacedBy":"123e4567-e89b-42d3-a456-426614174888"})),
+                    slip(4, '6', id('6'), json!({"canShip":true,"canVoid":true,"canBuyAnother":true,"anotherReasons":["replacement"]})),
+                    slip(5, '5', id('5'), json!({"canVoid":true,"replacing":true,"replacedBy":"123e4567-e89b-42d3-a456-426614174888"}))
                 ]
             }))
             .into_response()
@@ -33978,10 +33985,15 @@ async fn another_label_is_asked_for_from_a_bought_label_and_confirmed_on_its_own
     let said = text(ask);
     assert!(said.contains("Buy another label") && said.contains("This is a new purchase, not a retry."), "{said}");
     assert!(said.contains("You will see its price before you buy."), "{said}");
+    assert!(said.contains("To replace this label. It was lost or damaged.") && said.contains("To send a second box."), "{said}");
+    // A replacement goes where this label goes, and the action says what to do about a wrong address.
     assert!(
-        said.contains("To replace this label. It was lost, damaged or wrong.") && said.contains("To send a second box."),
+        said.contains(
+            "The new label goes to the same address as this one. To change the address, void this label first, then buy a new one."
+        ),
         "{said}"
     );
+    assert!(!said.contains("wrong") && !said.contains("eBay"), "{said}");
     assert!(ask.contains(r#"action="/account/sales/shipments/postage""#) && said.contains("See the price"), "{ask}");
     assert_eq!(hidden(ask, "order"), id('b'));
     assert_eq!(hidden(ask, "step"), "review");
@@ -33995,13 +34007,57 @@ async fn another_label_is_asked_for_from_a_bought_label_and_confirmed_on_its_own
     assert!(text(&second).contains("Label for a second box") && second.contains(r#"name="another""#), "{second}");
     assert!(second.contains(&void('a')) && second.contains(r#"name="package" value="cfp_2""#), "{second}");
     assert!(second.contains(&format!(r#"id="{}""#, first_id(&second))), "{second}");
+    // Nobody said which cards are in that box, so its slip lists none and says where they are listed.
+    let sheets: Vec<&str> = page.split("<article").skip(1).collect();
+    assert_eq!(sheets.len(), 5, "{page}");
+    let box_slip = text(sheets[1]);
+    assert!(
+        box_slip.contains(
+            "We don’t know which cards are in this box, so none are listed here. The order’s first packing slip lists them all."
+        ),
+        "{box_slip}"
+    );
+    assert!(box_slip.contains("SHOP-92") && !sheets[1].contains("<table"), "{}", sheets[1]);
+    assert!(sheets[0].contains("<table") && !text(sheets[0]).contains("which cards are in this box"), "{}", sheets[0]);
 
     // A label a newer one replaced says so. It is not marked shipped and nothing more is bought from it.
     let replaced = row(3);
     let words = text(&replaced);
     assert!(words.contains("A newer label replaced this one, so it can’t be marked shipped."), "{words}");
     assert!(!words.contains("Mark shipped") && !replaced.contains(r#"name="another""#), "{replaced}");
+    assert!(!replaced.contains(r#"name="package""#), "{replaced}");
     assert!(replaced.contains(&void('7')) && words.contains("Void label"), "{replaced}");
+    let newer = r#"href="/account/sales/shipments/postage?batch=123e4567-e89b-42d3-a456-426614174888""#;
+    assert!(replaced.contains(newer) && words.contains("Open the replacement"), "{replaced}");
+
+    // An eBay order is offered a replacement only, and is told why where the second box would be.
+    let ebay = row(4);
+    let ask = ebay.split("<details").find(|part| part.contains(r#"name="another""#)).expect("the action");
+    assert!(ask.contains(r#"name="another" value="replacement" required"#), "{ask}");
+    assert!(!ask.contains("second-box") && !text(ask).contains("To send a second box."), "{ask}");
+    assert!(
+        text(ask).contains(
+            "A second box can’t be bought here for an eBay order. A second tracking number sent to eBay would replace the first."
+        ),
+        "{ask}"
+    );
+
+    // While nobody knows whether its replacement was bought, a label is not marked shipped and nothing
+    // more is bought from it. It says so and links to the replacement.
+    let unsettled = row(5);
+    let words = text(&unsettled);
+    assert!(
+        words.contains("A replacement for this label was started and isn’t finished, so this one can’t be marked shipped yet."),
+        "{words}"
+    );
+    assert!(!words.contains("A newer label replaced this one"), "{words}");
+    assert!(!unsettled.contains(r#"name="package""#) && !unsettled.contains(r#"name="another""#), "{unsettled}");
+    assert!(unsettled.contains(newer) && words.contains("Open the replacement"), "{unsettled}");
+    // Neither is in the packages to mark shipped together.
+    for superseded in ['7', '5'] {
+        assert!(!page.contains(&format!(r#"name="package" value="{}""#, id(superseded))), "{page}");
+    }
+    assert_eq!(page.matches(r#"type="checkbox" name="package""#).count(), 3, "{page}");
 
     // Someone who cannot buy postage is not offered it.
     let (_, _, reader) = pilot.send(get(&docs, Some("tracker"))).await;
@@ -34014,12 +34070,13 @@ async fn another_label_is_asked_for_from_a_bought_label_and_confirmed_on_its_own
     assert_eq!(status, StatusCode::OK, "{review}");
     let shown = text(&review);
     assert!(shown.contains("Another label for order SHOP-52: $4.99"), "{shown}");
-    assert!(shown.contains("It replaces a label that was lost, damaged or wrong."), "{shown}");
+    assert!(shown.contains("It replaces a label that was lost or damaged."), "{shown}");
+    assert!(shown.contains("It goes to the same address as the label the order has."), "{shown}");
     assert!(
         shown.contains("This is a new purchase. The label order SHOP-52 already has stays bought until you void it."),
         "{shown}"
     );
-    assert!(shown.contains("TCGplayer gets only the new label") && shown.contains("one shipping message"), "{shown}");
+    assert!(shown.contains("TCGplayer gets only the new label") && shown.contains("at most one shipping message"), "{shown}");
     assert!(shown.contains("Buy another label for $4.99") && !shown.contains("Buy 1 label"), "{shown}");
     assert!(!shown.contains("Choose different orders"), "{shown}");
     let form = review.split("<form").find(|form| form.contains(r#"name="step" value="buy""#)).expect("the confirmation");
@@ -34051,6 +34108,44 @@ async fn another_label_is_asked_for_from_a_bought_label_and_confirmed_on_its_own
             "{shown}"
         );
     }
+
+    // A service chosen at the review rides with the reason everywhere the reason goes: the review
+    // sent again, the confirmation, and the Continue that resends it when no answer came. If one
+    // dropped it, the seller would confirm another price than the one shown.
+    let sent = |pilot: &Pilot| {
+        let calls = pilot.stand.calls.lock().unwrap();
+        let last = calls.iter().rev().find(|call| call.path.contains("/channel-postage/")).expect("a postage call");
+        (last.path.clone(), serde_json::from_str::<Value>(&last.body).unwrap())
+    };
+    let b = id('b');
+    let chosen = format!("order={b}&step=review&another=replacement&service={b}:Priority");
+    let (status, _, review) = pilot.send(post(uri, "shipper", &chosen, false)).await;
+    assert_eq!(status, StatusCode::OK, "{review}");
+    let (path, body) = sent(&pilot);
+    assert!(path.ends_with("/preview"), "{path}");
+    assert_eq!(body["another"], json!({"reason":"replacement"}), "{body}");
+    assert_eq!(body["services"], json!({ &b: "Priority" }), "{body}");
+    let shown = text(&review);
+    assert!(shown.contains("Another label for order SHOP-52: $8.99"), "{shown}");
+    assert!(shown.contains("Priority Mail") && shown.contains("Buy another label for $8.99"), "{shown}");
+    let form = review.split("<form").find(|form| form.contains(r#"name="step" value="buy""#)).expect("the confirmation");
+    let form = form.split("</form>").next().unwrap();
+    assert_eq!(hidden(form, "another"), "replacement");
+    let option = form.split("<option").find(|option| option.contains(&format!("{b}:Priority"))).expect("Priority");
+    assert!(option.contains("selected"), "{form}");
+    let priced = format!("{chosen}&batch=123e4567-e89b-42d3-a456-426614174888&digest={}", "a".repeat(64))
+        .replace("step=review", "step=buy");
+    let (status, _, _) = pilot.send(post(uri, "shipper", &priced, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (path, body) = sent(&pilot);
+    assert!(path.ends_with("/buy"), "{path}");
+    assert_eq!(body["another"], json!({"reason":"replacement"}), "{body}");
+    assert_eq!(body["services"], json!({ &b: "Priority" }), "{body}");
+    let lost = priced.replace(&"a".repeat(64), &"9".repeat(64));
+    let (_, _, unknown) = pilot.send(post(uri, "shipper", &lost, false)).await;
+    let next = unknown.split("<form").find(|form| form.contains(r#"name="step" value="buy""#)).expect("continue");
+    assert!(next.contains(r#"name="another" value="replacement""#), "{next}");
+    assert!(next.contains(&format!(r#"name="service" value="{b}:Priority""#)), "{next}");
 
     // While the carrier has not answered a void there is nothing to buy, and the page says why.
     let waiting = format!("order={}&step=review&another=second-box", id('9'));
