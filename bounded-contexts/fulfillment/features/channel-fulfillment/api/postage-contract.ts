@@ -3,6 +3,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { BoughtPostageLabel, PostageLabelProvider, PostageProviderMode } from "@chase-sets/postage-labels";
 import type { ChannelPostageService, LabelVoid, NotBoughtReason, PackageState } from "../domain/postage";
 import type { LabelSheetSize } from "./label-sheets";
+import type { CardDetails } from "./pick-contract";
 
 /** One package's funding, keyed by the purchase operation that spends it. */
 export type LabelFundingHold = Readonly<{
@@ -263,7 +264,7 @@ export type SlipOrderChannel = Readonly<{
   state: "sending" | "sent" | "refused" | "reconnect" | "check" | "manual";
 }>;
 
-/** One package's slip: where it goes and, for each order it holds, that order's lines. No prices. */
+/** One package's slip: where it goes and, for each order it holds, that order's lines. No prices, locations or SKUs. */
 export type PackageSlip = Readonly<{
   /** The package's place in the batch, from 1. Labels and slips print in this order. */
   number: number;
@@ -272,7 +273,7 @@ export type PackageSlip = Readonly<{
   shipFrom: DocumentAddress | null;
   orders: readonly Readonly<{
     externalOrderReference: string;
-    lines: readonly Readonly<{ itemTitle: string; quantity: number }>[];
+    lines: readonly (CardDetails & Readonly<{ quantity: number }>)[];
     /** Only once the package shipped. */
     channel?: SlipOrderChannel;
   }>[];
@@ -330,6 +331,8 @@ export type PostageDocuments = Readonly<{
   labelsReady: boolean;
   /** Packages whose orders can no longer be read, so they have no slip here. */
   omittedCount: number;
+  /** Some card details could not be read just now, so the slips may show only titles and quantities. */
+  cardDetailsIncomplete?: true;
   /** Shipped orders here whose channel still needs the seller to mark them shipped. */
   toMarkShippedCount: number;
   packages: readonly PackageSlip[];

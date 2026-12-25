@@ -1,13 +1,15 @@
 import { createProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import type { EventStore } from "@chase-sets/event-core/event-store";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { withPgTransaction, type PgTransactionalPool, type PostgresEventStore } from "@chase-sets/event-core-postgres";
 import { buildChannelObservationHandlers, planChannelRecord } from "../integrations/observations";
 import { buildChannelTrackingWriteBackHandlers } from "../integrations/tracking-writeback";
 import { buildChannelRecordProjectionHandlers } from "../read-model/projection";
 import type { ChannelPackagePlanPorts } from "./package-plan-ports";
 import type { ChannelPickPorts } from "./pick-contract";
-import { createPickSession } from "./pick-session";
+import { createPickSession, readPickSort } from "./pick-session";
+import { readSlipLines } from "../read-model/card-details";
 import {
   countUnshippedChannelPackages,
   createChannelPickReader,
@@ -16,7 +18,7 @@ import {
   unfinishedPostageBatches,
   visibleChannelRecords,
 } from "../read-model/pick-orders";
-import { readyQueue } from "../read-model/pick-queue";
+import { readyQueue, type PickAccess } from "../read-model/pick-queue";
 import type { PostageLabelProvider } from "@chase-sets/postage-labels";
 import {
   claimAmbiguousPostageOperation,
@@ -87,6 +89,7 @@ export function createChannelFulfillmentRuntime(
     plan: (order) => planChannelRecord(order, ports ?? {}),
     entries: (access, recordIds, includeDispatched) =>
       readChannelRecords(pool, store, access, recordIds, includeDispatched),
+    slipLines: (accountId, records) => readSlipLines(records, accountId, ports ?? {}),
     packageState: (packageIds) => readChannelPackageStates(pool, packageIds),
     operations: postgresPostageOperations(pool),
     provider,
@@ -112,7 +115,11 @@ export function createChannelFulfillmentRuntime(
   });
 
   return {
-    picks: { ...reader, session: createPickSession(pool, store, reader) },
+    picks: {
+      ...reader,
+      session: createPickSession(pool, store, reader),
+      sort: (access: PickAccess, context: EventStoreContext) => readPickSort(pool, access, context),
+    },
     postage,
     packageShipping,
     observationHandlers,

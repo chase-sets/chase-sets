@@ -364,6 +364,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/identity/features/users/read-model/user-runner",
   "bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-projection",
   "bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner",
+  "bounded-contexts/inventory/features/channel-sku-links/api/channel-sku-rematch-runner",
   "bounded-contexts/inventory/features/hold-collisions/read-model/hold-collision-runner",
   "bounded-contexts/inventory/features/holds/read-model/hold-runner",
   "bounded-contexts/inventory/features/import-batches/api/import-retention-runner",
