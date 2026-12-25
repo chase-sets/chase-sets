@@ -3510,6 +3510,16 @@ pub struct SearchCategory {
     /// The home page features the first four by this order.
     #[serde(default)]
     pub display_order: i64,
+    /// The category it is under.
+    pub parent_category_id: Option<String>,
+    /// That category's name, which the list may not have: it leaves out one with no items.
+    pub parent_category: Option<ParentCategory>,
+}
+
+/// The category another is under, by its name.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ParentCategory {
+    pub name: String,
 }
 
 #[derive(Deserialize)]
@@ -4298,6 +4308,8 @@ pub struct OrderCard {
     pub total_amount: String,
     pub seller_payout_amount: String,
     pub item_titles: Vec<String>,
+    /// As [`OrderDetail::cancellation_unavailable_reason`].
+    pub cancellation_unavailable_reason: Option<String>,
 }
 
 /// An order as its page shows it (`PurchaseDetail` or `SaleDetail`, the fields shown). Each
@@ -5681,6 +5693,8 @@ pub struct ReviewItem {
     pub rating: Option<u8>,
     pub feedback: Option<String>,
     pub status: String,
+    /// When it was written, which the lists and the review's page say.
+    pub submitted_at: Option<String>,
     pub revealed_at: Option<String>,
     pub held: bool,
     pub withdrawn_by_actor_type: Option<String>,
@@ -10886,7 +10900,6 @@ pub struct HealthGoal {
     pub goal_id: String,
     pub goal_version: u64,
     pub parameters: BTreeMap<String, f64>,
-    pub required_curve_features: Vec<String>,
 }
 
 /// A goal's candidate run (`CandidateMetrics`).
@@ -10947,7 +10960,6 @@ pub struct HealthGrade {
     pub goal_version: u64,
     pub closed_on: String,
     pub forecast_kind: String,
-    pub model: String,
     pub horizon_days: f64,
     /// `disclosed` or `undisclosed`.
     pub status: String,

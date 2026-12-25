@@ -137,10 +137,25 @@
   min-width: 0;
   box-sizing: border-box;
 }
+/* From a tablet up an item is one line: its name and set, how many, then its price. A reason or a
+   link takes a line of its own below. */
 @media (width >= 48rem) {
   .listing {
     grid-template-columns: minmax(0, 1fr) minmax(9rem, 11rem);
     align-items: center;
-    padding: var(--space-4);
+    padding: var(--space-2) var(--space-4);
+  }
+  .about {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--space-3);
+  }
+  .count {
+    margin-inline-start: auto;
+    white-space: nowrap;
+  }
+  .why {
+    flex-basis: 100%;
   }
 }

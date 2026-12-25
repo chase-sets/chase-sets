@@ -143,10 +143,11 @@ pub fn NewListingPage<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScre
                     <a href={&on_marketplace("/contact")}>{t.guidance_contact_support()}</a>
                 </p>
             </div>
-            <ActionsPart t={t} screen={screen} />
-            <div role="status">
+            // What the price pays is read before the buttons that create the listing, not under them.
+            <div class={FeesRegion} role="status">
                 <FeesPart t={t} p={p} screen={screen} />
             </div>
+            <ActionsPart t={t} screen={screen} />
         </form>
     }
 }
