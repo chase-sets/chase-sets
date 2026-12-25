@@ -11,7 +11,7 @@ import {
   MeterProvider,
   PeriodicExportingMetricReader,
 } from "@opentelemetry/sdk-metrics";
-import { recordProjectionStatus } from "./index";
+import { observeProjectionPasses, recordProjectionStatus } from "./index";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 
@@ -99,6 +99,92 @@ function durableAlertWiring(ruleSource: string, contactSource: string) {
   return { rule, interval, expression: `${query.model.expr} > ${threshold.conditions![0]!.evaluator.params[0]}` };
 }
 
+function addExportedSamples(
+  series: Map<string, number[]>,
+  exporter: InMemoryMetricExporter,
+  resource: Readonly<Record<string, string>> = {},
+) {
+  const exported = exporter
+    .getMetrics()
+    .at(-1)!
+    .scopeMetrics.flatMap((scope) => scope.metrics);
+  for (const metric of exported) {
+    for (const point of metric.dataPoints) {
+      const labels = Object.entries({ ...point.attributes, ...resource })
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
+        .join(",");
+      const key = `${metric.descriptor.name}{${labels}}`;
+      const values = series.get(key) ?? [];
+      values.push(point.value as number);
+      series.set(key, values);
+    }
+  }
+}
+
+/** Matches the retained stack's Prometheus engine, without a server, credentials or network access. */
+function testRuleWithPrometheus(
+  checked: Readonly<{ rule: DurableAlertRule; interval: string; expression: string }>,
+  series: ReadonlyMap<string, readonly number[]>,
+  checks: Readonly<Record<string, unknown>>,
+) {
+  const { rule, interval, expression } = checked;
+  const scratchRoot = join(root, "..", "..", ".tmp");
+  mkdirSync(scratchRoot, { recursive: true });
+  const proof = mkdtempSync(join(scratchRoot, "projection-alert-"));
+  writeFileSync(
+    join(proof, "rules.yml"),
+    stringify({
+      groups: [
+        {
+          name: "synthetic-alert-proof",
+          interval,
+          rules: [{ alert: rule.uid, expr: expression, for: rule.for, labels: rule.labels }],
+        },
+      ],
+    }),
+  );
+  writeFileSync(
+    join(proof, "tests.yml"),
+    stringify({
+      rule_files: ["rules.yml"],
+      evaluation_interval: interval,
+      tests: [
+        {
+          name: "synthetic-publication-to-checked-in-rule",
+          interval,
+          input_series: [...series].map(([name, values]) => ({ series: name, values: values.join(" ") })),
+          ...checks,
+        },
+      ],
+    }),
+  );
+  const output = execFileSync(
+    "docker",
+    [
+      "run",
+      "--rm",
+      "--network",
+      "none",
+      "--user",
+      `${process.getuid?.() ?? 0}:${process.getgid?.() ?? 0}`,
+      "--entrypoint",
+      "/bin/promtool",
+      "--volume",
+      `${proof}:/proof:ro`,
+      "--workdir",
+      "/proof",
+      "prom/prometheus:v2.55.1",
+      "test",
+      "rules",
+      "tests.yml",
+    ],
+    { encoding: "utf8" },
+  );
+  writeFileSync(join(proof, "promtool.log"), output);
+  return output;
+}
+
 describe("durable projection stream alert proof", () => {
   const ruleSource = () => readStackFile("grafana/provisioning/alerting/platform-api-alerts.yml");
   const contactSource = () =>
@@ -171,22 +257,7 @@ describe("durable projection stream alert proof", () => {
           });
         }
         await provider.forceFlush();
-        const exported = exporter
-          .getMetrics()
-          .at(-1)!
-          .scopeMetrics.flatMap((scope) => scope.metrics);
-        for (const metric of exported) {
-          for (const point of metric.dataPoints) {
-            const labels = Object.entries(point.attributes)
-              .sort(([left], [right]) => left.localeCompare(right))
-              .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
-              .join(",");
-            const key = `${metric.descriptor.name}{${labels}}`;
-            const values = series.get(key) ?? [];
-            values.push(point.value as number);
-            series.set(key, values);
-          }
-        }
+        addExportedSamples(series, exporter);
       }
     } finally {
       now.mockRestore();
@@ -206,80 +277,126 @@ describe("durable projection stream alert proof", () => {
           },
           exp_annotations: {},
         }));
-    const scratchRoot = join(root, "..", "..", ".tmp");
-    mkdirSync(scratchRoot, { recursive: true });
-    const proof = mkdtempSync(join(scratchRoot, "projection-alert-"));
-    writeFileSync(
-      join(proof, "rules.yml"),
-      stringify({
-        groups: [
-          {
-            name: "synthetic-durable-alert-proof",
-            interval,
-            rules: [{ alert: rule.uid, expr: expression, for: rule.for, labels: rule.labels }],
-          },
+    const output = testRuleWithPrometheus({ rule, interval, expression }, series, {
+      alert_rule_test: [0, 1, 2, 3, 4, 5, 8].map((minute) => ({
+        eval_time: `${minute}m`,
+        alertname: rule.uid,
+        exp_alerts: minute < 2 ? [] : expected(minute),
+      })),
+      promql_expr_test: [3, 8].flatMap((minute) =>
+        ["stale-observation", "missing-publication", "healthy-zero"].map((name) => ({
+          expr: `(${rule.data.find((item) => item.refId === "A")!.model.expr}) and on (projection) {projection="${name}"}`,
+          eval_time: `${minute}m`,
+          exp_samples:
+            name === "healthy-zero"
+              ? [
+                  {
+                    labels: '{environment="production",projection="healthy-zero",target_context="synthetic-context"}',
+                    value: 0,
+                  },
+                ]
+              : [],
+        })),
+      ),
+    });
+    expect(output).toContain("SUCCESS");
+  });
+});
+
+describe("stalled projection pass alert proof", () => {
+  it("fires only for a group no worker has completed a pass of, with real exported samples", async () => {
+    const provisioning = parse(readStackFile("grafana/provisioning/alerting/platform-api-alerts.yml")) as {
+      groups: Array<{ interval: string; rules: DurableAlertRule[] }>;
+    };
+    const group = provisioning.groups.find((candidate) =>
+      candidate.rules.some((rule) => rule.uid === "projection-pass-stalled"),
+    )!;
+    const rule = group.rules.find((candidate) => candidate.uid === "projection-pass-stalled")!;
+    const threshold = rule.data.find((item) => item.refId === "C")!.model.conditions![0]!.evaluator;
+    expect(threshold.type).toBe("gt");
+    // Workers that stopped on purpose publish nothing, which is not a stalled projection.
+    expect(rule.noDataState).toBe("OK");
+    const expression = `(${rule.data.find((item) => item.refId === "A")!.model.expr}) > ${threshold.params[0]}`;
+
+    // What two workers publish for each group at a given minute: [stalled minutes, last completed at minute].
+    type Published = readonly [number, number] | null;
+    const cases: Record<
+      string,
+      Readonly<{ firing?: boolean; at: (minute: number) => readonly [Published, Published] }>
+    > = {
+      "caught-up": { at: (minute) => [[0, minute], null] },
+      "caught-up-and-waiting-its-turn": { at: () => [[0, 1], null] },
+      "keeps-failing": { firing: true, at: (minute) => [[Math.max(0, minute - 1), 1], null] },
+      "never-completed": { firing: true, at: (minute) => [[minute, 0], null] },
+      "other-worker-idle": {
+        firing: true,
+        at: (minute) => [
+          [minute, 0],
+          [0, 0],
         ],
-      }),
-    );
-    writeFileSync(
-      join(proof, "tests.yml"),
-      stringify({
-        rule_files: ["rules.yml"],
-        evaluation_interval: interval,
-        tests: [
-          {
-            name: "synthetic-publication-to-checked-in-rule",
-            interval,
-            input_series: [...series].map(([name, values]) => ({ series: name, values: values.join(" ") })),
-            alert_rule_test: [0, 1, 2, 3, 4, 5, 8].map((minute) => ({
-              eval_time: `${minute}m`,
-              alertname: rule.uid,
-              exp_alerts: minute < 2 ? [] : expected(minute),
-            })),
-            promql_expr_test: [3, 8].flatMap((minute) =>
-              ["stale-observation", "missing-publication", "healthy-zero"].map((name) => ({
-                expr: `(${rule.data.find((item) => item.refId === "A")!.model.expr}) and on (projection) {projection="${name}"}`,
-                eval_time: `${minute}m`,
-                exp_samples:
-                  name === "healthy-zero"
-                    ? [
-                        {
-                          labels:
-                            '{environment="production",projection="healthy-zero",target_context="synthetic-context"}',
-                          value: 0,
-                        },
-                      ]
-                    : [],
-              })),
-            ),
-          },
+      },
+      "other-worker-completes": {
+        at: (minute) => [
+          [minute, 0],
+          [0, minute],
         ],
-      }),
-    );
-    // Match the retained stack's Prometheus engine, without a server, credentials or network access.
-    const output = execFileSync(
-      "docker",
-      [
-        "run",
-        "--rm",
-        "--network",
-        "none",
-        "--user",
-        `${process.getuid?.() ?? 0}:${process.getgid?.() ?? 0}`,
-        "--entrypoint",
-        "/bin/promtool",
-        "--volume",
-        `${proof}:/proof:ro`,
-        "--workdir",
-        "/proof",
-        "prom/prometheus:v2.55.1",
-        "test",
-        "rules",
-        "tests.yml",
-      ],
-      { encoding: "utf8" },
-    );
-    writeFileSync(join(proof, "promtool.log"), output);
+      },
+      "failed-then-handed-over": { at: (minute) => [[minute < 25 ? minute : 0, 0], null] },
+      recovered: { at: (minute) => [minute < 50 ? [minute, 0] : [0, minute], null] },
+    };
+    let minute = 0;
+    const series = new Map<string, number[]>();
+    vi.stubEnv("DEPLOYMENT_ENVIRONMENT", "production");
+    const workers = [0, 1].map((index) => {
+      const exporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
+      const provider = new MeterProvider({
+        readers: [new PeriodicExportingMetricReader({ exporter, exportIntervalMillis: 3_600_000 })],
+      });
+      metrics.disable();
+      metrics.setGlobalMeterProvider(provider);
+      observeProjectionPasses(() =>
+        Object.entries(cases).flatMap(([projectionName, control]) => {
+          const published = control.at(minute)[index];
+          return published
+            ? [
+                {
+                  targetContextName: "synthetic-context",
+                  projectionName,
+                  stalledSeconds: published[0] * 60,
+                  completedAtSeconds: published[1] * 60,
+                },
+              ]
+            : [];
+        }),
+      );
+      return { exporter, provider };
+    });
+    try {
+      for (; minute <= 60; minute += 1) {
+        for (const [index, worker] of workers.entries()) {
+          await worker.provider.forceFlush();
+          addExportedSamples(series, worker.exporter, { k8s_pod_name: `worker-${index}` });
+        }
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      metrics.disable();
+      for (const worker of workers) await worker.provider.shutdown();
+    }
+    const alerts = (names: readonly string[]) =>
+      names.map((projection) => ({
+        exp_labels: { ...rule.labels, environment: "production", target_context: "synthetic-context", projection },
+        exp_annotations: {},
+      }));
+    const firing = Object.keys(cases).filter((name) => cases[name]!.firing);
+    const output = testRuleWithPrometheus({ rule, interval: group.interval, expression }, series, {
+      alert_rule_test: [
+        { eval_time: "30m", exp_alerts: [] },
+        { eval_time: "35m", exp_alerts: [] },
+        { eval_time: "40m", exp_alerts: alerts([...firing, "recovered"]) },
+        { eval_time: "60m", exp_alerts: alerts(firing) },
+      ].map((check) => ({ ...check, alertname: rule.uid })),
+    });
     expect(output).toContain("SUCCESS");
   });
 });
@@ -480,6 +597,8 @@ describe("observability stack contracts", () => {
     expect(platformApiAlerts).toContain("uid: checkout-operator-alert-events");
     expect(platformApiAlerts).toContain("uid: checkout-observability-alert-events");
     expect(platformApiAlerts).not.toContain("- uid: checkout-operator-alert-events");
+    expect(platformApiAlerts).toContain("uid: platform-api-projection-errors");
+    expect(platformApiAlerts).not.toContain("- uid: platform-api-projection-errors");
   });
 
   it("keeps the Checkout dashboard aligned with the typed observability profiles", () => {

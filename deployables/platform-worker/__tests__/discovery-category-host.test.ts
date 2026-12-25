@@ -4037,6 +4037,15 @@ describe("platform-worker category host wiring", () => {
     expect(source.match(/\.pass_unconfirmed["`],\.\.\.failure,?\}\)/gu)).toHaveLength(4);
   });
 
+  it("counts the passes of TypeScript and native groups for the stalled-projection alert", () => {
+    const source = mainSource.replace(/\s+/gu, "");
+    expect(source).toContain("observeProjectionPasses(projectionPassProgress.snapshot);");
+    expect(source).toContain("observer:projectionPassProgress.observe(createWorkerObserver(");
+    expect(source).toContain("onPass:(step:ProjectionPassStep)=>projectionPassProgress.record(runnerName,step)");
+    // Each of the four pumps takes onPass from here.
+    expect(source.match(/\.\.\.dispatchRecovery\(/gu)).toHaveLength(4);
+  });
+
   it("stops every dispatcher after the runner loops and before the host", () => {
     const drain = mainSource.slice(mainSource.indexOf("onDrainStart:"), mainSource.indexOf("onShutdown:"));
     const loops = drain.indexOf("stopRunnerLoops(");

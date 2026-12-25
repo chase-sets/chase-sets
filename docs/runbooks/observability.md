@@ -45,8 +45,8 @@ The application must continue serving traffic if telemetry export is unavailable
 
 ## Signals
 
-- Traces: Hono requests, Node HTTP/fetch/pg auto-instrumentation, event-store operations, projection/subscription runs, and worker loops.
-- Metrics: request count/duration, event-store operation count/duration, projection/subscription run count/duration, worker run count/duration, read-after-write projection freshness count/duration/pending lag, post-write consistency outcome counts, Catalog integration option-query/job counts, and UCP operation/security/idempotency counts.
+- Traces: Hono requests, Node HTTP/fetch/pg auto-instrumentation, event-store operations, and worker loops.
+- Metrics: request count/duration, event-store operation count/duration, how long each projection group has tried without completing a pass and when it last completed one, worker run count/duration, read-after-write projection freshness count/duration/pending lag, post-write consistency outcome counts, Catalog integration option-query/job counts, and UCP operation/security/idempotency counts.
 - Logs: JSON stdout with `traceId` and `spanId` when an active span exists. The shared logger also exports sanitized structured logs to OTLP `/v1/logs` when observability is enabled. Local dev can also mirror logs to JSONL when `LOG_FILE_PATH` is set so the Collector can tail them into Loki.
 
 Do not log request bodies, cookies, authorization headers, provider secrets, emails, addresses, card data, or raw customer payloads.
@@ -59,7 +59,7 @@ When replacing a file-provisioned Grafana alert rule UID, keep a matching `delet
 Starter alerts intentionally stay low-noise:
 
 - elevated API 5xx rate;
-- projection or subscription failures;
+- projections and reactions that keep trying without completing a pass ([Stalled Pass Alert](./projection-operations.md#stalled-pass-alert));
 - Checkout projection freshness p95/p99 SLO breaches;
 - Checkout projection freshness timeout-rate breaches;
 - missing read-after-write receipt or target-context regressions for critical Checkout session reads;
@@ -184,10 +184,10 @@ Post-write consistency metrics use `chase_sets_post_write_consistency_events_tot
 
 ## Projection Freshness Queries
 
-Use the `Projection Freshness` dashboard first during guest Buy Now or other read-after-write incidents. These starter PromQL queries match the #1075 SLO contract:
+Use the `Projection Freshness` dashboard first during guest Buy Now or other read-after-write incidents. These starter PromQL queries match the #1075 SLO contract. The collector appends the unit to exported names, so a histogram recorded as `..._ms` is queried as `..._ms_milliseconds_bucket`:
 
 ```promql
-histogram_quantile(0.95, sum by (le) (rate(chase_sets_projection_freshness_wait_duration_ms_bucket{route_path="/account/checkout-sessions/:sessionId",target_context="checkout",projection="checkout.session-projection",source_context="checkout",outcome="fresh"}[30m])))
+histogram_quantile(0.95, sum by (le) (rate(chase_sets_projection_freshness_wait_duration_ms_milliseconds_bucket{route_path="/account/checkout-sessions/:sessionId",target_context="checkout",projection="checkout.session-projection",source_context="checkout",outcome="fresh"}[30m])))
 ```
 
 ```promql

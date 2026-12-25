@@ -309,6 +309,20 @@ Workers also run `projection-generation-retention` as maintenance. It clears exp
 - During DigitalOcean shared-resource incidents, reduce projection/job/dispatch concurrency before increasing app size so the database pool remains the first-class capacity budget.
 - For critical read-after-write routes, use the [Projection Freshness Worker Capacity](../architecture/projection-freshness-worker-capacity.md) audit to verify worker heartbeat, runner status, exact dependency mode, source lag, applicable lag, and route-level freshness timeout evidence before changing route code.
 
+## Stalled Pass Alert
+
+Grafana rule UID `projection-pass-stalled` fires when a worker has tried to run a projection group or reaction for more than 30 minutes and no worker has completed a pass of it in that time, sustained for `5m`. A pass that never ends counts as trying. It covers the groups the TypeScript worker runs and the groups it hands to the native host.
+
+```promql
+max by (environment, target_context, projection) (chase_sets_projection_pass_stalled_seconds{environment=~"production|staging"}) * on (environment, target_context, projection) (max by (environment, target_context, projection) (chase_sets_projection_pass_completed_timestamp_seconds) < bool (time() - 1800))
+```
+
+Each worker publishes both gauges per group. `chase_sets_projection_pass_stalled_seconds` is 0 unless the worker is running a pass or its last attempt failed within four minutes, so these stay silent: a caught-up group waiting for its turn, a group no worker hosts, a stopped worker, and a group whose lease another holder keeps, such as an operator rebuild. A native rebuild counts only when one of its steps fails. A group that waits for another projection starts a new 30 minutes each time it waits for a new event, so it fires only when it is stuck on the same one.
+
+The clock is kept in the worker and starts again when the worker restarts. Workers that restart more often than every 35 minutes hide a stalled group; check worker restarts too.
+
+Triage the named group in Projection Operations: `last_error` on its runner, then `worker.runner.failed` or `pass_unconfirmed` in the worker logs. If the error is a wait for another projection, look at that projection first: it may be rebuilding. This alert grants no repair authority.
+
 ## Durable Stream Alert
 
 Grafana rule UID `projection-durable-stream-attention` evaluates every minute, with threshold `> 0` sustained for `2m`. The checked-in query is:

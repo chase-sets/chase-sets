@@ -86,6 +86,10 @@ import {
   type NativeRecoveryOutcome,
 } from "@chase-sets/platform-runtime/native-recovery-health";
 import {
+  createProjectionPassProgress,
+  type ProjectionPassStep,
+} from "@chase-sets/platform-runtime/projection-pass-progress";
+import {
   createProjectionWakeSchedulerRunners,
   startPostgresProjectionWakePushDispatcher,
   type ProjectionWakeIntentLifecycleEvent,
@@ -144,6 +148,7 @@ import {
 } from "@chase-sets/platform-runtime/runtime-lifecycle";
 import {
   getObservabilityRuntime,
+  observeProjectionPasses,
   recordProjectionInterestIndexLookup,
   recordProjectionStatus,
   recordProjectionWakeIntentEnqueueOutcome,
@@ -778,9 +783,13 @@ function nativeDispatchRetry(dispatch: ProjectionDispatch) {
   });
 }
 const nativeRecoveryHealth = createNativeProjectionRecoveryHealth();
+const projectionPassProgress = createProjectionPassProgress();
+observeProjectionPasses(projectionPassProgress.snapshot);
 const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch>, host: string) => {
   const reason = recoveryFailureReason;
+  const runnerName = createProjectionGroupRunnerName(dispatch.group);
   return {
+    onPass: (step: ProjectionPassStep) => projectionPassProgress.record(runnerName, step),
     recover: nativeDispatchRecovery(dispatch),
     onRecovery: (outcome: NativeRecoveryOutcome, cause?: unknown) => {
       nativeRecoveryHealth.recordRecovery(host, outcome);
@@ -897,7 +906,9 @@ const runnerLoops = runnerGroups.map((group) => ({
     pollIntervalMs: group.pollIntervalMs ?? config.pollIntervalMs,
     // These lanes finish one unit of a long job per pass.
     skipIdleWaitAfterWork: group.name === "jobs" || group.name === "inventory-jobs",
-    observer: createWorkerObserver(logger, workerKind, group.name, recordProjectionStatus),
+    observer: projectionPassProgress.observe(
+      createWorkerObserver(logger, workerKind, group.name, recordProjectionStatus),
+    ),
     onError: (error, runner) => {
       logger.error("Platform worker runner failed.", {
         type: "platform-worker.runner.failed",

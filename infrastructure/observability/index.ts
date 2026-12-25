@@ -116,13 +116,9 @@ const eventStoreAppendAdvisoryLockHoldDuration = lazyHistogram(
 const platformPolicyStaleServedAge = lazyHistogram("chase_sets_platform_policy_stale_served_age_ms", {
   unit: "ms",
 });
-const projectorCounter = lazyCounter("chase_sets_projection_runs_total");
 const projectionBlockedStreams = lazyGauge("chase_sets_projection_blocked_streams");
 const projectionPoisonEvents = lazyGauge("chase_sets_projection_poison_events");
 const projectionStatusObservedTimestamp = lazyGauge("chase_sets_projection_status_observed_timestamp_seconds");
-const projectorDuration = lazyHistogram("chase_sets_projection_run_duration_ms", {
-  unit: "ms",
-});
 const workerCounter = lazyCounter("chase_sets_worker_runs_total");
 const workerDuration = lazyHistogram("chase_sets_worker_run_duration_ms", {
   unit: "ms",
@@ -577,6 +573,34 @@ export function recordProjectionStatus(
   projectionStatusObservedTimestamp.record(Date.now() / 1_000, attributes);
 }
 
+/**
+ * Publishes, at every export, how long each projection group has kept trying without
+ * completing a pass and when it last completed one. Read at export time so that a pass
+ * that never ends still shows. Call once, after observability has started.
+ */
+export function observeProjectionPasses(
+  read: () => readonly Readonly<{
+    targetContextName: string;
+    projectionName: string;
+    stalledSeconds: number;
+    completedAtSeconds: number;
+  }>[],
+): void {
+  const environment = runtime?.config.deploymentEnvironment ?? loadObservabilityConfig().deploymentEnvironment;
+  const meter = metrics.getMeter(OBSERVABILITY_SCOPE_NAME);
+  const attributes = (group: Readonly<{ targetContextName: string; projectionName: string }>) => ({
+    environment,
+    target_context: boundedMetricLabel(group.targetContextName),
+    projection: boundedMetricLabel(group.projectionName),
+  });
+  meter.createObservableGauge("chase_sets_projection_pass_stalled_seconds").addCallback((result) => {
+    for (const group of read()) result.observe(group.stalledSeconds, attributes(group));
+  });
+  meter.createObservableGauge("chase_sets_projection_pass_completed_timestamp_seconds").addCallback((result) => {
+    for (const group of read()) result.observe(group.completedAtSeconds, attributes(group));
+  });
+}
+
 export function lazyCounter(name: string, options?: CounterOptions): Counter {
   let instrument: Counter | undefined;
   return {
@@ -958,26 +982,6 @@ export function recordPlatformPolicyStaleServed(event: PlatformPolicyStaleServed
     policy_key: boundedMetricLabel(event.policyKey),
     context: boundedMetricLabel(event.contextName),
   });
-}
-
-export function observeProjectors<TProjector extends { runOnce: () => Promise<{ processed: number }> }>(
-  projectors: readonly TProjector[],
-  attributes: Attributes = {},
-): readonly TProjector[] {
-  return projectors.map((projector, index) => ({
-    ...projector,
-    runOnce: () =>
-      observeOperation({
-        name: "projection.run_once",
-        attributes: {
-          ...attributes,
-          projector_index: String(index),
-        },
-        counter: projectorCounter,
-        duration: projectorDuration,
-        work: projector.runOnce,
-      }),
-  }));
 }
 
 export function observeWorker<T>(name: string, attributes: Attributes, work: () => Promise<T>): Promise<T> {

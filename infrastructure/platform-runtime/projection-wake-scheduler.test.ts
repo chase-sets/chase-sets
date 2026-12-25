@@ -499,17 +499,20 @@ describe("delegated projection wakes", () => {
       const f = selectedProjection();
       f.port.run.mockResolvedValue({ kind: "contended" });
       const onFailure = vi.fn();
+      const steps = new Set<string>();
       const pump = startProjectionDispatchPump({
         dispatch: f.dispatch,
         workSignalStore: f.store.store,
         pollIntervalMs: 1000,
         onFailure,
+        onPass: (step) => steps.add(step),
       });
       await vi.advanceTimersByTimeAsync(10_500);
       await pump.stop();
       // Counted as failures, only the polls at 0, 1, 3 and 7 s would have run.
       expect(f.port.run).toHaveBeenCalledTimes(11);
       expect(onFailure).not.toHaveBeenCalled();
+      expect([...steps]).toEqual(["started", "deferred"]);
     } finally {
       vi.useRealTimers();
     }
@@ -1102,6 +1105,7 @@ describe("delegated projection wakes", () => {
       const failures: unknown[] = [];
       f.port.attest.mockResolvedValueOnce("other");
       f.port.run.mockResolvedValueOnce({ kind: "failed" });
+      const steps: string[] = [];
       const recorded = vi
         .spyOn(f.store.store, "recordCheckpointReady")
         .mockRejectedValueOnce(Object.assign(new Error("Failing row contains (a@b.example)"), { code: "23514" }));
@@ -1110,6 +1114,7 @@ describe("delegated projection wakes", () => {
         workSignalStore: f.store.store,
         pollIntervalMs: 1000,
         onFailure: (failure) => failures.push(failure),
+        onPass: (step) => steps.push(step),
       });
       await vi.advanceTimersByTimeAsync(3_100);
       await pump.stop();
@@ -1119,6 +1124,8 @@ describe("delegated projection wakes", () => {
         { stage: "run", cause: "refused" },
         { stage: "readiness", cause: "database", code: "23514" },
       ]);
+      // The last pass did complete; only its readiness was not recorded.
+      expect(steps).toEqual(["started", "failed", "started", "failed", "started", "completed"]);
     } finally {
       vi.useRealTimers();
     }
@@ -1130,6 +1137,7 @@ describe("delegated projection wakes", () => {
       f.state.recovery = true;
       const onFailure = vi.fn();
       const outcomes: string[] = [];
+      const steps: string[] = [];
       const recover = vi
         .fn<(signal: AbortSignal) => Promise<boolean>>()
         .mockResolvedValueOnce(false)
@@ -1145,11 +1153,19 @@ describe("delegated projection wakes", () => {
         onFailure,
         recover,
         onRecovery: (outcome) => outcomes.push(outcome),
+        onPass: (step) => steps.push(step),
       });
       // Contended and failed attempts back off (1 s, then 2 s); a recovery polls at once.
       await vi.advanceTimersByTimeAsync(3_100);
       await pump.stop();
       expect(outcomes).toEqual(["contended", "failed", "recovered"]);
+      // The recovery itself, which can take hours, never counts as a running pass.
+      expect(steps.slice(0, 9)).toEqual([
+        ...["started", "deferred"],
+        ...["started", "deferred", "failed"],
+        ...["started", "deferred", "completed"],
+        "started",
+      ]);
       expect(f.port.run).toHaveBeenCalledTimes(1);
       expect(onFailure).not.toHaveBeenCalled();
     } finally {

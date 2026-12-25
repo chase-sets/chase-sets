@@ -36,13 +36,13 @@
     },
     {
       "type": "timeseries",
-      "title": "Projection and subscription runs",
+      "title": "Projection groups trying without completing a pass (seconds)",
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "Prometheus" },
-          "expr": "sum by (worker, status) (rate(chase_sets_projection_runs_total[5m]))",
-          "legendFormat": "{{worker}} {{status}}"
+          "expr": "max by (environment, target_context, projection) (chase_sets_projection_pass_stalled_seconds) > 0",
+          "legendFormat": "{{environment}} {{target_context}}.{{projection}}"
         }
       ]
     },
