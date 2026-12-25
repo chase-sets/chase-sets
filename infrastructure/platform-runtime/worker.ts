@@ -86,7 +86,6 @@ export {
 export { createProjectionReceiptPublisher } from "./control-plane";
 import { attachRuntimeLifecycleRegistry, type RuntimeLifecycleRegistry } from "./runtime-lifecycle";
 import type { NativeRecoveryOutcome } from "./native-recovery-health";
-import type { ProjectionPassStep } from "./projection-pass-progress";
 import type { PostgresWorkSignalStore } from "./work-signal-store";
 import { runtimeProfileMatches, sourceRuntimeHostMatches } from "./host-runtime-selection";
 import { WorkerStoppedError } from "./worker-stop";
@@ -778,8 +777,8 @@ export function startProjectionDispatchPump(
     recover?: (signal: AbortSignal) => Promise<boolean>;
     /** `blocked` is reported once, until the group's recovery ends another way. */
     onRecovery?: (outcome: NativeRecoveryOutcome, error?: unknown) => void;
-    /** Called as each pass starts and ends, for the stalled-projection alert. Must not throw. */
-    onPass?: (step: ProjectionPassStep) => void;
+    /** A pass or recovery completed or failed, for the stalled-projection alert; contention is neither. */
+    onPass?: (step: "completed" | "failed") => void;
     /** Spreads the idle passes of groups that went quiet together; defaults to Math.random. */
     random?: () => number;
     /** Monotonic milliseconds; defaults to performance.now(). */
@@ -820,6 +819,13 @@ export function startProjectionDispatchPump(
       until: clock() + IDLE_PASS_INTERVAL_MS * (1 - random() / 4),
     };
   }
+  function report(step: "completed" | "failed") {
+    try {
+      options.onPass?.(step);
+    } catch {
+      // Telemetry must not stop the pump.
+    }
+  }
   function schedule(delay: number) {
     timer = setTimeout(() => {
       current = tick();
@@ -835,12 +841,11 @@ export function startProjectionDispatchPump(
     }
     caughtUp = undefined;
     let passed = false;
-    options.onPass?.("started");
     try {
       const result = await options.dispatch.pass({ signal: controller.signal });
       passed = true;
       if (controller.signal.aborted) return;
-      options.onPass?.(result.kind === "contended" ? "deferred" : "completed");
+      if (result.kind !== "contended") report("completed");
       if (blocked && result.kind !== "contended") {
         // The rebuild completed on another worker, so no recovery here reported it.
         blocked = false;
@@ -869,8 +874,6 @@ export function startProjectionDispatchPump(
       if (error instanceof ProjectionDispatchRecoveryRequiredError && options.recover) {
         let outcome: NativeRecoveryOutcome;
         let cause: unknown;
-        // A rebuild can take hours, so only its failures count against the group.
-        options.onPass?.("deferred");
         try {
           outcome = (await options.recover(controller.signal)) ? "recovered" : "contended";
         } catch (recoveryError) {
@@ -884,7 +887,9 @@ export function startProjectionDispatchPump(
           cause = recoveryError;
         }
         if (controller.signal.aborted) return;
-        if (outcome !== "contended") options.onPass?.(outcome === "failed" ? "failed" : "completed");
+        // A rebuild that a blocked stream holds open has neither completed nor failed.
+        if (outcome === "recovered") report("completed");
+        else if (outcome === "failed") report("failed");
         // Another worker applying the other streams leaves the rebuild as blocked as it was.
         const still = blocked && (outcome === "blocked" || outcome === "contended");
         blocked = still || outcome === "blocked";
@@ -898,10 +903,9 @@ export function startProjectionDispatchPump(
         } else failures++;
       }
       // Queued wakes already cover this horizon; retry on the normal cadence.
-      else if (error instanceof ProjectionDispatchBusyError) options.onPass?.("deferred");
-      else {
+      else if (!(error instanceof ProjectionDispatchBusyError)) {
         failures++;
-        if (!passed) options.onPass?.("failed");
+        if (!passed) report("failed");
         // A pass that was refused before it began explains nothing itself.
         options.onFailure(projectionPassFailure(error) ?? describePassFailure(error, passed ? "readiness" : "attest"));
       }

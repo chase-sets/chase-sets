@@ -4039,9 +4039,9 @@ describe("platform-worker category host wiring", () => {
 
   it("counts the passes of TypeScript and native groups for the stalled-projection alert", () => {
     const source = mainSource.replace(/\s+/gu, "");
-    expect(source).toContain("observeProjectionPasses(projectionPassProgress.snapshot);");
-    expect(source).toContain("observer:projectionPassProgress.observe(createWorkerObserver(");
-    expect(source).toContain("onPass:(step:ProjectionPassStep)=>projectionPassProgress.record(runnerName,step)");
+    expect(source).toContain("recordProjectionPass=trackProjectionPasses(runtime.projectionGroups);");
+    expect(source).toContain("observer:observeProjectionPasses(createWorkerObserver(");
+    expect(source).toContain('onPass:(step:"completed"|"failed")=>recordProjectionPass(runnerName,step)');
     // Each of the four pumps takes onPass from here.
     expect(source.match(/\.\.\.dispatchRecovery\(/gu)).toHaveLength(4);
   });

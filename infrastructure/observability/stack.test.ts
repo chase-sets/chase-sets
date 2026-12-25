@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parse, stringify } from "yaml";
 import { metrics } from "@opentelemetry/api";
 import {
@@ -11,7 +11,7 @@ import {
   MeterProvider,
   PeriodicExportingMetricReader,
 } from "@opentelemetry/sdk-metrics";
-import { observeProjectionPasses, recordProjectionStatus } from "./index";
+import { recordProjectionStatus, trackProjectionPasses } from "./index";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 
@@ -100,8 +100,9 @@ function durableAlertWiring(ruleSource: string, contactSource: string) {
 }
 
 function addExportedSamples(
-  series: Map<string, number[]>,
+  series: Map<string, (number | string)[]>,
   exporter: InMemoryMetricExporter,
+  minute: number,
   resource: Readonly<Record<string, string>> = {},
 ) {
   const exported = exporter
@@ -115,7 +116,7 @@ function addExportedSamples(
         .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
         .join(",");
       const key = `${metric.descriptor.name}{${labels}}`;
-      const values = series.get(key) ?? [];
+      const values = series.get(key) ?? Array.from({ length: minute }, () => "_");
       values.push(point.value as number);
       series.set(key, values);
     }
@@ -125,7 +126,7 @@ function addExportedSamples(
 /** Matches the retained stack's Prometheus engine, without a server, credentials or network access. */
 function testRuleWithPrometheus(
   checked: Readonly<{ rule: DurableAlertRule; interval: string; expression: string }>,
-  series: ReadonlyMap<string, readonly number[]>,
+  series: ReadonlyMap<string, readonly (number | string)[]>,
   checks: Readonly<Record<string, unknown>>,
 ) {
   const { rule, interval, expression } = checked;
@@ -241,7 +242,7 @@ describe("durable projection stream alert proof", () => {
     metrics.disable();
     metrics.setGlobalMeterProvider(provider);
     const now = vi.spyOn(Date, "now");
-    const series = new Map<string, number[]>();
+    const series = new Map<string, (number | string)[]>();
     try {
       for (let minute = 0; minute <= 8; minute += 1) {
         now.mockReturnValue(minute * 60_000);
@@ -257,7 +258,7 @@ describe("durable projection stream alert proof", () => {
           });
         }
         await provider.forceFlush();
-        addExportedSamples(series, exporter);
+        addExportedSamples(series, exporter, minute);
       }
     } finally {
       now.mockRestore();
@@ -303,8 +304,97 @@ describe("durable projection stream alert proof", () => {
   });
 });
 
+/** A worker with its own exporter. */
+function projectionWorker(groups: Parameters<typeof trackProjectionPasses>[0]) {
+  const exporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
+  const provider = new MeterProvider({
+    readers: [new PeriodicExportingMetricReader({ exporter, exportIntervalMillis: 3_600_000 })],
+  });
+  metrics.disable();
+  metrics.setGlobalMeterProvider(provider);
+  return { exporter, provider, record: trackProjectionPasses(groups) };
+}
+
+/** The last exported value of each gauge, for a worker with one group. */
+async function published({ exporter, provider }: ReturnType<typeof projectionWorker>) {
+  await provider.forceFlush();
+  return Object.fromEntries(
+    exporter
+      .getMetrics()
+      .at(-1)!
+      .scopeMetrics.flatMap((scope) => scope.metrics)
+      .map((metric) => [metric.descriptor.name, metric.dataPoints[0]!.value]),
+  );
+}
+
+type Position = { initialized: boolean; lastGlobalPosition: string; sourceHeadGlobalPosition: string };
+const at = (position: number, head: number, initialized = true): Position => ({
+  initialized,
+  lastGlobalPosition: String(position),
+  sourceHeadGlobalPosition: String(head),
+});
+const projectionGroup = (targetContextName: string, projectionName: string, positions: readonly Position[]) => ({
+  targetContextName,
+  projectionName,
+  subscriptionRunners: positions.map((_, order) => ({ order, getStatus: () => ({ ...positions[order]! }) })),
+});
+
 describe("stalled projection pass alert proof", () => {
-  it("fires only for a group no worker has completed a pass of, with real exported samples", async () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    metrics.disable();
+  });
+
+  type Step = Parameters<ReturnType<typeof trackProjectionPasses>>[1];
+  type Turn = Readonly<{ minute: number; workerAge: number; positions: Position[] }>;
+  const failing = (): readonly Step[] => ["started", "failed"];
+  // What a worker does with each group in a minute, and the minutes in which the alert must fire.
+  const cases: Record<
+    string,
+    Readonly<{ fires?: readonly [number, number]; turn: (turn: Turn) => readonly Step[] }>
+  > = {
+    "never-completes": { fires: [45, 120], turn: failing },
+    "native-never-completes": { fires: [45, 120], turn: () => ["failed"] },
+    "pass-never-ends": { fires: [45, 120], turn: ({ workerAge }) => (workerAge === 0 ? ["started"] : []) },
+    "one-of-two-subscriptions-is-stuck": {
+      fires: [45, 120],
+      turn: ({ minute, positions }) => {
+        positions[0] = at(minute, minute);
+        positions[1] = at(3, minute + 3);
+        return failing();
+      },
+    },
+    "fixed-by-a-release": { fires: [45, 63], turn: ({ minute }) => (minute < 64 ? failing() : ["completed"]) },
+    "caught-up-and-polled": { turn: () => ["started", "completed"] },
+    "caught-up-and-waiting-its-turn": { turn: ({ minute }) => (minute === 0 ? ["started", "completed"] : []) },
+    "failed-once-after-each-release": { turn: ({ workerAge }) => (workerAge === 0 ? failing() : []) },
+    // Nor does a native group whose lease another owner holds report any step.
+    "leased-elsewhere": { turn: () => [] },
+    "rebuilt-by-an-operator": { turn: ({ minute }) => (minute < 10 ? failing() : []) },
+    // This one may fire before the rebuild starts to show, but must stop.
+    "rebuilt-after-half-an-hour": { turn: ({ minute }) => (minute < 28 ? failing() : []) },
+    "typescript-replay": { turn: () => ["started", "completed"] },
+    // A native replay reports nothing until it ends.
+    "native-replay": { turn: ({ minute }) => (minute === 0 ? ["failed"] : minute === 110 ? ["completed"] : []) },
+    "replay-that-waits-for-another-projection": {
+      turn: ({ minute, positions }) => {
+        positions[0] = at(Math.floor(minute / 5), 1_000);
+        positions[1] = at(0, 1_000);
+        return failing();
+      },
+    },
+  };
+  // Each release leaves two minutes without any worker.
+  const fleets: Record<string, (minute: number) => number | null> = {
+    "no-release": () => 0,
+    "release-every-34-minutes": (minute) => (minute >= 34 && minute % 34 < 2 ? null : Math.floor(minute / 34)),
+    "release-every-10-minutes": (minute) => (minute >= 10 && minute % 10 < 2 ? null : Math.floor(minute / 10)),
+    // Its workers stop while every group is failing.
+    quiesced: (minute) => (minute < 15 ? 0 : null),
+  };
+
+  it("fires for a group without progress, whatever the releases, and for nothing else", async () => {
     const provisioning = parse(readStackFile("grafana/provisioning/alerting/platform-api-alerts.yml")) as {
       groups: Array<{ interval: string; rules: DurableAlertRule[] }>;
     };
@@ -318,86 +408,113 @@ describe("stalled projection pass alert proof", () => {
     expect(rule.noDataState).toBe("OK");
     const expression = `(${rule.data.find((item) => item.refId === "A")!.model.expr}) > ${threshold.params[0]}`;
 
-    // What two workers publish for each group at a given minute: [stalled minutes, last completed at minute].
-    type Published = readonly [number, number] | null;
-    const cases: Record<
-      string,
-      Readonly<{ firing?: boolean; at: (minute: number) => readonly [Published, Published] }>
-    > = {
-      "caught-up": { at: (minute) => [[0, minute], null] },
-      "caught-up-and-waiting-its-turn": { at: () => [[0, 1], null] },
-      "keeps-failing": { firing: true, at: (minute) => [[Math.max(0, minute - 1), 1], null] },
-      "never-completed": { firing: true, at: (minute) => [[minute, 0], null] },
-      "other-worker-idle": {
-        firing: true,
-        at: (minute) => [
-          [minute, 0],
-          [0, 0],
-        ],
-      },
-      "other-worker-completes": {
-        at: (minute) => [
-          [minute, 0],
-          [0, minute],
-        ],
-      },
-      "failed-then-handed-over": { at: (minute) => [[minute < 25 ? minute : 0, 0], null] },
-      recovered: { at: (minute) => [minute < 50 ? [minute, 0] : [0, minute], null] },
-    };
-    let minute = 0;
-    const series = new Map<string, number[]>();
+    const now = vi.spyOn(Date, "now");
     vi.stubEnv("DEPLOYMENT_ENVIRONMENT", "production");
-    const workers = [0, 1].map((index) => {
-      const exporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
-      const provider = new MeterProvider({
-        readers: [new PeriodicExportingMetricReader({ exporter, exportIntervalMillis: 3_600_000 })],
-      });
-      metrics.disable();
-      metrics.setGlobalMeterProvider(provider);
-      observeProjectionPasses(() =>
-        Object.entries(cases).flatMap(([projectionName, control]) => {
-          const published = control.at(minute)[index];
-          return published
-            ? [
-                {
-                  targetContextName: "synthetic-context",
-                  projectionName,
-                  stalledSeconds: published[0] * 60,
-                  completedAtSeconds: published[1] * 60,
-                },
-              ]
-            : [];
-        }),
-      );
-      return { exporter, provider };
-    });
+    const series = new Map<string, (number | string)[]>();
     try {
-      for (; minute <= 60; minute += 1) {
-        for (const [index, worker] of workers.entries()) {
+      for (const [fleet, generationAt] of Object.entries(fleets)) {
+        const positions = Object.fromEntries(Object.keys(cases).map((name) => [name, [at(0, 9), at(0, 9)]]));
+        const groups = Object.keys(cases).map((name) => projectionGroup(fleet, name, positions[name]!));
+        let worker: (ReturnType<typeof projectionWorker> & { generation: number; since: number }) | null = null;
+        for (let minute = 0; minute <= 120; minute += 1) {
+          now.mockReturnValue(minute * 60_000);
+          const generation = generationAt(minute);
+          if (worker && worker.generation !== generation) {
+            await worker.provider.shutdown();
+            for (const [name, values] of series)
+              if (name.includes(`"${fleet}-${worker.generation}"`)) values.push("stale");
+            worker = null;
+          }
+          if (generation === null) continue;
+          worker ??= { ...projectionWorker(groups), generation, since: minute };
+          for (const [name, control] of Object.entries(cases)) {
+            const turn = { minute, workerAge: minute - worker.since, positions: positions[name]! };
+            for (const step of control.turn(turn)) worker.record(`${fleet}.${name}`, step);
+          }
           await worker.provider.forceFlush();
-          addExportedSamples(series, worker.exporter, { k8s_pod_name: `worker-${index}` });
+          addExportedSamples(series, worker.exporter, minute, { k8s_pod_name: `${fleet}-${generation}` });
         }
+        await worker?.provider.shutdown();
       }
     } finally {
-      vi.unstubAllEnvs();
-      metrics.disable();
-      for (const worker of workers) await worker.provider.shutdown();
+      now.mockRestore();
     }
-    const alerts = (names: readonly string[]) =>
-      names.map((projection) => ({
-        exp_labels: { ...rule.labels, environment: "production", target_context: "synthetic-context", projection },
-        exp_annotations: {},
-      }));
-    const firing = Object.keys(cases).filter((name) => cases[name]!.firing);
+    const expected = (minute: number) =>
+      Object.keys(fleets)
+        .filter((fleet) => fleet !== "quiesced")
+        .flatMap((fleet) =>
+          Object.entries(cases)
+            .filter(([, { fires }]) => fires && minute >= fires[0] && minute <= fires[1])
+            .map(([projection]) => ({
+              exp_labels: { ...rule.labels, environment: "production", target_context: fleet, projection },
+              exp_annotations: {},
+            })),
+        );
+    const minutes = [5, 10, 15, 20, 25, 30, ...Array.from({ length: 76 }, (_, index) => 45 + index)];
     const output = testRuleWithPrometheus({ rule, interval: group.interval, expression }, series, {
-      alert_rule_test: [
-        { eval_time: "30m", exp_alerts: [] },
-        { eval_time: "35m", exp_alerts: [] },
-        { eval_time: "40m", exp_alerts: alerts([...firing, "recovered"]) },
-        { eval_time: "60m", exp_alerts: alerts(firing) },
-      ].map((check) => ({ ...check, alertname: rule.uid })),
+      alert_rule_test: minutes.map((minute) => ({
+        eval_time: `${minute}m`,
+        alertname: rule.uid,
+        exp_alerts: expected(minute),
+      })),
     });
     expect(output).toContain("SUCCESS");
+  });
+
+  it("counts a failed pass as progress only when the subscription that holds the group moved", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // Each look: the positions a failed pass leaves behind, and whether that was progress.
+    const looks: ReadonlyArray<readonly [string, readonly Position[], boolean]> = [
+      ["first look", [at(5, 9), at(2, 9)], false],
+      ["the first subscription advances", [at(6, 9), at(2, 9)], true],
+      ["and catches up, so the second now holds the group", [at(9, 12), at(2, 12)], false],
+      ["the first follows its source while the second is stuck", [at(12, 15), at(2, 15)], false],
+      ["the second advances", [at(15, 18), at(3, 18)], true],
+      ["nothing moves", [at(15, 18), at(3, 18)], false],
+      ["a reset", [at(0, 18, false), at(0, 18, false)], false],
+      ["the first checkpoint after it", [at(1, 18), at(0, 18, false)], false],
+      ["the replay", [at(4, 18), at(0, 18, false)], true],
+    ];
+    const positions = [at(0, 0, false), at(0, 0, false)];
+    const worker = projectionWorker([projectionGroup("catalog", "item", positions)]);
+    try {
+      for (const [index, [name, next, progress]] of looks.entries()) {
+        vi.setSystemTime((index + 1) * 1_000);
+        positions.splice(0, 2, ...next);
+        worker.record("catalog.item", "failed");
+        const progressedAt = (await published(worker)).chase_sets_projection_pass_progress_timestamp_seconds;
+        expect(progressedAt === index + 1, name).toBe(progress);
+      }
+    } finally {
+      await worker.provider.shutdown();
+    }
+  });
+
+  it("stops counting a group as tried when it completes, is interrupted or is left alone", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_000_000);
+    const worker = projectionWorker([projectionGroup("catalog", "item", [at(0, 9)])]);
+    const unfinished = async () => (await published(worker)).chase_sets_projection_pass_unfinished;
+    try {
+      expect(await unfinished()).toBe(0);
+      worker.record("catalog.item", "started");
+      expect(await unfinished()).toBe(1);
+      worker.record("catalog.item", "ended");
+      expect(await unfinished()).toBe(0);
+      worker.record("catalog.item", "failed");
+      vi.setSystemTime(1_240_000);
+      expect(await unfinished()).toBe(1);
+      vi.setSystemTime(1_241_000);
+      expect(await unfinished()).toBe(0);
+      worker.record("catalog.item", "failed");
+      worker.record("catalog.item", "completed");
+      expect(await unfinished()).toBe(0);
+      expect((await published(worker)).chase_sets_projection_pass_progress_timestamp_seconds).toBe(1_241);
+      worker.record("another.group", "failed");
+      expect(await unfinished()).toBe(0);
+    } finally {
+      await worker.provider.shutdown();
+    }
   });
 });
 

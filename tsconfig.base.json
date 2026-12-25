@@ -852,9 +852,6 @@
       "@chase-sets/platform-runtime/projection-operations-routes": [
         "./infrastructure/platform-runtime/projection-operations-routes.ts"
       ],
-      "@chase-sets/platform-runtime/projection-pass-progress": [
-        "./infrastructure/platform-runtime/projection-pass-progress.ts"
-      ],
       "@chase-sets/platform-runtime/projection-push-migration": [
         "./infrastructure/platform-runtime/projection-push-migration.ts"
       ],

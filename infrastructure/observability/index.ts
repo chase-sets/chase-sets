@@ -573,32 +573,99 @@ export function recordProjectionStatus(
   projectionStatusObservedTimestamp.record(Date.now() / 1_000, attributes);
 }
 
+/** What became of a projection group's pass. `ended`: no verdict, because the worker stopped or lost the lease. */
+export type ProjectionPassStep = "started" | "completed" | "failed" | "ended";
+
+type ProjectionPassGroup = Readonly<{
+  targetContextName: string;
+  projectionName: string;
+  subscriptionRunners: readonly Readonly<{
+    order: number;
+    getStatus: () => SubscriptionPosition;
+  }>[];
+}>;
+type SubscriptionPosition = Readonly<{
+  /** Whether a checkpoint was read; until then the positions mean nothing. */
+  initialized: boolean;
+  lastGlobalPosition: string;
+  sourceHeadGlobalPosition: string;
+}>;
+
+// A failing group is tried again within its backoff (60 s at most) plus one native pass or
+// recovery step (165 s at most). After a longer silence the worker is no longer trying it:
+// the group is caught up, or another holder has it, such as an operator's rebuild.
+const PROJECTION_PASS_RETRY_GAP_MS = 240_000;
+
 /**
- * Publishes, at every export, how long each projection group has kept trying without
- * completing a pass and when it last completed one. Read at export time so that a pass
- * that never ends still shows. Call once, after observability has started.
+ * Whether the subscription that keeps a group from completing moved between two looks.
+ * Subscriptions run in order, so it is the first that did not get as far as its source
+ * was at the earlier look. Those before it advance with every new event, which says
+ * nothing about the one that is stuck.
  */
-export function observeProjectionPasses(
-  read: () => readonly Readonly<{
-    targetContextName: string;
-    projectionName: string;
-    stalledSeconds: number;
-    completedAtSeconds: number;
-  }>[],
-): void {
+function heldSubscriptionMoved(before: readonly SubscriptionPosition[], after: readonly SubscriptionPosition[]) {
+  const known = (index: number) => before[index]!.initialized && after[index]!.initialized;
+  const moved = (index: number) =>
+    known(index) && BigInt(after[index]!.lastGlobalPosition) > BigInt(before[index]!.lastGlobalPosition);
+  const held = after.findIndex(
+    (now, index) => !known(index) || BigInt(now.lastGlobalPosition) < BigInt(before[index]!.sourceHeadGlobalPosition),
+  );
+  return held < 0 ? after.some((_, index) => moved(index)) : moved(held);
+}
+
+/**
+ * Publishes, for each projection group, whether this worker is trying to complete a pass
+ * and when it last saw the group progress: a completed pass, or a moved checkpoint. Both
+ * are read at export, so a pass that never ends still shows. How long a group has gone
+ * without progress is for the alert to work out from their history, which outlives a
+ * worker. Call once, after observability has started; the result takes each step of a
+ * group's passes by its runner name.
+ */
+export function trackProjectionPasses(
+  groups: readonly ProjectionPassGroup[],
+): (runnerName: string, step: ProjectionPassStep) => void {
   const environment = runtime?.config.deploymentEnvironment ?? loadObservabilityConfig().deploymentEnvironment;
+  const passes = new Map(
+    groups.map((group) => [
+      `${group.targetContextName}.${group.projectionName}`,
+      {
+        attributes: {
+          environment,
+          target_context: boundedMetricLabel(group.targetContextName),
+          projection: boundedMetricLabel(group.projectionName),
+        },
+        subscriptions: [...group.subscriptionRunners].sort((left, right) => left.order - right.order),
+        positions: undefined as readonly SubscriptionPosition[] | undefined,
+        running: false,
+        failedAt: Number.NEGATIVE_INFINITY,
+        progressedAt: 0,
+      },
+    ]),
+  );
   const meter = metrics.getMeter(OBSERVABILITY_SCOPE_NAME);
-  const attributes = (group: Readonly<{ targetContextName: string; projectionName: string }>) => ({
-    environment,
-    target_context: boundedMetricLabel(group.targetContextName),
-    projection: boundedMetricLabel(group.projectionName),
+  meter.createObservableGauge("chase_sets_projection_pass_unfinished").addCallback((result) => {
+    for (const pass of passes.values()) {
+      const trying = pass.running || Date.now() - pass.failedAt <= PROJECTION_PASS_RETRY_GAP_MS;
+      result.observe(trying ? 1 : 0, pass.attributes);
+    }
   });
-  meter.createObservableGauge("chase_sets_projection_pass_stalled_seconds").addCallback((result) => {
-    for (const group of read()) result.observe(group.stalledSeconds, attributes(group));
+  meter.createObservableGauge("chase_sets_projection_pass_progress_timestamp_seconds").addCallback((result) => {
+    for (const pass of passes.values()) result.observe(pass.progressedAt / 1_000, pass.attributes);
   });
-  meter.createObservableGauge("chase_sets_projection_pass_completed_timestamp_seconds").addCallback((result) => {
-    for (const group of read()) result.observe(group.completedAtSeconds, attributes(group));
-  });
+
+  return (runnerName, step) => {
+    const pass = passes.get(runnerName);
+    if (!pass) return;
+    pass.running = step === "started";
+    if (step === "completed") {
+      pass.failedAt = Number.NEGATIVE_INFINITY;
+      pass.progressedAt = Date.now();
+    } else if (step === "failed") {
+      pass.failedAt = Date.now();
+      const positions = pass.subscriptions.map((subscription) => subscription.getStatus());
+      if (pass.positions && heldSubscriptionMoved(pass.positions, positions)) pass.progressedAt = Date.now();
+      pass.positions = positions;
+    }
+  };
 }
 
 export function lazyCounter(name: string, options?: CounterOptions): Counter {

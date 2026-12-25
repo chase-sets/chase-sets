@@ -412,16 +412,16 @@ groups:
           severity: warning
           runbook: projection-operations
       - uid: projection-pass-stalled
-        title: Projection or reaction has not completed a pass
+        title: Projection or reaction keeps trying without progress
         condition: C
         data:
           - refId: A
             datasourceUid: Prometheus
             relativeTimeRange:
-              from: 300
+              from: 1800
               to: 0
             model:
-              expr: max by (environment, target_context, projection) (chase_sets_projection_pass_stalled_seconds{environment=~"production|staging"}) * on (environment, target_context, projection) (max by (environment, target_context, projection) (chase_sets_projection_pass_completed_timestamp_seconds) < bool (time() - 1800))
+              expr: sum_over_time(max by (environment, target_context, projection) (chase_sets_projection_pass_unfinished{environment=~"production|staging"})[30m:1m]) and max by (environment, target_context, projection) (max_over_time(chase_sets_projection_pass_progress_timestamp_seconds[30m])) < time() - 1800
               instant: true
               refId: A
           - refId: B
@@ -437,7 +437,7 @@ groups:
               expression: B
               conditions:
                 - evaluator:
-                    params: [1800]
+                    params: [20]
                     type: gt
               type: threshold
               refId: C
@@ -445,8 +445,8 @@ groups:
         noDataState: OK
         execErrState: Error
         annotations:
-          summary: No completed pass in {{ $labels.environment }} for {{ $labels.target_context }}.{{ $labels.projection }}
-          description: A worker has tried to run this group for more than 30 minutes and no worker has completed a pass. See Projection Operations, Stalled Pass Alert.
+          summary: No progress in {{ $labels.environment }} for {{ $labels.target_context }}.{{ $labels.projection }}
+          description: Workers tried to run this group for most of the last 30 minutes, and no pass completed and no checkpoint moved. See Projection Operations, Stalled Pass Alert.
         labels:
           severity: warning
           runbook: projection-operations

@@ -499,20 +499,20 @@ describe("delegated projection wakes", () => {
       const f = selectedProjection();
       f.port.run.mockResolvedValue({ kind: "contended" });
       const onFailure = vi.fn();
-      const steps = new Set<string>();
+      const onPass = vi.fn();
       const pump = startProjectionDispatchPump({
         dispatch: f.dispatch,
         workSignalStore: f.store.store,
         pollIntervalMs: 1000,
         onFailure,
-        onPass: (step) => steps.add(step),
+        onPass,
       });
       await vi.advanceTimersByTimeAsync(10_500);
       await pump.stop();
       // Counted as failures, only the polls at 0, 1, 3 and 7 s would have run.
       expect(f.port.run).toHaveBeenCalledTimes(11);
       expect(onFailure).not.toHaveBeenCalled();
-      expect([...steps]).toEqual(["started", "deferred"]);
+      expect(onPass).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
@@ -864,12 +864,14 @@ describe("delegated projection wakes", () => {
         f.port.run.mockImplementation(async () => f.applied(f.state.position));
         const onFailure = vi.fn();
         const outcomes: string[] = [];
+        const onPass = vi.fn();
         const pump = startProjectionDispatchPump({
           dispatch: f.dispatch,
           workSignalStore: f.workSignalStore,
           pollIntervalMs: 1000,
           onFailure,
           recover: createNativeProjectionDispatchRecovery(f.dispatch, { workSignalStore: f.workSignalStore }),
+          onPass,
           onRecovery: (outcome) => outcomes.push(outcome),
           random: () => 0,
           now: () => Date.now(),
@@ -888,6 +890,8 @@ describe("delegated projection wakes", () => {
         f.port.recover.mockResolvedValueOnce({ kind: "contended" });
         await vi.advanceTimersByTimeAsync(5_000);
         expect(outcomes).toEqual(["blocked"]);
+        // A rebuild held open has neither completed nor failed.
+        expect(onPass).not.toHaveBeenCalled();
         // That worker then completes the rebuild, and this one's next pass finds the group serving.
         f.state.rebuilding = undefined;
         f.state.blocked = 0;
@@ -1114,7 +1118,11 @@ describe("delegated projection wakes", () => {
         workSignalStore: f.store.store,
         pollIntervalMs: 1000,
         onFailure: (failure) => failures.push(failure),
-        onPass: (step) => steps.push(step),
+        // Telemetry that throws must not stop the pump.
+        onPass: (step) => {
+          steps.push(step);
+          throw new Error("telemetry");
+        },
       });
       await vi.advanceTimersByTimeAsync(3_100);
       await pump.stop();
@@ -1125,7 +1133,7 @@ describe("delegated projection wakes", () => {
         { stage: "readiness", cause: "database", code: "23514" },
       ]);
       // The last pass did complete; only its readiness was not recorded.
-      expect(steps).toEqual(["started", "failed", "started", "failed", "started", "completed"]);
+      expect(steps).toEqual(["failed", "failed", "completed"]);
     } finally {
       vi.useRealTimers();
     }
@@ -1159,13 +1167,7 @@ describe("delegated projection wakes", () => {
       await vi.advanceTimersByTimeAsync(3_100);
       await pump.stop();
       expect(outcomes).toEqual(["contended", "failed", "recovered"]);
-      // The recovery itself, which can take hours, never counts as a running pass.
-      expect(steps.slice(0, 9)).toEqual([
-        ...["started", "deferred"],
-        ...["started", "deferred", "failed"],
-        ...["started", "deferred", "completed"],
-        "started",
-      ]);
+      expect(steps.slice(0, 2)).toEqual(["failed", "completed"]);
       expect(f.port.run).toHaveBeenCalledTimes(1);
       expect(onFailure).not.toHaveBeenCalled();
     } finally {

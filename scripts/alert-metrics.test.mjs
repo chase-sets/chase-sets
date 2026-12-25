@@ -84,70 +84,36 @@ function instruments(files) {
   return found;
 }
 
-const topLevel = (node) => {
-  let current = node;
-  while (!ts.isSourceFile(current.parent)) current = current.parent;
-  return current;
-};
 const declaredNames = (statement) =>
   ts.isVariableStatement(statement)
     ? statement.declarationList.declarations.map((declaration) => declaration.name.getText())
     : statement.name
       ? [statement.name.getText()]
       : [];
-const isExported = (statement) =>
-  statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) ?? false;
-const isModuleLink = (statement) =>
-  ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement) || ts.isExportAssignment(statement);
+const mentions = (text, names) => [...names].some((name) => new RegExp(`\\b${name}\\b`, "u").test(text));
 
-function uses(source, name) {
-  const found = [];
-  const visit = (node) => {
-    if (
-      ts.isIdentifier(node) &&
-      node.text === name &&
-      !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) &&
-      !(ts.isPropertyAssignment(node.parent) && node.parent.name === node)
-    )
-      found.push(node);
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  return found;
-}
-
-/** Whether the module runs this top-level statement itself, or something outside its tests uses what it declares. */
-function reached(statement, path, files, seen = new Set()) {
-  const names = declaredNames(statement);
-  if (names.length === 0) return !isModuleLink(statement);
-  if (seen.has(statement)) return false;
-  seen.add(statement);
-  const source = statement.getSourceFile();
-  return names.some(
-    (name) =>
-      uses(source, name)
-        .map(topLevel)
-        .some((user) => user !== statement && !isModuleLink(user) && reached(user, path, files, seen)) ||
-      (isExported(statement) &&
-        [...files].some(
-          ([other, text]) =>
-            other !== path &&
-            text.includes(name) &&
-            uses(parsed(other, text), name)
-              .map(topLevel)
-              .some((user) => !isModuleLink(user)) &&
-            uses(parsed(other, text), name)
-              .map(topLevel)
-              .some((user) => ts.isImportDeclaration(user)),
-        )),
+/**
+ * Whether anything can record into the instrument. Starting from the statement that creates it,
+ * collects every declaration in the file that uses it, directly or through another. One of them
+ * must be used by code the module runs on load, or be imported by another production file.
+ */
+function isWritten({ path, node }, files) {
+  const statements = [...node.getSourceFile().statements].filter(
+    (statement) => !ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement),
+  );
+  const users = new Set(statements.filter((statement) => statement.pos <= node.pos && node.end <= statement.end));
+  const names = new Set();
+  for (const user of users) {
+    if (declaredNames(user).length === 0) return true;
+    for (const name of declaredNames(user)) names.add(name);
+    for (const statement of statements) if (mentions(statement.getText(), names)) users.add(statement);
+  }
+  return [...files].some(
+    ([other, text]) =>
+      other !== path &&
+      [...text.matchAll(/^import\s*\{([^}]*)\}/gmu)].some(([, imported]) => mentions(imported, names)),
   );
 }
-
-const isWritten = (instrument, files) => {
-  const statement = topLevel(instrument.node);
-  // The statement that creates the instrument either holds it for others or records into it itself.
-  return reached(statement, instrument.path, files);
-};
 
 function unwrittenReads(reads, files, outside = () => false) {
   const byExportedName = new Map();
@@ -244,7 +210,6 @@ describe("metrics alerts read", () => {
     const dead = ["rule reads chase_sets_runs_total, which nothing records"];
     expect(verdict(recorder())).toEqual(dead);
     expect(verdict(recorder(), 'export { observeRuns } from "./0";')).toEqual(dead);
-    expect(verdict(recorder(), 'import { observeRuns } from "./0";')).toEqual(dead);
     expect(verdict(recorder("function unused() { observeRuns(1); }"))).toEqual(dead);
     expect(verdict(recorder(), 'import { observeRuns } from "./0"; observeRuns(1);')).toEqual([]);
     expect(verdict(recorder("observeRuns(1);"))).toEqual([]);

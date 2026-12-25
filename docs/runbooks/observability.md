@@ -46,7 +46,7 @@ The application must continue serving traffic if telemetry export is unavailable
 ## Signals
 
 - Traces: Hono requests, Node HTTP/fetch/pg auto-instrumentation, event-store operations, and worker loops.
-- Metrics: request count/duration, event-store operation count/duration, how long each projection group has tried without completing a pass and when it last completed one, worker run count/duration, read-after-write projection freshness count/duration/pending lag, post-write consistency outcome counts, Catalog integration option-query/job counts, and UCP operation/security/idempotency counts.
+- Metrics: request count/duration, event-store operation count/duration, whether a worker is trying to complete a pass of each projection group and when the group last progressed, worker run count/duration, read-after-write projection freshness count/duration/pending lag, post-write consistency outcome counts, Catalog integration option-query/job counts, and UCP operation/security/idempotency counts.
 - Logs: JSON stdout with `traceId` and `spanId` when an active span exists. The shared logger also exports sanitized structured logs to OTLP `/v1/logs` when observability is enabled. Local dev can also mirror logs to JSONL when `LOG_FILE_PATH` is set so the Collector can tail them into Loki.
 
 Do not log request bodies, cookies, authorization headers, provider secrets, emails, addresses, card data, or raw customer payloads.
@@ -59,7 +59,7 @@ When replacing a file-provisioned Grafana alert rule UID, keep a matching `delet
 Starter alerts intentionally stay low-noise:
 
 - elevated API 5xx rate;
-- projections and reactions that keep trying without completing a pass ([Stalled Pass Alert](./projection-operations.md#stalled-pass-alert));
+- projections and reactions that keep trying without progress ([Stalled Pass Alert](./projection-operations.md#stalled-pass-alert));
 - Checkout projection freshness p95/p99 SLO breaches;
 - Checkout projection freshness timeout-rate breaches;
 - missing read-after-write receipt or target-context regressions for critical Checkout session reads;

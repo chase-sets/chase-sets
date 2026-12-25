@@ -311,17 +311,19 @@ Workers also run `projection-generation-retention` as maintenance. It clears exp
 
 ## Stalled Pass Alert
 
-Grafana rule UID `projection-pass-stalled` fires when a worker has tried to run a projection group or reaction for more than 30 minutes and no worker has completed a pass of it in that time, sustained for `5m`. A pass that never ends counts as trying. It covers the groups the TypeScript worker runs and the groups it hands to the native host.
+Grafana rule UID `projection-pass-stalled` fires when, in the last 30 minutes, workers tried a projection group or reaction for more than 20 minutes and it made no progress, sustained for `5m`. Progress is a completed pass or a moved checkpoint. A pass that never ends counts as trying. The rule covers the groups the TypeScript worker runs and the groups it hands to the native host.
 
 ```promql
-max by (environment, target_context, projection) (chase_sets_projection_pass_stalled_seconds{environment=~"production|staging"}) * on (environment, target_context, projection) (max by (environment, target_context, projection) (chase_sets_projection_pass_completed_timestamp_seconds) < bool (time() - 1800))
+sum_over_time(max by (environment, target_context, projection) (chase_sets_projection_pass_unfinished{environment=~"production|staging"})[30m:1m]) and max by (environment, target_context, projection) (max_over_time(chase_sets_projection_pass_progress_timestamp_seconds[30m])) < time() - 1800
 ```
 
-Each worker publishes both gauges per group. `chase_sets_projection_pass_stalled_seconds` is 0 unless the worker is running a pass or its last attempt failed within four minutes, so these stay silent: a caught-up group waiting for its turn, a group no worker hosts, a stopped worker, and a group whose lease another holder keeps, such as an operator rebuild. A native rebuild counts only when one of its steps fails. A group that waits for another projection starts a new 30 minutes each time it waits for a new event, so it fires only when it is stuck on the same one.
+Each worker publishes both gauges per group. `chase_sets_projection_pass_unfinished` is 1 while the worker runs a TypeScript pass, and for four minutes after a pass or a native recovery failed. `chase_sets_projection_pass_progress_timestamp_seconds` is when that worker last saw progress, 0 if it has not. Prometheus keeps the clock, across workers and pods, so a release does not restart it.
 
-The clock is kept in the worker and starts again when the worker restarts. Workers that restart more often than every 35 minutes hide a stalled group; check worker restarts too.
+These stay silent: a caught-up group waiting for its turn, a group no worker hosts, stopped workers, a group whose lease another holder keeps, such as an operator rebuild, and a replay that moves forward, even if every pass ends waiting for another projection. An alert already firing stops within a minute or two of the first progress, and within 15 minutes of the start of an operator rebuild. In a group with several subscriptions only the first one that is behind counts, because those before it move with every new event.
 
-Triage the named group in Projection Operations: `last_error` on its runner, then `worker.runner.failed` or `pass_unconfirmed` in the worker logs. If the error is a wait for another projection, look at that projection first: it may be rebuilding. This alert grants no repair authority.
+Triage the named group in Projection Operations: `last_error` on its runner, then `worker.runner.failed` or `pass_unconfirmed` in the worker logs. If the error is a wait for another projection, look at that projection first: a group that waits more than 30 minutes for the same event, for example while its source is rebuilt, does fire. This alert grants no repair authority.
+
+Alert rules do not deploy with a release. A changed rule is live only after the manual [Shared Host Reconciliation](./observability.md#shared-host-reconciliation). The first reconciliation that includes this rule also makes four latency alerts work for the first time: `projection-freshness-checkout-p95`, `projection-freshness-checkout-p99`, `projection-wake-hot-lane-queue-age-p95` and `reaction-append-lock-hold-p95` used to read metric names that are never stored.
 
 ## Durable Stream Alert
 
