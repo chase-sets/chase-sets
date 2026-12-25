@@ -32,6 +32,7 @@ import {
   type InventoryDraftListingDelivery,
 } from "../../features/import-batches/api/runtime";
 import { createInventoryItemRuntime } from "../../features/inventory-items/api/runtime";
+import type { StockMarketPriceReader } from "../../features/inventory-items/api/stock-intake";
 import { createInventoryStockReservations } from "../../features/inventory-items/api/stock-reservations";
 import { createInventoryStockAuthority } from "../../features/inventory-items/api/stock-authority";
 import type { RecordExternalChannelSaleCommand } from "../../features/channel-sales/api/contracts";
@@ -87,6 +88,8 @@ export type InventoryHostPorts = Readonly<{
   checkoutReservationAuthority?: InventoryCheckoutReservationAuthority;
   draftListingDelivery?: InventoryDraftListingDelivery;
   importProductRollout?: Readonly<{ stockProgressionEnabled: boolean }>;
+  /** Pricing's current market prices, for a cost worked out from market value; without it no card has one. */
+  readStockMarketPrices?: StockMarketPriceReader;
 }>;
 
 /** Typed cross-context read used by Channels' canonical outbound admission. */
@@ -274,7 +277,14 @@ export function createInventoryServices(
   const storageLocations = recoverStorageLocations(createStorageLocationRuntime(deps), mutations);
   const pendingStorageLocations = createStorageLocationRuntime(deps);
   const pendingItems = createInventoryItemRuntime(deps, catalogItems, pendingStorageLocations);
-  const items = recoverInventoryItems(createInventoryItemRuntime(deps, catalogItems, storageLocations), mutations);
+  const items = recoverInventoryItems(
+    createInventoryItemRuntime(
+      { ...deps, readStockMarketPrices: ports.readStockMarketPrices },
+      catalogItems,
+      storageLocations,
+    ),
+    mutations,
+  );
   const importBatches = recoverInventoryImportCreates(
     createInventoryImportBatchRuntime({
       db,
