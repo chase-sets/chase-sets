@@ -10,6 +10,7 @@
 use corten::prelude::*;
 use platform::{
     buttons::{ghost, outline, primary},
+    callout::Callout,
     section::Section,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
@@ -128,7 +129,7 @@ fn LastChange<'a>(t: PaymentMethodsMsg, p: Pilot, screen: &'a MethodsScreen) -> 
         if let Some(outcome) = &screen.outcome {
             let (variant, words) = said(t, p, screen, outcome);
             <div class={Said} tabindex="-1" autofocus>
-                <Alert variant={variant} emphasis={AlertEmphasis::Soft}>
+                <div class={Callout { variant }} role={Callout::role(variant)}>
                     <strong>{words}</strong>
                     if let Some(asked) = asked {
                         <form method="post" action={url::PaymentMethods::default()}>
@@ -141,7 +142,7 @@ fn LastChange<'a>(t: PaymentMethodsMsg, p: Pilot, screen: &'a MethodsScreen) -> 
                             <button class={outline()} type="submit">{p.payment_methods_check_again()}</button>
                         </form>
                     }
-                </Alert>
+                </div>
             </div>
         }
         if let Some(failed) = screen.failed {

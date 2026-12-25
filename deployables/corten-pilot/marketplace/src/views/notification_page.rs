@@ -6,6 +6,7 @@
 use corten::prelude::*;
 use platform::{
     buttons::{ghost, outline},
+    callout::Callout,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -104,7 +105,7 @@ pub fn NotificationPage<'a>(
                     />
                 }
                 _ => {
-                    <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
+                    <div class={Callout::DANGER} role="alert">
                         <strong>{if feed { p.notifications_updates_failed() } else { p.notifications_settings_failed() }}</strong>
                         <p>{p.notifications_failed_about()}</p>
                         <RecordActions>
@@ -112,7 +113,7 @@ pub fn NotificationPage<'a>(
                                 {p.notifications_try_again()}
                             </a>
                         </RecordActions>
-                    </Alert>
+                    </div>
                 }
             }
         </div>

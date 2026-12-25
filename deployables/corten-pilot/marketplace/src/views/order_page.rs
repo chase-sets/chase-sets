@@ -14,6 +14,7 @@
 use corten::{i18n::Currency, prelude::*};
 use platform::{
     buttons::{destructive, ghost, outline, primary},
+    callout::Callout,
     glyphs,
     surface::{Elevation, Surface},
     theme::gap_1,
@@ -713,11 +714,11 @@ fn Now<'a>(t: OrdersMsg, p: Pilot, clock: Clock, facts: &'a Known<'a>) -> impl R
                 }
             </div>
             if let Some((href, title, description)) = &verify {
-                <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}>
+                <div class={Callout::INFO}>
                     <strong>{title}</strong>
                     <p>{*description}</p>
                     <p><a class={outline()} href={*href}>{t.detail_verify_email()}</a></p>
-                </Alert>
+                </div>
             }
             if cannot_pay {
                 <p class={Muted}>{t.detail_payment_authority_unavailable()}</p>
