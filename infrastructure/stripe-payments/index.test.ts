@@ -668,6 +668,58 @@ describe("Stripe payment processor gateway", () => {
     vi.unstubAllGlobals();
   });
 
+  describe("looking up the Checkout Session created for a payment", () => {
+    const created = { from: new Date("2026-12-25T10:00:00.000Z"), until: new Date("2026-12-25T10:25:00.900Z") };
+    const own = { id: "cs_own", client_reference_id: "pay_own", metadata: { payment_id: "pay_own" } };
+    const other = { id: "cs_other", client_reference_id: "pay_other", metadata: { payment_id: "pay_other" } };
+    const lookup = async (pages: readonly Readonly<{ data: readonly unknown[]; has_more: boolean }>[]) => {
+      const lists: URLSearchParams[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: string) => {
+          const url = new URL(input);
+          if (url.pathname !== "/v1/checkout/sessions") throw new Error(`Unexpected read ${url.pathname}`);
+          lists.push(url.searchParams);
+          return Response.json(pages[Math.min(lists.length, pages.length) - 1]);
+        }),
+      );
+      try {
+        const gateway = createStripePaymentProcessorGateway({
+          secretKey: "sk_test",
+          publishableKey: "pk_test",
+          webhookSecret: "whsec_test",
+          apiBaseUrl: "https://stripe.test",
+        });
+        return { found: await gateway.findCheckoutSessionReferenceByPaymentId?.("pay_own" as never, created), lists };
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    };
+
+    it("reads every page of the time range and returns the only match", async () => {
+      const { found, lists } = await lookup([
+        { data: [own, other], has_more: true },
+        { data: [{ ...other, id: "cs_last" }], has_more: false },
+      ]);
+
+      expect(found).toBe("cs_own");
+      expect(lists.map((query) => Object.fromEntries(query))).toEqual([
+        { "created[gte]": "1798192800", "created[lte]": "1798194301", limit: "100" },
+        { "created[gte]": "1798192800", "created[lte]": "1798194301", limit: "100", starting_after: "cs_other" },
+      ]);
+    });
+
+    it.each([
+      ["no session matches", [{ data: [other], has_more: false }]],
+      ["two sessions match", [{ data: [own, { ...own, id: "cs_twin" }], has_more: false }]],
+      ["the list does not end", [{ data: [own], has_more: true }]],
+    ])("returns nothing when %s", async (_, pages) => {
+      const { found, lists } = await lookup(pages);
+      expect(found).toBeNull();
+      expect(lists.length).toBeLessThanOrEqual(10);
+    });
+  });
+
   it("creates Stripe customers and hosted_page setup sessions for saved payment methods", async () => {
     const fetchMock = vi
       .fn()

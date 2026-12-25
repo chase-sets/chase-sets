@@ -200,6 +200,9 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     reply = (request: CreateRequest): Response | Promise<Response> => session(request),
     token = () => Response.json({ payment_method_preview: { type: "card" } }),
     lookup = () => Response.json({ data: [] }),
+    listSessions = () => {
+      throw new Error("Unexpected Session list");
+    },
     readSession = () => {
       throw new Error("Unexpected Session read");
     },
@@ -217,6 +220,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     reply?: (request: CreateRequest) => Response | Promise<Response>;
     token?: () => Response | Promise<Response>;
     lookup?: () => Response | Promise<Response>;
+    listSessions?: (query: URLSearchParams) => Response | Promise<Response>;
     readSession?: () => Response | Promise<Response>;
     readIntent?: () => Response | Promise<Response>;
     loopback?: string;
@@ -233,6 +237,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       if (url.endsWith("/customers")) return Response.json({ id: "cus_synthetic_creation" });
       if (url.includes("/confirmation_tokens/")) return token();
       if (url.includes("/payment_intents/search")) return lookup();
+      if (init.method === "GET" && url.includes("/checkout/sessions?")) return listSessions(new URL(url).searchParams);
       if (init.method === "GET" && url.endsWith("/checkout/sessions/cs_synthetic_creation")) return readSession();
       if (init.method === "GET" && url.endsWith("/payment_intents/pi_syntheticCreation")) return readIntent();
       if (init.method !== "POST") throw new Error("Unexpected provider read");
@@ -569,6 +574,63 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
         });
       }
       expect(posts).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ["open", { status: "open", payment_status: "unpaid" }, true],
+    ["paid", { status: "complete", payment_status: "paid" }, true],
+    ["expired", { status: "expired", payment_status: "unpaid" }, true],
+    ["paid with another amount", { status: "complete", payment_status: "paid", amount_total: 1 }, false],
+    ["missing", null, false],
+    ["unreadable", "error", false],
+  ] as const)(
+    "looks up a Checkout Session whose reply was lost once it cannot be sent again: %s",
+    async (_, held, joins) => {
+      const lists: URLSearchParams[] = [];
+      const found = async () => ({
+        id: "cs_synthetic_creation",
+        object: "checkout.session",
+        amount_total: Number(posts[0]!.form.get("line_items[0][price_data][unit_amount]")),
+        currency: posts[0]!.form.get("line_items[0][price_data][currency]"),
+        metadata: { payment_id: await original() },
+        ...(typeof held === "object" ? held : {}),
+      });
+      const { input, posts, services, scan } = fixture({
+        reply: () => {
+          throw new Error("synthetic accepted, reply lost");
+        },
+        listSessions: async (query) => {
+          lists.push(query);
+          if (held === "error") return Response.json({ error: { message: "synthetic outage" } }, { status: 500 });
+          return Response.json({ data: held ? [await found()] : [], has_more: false });
+        },
+        readSession: async () => Response.json(await found()),
+      });
+      await expect(services.createAccountPayment(await input(), context)).rejects.toMatchObject({
+        code: "payment_creation_in_progress",
+      });
+      const id = await original();
+      const requestedAt = Date.parse(
+        ((await paymentEvents(id))[0]!.payload as { providerRequestedAt: string }).providerRequestedAt,
+      );
+      await expireClaim();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 901_000);
+      try {
+        await scan();
+      } finally {
+        clock.mockRestore();
+      }
+
+      expect(posts).toHaveLength(1);
+      expect(Number(lists[0]?.get("created[gte]")) * 1000).toBeLessThan(requestedAt);
+      expect(Number(lists[0]?.get("created[lte]")) * 1000).toBeGreaterThan(requestedAt + 900_000);
+      const captures = held && typeof held === "object" && held.payment_status === "paid" ? [captured] : [];
+      expect(await history(id)).toEqual(joins ? [created, attached, published, ...captures] : [created]);
+      if (joins) {
+        const [, { payload }] = (await paymentEvents(id)) as [unknown, { payload: unknown }];
+        expect(payload).toMatchObject({ processorPaymentReference: "cs_synthetic_creation" });
+      } else await expectFundedHold(id);
     },
   );
 

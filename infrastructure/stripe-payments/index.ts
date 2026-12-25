@@ -2402,6 +2402,36 @@ export function createStripePaymentProcessorGateway(
           }
         : null;
     },
+    // Checkout Sessions cannot be searched by metadata, so this reads the ones created in the time range.
+    async findCheckoutSessionReferenceByPaymentId(paymentId, created) {
+      const matches: string[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < 10; page += 1) {
+        const query = new URLSearchParams({
+          "created[gte]": String(Math.floor(created.from.getTime() / 1000)),
+          "created[lte]": String(Math.ceil(created.until.getTime() / 1000)),
+          limit: "100",
+        });
+        if (cursor) query.set("starting_after", cursor);
+        const result = await stripeRequest<
+          Readonly<{
+            data: readonly (StripeCheckoutSessionResponse & Readonly<{ client_reference_id?: string | null }>)[];
+            has_more: boolean;
+          }>
+        >(`/v1/checkout/sessions?${query}`, { method: "GET" });
+        if (!Array.isArray(result.data) || typeof result.has_more !== "boolean") return null;
+        for (const session of result.data) {
+          if (session.client_reference_id === paymentId || session.metadata?.payment_id === paymentId)
+            matches.push(session.id);
+        }
+        if (matches.length > 1) return null;
+        if (!result.has_more) return matches[0] ?? null;
+        const last = result.data.at(-1)?.id;
+        if (!last || last === cursor) return null;
+        cursor = last;
+      }
+      return null;
+    },
     async createRefund(input: CreateProcessorRefundInput): Promise<CreatedProcessorRefund> {
       const amount = moneyToMinorUnits(normalizeMoneyAmount(input.amount, "Refund amount"));
       const paymentIntentReference = input.processorPaymentReference.startsWith("cs_")

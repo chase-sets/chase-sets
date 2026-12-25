@@ -40,6 +40,8 @@ import type { BalanceCreditResolver } from "./balance-credit-resolver";
 import { withPaymentLock, type PaymentTransaction, type PaymentTransactionRunner } from "./webhook-transaction";
 
 const CREATE_REPLAY_MS = 900_000;
+/** Room for a processor clock that differs from ours and for a last send at the end of the replay time. */
+const CREATED_CLOCK_MARGIN_MS = 300_000;
 const SAVE_PAYMENT_CONSENT_TEXT =
   "Save this payment method for future Chase Sets checkout and allow Chase Sets to use it for future purchases I approve.";
 
@@ -422,6 +424,24 @@ export function createPaymentCreationRecovery(
     return { kind: "attached", state };
   }
 
+  async function findCreated(state: PaymentState, creation: NonNullable<PaymentState["creation"]>) {
+    const gateway = deps.processorGateway;
+    if (state.processorPaymentReference) return gateway.retrievePaymentResult(state.processorPaymentReference);
+    if (creationPaymentKind(creation.branch) === "payment-intent")
+      return gateway.retrievePaymentResultByPaymentId?.(creation.paymentId);
+    const requestedAt = Date.parse(creation.providerRequestedAt);
+    if (Date.now() < requestedAt + CREATE_REPLAY_MS) return null;
+    const reference = await gateway.findCheckoutSessionReferenceByPaymentId?.(creation.paymentId, {
+      from: new Date(requestedAt - CREATED_CLOCK_MARGIN_MS),
+      until: new Date(requestedAt + CREATE_REPLAY_MS + CREATED_CLOCK_MARGIN_MS),
+    });
+    const found = reference ? await gateway.retrievePaymentResult(reference) : null;
+    // A session that has ended is attached as waiting. The payment check that follows records how it ended.
+    return found && (found.outcome === "cancelled" || found.outcome === "failed")
+      ? { ...found, outcome: "pending" as const }
+      : found;
+  }
+
   async function reconcile(work: CreationWork, context: EventStoreContext) {
     const loaded = await withClaim(work, async (_tx, state, claim) => ({ state, claim }));
     if (!loaded) return null;
@@ -460,21 +480,17 @@ export function createPaymentCreationRecovery(
       }
     }
     if (evidence && (await attach(work, evidence, context))) return settleWallet(work, context);
-    if (creationPaymentKind(creation.branch) === "payment-intent") {
-      try {
-        const found = state.processorPaymentReference
-          ? await deps.processorGateway.retrievePaymentResult(state.processorPaymentReference)
-          : await deps.processorGateway.retrievePaymentResultByPaymentId?.(creation.paymentId);
-        const expected = { amount: creation.processorAmount, currencyCode: creation.currencyCode };
-        if (
-          found &&
-          (found.outcome !== "captured" || isCapturedInFull(found, expected)) &&
-          (await attach(work, found, context))
-        )
-          return settleWallet(work, context);
-      } catch {
-        // A read failure or miss proves nothing about the original create.
-      }
+    try {
+      const found = await findCreated(state, creation);
+      const expected = { amount: creation.processorAmount, currencyCode: creation.currencyCode };
+      if (
+        found &&
+        (found.outcome !== "captured" || isCapturedInFull(found, expected)) &&
+        (await attach(work, found, context))
+      )
+        return settleWallet(work, context);
+    } catch {
+      // A read failure or miss proves nothing about the original create.
     }
     return withClaim(work, async ({ db }, latest) => ({
       resolved: false,

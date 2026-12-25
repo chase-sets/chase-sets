@@ -435,6 +435,14 @@ export interface PaymentProcessorGateway {
   retrievePaymentResultByPaymentId?(
     paymentId: ProcessorPaymentId,
   ): Promise<ProcessorPaymentReconciliationResult | null>;
+  /**
+   * The Checkout Session created for a payment in a time range. Null when there is none, or when it is not clear which
+   * one it is.
+   */
+  findCheckoutSessionReferenceByPaymentId?(
+    paymentId: ProcessorPaymentId,
+    created: Readonly<{ from: Date; until: Date }>,
+  ): Promise<string | null>;
   createRefund(input: CreateProcessorRefundInput): Promise<CreatedProcessorRefund>;
   retrieveWalletFundingRefund?(input: ProcessorRefundLookupInput): Promise<ProcessorRefundResult | null>;
   submitDisputeEvidence?(input: SubmitProcessorDisputeEvidenceInput): Promise<SubmittedProcessorDisputeEvidence>;
