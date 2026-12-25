@@ -664,6 +664,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-checkout-catalog-picture-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-checkout-inventory-supply-runner"
 version = "0.1.0"
 dependencies = [
@@ -1253,9 +1265,11 @@ name = "chase-sets-fulfillment-postage-operation-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-easypost",
+ "chase-sets-fulfillment-order-source-runner",
  "chase-sets-projection-runner",
  "chase-sets-settlement-fulfillment-source-runner",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -1263,6 +1277,7 @@ name = "chase-sets-fulfillment-return-label-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-easypost",
+ "chase-sets-fulfillment-order-source-runner",
  "chase-sets-projection-runner",
  "serde_json",
 ]
@@ -2372,6 +2387,7 @@ dependencies = [
  "chase-sets-channels-sync-run-runner",
  "chase-sets-checkout-cart-runner",
  "chase-sets-checkout-catalog-item-runner",
+ "chase-sets-checkout-catalog-picture-runner",
  "chase-sets-checkout-inventory-supply-runner",
  "chase-sets-checkout-listing-options-runner",
  "chase-sets-checkout-offer-standing-runner",
@@ -2585,6 +2601,7 @@ name = "chase-sets-pricing-forecast-ledger-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "chase-sets-pricing-js-math",
  "chase-sets-projection-runner",
  "serde_json",
  "sha2 0.11.3",
@@ -2618,10 +2635,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-pricing-js-math"
+version = "0.1.0"
+
+[[package]]
 name = "chase-sets-pricing-market-estimate-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "chase-sets-pricing-js-math",
  "chase-sets-projection-runner",
  "ryu-js",
  "serde_json",

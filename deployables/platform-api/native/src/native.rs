@@ -1,0 +1,282 @@
+//! What a request to an owned route passes before its handler runs, in order, and what is made of
+//! the handler's answer.
+
+use crate::{
+    config::{AUTH, Config, IDENTITY, PLATFORM_OPERATIONS},
+    errors,
+    ownership::Owned,
+};
+use chase_sets_api_mounts::{
+    self as mounts, Access, Answers, Call, Caller, Commits, Context, Failed, Hosted, Limits,
+    Patience, Query, Unfresh, Unread, wait,
+};
+use chase_sets_auth_request_actor::{Actors, Credentials};
+use chase_sets_event_store::{Pool, Trace};
+use corten::{
+    Answer, AnyAnswer, Params, Signal,
+    answer::{AnyInputs, Format, NotAFeed},
+    extract::bytes_up_to,
+    http::{Body, Bytes, HeaderMap, HeaderValue, IntoResponse, Method, Request, Response, header},
+};
+use std::{collections::HashMap, fmt, sync::Arc};
+use tracing::Instrument;
+
+/// As much as nginx lets through where no route says otherwise.
+const LARGEST_BODY: usize = 1024 * 1024;
+
+struct Ready {
+    /// The context's own database, where its projections keep their checkpoints.
+    database: Pool,
+    answers: Arc<dyn Answers>,
+}
+
+struct Shared {
+    /// By the name of their mount.
+    contexts: HashMap<&'static str, Ready>,
+    /// None when no context is enabled.
+    actors: Option<Actors>,
+    patience: Patience,
+}
+
+/// The enabled contexts' handlers, and what decides who reaches them.
+#[derive(Clone)]
+pub struct Native(Arc<Shared>);
+
+impl Native {
+    pub fn new(config: &Config) -> Self {
+        let databases = &config.databases;
+        // Contexts that share a database share its connections.
+        let mut by_url: HashMap<&str, Pool> = HashMap::new();
+        let pools: HashMap<&'static str, Pool> = databases
+            .urls
+            .iter()
+            .map(|(context, url)| {
+                let pool = by_url
+                    .entry(url)
+                    .or_insert_with(|| Pool::new(url.clone(), databases.limits));
+                (*context, pool.clone())
+            })
+            .collect();
+        let pool = |context: &str| pools.get(context).cloned();
+        let actors = pool(AUTH)
+            .zip(pool(IDENTITY))
+            .map(|(auth, identity)| Actors::new(auth, identity));
+        let contexts = match pool(PLATFORM_OPERATIONS) {
+            Some(policies) => {
+                let hosted = Hosted::new(pools.clone(), Arc::new(Limits::new(policies)));
+                let ready = |context: &&'static Context| {
+                    let ready = Ready {
+                        database: hosted.database(context.mount.name),
+                        answers: (context.answers)(&hosted),
+                    };
+                    (context.mount.name, ready)
+                };
+                config.ownership.contexts().iter().map(ready).collect()
+            }
+            None => HashMap::new(),
+        };
+        Self(Arc::new(Shared {
+            contexts,
+            actors,
+            patience: config.patience,
+        }))
+    }
+
+    async fn answer(&self, owned: Owned, signal: Signal, request: Request) -> Response {
+        let Owned { mount, rule } = owned;
+        let failed = |step: &'static str, why: &dyn fmt::Display| {
+            tracing::error!(
+                r#type = "platform-api.native.failed",
+                method = %rule.method,
+                route = rule.path,
+                step,
+                reason = %why,
+                "Native API request failed."
+            );
+            errors::internal()
+        };
+        let Some((ready, actors)) = self.0.contexts.get(mount.name).zip(self.0.actors.as_ref())
+        else {
+            return failed("route", &"the context has no handlers");
+        };
+        let (parts, body) = request.into_parts();
+
+        let caller = match rule.access {
+            Access::Open => None,
+            Access::SignedIn | Access::Permission(_) => {
+                match actors.resolve(&credentials(&parts.headers)).await {
+                    Ok(actor) => actor.map(|actor| Caller {
+                        tenant_id: actor.tenant_id,
+                        user_id: actor.user_id,
+                        account_id: actor.account_id,
+                        permissions: actor.permissions,
+                    }),
+                    Err(why) => return failed("caller", &why),
+                }
+            }
+        };
+        if let Some(refused) = rule.refuse(caller.as_ref()) {
+            return errors::response(refused);
+        }
+        match wait(
+            mount,
+            rule,
+            &parts.headers,
+            &ready.database,
+            self.0.patience,
+        )
+        .await
+        {
+            Ok(()) => {}
+            Err(Unfresh::Behind(answer)) => return errors::response(answer),
+            Err(Unfresh::Failed(why)) => return failed("wait", &why),
+        }
+
+        let commits = Commits::default();
+        let call = Call {
+            caller,
+            params: rule.params(parts.uri.path()),
+            query: Query::parse(parts.uri.query()),
+            headers: parts.headers,
+            body: mounts::Body::new(read(body)),
+            trace: trace(),
+            commits: commits.clone(),
+        };
+        let answering = ready.answers.clone().answer(rule, call);
+        let answered = if rule.method == Method::GET {
+            answering.await
+        } else {
+            // What a write has begun it also ends, so its caller's leaving never leaves it between
+            // two commits.
+            let answering = answering.instrument(tracing::Span::current());
+            signal.finish(|_| answering).await
+        };
+        let mut response = match answered {
+            Ok(answer) => errors::response(answer),
+            Err(Failed(why)) => failed("handler", &why),
+        };
+        for (name, value) in commits.headers() {
+            // Percent-escapes, digits and ids: always a header's text.
+            if let Ok(value) = HeaderValue::try_from(value) {
+                response.headers_mut().insert(name, value);
+            }
+        }
+        response
+    }
+}
+
+async fn read(body: Body) -> Result<Bytes, Unread> {
+    match bytes_up_to(body, LARGEST_BODY).await {
+        Ok(Some(bytes)) => Ok(bytes),
+        Ok(None) => Err(Unread::TooLarge),
+        Err(_) => Err(Unread::Broken),
+    }
+}
+
+/// The two headers as Node's server hands them on: repeats joined, each byte one character.
+fn credentials(headers: &HeaderMap) -> Credentials {
+    let joined = |name, by: &str| {
+        let mut values = headers.get_all(name).iter().peekable();
+        values.peek()?;
+        let latin1 = |value: &HeaderValue| -> String {
+            value
+                .as_bytes()
+                .iter()
+                .map(|byte| char::from(*byte))
+                .collect()
+        };
+        Some(values.map(latin1).collect::<Vec<_>>().join(by))
+    };
+    Credentials {
+        cookie: joined(header::COOKIE, "; "),
+        authorization: joined(header::AUTHORIZATION, ", "),
+    }
+}
+
+/// The trace of the request being answered, for the events it stores: `attachActiveTraceContext`.
+fn trace() -> Option<Trace> {
+    let mut trace = Trace::default();
+    for (name, value) in platform::telemetry::inject() {
+        match name {
+            "traceparent" => {
+                let mut parts = value.split('-').skip(1).map(str::to_owned);
+                trace.trace_id = parts.next()?;
+                trace.span_id = parts.next();
+            }
+            _ => trace.trace_state = Some(value).filter(|state| !state.is_empty()),
+        }
+    }
+    (!trace.trace_id.is_empty()).then_some(trace)
+}
+
+/// What the relay found before Corten saw the request.
+#[derive(Clone)]
+pub struct Matched {
+    pub native: Native,
+    pub owned: Owned,
+}
+
+/// Any answer of an owned route, already in the API's own shape.
+pub struct Answered(Response);
+
+impl IntoResponse for Answered {
+    fn into_response(self) -> Response {
+        self.0
+    }
+}
+
+impl Answer for Answered {
+    const FORMAT: Format = Format::Json;
+    type Inputs = AnyInputs;
+    type Rows = NotAFeed;
+    type Kind = AnyAnswer;
+}
+
+async fn answer(_: Params<routes::Rest<'_>>, signal: Signal, mut request: Request) -> Answered {
+    let Some(Matched { native, owned }) = request.extensions_mut().remove() else {
+        tracing::error!(
+            r#type = "platform-api.native.unmatched",
+            "A request reached the native routes without a rule."
+        );
+        return Answered(errors::internal());
+    };
+    Answered(native.answer(owned, signal, request).await)
+}
+
+/// One route for all of them: Corten's are types, one for each address, while these are data a
+/// context's crate lists and configuration turns on. The relay has matched the rule.
+#[corten::routes(api = ApiRoot)]
+pub mod routes {
+    #[route("/api")]
+    pub struct ApiRoot;
+
+    #[route("/api/{*rest}", any = answer)]
+    pub struct Rest<'a> {
+        pub rest: &'a str,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_credentials_are_one_text_as_in_node() {
+        let mut headers = HeaderMap::new();
+        for (name, value) in [
+            ("cookie", "a=1"),
+            ("authorization", "Bearer one"),
+            ("cookie", "b=\u{e9}"),
+            ("authorization", "Bearer two"),
+        ] {
+            headers.append(name, HeaderValue::from_bytes(value.as_bytes()).unwrap());
+        }
+        let read = credentials(&headers);
+        assert_eq!(read.cookie.as_deref(), Some("a=1; b=\u{c3}\u{a9}"));
+        assert_eq!(
+            read.authorization.as_deref(),
+            Some("Bearer one, Bearer two")
+        );
+        assert!(credentials(&HeaderMap::new()).cookie.is_none());
+    }
+}

@@ -10,6 +10,7 @@ use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
 use crate::{
     providers::{Connection, Section, Snapshot},
     text::Ops,
+    views::{small, toned_by_name},
 };
 
 fn capability(o: Ops, value: &str) -> String {
@@ -177,18 +178,20 @@ fn Line<'a>(o: Ops, req: &'a Req, row: &'a Connection) -> impl Render {
             </td>
             <td>
                 <CellLabel>{o.pc_credential()}</CellLabel>
-                <span class={Pill} data-tone={tone(&row.credential_readiness)}>{credential(o, &row.credential_readiness)}</span>
+                <span class={toned_by_name(tone(&row.credential_readiness))} data-tone={tone(&row.credential_readiness)}>
+                    {credential(o, &row.credential_readiness)}
+                </span>
             </td>
             <td>
                 <CellLabel>{o.pc_health()}</CellLabel>
-                <span class={Pill} data-tone={tone(&row.health)}>{health(o, &row.health)}</span>
+                <span class={toned_by_name(tone(&row.health))} data-tone={tone(&row.health)}>{health(o, &row.health)}</span>
                 if let Some(value) = &row.status {
                     <p class={Muted}>{status(o, value)}</p>
                 }
             </td>
             <td>
                 <CellLabel>{o.pc_observation()}</CellLabel>
-                <span class={Pill} data-tone={fresh_tone}>{fresh}</span>
+                <span class={toned_by_name(fresh_tone)} data-tone={fresh_tone}>{fresh}</span>
                 if let Some(when) = when {
                     <p class={(Muted, Words)}>{when}</p>
                 }
@@ -200,7 +203,7 @@ fn Line<'a>(o: Ops, req: &'a Req, row: &'a Connection) -> impl Render {
             <td>
                 <CellLabel>{o.pc_action()}</CellLabel>
                 match open {
-                    Some(href) => { <a class={Button} href={href}>{o.pc_open_provider()}</a> }
+                    Some(href) => { <a class={small::primary()} href={href}>{o.pc_open_provider()}</a> }
                     None => { <span class={Muted}>{o.pc_read_only()}</span> }
                 }
             </td>

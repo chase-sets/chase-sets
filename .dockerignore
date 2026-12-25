@@ -140,6 +140,9 @@ infrastructure/**/target
 !bounded-contexts/checkout/features/cart/integrations/catalog/catalog-item-runner/**/*.rs
 !bounded-contexts/checkout/features/cart/integrations/catalog/catalog-item-runner/**/Cargo.toml
 !bounded-contexts/checkout/features/cart/integrations/catalog/catalog-item-runner/**/Cargo.lock
+!bounded-contexts/checkout/features/cart/integrations/catalog/catalog-picture-runner/**/*.rs
+!bounded-contexts/checkout/features/cart/integrations/catalog/catalog-picture-runner/**/Cargo.toml
+!bounded-contexts/checkout/features/cart/integrations/catalog/catalog-picture-runner/**/Cargo.lock
 !bounded-contexts/checkout/features/cart/integrations/identity/seller-accounts-runner/**/*.rs
 !bounded-contexts/checkout/features/cart/integrations/identity/seller-accounts-runner/**/Cargo.toml
 !bounded-contexts/checkout/features/cart/integrations/identity/seller-accounts-runner/**/Cargo.lock
@@ -634,6 +637,9 @@ infrastructure/**/target
 !bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner/**/*.rs
 !bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner/**/Cargo.toml
 !bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner/**/Cargo.lock
+!bounded-contexts/pricing/support/runtime-support/native-js-math/**/*.rs
+!bounded-contexts/pricing/support/runtime-support/native-js-math/**/Cargo.toml
+!bounded-contexts/pricing/support/runtime-support/native-js-math/**/Cargo.lock
 !bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner/**/*.rs
 !bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner/**/Cargo.toml
 !bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner/**/Cargo.lock
@@ -763,6 +769,7 @@ bounded-contexts/channels/features/order-fulfillment-observations/read-model/ite
 bounded-contexts/channels/features/outbound-sync/read-model/tracking-writeback-runner/**/target
 bounded-contexts/channels/features/tcgplayer-csv/read-model/sync-run-runner/**/target
 bounded-contexts/checkout/features/cart/integrations/catalog/catalog-item-runner/**/target
+bounded-contexts/checkout/features/cart/integrations/catalog/catalog-picture-runner/**/target
 bounded-contexts/checkout/features/cart/integrations/identity/seller-accounts-runner/**/target
 bounded-contexts/checkout/features/cart/integrations/inventory/inventory-supply-runner/**/target
 bounded-contexts/checkout/features/cart/integrations/marketplace/listing-options-runner/**/target
@@ -927,6 +934,7 @@ bounded-contexts/pricing/features/repricing-engine/integrations/signal-reaction-
 bounded-contexts/pricing/features/repricing-engine/read-model/evaluation-runner/**/target
 bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-runner/**/target
 bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner/**/target
+bounded-contexts/pricing/support/runtime-support/native-js-math/**/target
 bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner/**/target
 bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner/**/target
 bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner/**/target
@@ -958,6 +966,8 @@ infrastructure/platform-runtime/native/**/target
 infrastructure/ses-email/native/**/target
 infrastructure/stripe-connect/native/**/target
 deployables/platform-worker/native/**/target
+# No image runs the native platform API host yet.
+deployables/platform-api/native
 # The Corten pilot is built into its own images (Dockerfile.corten-*), not this one. The Privacy
 # policy compile in the build stage still reads the pilot sources its facts cite, so exactly those
 # files come back for it; the runtime stage deletes them again. A cited path this file excludes

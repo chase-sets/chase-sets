@@ -3510,6 +3510,16 @@ pub struct SearchCategory {
     /// The home page features the first four by this order.
     #[serde(default)]
     pub display_order: i64,
+    /// The category it is under.
+    pub parent_category_id: Option<String>,
+    /// That category's name, which the list may not have: it leaves out one with no items.
+    pub parent_category: Option<ParentCategory>,
+}
+
+/// The category another is under, by its name.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ParentCategory {
+    pub name: String,
 }
 
 #[derive(Deserialize)]
@@ -4298,6 +4308,8 @@ pub struct OrderCard {
     pub total_amount: String,
     pub seller_payout_amount: String,
     pub item_titles: Vec<String>,
+    /// As [`OrderDetail::cancellation_unavailable_reason`].
+    pub cancellation_unavailable_reason: Option<String>,
 }
 
 /// An order as its page shows it (`PurchaseDetail` or `SaleDetail`, the fields shown). Each
@@ -4724,8 +4736,12 @@ pub struct CommandCenterItem {
     pub buyer_display_name: Option<String>,
     pub current_exception_type: Option<String>,
     pub current_exception_notes: Option<String>,
+    /// The title of its first line, of `line_count`.
+    pub first_item_title: Option<String>,
     pub line_count: u64,
     pub total_quantity: u64,
+    /// When the shipment was created, which is when its order was paid.
+    pub observed_at: String,
     pub plan: ActionPlan,
 }
 
@@ -5681,6 +5697,8 @@ pub struct ReviewItem {
     pub rating: Option<u8>,
     pub feedback: Option<String>,
     pub status: String,
+    /// When it was written, which the lists and the review's page say.
+    pub submitted_at: Option<String>,
     pub revealed_at: Option<String>,
     pub held: bool,
     pub withdrawn_by_actor_type: Option<String>,
@@ -10153,6 +10171,9 @@ pub struct ImportBatchDetail {
     /// Rows across the whole batch that wait on the TCGplayer listings review.
     #[serde(default)]
     pub held_count: u64,
+    /// Rows ready to import that add stock and have no price Inventory could read, so they start no draft.
+    #[serde(default)]
+    pub unpriced_count: u64,
     #[serde(default)]
     pub rows: Vec<ImportRow>,
 }
@@ -10883,7 +10904,6 @@ pub struct HealthGoal {
     pub goal_id: String,
     pub goal_version: u64,
     pub parameters: BTreeMap<String, f64>,
-    pub required_curve_features: Vec<String>,
 }
 
 /// A goal's candidate run (`CandidateMetrics`).
@@ -10944,7 +10964,6 @@ pub struct HealthGrade {
     pub goal_version: u64,
     pub closed_on: String,
     pub forecast_kind: String,
-    pub model: String,
     pub horizon_days: f64,
     /// `disclosed` or `undisclosed`.
     pub status: String,

@@ -143,6 +143,8 @@ export function checkTouchHover(sources) {
   return violations;
 }
 
+/** The apps whose statuses and tags are all the kit's. */
+const badgeApps = [`${governedPrefix}admin/`, `${governedPrefix}marketplace/`];
 /** The count on a navigation entry sits over its icon, so it is not one of the page's badges. */
 const ownBadgeFiles = new Set([`${governedPrefix}marketplace/src/views/market_nav.css`]);
 
@@ -153,7 +155,7 @@ const ownBadgeFiles = new Set([`${governedPrefix}marketplace/src/views/market_na
 export function checkLocalBadges(sources) {
   const violations = [];
   for (const [file, source] of Object.entries(sources)) {
-    if (!file.startsWith(`${governedPrefix}marketplace/`) || ownBadgeFiles.has(file)) continue;
+    if (!badgeApps.some((app) => file.startsWith(app)) || ownBadgeFiles.has(file)) continue;
     const rules = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
     for (const rule of rules.matchAll(/\.(badge|pill|tag)(?![\w-])/g)) {
       const line = rules.slice(0, rule.index).split("\n").length;
