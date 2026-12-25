@@ -74,8 +74,9 @@
   gap: var(--space-3);
   min-width: 0;
   padding: var(--space-4);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-  background: var(--color-surface-2);
+  background: var(--color-surface);
 }
 @media (--md) {
   .card {
@@ -92,24 +93,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-}
-.badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.125rem var(--space-2);
-  border-radius: var(--radius-md);
-  background: var(--color-info-soft);
-  color: var(--color-info);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-.kept {
-  display: inline-flex;
-  padding: 0.125rem var(--space-2);
-  border-radius: var(--radius-md);
-  background: var(--color-success);
-  color: var(--color-primary-foreground);
-  font-weight: 600;
 }
 .table-box {
   overflow-x: auto;
@@ -189,6 +172,10 @@
 .table tbody th {
   font-weight: 600;
 }
+/* The amount we lead with is as large as the two it is compared with. */
+.kept {
+  font-size: inherit;
+}
 .calculator {
   display: grid;
   gap: var(--space-3);
@@ -208,7 +195,7 @@
   padding: var(--space-2) var(--space-4);
   border: 1px solid var(--color-input);
   border-radius: var(--radius-md);
-  background: var(--color-surface-2);
+  background: var(--color-surface);
   color: var(--color-text);
   font: inherit;
 }
