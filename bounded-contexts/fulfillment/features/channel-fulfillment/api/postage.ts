@@ -54,7 +54,11 @@ import {
 } from "../domain/postage";
 import { letterWeightLimit, type ChannelShippingPreferences } from "../domain/shipping-preferences";
 import type { ChannelPackagePlanPorts } from "./package-plan-ports";
+<<<<<<< HEAD
 import type { PackageRules } from "./package-rules";
+=======
+import { readSlipLines } from "../read-model/card-details";
+>>>>>>> 54ec7e029f
 import type { ChannelRecordEntry } from "../read-model/pick-orders";
 import type { ChannelPackagePage } from "../read-model/package-projection";
 import type { PickAccess } from "../read-model/pick-queue";
@@ -168,6 +172,11 @@ type Deps = Readonly<{
     recordIds: readonly string[],
     includeDispatched?: boolean,
   ) => Promise<readonly ChannelRecordEntry[]>;
+  /** What each line of these records is, by record. Without it, a line has only what it was sold as. */
+  slipLines?: (
+    accountId: string,
+    records: readonly ChannelFulfillmentRecordSnapshot[],
+  ) => ReturnType<typeof readSlipLines>;
   packageState?: (packageIds: readonly string[]) => Promise<ReadonlyMap<string, ChannelPackagePage>>;
   now?: () => Date;
   /** How long one request keeps starting purchases before it answers with progress. */
@@ -2161,7 +2170,13 @@ export function createChannelPostage(deps: Deps) {
       const sources = deps.sources();
       const { entries } = await addressed(sources, access, recorded);
       const byId = new Map(entries.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
+<<<<<<< HEAD
       const recordedById = new Map(recorded.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
+=======
+      const origins = new Map(recorded.map(({ record }) => [record.channelFulfillmentRecordId, record.origins]));
+      const ordered = recorded.map((entry) => entry.record);
+      const cards = await (deps.slipLines?.(access.accountId, ordered) ?? readSlipLines(ordered, access.accountId, {}));
+>>>>>>> 54ec7e029f
       const packageStates = deps.packageState
         ? await deps.packageState(frozen.packages.map((pkg) => pkg.recordId))
         : new Map<string, ChannelPackagePage>();
@@ -2191,7 +2206,7 @@ export function createChannelPostage(deps: Deps) {
           ),
           orders: records.map((record) => ({
             externalOrderReference: record.externalOrderReference,
-            lines: record.lines.map(({ itemTitle, quantity }) => ({ itemTitle, quantity })),
+            lines: cards.lines.get(record.channelFulfillmentRecordId) ?? [],
             ...onChannel(record, page),
           })),
           state: bought.state,
@@ -2255,6 +2270,7 @@ export function createChannelPostage(deps: Deps) {
         testLabelCount: packages.filter((slip) => slip.testLabel).length,
         labelsReady: !omittedCount && labelCount === packages.length,
         omittedCount,
+        ...(cards.incomplete ? { cardDetailsIncomplete: true as const } : {}),
         toMarkShippedCount: packages
           .flatMap((slip) => slip.orders)
           .filter(({ channel }) => channel && channel.state !== "sending" && channel.state !== "sent").length,
