@@ -31,6 +31,7 @@ describe("channel-publication-port-scope-fence", () => {
       "manual-sync",
       "reconciliation",
       "sale-earnings",
+      "account-closure",
     ]);
     expect(manifest.hostPorts).toEqual([
       {
