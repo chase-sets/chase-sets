@@ -1201,6 +1201,7 @@ async fn host() -> Result<(), ()> {
     let voyage = config.voyage.take();
     let google_shopping = config.google_shopping.take();
     let merchant = config.merchant.take();
+    let catalog_providers = config.catalog_providers.take();
     let ses = config.ses.take();
     let path = Path::new(&config.socket);
     private_endpoint(path)?;
@@ -1347,6 +1348,11 @@ async fn host() -> Result<(), ()> {
         return Err(());
     }
     if merchant.is_some_and(|merchant| !chase_sets_google_merchant::keep(merchant)) {
+        return Err(());
+    }
+    if catalog_providers.is_some_and(|settings| {
+        !chase_sets_catalog_provider_scope_refresh_runner::postgres::keep(settings)
+    }) {
         return Err(());
     }
     if ses.is_some_and(|ses| !chase_sets_ses_email::keep(ses)) {

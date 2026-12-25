@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, stat, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DiscoveryLocalHost } from "./config";
+import { nativeCatalogProviderEnvironment } from "./native-catalog-jobs";
 import {
   isNativeJobName,
   isNativeJobReason,
@@ -13,6 +14,7 @@ import {
   nativeGoogleMerchantEnvironment,
   nativeGoogleShoppingEnvironment,
   nativeJobAlarms,
+  nativeJobAsksCatalogProviders,
   nativeJobAsksEasyPost,
   nativeJobAsksGoogle,
   nativeJobAsksStripe,
@@ -539,7 +541,8 @@ export type CommitWakes = (contextName: string) => boolean;
  * job's socket with its interval and the same wake decision), the Stripe, EasyPost or
  * Voyage account a selected job asks, what one that queues work for Google queues, the
  * merchant account of one that asks Google and how far it may go, how one that sends
- * notifications sends email, its bindings and the CA selectors, nothing else.
+ * notifications sends email, what the operator set about asking Catalog's providers for
+ * the job that does, its bindings and the CA selectors, nothing else.
  */
 export function categoryHostEnvironment(
   socket: string,
@@ -616,6 +619,9 @@ export function categoryHostEnvironment(
     if (!googleMerchant || !validNativeGoogleMerchant(googleMerchant)) refused();
     Object.assign(env, nativeGoogleMerchantEnvironment(googleMerchant));
   }
+  // What this worker's operator set about asking Catalog's providers, with the job that asks them.
+  if (jobs.some(({ name }) => nativeJobAsksCatalogProviders(name)))
+    Object.assign(env, nativeCatalogProviderEnvironment(inherited));
   // And how to send email, with a job that sends notifications.
   if (jobs.some(({ name }) => nativeJobSends(name))) {
     if (!email || !validNativeEmail(email)) refused();
