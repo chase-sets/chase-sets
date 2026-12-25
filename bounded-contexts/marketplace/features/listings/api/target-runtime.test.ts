@@ -19,7 +19,7 @@ import { createMarketplaceListingRuntime } from "./runtime";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import type { AcceptListingTargetPriceInput, ListingTargetAuthority } from "./target-contracts";
 
-async function fixture() {
+async function fixture(createdUnder?: string) {
   const listingId = createId("lst"),
     accountId = createId("acc"),
     userId = createId("usr"),
@@ -73,7 +73,7 @@ async function fixture() {
   await store.appendToStream({
     streamId: `marketplace.listing-${listingId}`,
     expectedVersion: "no_stream",
-    context,
+    context: createdUnder ? { ...context, tenantId: createdUnder as never } : context,
     events: created.map(codec.encode),
   });
   const keys = [
@@ -251,6 +251,82 @@ describe("channel-only target runtime", () => {
         })
       )[0].acceptedTargetPrice,
     ).toEqual(accepted.acceptedTargetPrice);
+  });
+  /** An activated Listing whose next event was stored by someone other than the seller's own request. */
+  async function pausedBy(tenantId: string, change: { accountId?: string; eventType?: string } = {}) {
+    const f = await fixture();
+    const accepted = await f.runtime.acceptListingTargetPrice(f.input, f.context, f.principal);
+    const activated = await f.runtime.activateListingForChannel(
+      {
+        accountId: f.input.accountId,
+        listingId: f.input.listingId,
+        expectedListingVersion: accepted.version,
+        idempotencyKey: "activate",
+        connectionId: "connection",
+        expectedTargetPriceRevision: 1,
+        allocationRevision: 1,
+      },
+      f.context,
+      f.principal,
+    );
+    const eventType = change.eventType ?? "marketplace.listing.paused";
+    await f.store.appendToStream({
+      streamId: `marketplace.listing-${f.input.listingId}`,
+      expectedVersion: activated.version,
+      context: {
+        tenantId: tenantId as never,
+        audit: {
+          performedByUserId: "usr_marketplace_system" as never,
+          forAccountId: (change.accountId ?? f.input.accountId) as never,
+        },
+      },
+      events: [
+        {
+          eventType,
+          payload: eventType === "marketplace.listing.paused" ? { reason: "inventory-capacity" } : {},
+        },
+      ],
+    });
+    return {
+      f,
+      reprice: () =>
+        f.runtime.acceptListingTargetPrice(
+          {
+            ...f.input,
+            priceAmount: "13.00",
+            expectedListingVersion: activated.version + 1,
+            expectedTargetPriceRevision: 1,
+            idempotencyKey: "accept-after-pause",
+          },
+          f.context,
+          f.principal,
+        ),
+    };
+  }
+  it("accepts a price for a Listing that Marketplace itself paused under its former label", async () => {
+    const { reprice } = await pausedBy("tnt_marketplace_system");
+    await expect(reprice()).resolves.toMatchObject({
+      acceptedTargetPrice: { priceAmount: "13.00", targetPriceRevision: 2 },
+      state: { status: "paused", pauseReason: "inventory-capacity" },
+    });
+  });
+  it.each([
+    ["a pause for another account", "tnt_marketplace_system", { accountId: "acc_other" }],
+    ["a pause under an unknown label", "tnt_other", {}],
+    ["a pause under the visitor report label", "tnt_marketplace_reports", {}],
+    ["any other change under the label", "tnt_marketplace_system", { eventType: "marketplace.listing.withdrawn" }],
+  ] as const)("refuses a history with %s and records nothing", async (_name, tenantId, change) => {
+    const { f, reprice } = await pausedBy(tenantId, change);
+    const before = await f.all();
+    await expect(reprice()).rejects.toThrow("Foreign Listing history.");
+    expect(await f.all()).toEqual(before);
+  });
+  it("refuses a Listing that was created under Marketplace's own label", async () => {
+    const f = await fixture("tnt_marketplace_system");
+    await expect(f.runtime.acceptListingTargetPrice(f.input, f.context, f.principal)).rejects.toThrow(
+      "Foreign Listing history.",
+    );
+    expect(await f.all()).toHaveLength(1);
   });
   it("replays the original complete-command result before rechecking authority and conflicts on changes", async () => {
     const f = await fixture();

@@ -2,6 +2,7 @@ import { createId } from "@chase-sets/primitives/typed-ids";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import type { EventStore } from "@chase-sets/event-core/event-store";
+import type { StoredEvent } from "@chase-sets/event-core/storage";
 import { assertConfigurationGrantVector } from "@chase-sets/event-core/configuration-epoch";
 import { assertRequestTerminalBinding } from "@chase-sets/event-core/owner-stream-reservation";
 import { reservationIdentity } from "@chase-sets/event-core/owner-stream-reservation";
@@ -83,6 +84,21 @@ function configurationAuthority(value: ListingConfigurationAuthority, keys: read
   }
 }
 
+/**
+ * Whether an event of a channel-only Listing was stored for the Listing's own seller. Every one carries the seller's
+ * tenant, except pauses that Marketplace made itself when stock ran out: those had a tenant of their own, and still
+ * name the seller's account.
+ */
+function isListingOwnersEvent(event: StoredEvent, owner: Readonly<{ tenantId: string; accountId: string }>) {
+  return (
+    event.tenantId === owner.tenantId ||
+    (event.streamVersion > 1 &&
+      event.tenantId === "tnt_marketplace_system" &&
+      event.forAccountId === owner.accountId &&
+      event.eventType === "marketplace.listing.paused")
+  );
+}
+
 export function createListingTargetRuntime(
   deps: Readonly<{ eventStore: EventStore; authority?: ListingTargetAuthority }>,
 ): ListingTargetServices {
@@ -93,7 +109,11 @@ export function createListingTargetRuntime(
       streamId: `marketplace.listing-${input.listingId}`,
       maxEvents: 10000,
     });
-    assert(tenantId === undefined || history.every((event) => event.tenantId === tenantId), "Foreign Listing history.");
+    assert(
+      tenantId === undefined ||
+        history.every((event) => isListingOwnersEvent(event, { tenantId, accountId: input.accountId })),
+      "Foreign Listing history.",
+    );
     const state = history.reduce(
       (state, event) => evolveMarketplaceListing(state, codec.decode(event)),
       initialMarketplaceListingState,
