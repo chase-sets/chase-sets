@@ -5,6 +5,7 @@ import type { buildOrderingApi } from "../../../api";
 import { parseJsonResponse, type OrderingClientTransport } from "../../../support/request-support/client";
 import type { OrderCleanupAuthorityReport } from "./cleanup-authority";
 import type {
+  AcceptedOfferOrder,
   CheckoutFulfillmentPreview,
   CreateCheckoutOrdersRequest,
   CreateCheckoutOrdersResponse,
@@ -45,6 +46,16 @@ export function createOrdersClient({ baseUrl, configuredFetch, headers }: Orderi
       return parseJsonResponse(
         await client.account.purchases.$get({
           query: Object.fromEntries(new URLSearchParams(query)),
+          header: headers,
+        }),
+      );
+    },
+    async listAcceptedOfferOrders(
+      offerIds: readonly string[],
+    ): Promise<Readonly<{ items: readonly AcceptedOfferOrder[]; count: number }>> {
+      return parseJsonResponse(
+        await client.account.purchases["accepted-offers"].$get({
+          query: { offerIds: offerIds.join(",") },
           header: headers,
         }),
       );

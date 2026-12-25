@@ -7,7 +7,6 @@
 //! answer replaces only what it changed (`PackingParts`). Two columns from 64rem, one on a phone,
 //! where the footer stays at the bottom of the screen; every control is at least 2.75rem tall.
 use corten::{
-    i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
     view::{AttrValue, Id},
 };
@@ -18,10 +17,12 @@ use crate::{
     api::{AddressSnapshot, ShipmentDetail, ShipmentLine},
     app::url,
     auth::Viewer,
+    clock::Clock,
     packing::{AttemptInput, LineInput, LineState, Outcome, PackInput, PackingScreen, ScanInput, Scanned, short_reference},
     text::{Pilot, ShipmentsMsg},
 };
 use platform::{
+    buttons::{outline, primary},
     search::{SearchBox, SearchGlyph},
     theme::gap_1,
     ui::{
@@ -124,12 +125,19 @@ fn counted(s: &ShipmentDetail) -> (u64, bool) {
 /// The packing page (`FulfillmentShipmentPackingPage`), or while the shipment is catching up with
 /// a write, the route's pending page.
 #[component(css)]
-pub fn PackingPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str, screen: &'a PackingScreen) -> impl Render {
+pub fn PackingPage<'a>(
+    t: ShipmentsMsg,
+    p: Pilot,
+    clock: Clock,
+    viewer: &'a Viewer,
+    id: &'a str,
+    screen: &'a PackingScreen,
+) -> impl Render {
     // The command center.
     let back = url::SaleShipments::default().href();
     html! {
         if let Some(s) = &screen.shipment {
-            <PackingView t={t} p={p} viewer={viewer} id={id} screen={screen} s={s} back={&back} />
+            <PackingView t={t} p={p} clock={clock} viewer={viewer} id={id} screen={screen} s={s} back={&back} />
         } else {
             <div class={Page}>
                 <platform::section::PageHeader
@@ -137,7 +145,7 @@ pub fn PackingPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a st
                     title={t.pack_route_update_pending_title()}
                     description={t.pack_route_update_pending_description()}
                 />
-                <p class={Actions}><a class={Secondary} href={&back}>{t.packing_back()}</a></p>
+                <p class={Actions}><a class={outline()} href={&back}>{t.packing_back()}</a></p>
                 <div class={(Banner, Info)} role="status">
                     <p class={Strong}>{t.pack_route_update_pending_title()}</p>
                     <p class={Muted}>{t.pack_route_update_pending_description()}</p>
@@ -152,6 +160,7 @@ pub fn PackingPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a st
 fn PackingView<'a>(
     t: ShipmentsMsg,
     p: Pilot,
+    clock: Clock,
     viewer: &'a Viewer,
     id: &'a str,
     screen: &'a PackingScreen,
@@ -196,10 +205,7 @@ fn PackingView<'a>(
         },
     ];
     let started = s.packing_started_at.as_deref().unwrap_or(&s.updated_at);
-    let started = parse_timestamp(started).map_or_else(
-        || t.packing_not_recorded().to_owned(),
-        |at| t.date_time(at, DateStyle::Short, TimeStyle::Short).to_string(),
-    );
+    let started = clock.known_moment(started).unwrap_or_else(|| t.packing_not_recorded().to_owned());
     let writes = screen.outcome.writes();
     let start = url::PackingStart { id }.href();
     let shipment = url::SaleShipment { id, place: Default::default() }.href();
@@ -211,7 +217,7 @@ fn PackingView<'a>(
                     <h1 class={Title}>{t.packing_title()}</h1>
                     <p class={Muted}>{&description}</p>
                 </div>
-                <p class={Actions}><a class={Secondary} href={back}>{t.packing_back()}</a></p>
+                <p class={Actions}><a class={outline()} href={back}>{t.packing_back()}</a></p>
             </header>
             <KitSteps label={t.packing_title()} layout={StepsLayout::Row} steps={&steps} />
             <PackingStatus t={t} p={p} viewer={viewer} id={id} outcome={&screen.outcome} />
@@ -229,7 +235,7 @@ fn PackingView<'a>(
                         attempt={AttemptInput::FIELDS.attempt}
                         enabled={writes}
                     >
-                        <button type="submit" class={Primary}>{t.packing_start_packing()}</button>
+                        <button type="submit" class={primary()}>{t.packing_start_packing()}</button>
                     </WriteForm>
                 </div>
             }
@@ -245,7 +251,7 @@ fn PackingView<'a>(
                         <p class={Strong}>{t.packing_packed_title()}</p>
                         <p class={Muted}>{t.packing_packed_description()}</p>
                     </div>
-                    <a class={Primary} href={&shipment}>{t.packing_continue_to_label()}</a>
+                    <a class={primary()} href={&shipment}>{t.packing_continue_to_label()}</a>
                 </div>
             }
             <div class={Workstation}>
@@ -335,10 +341,10 @@ fn PackingStatus<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str,
                         <p class={Strong}>{p.packing_unconfirmed_title()}</p>
                         <p class={Muted}>{p.packing_unconfirmed()}</p>
                         <p class={Actions}>
-                            <a class={Secondary} href={&again}>{p.packing_check()}</a>
+                            <a class={outline()} href={&again}>{p.packing_check()}</a>
                             <button
                                 type="button"
-                                class={Secondary}
+                                class={outline()}
                                 hidden
                                 on:connect={handlers::reveal(target)}
                                 on:click={handlers::discard(account, id, attempt.as_str(), p.packing_discard_confirmation(), &page)}
@@ -447,7 +453,7 @@ fn Scan<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str, screen: 
                             aria-describedby="packing-scan-note packing-scan-feedback"
                         >
                     </span>
-                    <button type="submit" class={Primary}>{t.packing_scan_confirm()}</button>
+                    <button type="submit" class={primary()}>{t.packing_scan_confirm()}</button>
                 </div>
             </WriteForm>
             <p
@@ -614,7 +620,7 @@ fn Footer<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str, s: &'a
             <WriteForm p={p} viewer={viewer} id={id} action={&action} attempt={f.attempt} enabled={enabled}>
                 <div class={FooterRow}>
                     <a
-                        class={Secondary}
+                        class={outline()}
                         href={&slip}
                         target="_blank"
                         rel="noopener"
@@ -635,7 +641,7 @@ fn Footer<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str, s: &'a
                             value={s.package_count.unwrap_or(1)}
                         >
                     </label>
-                    <button type="submit" class={Primary} disabled={!all} aria-describedby="packing-finish-note">
+                    <button type="submit" class={primary()} disabled={!all} aria-describedby="packing-finish-note">
                         {t.packing_complete_packing()}
                     </button>
                 </div>
@@ -695,7 +701,7 @@ fn Details<'a>(t: ShipmentsMsg, p: Pilot, s: &'a ShipmentDetail) -> impl Render 
             </div>
             <div class={Card}>
                 <a
-                    class={Secondary}
+                    class={outline()}
                     href={&slip}
                     target="_blank"
                     rel="noopener"
@@ -722,7 +728,7 @@ pub fn ShipmentPending(t: ShipmentsMsg) -> impl Render {
                 title={t.pack_route_update_pending_title()}
                 description={t.pack_route_update_pending_description()}
             />
-            <p class={Actions}><a class={Secondary} href={&back}>{t.packing_back()}</a></p>
+            <p class={Actions}><a class={outline()} href={&back}>{t.packing_back()}</a></p>
         </div>
     }
 }

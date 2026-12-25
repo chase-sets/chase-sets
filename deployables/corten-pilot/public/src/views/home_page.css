@@ -93,68 +93,13 @@
   font-size: 1rem;
 }
 
-/* Buttons and links that look like them: 44px tall, the design system's tones. */
+/* The landing page's calls to action are the shared Button, drawn heavier: it has no such variant.
+   Every other button here is the shared one as it is. */
 .button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  font: 600 0.875rem/1.25 var(--font-body);
-  text-align: center;
-  text-decoration: none;
-  cursor: pointer;
-}
-.primary {
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-}
-@media (hover: hover) {
-  .primary:hover {
-    background: var(--color-primary-hover);
-  }
-}
-.secondary {
-  border-color: var(--color-border);
-  background: var(--color-surface);
-  color: var(--color-text);
-  box-shadow: var(--shadow-sm);
-}
-@media (hover: hover) {
-  .secondary:hover {
-    border-color: var(--color-border-strong);
-  }
-}
-.small {
-  min-height: 2.25rem;
-  padding: var(--space-1) var(--space-3);
-  font-size: 0.75rem;
-}
-.button-large {
-  min-height: 3rem;
-  font-size: 1rem;
+  font-weight: 600;
 }
 .block {
   width: 100%;
-}
-.icon-button {
-  display: inline-grid;
-  place-items: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-@media (hover: hover) {
-  .icon-button:hover {
-    background: var(--color-surface-3);
-  }
 }
 
 .badge {
@@ -305,7 +250,7 @@
   }
 }
 .nav .button {
-  min-height: 2.75rem;
+  padding-inline: clamp(var(--space-2), 2vw, var(--space-3));
   border-radius: var(--radius-full);
 }
 .full-label {
@@ -346,9 +291,6 @@
   .nav,
   .nav .brand {
     padding: 0;
-  }
-  .nav .button {
-    padding-inline: var(--space-2);
   }
 }
 .footer {
@@ -455,26 +397,13 @@
   flex: none;
 }
 .promo-message > a {
-  border: 0;
-  background: transparent;
-  box-shadow: none;
   padding-inline: 0;
-  color: var(--color-primary);
 }
 .promo-count {
   min-width: 2.5rem;
   color: var(--color-text-secondary);
   font-size: 0.75rem;
   text-align: center;
-}
-@media not (--md) {
-  .promo-message > a {
-    min-height: var(--control-height-sm);
-  }
-  .promo-controls .icon-button {
-    width: var(--control-height);
-    height: var(--control-height);
-  }
 }
 @media (width < 40rem) {
   .promo {
@@ -498,7 +427,6 @@
     grid-area: 2 / 1 / auto / 3;
     justify-self: start;
     min-width: 0;
-    padding-inline: 0;
     overflow-wrap: anywhere;
   }
   .promo-controls {
@@ -561,11 +489,6 @@
   color: var(--color-text-secondary);
   line-height: 1.45;
   text-wrap: pretty;
-}
-.compare svg,
-.panel .button svg {
-  flex-shrink: 0;
-  width: 1.125rem;
 }
 .collection {
   min-width: 0;
@@ -804,79 +727,129 @@
     transition-duration: var(--motion-press);
   }
 }
-.caption,
-.example-head,
-.compare {
-  text-decoration: none;
-  scroll-margin-top: var(--space-5);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-.caption {
-  flex-wrap: wrap;
-  padding: var(--space-3) var(--space-4);
+/* The credit and the independence notice stay with the artwork they are about. */
+.rights {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--color-border);
   border-top: 0;
   border-radius: 0 0 var(--radius-xl) var(--radius-xl);
-}
-.caption strong {
-  display: block;
-  font: 600 1rem/1.3 var(--font-display);
-}
-.compare {
-  min-height: 2.75rem;
-  padding: 0;
-  border: 0;
-  color: var(--color-primary);
-  font: 600 0.8125rem var(--font-body);
-  background: transparent;
-  cursor: pointer;
-}
-.examples {
-  display: grid;
-  gap: var(--space-2);
-}
-.shelf {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: grid;
-  gap: var(--space-2);
-}
-.department {
-  display: flex;
-  gap: var(--space-3);
-  align-items: center;
-  min-width: 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: linear-gradient(112deg, var(--color-surface-3), var(--color-surface) 70%);
+  color: var(--color-text-secondary);
+  font-size: 0.75rem;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
-.department svg {
-  width: 1.375rem;
-  height: 1.375rem;
-  flex: none;
+/* Two ways in for the invited: the shared rail's three columns become two, without the details
+   the page around it already gives. */
+.start ul {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.start li p:empty {
+  display: none;
+}
+/* The collector's sample order beside the shop's, or the buyer's, plan. */
+.showcase {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+}
+.sample {
+  display: grid;
+  gap: var(--space-3);
+  align-content: start;
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-elevated);
+  box-shadow: var(--shadow-md);
+}
+.sample-head {
+  display: grid;
+  gap: var(--space-1);
+}
+.sample .section-title {
+  font-size: 1.375rem;
+}
+.carts {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.9375rem;
+  font-variant-numeric: tabular-nums;
+}
+.carts th,
+.carts td {
+  padding: var(--space-2) var(--space-3);
+  text-align: start;
+  vertical-align: middle;
+}
+.carts thead th {
+  width: 34%;
+  padding-block: var(--space-3);
+  font-weight: 400;
+  vertical-align: top;
+}
+.carts tbody th {
+  color: var(--color-text-secondary);
+  font-weight: 400;
+}
+.carts tbody tr > * {
+  border-top: 1px solid var(--color-border);
+}
+/* The cart that comes to less. */
+.carts tr > :last-child {
+  background: var(--color-success-soft);
+}
+.carts thead th:last-child {
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+.carts tbody tr:last-child > :last-child {
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+.carts .sum > * {
+  color: var(--color-text);
+  font-weight: 600;
+}
+/* A package is drawn, not pictured: two for the split cart, one for the single seller. */
+.parcels {
+  display: flex;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
   color: var(--color-primary);
 }
-.department strong,
-.department span {
+.parcel {
+  width: 1.75rem;
+  height: 1.375rem;
+  border: 1.5px solid currentColor;
+  border-radius: 0.25rem;
+  background: linear-gradient(
+    90deg,
+    transparent 38%,
+    color-mix(in srgb, currentColor 30%, transparent) 38% 62%,
+    transparent 62%
+  );
+}
+.cart-name,
+.cart-packages {
   display: block;
 }
-.department strong {
-  font: 600 1rem/1.4 var(--font-display);
+.cart-name {
+  font: 600 0.9375rem/1.25 var(--font-display);
 }
-.department span {
-  margin-top: var(--space-1);
-  font: 500 0.8125rem/1.4 var(--font-body);
+.cart-packages {
+  margin-top: 0.125rem;
   color: var(--color-text-secondary);
+  font-size: 0.75rem;
 }
-.invitation {
-  padding-block: var(--space-6);
-  border-block: 1px solid var(--color-border);
+.lesson {
+  margin: 0;
+  padding-inline-start: var(--space-3);
+  border-inline-start: 2px solid var(--color-success);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.4;
 }
 .highlights {
   display: grid;
@@ -884,11 +857,24 @@
 }
 .highlight {
   display: grid;
-  align-content: start;
-  gap: var(--space-1);
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 0.125rem var(--space-3);
   min-width: 0;
-  border-left: 2px solid var(--color-primary);
-  padding-inline-start: var(--space-3);
+}
+.chip {
+  display: grid;
+  grid-row: 1 / 3;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: var(--radius-lg);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+.chip svg {
+  width: 1.25rem;
+  height: 1.25rem;
 }
 .highlight-label {
   font: 600 1rem/1.3 var(--font-display);
@@ -896,6 +882,14 @@
 .highlight-value {
   color: var(--color-text-secondary);
   font-size: 0.9375rem;
+  line-height: 1.45;
+}
+@media (forced-colors: active) {
+  .sample,
+  .chip,
+  .badge {
+    border: 1px solid CanvasText;
+  }
 }
 @media (--md) {
   .hero-grid {
@@ -920,78 +914,15 @@
   .headline {
     font-size: clamp(2.6rem, 5.6vw, 4.75rem);
   }
-  .shelf {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: var(--space-3);
-  }
-  .highlights {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+  .showcase {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: clamp(var(--space-5), 4vw, 3.5rem);
+    align-items: center;
   }
 }
 @media (min-width: 64rem) {
-  .department {
-    gap: var(--space-3);
-    font-size: 1.125rem;
-    padding-inline: var(--space-4);
-  }
-
-  .caption strong {
-    font-size: 1.125rem;
-  }
-}
-.example {
-  width: min(100%, 28rem);
-  max-width: 100%;
-  max-height: 90dvh;
-  margin: auto auto 0;
-  padding: 0;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-  background: var(--color-surface-elevated);
-  color: var(--color-text);
-  box-shadow: var(--shadow-lg);
-}
-.example::backdrop {
-  background: color-mix(in srgb, var(--color-spotlight-background) 66%, transparent);
-}
-.collection > .example-body:not(:target) {
-  display: none;
-}
-.example-body {
-  display: grid;
-  scroll-margin-top: var(--space-5);
-  gap: var(--space-4);
-  padding: var(--space-5);
-  padding-bottom: max(var(--space-5), env(safe-area-inset-bottom));
-}
-@media (width < 23rem) {
-  .example-body {
-    padding-inline: var(--space-3);
-  }
-  .example-body label {
-    min-width: 0;
-    padding-inline: var(--space-1);
-    white-space: normal;
-    font-size: 0.8125rem;
-    text-align: center;
-  }
-}
-.example-body:has([value="split"]:checked) [data-estimate="together"],
-.example-body:has([value="together"]:checked) [data-estimate="split"] {
-  display: none;
-}
-.lesson {
-  margin: 0;
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-3);
-  font-weight: 600;
-  font-size: 0.9375rem;
-}
-@media (--md) {
-  .example {
-    margin: auto;
-    border-radius: var(--radius-xl);
+  .sample {
+    padding: var(--space-5);
   }
 }
 
@@ -1007,9 +938,15 @@
   box-shadow: var(--shadow-lg);
   scroll-margin-top: 4.5rem;
 }
-.panel-hero,
-.example-body {
+.panel-hero {
   --muted-foreground: var(--color-text-secondary);
+}
+/* Both forms' submit: as tall as the fields, with their text size. */
+.panel .button {
+  font-size: 1rem;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--color-spotlight-foreground) 28%, transparent),
+    var(--shadow-sm);
 }
 .panel-hero {
   gap: var(--space-3);
@@ -1017,13 +954,6 @@
   border: none;
   background: transparent;
   box-shadow: none;
-}
-.panel-hero .button {
-  min-height: 3rem;
-  font-size: 1rem;
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--color-spotlight-foreground) 28%, transparent),
-    var(--shadow-sm);
 }
 .panel-hero .note {
   font-size: 0.8125rem;
@@ -1157,8 +1087,13 @@
   justify-content: space-between;
   padding: var(--space-4) var(--space-5);
   border-radius: var(--radius-lg);
+  font-size: clamp(0.875rem, 1.4vw, 1rem);
   text-align: start;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-spotlight-foreground) 7%, transparent);
+}
+.section[data-section="game_roster"] .button svg {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
 }
 
 .section[data-section="open_offers"] .card {
@@ -1247,29 +1182,30 @@
   border-top: 1px solid var(--color-border);
 }
 
-.section[data-section="founders_offer"] .section-title {
-  max-width: 24ch;
+/* The draft offer the table's first column uses: one line and the terms' link. */
+.draft {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
 }
-.section[data-section="founders_offer"] .button {
-  border-color: color-mix(in srgb, var(--color-warning) 46%, var(--color-border));
-  background: linear-gradient(
-    120deg,
-    color-mix(in srgb, var(--color-warning) 36%, var(--color-surface-elevated)),
-    color-mix(in srgb, var(--color-primary) 25%, var(--color-surface-elevated))
-  );
-  color: var(--color-text);
-  box-shadow:
-    var(--shadow-md),
-    inset 0 1px 0 color-mix(in srgb, var(--color-spotlight-foreground) 34%, transparent);
+.draft-title {
+  flex: none;
+  margin: 0;
+}
+.draft .note {
+  flex: 1 1 16rem;
+}
+.draft a {
+  flex: none;
+  padding-inline: 0;
 }
 
 .section[data-section="final_cta"] {
+  /* The outlined Discord button lets the panel's glow through. */
+  --background: color-mix(in srgb, var(--color-spotlight-foreground) 7%, transparent);
   padding: clamp(1.5rem, 5vw, 4rem);
-}
-.section[data-section="final_cta"] .secondary {
-  border-color: color-mix(in srgb, var(--color-spotlight-foreground) 24%, transparent);
-  background: color-mix(in srgb, var(--color-spotlight-foreground) 7%, transparent);
-  color: var(--color-spotlight-foreground);
 }
 .section[data-section="final_cta"] .panel {
   border-color: color-mix(in srgb, var(--color-spotlight-foreground) 11%, transparent);
@@ -1290,7 +1226,7 @@
 @media (width < 48rem) {
   .home {
     gap: var(--space-3);
-    padding-bottom: var(--space-4);
+    padding-bottom: var(--space-2);
   }
   .section {
     gap: var(--space-3);
@@ -1306,8 +1242,44 @@
     min-height: 0;
   }
   .section[data-section="game_roster"] .button {
-    min-height: 3.5rem;
-    padding-block: var(--space-2);
+    min-height: 3rem;
+    padding: var(--space-2) var(--space-4);
+  }
+  .section[data-section="open_offers"] .step .muted {
+    font-size: 0.9375rem;
+    line-height: 1.45;
+  }
+  .section[data-section="final_cta"] {
+    padding: var(--space-4);
+  }
+  .panel:not(.panel-hero) .form {
+    gap: var(--space-3);
+  }
+  .hero,
+  .showcase {
+    gap: var(--space-4);
+  }
+  .sample {
+    padding: var(--space-3);
+  }
+  .highlights {
+    gap: var(--space-3);
+  }
+  /* The draft's name and its terms share a row, and what it is sits under them. */
+  .draft {
+    justify-content: space-between;
+  }
+  .draft .note {
+    order: 1;
+    flex-basis: 100%;
+  }
+  /* The table says it on a phone: the same three cards in both carts. */
+  .sample-head .note {
+    display: none;
+  }
+  .carts th,
+  .carts td {
+    padding-inline: var(--space-2);
   }
   /* Catalog art and names vary, so the live prints take about the examples' height. */
   .gallery {
@@ -1327,25 +1299,6 @@
     -webkit-line-clamp: 2;
     overflow: hidden;
   }
-  /* One list with dividers, not a stack of cards. */
-  .shelf {
-    gap: 0;
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-lg);
-    background: linear-gradient(112deg, var(--color-surface-3), var(--color-surface) 70%);
-  }
-  .department {
-    padding: var(--space-2) var(--space-3);
-    border: 0;
-    border-radius: 0;
-    background: none;
-  }
-  .department + .department {
-    border-top: 1px solid var(--color-border);
-  }
-  .department span {
-    margin-top: 0;
-  }
   /* The point is the comparison: every marketplace stays in view without a sideways scroll. */
   .section[data-section="fee_comparison"] .table {
     font-size: 0.8125rem;
@@ -1358,35 +1311,22 @@
     font-size: 0.875rem;
   }
 }
+@media (width < 23rem) {
+  /* "Before shipping" sets how narrow the first column can be, so the smallest phones give up padding. */
+  .section[data-section="fee_comparison"] .table th,
+  .section[data-section="fee_comparison"] .table td {
+    padding-inline: var(--space-1);
+  }
+}
 @media (width < 30rem) {
   /* Keep the first visit scannable on a phone without removing the product story. */
   .hero-grid {
     gap: var(--space-3);
   }
-  .examples .note {
-    font-size: 0.6875rem;
-    line-height: 1.35;
-  }
-  .invitation {
-    padding-block: var(--space-4);
-  }
-  .invitation-copy:not([hidden]) .highlights {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-3);
-  }
-  .invitation-copy:not([hidden]) .highlight:last-child {
-    grid-column: 1 / -1;
-  }
 }
 @media (width < 64rem) {
   .roster-grid > :first-child:nth-last-child(odd) {
     grid-column: 1 / -1;
-  }
-  .roster-grid .button {
-    padding-inline: var(--space-2);
-    font-size: 0.875rem;
-    overflow-wrap: anywhere;
-    text-wrap: balance;
   }
 }
 @media (min-width: 64rem) {
@@ -1464,10 +1404,26 @@
   gap: var(--space-3);
   align-content: start;
 }
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+/* The full form, then Discord for after it. */
+.closing {
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+@media (min-width: 64rem) {
+  /* Beside the form the closing question is the page's last word, so it is set like one. */
+  .section[data-section="final_cta"] .pitch {
+    align-content: center;
+    gap: var(--space-4);
+  }
+  .section[data-section="final_cta"] .pitch .section-title {
+    font-size: clamp(2.5rem, 4vw, 3.5rem);
+  }
+  .section[data-section="final_cta"] .pitch .muted {
+    max-width: 34ch;
+    font-size: 1.125rem;
+  }
 }
 
 /* The fee table: it scrolls in its box rather than the page on a narrow phone. */

@@ -250,6 +250,12 @@ export type ProcessorPaymentReconciliationOutcome =
   | "cancelled"
   | "unknown";
 
+/**
+ * Captured money the processor no longer holds for the payment: "all" of it was refunded, or "some" was refunded or
+ * the charge was disputed.
+ */
+export type ProcessorReturnedMoney = "some" | "all";
+
 export type ProcessorPaymentReconciliationResult = Readonly<{
   processorName: PaymentProcessorName;
   processorPaymentKind: ProcessorPaymentKind;
@@ -259,8 +265,12 @@ export type ProcessorPaymentReconciliationResult = Readonly<{
   processorRedirectUrl?: string | null;
   occurredAt: string;
   internalPaymentId?: ProcessorPaymentId | null | undefined;
+  /** What the processor holds: the amount received once captured, otherwise the amount asked for. */
+  amount?: string | null;
+  currencyCode?: string | null;
   failureCode?: string | null;
   failureMessage?: string | null;
+  returnedMoney?: ProcessorReturnedMoney | null;
   liabilityShiftOutcome?: ProcessorLiabilityShiftOutcome | null;
   savedPaymentMethod?: ProcessorSavedPaymentMethod | null;
   savedPaymentConsentId?: string | null;
@@ -282,7 +292,29 @@ export type CreateProcessorRefundInput = Readonly<{
 export type CreatedProcessorRefund = Readonly<{
   processorName: PaymentProcessorName;
   processorRefundReference: string;
+  /** Where the refund stands in the answer. `failed` or `canceled` means it did not reach the buyer. */
   processorStatus: string;
+  /** The processor's reason for a refund it failed or cancelled at once, when it gave one. */
+  failureReason?: string | null;
+}>;
+
+export type ProcessorPaymentRefundsInput = Readonly<{
+  refundId: string;
+  paymentId: ProcessorPaymentId;
+  processorPaymentReference: string;
+}>;
+/**
+ * Every refund the processor holds on the payment, whoever asked for it and however it was made.
+ * Refunds the processor failed or cancelled are left out, because they moved no money.
+ */
+export type ProcessorPaymentRefunds = Readonly<{
+  refunds: readonly Readonly<{
+    /** The refund id the refund's request carried. Null for a refund made without one. */
+    refundId: string | null;
+    processorRefundReference: string;
+    amount: string;
+    processorStatus: string;
+  }>[];
 }>;
 
 export type ProcessorRefundLookupInput = Readonly<{
@@ -299,6 +331,26 @@ export type ProcessorRefundResult = Readonly<{
   amount: string;
   currencyCode: PaymentCurrencyCode;
   status: "succeeded" | "failed" | "cancelled" | "pending" | "unknown";
+}>;
+
+/**
+ * One refund as the processor last reported it: its own ids, its amount and where it stands. A
+ * refund the processor failed or cancelled did not reach the buyer, and carries the processor's
+ * reason when it gave one.
+ */
+export type ProcessorRefundUpdate = Readonly<{
+  eventId: string;
+  processorName: PaymentProcessorName;
+  /** The refund id its request carried, when the processor still reports it. */
+  refundId: string | null;
+  processorRefundReference: string;
+  processorPaymentReference: string;
+  internalPaymentId: ProcessorPaymentId | null;
+  amount: string | null;
+  currencyCode: PaymentCurrencyCode | null;
+  status: ProcessorRefundResult["status"];
+  failureReason: string | null;
+  occurredAt: string;
 }>;
 
 export type ProcessorDisputeEvidence = Readonly<{
@@ -372,12 +424,57 @@ export type PaymentProcessorWebhookEvent = Readonly<{
   fraudType?: string | null;
   fraudReviewReason?: string | null;
   fraudReviewOutcome?: string | null;
+  returnedMoney?: ProcessorReturnedMoney | null;
   liabilityShiftOutcome?: ProcessorLiabilityShiftOutcome | null;
   savedPaymentMethod?: ProcessorSavedPaymentMethod | null;
   savedPaymentConsentId?: string | null;
   savedPaymentConsentText?: string | null;
   processorSetupReference?: string | null;
   setupIntentReference?: string | null;
+}>;
+
+/**
+ * Reads a refund update out of a processor event. Null when the event is not about a refund or
+ * names no refund. A status this contract does not know reads as `unknown`, never as a success or
+ * a failure.
+ */
+export function processorRefundUpdate(event: PaymentProcessorWebhookEvent): ProcessorRefundUpdate | null {
+  if (event.kind !== "payment-refunded") return null;
+  const processorRefundReference = event.processorRefundReference ?? event.providerObjectReference ?? null;
+  if (!processorRefundReference) return null;
+  const status = processorRefundStatus(event.processorStatus);
+  return {
+    eventId: event.eventId,
+    processorName: event.processorName,
+    refundId: event.refundId ?? null,
+    processorRefundReference,
+    processorPaymentReference: event.processorPaymentReference,
+    internalPaymentId: event.internalPaymentId ?? null,
+    amount: event.amount ?? null,
+    currencyCode: event.currencyCode ?? null,
+    status,
+    failureReason: status === "failed" || status === "cancelled" ? event.failureCode : null,
+    occurredAt: event.occurredAt,
+  };
+}
+
+function processorRefundStatus(processorStatus: string): ProcessorRefundUpdate["status"] {
+  switch (processorStatus) {
+    case "succeeded":
+    case "failed":
+    case "pending":
+      return processorStatus;
+    case "canceled":
+    case "cancelled":
+      return "cancelled";
+    default:
+      return "unknown";
+  }
+}
+
+export type ProcessorPaymentClosure = Readonly<{
+  closed: boolean;
+  result: ProcessorPaymentReconciliationResult;
 }>;
 
 export interface PaymentProcessorGateway {
@@ -418,11 +515,26 @@ export interface PaymentProcessorGateway {
     governance: ProviderCancelGovernance,
   ): Promise<ProcessorPaymentReconciliationResult>;
   retrievePaymentResult(processorPaymentReference: string): Promise<ProcessorPaymentReconciliationResult | null>;
+  /**
+   * Ends a payment that still waits on the buyer and returns what the processor then holds. A payment the processor
+   * is already handling is left alone. `closed` means nothing can be captured on the payment any more.
+   */
+  closePayment(processorPaymentReference: string): Promise<ProcessorPaymentClosure | null>;
   retrieveCheckoutSessionPaymentIntentReference?(processorPaymentReference: string): Promise<string | null>;
   retrievePaymentResultByPaymentId?(
     paymentId: ProcessorPaymentId,
   ): Promise<ProcessorPaymentReconciliationResult | null>;
+  /**
+   * The Checkout Session created for a payment in a time range. Null when there is none, or when it is not clear which
+   * one it is.
+   */
+  findCheckoutSessionReferenceByPaymentId?(
+    paymentId: ProcessorPaymentId,
+    created: Readonly<{ from: Date; until: Date }>,
+  ): Promise<string | null>;
   createRefund(input: CreateProcessorRefundInput): Promise<CreatedProcessorRefund>;
+  /** Null when the processor's answer does not settle what it holds. */
+  retrievePaymentRefunds?(input: ProcessorPaymentRefundsInput): Promise<ProcessorPaymentRefunds | null>;
   retrieveWalletFundingRefund?(input: ProcessorRefundLookupInput): Promise<ProcessorRefundResult | null>;
   submitDisputeEvidence?(input: SubmitProcessorDisputeEvidenceInput): Promise<SubmittedProcessorDisputeEvidence>;
   parseWebhook(

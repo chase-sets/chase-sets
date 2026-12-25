@@ -207,7 +207,7 @@
         "empty": {
           "address": "/items/unlisted",
           "heading": "Charizard",
-          "shows": "0 active listings",
+          "shows": "Nobody is selling this right now.",
           "action": "Listings"
         },
         "error": {
@@ -581,8 +581,8 @@
           "address": "/account/support/sup_missing",
           "session": "case_buyer",
           "status": 404,
-          "heading": "Page not found",
-          "action": "Browse items"
+          "heading": "Support case not found",
+          "action": "Back to support"
         }
       }
     }

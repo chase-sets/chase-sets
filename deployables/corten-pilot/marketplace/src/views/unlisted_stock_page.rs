@@ -2,10 +2,7 @@
 //! priced and what they ask for, one button that puts them all on sale, and the items by list, with
 //! a price to change on each. Everything is one form that posts to the page, so it works without
 //! JavaScript; its list and page buttons keep the prices typed.
-use corten::{
-    i18n::{Currency, DateStyle, TimeStyle, parse_timestamp},
-    prelude::*,
-};
+use corten::{i18n::Currency, prelude::*};
 use platform::{
     glyphs,
     ui::{
@@ -18,6 +15,7 @@ use super::product_options::options;
 use crate::{
     api::{StockReview, StockReviewStatus, StockView, UnlistedItem},
     app::url,
+    clock::Clock,
     text::{Pilot, pilot},
     unlisted_stock::{Notice, PAGE, Place, StockForm, StockScreen, TypedPrice},
 };
@@ -60,7 +58,7 @@ fn money(p: Pilot, amount: &str, currency: Option<&str>) -> String {
 }
 
 #[component(css)]
-pub fn UnlistedStockPage<'a>(p: Pilot, screen: &'a StockScreen) -> impl Patch {
+pub fn UnlistedStockPage<'a>(p: Pilot, clock: Clock, screen: &'a StockScreen) -> impl Patch {
     let unlisted = screen.stock.unlisted.items;
     let review = screen.stock.review.as_ref();
     let status = review.map(|review| review.status);
@@ -108,7 +106,7 @@ pub fn UnlistedStockPage<'a>(p: Pilot, screen: &'a StockScreen) -> impl Patch {
                     <NotKept p={p} screen={screen} />
                 }
                 (Some(StockReviewStatus::Ready), Some(review)) => {
-                    <Ready p={p} screen={screen} review={review} />
+                    <Ready p={p} clock={clock} screen={screen} review={review} />
                 }
                 (Some(StockReviewStatus::Completed), Some(review)) => {
                     <div class={Summary}>
@@ -170,12 +168,12 @@ fn Start<'a>(hint: &'a str, label: &'a str, quiet: bool) -> impl Render {
 
 /// The priced review: the totals and the one button, then the items by list.
 #[component(css = UnlistedStockPage)]
-fn Ready<'a>(p: Pilot, screen: &'a StockScreen, review: &'a StockReview) -> impl Render {
+fn Ready<'a>(p: Pilot, clock: Clock, screen: &'a StockScreen, review: &'a StockReview) -> impl Render {
     let f = StockForm::FIELDS;
     let ready = review.views.ready.items;
     let asking: Vec<String> =
         review.asking_totals.iter().map(|total| money(p, &total.amount, Some(&total.currency_code))).collect();
-    let priced = review.priced_at.as_deref().and_then(parse_timestamp);
+    let priced = review.priced_at.as_deref().and_then(|at| clock.known_moment(at));
     html! {
         <div class={Summary}>
             <h2 class={PartTitle}>
@@ -190,8 +188,8 @@ fn Ready<'a>(p: Pilot, screen: &'a StockScreen, review: &'a StockReview) -> impl
             }
             if review.prices_expired {
                 <p>{p.unlisted_stock_expired()}</p>
-            } else if let Some(at) = priced {
-                <p class={Muted}>{p.unlisted_stock_priced(&p.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())}</p>
+            } else if let Some(at) = &priced {
+                <p class={Muted}>{p.unlisted_stock_priced(at)}</p>
             }
             if !screen.manage { <p class={Muted}>{p.unlisted_stock_read_only()}</p> }
             if screen.manage && review.prices_expired {
@@ -433,36 +431,65 @@ fn Rows<'a>(p: Pilot, screen: &'a StockScreen) -> impl Render {
         StockView::LeftOut if editable => Some(p.unlisted_stock_left_out_hint()),
         _ => None,
     };
+    // Where every price shown came the same way, that is said once, not under each of them.
+    let shared = match screen.items.as_slice() {
+        [first, rest @ ..] if !rest.is_empty() => {
+            price_basis(first).filter(|shared| rest.iter().all(|item| price_basis(item) == Some(*shared)))
+        }
+        _ => None,
+    };
+    let all = shared.map(|shared| match shared {
+        Basis::Rules => p.unlisted_stock_basis_all_rules(),
+        Basis::Market => p.unlisted_stock_basis_all_market(),
+        Basis::Seller => p.unlisted_stock_basis_all_seller(),
+    });
     html! {
         if let Some(hint) = hint { <p class={Muted}>{hint}</p> }
+        if let Some(all) = all { <p class={Muted} data-price-basis>{all}</p> }
         <ul class={List}>
             for (at, item) in screen.items.iter().enumerate() {
-                <ItemRow p={p} screen={screen} item={item} at={at} />
+                <ItemRow p={p} screen={screen} item={item} at={at} own_basis={all.is_none()} />
             }
         </ul>
     }
 }
 
+/// How an item's price was reached.
+#[derive(Clone, Copy, PartialEq)]
+enum Basis {
+    Rules,
+    Market,
+    Seller,
+}
+
+fn price_basis(item: &UnlistedItem) -> Option<Basis> {
+    match item.price_basis.as_deref() {
+        Some("rules") => Some(Basis::Rules),
+        Some("market") => Some(Basis::Market),
+        Some("seller") if item.price_amount.is_some() => Some(Basis::Seller),
+        _ => None,
+    }
+}
+
 #[component(css = UnlistedStockPage)]
-fn ItemRow<'a>(p: Pilot, screen: &'a StockScreen, item: &'a UnlistedItem, at: usize) -> impl Render {
+fn ItemRow<'a>(p: Pilot, screen: &'a StockScreen, item: &'a UnlistedItem, at: usize, own_basis: bool) -> impl Render {
     let name = item.title.as_deref().unwrap_or(p.unlisted_stock_untitled());
     let about =
         item.subtitle.as_deref().into_iter().chain(options(item.product_summary.as_deref())).collect::<Vec<_>>().join(" \u{b7} ");
-    let basis = match item.price_basis.as_deref() {
-        Some("rules") => Some(p.unlisted_stock_basis_rules()),
-        Some("market") => Some(p.unlisted_stock_basis_market()),
-        Some("seller") if item.price_amount.is_some() => Some(p.unlisted_stock_basis_seller()),
-        _ => None,
-    };
+    let basis = price_basis(item).filter(|_| own_basis).map(|basis| match basis {
+        Basis::Rules => p.unlisted_stock_basis_rules(),
+        Basis::Market => p.unlisted_stock_basis_market(),
+        Basis::Seller => p.unlisted_stock_basis_seller(),
+    });
     html! {
         <li class={Listing}>
             <div class={About}>
                 <h3 class={Name}>{name}</h3>
                 if !about.is_empty() { <p class={Muted}>{about}</p> }
-                <p class={Muted}>{p.unlisted_stock_quantity(item.quantity)}</p>
-                if let Some(code) = &item.reason { <p>{reason(p, code, item.listing_id.is_some())}</p> }
+                <p class={(Muted, Count)}>{p.unlisted_stock_quantity(item.quantity)}</p>
+                if let Some(code) = &item.reason { <p class={Why}>{reason(p, code, item.listing_id.is_some())}</p> }
                 if screen.view == StockView::NotListed {
-                    <p>
+                    <p class={Why}>
                         if let Some(id) = &item.listing_id {
                             <a href={url::SellerListing { id, place: Default::default() }}>{p.unlisted_stock_finish()}</a>
                         } else {

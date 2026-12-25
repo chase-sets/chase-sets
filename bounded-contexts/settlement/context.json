@@ -834,7 +834,7 @@
       "slot": "top-nav",
       "placements": ["top-nav", "bottom-nav"],
       "key": "money",
-      "label": "Seller money",
+      "label": "Money",
       "labelKey": "settlement.shell.money.label",
       "icon": "wallet",
       "href": "/account/desk/money",

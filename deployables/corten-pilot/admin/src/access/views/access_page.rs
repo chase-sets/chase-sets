@@ -18,8 +18,12 @@ use crate::{
         url::{self, ListQuery},
     },
     text::{Acc, Pilot},
+    views::{small, toned},
 };
-use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
+use platform::ui::{
+    badge::BadgeTone,
+    table::{CellLabel, Table as KitTable, TableLayout},
+};
 
 /// A moment as admin-web's `formatDateTime` writes it, else the date's unavailable words.
 pub(super) fn when(t: Acc, at: Option<&str>) -> String {
@@ -141,7 +145,7 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
                         <input type="search" name={f.search} value={&screen.search} placeholder={t.home_search_placeholder()}>
                     </label>
                     <div class={Actions}>
-                        <button type="submit">{t.home_search_action()}</button>
+                        <button type="submit" class={small::primary()}>{t.home_search_action()}</button>
                         if !screen.search.is_empty() {
                             <a class={Open} href={&home}>{t.home_search_clear()}</a>
                         }
@@ -174,11 +178,11 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
                                             </Cell>
                                             <Cell label={t.accounts_status()}>
                                                 if account.status == "active" {
-                                                    <span class={(Pill, Success)}>
+                                                    <span class={toned(BadgeTone::Success)}>
                                                         {access::account_status(t, &account.status)}
                                                     </span>
                                                 } else {
-                                                    <span class={(Pill, Warning)}>
+                                                    <span class={toned(BadgeTone::Warning)}>
                                                         {access::account_status(t, &account.status)}
                                                     </span>
                                                 }
@@ -256,7 +260,7 @@ fn ListFrame<'a, C: Render>(
                 </select>
             </label>
             <div class={Actions}>
-                <button type="submit">{words.apply}</button>
+                <button type="submit" class={small::primary()}>{words.apply}</button>
                 <a class={Open} href={&clear}>{words.clear}</a>
             </div>
         </form>
@@ -333,7 +337,7 @@ fn AccountName<'a>(t: Acc, account: &'a Account, label: &'a str) -> impl Render 
             <span class={Named}>
                 <span>{&account.display_name}</span>
                 for badge in access::badges(t, account) {
-                    <span class={Badge} title={&badge}>{&badge}</span>
+                    <span class={toned(BadgeTone::Primary)} title={&badge}>{&badge}</span>
                 }
             </span>
         </td>

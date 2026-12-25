@@ -31,33 +31,6 @@ export function applied(picker) {
   });
 }
 
-// Fragment links reveal the same comparison inline without script or dialog support.
-/** @param {MouseEvent} event @param {HTMLElement} link */
-export function compareShipping(event, link) {
-  if (event.ctrlKey || event.shiftKey || event.metaKey || event.altKey || !(link instanceof HTMLAnchorElement)) return;
-  const example = document.getElementById(link.hash.slice(1));
-  const dialog = example?.nextElementSibling;
-  if (
-    !example ||
-    typeof HTMLDialogElement === "undefined" ||
-    !(dialog instanceof HTMLDialogElement) ||
-    !dialog.showModal
-  )
-    return;
-  event.preventDefault();
-  dialog.append(example);
-  dialog.addEventListener("close", () => dialog.before(example), { once: true });
-  dialog.showModal();
-}
-
-/** @param {MouseEvent} event @param {HTMLElement} link */
-export function dismiss(event, link) {
-  const dialog = link.closest("dialog");
-  if (!dialog?.open) return;
-  event.preventDefault();
-  dialog.close();
-}
-
 const EVENTS = new Set([
   "landing_page_view",
   "cta_clicked",

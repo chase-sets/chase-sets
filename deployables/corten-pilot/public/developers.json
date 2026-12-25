@@ -4676,7 +4676,7 @@
       "idempotency": "not-applicable",
       "dry_run": false,
       "input_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"shipmentId\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"shipmentId\": {\n      \"type\": \"string\",\n      \"description\": \"Shipment identifier.\"\n    }\n  }\n}",
-      "output_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"shipmentId\",\n    \"status\",\n    \"providerEvents\",\n    \"resourceUri\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"shipmentId\": {\n      \"type\": \"string\",\n      \"description\": \"Shipment identifier.\"\n    },\n    \"status\": {\n      \"type\": \"string\",\n      \"description\": \"Current shipment status.\"\n    },\n    \"carrierName\": {\n      \"type\": \"string\",\n      \"description\": \"Carrier name when present.\"\n    },\n    \"trackingIdentifier\": {\n      \"type\": \"string\",\n      \"description\": \"Tracking identifier when present.\"\n    },\n    \"labelStatus\": {\n      \"type\": \"string\",\n      \"description\": \"Label status when present.\"\n    },\n    \"dispatchedAt\": {\n      \"type\": \"string\",\n      \"description\": \"Dispatch timestamp when present.\"\n    },\n    \"deliveredAt\": {\n      \"type\": \"string\",\n      \"description\": \"Delivery timestamp when present.\"\n    },\n    \"returnedAt\": {\n      \"type\": \"string\",\n      \"description\": \"Return timestamp when present.\"\n    },\n    \"exceptionRaisedAt\": {\n      \"type\": \"string\",\n      \"description\": \"Exception timestamp when present.\"\n    },\n    \"currentExceptionType\": {\n      \"type\": \"string\",\n      \"description\": \"Current exception type when present.\"\n    },\n    \"currentExceptionNotes\": {\n      \"type\": \"string\",\n      \"description\": \"Current exception notes when present.\"\n    },\n    \"providerEvents\": {\n      \"type\": \"array\",\n      \"description\": \"Provider tracking events.\",\n      \"items\": {\n        \"type\": \"object\",\n        \"description\": \"Postage provider event.\",\n        \"additionalProperties\": true,\n        \"properties\": {}\n      }\n    },\n    \"resourceUri\": {\n      \"type\": \"string\",\n      \"description\": \"MCP resource URI for the shipment.\"\n    }\n  }\n}",
+      "output_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"shipmentId\",\n    \"status\",\n    \"providerEvents\",\n    \"resourceUri\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"shipmentId\": {\n      \"type\": \"string\",\n      \"description\": \"Shipment identifier.\"\n    },\n    \"status\": {\n      \"type\": \"string\",\n      \"description\": \"Current shipment status.\"\n    },\n    \"carrierName\": {\n      \"type\": \"string\",\n      \"description\": \"Carrier name when present.\"\n    },\n    \"trackingIdentifier\": {\n      \"type\": \"string\",\n      \"description\": \"Tracking identifier when present.\"\n    },\n    \"labelStatus\": {\n      \"type\": \"string\",\n      \"description\": \"Label status when present.\"\n    },\n    \"dispatchedAt\": {\n      \"type\": \"string\",\n      \"description\": \"Dispatch timestamp when present.\"\n    },\n    \"deliveredAt\": {\n      \"type\": \"string\",\n      \"description\": \"Delivery timestamp when present.\"\n    },\n    \"returnedAt\": {\n      \"type\": \"string\",\n      \"description\": \"Return timestamp when present.\"\n    },\n    \"exceptionRaisedAt\": {\n      \"type\": \"string\",\n      \"description\": \"Exception timestamp when present.\"\n    },\n    \"currentExceptionType\": {\n      \"type\": \"string\",\n      \"description\": \"Current exception type when present.\"\n    },\n    \"currentExceptionNotes\": {\n      \"type\": \"string\",\n      \"description\": \"Current exception notes when present.\"\n    },\n    \"providerEvents\": {\n      \"type\": \"array\",\n      \"description\": \"Carrier scans for a purchase, or postage provider events for a sale.\",\n      \"items\": {\n        \"type\": \"object\",\n        \"description\": \"For a purchase, only status, status_detail (the carrier's status text) and occurred_at. A sale also has the provider's details.\",\n        \"additionalProperties\": true,\n        \"properties\": {}\n      }\n    },\n    \"resourceUri\": {\n      \"type\": \"string\",\n      \"description\": \"MCP resource URI for the shipment.\"\n    }\n  }\n}",
       "manifest": {
         "name": "fulfillment.get-tracking",
         "title": "Get Tracking",
@@ -4763,10 +4763,10 @@
             },
             "providerEvents": {
               "type": "array",
-              "description": "Provider tracking events.",
+              "description": "Carrier scans for a purchase, or postage provider events for a sale.",
               "items": {
                 "type": "object",
-                "description": "Postage provider event.",
+                "description": "For a purchase, only status, status_detail (the carrier's status text) and occurred_at. A sale also has the provider's details.",
                 "additionalProperties": true,
                 "properties": {}
               }
@@ -9079,7 +9079,8 @@
         "listings:read"
       ],
       "usage": [
-        "Use before repricing, listing maintenance, or seller workflow recommendations."
+        "Use before repricing, listing maintenance, or seller workflow recommendations.",
+        "catalog_picture is the catalog's reference picture of the item, never a photo of the seller's item. The seller's own photos are in evidence."
       ],
       "confirmation": false,
       "idempotency": "not-applicable",
@@ -9141,7 +9142,8 @@
           ]
         },
         "expectedUsage": [
-          "Use before repricing, listing maintenance, or seller workflow recommendations."
+          "Use before repricing, listing maintenance, or seller workflow recommendations.",
+          "catalog_picture is the catalog's reference picture of the item, never a photo of the seller's item. The seller's own photos are in evidence."
         ]
       }
     },
@@ -9571,7 +9573,8 @@
         "listings:read"
       ],
       "usage": [
-        "Use before listing price or publication changes."
+        "Use before listing price or publication changes.",
+        "catalog_picture is the catalog's reference picture of the item, never a photo of the seller's item. The seller's own photos are in evidence."
       ],
       "confirmation": false,
       "idempotency": "not-applicable",
@@ -9633,7 +9636,8 @@
           ]
         },
         "expectedUsage": [
-          "Use before listing price or publication changes."
+          "Use before listing price or publication changes.",
+          "catalog_picture is the catalog's reference picture of the item, never a photo of the seller's item. The seller's own photos are in evidence."
         ]
       }
     },

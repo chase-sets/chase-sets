@@ -1,0 +1,23 @@
+[package]
+name = "chase-sets-discovery-google-shopping-sync-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = ["chase-sets-projection-runner/native-postgres", "dep:chase-sets-platform-runtime", "dep:tokio-postgres"]
+
+[dependencies]
+chase-sets-google-merchant = { path = "../../../../../../infrastructure/google-merchant/native" }
+chase-sets-platform-runtime = { path = "../../../../../../infrastructure/platform-runtime/native", optional = true }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+serde_json = "1"
+tokio-postgres = { version = "0.7", optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+url = "2"
+
+[[example]]
+name = "discovery_google_shopping_sync_runner_parity"
+required-features = ["native-postgres"]

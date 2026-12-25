@@ -1,0 +1,24 @@
+[package]
+name = "chase-sets-event-store"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chase-sets-managed-postgres = { path = "../native" }
+chase-sets-projection-runner = { path = "../../bounded-context-runtime/native-projection-runner" }
+getrandom = "0.4"
+# JSON.parse reads each number as the nearest double, and an object keeps the order it was written in.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+tokio-postgres = { version = "0.7", features = ["with-serde_json-1"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros"] }
+
+# As the native worker: a password sign-in hashes 4,096 rounds.
+[profile.dev.package.postgres-protocol]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3

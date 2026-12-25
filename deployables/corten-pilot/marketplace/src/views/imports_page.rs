@@ -14,13 +14,10 @@
 //! waiting on the seller send them to the TCGplayer listings review.
 //!
 //! Labelled cards become table rows on wider screens.
-use corten::{
-    i18n::{Currency, DateStyle, TimeStyle, parse_timestamp},
-    prelude::*,
-};
+use corten::{i18n::Currency, prelude::*};
 
 use super::{
-    EmptyState,
+    EmptyState, Fold,
     inventory_page::{Picker, language},
     listing_new_page::handlers as picker,
     product_options::options_text,
@@ -28,6 +25,7 @@ use super::{
 use crate::{
     api::{ConnectorShadow, ImportBatch, ImportBatchDetail, ImportRow, segment},
     app::url,
+    clock::Clock,
     imports::{
         CheckState, CommitFields, FixFields, Fixing, ImportFields, ImportsScreen, JobNotice, MODES, SOURCES, batch_href,
         check_state, commit_ready, listings_href, resolve_href, unresolved,
@@ -65,6 +63,11 @@ fn mode(t: ImportsMsg, key: &str) -> &'static str {
 /// What a mode does to the seller's stock.
 fn mode_effect(p: Pilot, key: &str) -> &'static str {
     if key == "replace" { p.imports_replace_hint() } else { p.imports_add_hint() }
+}
+
+/// What sending the whole file again would do: adding counts stock twice, and either mode can start a second draft.
+fn upload_again(p: Pilot, key: &str) -> &'static str {
+    if key == "replace" { p.imports_upload_fixed_only_replace() } else { p.imports_upload_fixed_only() }
 }
 
 /// A marketplace's name, or the key itself for one the page does not know.
@@ -139,6 +142,7 @@ fn money(t: ImportsMsg, amount: Option<&str>, currency: Option<&str>) -> String 
 /// The page.
 #[component(css)]
 pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, screen: &'a ImportsScreen) -> impl Render {
+    let clock = Clock::of(req);
     let detail = screen.detail.as_ref();
     let expired = detail.is_some_and(|d| d.batch.status == "expired");
     let shadow = screen.shadow();
@@ -290,13 +294,20 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
             }
             match (detail, shadow) {
                 (Some(detail), Some(shadow)) => {
-                    <LiveCheck t={t} p={p} m={m} screen={screen} detail={detail} shadow={shadow} />
+                    <LiveCheck t={t} p={p} clock={clock} m={m} screen={screen} detail={detail} shadow={shadow} />
                 }
                 (Some(detail), None) => {
                     if let Some(fixing) = &screen.fixing {
                         <FixDialog t={t} p={p} m={m} screen={screen} batch={&detail.batch.batch_id} fixing={fixing} />
                     }
-                    <Summary t={t} p={p} screen={screen} batch={&detail.batch} can_import={commit_ready(detail).is_some()} />
+                    <Summary
+                        t={t}
+                        p={p}
+                        clock={clock}
+                        screen={screen}
+                        batch={&detail.batch}
+                        can_import={commit_ready(detail).is_some()}
+                    />
                     <Review t={t} p={p} m={m} screen={screen} detail={detail} />
                     if expired || screen.upload.error.is_some() || screen.location_writes_wait() {
                         <UploadForm t={t} p={p} screen={screen} />
@@ -315,16 +326,15 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
                     <div class={Intake}>
                         <UploadForm t={t} p={p} screen={screen} />
                         if !screen.pending && !screen.batches_unavailable {
-                            <Recent t={t} p={p} batches={&screen.batches} />
+                            <Recent t={t} p={p} clock={clock} batches={&screen.batches} />
                         }
                     </div>
                 }
             }
             if !screen.upload.ebay_conflict && shadow.is_none() {
-                <details class={Fold}>
-                    <summary>{t.import_resume_title()}</summary>
+                <Fold title={t.import_resume_title()} note={None} open={false}>
                     <p class={Muted}>{t.import_resume_description()}</p>
-                </details>
+                </Fold>
             }
         </div>
     }
@@ -332,7 +342,14 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
 
 /// The batch's figures (`MarketplaceDashboardPanel`).
 #[component(css = ImportsPage)]
-fn Summary<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen, batch: &'a ImportBatch, can_import: bool) -> impl Render {
+fn Summary<'a>(
+    t: ImportsMsg,
+    p: Pilot,
+    clock: Clock,
+    screen: &'a ImportsScreen,
+    batch: &'a ImportBatch,
+    can_import: bool,
+) -> impl Render {
     // A location the page could not read is left out, not shown by its id.
     let location = match batch.default_storage_location_id.as_deref() {
         Some(id) => screen.locations.iter().find(|l| l.storage_location_id == id).map(|l| l.name.as_str()),
@@ -380,7 +397,7 @@ fn Summary<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen, batch: &'a Im
                 }
                 <div>
                     <dt>{p.imports_updated()}</dt>
-                    <dd>{when(t, &batch.updated_at)}</dd>
+                    <dd>{clock.moment(&batch.updated_at)}</dd>
                 </div>
                 <div>
                     <dt>{p.imports_reference()}</dt>
@@ -455,8 +472,7 @@ fn UploadForm<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen) -> impl Re
                     <p class={(Hint, EbayHint)}>{t.page_ebay_hint()}</p>
                 </div>
                 // Open when it holds rows, so a refused paste is in view and its fix link lands on it.
-                <details class={Paste} open={!u.csv_text.is_empty()}>
-                    <summary>{p.imports_paste_rows()}</summary>
+                <Fold title={p.imports_paste_rows()} note={None} open={!u.csv_text.is_empty()}>
                     <label class={Field}>
                         <span class={Label}>{t.page_csv_rows_input()}</span>
                         <textarea
@@ -471,7 +487,7 @@ fn UploadForm<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen) -> impl Re
                         </textarea>
                     </label>
                     <p class={Hint}>{p.imports_file_or_rows()}</p>
-                </details>
+                </Fold>
                 <div class={Actions}>
                     <button
                         type="submit"
@@ -537,15 +553,23 @@ fn Review<'a>(
                             if count == 1 { {p.imports_accepted_row_ready()} } else { {t.page_accepted_rows_ready(count)} }
                         </p>
                         <p class={Muted}>{mode_effect(p, &batch.quantity_mode)}</p>
+                        if detail.unpriced_count > 0 {
+                            <p class={Muted} data-unpriced>{p.imports_unpriced(detail.unpriced_count)}</p>
+                        }
                         if batch.committed_count == 0 && !screen.writes_wait() {
                             <p class={Muted}>{t.page_review_row_outcomes_before_creating()}</p>
                         }
                     </div>
                     <form method="post" action={url::ImportCommit { batch: &batch.batch_id }}>
                         {SubmitKey::field(CommitFields::FIELDS.attempt)}
+                        // Rows that need the seller come first: while there are any, Fix rows is the
+                        // page's one filled button and this is the lesser choice beside it.
                         <button
                             type="submit"
-                            class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }}
+                            class={Button {
+                                variant: if open.is_empty() { ButtonVariant::Primary } else { ButtonVariant::Outline },
+                                size: ButtonSize::Md,
+                            }}
                             disabled={screen.writes_wait()}
                         >
                             {t.page_commit_accepted_rows()}
@@ -556,6 +580,9 @@ fn Review<'a>(
                 <div class={(Card, Commit)} data-imported>
                     <div class={Next}>
                         <p class={Strong}>{p.imports_imported(batch.committed_count)}</p>
+                        if batch.rejected_count > 0 {
+                            <p class={Muted}>{upload_again(p, &batch.quantity_mode)}</p>
+                        }
                     </div>
                     <p class={Actions}>
                         <a
@@ -724,8 +751,15 @@ fn Row<'a>(t: ImportsMsg, p: Pilot, m: InventoryMsg, row: &'a ImportRow, batch: 
                     for message in &row.validation_errors {
                         <span class={Small}>{message}</span>
                     }
+                    // A problem with no Fix beside it is one this page cannot put right.
+                    if !resolve && !matches!(row.status.as_str(), "accepted" | "committed") {
+                        <span class={Small}>{p.imports_row_fix_in_file()}</span>
+                    }
                 } else if row.committed_inventory_item_id.is_none() && row.committed_listing_id.is_none() {
-                    <span class={Small}>{t.page_no_outcome_yet()}</span>
+                    // Imported without an item: a count of 0 for something not stocked there.
+                    <span class={Small}>
+                        {if row.status == "committed" { p.imports_nothing_to_change() } else { t.page_no_outcome_yet() }}
+                    </span>
                 } else {
                     if row.committed_listing_id.is_some() {
                         <span class={Small}>{p.imports_draft_started()}</span>
@@ -772,6 +806,7 @@ fn Row<'a>(t: ImportsMsg, p: Pilot, m: InventoryMsg, row: &'a ImportRow, batch: 
 fn LiveCheck<'a>(
     t: ImportsMsg,
     p: Pilot,
+    clock: Clock,
     m: InventoryMsg,
     screen: &'a ImportsScreen,
     detail: &'a ImportBatchDetail,
@@ -787,6 +822,10 @@ fn LiveCheck<'a>(
         (p.imports_shadow_held_label(), held, "warning"),
         (p.imports_shadow_errors(), batch.rejected_count.saturating_sub(held), "danger"),
     ];
+    let errors = batch.rejected_count.saturating_sub(held);
+    // The listings are open when the address asks for them or is on one of their later pages.
+    let listed = screen.listings_open || screen.offset > 0;
+    let listings_title = p.imports_shadow_listings(&batch.total_count.to_string()).to_string();
     let shown = detail.rows.len() as u64;
     let previous = (screen.offset > 0).then(|| listings_href(&batch.batch_id, screen.offset.saturating_sub(100)));
     let next = (screen.offset + shown < batch.total_count).then(|| listings_href(&batch.batch_id, screen.offset + 100));
@@ -803,7 +842,7 @@ fn LiveCheck<'a>(
         >
             <div class={BatchHead}>
                 <h2 id="import-check-title" class={PartTitle}>{p.imports_shadow_title()}</h2>
-                <span class={Small}>{p.imports_shadow_checked(&when(t, &shadow.captured_at))}</span>
+                <span class={Small}>{p.imports_shadow_checked(&clock.moment(&shadow.captured_at))}</span>
             </div>
             <div class={Notice} data-tone="info">
                 <p class={Strong}>{p.imports_shadow_nothing_applied()}</p>
@@ -865,9 +904,24 @@ fn LiveCheck<'a>(
                 </p>
             </div>
         }
+        if done && live && errors > 0 {
+            <div class={Notice} data-tone="danger" data-check="errors">
+                <p class={Strong}>{p.imports_shadow_errors_title(errors)}</p>
+                <p class={Muted}>{p.imports_shadow_errors_hint()}</p>
+                if !listed {
+                    <p>
+                        <a
+                            class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
+                            href={listings_href(&batch.batch_id, screen.offset)}
+                        >
+                            {p.imports_shadow_errors_show()}
+                        </a>
+                    </p>
+                }
+            </div>
+        }
         if done && batch.total_count > 0 {
-            <details class={Fold} open={screen.listings_open || screen.offset > 0}>
-                <summary>{p.imports_shadow_listings(&batch.total_count.to_string())}</summary>
+            <Fold title={&listings_title} note={None} open={listed}>
                 <table class={Table}>
                     <thead>
                         <tr>
@@ -897,7 +951,7 @@ fn LiveCheck<'a>(
                         }
                     </nav>
                 }
-            </details>
+            </Fold>
         }
     }
 }
@@ -937,7 +991,7 @@ fn CheckRow<'a>(t: ImportsMsg, p: Pilot, m: InventoryMsg, row: &'a ImportRow, li
 
 /// The recent imports, each with Open.
 #[component(css = ImportsPage)]
-fn Recent<'a>(t: ImportsMsg, p: Pilot, batches: &'a [ImportBatch]) -> impl Render {
+fn Recent<'a>(t: ImportsMsg, p: Pilot, clock: Clock, batches: &'a [ImportBatch]) -> impl Render {
     html! {
         <section
             class={(Section, Surface { elevation: Elevation::Flush })}
@@ -965,7 +1019,7 @@ fn Recent<'a>(t: ImportsMsg, p: Pilot, batches: &'a [ImportBatch]) -> impl Rende
                             <tr class={Line}>
                                 <td data-label={t.page_batch()}>
                                     <span class={Strong}>{named(t, p, batch)}</span>
-                                    <span class={Small}>{when(t, &batch.updated_at)}</span>
+                                    <span class={Small}>{clock.moment(&batch.updated_at)}</span>
                                 </td>
                                 <td data-label={t.page_status()}>
                                     match &batch.connector_shadow {
@@ -1006,7 +1060,7 @@ fn Recent<'a>(t: ImportsMsg, p: Pilot, batches: &'a [ImportBatch]) -> impl Rende
                                     <a
                                         class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
                                         href={batch_href(&batch.batch_id, 0)}
-                                        aria-label={p.imports_open_named(&[named(t, p, batch), &when(t, &batch.updated_at)].join(", "))}
+                                        aria-label={p.imports_open_named(&[named(t, p, batch), &clock.moment(&batch.updated_at)].join(", "))}
                                         data-reload
                                     >
                                         {t.page_open()}
@@ -1030,10 +1084,6 @@ fn counted(batch: &ImportBatch) -> bool {
 /// What a recent import is called: where its file came from, or the check nobody started by hand.
 fn named(t: ImportsMsg, p: Pilot, batch: &ImportBatch) -> &'static str {
     if batch.connector_shadow.is_some() { p.imports_shadow_source() } else { source(t, &batch.source_key) }
-}
-
-fn when(t: ImportsMsg, at: &str) -> String {
-    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
 }
 
 /// The row resolution drawer (`SideSheet` with `ImportRowResolutionForm`), drawn open on the batch

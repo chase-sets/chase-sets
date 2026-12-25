@@ -17,7 +17,7 @@
 //! Every action is a form, so the page works without a script; the script remembers each form's
 //! attempt before it is sent, and asks the page about a record it does not settle (`restore`).
 use corten::{
-    i18n::{Currency, DateStyle, Decimal, TimeStyle, parse_timestamp},
+    i18n::{Currency, Decimal},
     prelude::*,
 };
 use platform::{
@@ -48,6 +48,7 @@ use crate::{
     },
     app::{FULFILLMENT_MANAGE, url},
     auth::Viewer,
+    clock::Clock,
     packing::{AttemptInput, Outcome},
     shipments::{ActionInput, ListScreen, SalePlace, ShipmentScreen},
     text::{Pilot, ShipmentsMsg, pilot},
@@ -105,11 +106,6 @@ fn label_state(p: Pilot, status: &str) -> &str {
         "purchase-error" => p.shipment_labels_purchase_error(),
         other => other,
     }
-}
-
-/// A moment, in the request's locale; one that does not parse is shown as it was sent.
-fn moment(t: ShipmentsMsg, at: &str) -> String {
-    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
 }
 
 /// The buyer's list (`FulfillmentShipmentListPage`).
@@ -232,7 +228,7 @@ fn requirements(t: ShipmentsMsg, p: Pilot, s: &ShipmentDetail) -> Vec<String> {
 }
 
 /// The one sentence under a shipment's status: what is happening, or what the reader does next.
-fn said(t: ShipmentsMsg, p: Pilot, s: &ShipmentDetail, side: Side, next: Option<ShipmentAction>) -> Option<String> {
+fn said(clock: Clock, p: Pilot, s: &ShipmentDetail, side: Side, next: Option<ShipmentAction>) -> Option<String> {
     let words = match (side, s.status.as_str()) {
         // The plan leads with these two only when the order behind the shipment was cancelled.
         (Side::Seller, _) if next == Some(ShipmentAction::VoidLabel) => p.shipment_said_order_cancelled_label(),
@@ -248,7 +244,7 @@ fn said(t: ShipmentsMsg, p: Pilot, s: &ShipmentDetail, side: Side, next: Option<
         (Side::Seller, "label-attached") if next == Some(ShipmentAction::Dispatch) => p.shipment_said_label_attached(),
         (_, "dispatched") => p.shipment_said_dispatched(),
         (_, "delivered") => match s.delivered_at.as_deref() {
-            Some(at) => return Some(p.shipment_said_delivered_at(moment(t, at)).to_string()),
+            Some(at) => return Some(p.shipment_said_delivered_at(clock.moment(at)).to_string()),
             None => p.shipment_said_delivered(),
         },
         (_, "cancelled") => p.shipment_said_cancelled(),
@@ -273,7 +269,7 @@ fn tracking_page(s: &ShipmentDetail) -> Option<String> {
 
 /// The shipment's page (`FulfillmentShipmentDetailPage`).
 #[component(css)]
-pub fn ShipmentPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, screen: &'a ShipmentScreen) -> impl Render {
+pub fn ShipmentPage<'a>(t: ShipmentsMsg, p: Pilot, clock: Clock, viewer: &'a Viewer, screen: &'a ShipmentScreen) -> impl Render {
     let s = &screen.shipment;
     let side = screen.side;
     let seller = matches!(side, Side::Seller);
@@ -311,16 +307,17 @@ pub fn ShipmentPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, screen: &
             if seller {
                 <ShipmentStatus t={t} p={p} viewer={viewer} id={&s.shipment_id} outcome={&screen.outcome} />
             }
-            <Now t={t} p={p} viewer={viewer} screen={screen} next={next} manages={manages} />
+            <Now t={t} p={p} clock={clock} viewer={viewer} screen={screen} next={next} manages={manages} />
             <div class={Columns}>
                 <div class={Column}>
                     if manages && next == Some(ShipmentAction::BuyLabel) {
                         <BuyLabel t={t} p={p} viewer={viewer} screen={screen} />
                     }
-                    <Inside t={t} s={s} />
+                    // What went wrong is what the reader came for, so it is above what the package holds.
                     if !s.exceptions.is_empty() {
-                        <Problems t={t} s={s} />
+                        <Problems t={t} clock={clock} s={s} />
                     }
+                    <Inside t={t} p={p} s={s} />
                 </div>
                 <div class={Column}>
                     if seller {
@@ -344,6 +341,7 @@ pub fn ShipmentPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, screen: &
 fn Now<'a>(
     t: ShipmentsMsg,
     p: Pilot,
+    clock: Clock,
     viewer: &'a Viewer,
     screen: &'a ShipmentScreen,
     next: Option<ShipmentAction>,
@@ -356,7 +354,7 @@ fn Now<'a>(
     let packing = url::Packing { id: &s.shipment_id, place: Default::default() }.href();
     let slip = crate::packing_slips::href(&s.shipment_id);
     let track = tracking_page(s);
-    let sentence = said(t, p, s, screen.side, next);
+    let sentence = said(clock, p, s, screen.side, next);
     let names = [p.shipment_steps_packing(), p.shipment_steps_shipping(), p.shipment_steps_delivery()];
     let progress: Vec<Step<'_>> = finished(&s.status)
         .into_iter()
@@ -494,30 +492,60 @@ fn LabelNews<'a>(p: Pilot, s: &'a ShipmentDetail) -> impl Render {
                 }
             </Alert>
         }
+        for status in s.postage_label_operations.iter().filter_map(|o| unused_label(p, o)) {
+            <Alert variant={AlertVariant::Neutral} emphasis={AlertEmphasis::Outline}>
+                <strong>{p.shipment_unused_label_title()}</strong>
+                <p>{status}</p>
+                <p>{p.shipment_unused_label_cost()}</p>
+            </Alert>
+        }
     }
 }
 
-/// What the package holds.
+/// What becomes of a label that was bought for the shipment but never used, because it had been
+/// cancelled or had another label by then. None for any other operation, and for a label it did use.
+fn unused_label(p: Pilot, operation: &PostageOperation) -> Option<&'static str> {
+    if operation.operation_kind != "orphan-label-void" {
+        return None;
+    }
+    match operation.refund_status.as_deref() {
+        Some("submitted") => Some(p.shipment_unused_label_submitted()),
+        Some("refunded") => Some(p.shipment_unused_label_refunded()),
+        Some("rejected") => Some(p.shipment_unused_label_rejected()),
+        _ if operation.closed_reason.as_deref() == Some("postage-account-changed") => {
+            Some(p.shipment_unused_label_account_changed())
+        }
+        _ if operation.status == "failed-safe" => None,
+        _ => Some(p.shipment_unused_label_asking()),
+    }
+}
+
+/// What the package holds. Each line leads with how many, where the hand that packs it looks first;
+/// more than one is marked, since that is the count that gets missed.
 #[component(css = ShipmentPage)]
-fn Inside<'a>(t: ShipmentsMsg, s: &'a ShipmentDetail) -> impl Render {
+fn Inside<'a>(t: ShipmentsMsg, p: Pilot, s: &'a ShipmentDetail) -> impl Render {
     html! {
         <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="shipment-lines">
             <h2 id="shipment-lines" class={PartTitle}>{t.detail_lines()}</h2>
-            <ul class={Lines}>
+            <ul class={(Lines, Packed)}>
                 for line in &s.lines {
                     <li>
-                        <p class={Strong}>{&line.item_title}</p>
-                        if let Some(subtitle) = &line.item_subtitle {
-                            <p class={Muted}>{subtitle}</p>
-                        }
-                        if line.product_summary.is_some() {
-                            <ul class={Chips}>
-                                for option in &options(line.product_summary.as_deref()) {
-                                    <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Outline }}>{option}</li>
-                                }
-                            </ul>
-                        }
-                        <p class={Muted}>{t.detail_quantity()}{line.quantity}</p>
+                        <p class={Count} data-many={(line.quantity > 1).then_some("")}>{p.shipment_line_count(line.quantity)}</p>
+                        <div class={What}>
+                            <p class={Strong}>{&line.item_title}</p>
+                            if let Some(subtitle) = &line.item_subtitle {
+                                <p class={Muted}>{subtitle}</p>
+                            }
+                            if line.product_summary.is_some() {
+                                <ul class={Chips}>
+                                    for option in &options(line.product_summary.as_deref()) {
+                                        <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                            {option}
+                                        </li>
+                                    }
+                                </ul>
+                            }
+                        </div>
                     </li>
                 }
             </ul>
@@ -527,7 +555,7 @@ fn Inside<'a>(t: ShipmentsMsg, s: &'a ShipmentDetail) -> impl Render {
 
 /// What went wrong with the shipment, the newest as the API orders them.
 #[component(css = ShipmentPage)]
-fn Problems<'a>(t: ShipmentsMsg, s: &'a ShipmentDetail) -> impl Render {
+fn Problems<'a>(t: ShipmentsMsg, clock: Clock, s: &'a ShipmentDetail) -> impl Render {
     html! {
         <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="shipment-exceptions">
             <h2 id="shipment-exceptions" class={PartTitle}>{t.detail_exceptions()}</h2>
@@ -538,7 +566,7 @@ fn Problems<'a>(t: ShipmentsMsg, s: &'a ShipmentDetail) -> impl Render {
                         if let Some(notes) = &problem.notes {
                             <p>{notes}</p>
                         }
-                        <p class={Muted}>{t.detail_raised_at()}{moment(t, &problem.raised_at)}</p>
+                        <p class={Muted}>{t.detail_raised_at()}{clock.moment(&problem.raised_at)}</p>
                     </li>
                 }
             </ul>
@@ -1146,14 +1174,14 @@ mod tests {
     #[test]
     fn a_shipment_whose_order_was_cancelled_says_so_before_its_status() {
         use corten::i18n::Messages as _;
-        let (t, p) = (ShipmentsMsg::for_locale("en"), Pilot::for_locale("en"));
+        let (p, clock) = (Pilot::for_locale("en"), Clock::written_in(None));
         let packed = ShipmentDetail { status: "label-attached".into(), ..Default::default() };
-        let says = |next| said(t, p, &packed, Side::Seller, next).unwrap();
+        let says = |next| said(clock, p, &packed, Side::Seller, next).unwrap();
         assert!(says(Some(ShipmentAction::VoidLabel)).starts_with("The order was cancelled. Void the label"));
         assert!(says(Some(ShipmentAction::CancelShipment)).starts_with("The order was cancelled. Don’t send"));
         assert_eq!(says(Some(ShipmentAction::Dispatch)), "Mark it shipped once the carrier has it.");
-        assert_eq!(said(t, p, &packed, Side::Seller, None), None, "a label being voided is not one to send");
-        assert_eq!(said(t, p, &packed, Side::Buyer, None).unwrap(), "It’s packed and labeled. The seller sends it next.");
+        assert_eq!(said(clock, p, &packed, Side::Seller, None), None, "a label being voided is not one to send");
+        assert_eq!(said(clock, p, &packed, Side::Buyer, None).unwrap(), "It’s packed and labeled. The seller sends it next.");
     }
 
     #[test]

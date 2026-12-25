@@ -33,6 +33,10 @@
   gap: var(--space-1);
   min-width: 0;
 }
+/* A line under the figures it explains. */
+.under {
+  margin-block-start: var(--space-2);
+}
 .tight > p {
   margin: 0;
   overflow-wrap: anywhere;

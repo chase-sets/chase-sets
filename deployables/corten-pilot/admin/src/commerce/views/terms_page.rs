@@ -4,7 +4,11 @@
 //! opens over the page as an open `<dialog>` closed by a link back to the page; corten-ui's dialog
 //! makes it modal with JavaScript. Every form is a plain post or get; the script only re-reads Create
 //! account override when its account changes, which Review does without it.
-use corten::prelude::*;
+use corten::{
+    i18n::{DateStyle, TimeStyle, parse_timestamp},
+    prelude::*,
+};
+use platform::buttons::{outline, primary};
 
 use crate::{
     commerce::{
@@ -15,15 +19,16 @@ use crate::{
         usd,
     },
     text::{Com, Pilot},
+    views::toned_by_name,
 };
 
 /// The open sheet's title, which names it.
 #[derive(Id)]
 pub struct TermsSheetTitleId;
 
-/// A date as admin-web's `dateOnly` writes it: the first ten characters.
-fn date(at: &str) -> &str {
-    at.get(..10).unwrap_or(at)
+/// The moment itself, with its zone: terms start and end at an hour, not on a day.
+fn moment(t: Com, at: &str) -> String {
+    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
 }
 
 /// The fee as "rate + fixed".
@@ -36,9 +41,19 @@ fn allowance(t: Com, bps: Option<i64>) -> String {
     bps.map_or_else(|| t.ct_follows_schedule().to_owned(), percent)
 }
 
-/// An effective window, "from \u{2013} until" (or None for an open end).
+/// When terms end, or that they have no end.
+fn until(t: Com, fees: &Fees) -> String {
+    fees.effective_until.as_deref().map_or_else(|| t.ct_open_ended().to_owned(), |at| moment(t, at))
+}
+
+/// When published terms started, or None when they don't say.
+fn published_from(t: Com, published: &Published) -> String {
+    published.effective_from.as_deref().map_or_else(|| t.ct_none().to_owned(), |at| moment(t, at))
+}
+
+/// An effective window, "from \u{2013} until".
 fn window(t: Com, fees: &Fees) -> String {
-    format!("{} \u{2013} {}", date(&fees.effective_from), fees.effective_until.as_deref().map_or(t.ct_none(), date))
+    format!("{} \u{2013} {}", moment(t, &fees.effective_from), until(t, fees))
 }
 
 fn source(t: Com, published: &Published) -> &'static str {
@@ -49,14 +64,9 @@ fn href(open: url::Open) -> String {
     url::Terms { open }.href()
 }
 
-#[component(css = TermsPage)]
+#[component]
 fn TermsBadge<'a>(words: &'a str, tone: &'static str) -> impl Render {
-    let tone = match tone {
-        "success" => Good,
-        "warning" => Warning,
-        _ => Neutral,
-    };
-    html! { <span class={(Pill, tone)}>{words}</span> }
+    html! { <span class={toned_by_name(tone)}>{words}</span> }
 }
 
 /// Two sets of terms side by side (`ComparisonModule`).
@@ -105,7 +115,7 @@ fn TermsHistory<'a>(t: Com, history: &'a [HistoryItem]) -> impl Render {
                                 {t.ct_history_event_status(crate::text::com::CtHistoryEventStatus { event_type: &item.event_type, status: &item.status })}
                             </p>
                             <p class={Muted}>{t.ct_history_actor(&item.actor_user_id)}</p>
-                            <p class={Small}>{&item.recorded_at}</p>
+                            <p class={Small}>{moment(t, &item.recorded_at)}</p>
                         </li>
                     }
                 </ol>
@@ -171,7 +181,7 @@ fn TermsFields<'a>(t: Com, form: &'a TermsForm, submit: &'a str, follows_schedul
             <span>{t.ct_effective_until()}</span>
             <input type="text" name={f.effective_until} value={&form.effective_until}>
         </label>
-        <button type="submit" class={Button}>{submit}</button>
+        <button type="submit" class={primary()}>{submit}</button>
     }
 }
 
@@ -242,8 +252,8 @@ fn ScheduleSheet<'a>(t: Com, schedule: &'a Schedule, active: Option<&'a Schedule
     let facts = vec![
         (t.ct_status(), fees.status.clone()),
         (t.ct_account_type(), schedule.account_type.clone()),
-        (t.ct_effective_from(), fees.effective_from.clone()),
-        (t.ct_effective_until(), fees.effective_until.clone().unwrap_or_else(|| t.ct_open_ended().to_owned())),
+        (t.ct_effective_from(), moment(t, &fees.effective_from)),
+        (t.ct_effective_until(), until(t, fees)),
     ];
     html! {
         <TermsSheet t={t} title={&fees.label} description={Some(t.ct_schedule_sheet_description())} close={t.ct_close_schedule()}>
@@ -281,8 +291,8 @@ fn AgreementSheet<'a>(
     let facts = vec![
         (t.ct_account(), format!("{} ({})", agreement.account(), agreement.account_id)),
         (t.ct_status(), fees.status.clone()),
-        (t.ct_effective_from(), fees.effective_from.clone()),
-        (t.ct_effective_until(), fees.effective_until.clone().unwrap_or_else(|| t.ct_open_ended().to_owned())),
+        (t.ct_effective_from(), moment(t, &fees.effective_from)),
+        (t.ct_effective_until(), until(t, fees)),
     ];
     html! {
         <TermsSheet
@@ -311,11 +321,7 @@ fn AgreementSheet<'a>(
                             allowance(t, fees.shipping_allowance_percentage_bps),
                         ),
                         (t.ct_marketplace_fee_cap(), usd(t, &published.value.marketplace_sales_fee_cap_amount), t.ct_none().to_owned()),
-                        (
-                            t.ct_effective_from(),
-                            published.effective_from.as_deref().map_or(t.ct_none(), date).to_owned(),
-                            date(&fees.effective_from).to_owned(),
-                        ),
+                        (t.ct_effective_from(), published_from(t, published), moment(t, &fees.effective_from)),
                     ]}
                 />
             }
@@ -380,7 +386,7 @@ fn CreateAgreementSheet<'a>(t: Com, form: TermsForm, accounts: &'a [AccountOptio
                     </select>
                 </label>
                 <TermsFields t={t} form={form} submit={t.ct_save_account_override()} follows_schedule_when_blank={true} />
-                <button type="submit" class={(Button, Secondary)} name={f.review} value="account" formnovalidate>
+                <button type="submit" class={outline()} name={f.review} value="account" formnovalidate>
                     {t.ct_review()}
                 </button>
             </form>
@@ -394,9 +400,9 @@ fn TermCard<'a>(t: Com, term: &'a Term) -> impl Render {
     let fees = term.fees();
     let (phase, at) = term.phase();
     let when = match phase {
-        Phase::Scheduled => t.ct_effective(date(at)).to_string(),
-        Phase::Expiring => t.ct_override_expires(date(at)).to_string(),
-        Phase::InEffect => t.ct_effective_since(date(at)).to_string(),
+        Phase::Scheduled => t.ct_effective(&moment(t, at)).to_string(),
+        Phase::Expiring => t.ct_override_expires(&moment(t, at)).to_string(),
+        Phase::InEffect => t.ct_effective_since(&moment(t, at)).to_string(),
     };
     // admin-web's `term.phase === "scheduled" ? "warning" : "success"`: every active term is active.
     let tone = if phase == Phase::Scheduled { "warning" } else { "success" };
@@ -420,7 +426,7 @@ fn TermCard<'a>(t: Com, term: &'a Term) -> impl Render {
             }
             <p class={Strong}>{when}</p>
             <p class={Small}>{fee(t, fees.marketplace_sales_fee_percentage_bps, &fees.marketplace_sales_fee_fixed_amount)}</p>
-            <a class={(Button, Secondary)} href={href(open)}>{t.ct_review()}</a>
+            <a class={outline()} href={href(open)}>{t.ct_review()}</a>
         </li>
     }
 }
@@ -444,12 +450,12 @@ pub fn TermsPage<'a>(t: Com, p: Pilot, screen: &'a TermsScreen) -> impl Render {
                 </div>
                 <div class={Actions}>
                     <a
-                        class={(Button, Secondary)}
+                        class={outline()}
                         href={href(url::Open { create: Some("schedule".into()), ..url::Open::default() })}
                     >
                         {t.ct_create_schedule()}
                     </a>
-                    <a class={Button} href={href(url::Open { create: Some("agreement".into()), ..url::Open::default() })}>
+                    <a class={primary()} href={href(url::Open { create: Some("agreement".into()), ..url::Open::default() })}>
                         {t.ct_create_account_override()}
                     </a>
                 </div>
@@ -485,7 +491,7 @@ pub fn TermsPage<'a>(t: Com, p: Pilot, screen: &'a TermsScreen) -> impl Render {
                             (t.ct_marketplace_fee(), fee(t, published.value.marketplace_sales_fee_percentage_bps, &published.value.marketplace_sales_fee_fixed_amount)),
                             (t.ct_marketplace_fee_cap(), usd(t, &published.value.marketplace_sales_fee_cap_amount)),
                             (t.ct_shipping_allowance(), percent(published.value.shipping_allowance_percentage_bps)),
-                            (t.ct_effective_from(), published.effective_from.as_deref().map_or(t.ct_none(), date).to_owned()),
+                            (t.ct_effective_from(), published_from(t, published)),
                         ]}
                     />
                 </section>

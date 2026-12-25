@@ -213,7 +213,7 @@ const nativeProof = {
 // projection. Each writer below must separately bind its handler and SQL.
 const projectionRunner = {
   dir: "infrastructure/bounded-context-runtime/native-projection-runner",
-  manifest: "2d6fe26210c32731faf9e21c71e41153eeb8ba097ee5675b7c1d4b80fd448f8b",
+  manifest: "be85ef73524aef6a7620049f078dc946eb96a9dcd4a90359213621b8f9d13913",
   statements: {
     "src/recovery.rs": "fb670ff5d30a85ec06214a5a127c42873c5969af40b2f21313e1a1048f8fd784",
     "src/lib.rs": "d66bee71720c8a90d6b29b8604f1f0e276bd56189931b41dc92ee87370e513c3",
@@ -254,19 +254,30 @@ const projectionRunner = {
     "../../bounded-context-runtime/native/src/subscription_stream_retry.rs":
       "85f632124e37d7e418a7446fae3126138e44a17f9fe2541f2fca7b12eabcc592",
     "../../platform-runtime/native/Cargo.toml": "abb130f39232d449058e4764ccc22814eccd7490f9d38d657d7199a27ec36363",
-    "../../platform-runtime/native/src/lib.rs": "1983aaac58a5a46ee0a821a65597c5d7c57d4a8e4859cd09361d73c80636fa27",
+    "../../platform-runtime/native/src/lib.rs": "80b4f8faf7ee05d86048836f4730b390256c93e8b73c6e3c9d56ac91a2df1236",
     "../../platform-runtime/native/src/worker_lease.rs":
       "bf361e2bb05b7a11585aafb397f0ee9fe2ab45a52448b7913197fcb04de0ab21",
     "../../platform-runtime/native/src/held_worker_lease.rs":
       "e7e6989a39c5ea8e78867d89bc1bc774ec6799a6fe7f60a7f8cf0a7564fed17b",
     "../../platform-runtime/native/src/worker_lease_session.rs":
       "59ad24e552945f692ba38aad575d8851043b94449e282a4c2e8e768d33e749f2",
+    // The durable job stores' statements, and the status events a job's readers are told.
+    "../../platform-runtime/native/src/durable_job_acquire.rs":
+      "9813e066021533983e1ceb3b7c4ef3d0312e93c166aa0749a2fe3c971f8164cf",
+    "../../platform-runtime/native/src/durable_job_lane.rs":
+      "c1b65bcd0595c07b552e52be48f30e3013d665dcec4818d502d9cc02da872188",
+    "../../platform-runtime/native/src/durable_job_postgres.rs":
+      "c17d9a64ea5e95ec2301bb225220e85b457e78fc779f2000611a3a6300115841",
+    "../../platform-runtime/native/src/durable_job_snapshot.rs":
+      "fa131eb3ecc24bb07826091419375a0d1700618030c3a9bc56d7ece117b672e8",
+    "../../platform-runtime/native/src/durable_job_work_units.rs":
+      "2b6ff6ab985bafba9373492de8ebcacbcf0627c0c81d4c2d521d155fa72faf75",
   },
   consumers: {
     "src/postgres/recovery.rs": "35f39e3beb554bf3fc09312056c136dcf6983c7d5718270de13b84a3d322481a",
     "src/postgres/retry.rs": "9039639cfbf79b680c96260b566994b995a7662a97d38a536e457dee211a6b98",
-    "src/pass.rs": "03ed364dbed78eca289a07cc81f8741490d28af5cf356191dd623dbd3428898d",
-    "src/postgres.rs": "779fd5786fb0604a2b6a3c7b89ac789dfa30b5185c13427b68fdd69c3ffedf71",
+    "src/pass.rs": "28d5afd631974003e926472412b58923308cf1ed0ed91a83476ca6180f1dbd6b",
+    "src/postgres.rs": "bebdaf8a73d223cde8570a96b7e34a54bf57887984491716e81d7e090277f787",
     // Census only: copies a group's reference tables from a read-only source into the target.
     "src/postgres/reference.rs": "49dc4da361152ec8097627951d3bf197ece6ddd69ed66febaba5e6cd74332cf6",
     "src/postgres/row.rs": "f69e4ffc24f9bd412e7b0ef05548bb7cf227fcfc4c393927f91dea8f6af00ea2",
@@ -276,14 +287,14 @@ const projectionRunner = {
     "src/postgres/source.rs": "480fa40ca3386b9976312c50b747d98206a792f41c2b4d8c43ffa11f1490796f",
     // A projection's constants and handlers without its type.
     "src/postgres/member.rs": "7265e9dfcd4f5de7e338d9c84a64e17019cd818e414d6aa17ddda25ff6dd2d40",
-    "src/postgres/target.rs": "9a718be741eb289c5315a2d364233e25ae29a21fa397e2dfc7f321cd65633480",
+    "src/postgres/target.rs": "68d7267aa900642a2ef0f4905b72abec7e9d7f3a57ba04918719014b27f63c1c",
     "src/postgres/lease.rs": "292fd7fc5615c9d5cbabd20aa93fd197133ba3b78a213dd55981bef43dcd4820",
     // Runs a scheduled job's due items under its lease and schedule row.
-    "src/postgres/job.rs": "62183541d325247b5bb9b50876b35c66cfebb0173f8d9e6561f7112eae806c80",
+    "src/postgres/job.rs": "d78a566eb75c3d5a2d4c855f31d21406cfafdadbdcee00d0ccc4b3acd6441f3c",
     // Runs a job that deletes old rows in batches from several contexts.
     "src/postgres/sweeps.rs": "ac1dd8c5452c019effe3510e8d7fdb0bf91628ced6fadd7e0205bd107adae540",
     // Runs a job in batches until nothing it looks for is left.
-    "src/postgres/drain.rs": "d90f5a9ad0854ca89a0570ddedbd54e2aa39d0256ddf0b676d5b55d8d87bc5d1",
+    "src/postgres/drain.rs": "392f6d960c0cc31f4ebd3f98f051f5eb1ed9a990b6243e297f369294eb563200",
     // Runs a job of fixed tasks over several contexts, and deletes ended durable jobs.
     "src/postgres/tasks.rs": "b9d821edabed1c76c3373008e4db71df8f3144a34cf69ba463357e117d6be50c",
     // Runs a job whose items each move through several contexts' databases.
@@ -291,20 +302,24 @@ const projectionRunner = {
     // Ends a request whose preparation stopped, and releases what it reserved.
     "src/postgres/terminal_recovery.rs": "b9f593fbe2eeb1220b3c8106a80903ca5947d8d59b4290415df0b47e2a91447e",
     // Runs a job that calls something outside the database between its transactions.
-    "src/postgres/steps.rs": "20d15cbcbf92e1a96905d4a7a191c4b3cc1c7906d4623ce2d8b33e45e566fe8d",
+    "src/postgres/steps.rs": "ce162f687005e5445b53046dfc4d24dfe01f5da2ced150866ea62087b0a3030b",
+    // Works through the jobs people and programs ask for in a context's own job tables.
+    "src/postgres/lane.rs": "0b3ffafe6a6bbd03718f2f9410cc48af82afb76ce8cc9d4c7c76af7c22a9ee22",
+    // Runs two lanes over the tables the parity test creates.
+    "examples/durable_job_lane_runner_parity.rs": "ac5dddb39f24f34f4523f49610115f75ff8e5713f564491ee2832b289a6f3437",
     // Runs a group's member subscriptions under its one lease.
     "src/postgres/group.rs": "2ba89ea8d6e02896d4a696f4bd50cd20e60f807660d87eec22e1fcae26647f53",
     // Recovers and retries a group's member subscriptions under its one lease.
     "src/postgres/group_recovery.rs": "32cdff18b2eff419b26eccd19892ea157e965da48dc0f9d61621643f8662e26f",
     // A reaction's read of one target stream and its append to it.
-    "src/postgres/append.rs": "15e2a8afd55f9d4f863fb67dfe9d62c6b57a143463edb98c701ac021b132d2c6",
+    "src/postgres/append.rs": "5917789220e8562da9fefc1447d50f89e1b0dc21c361089a5ee189bf9b30cfed",
     // A read-only session on each further database a runner reads or settles requests on.
     "src/postgres/contexts.rs": "f54fda5c58443aa8ae997c15d1ed33886fcb2785d3e6aa6f65a2b32461ccda75",
-    // Reads and settles the reservation an append to a listing must respect.
-    "src/postgres/predicate.rs": "a12a181642f3d5cdec76481eb32b42d199ac3e596e44d471885232b24793a99d",
+    // Reads and settles the reservation an append to a listing or to an item's categories must respect.
+    "src/postgres/predicate.rs": "82021c9cdd94e9ad3690eaafe1f1017407e837a3fdb151e0f88b089964724ed2",
     // Reads the platform policy document a job's dials come from.
     "src/postgres/policy.rs": "b52a759f11d044dc0c9be5e4befbf8ec8dc4e9115d62de58d367a6250df88196",
-    "src/postgres/handler.rs": "dae40e727702c7e722b5805f78dbef9405507ba3d2dac6080a422800872879ba",
+    "src/postgres/handler.rs": "2166558c22f1c07385a4908863cf8e4d7e8f93a4e5c1c41e5a540ed7d987dc8a",
   },
 };
 const categoryWriter = {
@@ -333,18 +348,18 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "2033bfa2fc05e0f2b60e161552ca50d61c67471b0efa707ca1aee0b45d99df30",
+  manifest: "ef376e1ddb98f7bfe79d67881d3ef9baf482a25957c40b67772161f40e435019",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "290396e19d199942d45a59bb3714ce926f17080e65a60c034364e22f29c77677",
-    "src/bin/discovery-projections.rs": "ca1519ab8ce2b11f7ef2c6a0f22a593406ba1103e8d5573f6a1d3a0bc2281746",
-    "src/projections/config.rs": "bbd4ee88700ff16a60b9fc62387c7c43ad02a114d33292f346026d690c1ca4e7",
+    "src/bin/discovery-projections.rs": "29b3f994889b422dc4d381a00fb02f31820f5fb17a8cb2a6f8e9b7f59a7874a0",
+    "src/projections/config.rs": "41629177e2f2650ed26499390048fe43a5891b05344edebc96e00142bbbfb147",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "a5041cf16921197d14559ef03c716646ddcfda34e15ea9f1aaf7a1a5af8d5f49",
+    "src/projections/shared.rs": "32326a9a256bb5facda55fccd932e8e5a8422a81e33bdd2f5afd54d3d1b8fcb5",
     // The registry of scheduled jobs served through the shared runner's job pass.
-    "src/projections/jobs.rs": "681790a03549ef45e7292088cba1d2cb961e62e900a5ab8db8fa0c9ccde90386",
+    "src/projections/jobs.rs": "3ffe9ae20a620f33ffdf88c729e12efdc54a678133edca34899b1370cd79590e",
     // Every retention sweep, run by the one job that crosses contexts.
-    "src/projections/retention.rs": "2543fe76b0c9ddc627b9311e7b81d465281aa1b2b7576dced13e30703d25ffe4",
+    "src/projections/retention.rs": "a5576b0993e68385b1930ee3360ab512e7b580861521b1cf33e1f0d766affd4e",
     // Runs the retention job against the parity test's databases.
     "examples/retention_sweeps_runner_parity.rs": "1faa5144736ab1c82e08c8cab636f9f1e1d719c355402791440f671f931e5f6d",
     // Every context's ended durable jobs, deleted by the one job that crosses contexts.
@@ -358,7 +373,7 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "0d99977e2f200a30d07197157078d1cbb9b47699c674b5fe2c6125787ba6a26b",
+    "src/projections/tests.rs": "e336bf0472a15a1b4f12e4f0b373aac9d87484df362ef2736e2399ed3406d31d",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "82f7f2a1c7117fd68a8a39d279b33c974d34c17352890b9baf72c887c6a2d538",
   },
@@ -380,12 +395,12 @@ const searchWriter = {
       "ecbd6bb3fa5dce81060e421d48dcdb9a687ccb5549fc9ef77ca56f82d5852a52",
     "../search-projection-backend/src/apply/sql.rs": "e2ffe4615777fce99c7a03ba064bcaae81ad7c0a7915fae9e4b110f2513b7933",
     "../search-projection-backend/src/contents.rs": "2f1595e75d04409cbcce9131acf156e112e2ede3cde873936aae18c77b89de0f",
-    "../search-projection-backend/src/document.rs": "1b64590151acf9d9c92d4678339ed280613878c94c36ec6139e23956a149dcad",
-    "../search-projection-backend/src/embedding.rs": "56e4088bbf3e115ed59ce7550fc1ea2bece1e4b6b3dbf72691e55965e80aeadb",
+    "../search-projection-backend/src/document.rs": "2095637760818f087061d26b769e5549098b762398d71757f2ccd3136973a773",
+    "../search-projection-backend/src/embedding.rs": "fb2010fdbe3ea0670c1c9a7e33e75ceda522e783dae84c4f237d0e6ddb1e9837",
     "../search-projection-backend/src/envelope.rs": "6772c012e5785cb66d430de485c1d0d3d465fe8aa5f577d1e976c7849d8491df",
     "../search-projection-backend/src/fields.rs": "b8e94eab588e2dee1047ab6137b93ac05f64d7fc3a70fa275aff188b2936d8f9",
     "../search-projection-backend/src/items.rs": "8770e1a159863979f988095f8851bd952f116095eaf5fdf27b7ba20c921c4e89",
-    "../search-projection-backend/src/lib.rs": "ebbb4ce78e3990320e7736ec7378dd11e8fbb9b33ee6e15267c1007663cb34ea",
+    "../search-projection-backend/src/lib.rs": "ac241be62eb348dcb133aca03851ad73d0f87e76bfc24dcee513eedba9db48e2",
     "../search-projection-backend/src/localized.rs": "ead30b96aa46d6f6fd5838df525a579133a857ceec2ee06d1ef46f3950dfaf42",
     "../search-projection-backend/src/references.rs":
       "61cff80423f6e6096ce21e7e9c09d1f9d9f9be9dadcc30a79f2d23957793ee84",
@@ -482,7 +497,7 @@ const itemDetailWriter = {
     "../../../search/read-model/search-projection-backend/Cargo.toml":
       "d42160738c6e7af46f1336dfe9bd18719c0dfd250b1e2ca177f5921c80649cc5",
     "../../../search/read-model/search-projection-backend/src/lib.rs":
-      "ebbb4ce78e3990320e7736ec7378dd11e8fbb9b33ee6e15267c1007663cb34ea",
+      "ac241be62eb348dcb133aca03851ad73d0f87e76bfc24dcee513eedba9db48e2",
     "../../../search/read-model/search-projection-backend/src/localized.rs":
       "ead30b96aa46d6f6fd5838df525a579133a857ceec2ee06d1ef46f3950dfaf42",
     "../../../search/read-model/search-projection-backend/src/envelope.rs":
@@ -625,15 +640,26 @@ const marketWriter = {
     "src/postgres/ordering.rs": "70b2102985f7a3238b9b9f368d55fb0fb8e27a5aeab0dbcb2fe3cecf7514dc70",
   },
 };
-// Native projection runners bound only to the shared projection runner, one
-// JSON file per crate in managed-postgres-writers/ named for the crate, so each
-// runner's registration merges independently. Each file holds the crate's
-// directory, its manifest digest and its consumer digests; a crate binds only
-// when its manifest names the crate its file does.
+// Native projection runners bound only to the shared projection runner, and the
+// crates of the native platform API, one JSON file per crate in
+// managed-postgres-writers/ named for the crate, so each registration merges
+// independently. Each file holds the crate's directory, its manifest digest and
+// its consumer digests; a crate binds only when its manifest names the crate its
+// file does. A crate that is no runner lists in `through` every pinned crate its
+// manifest depends on, and binds only when each of them has.
 const registeredWriterDir = new URL("./managed-postgres-writers/", import.meta.url);
 const digestPattern = /^[0-9a-f]{64}$/u;
 const crateNamePattern = /^chase-sets(?:-[a-z0-9]+)+$/u;
 const writerPathPattern = /^(?:[a-z0-9_-]+\/)*[a-z0-9_.-]+$/u;
+function namesCratesInOrder(names) {
+  return (
+    Array.isArray(names) &&
+    names.length > 0 &&
+    names.every(
+      (name, i) => typeof name === "string" && crateNamePattern.test(name) && (i === 0 || names[i - 1] < name),
+    )
+  );
+}
 export function parseRegisteredWriter(fileName, text) {
   const crate = fileName.endsWith(".json") ? fileName.slice(0, -".json".length) : "";
   const entry = JSON.parse(text);
@@ -641,8 +667,9 @@ export function parseRegisteredWriter(fileName, text) {
   const valid =
     crateNamePattern.test(crate) &&
     ["consumers", "dir", "manifest"].every((key) => keys.includes(key)) &&
-    keys.every((key) => ["consumers", "dir", "holds", "manifest"].includes(key)) &&
+    keys.every((key) => ["consumers", "dir", "holds", "manifest", "through"].includes(key)) &&
     (entry.holds === undefined || (typeof entry.holds === "string" && entry.holds.length > 0)) &&
+    (entry.through === undefined || namesCratesInOrder(entry.through)) &&
     typeof entry.dir === "string" &&
     writerPathPattern.test(entry.dir) &&
     !entry.dir.split("/").some((part) => part === "." || part === "..") &&
@@ -650,15 +677,22 @@ export function parseRegisteredWriter(fileName, text) {
     entry.consumers &&
     typeof entry.consumers === "object" &&
     !Array.isArray(entry.consumers) &&
-    ["src/lib.rs", "src/postgres.rs"].every((target) => target in entry.consumers) &&
+    (entry.through ? ["src/lib.rs"] : ["src/lib.rs", "src/postgres.rs"]).every((target) => target in entry.consumers) &&
     Object.entries(entry.consumers).every(
       ([target, digest]) =>
-        /^(?:src|examples)\/(?:[a-z0-9_]+\/)*[a-z0-9_]+\.rs$/u.test(target) &&
+        /^(?:src|examples|tests)\/(?:[a-z0-9_]+\/)*[a-z0-9_]+\.rs$/u.test(target) &&
         typeof digest === "string" &&
         digestPattern.test(digest),
     );
   if (!valid) throw new Error("invalid managed Postgres writer registration: " + fileName);
-  return { crate, dir: entry.dir, manifest: entry.manifest, statements: {}, consumers: { ...entry.consumers } };
+  return {
+    crate,
+    dir: entry.dir,
+    manifest: entry.manifest,
+    statements: {},
+    consumers: { ...entry.consumers },
+    through: entry.through ?? ["chase-sets-projection-runner"],
+  };
 }
 const registeredWriters = readdirSync(registeredWriterDir)
   .filter((name) => name.endsWith(".json"))
@@ -811,12 +845,25 @@ function markRustBindings(files) {
       writers.push(standingWriter);
     if (boundWriter(itemDetailWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
       writers.push(itemDetailWriter);
-    for (const writer of registeredWriters)
-      if (
-        boundWriter(writer, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]) &&
-        new RegExp(String.raw`^name = "${writer.crate}"$`, "mu").test(files.get(writer.dir + "/Cargo.toml").text)
-      )
-        writers.push(writer);
+    const boundDirs = new Map([
+      ["chase-sets-managed-postgres", owner.dir],
+      ["chase-sets-projection-runner", projectionRunner.dir],
+    ]);
+    const pathTo = (crate) => new RegExp(String.raw`^${crate} = \{ path = "([^"]+)"`, "mu");
+    let waiting = registeredWriters;
+    let ready;
+    // A crate that binds may be the last one another was waiting for.
+    do {
+      ready = waiting.filter(
+        (writer) =>
+          writer.through.every((crate) => boundDirs.has(crate)) &&
+          boundWriter(writer, ...writer.through.map((crate) => [pathTo(crate), boundDirs.get(crate)])) &&
+          new RegExp(String.raw`^name = "${writer.crate}"$`, "mu").test(files.get(writer.dir + "/Cargo.toml").text),
+      );
+      for (const writer of ready) boundDirs.set(writer.crate, writer.dir);
+      writers.push(...ready);
+      waiting = waiting.filter((writer) => !ready.includes(writer));
+    } while (ready.length > 0);
     // The registered writers the host serves through its shared group registry:
     // each must be bound itself and resolve exactly to its registered directory.
     const hostManifestText = files.get(categoryHost.dir + "/Cargo.toml")?.text ?? "";

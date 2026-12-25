@@ -370,6 +370,36 @@ function withoutBuyerReturnLabel<T extends SupportRequestListRow>(row: T): T {
   };
 }
 
+const unusedLabelReasons: readonly unknown[] = ["unused-label-refund-refused", "unused-label-account-changed"];
+
+/**
+ * The refund of a label the return never used is between the carrier and the platform, and so is a purchase
+ * that has to be checked after the return closed. To the buyer and the seller it closed without a label.
+ */
+function withoutUnusedLabel<T extends SupportRequestListRow>(row: T): T {
+  const shipping = row.return_shipping;
+  if (!shipping) return row;
+  const unconfirmed = shipping.failure_reason === "label-purchase-unconfirmed" && shipping.status !== "requested";
+  if (!unconfirmed && !unusedLabelReasons.includes(shipping.failure_reason)) return row;
+  return {
+    ...row,
+    return_shipping: { ...shipping, label_status: "pending", failure_reason: null },
+  };
+}
+
+/** What either party reads. It comes before the buyer's own narrowing, which drops the reason this looks at. */
+function customerRow<T extends SupportRequestListRow>(row: T): T {
+  return withoutUnusedLabel(withCompatibleResolution(row));
+}
+
+/** The buyer's page shows what a return label cost only when the buyer pays for it. */
+function withBuyerReturnLabel<T extends SupportRequestListRow>(row: T): T {
+  const shipping = row.return_shipping;
+  if (!shipping) return row;
+  const cost = shipping.cost_payer === "buyer" ? {} : { postage_amount_cents: null, postage_currency: null };
+  return { ...row, return_shipping: { ...shipping, ...cost } };
+}
+
 export async function listBuyerSupportRequests(
   db: PgQueryable,
   params: Readonly<{ buyerAccountId: string; limit?: number; offset?: number }>,
@@ -392,7 +422,7 @@ export async function listBuyerSupportRequests(
   ]);
 
   return {
-    items: itemsResult.rows.map((row) => customerListRow(withCompatibleResolution(row), "buyer")),
+    items: itemsResult.rows.map((row) => customerListRow(withBuyerReturnLabel(customerRow(row)), "buyer")),
     total: Number(countResult.rows[0]?.count ?? 0),
   };
 }
@@ -419,9 +449,7 @@ export async function listSellerSupportRequests(
   ]);
 
   return {
-    items: itemsResult.rows.map((row) =>
-      customerListRow(withoutBuyerReturnLabel(withCompatibleResolution(row)), "seller"),
-    ),
+    items: itemsResult.rows.map((row) => customerListRow(withoutBuyerReturnLabel(customerRow(row)), "seller")),
     total: Number(countResult.rows[0]?.count ?? 0),
   };
 }
@@ -639,9 +667,10 @@ export async function getAccountSupportRequest(
 ): Promise<SupportRequestPartyDetailRow | null> {
   const row = await findAccountSupportRequestRecord(db, supportRequestId, accountId);
   if (!row) return null;
-  return row.seller_account_id === accountId && row.buyer_account_id !== accountId
-    ? supportRequestDetailForParty(withoutBuyerReturnLabel(row), "seller")
-    : supportRequestDetailForParty(row, "buyer");
+  const visible = withoutUnusedLabel(row);
+  return visible.seller_account_id === accountId && visible.buyer_account_id !== accountId
+    ? supportRequestDetailForParty(withoutBuyerReturnLabel(visible), "seller")
+    : supportRequestDetailForParty(withBuyerReturnLabel(visible), "buyer");
 }
 
 export async function getSupportOperationsRequest(

@@ -1,8 +1,12 @@
-//! Fulfillment's `fulfillment.postage-label-void-reconciliation` as a leased
-//! scheduled job. It follows the voids of channel order labels that the carrier had
-//! not answered or decided, and gives a refunded label's postage back to the wallet
-//! that paid for it. It buys no label and starts no void. See the README for what
-//! differs from the incumbent.
+//! Fulfillment's two postage reconciliations as leased scheduled jobs.
+//!
+//! `fulfillment.postage-label-void-reconciliation` follows the voids of channel order
+//! labels that the carrier had not answered or decided, and gives a refunded label's
+//! postage back to the wallet that paid for it. It buys no label and starts no void.
+//!
+//! `fulfillment.postage-operation-reconciliation` finishes the purchases and voids of
+//! shipments' own labels that their request left unfinished. It buys labels. See the
+//! README for what differs from the incumbents.
 use chase_sets_projection_runner::Fact;
 use chase_sets_settlement_fulfillment_source_runner::{
     Stop,
@@ -12,6 +16,7 @@ use serde_json::Value;
 
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
+pub mod shipment;
 #[cfg(test)]
 mod tests;
 

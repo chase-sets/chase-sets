@@ -1007,6 +1007,43 @@ describe("EasyPost postage adapter", () => {
       });
     });
 
+    it("never waits without an end to read a shipment", async () => {
+      const waits: boolean[] = [];
+      const provider = createEasyPostPostageLabelProvider({
+        apiKey: "EZTK",
+        fetch: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+          waits.push(init?.signal instanceof AbortSignal);
+          return Response.json({ id: "shp_1", mode: "test" });
+        }) as typeof globalThis.fetch,
+      });
+      await expect(provider.retrieveUspsShipment!({ providerShipmentId: "shp_1" })).resolves.toBeNull();
+      expect(waits).toEqual([true]);
+    });
+
+    it.each([
+      [null, undefined],
+      ["submitted", "submitted"],
+      ["refunded", "refunded"],
+      ["rejected", "rejected"],
+      ["not_applicable", "rejected"],
+    ])("reads a label whose refund status is %s as refund %s", async (status, refund) => {
+      const provider = createEasyPostPostageLabelProvider({
+        apiKey: "EZTK",
+        fetch: (async () =>
+          Response.json({
+            id: "shp_1",
+            mode: "test",
+            postage_label: { id: "pl_1", label_pdf_url: "https://labels.easypost.test/shp_1.pdf" },
+            refund_status: status,
+          })) as typeof globalThis.fetch,
+      });
+      const found = await provider.retrieveUspsShipment!({ providerShipmentId: "shp_1" });
+      expect(found).toMatchObject({ providerShipmentId: "shp_1", providerLabelId: "pl_1" });
+      expect(found?.refund).toBe(refund);
+      // A label no refund was asked for carries no word about one.
+      if (!refund) expect(found).not.toHaveProperty("refund");
+    });
+
     describe("refunds", () => {
       /** One shipment whose refund stands as `status` says, answering each POST as given. */
       function refunding(answers: (() => Response)[], status: { now: string | null } = { now: null }) {

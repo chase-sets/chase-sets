@@ -66,17 +66,7 @@ impl DurableJobProgressCheckpoint {
         terminal: bool,
         now_ms: impl Fn() -> f64,
     ) -> Result<(), C::Error> {
-        let should_checkpoint = terminal || {
-            let now = now_ms();
-            self.last_checkpoint_ms == 0.0
-                || completed.is_some_and(|count| {
-                    count.is_finite()
-                        && count - self.last_completed.unwrap_or(0.0)
-                            >= self.options.min_completed_delta
-                })
-                || now - self.last_checkpoint_ms >= self.options.min_checkpoint_interval_ms
-        };
-        if should_checkpoint {
+        if terminal || self.due(completed, now_ms()) {
             return self
                 .flush(context, progress, result, completed, now_ms)
                 .await;
@@ -103,12 +93,30 @@ impl DurableJobProgressCheckpoint {
         now_ms: impl Fn() -> f64,
     ) -> Result<(), C::Error> {
         context.checkpoint_progress(progress, result).await?;
-        self.last_checkpoint_ms = now_ms();
-        self.last_renewed_ms = self.last_checkpoint_ms;
+        self.record(completed, now_ms());
+        Ok(())
+    }
+
+    /// Whether progress is saved now: the first time, once enough more is
+    /// completed and once the interval has passed. For a caller that saves it in
+    /// a transaction of its own work, and then calls `record`.
+    pub fn due(&self, completed: Option<f64>, now_ms: f64) -> bool {
+        self.last_checkpoint_ms == 0.0
+            || completed.is_some_and(|count| {
+                count.is_finite()
+                    && count - self.last_completed.unwrap_or(0.0)
+                        >= self.options.min_completed_delta
+            })
+            || now_ms - self.last_checkpoint_ms >= self.options.min_checkpoint_interval_ms
+    }
+
+    /// Progress was saved, and the claim renewed with it.
+    pub fn record(&mut self, completed: Option<f64>, now_ms: f64) {
+        self.last_checkpoint_ms = now_ms;
+        self.last_renewed_ms = now_ms;
         if let Some(count) = completed.filter(|count| count.is_finite()) {
             self.last_completed = Some(count);
         }
-        Ok(())
     }
 }
 
