@@ -229,6 +229,7 @@ async function checkOtherPages(width) {
       ["help", "/help", 200],
       ["help-category", "/help/selling", 200],
       ["welcome", "/welcome?signup=wls_01&role=sell", 200],
+      ["founders-terms", "/founders", 200],
       ["missing", "/no-such-page", 404],
     ]) {
       const response = await page.goto(path);
