@@ -159,17 +159,28 @@ impl Standing {
         }
     }
 
-    /// What a card says beyond the status, when the buyer needs to know more.
-    fn note(self, p: Pilot) -> Option<&'static str> {
+    /// What a card says beyond the status, when the buyer needs to know more. `ordered` is whether its
+    /// order is linked beside it.
+    fn note(self, p: Pilot, ordered: bool) -> Option<&'static str> {
         Some(match self {
             Standing::Following => p.submitted_offers_follows(),
             Standing::HeldPaused => p.submitted_offers_hold_paused(),
             Standing::HeldStopped => p.submitted_offers_hold_stopped(),
             Standing::Paused => p.submitted_offers_paused_about(),
-            Standing::Accepted => p.submitted_offers_accepted_about(),
+            Standing::Accepted => accepted_about(p, ordered),
             Standing::Open | Standing::Away | Standing::Withdrawn | Standing::Other => return None,
         })
     }
+}
+
+/// What an accepted offer needs next, with its order linked beside it or not.
+fn accepted_about(p: Pilot, ordered: bool) -> &'static str {
+    if ordered { p.submitted_offers_accepted_order_about() } else { p.submitted_offers_accepted_about() }
+}
+
+/// An order an accepted offer became.
+fn order_href(id: &str) -> String {
+    url::Purchase { id, after: Default::default() }.href()
 }
 
 /// The list. `back` is the way to the account's page, for who may open it.
@@ -386,6 +397,7 @@ fn Rows<'a>(t: SubmittedOffersMsg, p: Pilot, clock: Clock, screen: &'a OffersScr
                                 clock={clock}
                                 offer={offer}
                                 managed={screen.managed.get(&offer.offer_id).map(String::as_str)}
+                                order={screen.orders.get(&offer.offer_id).map(String::as_str)}
                                 change={screen.change}
                             />
                         }
@@ -433,6 +445,7 @@ fn OfferCard<'a>(
     clock: Clock,
     offer: &'a SubmittedOffer,
     managed: Option<&'a str>,
+    order: Option<&'a str>,
     change: bool,
 ) -> impl Render {
     let f = LifecycleForm::FIELDS;
@@ -472,7 +485,7 @@ fn OfferCard<'a>(
                 }
                 <Fact name={p.submitted_offers_updated()} value={&clock.day(&offer.updated_at)} />
             </FactList>
-            if let Some(note) = standing.note(p) {
+            if let Some(note) = standing.note(p, order.is_some()) {
                 <p class={Note}>
                     {note}
                     if standing.automatic() {
@@ -485,7 +498,17 @@ fn OfferCard<'a>(
             }
             if standing == Standing::Accepted {
                 <RecordActions>
-                    <a class={outline()} href={url::Purchases::default()}>{p.submitted_offers_view_purchases()}</a>
+                    if let Some(order) = order {
+                        <a
+                            class={outline()}
+                            href={&order_href(order)}
+                            aria-label={p.submitted_offers_open_order_for(title).to_string()}
+                        >
+                            {p.submitted_offers_open_order()}
+                        </a>
+                    } else {
+                        <a class={outline()} href={url::Purchases::default()}>{p.submitted_offers_view_purchases()}</a>
+                    }
                 </RecordActions>
             }
             if !can.is_empty() {
@@ -651,7 +674,7 @@ pub fn SubmittedOfferPage<'a>(p: Pilot, clock: Clock, screen: &'a OfferScreen) -
         Standing::HeldPaused => (p.submitted_offers_hold_title(), p.submitted_offers_hold_paused()),
         Standing::HeldStopped => (p.submitted_offers_hold_title(), p.submitted_offers_hold_stopped()),
         Standing::Paused => (p.submitted_offers_paused_title(), p.submitted_offers_paused_about()),
-        Standing::Accepted => (p.submitted_offers_accepted_title(), p.submitted_offers_accepted_about()),
+        Standing::Accepted => (p.submitted_offers_accepted_title(), accepted_about(p, screen.order.is_some())),
         Standing::Withdrawn => (p.submitted_offers_withdrawn_title(), p.submitted_offers_withdrawn_about()),
         Standing::Other => (offer.status.as_str(), ""),
     };
@@ -683,7 +706,11 @@ pub fn SubmittedOfferPage<'a>(p: Pilot, clock: Clock, screen: &'a OfferScreen) -
                 }
                 if standing == Standing::Accepted {
                     <RecordActions>
-                        <a class={primary()} href={url::Purchases::default()}>{p.submitted_offers_view_purchases()}</a>
+                        if let Some(order) = &screen.order {
+                            <a class={primary()} href={&order_href(order)}>{p.submitted_offers_open_order()}</a>
+                        } else {
+                            <a class={primary()} href={url::Purchases::default()}>{p.submitted_offers_view_purchases()}</a>
+                        }
                     </RecordActions>
                 }
                 if !can.is_empty() {
