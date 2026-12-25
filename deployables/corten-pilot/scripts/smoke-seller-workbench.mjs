@@ -4,7 +4,6 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { checkSectionPanel } from "./check-section-panel.mjs";
-import { fixturePicture } from "./fixture-pictures.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
 import { unreadableWhenHovered } from "./hovered-buttons.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
@@ -29,6 +28,9 @@ const unlisted = "/account/inventory/unlisted";
 const item = "/account/inventory/items/inv_1";
 const sales = "/account/sales/shipments";
 const create = "/account/listings/new?inventoryItemId=";
+
+// The fields that share one drawn box with their unit.
+const unitBoxes = (page) => page.locator('main [class*="unit-box"] > input');
 
 async function capture(page, name, theme, js = true) {
   await page.evaluate(() => document.fonts.ready);
@@ -718,6 +720,7 @@ function labelScreens(width) {
   return [
     ["labels", "shipper", sales + "/postage"],
     ["labels-review", "shipper", sales + "/postage"],
+    ["labels-settings", "shipper", sales + "/postage/settings"],
     ["labels-bought", "shipper", `${sales}/postage?${batch("000")}`],
     ["labels-print", "shipper", `${sales}/postage/documents?${batch("555")}`],
     ["labels-void", "shipper", `${sales}/postage/documents?${batch("666")}`],
@@ -735,12 +738,9 @@ async function panels(width, theme) {
     colorScheme: theme,
     serviceWorkers: "block",
   });
-  await context.route("**/*", (route) => {
-    const url = new URL(route.request().url());
-    if (url.origin === origin) return route.continue();
-    const picture = fixturePicture(url);
-    return picture ? route.fulfill(picture) : route.abort();
-  });
+  await context.route("**/*", (route) =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+  );
   const page = await context.newPage();
   for (const [name, session, path, heading] of [
     ["payment", "payer", "/account/payments/pay_1"],
@@ -826,12 +826,6 @@ async function panels(width, theme) {
     ["listing", "lister", "/account/listings/lst_active"],
     ["listing-draft", "lister", "/account/listings/lst_draft"],
     ["listing-photos", "lister", "/account/listings/lst_draft", "Photos"],
-    [
-      "listing-no-photos",
-      "lister",
-      "/account/listings/lst_bare",
-      "This is the catalog's picture, not a photo of your item.",
-    ],
     ["listing-unpriced", "lister", "/account/listings/lst_unpriced"],
     ["listing-paused", "lister", "/account/listings/lst_paused"],
     ["listing-paused-stock", "lister", "/account/listings/lst_paused_stock"],
@@ -876,9 +870,33 @@ async function panels(width, theme) {
         if (!(await fold.evaluate((details) => details.open))) await summary.click();
         await expect(fold.getByRole("button", { name: "Update total", exact: true })).toBeVisible();
       }
+      assert.equal(await unitBoxes(page).count(), 2, "a weight for each package");
       await page.locator("summary").filter({ hasText: "Show each package" }).scrollIntoViewIfNeeded();
       await capture(page, "labels-packages", theme);
     }
+    if (name === "labels-settings") {
+      assert.ok((await unitBoxes(page).count()) > 0, "the settings' weights");
+      const fills = await page.locator("main form").evaluate((form) => {
+        const fill = (node) => getComputedStyle(node).backgroundColor;
+        return {
+          plain: fill(form.querySelector("select")),
+          boxes: Array.from(form.querySelectorAll('[class*="unit-box"]'), fill),
+        };
+      });
+      assert.ok(
+        fills.boxes.every((box) => box === fills.plain),
+        `a field with a unit is filled like the fields beside it: ${JSON.stringify(fills)}`,
+      );
+    }
+    const spill = await unitBoxes(page).evaluateAll(
+      (fields) =>
+        fields.filter((field) => {
+          const inner = field.getBoundingClientRect();
+          const box = field.parentElement.getBoundingClientRect();
+          return field.checkVisibility() && (inner.top < box.top + 0.5 || inner.bottom > box.bottom - 0.5);
+        }).length,
+    );
+    assert.equal(spill, 0, `${name} fields stay inside the box they share with their unit at ${width}`);
     if (name === "shipment-ready") await foldedAction(page);
     if (name === "shipment-label") await foldedAddress(page);
     if (name === "sync-download") await evenSteps(page, width);
@@ -1145,9 +1163,7 @@ async function cancelOrder(width, theme, forcedColors) {
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("button", { name: action, exact: true })).toBeVisible();
     // The dialog fades in. Its text is judged once it has, not part way through.
-    await dialog.evaluate((box) =>
-      Promise.allSettled(box.getAnimations({ subtree: true }).map((fade) => fade.finished)),
-    );
+    await dialog.evaluate((box) => Promise.all(box.getAnimations({ subtree: true }).map((fade) => fade.finished)));
     await audit(page, dialog, theme);
     await capture(page, name + "-cancel", theme);
     await dialog.getByRole("button", { name: keep, exact: true }).click();

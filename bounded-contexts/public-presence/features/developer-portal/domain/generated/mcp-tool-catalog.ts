@@ -2291,10 +2291,11 @@ export const mcpToolCatalog = [
         },
         providerEvents: {
           type: "array",
-          description: "Provider tracking events.",
+          description: "Carrier scans for a purchase, or postage provider events for a sale.",
           items: {
             type: "object",
-            description: "Postage provider event.",
+            description:
+              "For a purchase, only status, status_detail (the carrier's status text) and occurred_at. A sale also has the provider's details.",
             additionalProperties: true,
             properties: {},
           },
@@ -5464,10 +5465,7 @@ export const mcpToolCatalog = [
       dryRunSupported: false,
       notes: ["Return only account-scoped data that the actor can already view."],
     },
-    expectedUsage: [
-      "Use before repricing, listing maintenance, or seller workflow recommendations.",
-      "catalog_picture is the catalog's reference picture of the item, never a photo of the seller's item. The seller's own photos are in evidence.",
-    ],
+    expectedUsage: ["Use before repricing, listing maintenance, or seller workflow recommendations."],
   },
   {
     name: "marketplace.get-unlisted-stock-review",
@@ -5802,10 +5800,7 @@ export const mcpToolCatalog = [
       dryRunSupported: false,
       notes: ["Return only account-scoped data that the actor can already view."],
     },
-    expectedUsage: [
-      "Use before listing price or publication changes.",
-      "catalog_picture is the catalog's reference picture of the item, never a photo of the seller's item. The seller's own photos are in evidence.",
-    ],
+    expectedUsage: ["Use before listing price or publication changes."],
   },
   {
     name: "marketplace.list-offers",

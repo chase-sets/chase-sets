@@ -6,7 +6,7 @@ import type {
   StoredAggregateSnapshot,
 } from "@chase-sets/event-core/aggregate-snapshot-store";
 import { observeEventStoreOperation } from "@chase-sets/observability";
-import type { PgQueryable } from "./types";
+import type { PgQueryable, PgTransactionalPool } from "./types";
 import { assertSqlIdentifier } from "./sql-identifier";
 
 type DbAggregateSnapshotRow = Readonly<{
@@ -18,7 +18,7 @@ type DbAggregateSnapshotRow = Readonly<{
 }>;
 
 export type PostgresAggregateSnapshotStoreConfig = Readonly<{
-  db: PgQueryable;
+  db: PgQueryable & Partial<Pick<PgTransactionalPool, "independentConnectionPool" | "runAfterCommit">>;
   tableName?: string;
   now?: () => IsoUtcTimestamp;
 }>;
@@ -32,6 +32,8 @@ const DEFAULT_AGGREGATE_SNAPSHOTS_TABLE = "event_store_aggregate_snapshots";
  * place, never written inside the same transaction as an event append (the
  * repository calls `save` write-behind, after a command has already
  * committed; see `contracts/event-core/aggregate-repository-internal.ts`).
+ * When `db` routes to a projection handler's open transaction, the save waits
+ * for that transaction's COMMIT and then uses a connection of its own.
  */
 export function createPostgresAggregateSnapshotStore<State>(
   config: PostgresAggregateSnapshotStoreConfig,
@@ -60,6 +62,17 @@ export function createPostgresAggregateSnapshotStore<State>(
     WHERE EXCLUDED.stream_version > ${tableName}.stream_version
   `;
 
+  const write = (db: PgQueryable, snapshot: AggregateSnapshotToStore<State>) =>
+    observeEventStoreOperation("aggregate_snapshot_save", {}, async () => {
+      await db.query(upsertSql, [
+        snapshot.streamId,
+        snapshot.streamVersion,
+        snapshot.schemaVersion,
+        snapshot.state,
+        now(),
+      ]);
+    });
+
   return {
     loadLatest: async (streamId) =>
       observeEventStoreOperation("aggregate_snapshot_load", {}, async () => {
@@ -68,16 +81,12 @@ export function createPostgresAggregateSnapshotStore<State>(
         return row ? mapAggregateSnapshotRow<State>(row) : null;
       }),
 
-    save: async (snapshot: AggregateSnapshotToStore<State>) =>
-      observeEventStoreOperation("aggregate_snapshot_save", {}, async () => {
-        await config.db.query(upsertSql, [
-          snapshot.streamId,
-          snapshot.streamVersion,
-          snapshot.schemaVersion,
-          snapshot.state,
-          now(),
-        ]);
-      }),
+    save: async (snapshot, runDeferredSave = (save) => save()) => {
+      const deferred = config.db.runAfterCommit?.(`${tableName}:${snapshot.streamId}`, () =>
+        runDeferredSave(() => write(config.db.independentConnectionPool ?? config.db, snapshot)),
+      );
+      if (!deferred) await write(config.db, snapshot);
+    },
   };
 }
 

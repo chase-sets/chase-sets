@@ -7,12 +7,18 @@ import type { ChannelReconciliationRuntimeDependencies } from "../domain/contrac
 type RecordExternalChannelSale = ChannelReconciliationRuntimeDependencies["channelSaleRecorder"];
 type RecordExternalChannelSaleCommand = Parameters<RecordExternalChannelSale>[0];
 
+/**
+ * The one tenant every seller's Inventory is stored under. A recorded sale joins the item's own history, so it
+ * is written there too; the command's account is what keeps sellers apart.
+ */
+export const sellerInventoryTenantId = "tnt_identity";
+
 export function createChannelsApiExternalChannelSaleRecorder(
   bindRecorder: (context: EventStoreContext) => RecordExternalChannelSale,
 ): RecordExternalChannelSale {
   return async (command) =>
     bindRecorder({
-      tenantId: "tnt_channels_api",
+      tenantId: sellerInventoryTenantId,
       audit: {
         performedByUserId: "usr_channels_api",
         forAccountId: parseTypedId(command.accountId, "acc"),

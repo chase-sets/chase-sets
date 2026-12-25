@@ -1478,53 +1478,30 @@ pub struct EvidencePhoto {
 }
 
 impl EvidencePhoto {
-    /// See [`PhotoAssets::thumbnail`].
+    /// Its thumbnail, else its source.
     pub fn thumbnail(&self) -> Option<&str> {
-        self.asset_set.as_ref()?.thumbnail()
+        let set = self.asset_set.as_ref()?;
+        set.variants
+            .iter()
+            .find(|a| a.role.as_deref() == Some("thumbnail"))
+            .or(set.source.as_ref())
+            .map(|a| a.public_url.as_str())
+            .filter(|url| !url.is_empty())
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct PhotoAssets {
     pub source: Option<PhotoAsset>,
     pub variants: Vec<PhotoAsset>,
 }
 
-impl PhotoAssets {
-    /// The photo's thumbnail, else its source.
-    pub fn thumbnail(&self) -> Option<&str> {
-        self.variants
-            .iter()
-            .find(|a| a.role.as_deref() == Some("thumbnail"))
-            .or(self.source.as_ref())
-            .map(|a| a.public_url.as_str())
-            .filter(|url| !url.is_empty())
-    }
-
-    /// The photo's thumbnail, and never its source: the seller's list answers no thumbnail for a photo
-    /// that is not at a public address, and its source is not at one either.
-    pub fn public_thumbnail(&self) -> Option<&str> {
-        let thumbnail = self.variants.iter().find(|a| a.role.as_deref() == Some("thumbnail"))?;
-        Some(thumbnail.public_url.as_str()).filter(|url| !url.is_empty())
-    }
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PhotoAsset {
     pub role: Option<String>,
     pub public_url: String,
-}
-
-/// The catalog's reference picture of an item (`MarketplaceCatalogPicture`), never a photo of the
-/// seller's own.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct CatalogPicture {
-    pub url: String,
-    pub srcset: Option<String>,
-    pub width: Option<u32>,
-    pub height: Option<u32>,
 }
 
 /// A field that may be absent, `null` or a value: absent is `None`, `null` is `Some(None)`.
@@ -3300,7 +3277,8 @@ pub struct PublicAccount {
     pub account_display_name: Option<String>,
     pub status: String,
     pub created_at: Option<String>,
-    pub active_listing_count: u64,
+    /// Every active listing; `None` when only a bounded count was asked for and there are more.
+    pub active_listing_count: Option<u64>,
     pub badges: Vec<String>,
     pub founder_number: Option<u32>,
     pub average_rating_as_seller: Option<String>,
@@ -3320,7 +3298,10 @@ pub struct PublicAccount {
     pub rating_4_count_as_buyer: u64,
     pub rating_5_count_as_buyer: u64,
     pub reviews: AccountReviews,
+    /// A page of the active listings.
     pub listings: Vec<AccountListing>,
+    /// Where the next page of listings starts; `None` on the last.
+    pub next_listing_cursor: Option<String>,
 }
 
 /// A page of an account's reviews, and how many there are in all.
@@ -5077,6 +5058,10 @@ pub struct PostageOperation {
     pub operation_key: String,
     pub operation_kind: String,
     pub status: String,
+    /// How the refund a void asked for stands: `submitted`, `refunded` or `rejected`.
+    pub refund_status: Option<String>,
+    /// Why the operation was closed, such as `postage-account-changed`.
+    pub closed_reason: Option<String>,
     pub requested_service_level: Option<String>,
     pub requested_delivery_confirmation: Option<String>,
     pub requested_insurance_amount: Option<String>,
@@ -6558,8 +6543,6 @@ pub struct SellerListing {
     pub inventory_item_id: Option<String>,
     #[serde(default)]
     pub evidence: Vec<ListingPhoto>,
-    /// `null` when the catalog has no picture of the item, or none has reached Marketplace yet.
-    pub catalog_picture: Option<CatalogPicture>,
     pub evidence_readiness: EvidenceReadiness,
 }
 
@@ -6580,17 +6563,12 @@ impl SellerListing {
         self.graded_card.as_ref().is_some_and(|g| g.certification_number.as_deref().is_none_or(|n| n.is_empty()))
     }
 
-    /// See [`active_photos`].
+    /// The active photos in their order (`ListingEvidenceReadiness`'s `activePhotos`).
     pub fn active_photos(&self) -> Vec<&ListingPhoto> {
-        active_photos(&self.evidence)
+        let mut photos: Vec<_> = self.evidence.iter().filter(|p| p.status == "active").collect();
+        photos.sort_by(|a, b| a.sort_order.cmp(&b.sort_order).then_with(|| a.photo_id.cmp(&b.photo_id)));
+        photos
     }
-}
-
-/// The active photos in their order (`ListingEvidenceReadiness`'s `activePhotos`).
-fn active_photos(evidence: &[ListingPhoto]) -> Vec<&ListingPhoto> {
-    let mut photos: Vec<_> = evidence.iter().filter(|p| p.status == "active").collect();
-    photos.sort_by(|a, b| a.sort_order.cmp(&b.sort_order).then_with(|| a.photo_id.cmp(&b.photo_id)));
-    photos
 }
 
 /// A graded card's grading (`MarketplaceGradedCardDetails`), the fields the page shows.
@@ -6614,7 +6592,6 @@ pub struct ListingPhoto {
     pub status: String,
     #[serde(default)]
     pub sort_order: i64,
-    pub asset_set: Option<PhotoAssets>,
 }
 
 /// One change of a listing's fee lock (`MarketplaceListingFeeHistoryEntry`).
@@ -7052,16 +7029,9 @@ pub struct ListingRow {
     pub status: String,
     #[serde(default)]
     pub evidence: Vec<ListingPhoto>,
-    /// `null` when the catalog has no picture of the item, or none has reached Marketplace yet.
-    pub catalog_picture: Option<CatalogPicture>,
 }
 
 impl ListingRow {
-    /// See [`active_photos`].
-    pub fn active_photos(&self) -> Vec<&ListingPhoto> {
-        active_photos(&self.evidence)
-    }
-
     /// See [`left_in_stock`].
     pub fn left_in_stock(&self) -> Option<u64> {
         left_in_stock(&self.status, self.quantity_cap, self.visible_quantity)
@@ -8761,6 +8731,13 @@ pub struct Recommendation {
     pub returned_quantity: u64,
 }
 
+impl Recommendation {
+    /// Applied or dismissed, so there is nothing left to decide.
+    pub fn settled(&self) -> bool {
+        matches!(self.status.as_str(), "applied" | "dismissed")
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Recommendations {
@@ -8777,12 +8754,55 @@ pub struct RecommendationJob {
     #[serde(default)]
     pub progress: BulkRepriceProgress,
     pub error_message: Option<String>,
+    pub result: Option<RecommendationJobResult>,
 }
 
 impl RecommendationJob {
     pub fn finished(&self) -> bool {
         matches!(self.status.as_str(), "completed" | "failed")
     }
+
+    /// Whether the job ended without knowing if it applied this recommendation.
+    pub fn left_unconfirmed(&self, recommendation_id: &str) -> bool {
+        self.finished()
+            && self
+                .result
+                .as_ref()
+                .is_some_and(|result| result.unconfirmed_recommendation_ids.iter().any(|id| id == recommendation_id))
+    }
+
+    /// Why the job, which ended, did not apply this recommendation.
+    pub fn refusal(&self, recommendation_id: &str) -> Option<&str> {
+        let refused = &self.result.as_ref().filter(|_| self.finished())?.refused_recommendations;
+        refused.iter().find(|refused| refused.recommendation_id == recommendation_id).map(|refused| refused.reason.as_str())
+    }
+}
+
+/// What a recommendation job has come to so far.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RecommendationJobResult {
+    pub unconfirmed_recommendation_ids: Vec<String>,
+    pub refused_recommendations: Vec<RecommendationRefusal>,
+}
+
+/// A recommendation a job did not apply, and why, in Pricing's words.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecommendationRefusal {
+    pub recommendation_id: String,
+    pub reason: String,
+}
+
+/// The prices the page showed for a recommendation the seller applies.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovedPrice {
+    pub recommendation_id: String,
+    pub price_amount: String,
+    pub price_currency_code: String,
+    /// The listing's price; none for a listing still to be created.
+    pub current_price_amount: Option<String>,
 }
 
 /// The recommendations' calls (Pricing's `recommendations` and `recommendation-jobs` routes).
@@ -8790,8 +8810,14 @@ pub trait RecommendationCalls {
     /// The first 100, as marketplace's loader reads them.
     async fn recommendations(&self) -> Result<Recommendations, ApiError>;
     async fn recommendation_job(&self, id: &str) -> Result<RecommendationJob, ApiError>;
-    /// `refresh` (no ids), `apply` or `dismiss` the recommendations `ids`: the job that does it.
-    async fn recommendation_command(&self, command: &str, ids: &[String]) -> Result<RecommendationJob, ApiError>;
+    /// `refresh` (no ids), `apply` (at the prices in `approved`, and at no other) or `dismiss` the
+    /// recommendations `ids`: the job that does it.
+    async fn recommendation_command(
+        &self,
+        command: &str,
+        ids: &[String],
+        approved: &[ApprovedPrice],
+    ) -> Result<RecommendationJob, ApiError>;
 }
 
 impl RecommendationCalls for Caller<'_> {
@@ -8803,8 +8829,17 @@ impl RecommendationCalls for Caller<'_> {
         self.read(&format!("{RECOMMENDATION_JOBS}/{}", segment(id)), PRICING).await
     }
 
-    async fn recommendation_command(&self, command: &str, ids: &[String]) -> Result<RecommendationJob, ApiError> {
-        let body = if command == "refresh" { serde_json::json!({}) } else { serde_json::json!({ "recommendationIds": ids }) };
+    async fn recommendation_command(
+        &self,
+        command: &str,
+        ids: &[String],
+        approved: &[ApprovedPrice],
+    ) -> Result<RecommendationJob, ApiError> {
+        let body = match command {
+            "refresh" => serde_json::json!({}),
+            "apply" => serde_json::json!({ "recommendationIds": ids, "approvedPrices": approved }),
+            _ => serde_json::json!({ "recommendationIds": ids }),
+        };
         let req = self.request(Method::POST, &format!("{RECOMMENDATIONS}/{command}"), PRICING).json(&body);
         let (job, _) = pricing_answer(req).await.map_err(|refusal| refusal.error)?;
         serde_json::from_value(job).map_err(|error| ApiError::Status {

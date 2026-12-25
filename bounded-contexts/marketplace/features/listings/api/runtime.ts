@@ -1,4 +1,5 @@
 import { MarketplaceListingDomainError } from "../domain/listing-error";
+import { t } from "@chase-sets/localization";
 import { createListingTargetRuntime } from "./target-runtime";
 import type { ListingTargetServices } from "./target-contracts";
 import { createHash } from "node:crypto";
@@ -35,6 +36,7 @@ import {
 } from "@chase-sets/platform-runtime/bulk-append-lane";
 import type { CommercialTermsResolver } from "../../../api";
 import type { MarketplaceRuntimeDeps } from "../../../support/runtime-support";
+import { CommercialTermsDomainError } from "../../../support/request-support/commercial-terms-fee-quote";
 import {
   feeLockFromMarketplaceTermsQuote,
   openMarketplaceListingTermsSession,
@@ -199,7 +201,22 @@ function createMarketplaceSystemContext(accountId: string): EventStoreContext {
   };
 }
 
+/** A check made before any write that says why the command cannot go ahead. */
+class ListingPreconditionError extends Error {
+  public constructor(message: string) {
+    super(message);
+    this.name = "ListingPreconditionError";
+  }
+}
+
 function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) {
+    throw new ListingPreconditionError(message);
+  }
+}
+
+/** A capability the host must supply. Its absence is a fault of the deployment, never a reason to give a seller. */
+function assertSupplied(condition: unknown, message: string): asserts condition {
   if (!condition) {
     throw new Error(message);
   }
@@ -215,28 +232,43 @@ const listingBatchUnknownDecision: ListingBatchDecision = {
 };
 
 /**
- * A failed batch target is terminal only when the failure provably wrote nothing: a changed request or a stale
- * stream version is `conflict`, a domain or request rejection is `error`. Anything else (infrastructure, an
- * unreadable owner history) may have committed and is `unknown`, the one outcome a retry re-drives.
+ * A failure is terminal only when it provably wrote nothing: a changed request or a stale stream version is
+ * `conflict`, a rejection by a known rule is `error` and carries its reason. Anything else (infrastructure, an
+ * unreadable owner history) may have committed and is `unknown`, the one outcome a retry re-drives; its text is
+ * for operators and is not repeated here.
  */
-function listingBatchFailure(error: unknown, version = 0): ListingBatchDecision {
-  const message = error instanceof Error ? error.message : "Listing batch target failed.";
+function classifyListingFailure(error: unknown, version = 0): ListingBatchDecision {
+  const unknown = { ...listingBatchUnknownDecision, version };
+  if (!(error instanceof Error)) return unknown;
+  const { message } = error;
   if (error instanceof MarketplaceAttemptError) {
-    const outcome =
-      error.code === "attempt_conflict" ? "conflict" : error.code === "invalid_attempt" ? "error" : "unknown";
-    return { outcome, version, message };
+    if (error.code === "history_incomplete") return unknown;
+    return { outcome: error.code === "attempt_conflict" ? "conflict" : "error", version, message };
   }
-  const code = (error as { code?: unknown } | null)?.code;
-  if (code === "concurrency_conflict") return { outcome: "conflict", version, message };
+  if ((error as { code?: unknown }).code === "concurrency_conflict") return { outcome: "conflict", version, message };
+  if (error instanceof CommercialTermsDomainError)
+    // Its own text names the account.
+    return { outcome: "error", version, message: t("marketplace.features.listings.api.listingBatch.target.noTerms") };
   const rejected =
     error instanceof MarketplaceListingDomainError ||
     error instanceof MarketplaceListingRequestError ||
     error instanceof TypedIdBoundaryDomainError ||
     error instanceof MarketplaceSalesFeeQuoteStaleError ||
     error instanceof MarketplaceListingEvidenceIncompleteError ||
-    // The runtime's own precondition asserts throw plain errors before any append.
-    (error instanceof Error && error.constructor === Error && code === undefined);
-  return { outcome: rejected ? "error" : "unknown", version, message };
+    error instanceof ListingPreconditionError;
+  return rejected ? { outcome: "error", version, message } : unknown;
+}
+
+/** The decision for one failed target, with a cause the seller is not shown logged for operators. */
+function listingBatchFailure(listingId: string, error: unknown, version = 0): ListingBatchDecision {
+  const decision = classifyListingFailure(error, version);
+  if (decision.outcome === "unknown" || error instanceof CommercialTermsDomainError)
+    logListingFailure([listingId], error);
+  return decision;
+}
+
+function logListingFailure(targetIds: readonly string[], error: unknown): void {
+  console.warn("[marketplace] a listing command failed for a reason the seller is not shown", { targetIds, error });
 }
 
 export class MarketplaceSalesFeeQuoteStaleError extends Error {
@@ -586,7 +618,8 @@ type MarketplaceListingCoreServices = Readonly<{
       accountId: string;
       /**
        * The batch identity whose terminal vector Marketplace persists; each update's attempt defaults to it.
-       * Omitted only by the exempt repricing engine (`repricing:` keys) and keyless internal callers.
+       * Omitted only by the exempt repricing engine (`repricing:` keys), by callers that judge every Listing again
+       * before each send and key each update themselves, and by keyless internal callers.
        */
       batchId?: string;
       updates: readonly MarketplaceBulkListingPriceUpdateInput[];
@@ -799,6 +832,10 @@ type MarketplaceListingCoreServices = Readonly<{
   listItemListings: (productId: string, listingId?: string) => ReturnType<typeof listItemListings>;
   getInventoryItemSupply: (itemId: string, accountId?: string) => ReturnType<typeof getInventoryItemSupply>;
   loadListingState: (listingId: string) => Promise<MarketplaceListingState>;
+  /** This seller's Listing and the version a command can name to apply only over it, or null when it has none. */
+  loadOwnedListing: (
+    params: Readonly<{ listingId: string; accountId: string }>,
+  ) => Promise<Readonly<{ state: MarketplaceListingState; version: number }> | null>;
   reconcileInventoryCapacity: (inventoryItemId: string) => Promise<void>;
   /** Raises an active Listing that offers everything in stock to the stock its item has now. */
   raiseListingFollowingStock: (listingId: string) => Promise<void>;
@@ -999,7 +1036,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     recordCommittedEvents(storedEvents);
     const state = applyEvents(loaded.state, owner.evolve, newEvents);
     const version = storedEvents.at(-1)?.streamVersion ?? loaded.version;
-    owner.repository.scheduleSnapshot?.({ streamId: input.streamId, priorVersion: loaded.version, version, state });
+    owner.repository.scheduleSnapshot?.({ streamId: input.streamId, loaded, storedEvents, state });
     return { state, version, newEvents };
   }
   function assertExpectedListingVersion(streamId: string, expected: number | undefined, actual: number) {
@@ -1098,7 +1135,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     earlierListingIds?: readonly string[],
   ): Promise<{ version: number; state: MarketplaceListingState }> {
     const appendToStreams = deps.eventStore.appendToStreams;
-    assert(appendToStreams, "Atomic inventory listing registration is unavailable.");
+    assertSupplied(appendToStreams, "Atomic inventory listing registration is unavailable.");
     const capacityStreamId = inventoryListingCapacityStreamId(inventoryItemId);
 
     for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -1168,7 +1205,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     expectedListingVersion?: number,
   ): Promise<number> {
     const appendToStreams = deps.eventStore.appendToStreams;
-    assert(appendToStreams, "Atomic inventory listing capacity writes are unavailable.");
+    assertSupplied(appendToStreams, "Atomic inventory listing capacity writes are unavailable.");
     const listingStreamId = `marketplace.listing-${listingId}`;
 
     for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -1281,8 +1318,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         recordCommittedEvents(results.flatMap((result) => result.storedEvents));
         repository.scheduleSnapshot?.({
           streamId: listingStreamId,
-          priorVersion: listing.version,
-          version: listing.version + listingEvents.length,
+          loaded: listing,
+          storedEvents: results.find((result) => result.streamId === listingStreamId)?.storedEvents ?? [],
           state: nextListing,
         });
         return listing.version + listingEvents.length;
@@ -1467,8 +1504,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         priceAmount,
         evaluatedAt,
       });
-    } catch {
-      throw new Error("Listing evidence requirements are unavailable.");
+    } catch (cause) {
+      throw new Error("Listing evidence requirements are unavailable.", { cause });
     }
   }
 
@@ -1731,7 +1768,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     for (const upload of params.listingPhotoUploads) {
       assertSafeAuthoredText("listing-evidence-alt-text", upload.altText?.trim());
     }
-    assert(deps.listingPhotoStorage, "Listing photo storage is not configured.");
+    assertSupplied(deps.listingPhotoStorage, "Listing photo storage is not configured.");
 
     const gatePolicy = await resolveListingGatePolicy();
     const maxListingEvidenceUploadMb = gatePolicy.maxListingEvidenceUploadBytes / (1024 * 1024);
@@ -2115,8 +2152,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
           priceAmount: params.priceAmount,
           evaluatedAt,
         });
-      } catch {
-        throw new Error("Listing evidence requirements are unavailable.");
+      } catch (cause) {
+        throw new Error("Listing evidence requirements are unavailable.", { cause });
       }
     }
     const evidenceRequirements =
@@ -2258,7 +2295,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
             context,
           });
         } catch (error) {
-          decided.set(update.listingId, listingBatchFailure(error));
+          decided.set(update.listingId, listingBatchFailure(update.listingId, error));
         }
       }
 
@@ -2279,9 +2316,13 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         let laneOutcomes: Awaited<ReturnType<typeof lane>>;
         try {
           laneOutcomes = await lane(laneItems);
-        } catch {
+        } catch (error) {
           // The chunk's one transaction may have committed: every target in it is unknown.
           laneOutcomes = [];
+          logListingFailure(
+            laneItems.map((item) => item.streamId.slice("marketplace.listing-".length)),
+            error,
+          );
         }
         for (const laneOutcome of laneOutcomes) {
           const listingId = laneOutcome.streamId.slice("marketplace.listing-".length);
@@ -2303,7 +2344,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
               version: laneOutcome.version,
               message: laneOutcome.error?.message ?? "The Listing changed before this price update applied.",
             });
-          else decided.set(listingId, listingBatchFailure(laneOutcome.error, laneOutcome.version));
+          else decided.set(listingId, listingBatchFailure(listingId, laneOutcome.error, laneOutcome.version));
         }
       }
 
@@ -2542,7 +2583,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       }
       const photo = listing.evidence.find((entry) => entry.photoId === params.photoId && entry.status === "active");
       if (!photo) return null;
-      assert(deps.listingPhotoStorage, "Listing photo storage is not configured.");
+      assertSupplied(deps.listingPhotoStorage, "Listing photo storage is not configured.");
       const source = await deps.listingPhotoStorage.getObject(photo.assetSet.source.storageKey);
       if (!source) return null;
       const body = await sharp(source.body, { limitInputPixels: DEFAULT_LISTING_EVIDENCE_MAX_SOURCE_PIXELS })
@@ -2575,7 +2616,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       );
       assert(target, "Listing evidence entry was not found.");
       assertSafeAuthoredText("listing-evidence-alt-text", params.upload.altText?.trim(), target.altText);
-      assert(deps.listingPhotoStorage, "Listing photo storage is not configured.");
+      assertSupplied(deps.listingPhotoStorage, "Listing photo storage is not configured.");
       const gatePolicy = await resolveListingGatePolicy();
       const contentType = params.upload.contentType.toLowerCase();
       assert(
@@ -2825,7 +2866,11 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
           );
           return { kind: "runnable", target: { targetId: update.listingId, update, attempt } };
         } catch (error) {
-          return { kind: "rejected", targetId: update.listingId, decision: listingBatchFailure(error) };
+          return {
+            kind: "rejected",
+            targetId: update.listingId,
+            decision: listingBatchFailure(update.listingId, error),
+          };
         }
       });
       const runnable = prepared.flatMap((entry) => (entry.kind === "runnable" ? [entry.target] : []));
@@ -2840,7 +2885,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       });
 
       if (params.batchId === undefined) {
-        // Exempt engine and keyless internal callers carry no batch vector.
+        // These callers carry no batch vector; a keyed update still replays its own receipt.
         const decided = await driveBulkPriceUpdates(params.accountId, runnable, context);
         return prepared.map((entry) =>
           entry.kind === "rejected"
@@ -2892,7 +2937,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
                 ...(result.noOp ? { noOp: true as const } : {}),
               });
             } catch (error) {
-              decided.set(target.targetId, listingBatchFailure(error));
+              decided.set(target.targetId, listingBatchFailure(target.targetId, error));
             }
           }
           return decided;
@@ -3457,8 +3502,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
 
       return { checked: candidates.length, started, skipped };
     },
-    listSellerListings: (params) =>
-      listSellerListings(deps.db, { ...params, photoDelivery: deps.listingPhotoStorage?.publicDelivery }),
+    listSellerListings: (params) => listSellerListings(deps.db, params),
     getSellerListingStatusCounts: (accountId) => getSellerListingStatusCounts(deps.db, accountId),
     listSellerInventoryItemSupply: (params) => listSellerInventoryItemSupply(deps.db, params),
     hasSellerSupplyLocationNamed: (params) => hasSellerSupplyLocationNamed(deps.db, params),
@@ -3547,6 +3591,10 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     getInventoryItemSupply: (itemId, accountId) => getInventoryItemSupply(deps.db, itemId, accountId),
     ...createListingTargetRuntime({ eventStore: deps.eventStore, authority: deps.listingTargetAuthority }),
     loadListingState: async (listingId) => (await repository.load(`marketplace.listing-${listingId}`)).state,
+    loadOwnedListing: async ({ listingId, accountId }) => {
+      const { state, version } = await repository.load(`marketplace.listing-${listingId}`);
+      return state.listingId !== null && state.accountId === accountId ? { state, version } : null;
+    },
     reconcileInventoryCapacity,
     raiseListingFollowingStock,
     raiseListingsFollowingStock,
@@ -3568,3 +3616,9 @@ const decideUnfencedMarketplaceListing: typeof decideMarketplaceListing = (state
   );
   return decideMarketplaceListing(state, command);
 };
+
+/** Why a Listing command provably wrote nothing, or null when it may have been applied or may pass when sent again. */
+export function listingCommandRefusal(error: unknown): string | null {
+  const decision = classifyListingFailure(error);
+  return decision.outcome === "error" ? (decision.message ?? null) : null;
+}

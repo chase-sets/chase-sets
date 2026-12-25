@@ -129,6 +129,40 @@ describe("operations attention API", () => {
     ]);
   });
 
+  it("lists orders held past their payment deadline to operators who may look one up", async () => {
+    const order = {
+      order_id: "ord_1",
+      display_reference: "ORD-A1",
+      payment_deadline_at: "2026-07-13T12:00:00.000Z",
+    };
+    const listOrdersPastPaymentDeadline = vi.fn(async () => ({ items: [order], total: 1 as number | "unknown" }));
+    const services = createServices({ listOrdersPastPaymentDeadline });
+    vi.useFakeTimers({ now: new Date("2026-07-14T12:00:00.000Z"), toFake: ["Date"] });
+    try {
+      const response = await buildApp(services, ["support.platform.manage"]).request("/operations-attention");
+      await expect(response.json()).resolves.toMatchObject({
+        items: [{ id: "order-payment-overdue:ord_1", severity: "critical" }],
+        sources: [{ id: "order-payment-overdue", status: "available", itemCount: 1, total: 1 }],
+        degraded: false,
+      });
+      // The sweep gets fifteen minutes to settle an order before it is an operator's work.
+      expect(listOrdersPastPaymentDeadline).toHaveBeenCalledExactlyOnceWith({
+        deadlineBefore: "2026-07-14T11:45:00.000Z",
+        limit: 100,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    await buildApp(services, ["support.manage"]).request("/operations-attention");
+    expect(listOrdersPastPaymentDeadline).toHaveBeenCalledTimes(1);
+    // A host without Ordering has no orders to hold.
+    const withoutOrdering = await buildApp(createServices(), ["support.platform.manage"]).request(
+      "/operations-attention",
+    );
+    await expect(withoutOrdering.json()).resolves.toMatchObject({ sources: [], degraded: false });
+  });
+
   it("marks projection sources not-mounted when the host port is absent", async () => {
     const response = await buildApp(createServices(), ["projection-operations.view"]).request("/operations-attention");
     const body = await response.json();

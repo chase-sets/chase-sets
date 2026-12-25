@@ -49,6 +49,11 @@ CREATE TABLE IF NOT EXISTS collections_saved_list_lines (
 CREATE INDEX IF NOT EXISTS collections_saved_list_lines_list_order_idx
   ON collections_saved_list_lines (list_id, position, line_id);
 
+-- A line belongs to its List. The primary key stays on line_id while a release that
+-- writes by it can still run; a later migration makes this index the primary key.
+CREATE UNIQUE INDEX IF NOT EXISTS collections_saved_list_lines_list_line_key
+  ON collections_saved_list_lines (list_id, line_id);
+
 CREATE INDEX IF NOT EXISTS collections_saved_list_lines_catalog_item_idx
   ON collections_saved_list_lines (catalog_item_id, list_id);
 

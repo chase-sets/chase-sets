@@ -717,6 +717,8 @@
     "nothing": "Nothing here yet",
     "nothing_about": "This account has no active listings or reviews yet.",
     "no_listings_about": "This account isn’t selling anything right now.",
+    "first_listings": "First page",
+    "no_more_listings": "There are no more listings after this point.",
     "limit_customer": "Limit {count} per customer",
     "limit_day": "Limit {count} per day",
     "limit_order": "Limit {count} per order",
@@ -1058,8 +1060,6 @@
     "photos": "Photos",
     "photos_seen": "These are the photos buyers see.",
     "photos_none": "No photos yet.",
-    "catalog_picture": "This is the catalog's picture, not a photo of your item.",
-    "catalog_picture_alt": "Catalog picture of {title}",
     "photo_view": "A photo of the {view}",
     "added": "Added",
     "needed": "Needed",
@@ -1125,9 +1125,6 @@
   },
   "seller_listings": {
     "one_photo": "1 photo",
-    "photo_alt": "Your photo of {title}",
-    "catalog_picture": "Catalog picture",
-    "catalog_picture_alt": "Catalog picture of {title}, not a photo of your item",
     "one_fee_lock": "1 listing",
     "net_each": "You get {net} each",
     "net_note": "What you get is after the sales fee, before shipping and order protection.",
@@ -1405,7 +1402,9 @@
     "category_games_unread": "We couldn't load which game each category is in. Reload this page before you choose between categories with the same name."
   },
   "recommendations": {
-    "pages": "Recommendation pages"
+    "pages": "Recommendation pages",
+    "prices_needed": "Check the prices below, then choose again.",
+    "unconfirmed": "We couldn't confirm this one. Check your listing, then try again."
   },
   "health": {
     "intro": "See what a repricing policy does for your listings, then compare it with other pricing goals.",
@@ -2272,6 +2271,13 @@
     "refund_submitted": "We asked the carrier to refund this label.",
     "refund_refunded": "The carrier refunded this label.",
     "refund_rejected": "The carrier refused to refund this label.",
+    "unused_label_title": "A label this shipment didn’t use",
+    "unused_label_asking": "A label bought for this shipment was never used. We’ll ask the carrier to refund it.",
+    "unused_label_submitted": "A label bought for this shipment was never used. We asked the carrier to refund it.",
+    "unused_label_refunded": "A label bought for this shipment was never used. The carrier refunded it.",
+    "unused_label_rejected": "A label bought for this shipment was never used. The carrier refused to refund it.",
+    "unused_label_account_changed": "A label bought for this shipment was never used. We’ve changed postage accounts since, so we can’t follow up on a refund.",
+    "unused_label_cost": "You weren’t charged for it, and there’s nothing you need to do.",
     "buy": {
       "title": "Buy a label",
       "package": "Package size and weight",

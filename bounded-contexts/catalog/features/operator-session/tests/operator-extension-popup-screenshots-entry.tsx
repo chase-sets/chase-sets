@@ -48,6 +48,7 @@ createRoot(document.getElementById("root")!).render(
         lastOutcome: null,
         lastPushedAt: null,
         serverRevision: 0,
+        failures: [],
       })}
       setNameRequest={request}
       copyProbeReport={async () => undefined}

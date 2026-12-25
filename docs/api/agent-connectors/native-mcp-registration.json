@@ -3864,8 +3864,7 @@
       "idempotency_key": "not-applicable",
       "dry_run_supported": false,
       "expected_usage": [
-        "Use before listing price or publication changes.",
-        "catalog_picture is the catalog's reference picture of the item, never a photo of the seller's item. The seller's own photos are in evidence."
+        "Use before listing price or publication changes."
       ]
     },
     {
@@ -3910,8 +3909,7 @@
       "idempotency_key": "not-applicable",
       "dry_run_supported": false,
       "expected_usage": [
-        "Use before repricing, listing maintenance, or seller workflow recommendations.",
-        "catalog_picture is the catalog's reference picture of the item, never a photo of the seller's item. The seller's own photos are in evidence."
+        "Use before repricing, listing maintenance, or seller workflow recommendations."
       ]
     },
     {
@@ -7702,10 +7700,10 @@
           },
           "providerEvents": {
             "type": "array",
-            "description": "Provider tracking events.",
+            "description": "Carrier scans for a purchase, or postage provider events for a sale.",
             "items": {
               "type": "object",
-              "description": "Postage provider event.",
+              "description": "For a purchase, only status, status_detail (the carrier's status text) and occurred_at. A sale also has the provider's details.",
               "additionalProperties": true,
               "properties": {}
             }

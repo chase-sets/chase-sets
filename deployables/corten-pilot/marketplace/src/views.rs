@@ -114,7 +114,7 @@ mod unlisted_stock_page;
 
 pub use account_frame::{AccountHeader, to_account};
 pub use account_home_page::AccountHomePage;
-pub use account_page::{AccountPage, FeedbackId, ReviewId, account_live_parts};
+pub use account_page::{AccountListingsId, AccountPage, FeedbackId, ReviewId, account_live_parts};
 pub use address_page::AddressPage;
 pub use agents_page::{AgentConsentPage, AgentPage, AgentsPage};
 pub use batch_documents_page::{BatchDocumentsPage, LabelRowId};
@@ -235,6 +235,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::input::Input,
     platform::ui::input_group::InputGroup,
     platform::search::SearchBox,
+    platform::unit_box::UnitBox,
     Surface,
     MarketNav,
     market_nav::header::COMPONENT,

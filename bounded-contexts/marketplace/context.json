@@ -263,20 +263,6 @@
       "projectionHandlerSetNames": ["marketplace-catalog-item-projection"]
     },
     {
-      "sourceContextName": "catalog",
-      "projectionName": "marketplace-catalog-picture-projection",
-      "subscriptionVersion": 1,
-      "filterToEventTypes": true,
-      "eventTypes": [
-        "catalog.catalog-item.image-fallback-cleared",
-        "catalog.catalog-item.image-fallback-set",
-        "catalog.catalog-item.image-urls-set",
-        "catalog.catalog-item.product-asset-sets-set"
-      ],
-      "order": 12,
-      "projectionHandlerSetNames": ["marketplace-catalog-picture-projection"]
-    },
-    {
       "sourceContextName": "identity",
       "projectionName": "marketplace-identity-account-projection",
       "subscriptionVersion": 1,
@@ -648,13 +634,6 @@
       ],
       "requiredDuringBootstrap": true,
       "resetStrategy": "replay-only"
-    },
-    {
-      "projectionName": "marketplace-catalog-picture-projection",
-      "sourceContextNames": ["catalog"],
-      "ownedTables": ["marketplace_catalog_item_pictures"],
-      "requiredDuringBootstrap": false,
-      "resetStrategy": "truncate-owned-tables"
     },
     {
       "projectionName": "marketplace-identity-account-projection",
