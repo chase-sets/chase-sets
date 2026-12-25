@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { isTransientProjectionError } from "@chase-sets/event-core/projector";
+import { PaymentsDomainError } from "../../../../support/runtime-support/common";
 import { buildPaymentsOrderCancellationRefundEffectHandlers } from "./order-cancellation-refund-effect-projection";
 
 const paymentRow = {
@@ -572,6 +574,115 @@ describe("payments order cancellation refund effect projection", () => {
     expect(
       db.query.mock.calls.some(([sql]) => String(sql).includes("UPDATE payments_order_cancellation_refund_effects")),
     ).toBe(false);
+  });
+
+  it("asks to be delivered again when the payment is not ready for a refund yet", async () => {
+    const notReady = new PaymentsDomainError("Payment is not captured yet.", "refund_payment_not_ready");
+    const issueRefund = vi.fn(async () => {
+      throw notReady;
+    });
+    const db = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes("FROM payments_payment_pages")) {
+          return { rows: [paymentRow] };
+        }
+        if (sql.includes("WHERE order_id = ANY($1)")) {
+          return { rows: [{ order_id: "ord_1", total_amount: "10.00", status: "cancelled" }] };
+        }
+        if (sql.includes("FROM payments_order_inputs")) {
+          return { rows: [{ order_id: "ord_1", total_amount: "10.00" }] };
+        }
+        if (sql.includes("INSERT INTO payments_order_cancellation_refund_effects")) {
+          return { rowCount: 1, rows: [{ order_id: "ord_1", refund_id: "rfd_claimed" }] };
+        }
+        return { rows: [] };
+      }),
+    };
+    const handlers = buildPaymentsOrderCancellationRefundEffectHandlers(db as never, { issueRefund } as never);
+
+    const failure = await Promise.resolve(handlers["ordering.order.cancelled"]?.(cancellationEvent())).then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+    expect(isTransientProjectionError(failure)).toBe(true);
+    expect((failure as Error).cause).toBe(notReady);
+  });
+
+  it("does not ask for redelivery when the refund is invalid", async () => {
+    const issueRefund = vi.fn(async () => {
+      throw new PaymentsDomainError("Only captured payments can be refunded.");
+    });
+    const db = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes("FROM payments_payment_pages")) {
+          return { rows: [paymentRow] };
+        }
+        if (sql.includes("WHERE order_id = ANY($1)")) {
+          return { rows: [{ order_id: "ord_1", total_amount: "10.00", status: "cancelled" }] };
+        }
+        if (sql.includes("FROM payments_order_inputs")) {
+          return { rows: [{ order_id: "ord_1", total_amount: "10.00" }] };
+        }
+        if (sql.includes("INSERT INTO payments_order_cancellation_refund_effects")) {
+          return { rowCount: 1, rows: [{ order_id: "ord_1", refund_id: "rfd_claimed" }] };
+        }
+        return { rows: [] };
+      }),
+    };
+    const handlers = buildPaymentsOrderCancellationRefundEffectHandlers(db as never, { issueRefund } as never);
+
+    const failure = await Promise.resolve(handlers["ordering.order.cancelled"]?.(cancellationEvent())).then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+    expect(failure).toBeInstanceOf(PaymentsDomainError);
+    expect(isTransientProjectionError(failure)).toBe(false);
+  });
+
+  it("leaves a parked refund for an operator instead of failing the event", async () => {
+    const issueRefund = vi.fn(async () => ({
+      outcome: "parked",
+      refundId: "rfd_claimed",
+      version: 2,
+      amount: "9.50",
+      reason: "Refund rfd_claimed is parked until an operator resumes it.",
+    }));
+    const db = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes("FROM payments_payment_pages")) {
+          return { rows: [paymentRow] };
+        }
+        if (sql.includes("WHERE order_id = ANY($1)")) {
+          return { rows: [{ order_id: "ord_1", total_amount: "10.00", status: "cancelled" }] };
+        }
+        if (sql.includes("FROM payments_order_inputs")) {
+          return { rows: [{ order_id: "ord_1", total_amount: "10.00" }] };
+        }
+        if (sql.includes("INSERT INTO payments_order_cancellation_refund_effects")) {
+          return { rowCount: 1, rows: [{ order_id: "ord_1", refund_id: "rfd_claimed" }] };
+        }
+        return { rows: [] };
+      }),
+    };
+    const handlers = buildPaymentsOrderCancellationRefundEffectHandlers(db as never, { issueRefund } as never);
+
+    await expect(handlers["ordering.order.cancelled"]?.(cancellationEvent())).resolves.toBeUndefined();
+
+    const updates = db.query.mock.calls.filter(([sql]) =>
+      String(sql).includes("UPDATE payments_order_cancellation_refund_effects"),
+    );
+    expect(updates).toHaveLength(1);
+    const [sql, values] = updates[0] as unknown as [string, readonly unknown[]];
+    expect(sql).toContain("SET status = 'manual-review'");
+    expect(sql).toContain("AND status = 'processing'");
+    expect(values.slice(0, 4)).toEqual([
+      "ord_1",
+      "rfd_claimed",
+      "9.50",
+      "Refund rfd_claimed is parked until an operator resumes it.",
+    ]);
   });
 
   it("skips the cancellation refund when the order has no remaining refundable amount", async () => {

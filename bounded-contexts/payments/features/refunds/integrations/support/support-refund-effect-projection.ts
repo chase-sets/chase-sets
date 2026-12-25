@@ -7,6 +7,7 @@ import type { RefundId } from "../../../../support/runtime-support/common";
 import type { RefundServices } from "../../api/runtime";
 import type { RefundCausationInput } from "../../domain/causation";
 import { refundIdForRemedy, refundIdForSupportRequest } from "../../domain/causation";
+import { reserveRefundForEffect } from "../refund-effect-retry";
 import { getCapturedPaymentByOrderId, getOrderPaymentInput } from "../../../payments/read-model/queries";
 import {
   moneyToCents,
@@ -288,18 +289,21 @@ async function issueClaimedRefund(
   }>,
 ) {
   // A refund that cannot be reserved fails this event as a whole, so nothing half-recorded is
-  // left behind and the failure is retried or surfaced by the projection runner.
-  const result = await refunds.issueRefund(
-    {
-      refundId: params.refundId,
-      paymentId: params.paymentId as PaymentId,
-      orderIds: [params.orderId],
-      amount: params.amount,
-      reason: params.reason,
-      causation: params.causation ?? null,
-      capToRemainingRefundable: params.capToRemainingRefundable ?? false,
-    },
-    params.context,
+  // left behind. A payment that is not ready yet is delivered again; any other refusal stops the
+  // request's events until an operator has looked at it.
+  const result = await reserveRefundForEffect(() =>
+    refunds.issueRefund(
+      {
+        refundId: params.refundId,
+        paymentId: params.paymentId as PaymentId,
+        orderIds: [params.orderId],
+        amount: params.amount,
+        reason: params.reason,
+        causation: params.causation ?? null,
+        capToRemainingRefundable: params.capToRemainingRefundable ?? false,
+      },
+      params.context,
+    ),
   );
 
   if (result.outcome === "not-refundable") {
@@ -311,6 +315,30 @@ async function issueClaimedRefund(
        WHERE support_request_id = $1
          AND status = 'processing'`,
       [params.supportRequestId, result.reason, new Date().toISOString()],
+    );
+    return;
+  }
+
+  if (result.outcome === "parked") {
+    // The refund waits for an operator to resume it. Later events of the request still go through.
+    await db.query(
+      `UPDATE payments_support_refund_effects
+       SET status = 'manual-review',
+           payment_id = $2,
+           refund_id = $3,
+           requested_amount = $4,
+           failure_message = $5,
+           updated_at = $6
+       WHERE support_request_id = $1
+         AND status = 'processing'`,
+      [
+        params.supportRequestId,
+        params.paymentId,
+        result.refundId,
+        result.amount,
+        result.reason,
+        new Date().toISOString(),
+      ],
     );
     return;
   }

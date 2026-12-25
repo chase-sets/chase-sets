@@ -285,6 +285,22 @@ export type CreatedProcessorRefund = Readonly<{
   processorStatus: string;
 }>;
 
+export type ProcessorPaymentRefundsInput = Readonly<{
+  refundId: string;
+  paymentId: ProcessorPaymentId;
+  processorPaymentReference: string;
+}>;
+/**
+ * What the processor holds for one refund request and for the payment it belongs to. Refunds the
+ * processor failed or cancelled are left out of both.
+ */
+export type ProcessorPaymentRefunds = Readonly<{
+  /** Refunds carrying this refund request's id. */
+  refunds: readonly Readonly<{ processorRefundReference: string; amount: string; processorStatus: string }>[];
+  /** Everything refunded or being refunded on the payment, whoever asked for it. */
+  refundedAmount: string;
+}>;
+
 export type ProcessorRefundLookupInput = Readonly<{
   fundingId: TypedUlid<"wfp">;
   refundId: string;
@@ -423,6 +439,8 @@ export interface PaymentProcessorGateway {
     paymentId: ProcessorPaymentId,
   ): Promise<ProcessorPaymentReconciliationResult | null>;
   createRefund(input: CreateProcessorRefundInput): Promise<CreatedProcessorRefund>;
+  /** Null when the processor's answer does not settle what it holds. */
+  retrievePaymentRefunds?(input: ProcessorPaymentRefundsInput): Promise<ProcessorPaymentRefunds | null>;
   retrieveWalletFundingRefund?(input: ProcessorRefundLookupInput): Promise<ProcessorRefundResult | null>;
   submitDisputeEvidence?(input: SubmitProcessorDisputeEvidenceInput): Promise<SubmittedProcessorDisputeEvidence>;
   parseWebhook(

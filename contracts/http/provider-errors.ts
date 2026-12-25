@@ -12,9 +12,16 @@ export class ProviderAdapterError extends Error {
     public readonly category: ProviderFailureCategory,
     message: string,
     public readonly providerStatus?: number,
+    /** The provider's own machine-readable reason, when it gave one. */
+    public readonly providerCode?: string,
   ) {
     super(message);
     this.name = "ProviderAdapterError";
+  }
+
+  /** Builds the error for an answer that refuses this request for good; see {@link ProviderDefinitiveRefusalError}. */
+  public static definitiveRefusal(message: string, providerStatus: number, providerCode: string): ProviderAdapterError {
+    return new ProviderDefinitiveRefusalError(message, providerStatus, providerCode);
   }
 }
 
@@ -28,6 +35,17 @@ export class ProviderTimeoutError extends ProviderAdapterError {
 
   public constructor(timeoutMs: number) {
     super("provider_unavailable", `The provider did not answer within ${timeoutMs / 1000} seconds.`);
+  }
+}
+
+/**
+ * The provider answered that it will never carry out this request as sent, for a reason about the
+ * request itself. A fault of access, rate or availability is never one of these, because the same
+ * request could still succeed later.
+ */
+export class ProviderDefinitiveRefusalError extends ProviderAdapterError {
+  public constructor(message: string, providerStatus: number, providerCode: string) {
+    super("provider_declined", message, providerStatus, providerCode);
   }
 }
 

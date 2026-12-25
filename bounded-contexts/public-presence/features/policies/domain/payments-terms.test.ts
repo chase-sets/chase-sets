@@ -220,7 +220,7 @@ describe("payments terms artifact", () => {
     );
     const refs = section?.reviewManifest.productTruthRefs.join(" ") ?? "";
     expect(refs).not.toContain("runtime.ts:495-513");
-    expect(refs).toContain("runtime.ts:2663-2708");
+    expect(refs).toContain("runtime.ts:2679-2724");
   });
 
   it("distinguishes Order creation, payment requests and recorded capture without promising statement display", () => {

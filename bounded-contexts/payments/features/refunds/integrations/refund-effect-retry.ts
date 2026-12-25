@@ -1,11 +1,6 @@
+import { createTransientProjectionError } from "@chase-sets/event-core/projector";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-
-/**
- * How many times a reserved refund is submitted to the payment processor before it is parked
- * for an operator. Bounds automatic retries of a refund that keeps failing, while still
- * surviving a processor outage that recovers within the window.
- */
-export const MAX_REFUND_EFFECT_ATTEMPTS = 24;
+import { PaymentsDomainError } from "../../../support/runtime-support/common";
 
 const refundEffectTables = ["payments_order_cancellation_refund_effects", "payments_support_refund_effects"] as const;
 
@@ -27,6 +22,29 @@ export async function recordRefundEffectSubmitted(
        WHERE order_id = $1
          AND refund_id = $2
          AND status = 'processing'`,
+      [effect.orderId, effect.refundId, effect.amount, effect.now],
+    );
+  }
+}
+
+/**
+ * Marks the effect waiting on this refund as handed to the payment processor once the processor is
+ * known to hold the refund, whether the effect was still in progress or parked for an operator.
+ */
+export async function recordRefundEffectAtProcessor(
+  db: PgQueryable,
+  effect: RefundEffectReference & Readonly<{ amount: string; now: string }>,
+): Promise<void> {
+  for (const table of refundEffectTables) {
+    await db.query(
+      `UPDATE ${table}
+       SET requested_amount = $3,
+           status = 'refund-requested',
+           failure_message = NULL,
+           updated_at = $4
+       WHERE order_id = $1
+         AND refund_id = $2
+         AND status IN ('processing', 'manual-review')`,
       [effect.orderId, effect.refundId, effect.amount, effect.now],
     );
   }
@@ -61,7 +79,7 @@ export async function recordRefundEffectAttemptFailed(
   return attempts;
 }
 
-/** Parks the effect waiting on this refund for an operator. A parked effect is never submitted or claimed again. */
+/** Parks the effect waiting on this refund for an operator. A parked effect is not submitted or claimed until it is resumed. */
 export async function parkRefundEffect(
   db: PgQueryable,
   effect: RefundEffectReference & Readonly<{ failureMessage: string; now: string }>,
@@ -77,5 +95,42 @@ export async function parkRefundEffect(
          AND status = 'processing'`,
       [effect.orderId, effect.refundId, effect.failureMessage, effect.now],
     );
+  }
+}
+
+/** Puts the parked effect waiting on this refund back in progress when an operator resumes the refund. */
+export async function resumeParkedRefundEffect(
+  db: PgQueryable,
+  effect: RefundEffectReference & Readonly<{ now: string }>,
+): Promise<void> {
+  for (const table of refundEffectTables) {
+    await db.query(
+      `UPDATE ${table}
+       SET status = 'processing',
+           failure_message = NULL,
+           updated_at = $3
+       WHERE order_id = $1
+         AND refund_id = $2
+         AND status = 'manual-review'`,
+      [effect.orderId, effect.refundId, effect.now],
+    );
+  }
+}
+
+/** The code of a refund reservation that came before its payment could take one; the same request succeeds later. */
+export const REFUND_PAYMENT_NOT_READY = "refund_payment_not_ready";
+
+/**
+ * Reserves a refund for an effect projection. A payment that is not recorded or captured yet asks
+ * for the event to be delivered again; every other refusal is final for the event as it stands.
+ */
+export async function reserveRefundForEffect<T>(reserve: () => Promise<T>): Promise<T> {
+  try {
+    return await reserve();
+  } catch (error) {
+    if (error instanceof PaymentsDomainError && error.code === REFUND_PAYMENT_NOT_READY) {
+      throw createTransientProjectionError(error.message, { cause: error });
+    }
+    throw error;
   }
 }

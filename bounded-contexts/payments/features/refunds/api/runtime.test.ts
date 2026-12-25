@@ -9,8 +9,13 @@ import type {
 } from "@chase-sets/event-core/storage";
 import { ZERO_GLOBAL_POSITION, type StoredEvent } from "@chase-sets/event-core/storage";
 import type { JsonObject } from "@chase-sets/primitives/json";
-import { ProviderAdapterError, ProviderTimeoutError } from "@chase-sets/http/provider-errors";
-import { MAX_REFUND_EFFECT_ATTEMPTS } from "../integrations/refund-effect-retry";
+import {
+  ProviderAdapterError,
+  ProviderDefinitiveRefusalError,
+  ProviderTimeoutError,
+} from "@chase-sets/http/provider-errors";
+import type { ProcessorPaymentRefunds } from "@chase-sets/payment-processing";
+import { PaymentsDomainError } from "../../../support/runtime-support/common";
 import { createRefundRuntime as createRuntime, refundAggregate, submitRefundEffectOperation } from "./runtime";
 
 function createRefundRuntime(deps: Omit<Parameters<typeof createRuntime>[0], "runPaymentTransaction" | "handlers">) {
@@ -295,6 +300,7 @@ type OperationRow = {
   created_at: string;
   updated_at: string;
   completed_at: string | null;
+  creation_protocol: string | null;
 };
 
 type EffectRow = {
@@ -307,9 +313,14 @@ type EffectRow = {
   failure_message: string | null;
 };
 
-/** Keeps the provider operations and refund effect rows the refund runtime writes, and answers every other read with the captured payment. */
-function createRefundDb(effects: EffectRow[] = []) {
+/**
+ * Keeps the provider operations, refund effect rows, work claims and reconciliation runs the refund
+ * runtime writes, and answers every other read with the payment.
+ */
+function createRefundDb(effects: EffectRow[] = [], options: { payment?: () => Record<string, unknown> | null } = {}) {
   const operations = new Map<string, OperationRow>();
+  const delays: string[] = [];
+  const runs: Array<{ kind: string; summary: Record<string, unknown> }> = [];
   const query = vi.fn(async (sql: string, params: readonly unknown[] = []) => {
     if (sql.includes("INSERT INTO payments_provider_operations")) {
       const key = String(params[0]);
@@ -328,8 +339,17 @@ function createRefundDb(effects: EffectRow[] = []) {
           created_at: now,
           updated_at: now,
           completed_at: null,
+          creation_protocol: (params[6] as string | null | undefined) ?? null,
         });
       }
+      return { rows: [] };
+    }
+    if (sql.includes("INSERT INTO payments_reconciliation_runs")) {
+      runs.push({ kind: String(params[1]), summary: JSON.parse(String(params[5])) });
+      return { rows: [] };
+    }
+    if (sql.includes("UPDATE payments_work_claims")) {
+      if (sql.includes("power(2")) delays.push(String(params[0]));
       return { rows: [] };
     }
     if (sql.includes("SELECT status FROM payments_provider_operations")) {
@@ -342,28 +362,51 @@ function createRefundDb(effects: EffectRow[] = []) {
     }
     if (sql.includes("UPDATE payments_provider_operations")) {
       const operation = operations.get(String(params[0]));
-      if (operation && sql.includes("status = 'succeeded'")) {
-        operation.status = "succeeded";
-        operation.provider_object_reference = String(params[1]);
-      } else if (operation?.status === "pending") {
+      if (!operation) return { rows: [] };
+      if (sql.includes("SET status = 'pending'")) {
+        if (operation.status !== "failed") return { rows: [] };
+        operation.status = "pending";
+        operation.idempotency_key = String(params[1]);
+        operation.error_message = null;
+        return { rows: [{ operation_key: operation.operation_key }] };
+      }
+      if (sql.includes("SET status = 'succeeded'")) {
+        if (operation.status === "pending" || sql.includes("status IN ('pending', 'failed')")) {
+          operation.status = "succeeded";
+          operation.provider_object_reference = String(params[1]);
+          operation.error_message = null;
+        }
+      } else if (sql.includes("SET status = 'failed'") && operation.status === "pending") {
         operation.status = "failed";
         operation.error_message = String(params[1]);
       }
       return { rows: [] };
     }
+    if (sql.includes("FROM payments_provider_operations")) {
+      const operation = operations.get(String(params[0]));
+      return { rows: operation?.operation_kind === "refund-effect" ? [{ ...operation }] : [] };
+    }
     const effectTable = /UPDATE (payments_(?:order_cancellation|support)_refund_effects)/.exec(sql)?.[1];
     if (effectTable) {
+      const from = sql.includes("SET status = 'processing'")
+        ? ["manual-review"]
+        : sql.includes("status IN ('processing', 'manual-review')")
+          ? ["processing", "manual-review"]
+          : ["processing"];
       const rows = effects.filter(
         (effect) =>
           effect.table === effectTable &&
           effect.order_id === params[0] &&
           effect.refund_id === params[1] &&
-          effect.status === "processing",
+          from.includes(effect.status),
       );
       for (const row of rows) {
         if (sql.includes("attempts = attempts + 1")) {
           row.attempts += 1;
           row.failure_message = String(params[2]);
+        } else if (sql.includes("SET status = 'processing'")) {
+          row.status = "processing";
+          row.failure_message = null;
         } else if (sql.includes("status = 'refund-requested'")) {
           row.status = "refund-requested";
           row.requested_amount = String(params[2]);
@@ -375,9 +418,10 @@ function createRefundDb(effects: EffectRow[] = []) {
       }
       return { rows: sql.includes("RETURNING attempts") ? rows.map((row) => ({ attempts: row.attempts })) : [] };
     }
-    return { rows: [capturedPaymentRowFresh()] };
+    const payment = options.payment ? options.payment() : capturedPaymentRowFresh();
+    return { rows: payment ? [payment] : [] };
   });
-  return { db: { query } as never, operations, effects };
+  return { db: { query } as never, operations, effects, delays, runs };
 }
 
 function refundParams(refundId: string, amount = "10.00") {
@@ -574,37 +618,50 @@ describe("refund runtime money safety", () => {
   });
 });
 
-describe("refund reservation durability", () => {
-  function runtime(options: { effects?: EffectRow[]; defer?: boolean } = {}) {
-    const createRefund = vi.fn(
-      async (_input: { refundId: string; amount: string; idempotencyKey?: string }) => created,
-    );
-    const eventStore = createInMemoryEventStore(capturedPaymentEvents());
-    const { db, operations, effects } = createRefundDb(options.effects);
-    const deps = { eventStore, db, processorGateway: { createRefund } as never };
-    const deferred: Array<(retrying: boolean) => Promise<void>> = [];
-    const services = createRefundRuntime({
-      ...deps,
-      checkpointStore: createCheckpointStore(),
-      ...(options.defer
-        ? {
-            pool: {
-              deferUntilBackendReleased: (_key: string, work: (retrying: boolean) => Promise<void>) => {
-                deferred.push(work);
-                return true;
-              },
+function durabilityRuntime(
+  options: { effects?: EffectRow[]; defer?: boolean; payment?: () => Record<string, unknown> | null } = {},
+) {
+  const createRefund = vi.fn(async (_input: { refundId: string; amount: string; idempotencyKey?: string }) => created);
+  const retrievePaymentRefunds = vi.fn(async (): Promise<ProcessorPaymentRefunds | null> => null);
+  const eventStore = createInMemoryEventStore(capturedPaymentEvents());
+  const { db, operations, effects, delays, runs } = createRefundDb(options.effects, { payment: options.payment });
+  const deps = { eventStore, db, processorGateway: { createRefund, retrievePaymentRefunds } as never };
+  const deferred: Array<(retrying: boolean) => Promise<void>> = [];
+  const services = createRefundRuntime({
+    ...deps,
+    checkpointStore: createCheckpointStore(),
+    ...(options.defer
+      ? {
+          pool: {
+            deferUntilBackendReleased: (_key: string, work: (retrying: boolean) => Promise<void>) => {
+              deferred.push(work);
+              return true;
             },
-          }
-        : {}),
-    });
-    const submit = (refundId: string) =>
-      submitRefundEffectOperation(deps, operations.get(`payments:refund:${refundId}`)!, refundContext);
-    const refundEvents = async (refundId: string) =>
-      (await eventStore.readStream({ streamId: `payments.refund-${refundId}` as never })).map(
-        (event) => event.eventType,
-      );
-    return { createRefund, eventStore, operations, effects, deferred, services, submit, refundEvents };
-  }
+          },
+        }
+      : {}),
+  });
+  const submit = (refundId: string) =>
+    submitRefundEffectOperation(deps, operations.get(`payments:refund:${refundId}`)!, refundContext);
+  const refundEvents = async (refundId: string) =>
+    (await eventStore.readStream({ streamId: `payments.refund-${refundId}` as never })).map((event) => event.eventType);
+  return {
+    createRefund,
+    retrievePaymentRefunds,
+    eventStore,
+    operations,
+    effects,
+    delays,
+    runs,
+    deferred,
+    services,
+    submit,
+    refundEvents,
+  };
+}
+
+describe("refund reservation durability", () => {
+  const runtime = durabilityRuntime;
 
   it("calls the processor only after the transaction that reserved the refund has ended", async () => {
     const { createRefund, operations, deferred, services } = runtime({ defer: true });
@@ -688,57 +745,89 @@ describe("refund reservation durability", () => {
     expect(state.amount).toBe("10.00");
   });
 
-  it("counts every submission that did not complete and parks the refund at the limit", async () => {
-    const { createRefund, operations, effects, services, submit, refundEvents } = runtime({
-      effects: [processingEffect("rfd_parked")],
+  it("keeps submitting a refund the processor has not answered, later each time, without ending it", async () => {
+    const { createRefund, operations, effects, delays, services, submit, refundEvents } = runtime({
+      effects: [processingEffect("rfd_unanswered")],
       defer: true,
     });
     createRefund.mockRejectedValue(new ProviderTimeoutError(10_000));
-    await services.issueRefund(refundParams("rfd_parked"), refundContext);
+    await services.issueRefund(refundParams("rfd_unanswered"), refundContext);
 
-    for (let attempt = 1; attempt < MAX_REFUND_EFFECT_ATTEMPTS; attempt += 1) {
-      await expect(submit("rfd_parked")).rejects.toBeInstanceOf(ProviderTimeoutError);
+    for (let attempt = 1; attempt <= 40; attempt += 1) {
+      await expect(submit("rfd_unanswered")).rejects.toBeInstanceOf(ProviderTimeoutError);
       expect(effects[0]).toMatchObject({ status: "processing", attempts: attempt });
-      expect(operations.get("payments:refund:rfd_parked")?.status).toBe("pending");
+      expect(operations.get("payments:refund:rfd_unanswered")?.status).toBe("pending");
     }
-    const reason = await submit("rfd_parked");
 
-    expect(reason).toMatch(/^Refund rfd_parked was not completed after 24 attempts and needs manual review: /);
-    expect(effects[0]).toMatchObject({ status: "manual-review", attempts: MAX_REFUND_EFFECT_ATTEMPTS });
-    expect(effects[0]!.failure_message).toBe(reason);
-    expect(operations.get("payments:refund:rfd_parked")).toMatchObject({ status: "failed", error_message: reason });
-    expect(createRefund).toHaveBeenCalledTimes(MAX_REFUND_EFFECT_ATTEMPTS);
+    // Every submission that did not complete put the next one off.
+    expect(delays).toEqual(Array.from({ length: 40 }, () => "payments:refund:rfd_unanswered"));
+    expect(createRefund).toHaveBeenCalledTimes(40);
     for (const [input] of createRefund.mock.calls) {
-      expect(input).toMatchObject({ amount: "10.00", idempotencyKey: "payments:refund:rfd_parked" });
+      expect(input).toMatchObject({ amount: "10.00", idempotencyKey: "payments:refund:rfd_unanswered" });
     }
-    // The outcome is unknown, so the refund is not recorded as failed: the processor may still report it.
-    expect(await refundEvents("rfd_parked")).toEqual(["payments.refund-requested"]);
-
-    // A parked refund is never submitted again, and a later delivery fails loudly instead of passing silently.
-    await expect(services.issueRefund(refundParams("rfd_parked"), refundContext)).rejects.toThrow(
-      "Refund rfd_parked was not completed and needs manual review.",
-    );
-    expect(createRefund).toHaveBeenCalledTimes(MAX_REFUND_EFFECT_ATTEMPTS);
+    expect(await refundEvents("rfd_unanswered")).toEqual(["payments.refund-requested"]);
   });
 
-  it("records the refund as failed when the processor still refuses it at the limit", async () => {
-    const effect = { ...processingEffect("rfd_refused"), attempts: MAX_REFUND_EFFECT_ATTEMPTS - 1 };
-    const { createRefund, operations, effects, services, submit, refundEvents } = runtime({
-      effects: [effect],
+  it.each([
+    ["an authentication fault", new ProviderAdapterError("authentication", "Invalid API key.", 401)],
+    ["a permission fault", new ProviderAdapterError("authentication", "Not permitted.", 403)],
+    ["a rate limit", new ProviderAdapterError("provider_unavailable", "Too many requests.", 429)],
+    ["a server error", new ProviderAdapterError("provider_unavailable", "Try again.", 500)],
+    ["an outage", new ProviderAdapterError("provider_unavailable", "Unavailable.", 503)],
+    ["a refusal that is not about this refund", new ProviderAdapterError("configuration", "Bad request.", 400)],
+  ])("keeps a refund in progress through %s", async (_case, failure) => {
+    const { createRefund, operations, effects, delays, services, submit, refundEvents } = runtime({
+      effects: [processingEffect("rfd_fault")],
       defer: true,
     });
-    createRefund.mockRejectedValue(new ProviderAdapterError("provider_declined", "Refused.", 400));
-    await services.issueRefund(refundParams("rfd_refused"), refundContext);
+    createRefund.mockRejectedValue(failure);
+    await services.issueRefund(refundParams("rfd_fault"), refundContext);
 
-    await expect(submit("rfd_refused")).resolves.toMatch(/needs manual review: Refused\.$/);
+    for (let attempt = 1; attempt <= 30; attempt += 1) {
+      await expect(submit("rfd_fault")).rejects.toBe(failure);
+    }
 
-    expect(effects[0]).toMatchObject({ status: "manual-review", attempts: MAX_REFUND_EFFECT_ATTEMPTS });
-    expect(operations.get("payments:refund:rfd_refused")?.status).toBe("failed");
-    expect(await refundEvents("rfd_refused")).toEqual(["payments.refund-requested", "payments.refund-failed"]);
+    expect(effects[0]).toMatchObject({ status: "processing", attempts: 30 });
+    expect(operations.get("payments:refund:rfd_fault")?.status).toBe("pending");
+    expect(delays).toHaveLength(30);
+    expect(await refundEvents("rfd_fault")).toEqual(["payments.refund-requested"]);
   });
 
-  it("parks a refund that is too old to repeat safely without calling the processor", async () => {
-    const { createRefund, operations, effects, services, submit } = runtime({
+  it("ends a refund as failed only when the processor refuses that refund for good, and parks it", async () => {
+    const { createRefund, eventStore, operations, effects, delays, services, submit, refundEvents } = runtime({
+      effects: [processingEffect("rfd_refused")],
+      defer: true,
+    });
+    createRefund.mockRejectedValue(
+      new ProviderDefinitiveRefusalError("Charge has already been refunded.", 400, "charge_already_refunded"),
+    );
+    await services.issueRefund(refundParams("rfd_refused"), refundContext);
+
+    const reason = await submit("rfd_refused");
+
+    expect(reason).toBe(
+      "Refund rfd_refused was refused by the payment processor and needs manual review: Charge has already been refunded.",
+    );
+    expect(effects[0]).toMatchObject({ status: "manual-review", attempts: 1, failure_message: reason });
+    expect(operations.get("payments:refund:rfd_refused")).toMatchObject({ status: "failed", error_message: reason });
+    expect(delays).toEqual([]);
+    expect(await refundEvents("rfd_refused")).toEqual(["payments.refund-requested", "payments.refund-failed"]);
+    const { state } = await refundAggregate(eventStore).repository.load("payments.refund-rfd_refused");
+    expect(state).toMatchObject({ status: "failed", failureCode: "charge_already_refunded", amount: "10.00" });
+
+    // A later delivery reports the parked refund and sends nothing.
+    await expect(services.issueRefund(refundParams("rfd_refused"), refundContext)).resolves.toEqual({
+      outcome: "parked",
+      refundId: "rfd_refused",
+      version: 2,
+      amount: "10.00",
+      reason: "Refund rfd_refused is parked until an operator resumes it.",
+    });
+    expect(createRefund).toHaveBeenCalledTimes(1);
+  });
+
+  it("parks a refund that is too old to repeat safely without calling the processor or recording a failure", async () => {
+    const { createRefund, operations, effects, services, submit, refundEvents } = runtime({
       effects: [processingEffect("rfd_stale")],
       defer: true,
     });
@@ -750,6 +839,24 @@ describe("refund reservation durability", () => {
     expect(createRefund).not.toHaveBeenCalled();
     expect(effects[0]).toMatchObject({ status: "manual-review" });
     expect(operations.get("payments:refund:rfd_stale")?.status).toBe("failed");
+    // The outcome is unknown, so the refund is not recorded as failed and nobody is told it failed.
+    expect(await refundEvents("rfd_stale")).toEqual(["payments.refund-requested"]);
+    await expect(services.issueRefund(refundParams("rfd_stale"), refundContext)).resolves.toMatchObject({
+      outcome: "parked",
+      amount: "10.00",
+    });
+    expect(createRefund).not.toHaveBeenCalled();
+  });
+
+  it("records refund operations so that only a release that submits them can select them", async () => {
+    const { operations, services } = runtime({ defer: true });
+
+    await services.issueRefund(refundParams("rfd_protocol"), refundContext);
+
+    expect(operations.get("payments:refund:rfd_protocol")).toMatchObject({
+      operation_kind: "refund-effect",
+      creation_protocol: "reserve-before-send",
+    });
   });
 
   it("completes a refund the processor already reported without sending it again", async () => {
@@ -822,5 +929,372 @@ describe("refund reservation durability", () => {
       ["payments:refund:rfd_partial", "6.00"],
       ["payments:refund:rfd_rest", "4.00"],
     ]);
+  });
+});
+
+describe("resuming a parked refund", () => {
+  const operator = {
+    tenantId: "tnt_test" as never,
+    audit: { performedByUserId: "usr_operator" as never, forAccountId: "acc_platform" as never },
+  };
+  const nothingAtProcessor = { refunds: [], refundedAmount: "0.00" } as const;
+
+  async function refused(refundId: string) {
+    const harness = durabilityRuntime({ effects: [processingEffect(refundId)], defer: true });
+    harness.createRefund.mockRejectedValueOnce(
+      new ProviderDefinitiveRefusalError("This charge is disputed.", 400, "charge_disputed"),
+    );
+    await harness.services.issueRefund(refundParams(refundId), refundContext);
+    await harness.submit(refundId);
+    expect(harness.operations.get(`payments:refund:${refundId}`)?.status).toBe("failed");
+    return harness;
+  }
+
+  async function unanswered(refundId: string) {
+    const harness = durabilityRuntime({ effects: [processingEffect(refundId)], defer: true });
+    await harness.services.issueRefund(refundParams(refundId), refundContext);
+    harness.operations.get(`payments:refund:${refundId}`)!.created_at = new Date(
+      Date.now() - 24 * 60 * 60 * 1000,
+    ).toISOString();
+    await harness.submit(refundId);
+    expect(harness.operations.get(`payments:refund:${refundId}`)?.status).toBe("failed");
+    return harness;
+  }
+
+  it("sends a refused refund again for the same amount under a new recorded key once the processor confirms it holds none", async () => {
+    const { createRefund, retrievePaymentRefunds, operations, effects, runs, services, submit, refundEvents } =
+      await refused("rfd_resume");
+    retrievePaymentRefunds.mockResolvedValue(nothingAtProcessor);
+
+    const result = await services.resumeParkedRefund("rfd_resume", operator);
+
+    const operation = operations.get("payments:refund:rfd_resume")!;
+    expect(operation).toMatchObject({ status: "pending", error_message: null });
+    expect(operation.idempotency_key).toMatch(/^payments:refund:rfd_resume:resumed:\d+$/);
+    expect(result).toEqual({
+      outcome: "resumed",
+      refundId: "rfd_resume",
+      amount: "10.00",
+      idempotencyKey: operation.idempotency_key,
+      newIdempotencyKey: true,
+    });
+    expect(retrievePaymentRefunds).toHaveBeenCalledExactlyOnceWith({
+      refundId: "rfd_resume",
+      paymentId: "pay_1",
+      processorPaymentReference: "pi_1",
+    });
+    expect(effects[0]).toMatchObject({ status: "processing", attempts: 1, failure_message: null });
+    expect(runs).toEqual([
+      {
+        kind: "refund-resume",
+        summary: expect.objectContaining({
+          refund_id: "rfd_resume",
+          outcome: "resumed",
+          operator_user_id: "usr_operator",
+          idempotency_key: operation.idempotency_key,
+        }),
+      },
+    ]);
+    // Resuming sends nothing itself.
+    expect(createRefund).toHaveBeenCalledTimes(1);
+
+    // A redelivery for another amount still resolves to the recorded one.
+    await services.issueRefund(refundParams("rfd_resume", "4.00"), refundContext);
+    await expect(submit("rfd_resume")).resolves.toBeNull();
+
+    expect(createRefund).toHaveBeenCalledTimes(2);
+    expect(createRefund.mock.calls[1]![0]).toMatchObject({
+      refundId: "rfd_resume",
+      amount: "10.00",
+      idempotencyKey: operation.idempotency_key,
+    });
+    expect(operations.get("payments:refund:rfd_resume")).toMatchObject({
+      status: "succeeded",
+      provider_object_reference: "re_1",
+    });
+    expect(effects[0]).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
+    expect(await refundEvents("rfd_resume")).toEqual(["payments.refund-requested", "payments.refund-failed"]);
+  });
+
+  it("keeps trying a resumed refund under its new key for a full retry window", async () => {
+    const { createRefund, retrievePaymentRefunds, operations, services, submit } = await unanswered("rfd_window");
+    retrievePaymentRefunds.mockResolvedValue(nothingAtProcessor);
+
+    await services.resumeParkedRefund("rfd_window", operator);
+    createRefund.mockRejectedValueOnce(new ProviderTimeoutError(10_000));
+
+    // The first request is still older than the window; the resumed key is not.
+    await expect(submit("rfd_window")).rejects.toBeInstanceOf(ProviderTimeoutError);
+    expect(operations.get("payments:refund:rfd_window")?.status).toBe("pending");
+    await expect(submit("rfd_window")).resolves.toBeNull();
+    const keys = createRefund.mock.calls.map(([input]) => input.idempotencyKey);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toMatch(/^payments:refund:rfd_window:resumed:\d+$/);
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it("keeps the same key when the first request was not refused and is still young enough to repeat", async () => {
+    const { retrievePaymentRefunds, operations, services } = durabilityRuntime({
+      effects: [{ ...processingEffect("rfd_same_key"), status: "manual-review" }],
+      defer: true,
+    });
+    await services.issueRefund(refundParams("rfd_same_key"), refundContext);
+    operations.get("payments:refund:rfd_same_key")!.status = "failed";
+    retrievePaymentRefunds.mockResolvedValue(nothingAtProcessor);
+
+    const result = await services.resumeParkedRefund("rfd_same_key", operator);
+
+    expect(result).toMatchObject({
+      outcome: "resumed",
+      idempotencyKey: "payments:refund:rfd_same_key",
+      newIdempotencyKey: false,
+    });
+    expect(operations.get("payments:refund:rfd_same_key")).toMatchObject({
+      status: "pending",
+      idempotency_key: "payments:refund:rfd_same_key",
+    });
+  });
+
+  it("records a refund the processor already holds instead of sending another", async () => {
+    const { createRefund, retrievePaymentRefunds, operations, effects, services } = await unanswered("rfd_held");
+    retrievePaymentRefunds.mockResolvedValue({
+      refunds: [{ processorRefundReference: "re_held", amount: "10.00", processorStatus: "pending" }],
+      refundedAmount: "10.00",
+    });
+
+    const result = await services.resumeParkedRefund("rfd_held", operator);
+
+    expect(result).toEqual({ outcome: "at-processor", refundId: "rfd_held", processorRefundReference: "re_held" });
+    expect(operations.get("payments:refund:rfd_held")).toMatchObject({
+      status: "succeeded",
+      provider_object_reference: "re_held",
+      idempotency_key: "payments:refund:rfd_held",
+    });
+    expect(effects[0]).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
+    expect(createRefund).not.toHaveBeenCalled();
+  });
+
+  const heldInFull = {
+    refunds: [{ processorRefundReference: "re_held", amount: "10.00", processorStatus: "pending" }],
+    refundedAmount: "10.00",
+  } as const;
+
+  it("changes nothing when the processor holds a refund it refused under the same key", async () => {
+    const { retrievePaymentRefunds, operations, services } = await refused("rfd_refused_held");
+    retrievePaymentRefunds.mockResolvedValue(heldInFull);
+
+    await expect(services.resumeParkedRefund("rfd_refused_held", operator)).resolves.toMatchObject({
+      outcome: "refused",
+      code: "refund_processor_mismatch",
+    });
+    expect(operations.get("payments:refund:rfd_refused_held")?.status).toBe("failed");
+  });
+
+  it("records a refused refund the processor holds after it was sent again under a resumed key", async () => {
+    const { createRefund, retrievePaymentRefunds, operations, effects, services, submit } =
+      await refused("rfd_resent_held");
+    retrievePaymentRefunds.mockResolvedValue(nothingAtProcessor);
+    await services.resumeParkedRefund("rfd_resent_held", operator);
+    createRefund.mockRejectedValueOnce(new ProviderTimeoutError(10_000));
+    await expect(submit("rfd_resent_held")).rejects.toBeInstanceOf(ProviderTimeoutError);
+    // The resumed request was never answered and has grown too old to repeat, so it is parked again.
+    operations.get("payments:refund:rfd_resent_held")!.idempotency_key =
+      `payments:refund:rfd_resent_held:resumed:${Date.now() - 24 * 60 * 60 * 1000}`;
+    await submit("rfd_resent_held");
+    expect(operations.get("payments:refund:rfd_resent_held")?.status).toBe("failed");
+    expect(createRefund).toHaveBeenCalledTimes(2);
+
+    retrievePaymentRefunds.mockResolvedValue(heldInFull);
+    const result = await services.resumeParkedRefund("rfd_resent_held", operator);
+
+    expect(result).toEqual({
+      outcome: "at-processor",
+      refundId: "rfd_resent_held",
+      processorRefundReference: "re_held",
+    });
+    expect(operations.get("payments:refund:rfd_resent_held")).toMatchObject({
+      status: "succeeded",
+      provider_object_reference: "re_held",
+    });
+    expect(effects[0]).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
+    expect(createRefund).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["cannot say what it holds", null, "refund_processor_state_unknown"],
+    [
+      "holds this refund for another amount",
+      {
+        refunds: [{ processorRefundReference: "re_other", amount: "4.00", processorStatus: "succeeded" }],
+        refundedAmount: "4.00",
+      },
+      "refund_processor_mismatch",
+    ],
+    [
+      "holds more than one refund for it",
+      {
+        refunds: [
+          { processorRefundReference: "re_a", amount: "10.00", processorStatus: "succeeded" },
+          { processorRefundReference: "re_b", amount: "10.00", processorStatus: "pending" },
+        ],
+        refundedAmount: "20.00",
+      },
+      "refund_processor_mismatch",
+    ],
+    [
+      "has refunded more on the payment than is recorded here",
+      { refunds: [], refundedAmount: "3.00" },
+      "refund_processor_unrecorded_refunds",
+    ],
+  ] as const)("changes nothing when the processor %s", async (_case, atProcessor, code) => {
+    const { createRefund, retrievePaymentRefunds, operations, effects, runs, services } = await refused("rfd_blocked");
+    const before = { ...operations.get("payments:refund:rfd_blocked")! };
+    retrievePaymentRefunds.mockResolvedValue(atProcessor as ProcessorPaymentRefunds | null);
+
+    const result = await services.resumeParkedRefund("rfd_blocked", operator);
+
+    expect(result).toMatchObject({ outcome: "refused", refundId: "rfd_blocked", code });
+    expect(operations.get("payments:refund:rfd_blocked")).toEqual(before);
+    expect(effects[0]).toMatchObject({ status: "manual-review" });
+    expect(createRefund).toHaveBeenCalledTimes(1);
+    expect(runs).toEqual([
+      {
+        kind: "refund-resume",
+        summary: expect.objectContaining({ refund_id: "rfd_blocked", outcome: "refused", code }),
+      },
+    ]);
+  });
+
+  it("changes nothing when asking the processor fails", async () => {
+    const { retrievePaymentRefunds, operations, services } = await refused("rfd_lookup_failed");
+    retrievePaymentRefunds.mockRejectedValue(new ProviderTimeoutError(10_000));
+
+    await expect(services.resumeParkedRefund("rfd_lookup_failed", operator)).resolves.toMatchObject({
+      outcome: "refused",
+      code: "refund_processor_state_unknown",
+    });
+    expect(operations.get("payments:refund:rfd_lookup_failed")?.status).toBe("failed");
+  });
+
+  it("counts other refunds of the payment that are still on their way when comparing with the processor", async () => {
+    const { retrievePaymentRefunds, operations, deferred, services } = durabilityRuntime({
+      effects: [{ ...processingEffect("rfd_second"), status: "manual-review" }],
+      defer: true,
+    });
+    // 4.00 went to the processor and has not been reported back; 6.00 is parked.
+    await services.issueRefund(refundParams("rfd_first", "4.00"), refundContext);
+    await deferred[0]!(false);
+    expect(operations.get("payments:refund:rfd_first")?.status).toBe("succeeded");
+    await services.issueRefund(refundParams("rfd_second", "6.00"), refundContext);
+    operations.get("payments:refund:rfd_second")!.status = "failed";
+    retrievePaymentRefunds.mockResolvedValue({ refunds: [], refundedAmount: "4.00" });
+
+    await expect(services.resumeParkedRefund("rfd_second", operator)).resolves.toMatchObject({
+      outcome: "resumed",
+      amount: "6.00",
+    });
+
+    // Anything beyond what is recorded here stops the resume.
+    operations.get("payments:refund:rfd_second")!.status = "failed";
+    retrievePaymentRefunds.mockResolvedValue({ refunds: [], refundedAmount: "4.01" });
+    await expect(services.resumeParkedRefund("rfd_second", operator)).resolves.toMatchObject({
+      outcome: "refused",
+      code: "refund_processor_unrecorded_refunds",
+    });
+  });
+
+  it("leaves a refund that is not parked alone, and does not know a refund it never reserved", async () => {
+    const { createRefund, retrievePaymentRefunds, operations, services } = durabilityRuntime({ defer: true });
+    await services.issueRefund(refundParams("rfd_in_flight"), refundContext);
+
+    await expect(services.resumeParkedRefund("rfd_in_flight", operator)).resolves.toEqual({
+      outcome: "not-parked",
+      refundId: "rfd_in_flight",
+      status: "pending",
+    });
+    await expect(services.resumeParkedRefund("rfd_unknown", operator)).resolves.toMatchObject({
+      outcome: "refused",
+      code: "refund_not_found",
+    });
+    expect(operations.get("payments:refund:rfd_in_flight")?.status).toBe("pending");
+    expect(retrievePaymentRefunds).not.toHaveBeenCalled();
+    expect(createRefund).not.toHaveBeenCalled();
+  });
+
+  it("closes a parked refund the processor has since reported as issued", async () => {
+    const { createRefund, retrievePaymentRefunds, eventStore, operations, effects, services } =
+      await unanswered("rfd_reported_late");
+    await refundAggregate(eventStore).commandHandler({
+      streamId: "payments.refund-rfd_reported_late",
+      command: {
+        type: "RecordRefundIssued",
+        processorRefundReference: "re_late",
+        processorStatus: "succeeded",
+        issuedAt: "2026-06-01T00:02:00.000Z",
+      },
+      context: refundContext,
+    });
+
+    await expect(services.resumeParkedRefund("rfd_reported_late", operator)).resolves.toEqual({
+      outcome: "completed",
+      refundId: "rfd_reported_late",
+      processorRefundReference: "re_late",
+    });
+    expect(operations.get("payments:refund:rfd_reported_late")).toMatchObject({
+      status: "succeeded",
+      provider_object_reference: "re_late",
+    });
+    expect(effects[0]).toMatchObject({ status: "refund-requested" });
+    expect(retrievePaymentRefunds).toHaveBeenCalledTimes(1);
+    expect(createRefund).not.toHaveBeenCalled();
+  });
+});
+
+describe("reserving a refund against a payment that cannot take one", () => {
+  it.each([
+    ["is not recorded yet", null],
+    ["is not captured yet", { ...capturedPaymentRowFresh(), status: "pending-confirmation" }],
+    ["is still being created", { ...capturedPaymentRowFresh(), status: "provider-pending" }],
+  ])("asks to be tried again while the payment %s", async (_case, payment) => {
+    const { createRefund, operations, services } = durabilityRuntime({ payment: () => payment });
+
+    const attempt = services.issueRefund(refundParams("rfd_early"), refundContext);
+
+    await expect(attempt).rejects.toBeInstanceOf(PaymentsDomainError);
+    await expect(attempt).rejects.toMatchObject({ code: "refund_payment_not_ready" });
+    expect(operations.size).toBe(0);
+    expect(createRefund).not.toHaveBeenCalled();
+  });
+
+  it.each(["disputed", "failed", "cancelled"])("refuses a refund of a %s payment as invalid", async (status) => {
+    const { createRefund, operations, services } = durabilityRuntime({
+      payment: () => ({ ...capturedPaymentRowFresh(), status }),
+    });
+
+    await expect(services.issueRefund(refundParams("rfd_invalid"), refundContext)).rejects.toMatchObject({
+      name: "PaymentsDomainError",
+      code: "validation_failed",
+      message: "Only captured payments can be refunded.",
+    });
+    expect(operations.size).toBe(0);
+    expect(createRefund).not.toHaveBeenCalled();
+  });
+
+  it("skips a capped refund once the payment is fully refunded", async () => {
+    let status = "captured";
+    const { createRefund, services } = durabilityRuntime({
+      payment: () => ({ ...capturedPaymentRowFresh(), status }),
+    });
+    await services.issueRefund(refundParams("rfd_all"), refundContext);
+    status = "refunded";
+
+    await expect(services.issueRefund(refundParams("rfd_more"), refundContext)).resolves.toMatchObject({
+      outcome: "not-refundable",
+      refundId: "rfd_more",
+    });
+    await expect(
+      services.issueRefund({ ...refundParams("rfd_exact"), capToRemainingRefundable: false }, refundContext),
+    ).rejects.toThrow("Only captured payments can be refunded.");
+    expect(createRefund).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { isTransientProjectionError } from "@chase-sets/event-core/projector";
+import { PaymentsDomainError } from "../../../../support/runtime-support/common";
 import { buildPaymentsSupportRefundEffectHandlers } from "./support-refund-effect-projection";
 
 function baseEvent() {
@@ -848,6 +850,86 @@ describe("payments support refund effect projection", () => {
     ).rejects.toThrow("Refund amount cannot exceed the remaining refundable payment amount.");
     expect(db.query.mock.calls.some(([sql]) => String(sql).includes("requested_amount = $4"))).toBe(false);
     expect(db.query.mock.calls.some(([sql]) => String(sql).includes("attempts"))).toBe(false);
+  });
+
+  it("asks to be delivered again when the payment is not ready for a remedy refund yet", async () => {
+    const notReady = new PaymentsDomainError("Payment not found.", "refund_payment_not_ready");
+    const issueRefund = vi.fn(async () => {
+      throw notReady;
+    });
+    const db = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes("SELECT order_id, payment_id, status")) {
+          return { rows: [{ order_id: "ord_1", payment_id: "pay_1", status: "awaiting-return" }] };
+        }
+        if (sql.includes("FROM payments_payment_pages")) {
+          return { rows: [{ payment_id: "pay_1", order_refund_caps: [], order_refunded_amounts: [] }] };
+        }
+        if (sql.includes("FROM payments_order_inputs")) {
+          return { rows: [{ order_id: "ord_1", total_amount: "12.00" }] };
+        }
+        if (sql.includes("status = 'processing',")) {
+          return { rowCount: 1, rows: [{ order_id: "ord_1", payment_id: "pay_1", refund_id: "rfd_01ABC" }] };
+        }
+        return { rows: [], rowCount: 0 };
+      }),
+    };
+    const handlers = buildPaymentsSupportRefundEffectHandlers(db as never, { issueRefund } as never);
+
+    const failure = await Promise.resolve(
+      handlers["support.support-request.refund-released.v1"]?.(platformCoverageReleasedFact() as never),
+    ).then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+    expect(isTransientProjectionError(failure)).toBe(true);
+    expect((failure as Error).cause).toBe(notReady);
+  });
+
+  it("leaves a parked remedy refund for an operator instead of failing the event", async () => {
+    const issueRefund = vi.fn(async () => ({
+      outcome: "parked",
+      refundId: "rfd_01ABC",
+      version: 2,
+      amount: "11.25",
+      reason: "Refund rfd_01ABC is parked until an operator resumes it.",
+    }));
+    const db = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes("SELECT order_id, payment_id, status")) {
+          return { rows: [{ order_id: "ord_1", payment_id: "pay_1", status: "awaiting-return" }] };
+        }
+        if (sql.includes("FROM payments_payment_pages")) {
+          return { rows: [{ payment_id: "pay_1", order_refund_caps: [], order_refunded_amounts: [] }] };
+        }
+        if (sql.includes("FROM payments_order_inputs")) {
+          return { rows: [{ order_id: "ord_1", total_amount: "12.00" }] };
+        }
+        if (sql.includes("status = 'processing',")) {
+          return { rowCount: 1, rows: [{ order_id: "ord_1", payment_id: "pay_1", refund_id: "rfd_01ABC" }] };
+        }
+        return { rows: [], rowCount: 0 };
+      }),
+    };
+    const handlers = buildPaymentsSupportRefundEffectHandlers(db as never, { issueRefund } as never);
+
+    await handlers["support.support-request.refund-released.v1"]?.(platformCoverageReleasedFact() as never);
+
+    const writes = db.query.mock.calls
+      .map((call) => call as unknown as [string, readonly unknown[]])
+      .filter(([sql]) => sql.includes("requested_amount = $4"));
+    expect(writes).toHaveLength(1);
+    const [sql, values] = writes[0]!;
+    expect(sql).toContain("SET status = 'manual-review'");
+    expect(sql).toContain("AND status = 'processing'");
+    expect(values.slice(0, 5)).toEqual([
+      "sup_01ABC",
+      "pay_1",
+      "rfd_01ABC",
+      "11.25",
+      "Refund rfd_01ABC is parked until an operator resumes it.",
+    ]);
   });
 
   it("no-ops a remedy release with no captured-payment-backed effect registered", async () => {

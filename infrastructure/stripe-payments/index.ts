@@ -818,7 +818,7 @@ function parseStripeResponse<T>(response: Response, body: unknown, paymentCreate
     if (rejection) throw new PaymentCreateRejected(rejection, message, category);
     if (paymentCreate && pinned && response.status === 400)
       throw new PaymentCreateUnqualifiedBadRequest(message, category);
-    throw new ProviderAdapterError(category, message, response.status);
+    throw new ProviderAdapterError(category, message, response.status, typeof code === "string" ? code : undefined);
   }
 
   return body as T;
@@ -2360,7 +2360,19 @@ export function createStripePaymentProcessorGateway(
         {
           idempotencyKey: input.idempotencyKey ?? `payments:refund:${input.refundId}`,
         },
-      );
+      ).catch((error: unknown) => {
+        // Stripe answers 400 with one of these codes when it will never make this refund as sent.
+        // Faults of access, rate or availability carry other statuses and stay open to a retry.
+        if (
+          error instanceof ProviderAdapterError &&
+          error.providerStatus === 400 &&
+          error.providerCode !== undefined &&
+          definitiveRefundRefusalCodes.has(error.providerCode)
+        ) {
+          throw ProviderAdapterError.definitiveRefusal(error.message, error.providerStatus, error.providerCode);
+        }
+        throw error;
+      });
 
       if (!body.id?.trim()) {
         throw new Error("Stripe did not return a refund id.");
@@ -2371,6 +2383,51 @@ export function createStripePaymentProcessorGateway(
         processorRefundReference: body.id,
         processorStatus: body.status?.trim() ?? "pending",
       };
+    },
+    async retrievePaymentRefunds(input) {
+      const paymentIntentReference = input.processorPaymentReference.startsWith("cs_")
+        ? paymentIntentReferenceFromSession(
+            await stripeRequest<StripeCheckoutSessionResponse>(
+              `/v1/checkout/sessions/${encodeURIComponent(input.processorPaymentReference)}`,
+              { method: "GET" },
+            ),
+          )
+        : input.processorPaymentReference;
+      if (!paymentIntentReference) return null;
+
+      const refunds: { processorRefundReference: string; amount: string; processorStatus: string }[] = [];
+      let refundedCents = 0n;
+      let cursor: string | undefined;
+      for (let page = 0; page < 10; page += 1) {
+        const query = new URLSearchParams({ payment_intent: paymentIntentReference, limit: "100" });
+        if (cursor) query.set("starting_after", cursor);
+        const result = await stripeRequest<Readonly<{ data: readonly StripeRefundResponse[]; has_more: boolean }>>(
+          `/v1/refunds?${query}`,
+          { method: "GET" },
+        );
+        if (!Array.isArray(result.data) || typeof result.has_more !== "boolean") return null;
+        for (const refund of result.data) {
+          const { id, amount, status } = refund;
+          if (!id || typeof id !== "string" || !Number.isSafeInteger(amount) || amount! <= 0 || !status) return null;
+          // A refund Stripe failed or cancelled moved no money and does not stand in the way of another.
+          if (status === "failed" || status === "canceled" || status === "cancelled") continue;
+          if (refund.metadata?.refund_id === input.refundId) {
+            if (refund.metadata.payment_id !== input.paymentId) return null;
+            refunds.push({
+              processorRefundReference: id,
+              amount: centsToMoneyAmount(BigInt(amount!)),
+              processorStatus: status,
+            });
+          }
+          refundedCents += BigInt(amount!);
+        }
+        if (!result.has_more) return { refunds, refundedAmount: centsToMoneyAmount(refundedCents) };
+        const last = result.data.at(-1)?.id;
+        if (!last || last === cursor) return null;
+        cursor = last;
+      }
+      // More refunds than this reads: what the payment holds is not settled.
+      return null;
     },
     async retrieveWalletFundingRefund(input) {
       const matches: StripeRefundResponse[] = [];
@@ -2681,3 +2738,15 @@ function setupCancellationWriteObservation(error: unknown): SetupCancellationWri
     ? { kind: "provider-rejected", httpStatus: error.providerStatus }
     : { kind: "transport-failure" };
 }
+
+/**
+ * Stripe error codes that say a refund will never be made as it was sent: the charge is already
+ * refunded, is in dispute, cannot be refunded, or has less left than the refund asks for.
+ */
+const definitiveRefundRefusalCodes: ReadonlySet<string> = new Set([
+  "charge_already_refunded",
+  "charge_disputed",
+  "charge_not_refundable",
+  "refund_disputed_payment",
+  "amount_too_large",
+]);

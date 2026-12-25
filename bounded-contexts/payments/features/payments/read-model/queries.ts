@@ -1498,6 +1498,12 @@ export async function finishPaymentCreationRun(
   return result.rows[0]?.creation_failures ?? 0;
 }
 
+/**
+ * Marks an operation that only a release able to submit it may select. A release from before the
+ * operation's kind existed reads only unmarked operations, so it leaves these alone.
+ */
+export const RESERVE_BEFORE_SEND_PROTOCOL = "reserve-before-send";
+
 export async function enqueueWebhookProviderOperation(
   db: PgQueryable,
   operation: Readonly<{
@@ -1507,13 +1513,14 @@ export async function enqueueWebhookProviderOperation(
     accountId: string;
     paymentId?: string;
     targetReference: string;
+    creationProtocol?: typeof RESERVE_BEFORE_SEND_PROTOCOL;
   }>,
 ) {
   await db.query(
     `INSERT INTO payments_provider_operations (
        operation_key, provider_name, operation_kind, account_id, payment_id, idempotency_key,
-       provider_object_reference, status, created_at, updated_at
-     ) VALUES ($1, $2, $3, $4, $5, $1, $6, 'pending', now(), now())
+       provider_object_reference, status, created_at, updated_at, creation_protocol
+     ) VALUES ($1, $2, $3, $4, $5, $1, $6, 'pending', now(), now(), $7)
      ON CONFLICT (operation_key) DO NOTHING`,
     [
       operation.key,
@@ -1522,6 +1529,7 @@ export async function enqueueWebhookProviderOperation(
       operation.accountId,
       operation.paymentId ?? null,
       operation.targetReference,
+      operation.creationProtocol ?? null,
     ],
   );
   return operation.key;
@@ -1547,6 +1555,7 @@ export async function recordPaymentProviderOperationSucceeded(
   }>,
 ) {
   const timestamp = operation.completedAt ?? new Date().toISOString();
+  // An operation that is reserved before it is sent ends once; a late answer does not reopen it.
   await db.query(
     `UPDATE payments_provider_operations
      SET status = 'succeeded',
@@ -1554,9 +1563,147 @@ export async function recordPaymentProviderOperationSucceeded(
          error_message = NULL,
          completed_at = $3,
          updated_at = $3
-     WHERE operation_key = $1`,
-    [operation.operationKey, operation.providerObjectReference, timestamp],
+     WHERE operation_key = $1
+       AND (status = 'pending' OR operation_kind <> ALL($4::text[]))`,
+    [operation.operationKey, operation.providerObjectReference, timestamp, webhookProviderOperationKinds],
   );
+}
+
+/**
+ * Puts off the next submission of a reserved operation after one that did not complete: five
+ * minutes at first, doubling each time, an hour at most. It also moves the operation behind the
+ * ones that have waited longer.
+ */
+export async function deferWebhookProviderOperationRetry(
+  db: PgQueryable,
+  operation: Readonly<{ operationKey: string; errorMessage: string }>,
+) {
+  await db.query(
+    `UPDATE payments_work_claims
+     SET claim_expires_at = now() + LEAST(
+           interval '60 minutes',
+           interval '5 minutes' * power(2, LEAST(GREATEST(attempts, 1), 8) - 1)
+         ),
+         last_error = $2,
+         updated_at = now()
+     WHERE work_kind = 'payment-webhook-effect'
+       AND entity_id = $1`,
+    [operation.operationKey, operation.errorMessage.slice(0, 500)],
+  );
+  await db.query(
+    `UPDATE payments_provider_operations
+     SET updated_at = now()
+     WHERE operation_key = $1
+       AND status = 'pending'`,
+    [operation.operationKey],
+  );
+}
+
+/** Hands back operations a reconciliation pass claimed and could not reach, without counting an attempt. */
+export async function releaseProviderOperationClaims(
+  db: PgQueryable,
+  claims: Readonly<{ operationKeys: readonly string[]; ownerId: string }>,
+) {
+  if (claims.operationKeys.length === 0) return;
+  await db.query(
+    `UPDATE payments_work_claims
+     SET claim_expires_at = now(),
+         attempts = GREATEST(attempts - 1, 0),
+         updated_at = now()
+     WHERE entity_id = ANY($1::text[])
+       AND owner_id = $2
+       AND work_kind IN ('payment-webhook-effect', 'payment-provider-operation-reconciliation')`,
+    [claims.operationKeys, claims.ownerId],
+  );
+}
+
+const refundEffectOperationColumns = `operation_key, provider_name, operation_kind, account_id, payment_id, idempotency_key,
+            status, provider_object_reference, error_message, created_at, updated_at, completed_at`;
+
+/** The provider operation that submits a refund reserved by a refund effect. `lock` holds its row for the transaction. */
+export async function getRefundEffectOperation(
+  db: PgQueryable,
+  operationKey: string,
+  options: Readonly<{ lock?: boolean }> = {},
+): Promise<PaymentProviderOperationRow | null> {
+  const result = await db.query<PaymentProviderOperationRow>(
+    `SELECT ${refundEffectOperationColumns}
+     FROM payments_provider_operations
+     WHERE operation_key = $1
+       AND operation_kind = 'refund-effect'${options.lock ? "\n     FOR UPDATE" : ""}`,
+    [operationKey],
+  );
+  return result.rows[0] ?? null;
+}
+
+/** Refunds that stopped being submitted and wait for an operator, oldest first. */
+export async function listParkedRefundEffectOperations(
+  db: PgQueryable,
+  limit = 100,
+): Promise<Pick<PaymentProviderOperationRow, "operation_key" | "payment_id" | "error_message">[]> {
+  const result = await db.query<Pick<PaymentProviderOperationRow, "operation_key" | "payment_id" | "error_message">>(
+    `SELECT operation_key, payment_id, error_message
+     FROM payments_provider_operations
+     WHERE status = 'failed'
+       AND operation_kind = 'refund-effect'
+     ORDER BY updated_at ASC, operation_key ASC
+     LIMIT $1`,
+    [Math.max(1, Math.min(limit, 500))],
+  );
+  return result.rows;
+}
+
+/** Ends a refund's provider operation, pending or parked, once the processor is known to hold the refund. */
+export async function completeRefundEffectOperation(
+  db: PgQueryable,
+  operation: Readonly<{ operationKey: string; providerObjectReference: string; completedAt: string }>,
+) {
+  await db.query(
+    `UPDATE payments_provider_operations
+     SET status = 'succeeded',
+         provider_object_reference = $2,
+         error_message = NULL,
+         completed_at = $3,
+         updated_at = $3
+     WHERE operation_key = $1
+       AND operation_kind = 'refund-effect'
+       AND status IN ('pending', 'failed')`,
+    [operation.operationKey, operation.providerObjectReference, operation.completedAt],
+  );
+}
+
+/**
+ * Puts a parked refund's provider operation back in line for submission under the given processor
+ * idempotency key, due at once and with its retry delay starting over. Returns false when it was not parked.
+ */
+export async function reopenParkedRefundEffectOperation(
+  db: PgQueryable,
+  operation: Readonly<{ operationKey: string; idempotencyKey: string; reopenedAt: string }>,
+): Promise<boolean> {
+  const result = await db.query(
+    `UPDATE payments_provider_operations
+     SET status = 'pending',
+         idempotency_key = $2,
+         error_message = NULL,
+         completed_at = NULL,
+         updated_at = $3
+     WHERE operation_key = $1
+       AND operation_kind = 'refund-effect'
+       AND status = 'failed'
+     RETURNING operation_key`,
+    [operation.operationKey, operation.idempotencyKey, operation.reopenedAt],
+  );
+  if (result.rows.length === 0) return false;
+  await db.query(
+    `UPDATE payments_work_claims
+     SET claim_expires_at = now(),
+         attempts = 0,
+         updated_at = now()
+     WHERE work_kind = 'payment-webhook-effect'
+       AND entity_id = $1`,
+    [operation.operationKey],
+  );
+  return true;
 }
 
 export async function recordPaymentProviderOperationFailed(
@@ -1615,7 +1762,8 @@ export async function listPaymentProviderOperationsNeedingReconciliation(
                      ELSE 'payment-provider-operation-reconciliation' END AS work_kind
          FROM payments_provider_operations AS operation
          WHERE status = 'pending'
-           AND creation_protocol IS NULL
+           AND (creation_protocol IS NULL
+                OR (creation_protocol = '${RESERVE_BEFORE_SEND_PROTOCOL}' AND operation_kind = ANY($5::text[])))
            AND ($4::text IS NULL OR (operation_key = $4 AND operation_kind = ANY($5::text[])))
            AND (
              (operation_kind <> ALL($5::text[]) AND updated_at < now() - INTERVAL '15 minutes')

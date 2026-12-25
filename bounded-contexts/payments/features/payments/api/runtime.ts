@@ -93,6 +93,7 @@ import {
   listPaymentProviderEvents,
   listPaymentProviderIdempotencyKeys,
   listPaymentProviderOperationsNeedingReconciliation,
+  listParkedRefundEffectOperations,
   listPaymentsNeedingReconciliation,
   listSavedCheckoutInstruments,
   getPaymentAccountRiskSource,
@@ -108,6 +109,8 @@ import {
   recordPaymentProviderOperationFailed,
   recordPaymentProviderOperationPending,
   recordPaymentProviderOperationSucceeded,
+  completeRefundEffectOperation,
+  releaseProviderOperationClaims,
   enqueueWebhookProviderOperation,
   reservePaymentCreation,
   claimPaymentCreations,
@@ -147,7 +150,13 @@ import {
   type RecordPaymentCreationCommand,
   type SellerPayoutComponent,
 } from "../domain/domain";
-import { prepareRefund, refundAggregate, submitRefundEffectOperation } from "../../refunds/api/runtime";
+import {
+  prepareRefund,
+  refundAggregate,
+  refundEffectOperationKey,
+  submitRefundEffectOperation,
+} from "../../refunds/api/runtime";
+import { recordRefundEffectAtProcessor } from "../../refunds/integrations/refund-effect-retry";
 import {
   fraudRefundOperationKey,
   revokedGrantDetachOperationKey,
@@ -2990,7 +2999,6 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         ...(await sweepPaymentCreationReservations(deps, { startedAt, limit: params?.limit }, reconciliationContext)),
       ];
       const payments = await listPaymentsNeedingReconciliation(deps.db, params);
-      const providerOperations = await listPaymentProviderOperationsNeedingReconciliation(deps.db, params);
       const creationOwnerId = createId("claim");
       const creations = await claimPaymentCreations(deps.db, creationOwnerId, params?.limit, params?.claimTtlMs);
       let repaired = 0;
@@ -3053,7 +3061,16 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         }
       }
 
+      // Provider operations are claimed only now, so the lookups above do not use up their claims.
+      const claimTtlMs = params?.claimTtlMs ?? 120_000;
+      const submitUntil = Date.now() + claimTtlMs - Math.min(30_000, claimTtlMs / 2);
+      const providerOperations = await listPaymentProviderOperationsNeedingReconciliation(deps.db, params);
+      const reportedOperationKeys = new Set<string>();
+      let providerOperationsReached = 0;
       for (const operation of providerOperations) {
+        // A claim that lapsed could be taken by another pass, so this one stops while its claims still hold.
+        if (params?.claimOwnerId && Date.now() >= submitUntil) break;
+        providerOperationsReached += 1;
         const outcome = await reconcileProviderOperation(operation, reconciliationContext);
         if (outcome.resolved) {
           providerOperationsResolved += 1;
@@ -3063,7 +3080,27 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         }
         if (outcome.attention) {
           attentionItems.push(outcome.attention);
+          reportedOperationKeys.add(operation.operation_key);
         }
+      }
+      if (params?.claimOwnerId) {
+        await releaseProviderOperationClaims(deps.db, {
+          operationKeys: providerOperations
+            .slice(providerOperationsReached)
+            .map((operation) => operation.operation_key),
+          ownerId: params.claimOwnerId,
+        });
+      }
+
+      // A parked refund stays in every pass's attention until an operator resumes it or the processor reports it.
+      for (const parked of await listParkedRefundEffectOperations(deps.db)) {
+        if (reportedOperationKeys.has(parked.operation_key)) continue;
+        attentionItems.push({
+          kind: "provider-operation",
+          payment_id: parked.payment_id,
+          operation_key: parked.operation_key,
+          reason: parked.error_message ?? "Refund is parked until an operator resumes it.",
+        });
       }
 
       const result = {
@@ -3071,7 +3108,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         repaired,
         attention: attentionItems.length,
         payment_ids: payments.map((payment) => payment.payment_id),
-        provider_operations_checked: providerOperations.length + creations.length,
+        provider_operations_checked: providerOperationsReached + creations.length,
         provider_operations_resolved: providerOperationsResolved,
         attention_items: attentionItems,
       };
@@ -3462,6 +3499,23 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                     issuedAt: webhookEvent.occurredAt,
                   },
                   context,
+                });
+                // Nothing is left waiting on a refund the processor holds, whether it was still being
+                // submitted or had been parked for an operator.
+                const closedAt = new Date().toISOString();
+                const effectOrderId = refund.orderIds[0];
+                if (effectOrderId) {
+                  await recordRefundEffectAtProcessor(transaction.db, {
+                    orderId: effectOrderId,
+                    refundId,
+                    amount,
+                    now: closedAt,
+                  });
+                }
+                await completeRefundEffectOperation(transaction.db, {
+                  operationKey: refundEffectOperationKey(refundId),
+                  providerObjectReference: processorRefundReference,
+                  completedAt: closedAt,
                 });
               }
               await commandHandler({

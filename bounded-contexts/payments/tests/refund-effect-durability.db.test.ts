@@ -11,18 +11,23 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { CreateProcessorRefundInput } from "@chase-sets/payment-processing";
+import { ProviderDefinitiveRefusalError } from "@chase-sets/http/provider-errors";
+import type {
+  CreateProcessorRefundInput,
+  PaymentProcessorWebhookEvent,
+  ProcessorPaymentRefunds,
+} from "@chase-sets/payment-processing";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { module as paymentsModule } from "../index";
 import { buildPaymentsOrderInputProjectionHandlers } from "../features/payments/integrations/order-input/order-input-projection";
 import { buildPaymentProjectionHandlers } from "../features/payments/read-model/projection";
 import { refundIdForCancelledOrder, refundIdForSupportRequest } from "../features/refunds/domain/causation";
-import { MAX_REFUND_EFFECT_ATTEMPTS } from "../features/refunds/integrations/refund-effect-retry";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const contextNames = ["payments", "ordering", "fulfillment", "platform-operations", "settlement"] as const;
 const cancellationKey = "payments-order-cancellation-refund-effect:ordering:v1";
+const capturedPaymentKey = "payments-order-cancellation-refund-effect:payments:v1";
 const supportKey = "payments-support-refund-effect:platform-operations:v1";
 const now = "2026-10-04T12:00:00.000Z";
 const context: EventStoreContext = {
@@ -51,8 +56,14 @@ describe("refund reservations survive a processor that fails or does not answer 
   let pools: Readonly<Record<(typeof contextNames)[number], PgTransactionalPool>>;
   let sends: CreateProcessorRefundInput[];
   let answer: (input: CreateProcessorRefundInput) => Promise<void>;
+  /** What the processor says it holds when asked about a payment's refunds; null when it cannot say. */
+  let heldByProcessor: ProcessorPaymentRefunds | null;
+  let reports: PaymentProcessorWebhookEvent[];
   const noAnswer = async () => {
     throw new Error("The payment processor did not answer.");
+  };
+  const refuse = async () => {
+    throw new ProviderDefinitiveRefusalError("Charge has already been refunded.", 400, "charge_already_refunded");
   };
 
   beforeAll(async () => {
@@ -64,6 +75,8 @@ describe("refund reservations survive a processor that fails or does not answer 
   beforeEach(async () => {
     sends = [];
     answer = async () => {};
+    heldByProcessor = null;
+    reports = [];
     await resetMultiContextTestSchemas(pools);
     await bootstrapContextDatabase(paymentsModule, pools.payments);
     for (const name of contextNames.filter((name) => name !== "payments")) {
@@ -86,6 +99,8 @@ describe("refund reservations survive a processor that fails or does not answer 
           processorStatus: "pending",
         };
       },
+      retrievePaymentRefunds: async () => heldByProcessor,
+      parseWebhook: async () => reports.shift() ?? null,
     };
     const module = {
       ...paymentsModule,
@@ -122,8 +137,12 @@ describe("refund reservations survive a processor that fails or does not answer 
     });
   }
 
-  /** One order with a captured Payment: the Payment's own events, and the read models Payments keeps of both. */
-  async function prepareOrder(orderId: string, total: string) {
+  /**
+   * One order with a captured Payment: the Payment's own events, and the read models Payments keeps
+   * of both. With `captureRead` off, the capture is in the Payment's events and not yet in its read
+   * model; the returned function applies it.
+   */
+  async function prepareOrder(orderId: string, total: string, captureRead = true) {
     await buildPaymentsOrderInputProjectionHandlers(pools.payments)["ordering.order.created"]!({
       data: {
         orderId,
@@ -166,14 +185,23 @@ describe("refund reservations survive a processor that fails or does not answer 
       sourceReferenceId: null,
       createdAt: now,
     };
-    const captured: JsonObject = { paymentId, processorStatus: "succeeded", capturedAt: now };
+    const captured: JsonObject = {
+      paymentId,
+      orderIds: [orderId],
+      marketplaceCheckoutFeeAmount: "0.00",
+      orderRefundCaps: [{ orderId, amount: total }],
+      processorStatus: "succeeded",
+      capturedAt: now,
+    };
     await append("payments", `payments.payment-${paymentId}`, [
       { eventType: "payments.payment-created", payload: created },
       { eventType: "payments.payment-captured", payload: captured },
     ]);
     const handlers = buildPaymentProjectionHandlers(pools.payments);
     await handlers["payments.payment-created"]!({ streamVersion: 1, data: created } as never);
-    await handlers["payments.payment-captured"]!({ streamVersion: 2, data: captured } as never);
+    const applyCapture = () => handlers["payments.payment-captured"]!({ streamVersion: 2, data: captured } as never);
+    if (captureRead) await applyCapture();
+    return applyCapture;
   }
 
   const cancelOrder = (orderId: string) =>
@@ -201,6 +229,85 @@ describe("refund reservations survive a processor that fails or does not answer 
       [operationKeyFor(refundId)],
     );
     return result.rows[0];
+  }
+
+  /** How the operation is marked, what it points at, and when it is next due to be submitted. */
+  async function schedule(refundId: string) {
+    const result = await pools.payments.query<{
+      creation_protocol: string | null;
+      provider_object_reference: string | null;
+      attempts: number;
+      last_error: string | null;
+      minutes: string;
+    }>(
+      `SELECT operation.creation_protocol,
+              operation.provider_object_reference,
+              claim.attempts,
+              claim.last_error,
+              (EXTRACT(EPOCH FROM (claim.claim_expires_at - now())) / 60)::text AS minutes
+       FROM payments_provider_operations AS operation
+       JOIN payments_work_claims AS claim
+         ON claim.work_kind = 'payment-webhook-effect'
+        AND claim.entity_id = operation.operation_key
+       WHERE operation.operation_key = $1`,
+      [operationKeyFor(refundId)],
+    );
+    const row = result.rows[0];
+    return row ? { ...row, minutes: Number(row.minutes) } : undefined;
+  }
+
+  async function resumeRuns() {
+    const result = await pools.payments.query<{ status: string; outcome: string; code: string | null }>(
+      `SELECT status, summary->>'outcome' AS outcome, summary->>'code' AS code
+       FROM payments_reconciliation_runs
+       WHERE kind = 'refund-resume'
+       ORDER BY started_at, completed_at`,
+    );
+    return result.rows;
+  }
+
+  /** Makes the request look as old as one the processor no longer keeps an idempotency key for. */
+  const ageRequest = (refundId: string) =>
+    pools.payments.query(
+      `UPDATE payments_provider_operations SET created_at = now() - interval '24 hours' WHERE operation_key = $1`,
+      [operationKeyFor(refundId)],
+    );
+
+  /** A cancelled order whose refund was sent once without an answer and has since grown too old to repeat. */
+  async function parkUnanswered(orderId: string) {
+    const refundId = refundIdForCancelledOrder(orderId);
+    await prepareOrder(orderId, "10.00");
+    const mounted = mount();
+    answer = noAnswer;
+    await cancelOrder(orderId);
+    await drainSubscriptionRunners([mounted.runner(cancellationKey)]);
+    await ageRequest(refundId);
+    const parked = await reconcile(mounted.services, refundId);
+    answer = async () => {};
+    return { ...mounted, refundId, parked };
+  }
+
+  const parkedAttention = (refundId: string) =>
+    expect.objectContaining({ kind: "provider-operation", operation_key: operationKeyFor(refundId) });
+
+  function processorReport(orderId: string, refundId: string, amount: string): PaymentProcessorWebhookEvent {
+    return {
+      eventId: `evt_synthetic_${refundId}`,
+      kind: "payment-refunded",
+      processorName: "stripe",
+      processorPaymentKind: "payment-intent",
+      processorPaymentReference: `pi_synthetic_${orderId}`,
+      processorRefundReference: `re_reported_${refundId}`,
+      internalPaymentId: paymentIdFor(orderId) as never,
+      refundId,
+      orderIds: [orderId] as never,
+      amount,
+      currencyCode: "usd",
+      processorStatus: "succeeded",
+      occurredAt: now,
+      failureCode: null,
+      failureMessage: null,
+    };
   }
 
   async function eventsOf(streamId: string) {
@@ -236,11 +343,12 @@ describe("refund reservations survive a processor that fails or does not answer 
          AND entity_id = $1`,
       [operationKeyFor(refundId)],
     );
-    return services.payments.scanPaymentsNeedingReconciliation(
-      { limit: 10, claimOwnerId: "wrk_synthetic_refunds" },
-      context,
-    );
+    return scan(services);
   }
+
+  /** Runs the scheduled Payment reconciliation pass as it stands, submitting only what is due. */
+  const scan = (services: PaymentsServices) =>
+    services.payments.scanPaymentsNeedingReconciliation({ limit: 10, claimOwnerId: "wrk_synthetic_refunds" }, context);
 
   it("commits the reservation before the processor is asked", async () => {
     const orderId = "ord_synthetic_commit";
@@ -282,6 +390,8 @@ describe("refund reservations survive a processor that fails or does not answer 
       attempts: 0,
     });
     expect(await operation(refundId)).toMatchObject({ status: "succeeded" });
+    // The mark keeps a release that cannot submit this operation from selecting it.
+    expect(await schedule(refundId)).toMatchObject({ creation_protocol: "reserve-before-send" });
     expect(await errors(cancellationKey)).toEqual({ poison: [], blocked: [] });
   });
 
@@ -376,8 +486,8 @@ describe("refund reservations survive a processor that fails or does not answer 
     expect(await errors(cancellationKey)).toEqual({ poison: [], blocked: [] });
   });
 
-  it("parks the refund for an operator after the attempt limit and sends nothing more", async () => {
-    const orderId = "ord_synthetic_parked";
+  it("keeps submitting the same request, later each time, while the processor cannot be reached", async () => {
+    const orderId = "ord_synthetic_outage";
     const refundId = refundIdForCancelledOrder(orderId);
     await prepareOrder(orderId, "10.00");
     const { runner, services } = mount();
@@ -385,44 +495,296 @@ describe("refund reservations survive a processor that fails or does not answer 
     await cancelOrder(orderId);
     await drainSubscriptionRunners([runner(cancellationKey)]);
 
-    let last = await reconcile(services, refundId);
-    for (let attempt = 3; attempt <= MAX_REFUND_EFFECT_ATTEMPTS; attempt += 1) {
-      expect(await cancellationEffect(orderId)).toMatchObject({ status: "processing", attempts: attempt - 1 });
-      last = await reconcile(services, refundId);
-    }
+    const first = await schedule(refundId);
+    expect(first).toMatchObject({ attempts: 1, last_error: "The payment processor did not answer." });
+    expect(first!.minutes).toBeGreaterThan(4);
+    expect(first!.minutes).toBeLessThanOrEqual(5);
 
-    expect(sends).toHaveLength(MAX_REFUND_EFFECT_ATTEMPTS);
-    for (const send of sends) expect(send).toEqual(sends[0]);
-    const parked = await cancellationEffect(orderId);
-    expect(parked).toMatchObject({
-      refund_id: refundId,
-      requested_amount: "10.00",
-      status: "manual-review",
-      attempts: MAX_REFUND_EFFECT_ATTEMPTS,
-    });
-    expect(parked?.failure_message).toContain("needs manual review");
-    const parkedOperation = await operation(refundId);
-    expect(parkedOperation).toMatchObject({ status: "failed" });
-    expect(parkedOperation?.error_message).toContain("needs manual review");
-    expect(last.attention_items).toContainEqual({
-      kind: "provider-operation",
-      operation_key: operationKeyFor(refundId),
-      reason: expect.stringContaining(`after ${MAX_REFUND_EFFECT_ATTEMPTS} attempts`),
-    });
-    // Without an answer the refund may still have gone through, so it is not recorded as failed
-    // and the Payment keeps the amount reserved against any later refund of the order.
+    // A pass that comes before the next submission is due leaves the refund alone.
+    expect(await scan(services)).toMatchObject({ provider_operations_checked: 0 });
+    expect(sends).toHaveLength(1);
+
+    const retried = await reconcile(services, refundId);
+    expect(retried).toMatchObject({ provider_operations_checked: 1, provider_operations_resolved: 0 });
+    expect(sends).toHaveLength(2);
+    const second = await schedule(refundId);
+    expect(second).toMatchObject({ attempts: 2 });
+    expect(second!.minutes).toBeGreaterThan(9);
+    expect(second!.minutes).toBeLessThanOrEqual(10);
+    expect(await cancellationEffect(orderId)).toMatchObject({ status: "processing", attempts: 2 });
+    expect(await operation(refundId)).toMatchObject({ status: "pending", idempotency_key: operationKeyFor(refundId) });
+    // No outcome is known, so none is recorded and the buyer is told nothing.
     expect(await eventTypes(`payments.refund-${refundId}`)).toEqual(["payments.refund-requested"]);
 
     answer = async () => {};
-    const after = await reconcile(services, refundId);
+    expect(await reconcile(services, refundId)).toMatchObject({ provider_operations_resolved: 1 });
+
+    expect(sends).toHaveLength(3);
+    for (const send of sends) expect(send).toEqual(sends[0]);
+    expect(await cancellationEffect(orderId)).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
+    expect(await operation(refundId)).toMatchObject({ status: "succeeded" });
+    expect(await errors(cancellationKey)).toEqual({ poison: [], blocked: [] });
+  });
+
+  it("ends a refund the processor refuses for good and keeps it in front of an operator", async () => {
+    const orderId = "ord_synthetic_refused";
+    const refundId = refundIdForCancelledOrder(orderId);
+    await prepareOrder(orderId, "10.00");
+    const { runner, services } = mount();
+    answer = refuse;
     await cancelOrder(orderId);
     await drainSubscriptionRunners([runner(cancellationKey)]);
 
-    expect(after).toMatchObject({ provider_operations_checked: 0 });
-    expect(sends).toHaveLength(MAX_REFUND_EFFECT_ATTEMPTS);
+    expect(sends).toHaveLength(1);
+    expect(await eventTypes(`payments.refund-${refundId}`)).toEqual([
+      "payments.refund-requested",
+      "payments.refund-failed",
+    ]);
+    const parked = await cancellationEffect(orderId);
+    expect(parked).toMatchObject({ refund_id: refundId, requested_amount: "10.00", status: "manual-review" });
+    expect(parked?.failure_message).toContain("was refused by the payment processor");
+    expect(await operation(refundId)).toMatchObject({ status: "failed", idempotency_key: operationKeyFor(refundId) });
+    // The Payment keeps the amount reserved against any other refund of the order.
+    expect(await eventTypes(`payments.payment-${paymentIdFor(orderId)}`)).toEqual([
+      "payments.payment-created",
+      "payments.payment-captured",
+      "payments.payment-refund-requested",
+    ]);
+
+    answer = async () => {};
+    for (const pass of [await reconcile(services, refundId), await scan(services)]) {
+      expect(pass).toMatchObject({ provider_operations_checked: 0 });
+      expect(pass.attention_items).toContainEqual(parkedAttention(refundId));
+    }
+    await cancelOrder(orderId);
+    await drainSubscriptionRunners([runner(cancellationKey)]);
+    expect(sends).toHaveLength(1);
     expect(await cancellationEffect(orderId)).toMatchObject({ status: "manual-review" });
     expect(await errors(cancellationKey)).toEqual({ poison: [], blocked: [] });
-  }, 120_000);
+  });
+
+  it("stops repeating a request that is too old to repeat safely, without recording an outcome", async () => {
+    const orderId = "ord_synthetic_parked";
+    const { runner, services, refundId, parked } = await parkUnanswered(orderId);
+
+    expect(parked).toMatchObject({ provider_operations_checked: 1, provider_operations_resolved: 1 });
+    expect(parked.attention_items).toContainEqual({
+      kind: "provider-operation",
+      operation_key: operationKeyFor(refundId),
+      reason: expect.stringContaining("beyond the safe processor retry window"),
+    });
+    expect(sends).toHaveLength(1);
+    const effectRow = await cancellationEffect(orderId);
+    expect(effectRow).toMatchObject({ requested_amount: "10.00", status: "manual-review", attempts: 1 });
+    expect(effectRow?.failure_message).toContain("needs manual review");
+    expect(await operation(refundId)).toMatchObject({ status: "failed" });
+    // Without an answer the refund may still have gone through, so it is not recorded as failed.
+    expect(await eventTypes(`payments.refund-${refundId}`)).toEqual(["payments.refund-requested"]);
+
+    // It stays in every pass's attention, and nothing submits it until an operator resumes it.
+    for (const pass of [await reconcile(services, refundId), await scan(services)]) {
+      expect(pass).toMatchObject({ provider_operations_checked: 0 });
+      expect(pass.attention_items).toContainEqual(parkedAttention(refundId));
+    }
+    await cancelOrder(orderId);
+    await drainSubscriptionRunners([runner(cancellationKey)]);
+    expect(sends).toHaveLength(1);
+    expect(await cancellationEffect(orderId)).toMatchObject({ status: "manual-review" });
+    expect(await errors(cancellationKey)).toEqual({ poison: [], blocked: [] });
+  });
+
+  it("resumes a parked refund for the same amount only once the processor confirms it holds none", async () => {
+    const orderId = "ord_synthetic_resumed";
+    const { services, refundId } = await parkUnanswered(orderId);
+    const resume = () => services.refunds.resumeParkedRefund(refundId, context);
+
+    // The processor cannot say what it holds.
+    heldByProcessor = null;
+    expect(await resume()).toMatchObject({ outcome: "refused", code: "refund_processor_state_unknown" });
+    // The processor has refunded money on this payment that is not recorded here.
+    heldByProcessor = { refunds: [], refundedAmount: "3.00" };
+    expect(await resume()).toMatchObject({ outcome: "refused", code: "refund_processor_unrecorded_refunds" });
+    expect(await operation(refundId)).toMatchObject({ status: "failed", idempotency_key: operationKeyFor(refundId) });
+    expect(await cancellationEffect(orderId)).toMatchObject({ status: "manual-review" });
+    expect(sends).toHaveLength(1);
+
+    heldByProcessor = { refunds: [], refundedAmount: "0.00" };
+    const resumed = await resume();
+
+    // The first request is past the time its key can be repeated, so a new key is recorded for it.
+    expect(resumed).toMatchObject({ outcome: "resumed", refundId, amount: "10.00", newIdempotencyKey: true });
+    const resumedKey = (resumed as { idempotencyKey: string }).idempotencyKey;
+    expect(resumedKey.startsWith(`${operationKeyFor(refundId)}:resumed:`)).toBe(true);
+    expect(await operation(refundId)).toMatchObject({ status: "pending", idempotency_key: resumedKey });
+    expect(await cancellationEffect(orderId)).toMatchObject({ status: "processing", requested_amount: "10.00" });
+    // Resuming sends nothing itself, and a second resume finds nothing parked.
+    expect(sends).toHaveLength(1);
+    expect(await resume()).toEqual({ outcome: "not-parked", refundId, status: "pending" });
+
+    expect(await scan(services)).toMatchObject({ provider_operations_checked: 1, provider_operations_resolved: 1 });
+
+    expect(sends).toHaveLength(2);
+    expect(sends[1]).toEqual({ ...sends[0], idempotencyKey: resumedKey });
+    expect(await cancellationEffect(orderId)).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
+    expect(await operation(refundId)).toMatchObject({ status: "succeeded" });
+    expect(
+      (await eventsOf(`payments.payment-${paymentIdFor(orderId)}`)).filter(
+        (event) => event.event_type === "payments.payment-refund-requested",
+      ),
+    ).toEqual([{ event_type: "payments.payment-refund-requested", amount: "10.00" }]);
+    expect(await resumeRuns()).toEqual([
+      { status: "attention-required", outcome: "refused", code: "refund_processor_state_unknown" },
+      { status: "attention-required", outcome: "refused", code: "refund_processor_unrecorded_refunds" },
+      { status: "completed", outcome: "resumed", code: null },
+    ]);
+  });
+
+  it("closes a parked refund the processor already holds instead of sending it again", async () => {
+    const orderId = "ord_synthetic_held";
+    const { services, refundId } = await parkUnanswered(orderId);
+
+    heldByProcessor = {
+      refunds: [{ processorRefundReference: "re_synthetic_held", amount: "4.00", processorStatus: "succeeded" }],
+      refundedAmount: "4.00",
+    };
+    expect(await services.refunds.resumeParkedRefund(refundId, context)).toMatchObject({
+      outcome: "refused",
+      code: "refund_processor_mismatch",
+    });
+    expect(await operation(refundId)).toMatchObject({ status: "failed" });
+
+    heldByProcessor = {
+      refunds: [{ processorRefundReference: "re_synthetic_held", amount: "10.00", processorStatus: "succeeded" }],
+      refundedAmount: "10.00",
+    };
+    expect(await services.refunds.resumeParkedRefund(refundId, context)).toEqual({
+      outcome: "at-processor",
+      refundId,
+      processorRefundReference: "re_synthetic_held",
+    });
+
+    expect(sends).toHaveLength(1);
+    expect(await cancellationEffect(orderId)).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
+    expect(await operation(refundId)).toMatchObject({ status: "succeeded" });
+    expect(await schedule(refundId)).toMatchObject({ provider_object_reference: "re_synthetic_held" });
+    const later = await reconcile(services, refundId);
+    expect(later).toMatchObject({ provider_operations_checked: 0 });
+    expect(later.attention_items).not.toContainEqual(parkedAttention(refundId));
+    expect(sends).toHaveLength(1);
+  });
+
+  it("sends a refused refund again under a new recorded key once an operator resumes it", async () => {
+    const orderId = "ord_synthetic_refused_resumed";
+    const refundId = refundIdForCancelledOrder(orderId);
+    await prepareOrder(orderId, "10.00");
+    const { runner, services } = mount();
+    answer = refuse;
+    await cancelOrder(orderId);
+    await drainSubscriptionRunners([runner(cancellationKey)]);
+    expect(await operation(refundId)).toMatchObject({ status: "failed" });
+
+    answer = async () => {};
+    heldByProcessor = { refunds: [], refundedAmount: "0.00" };
+    const resumed = await services.refunds.resumeParkedRefund(refundId, context);
+    expect(resumed).toMatchObject({ outcome: "resumed", amount: "10.00", newIdempotencyKey: true });
+    expect(await scan(services)).toMatchObject({ provider_operations_resolved: 1 });
+
+    expect(sends).toHaveLength(2);
+    expect(sends[1]).toEqual({ ...sends[0], idempotencyKey: (resumed as { idempotencyKey: string }).idempotencyKey });
+    expect(sends[1]!.idempotencyKey).not.toBe(sends[0]!.idempotencyKey);
+    expect(await cancellationEffect(orderId)).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
+    expect(await operation(refundId)).toMatchObject({ status: "succeeded" });
+
+    reports.push(processorReport(orderId, refundId, "10.00"));
+    await services.payments.processWebhook({ rawBody: "{}", signatureHeader: "sig_synthetic" }, context);
+    expect(await eventTypes(`payments.refund-${refundId}`)).toEqual([
+      "payments.refund-requested",
+      "payments.refund-failed",
+      "payments.refund-issued",
+    ]);
+  });
+
+  it("closes what was waiting on a parked refund when the processor reports it", async () => {
+    const orderId = "ord_synthetic_reported";
+    const { services, refundId } = await parkUnanswered(orderId);
+
+    reports.push(processorReport(orderId, refundId, "10.00"));
+    await services.payments.processWebhook({ rawBody: "{}", signatureHeader: "sig_synthetic" }, context);
+
+    expect(await eventTypes(`payments.refund-${refundId}`)).toEqual([
+      "payments.refund-requested",
+      "payments.refund-issued",
+    ]);
+    expect(await eventTypes(`payments.payment-${paymentIdFor(orderId)}`)).toEqual([
+      "payments.payment-created",
+      "payments.payment-captured",
+      "payments.payment-refund-requested",
+      "payments.payment-refunded",
+    ]);
+    expect(await cancellationEffect(orderId)).toMatchObject({
+      status: "refund-requested",
+      requested_amount: "10.00",
+      failure_message: null,
+    });
+    expect(await operation(refundId)).toMatchObject({ status: "succeeded", error_message: null });
+    expect(await schedule(refundId)).toMatchObject({ provider_object_reference: `re_reported_${refundId}` });
+    expect(await services.refunds.resumeParkedRefund(refundId, context)).toEqual({
+      outcome: "not-parked",
+      refundId,
+      status: "succeeded",
+    });
+    const later = await reconcile(services, refundId);
+    expect(later.attention_items).not.toContainEqual(parkedAttention(refundId));
+    expect(sends).toHaveLength(1);
+  });
+
+  it("reserves nothing until the payment's capture is recorded, then refunds the cancelled order", async () => {
+    const orderId = "ord_synthetic_early";
+    const refundId = refundIdForCancelledOrder(orderId);
+    const applyCapture = await prepareOrder(orderId, "10.00", false);
+    await pools.payments.query("UPDATE payments_order_inputs SET status = 'cancelled' WHERE order_id = $1", [orderId]);
+    const { runner } = mount();
+
+    // The capture is delivered again later, so a failed pass is expected here and is not an error of the test.
+    await drainSubscriptionRunners([runner(capturedPaymentKey)]).catch(() => undefined);
+
+    expect(sends).toEqual([]);
+    expect(await cancellationEffect(orderId)).toBeUndefined();
+    expect(await operation(refundId)).toBeUndefined();
+    expect(await eventTypes(`payments.refund-${refundId}`)).toEqual([]);
+    expect(await errors(capturedPaymentKey)).toEqual({ poison: [], blocked: [] });
+
+    await applyCapture();
+    await drainSubscriptionRunners([runner(capturedPaymentKey)]);
+
+    expect(sends).toEqual([
+      expect.objectContaining({ refundId, amount: "10.00", idempotencyKey: operationKeyFor(refundId) }),
+    ]);
+    expect(await cancellationEffect(orderId)).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
+    expect(await errors(capturedPaymentKey)).toEqual({ poison: [], blocked: [] });
+  });
+
+  it("stops the order's events for an operator when its refund can never be reserved as asked", async () => {
+    const orderId = "ord_synthetic_invalid";
+    const refundId = refundIdForCancelledOrder(orderId);
+    await prepareOrder(orderId, "10.00");
+    await pools.payments.query(
+      "UPDATE payments_payment_pages SET processor_payment_reference = NULL WHERE payment_id = $1",
+      [paymentIdFor(orderId)],
+    );
+    const { runner } = mount();
+
+    await cancelOrder(orderId);
+    await drainSubscriptionRunners([runner(cancellationKey)]).catch(() => undefined);
+
+    // Nothing half-recorded is left behind, and the event is held instead of being passed over.
+    expect(sends).toEqual([]);
+    expect(await cancellationEffect(orderId)).toBeUndefined();
+    expect(await operation(refundId)).toBeUndefined();
+    expect(await eventTypes(`payments.refund-${refundId}`)).toEqual([]);
+    const held = await errors(cancellationKey);
+    expect(held.poison.length + held.blocked.length).toBeGreaterThan(0);
+  });
 
   it("ends at the order total when a partial refund is followed by a refund of the rest", async () => {
     const orderId = "ord_synthetic_partial";

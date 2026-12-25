@@ -6,6 +6,7 @@ import { moneyToCents, centsToMoneyAmount } from "@chase-sets/primitives/money";
 import type { RefundId } from "../../../../support/runtime-support/common";
 import type { RefundServices } from "../../api/runtime";
 import { refundIdForCancelledOrder } from "../../domain/causation";
+import { reserveRefundForEffect } from "../refund-effect-retry";
 import {
   getCapturedPaymentByOrderId,
   getOrderPaymentInput,
@@ -194,21 +195,24 @@ async function issueCancellationRefund(
   }
 
   // A refund that cannot be reserved fails this event as a whole, so nothing half-recorded is
-  // left behind and the failure is retried or surfaced by the projection runner.
-  const result = await refunds.issueRefund(
-    {
-      refundId: claimed,
-      paymentId: params.payment.payment_id as PaymentId,
-      orderIds: [params.orderId],
-      amount: refundableAmount,
-      reason: `Self-service purchase cancellation for order ${params.orderId}.`,
-      capToRemainingRefundable: true,
-    },
-    {
-      tenantId: params.tenantId,
-      audit: params.audit,
-      trace: params.trace,
-    },
+  // left behind. A payment that is not ready yet is delivered again; any other refusal stops the
+  // order's events until an operator has looked at it.
+  const result = await reserveRefundForEffect(() =>
+    refunds.issueRefund(
+      {
+        refundId: claimed,
+        paymentId: params.payment.payment_id as PaymentId,
+        orderIds: [params.orderId],
+        amount: refundableAmount,
+        reason: `Self-service purchase cancellation for order ${params.orderId}.`,
+        capToRemainingRefundable: true,
+      },
+      {
+        tenantId: params.tenantId,
+        audit: params.audit,
+        trace: params.trace,
+      },
+    ),
   );
 
   if (result.outcome === "not-refundable") {
@@ -220,6 +224,22 @@ async function issueCancellationRefund(
        WHERE order_id = $1
          AND status = 'processing'`,
       [params.orderId, result.reason, new Date().toISOString()],
+    );
+    return;
+  }
+
+  if (result.outcome === "parked") {
+    // The refund waits for an operator to resume it. Later events of the order still go through.
+    await db.query(
+      `UPDATE payments_order_cancellation_refund_effects
+       SET status = 'manual-review',
+           refund_id = $2,
+           requested_amount = $3,
+           failure_message = $4,
+           updated_at = $5
+       WHERE order_id = $1
+         AND status = 'processing'`,
+      [params.orderId, result.refundId, result.amount, result.reason, new Date().toISOString()],
     );
     return;
   }
