@@ -7,7 +7,10 @@ import {
   type CatalogIntegrationRolloutControlConfig,
 } from "../../source-observations/api/governance/catalog-integration-rollout-controls";
 import type { CatalogProviderOptionQueryPage } from "../../source-observations/api/provider-option-query-cache";
-import { catalogProviderIntegrationProfileVersions } from "../../source-observations/api/provider-integration-profiles";
+import {
+  catalogProviderIntegrationProfileVersions,
+  type CatalogProviderIntegrationProfileVersionRecord,
+} from "../../source-observations/api/provider-integration-profiles";
 import type { ProviderScopeDiscoveryPorts } from "./runtime";
 
 const TEST_CONTEXT = {
@@ -194,7 +197,9 @@ function refreshHarness(
   setCount: number,
   providerKey = "scryfall",
   controls: CatalogIntegrationRolloutControlConfig = {},
-  profiles = catalogProviderIntegrationProfileVersions.filter((version) => version.providerKey === providerKey),
+  profiles: readonly CatalogProviderIntegrationProfileVersionRecord[] = catalogProviderIntegrationProfileVersions.filter(
+    (version) => version.providerKey === providerKey,
+  ),
 ) {
   const policy = createCatalogIntegrationRolloutControlPolicy(controls);
   const store = createInMemoryObservationStore();
