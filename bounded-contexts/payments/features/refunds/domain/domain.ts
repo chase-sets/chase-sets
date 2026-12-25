@@ -3,6 +3,7 @@ import type { OrderId, PaymentId } from "@chase-sets/primitives/typed-ids";
 import {
   assert,
   assertNever,
+  compareMoney,
   ensureIsoTimestamp,
   normalizeCurrencyCode,
   normalizeMoneyAmount,
@@ -78,6 +79,8 @@ export type RecordRefundIssuedCommand = Readonly<{
   type: "RecordRefundIssued";
   processorRefundReference: string;
   processorStatus: string;
+  /** The part of the refund that went back to the buyer's wallet balance. Absent means none. */
+  balanceCreditRefundAmount?: string | null;
   issuedAt: string;
 }>;
 
@@ -118,6 +121,8 @@ export type RefundIssuedEvent = DomainEvent<
     processorName: PaymentProcessorName;
     processorRefundReference: string;
     processorStatus: string;
+    /** Present only when part of `amount` went back to the buyer's wallet balance. */
+    balanceCreditRefundAmount?: string;
     causation?: RefundCausation;
     issuedAt: string;
   }>
@@ -190,11 +195,19 @@ export const decideRefund: AggregateDecider<RefundState, RefundCommand, RefundEv
         },
       ];
     }
-    case "RecordRefundIssued":
+    case "RecordRefundIssued": {
       assert(state.refundId !== null, "Refund must be requested first.");
       if (state.status === "issued") {
         return [];
       }
+      const balanceCreditRefundAmount = normalizeMoneyAmount(command.balanceCreditRefundAmount ?? "0.00", {
+        fieldName: "Wallet balance refund amount",
+        allowZero: true,
+      });
+      assert(
+        compareMoney(balanceCreditRefundAmount, state.amount!) <= 0,
+        "Wallet balance refund cannot exceed the refund amount.",
+      );
       return [
         {
           type: "payments.refund-issued",
@@ -211,11 +224,13 @@ export const decideRefund: AggregateDecider<RefundState, RefundCommand, RefundEv
               "Processor refund reference is required.",
             ),
             processorStatus: normalizeRequiredText(command.processorStatus, "Processor refund status is required."),
+            ...(compareMoney(balanceCreditRefundAmount, "0.00") > 0 ? { balanceCreditRefundAmount } : {}),
             ...(state.causation ? { causation: state.causation } : {}),
             issuedAt: ensureIsoTimestamp(command.issuedAt, "Refund issuance must include a timestamp."),
           },
         },
       ];
+    }
     case "RecordRefundFailure":
       assert(state.refundId !== null, "Refund must be requested first.");
       if (state.status === "failed") {

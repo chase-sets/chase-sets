@@ -2,7 +2,7 @@ import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { PaymentProcessorGateway } from "@chase-sets/payment-processing";
 import { createId } from "@chase-sets/primitives/typed-ids";
-import { refundAggregate } from "../../refunds/api/runtime";
+import { refundAggregate, requestedRefundProcessorAmount } from "../../refunds/api/runtime";
 import {
   listPaymentProviderOperationsNeedingReconciliation,
   recordPaymentProviderOperationFailed,
@@ -56,7 +56,11 @@ export async function submitWebhookProviderOperation(deps: EffectDeps, operation
         paymentId: state.paymentId,
         orderIds: state.orderIds,
         processorPaymentReference: target,
-        amount: state.amount,
+        amount: await requestedRefundProcessorAmount(deps.eventStore, {
+          paymentId: state.paymentId,
+          refundId: state.refundId,
+          amount: state.amount,
+        }),
         currencyCode: state.currencyCode,
         reason: state.reason,
         idempotencyKey: operation.idempotency_key,

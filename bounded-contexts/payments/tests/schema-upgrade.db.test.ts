@@ -253,6 +253,7 @@ describeDb("payments schema upgrades", () => {
         "platform_funded_amount",
         "refund_trigger",
         "reason_code",
+        "balance_credit_refund_amount",
       ]),
     );
 

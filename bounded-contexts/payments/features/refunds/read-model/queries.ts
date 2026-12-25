@@ -20,6 +20,8 @@ export type RefundDetailRow = Readonly<{
   platform_funded_amount: string | null;
   refund_trigger: string | null;
   reason_code: string | null;
+  /** The part of an issued refund that went back to wallet balance; null when the processor returned it all. */
+  balance_credit_refund_amount: string | null;
   requested_at: string;
   updated_at: string;
   issued_at: string | null;
@@ -37,6 +39,8 @@ function mapRefundRow(row: RefundPageRow): RefundDetailRow {
     amount: String(row.amount),
     seller_funded_amount: row.seller_funded_amount === null ? null : String(row.seller_funded_amount),
     platform_funded_amount: row.platform_funded_amount === null ? null : String(row.platform_funded_amount),
+    balance_credit_refund_amount:
+      row.balance_credit_refund_amount == null ? null : String(row.balance_credit_refund_amount),
     order_ids: Array.isArray(row.order_ids)
       ? row.order_ids.filter((value): value is string => typeof value === "string")
       : [],
@@ -63,6 +67,7 @@ const refundColumns = `
        platform_funded_amount::text AS platform_funded_amount,
        refund_trigger,
        reason_code,
+       balance_credit_refund_amount::text AS balance_credit_refund_amount,
        requested_at,
        updated_at,
        issued_at,

@@ -3413,14 +3413,18 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
               )
                 return { received: true, ignored: true };
 
+              // The processor reports only what it returned. Wallet balance applied at checkout is
+              // not part of its totals, so compare against the processor's share of earlier refunds.
+              const processorRefundedAmount = subtractMoney(state.refundedAmount, state.balanceCreditRefundedAmount);
               // Reject before either stream advances so corrected evidence can retry the same inbox event.
               if (refundedAmount != null) {
                 assert(
-                  compareMoney(refundedAmount, addMoney(state.refundedAmount, amount)) === 0,
+                  compareMoney(refundedAmount, addMoney(processorRefundedAmount, amount)) === 0,
                   "Cumulative refunded amount must match the refund delta.",
                 );
               }
 
+              let balanceCreditRefundAmount = "0.00";
               if (refundId) {
                 const request = state.refundRequests.find((entry) => entry.refundId === refundId);
                 const refundStreamId = `payments.refund-${refundId}`;
@@ -3432,6 +3436,12 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                     "payment_webhook_target_not_ready",
                   );
                 }
+                // The processor returned either the whole request, or the request less the part
+                // that goes back to wallet balance. Any other amount is not this refund.
+                if (request && compareMoney(amount, request.amount) !== 0) {
+                  balanceCreditRefundAmount = request.balanceCreditRefundAmount;
+                }
+                const requestedAmount = addMoney(amount, balanceCreditRefundAmount);
                 // Order matters: the Payment allocates the refund in the supplied order.
                 if (
                   !request ||
@@ -3439,8 +3449,8 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                   refund.processorName !== webhookEvent.processorName ||
                   (refund.processorRefundReference && refund.processorRefundReference !== processorRefundReference) ||
                   refund.currencyCode !== currencyCode ||
-                  refund.amount !== amount ||
-                  request.amount !== amount ||
+                  refund.amount !== requestedAmount ||
+                  request.amount !== requestedAmount ||
                   request.orderIds.length !== refundOrderIds.length ||
                   refund.orderIds.length !== refundOrderIds.length ||
                   !refundOrderIds.every((id, index) => id === request.orderIds[index] && id === refund.orderIds[index])
@@ -3452,6 +3462,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                     type: "RecordRefundIssued",
                     processorRefundReference,
                     processorStatus: webhookEvent.processorStatus,
+                    balanceCreditRefundAmount,
                     issuedAt: webhookEvent.occurredAt,
                   },
                   context,
@@ -3465,8 +3476,15 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                   orderIds: refundOrderIds,
                   processorStatus: webhookEvent.processorStatus,
                   processorRefundReference,
-                  amount,
-                  refundedAmount: refundedAmount ?? null,
+                  amount: addMoney(amount, balanceCreditRefundAmount),
+                  balanceCreditRefundAmount,
+                  refundedAmount:
+                    refundedAmount == null
+                      ? null
+                      : addMoney(
+                          addMoney(refundedAmount, state.balanceCreditRefundedAmount),
+                          balanceCreditRefundAmount,
+                        ),
                   refundedAt: webhookEvent.occurredAt,
                 },
                 context,

@@ -85,4 +85,37 @@ describe("payments refund read-model projection", () => {
     // remedy_id, coverage_id, funding_kind, seller_funded, platform_funded, refund_trigger, reason_code
     expect(params.slice(7, 14)).toEqual([null, null, null, null, null, null, null]);
   });
+
+  it("stores the wallet part of an issued refund, and null when the processor returned it all", async () => {
+    const db = { query: vi.fn(async (_sql: string, _params?: readonly unknown[]) => ({ rows: [], rowCount: 0 })) };
+    const handlers = buildRefundProjectionHandlers(db as never);
+    const issued = (balanceCreditRefundAmount?: string) =>
+      handlers["payments.refund-issued"]?.({
+        ...baseEvent(),
+        streamVersion: 2,
+        type: "payments.refund-issued",
+        data: {
+          refundId: "rfd_1",
+          paymentId: "pay_1",
+          orderIds: ["ord_1"],
+          amount: "50.00",
+          currencyCode: "usd",
+          reason: "Order cancelled",
+          processorName: "stripe",
+          processorRefundReference: "re_1",
+          processorStatus: "succeeded",
+          ...(balanceCreditRefundAmount ? { balanceCreditRefundAmount } : {}),
+          issuedAt: "2026-06-02T00:00:00.000Z",
+        },
+      } as never);
+
+    await issued("20.00");
+    await issued();
+
+    expect(db.query.mock.calls[0]?.[0]).toContain("balance_credit_refund_amount = $6");
+    expect(db.query.mock.calls.map((call) => call[1])).toEqual([
+      ["rfd_1", "re_1", "succeeded", "2026-06-02T00:00:00.000Z", 2, "20.00"],
+      ["rfd_1", "re_1", "succeeded", "2026-06-02T00:00:00.000Z", 2, null],
+    ]);
+  });
 });

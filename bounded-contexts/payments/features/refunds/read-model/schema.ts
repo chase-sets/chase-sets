@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS payments_refund_pages (
   platform_funded_amount numeric(12, 2) NULL,
   refund_trigger text NULL,
   reason_code text NULL,
+  balance_credit_refund_amount numeric(12, 2) NULL,
   requested_at timestamptz NOT NULL,
   updated_at timestamptz NOT NULL,
   issued_at timestamptz NULL,
@@ -61,6 +62,14 @@ export const paymentsRefundSchemaMigrations = [
     statements: [
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS payments_refund_pages_order_ids_idx
   ON payments_refund_pages USING GIN (order_ids jsonb_ops)`,
+    ],
+  },
+  {
+    migrationId: "20261225_payments_refund_pages_balance_credit_refund",
+    description:
+      "Carry the part of an issued refund that went back to the buyer's wallet balance, so a reader can show the card part and the wallet part.",
+    statements: [
+      `ALTER TABLE payments_refund_pages ADD COLUMN IF NOT EXISTS balance_credit_refund_amount numeric(12, 2) NULL`,
     ],
   },
 ] as const;
