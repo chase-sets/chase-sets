@@ -10,7 +10,7 @@ This runbook is the current runtime-compute operating guide for staging and prod
 | Namespace | `chase-sets-platform` |
 | Ingress controller | `ingress-nginx` |
 | Runtime secret | `chase-sets-platform-runtime` |
-| Bootstrap hook | `platform-bootstrap` |
+| Bootstrap hook | Job `chase-sets-platform-chase-sets-platform-platform-bootstrap` |
 
 Use the environment-specific kubeconfig output from the DOKS Terraform root. Never reuse staging credentials for production.
 
@@ -195,12 +195,16 @@ The registry redaction boundary is strict: never request or retain Secret payloa
 
 ## Diagnostics
 
-Start with the workflow summary and uploaded deployment diagnostics. Then inspect:
+Start with the workflow summary and uploaded deployment diagnostics. Workloads are named `chase-sets-platform-chase-sets-platform-<component>`, and the API runs as an Argo Rollout where Rollouts are enabled, so select pods by label instead of by Deployment name. Then inspect:
 
 ```bash
-kubectl --namespace chase-sets-platform describe ingress chase-sets-platform
-kubectl --namespace chase-sets-platform logs deployment/platform-api --tail=200
-kubectl --namespace chase-sets-platform logs deployment/platform-worker --tail=200
+kubectl --namespace chase-sets-platform describe ingress chase-sets-platform-chase-sets-platform
+kubectl --namespace chase-sets-platform logs \
+  --selector app.kubernetes.io/instance=chase-sets-platform,app.kubernetes.io/component=platform-api \
+  --tail=200 --prefix
+kubectl --namespace chase-sets-platform logs \
+  --selector app.kubernetes.io/instance=chase-sets-platform,app.kubernetes.io/component=platform-worker \
+  --tail=200 --prefix
 kubectl --namespace chase-sets-platform get certificate,certificaterequest,challenge
 ```
 
@@ -372,16 +376,18 @@ doctl databases backups "$SOURCE_CLUSTER_ID"
 doctl databases list --format ID,Name,Status,Created --no-header | grep 'cs-prod-rp-' || true
 ```
 
-For PITR, create a new recovery cluster and wait for it to become online. `RECOVERY_TIMESTAMP` must use DigitalOcean's UTC form, for example `2026-07-19 14:35:00 +0000 UTC`:
+For PITR, create a new recovery cluster and wait for it to become online. `RECOVERY_TIMESTAMP` must use DigitalOcean's UTC form, for example `2026-07-19 14:35:00 +0000 UTC`. `doctl databases fork` has no `--format` option and its JSON output includes the new cluster's connection credentials, so discard its output and record named columns afterwards:
 
 ```bash
 RECOVERY_NAME="cs-prod-recovery-$(date -u +%Y%m%d%H%M%S)"
 doctl databases fork "$RECOVERY_NAME" \
   --restore-from-cluster-id "$SOURCE_CLUSTER_ID" \
   --restore-from-timestamp "$RECOVERY_TIMESTAMP" \
-  --wait --output json > artifacts/recovery/pitr-fork.json
+  --wait > /dev/null
 RECOVERY_CLUSTER_ID="$(doctl databases list --format ID,Name,Status --no-header | awk -v name="$RECOVERY_NAME" '$2 == name && $3 == "online" { print $1; exit }')"
 test -n "$RECOVERY_CLUSTER_ID"
+doctl databases get "$RECOVERY_CLUSTER_ID" --format ID,Name,Status,Created --no-header \
+  | tee artifacts/recovery/pitr-fork.txt
 ```
 
 For a retained restore point, set `RECOVERY_NAME` and `RECOVERY_CLUSTER_ID` from the reviewed artifact, then prove the live inventory matches it:
@@ -394,35 +400,46 @@ UPDATED_HOLDS="$(printf '%s\n%s\n' "$EXISTING_HOLDS" "$RECOVERY_NAME" | tr ',' '
 gh variable set PRODUCTION_DB_RESTORE_POINT_CLEANUP_HOLD_NAMES --env production --body "$UPDATED_HOLDS"
 ```
 
-For either source, compare the complete database inventory and run the repository-owned restore validation against the fork. The connection URI stays only in the child process environment; never print or persist it:
+For either source, run the two blocks below in order. Run each one whole, including the parentheses: they stop it at the first failure without closing your shell. Both refuse a recovery cluster that is really the source.
+
+First compare the complete database inventory. This is what catches a database missing from the fork:
 
 ```bash
-doctl databases db list "$SOURCE_CLUSTER_ID" --format Name --no-header | sort \
-  > artifacts/recovery/source-databases.txt
-doctl databases db list "$RECOVERY_CLUSTER_ID" --format Name --no-header | sort \
-  > artifacts/recovery/recovered-databases.txt
-diff --unified artifacts/recovery/source-databases.txt artifacts/recovery/recovered-databases.txt
-
-RECOVERY_DATABASE_URI="$(doctl databases connection "$RECOVERY_CLUSTER_ID" --format URI --no-header)" \
-  node --input-type=module <<'NODE'
-import pg from "pg";
-import {
-  discoverForkDatabaseChecks,
-  validateForkDatabases,
-} from "./scripts/digitalocean-database-restore-drill.mjs";
-
-const connectionUri = process.env.RECOVERY_DATABASE_URI;
-const databaseChecks = await discoverForkDatabaseChecks({ connectionUri, ClientClass: pg.Client });
-const validation = await validateForkDatabases({ connectionUri, databaseChecks, ClientClass: pg.Client });
-const failures = validation.checks.filter((check) => check.status !== "success");
-console.log(JSON.stringify({
-  expectedDatabaseCount: validation.expectedDatabaseCount,
-  checkedDatabaseCount: validation.checkedDatabaseCount,
-  failures: failures.map(({ contextName, errors }) => ({ contextName, errors })),
-}, null, 2));
-if (failures.length > 0 || validation.checkedDatabaseCount !== validation.expectedDatabaseCount) process.exit(1);
-NODE
+(
+  set -euo pipefail
+  test "$RECOVERY_CLUSTER_ID" != "$SOURCE_CLUSTER_ID" || { echo "RECOVERY_CLUSTER_ID is the source cluster." >&2; exit 1; }
+  doctl databases db list "$SOURCE_CLUSTER_ID" --format Name --no-header | sort \
+    > artifacts/recovery/source-databases.txt
+  doctl databases db list "$RECOVERY_CLUSTER_ID" --format Name --no-header | sort \
+    > artifacts/recovery/recovered-databases.txt
+  diff --unified artifacts/recovery/source-databases.txt artifacts/recovery/recovered-databases.txt
+)
+echo "Database inventory exit code: $?"
 ```
+
+When the exit code is `0`, go on to the validation. When `diff` prints a difference, stop: the incident owner decides whether it is expected, for example a database created after the recovery point. If it is, the owner records the difference and the reason in the incident record, and only then runs the validation block. If it is not, choose another recovery point. A non-zero code without a difference means a command failed; fix that and run the block again.
+
+Then run the repository-owned restore validation against the fork. It is read-only. It reads `DIGITALOCEAN_ACCESS_TOKEN` from the environment, verifies TLS against the fork's own CA certificate, checks every `chase_sets_production_*` context database it finds, and never prints or persists the connection string:
+
+```bash
+(
+  set -euo pipefail
+  test "$RECOVERY_CLUSTER_ID" != "$SOURCE_CLUSTER_ID" || { echo "RECOVERY_CLUSTER_ID is the source cluster." >&2; exit 1; }
+  RECOVERY_CA_DIR="$(mktemp -d)"
+  trap 'rm -rf -- "$RECOVERY_CA_DIR"' EXIT
+  node ./scripts/digitalocean-database-restore-drill.mjs validate-recovered \
+    --environment production \
+    --cluster-id "$RECOVERY_CLUSTER_ID" \
+    --ca-path "$RECOVERY_CA_DIR/recovery-ca.pem"
+)
+echo "Recovery validation exit code: $?"
+```
+
+Continue only when this exit code is `0` and the record says `"result": "success"`. The validation counts only the context databases it finds on the fork, so its counts still match when one is missing; only the inventory shows that.
+
+The validation connects to each database and, except for `control` and the retired `reputation` database, reads its event-store tables. The record names a failure class for each database that did not validate. It also fails when the fork has no production context database.
+
+The command refuses a `--ca-path` that already exists, and removes the CA file it wrote, also when interrupted.
 
 The official [PostgreSQL fork procedure](https://docs.digitalocean.com/products/databases/postgresql/how-to/fork-clusters/) and [`doctl databases fork` reference](https://docs.digitalocean.com/reference/doctl/reference/databases/fork/) define the provider restoration window and timestamp format. A fork copies the cluster-level databases and users. The monthly **Platform Database Restore Drill** is the supported rehearsal and its artifact is the expected validation shape.
 
@@ -668,7 +685,7 @@ Delete local Secret snapshots and kubeconfig files when evidence capture is comp
 
 ## Platform Staging Bootstrap Hook Drill
 
-Run the **Platform Staging Bootstrap Hook Drill** workflow and choose `run staging bootstrap hook drill`. It verifies both the held-lock failure posture and a normal Helm upgrade without mutating production.
+Run the **Platform Staging Bootstrap Hook Drill** workflow and type `run staging bootstrap hook drill` in its `confirm` input. It verifies both the held-lock failure posture and a normal Helm upgrade without mutating production.
 
 Required evidence includes:
 
@@ -729,7 +746,7 @@ kubectl --namespace chase-sets-platform get ingress
 
 For an approved ingress-only apply, first retain the read-only preflight on the reviewed commit currently at `main`; older ancestors are refused. Verify the current chart, app version, revision, Service UID and addresses, and ready controller digests. In the apply dispatch set `preflight_only=false` and `expected_ingress_release` to the exact preflight `revision,chart,app_version`. The apply rechecks that tuple, requires the configured staging load-balancer Service, and never installs a release or namespace.
 
-For either apply outcome, inspect the exact run's Helm inventory, Service identity and controller image receipts. On success, compare every ready controller runtime image ID with the immutable controller digest in the reviewed deployment render for the staged architecture, check the Kubernetes server version, then verify staging TLS and application routes and run smoke tests. On a failed apply, the readback compares the prior chart and app version, controller image set, and Service UID and addresses; `restored-baseline` is not an app or provider health proof. Confirm Helm history, smoke the incumbent, and stop on drift or unavailable readback. Do not infer or trigger an extra rollback; any separately approved staging rollback must target the exact recorded prior revision and repeat the checks. This workflow alone does not prove production readiness, start Platform Deploy or change the production marker.
+For either apply outcome, inspect the exact run's Helm inventory, Service identity and controller image receipts. On success, compare every ready controller runtime image ID with the immutable controller digest in the reviewed deployment render for the staged architecture, check the Kubernetes server version, then verify staging TLS and application routes and run smoke tests. On a failed apply, the readback compares the prior chart and app version, controller image set, and Service UID and addresses; the readback passes as `unchanged-baseline` or `verified-template-rollback` and fails as `drifted` or `unverified`. A passing readback is not an app or provider health proof. Confirm Helm history, smoke the incumbent, and stop on drift or unavailable readback. Do not infer or trigger an extra rollback; any separately approved staging rollback must target the exact recorded prior revision and repeat the checks. This workflow alone does not prove production readiness, start Platform Deploy or change the production marker.
 
 To rehearse the restore after a successful ingress-only apply, retain its source run ID, exact latest successful attempt, and the SHA it applied. Keep the staging writer window exclusive across the source capture and restore. Dispatch from the current trusted `main` SHA, which must include the source commit. Do not supply the apply preflight tuple in restore mode.
 
