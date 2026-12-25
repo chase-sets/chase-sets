@@ -1009,6 +1009,23 @@ describeDb("TCGplayer connector sale interpretation", () => {
       expect(accepted[0]!.payload).not.toHaveProperty("label");
       // The address is kept with the connector's read, which expires, and in no event.
       expect(await shipTo("SOLD")).toEqual(address);
+      // A correction of it is kept no longer: it is given the time that read was received.
+      const read = await pools.channels.query<{ at: Date }>(
+        `SELECT max(received_at) AS at FROM channel_connector_inbound_payloads
+         WHERE inbound_kind='channel-order-fulfillment-observation/v1'`,
+      );
+      expect(
+        await fulfillment().keptShippingAddress("account-1", {
+          connectionId: "connection-1",
+          externalOrderReference: "SOLD",
+        }),
+      ).toEqual({ shipTo: address, receivedAt: read.rows[0]!.at.toISOString() });
+      expect(
+        await fulfillment().keptShippingAddress("account-2", {
+          connectionId: "connection-1",
+          externalOrderReference: "SOLD",
+        }),
+      ).toBeNull();
       expect(
         (
           await pools.channels.query(

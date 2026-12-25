@@ -14,6 +14,7 @@ Fulfillment owns the physical execution of shipping and delivery.
 - Shipping method selection
 - Label purchase references
 - Tracking identifiers
+- A seller's corrected ship-to address for a channel order, kept beside the marketplace's address and no longer than it
 - Dispatch and in-transit status
 - Delivery, loss, return, and exception handling
 - Shipment cancellation before package preparation

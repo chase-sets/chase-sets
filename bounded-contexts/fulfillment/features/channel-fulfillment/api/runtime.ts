@@ -38,6 +38,7 @@ import { createChannelPackages } from "./packages";
 import { createChannelPostage, type PostageOperations } from "./postage";
 import { createTestModeLabelFunding, type ChannelAddressPort, type ChannelLabelFunding } from "./postage-contract";
 import { buildChannelPackageProjectionHandlers, readChannelPackageStates } from "../read-model/package-projection";
+import { postgresShipToCorrections } from "../read-model/ship-to-corrections";
 
 function postgresPostageOperations(pool: PgTransactionalPool): PostageOperations {
   const subjectKind = "channel-fulfillment-record" as const;
@@ -90,6 +91,8 @@ export function createChannelFulfillmentRuntime(
     operations: postgresPostageOperations(pool),
     provider,
     shipTo: ports?.channelShipToResolver,
+    shipToKept: ports?.channelKeptShipToResolver,
+    corrections: postgresShipToCorrections(pool, store),
     shipFrom: ports?.storageLocationShipFromResolver,
     funding:
       (provider?.providerMode === "production" ? ports?.channelLabelFunding : undefined) ??
