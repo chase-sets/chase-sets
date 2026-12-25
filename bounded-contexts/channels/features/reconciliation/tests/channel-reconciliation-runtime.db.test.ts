@@ -5722,8 +5722,8 @@ async function loadBypass(id: BypassId, tamper = true) {
       ? [
           {
             file: runtimeFile,
-            before: "} catch {\n      return finishRun(",
-            after: "} catch (error) {\n      throw error;\n      return finishRun(",
+            before: "\n      return finishRun(",
+            after: "\n      throw error;\n      return finishRun(",
           },
         ]
       : []),

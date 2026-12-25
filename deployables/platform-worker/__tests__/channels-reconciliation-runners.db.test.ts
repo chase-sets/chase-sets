@@ -496,7 +496,16 @@ describeDb("Channels reconciliation real scheduled runner", () => {
       state(`synthetic-unmapped-${index}`, "foreign", 1_200, 1, fingerprint("a")),
     );
     let observed = [...matching, ...unmapped];
-    const { services, runner } = await startTwoForeign(() => observed);
+    const { services } = await startTwoForeign();
+    // Health would hold the connection after a few runs like these, and a held connection reads no channel state.
+    const [runner] = createChannelsReconciliationRunners({
+      services: {
+        ...services,
+        reconciliation: { ...services.reconciliation, deliverHealthObservations: async () => ({ consumed: 0 }) },
+      },
+      controlPlane: createPostgresPlatformControlPlane(pools.control),
+      registry: syntheticRegistry(() => observed),
+    });
     const read = () => services.reconciliation.readChannelDriftAttentionContribution({ connectionId: "connection-1" });
     const runState = async () =>
       (
@@ -523,7 +532,7 @@ describeDb("Channels reconciliation real scheduled runner", () => {
         )
       ).rows[0]!.bytes;
 
-    await runner.runOnce();
+    await runner!.runOnce();
     expect(await runState()).toEqual([{ state: "completed", open: 600, settled: 0 }]);
     const opening = await read();
     expect(opening).toMatchObject({ affectedListingCount: 100, hasMore: 1, resolution: null });
@@ -532,14 +541,14 @@ describeDb("Channels reconciliation real scheduled runner", () => {
     const before = await recordedBytes();
     await forgetSnapshot();
     await makeNextRunDue(1);
-    expect(await runner.runOnce()).toMatchObject({ processed: 1 });
+    expect(await runner!.runOnce()).toMatchObject({ processed: 1 });
     expect(await read()).toEqual(opening);
     expect((await recordedBytes()) - before).toBeLessThan(5_000);
 
     observed = [...matching, ...unmapped.slice(0, 590)];
     await forgetSnapshot();
     await makeNextRunDue(2);
-    expect(await runner.runOnce()).toMatchObject({ processed: 1 });
+    expect(await runner!.runOnce()).toMatchObject({ processed: 1 });
     expect(await runState()).toEqual([{ state: "completed", open: 590, settled: 10 }]);
     expect(await read()).toMatchObject({ generation: opening!.generation, fingerprint: opening!.fingerprint });
 
@@ -547,21 +556,22 @@ describeDb("Channels reconciliation real scheduled runner", () => {
     observed = [...observed, state("synthetic-unmapped-new", "foreign", 1_200, 1, fingerprint("a"))];
     await forgetSnapshot();
     await makeNextRunDue(3);
-    expect(await runner.runOnce()).toMatchObject({ processed: 1 });
+    expect(await runner!.runOnce()).toMatchObject({ processed: 1 });
     expect(await runState()).toEqual([{ state: "completed", open: 591, settled: 0 }]);
     expect((await read())!.generation).toBe(opening!.generation + 1);
 
     observed = matching;
     await forgetSnapshot();
     await makeNextRunDue(4);
-    expect(await runner.runOnce()).toMatchObject({ processed: 1 });
+    expect(await runner!.runOnce()).toMatchObject({ processed: 1 });
     expect(await read()).toMatchObject({ resolution: "recovered-automatically" });
     await forgetSnapshot();
     await makeNextRunDue(5);
-    expect(await runner.runOnce()).toMatchObject({ processed: 1 });
+    expect(await runner!.runOnce()).toMatchObject({ processed: 1 });
   });
 
   it("frees the connection for its next run when a finished run cannot be stored", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     let refuse = true;
     const { runner } = await startTwoForeign(async () => {
       if (refuse)
@@ -575,6 +585,12 @@ describeDb("Channels reconciliation real scheduled runner", () => {
     expect(
       (await pools.channels.query("SELECT state,lease_expires_at FROM channel_reconciliation_state")).rows,
     ).toEqual([{ state: "bounded-unknown", lease_expires_at: null }]);
+    expect(warn).toHaveBeenCalledWith("[channels] a channel comparison could not be finished", {
+      connectionId: "connection-1",
+      errorName: "error",
+      errorCode: "23514",
+    });
+    warn.mockRestore();
     refuse = false;
     await pools.channels.query(
       "ALTER TABLE channel_reconciliation_health_observations DROP CONSTRAINT synthetic_refusal",
@@ -634,6 +650,36 @@ describeDb("Channels reconciliation real scheduled runner", () => {
     const waiting = await services.reconciliation.readPendingHealthObservations({ limit: 1_000 });
     expect(waiting).toHaveLength(240);
     expect(waiting.some((observation) => observation.connectionId === "connection-1")).toBe(false);
+  });
+
+  it("stops one delivery after a hundred connections that cannot be delivered", async () => {
+    const { services } = await startTwoForeign();
+    await pools.channels.query(
+      `INSERT INTO channel_connections
+         (connection_id,account_id,provider_key,environment,status,created_at,created_at_instant,bindings,projection_updated_at,last_stream_version)
+       SELECT 'connection-unreadable-'||n,'account-1','synthetic-reconciliation','sandbox','disconnected',now(),now(),'[]'::jsonb,now(),2
+       FROM generate_series(1,130) AS n`,
+    );
+    await pools.channels.query(
+      `INSERT INTO channel_reconciliation_health_observations
+         (source_work_id,source_attempt,result_ordinal,occurred_at,payload)
+       SELECT work_id,1,1,'2026-01-01'::timestamptz,jsonb_build_object(
+         'schemaVersion','ChannelHealthObservation/v1','sourceKind','channel-reconciliation','sourceWorkId',work_id,
+         'sourceAttempt',1,'resultOrdinal',1,'policyRevision',repeat('a',64),'evaluationGeneration',1,
+         'connectionId','connection-unreadable-'||n,'reasonCode','drift','fingerprint',repeat('b',64),
+         'outcome','failure','occurredAt','2026-01-01T00:00:00.000Z')
+       FROM generate_series(1,130) AS n
+       CROSS JOIN LATERAL encode(sha256(convert_to(n::text,'UTF8')),'hex') AS work_id`,
+    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const submit = vi.spyOn(services.connectionHealth, "submitObservation");
+    await expect(
+      services.reconciliation.deliverHealthObservations(services.connectionHealth, accountScopedWorkerContext),
+    ).rejects.toThrow("connection-not-found");
+    expect(submit).toHaveBeenCalledTimes(100);
+    expect(warn).toHaveBeenCalledTimes(100);
+    warn.mockRestore();
+    submit.mockRestore();
   });
 
   it("S6 repush in mixed original membership resolves automatically only on a complete clean confirmation", async () => {

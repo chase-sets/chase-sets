@@ -103,6 +103,7 @@ const LISTINGS_PER_PAGE = 1_000;
 /** Findings one run keeps beside the sale lines it may read. More than this leaves the run incomplete. */
 const OPEN_FINDINGS_KEPT = 5_000;
 const HEALTH_OBSERVATIONS_PER_DELIVERY = 100;
+const HEALTH_FAILURES_PER_DELIVERY = 100;
 /** Room for the fields that name the run beside the differences one event records. */
 const DRIFT_CHANGES_MAX_BYTES = EVENT_STORE_MAX_PAYLOAD_BYTES - 1_024;
 
@@ -835,7 +836,12 @@ export function createChannelReconciliationRuntime(
         health,
         listingOnly,
       );
-    } catch {
+    } catch (error) {
+      warnReconciliationFailure(
+        "a channel comparison could not be finished",
+        { connectionId: connection.connectionId },
+        error,
+      );
       return finishRun(
         dependencies,
         connection,
@@ -879,8 +885,9 @@ export function createChannelReconciliationRuntime(
               contextForAccount(connection.accountId),
             ),
           );
-        } catch {
+        } catch (error) {
           // A connection that cannot be claimed/finalized must not starve later due connections.
+          warnReconciliationFailure("a channel comparison was not recorded", { connectionId }, error);
         }
       }
       return results;
@@ -899,7 +906,10 @@ export function createChannelReconciliationRuntime(
       const failures: unknown[] = [];
       // Connections whose oldest result cannot be delivered now. The rest of theirs wait behind it, in order.
       const waiting = new Set<string>();
-      for (let more = true; more && consumed < HEALTH_OBSERVATIONS_PER_DELIVERY; ) {
+      for (
+        let more = true;
+        more && consumed < HEALTH_OBSERVATIONS_PER_DELIVERY && failures.length < HEALTH_FAILURES_PER_DELIVERY;
+      ) {
         const pending = await readPendingHealthObservations(dependencies.db, {
           limit: HEALTH_OBSERVATIONS_PER_DELIVERY,
           exceptConnectionIds: [...waiting],
@@ -908,6 +918,11 @@ export function createChannelReconciliationRuntime(
         for (const observation of pending) {
           const { connectionId, sourceWorkId, sourceAttempt, resultOrdinal } = observation;
           if (waiting.has(connectionId)) continue;
+          if (failures.length >= HEALTH_FAILURES_PER_DELIVERY) break;
+          const fail = (error: unknown) => {
+            failures.push(error);
+            warnReconciliationFailure("a health result was not delivered", { connectionId, sourceWorkId }, error);
+          };
           try {
             const connection = await readReconciliationConnection(dependencies.db, connectionId);
             const result = connection
@@ -919,7 +934,11 @@ export function createChannelReconciliationRuntime(
             }
             // Health keeps the result it already has for this run, so sending this one again can never succeed.
             if (result.outcome === "conflicting-terminal")
-              failures.push(new Error("Conflicting reconciliation health delivery."));
+              fail(
+                new Error(
+                  `Conflicting reconciliation health delivery. Connection ${connectionId}, work ${sourceWorkId}.`,
+                ),
+              );
             consumed += (
               await acknowledgeHealthObservations(dependencies.db, {
                 observations: [{ sourceWorkId, sourceAttempt, resultOrdinal }],
@@ -927,7 +946,7 @@ export function createChannelReconciliationRuntime(
               })
             ).consumed;
           } catch (error) {
-            failures.push(error);
+            fail(error);
             waiting.add(connectionId);
           }
         }
@@ -938,6 +957,19 @@ export function createChannelReconciliationRuntime(
     acknowledgeHealthObservations: (input) =>
       acknowledgeHealthObservations(dependencies.db, { ...input, consumedAt: now() }),
   };
+}
+
+/** Leaves out the message, which can repeat what a provider answered. */
+function warnReconciliationFailure(
+  what: string,
+  subject: Readonly<{ connectionId: string; sourceWorkId?: string }>,
+  error: unknown,
+): void {
+  console.warn(`[channels] ${what}`, {
+    ...subject,
+    errorName: error instanceof Error ? error.name : "unknown",
+    errorCode: (error as Readonly<{ code?: unknown }> | null)?.code ?? null,
+  });
 }
 
 export async function readChannelOutboundHold(
