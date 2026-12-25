@@ -963,9 +963,13 @@ describe("Catalog Alias persistence (DB-backed)", () => {
     await enqueue();
     await expect(process()).resolves.toMatchObject({ selected: 1, processed: 1 });
 
-    // Finished work starts a new wait.
+    // Finished work starts a new wait. The health still says when it was last finished.
     await enqueue();
     expect(await secondsFromFirstQueueing()).toBe(2 * 60);
+    await expect(services.items.getDisplayIdentityRecomputeHealth()).resolves.toMatchObject({
+      completed: 0,
+      lastCompletedAt: expect.any(String),
+    });
   });
 
   it("publishes the new words, not the old ones, when an item changes while a pass runs", async () => {
@@ -1061,7 +1065,7 @@ describe("Catalog Alias persistence (DB-backed)", () => {
       context,
     });
 
-    for (let pass = 1; pass < 15; pass += 1) {
+    for (let pass = 1; pass <= 15; pass += 1) {
       await expect(processItemDisplayIdentityRecompute()).resolves.toMatchObject({ postponed: 1, failed: 0 });
     }
     await expect(processItemDisplayIdentityRecompute()).resolves.toMatchObject({
