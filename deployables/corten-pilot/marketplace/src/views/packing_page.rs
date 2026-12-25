@@ -23,7 +23,7 @@ use crate::{
 };
 use platform::{
     buttons::{outline, primary},
-    callout::Callout,
+    callout::{Callout, CalloutBeside},
     search::{SearchBox, SearchGlyph},
     theme::gap_1,
     ui::{
@@ -223,7 +223,7 @@ fn PackingView<'a>(
             <KitSteps label={t.packing_title()} layout={StepsLayout::Row} steps={&steps} />
             <PackingStatus t={t} p={p} viewer={viewer} id={id} outcome={&screen.outcome} />
             if at.awaiting {
-                <div class={(Callout::INFO, Beside)}>
+                <div class={(Callout::INFO, CalloutBeside {})}>
                     <div class={(StackStart { gap: Gap::App }, gap_1())}>
                         <p class={Strong}>{t.packing_ready_title()}</p>
                         <p class={Muted}>{t.packing_ready_description()}</p>
@@ -247,7 +247,7 @@ fn PackingView<'a>(
                 </div>
             }
             if at.packed {
-                <div class={(Callout::SUCCESS, Beside)}>
+                <div class={(Callout::SUCCESS, CalloutBeside {})}>
                     <div class={(StackStart { gap: Gap::App }, gap_1())}>
                         <p class={Strong}>{t.packing_packed_title()}</p>
                         <p class={Muted}>{t.packing_packed_description()}</p>

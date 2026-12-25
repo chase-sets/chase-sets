@@ -13,7 +13,7 @@
 use corten::{i18n::Currency, prelude::*, view::AttrValue};
 use platform::{
     buttons::{ghost, outline, primary},
-    callout::Callout,
+    callout::{Callout, CalloutBeside},
     search::{SearchBox, SearchGlyph},
     surface::{Elevation, Surface},
     ui::{
@@ -156,7 +156,7 @@ fn UnlistedBanner<'a>(p: Pilot, stock: &'a UnlistedStock, can_list: bool) -> imp
     let working = stock.review.as_ref().map(|review| review.status).filter(|status| *status != StockReviewStatus::Completed);
     html! {
         if stock.unlisted.items > 0 {
-            <div class={(Callout::INFO, Apart, Unlisted)}>
+            <div class={(Callout::INFO, Apart, CalloutBeside {})}>
                 <p class={Strong}>{p.unlisted_stock_banner(stock.unlisted.items)}</p>
                 if let Some(status) = working {
                     <a class={outline()} href={url::UnlistedStock::default()}>

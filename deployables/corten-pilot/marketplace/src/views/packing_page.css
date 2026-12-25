@@ -66,14 +66,6 @@
   gap: var(--space-3);
 }
 
-/* What a stage says, with its next step beside it where both fit. */
-.beside {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  align-items: center;
-  justify-content: space-between;
-}
 .write {
   display: contents;
 }

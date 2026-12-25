@@ -2705,7 +2705,7 @@ fn ManualSync<'a>(
                                 }
                             </p>
                             if can("resume-listings") {
-                                <form class={Inline} method="post" action={&write}>
+                                <form method="post" action={&write}>
                                     <input type="hidden" name={f.intent} value="resume-listings">
                                     <button type="submit" class={primary()}>{t.manual_sync_action_resume_listings()}</button>
                                 </form>

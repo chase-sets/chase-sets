@@ -17,7 +17,7 @@ use corten::{
 };
 use platform::{
     buttons::{ghost, outline, primary},
-    callout::Callout,
+    callout::{Callout, CalloutBeside},
     numeric_value::MoneyDisplay,
     theme::gap_3,
     ui::{
@@ -421,7 +421,7 @@ fn Review<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a SellListScreen
                     </div>
                 }
                 if screen.account && !payout_ready {
-                    <div class={(Callout::WARNING, Spread)}>
+                    <div class={(Callout::WARNING, CalloutBeside {})}>
                         <div class={Tight}>
                             <p class={Strong}>{t.page_payout_setup_required()}</p>
                             <p>

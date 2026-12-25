@@ -11,3 +11,21 @@
 .callout :is(h2, h3) {
   font: 600 1rem/1.5 var(--font-body);
 }
+/* An action keeps its own width and stands clear of the text above it. */
+.callout > :is(a, button)[class] {
+  justify-self: start;
+}
+.callout > * + :is(a, button):where([class]),
+.callout > * + :has(> :is(a, button):where([class])) {
+  margin-block-start: 0.5rem;
+}
+.callout.beside {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+}
+.callout.beside > * {
+  margin-block: 0;
+}

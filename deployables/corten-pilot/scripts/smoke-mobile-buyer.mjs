@@ -902,6 +902,14 @@ async function buyerStateEvidence(page, js, theme) {
     "href",
     "/search?q=broken",
   );
+  const failed = page.locator(".callout__callout").first();
+  const [box, retry, words] = [
+    await failed.boundingBox(),
+    await failed.getByRole("link").boundingBox(),
+    await failed.locator("p").last().boundingBox(),
+  ];
+  assert(retry.width < box.width / 2, "an action in a notice keeps its own width");
+  assert(retry.y - words.y - words.height >= 8, "an action in a notice stands clear of its text");
   // A failed read counted nothing: a category says its name, not that it is empty.
   await expect(page.locator("#search-filters")).not.toContainText("(0)");
   await expect(page.locator("#results")).toHaveCount(0);

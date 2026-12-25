@@ -91,13 +91,6 @@
 .notices:empty {
   display: none;
 }
-.spread {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  align-items: center;
-  justify-content: space-between;
-}
 .card {
   display: grid;
   gap: var(--space-3);

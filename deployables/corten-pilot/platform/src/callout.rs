@@ -18,6 +18,13 @@ impl Callout {
     pub const DANGER: Self = Self { variant: AlertVariant::Destructive };
 }
 
+/// Beside a `Callout`: what it says and its action share a row where both fit. Put more than one
+/// line of text in one element.
+#[component(css = Callout)]
+pub fn CalloutBeside() -> impl ClassList {
+    Beside
+}
+
 #[component(css = crate::ui::alert::Alert)]
 fn SoftAlert(variant: AlertVariant) -> impl ClassList {
     let variant = match variant {
