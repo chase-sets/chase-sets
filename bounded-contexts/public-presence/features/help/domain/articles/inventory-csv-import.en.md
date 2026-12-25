@@ -7,7 +7,7 @@ category: selling
 citedPolicies: []
 relatedFlows: ["listing-confirmation"]
 claimCategories: []
-reviewedAt: "2026-07-13"
+reviewedAt: "2026-12-25"
 promiseTable:
   - claim: Inventory imports validate every row in a review-first batch, resolve rows by seller SKU or catalog identifier, and keep unknown or duplicate rows in review instead of guessing.
     issues: ["#4358"]
@@ -29,7 +29,7 @@ promiseTable:
 
 Inventory imports are review-first. You upload a CSV, Chase Sets checks every row before anything changes, and you review the rows that passed and the ones with problems on the [Inventory imports](/account/inventory/imports) page. Nothing enters your inventory or goes live until you choose **Import ready rows**, so a bad row is never guessed into stock.
 
-This guide covers the **native Chase Sets CSV**. To move a TCGplayer or eBay export instead, use the provider profiles described in the [seller migration guide](/help/selling/seller-migration-tcgplayer-ebay); the review, SKU, and import behavior below is the same.
+This guide covers the **native Chase Sets CSV**. You can also upload a TCGplayer, eBay, Shopify, Whatnot, or CardTrader CSV by choosing that source on the same page. The [seller migration guide](/help/selling/seller-migration-tcgplayer-ebay) covers TCGplayer and eBay files; the review and import steps below are the same.
 
 ## The template
 
@@ -38,12 +38,13 @@ From the [Inventory imports](/account/inventory/imports) page, **Download templa
 A native row uses these columns:
 
 - `catalogItemId` — the Chase Sets catalog item, or leave it out when the row resolves by seller SKU.
-- `storageLocation` — the visible name of an active storage location. `storageLocationId` is also accepted.
+- `storageLocationId` — the location's id, which the template and the inventory export fill in for you. You can use `storageLocation` with the visible name of an active storage location instead.
 - `totalQuantity` — the stock count, interpreted by the quantity mode you choose at upload.
 - Option columns such as `option:form` and `option:condition` — use catalog dimension ids or their visible labels, and option ids, codes, or visible labels for the values.
-- `acquisitionCostAmount` and `acquisitionCostCurrencyCode` (such as `USD`) — what you paid, when you want to track cost. Include both or neither.
+- `acquisitionCostAmount` and `acquisitionCostCurrencyCode` (three capital letters, such as `USD`) — what you paid, when you want to track cost. Include both or neither.
+- `acquisitionOccurredAt` — when you got the stock, if you want to record it. Use a date and time with a timezone, such as `2026-12-01T15:00:00Z`.
 - `sellerSku` — your own SKU for the row (see below).
-- `listingPriceAmount`, `listingPriceCurrencyCode` (such as `USD`) and `listingQuantityCap` — include all three when you want the import to create a draft listing.
+- `listingPriceAmount`, `listingPriceCurrencyCode` (such as `USD`) and `listingQuantityCap` — include all three when you want the import to create a draft listing. The cap cannot be more than `totalQuantity`.
 - `rowNote` — a free-text note for your own reference during review.
 
 An example header and row:
@@ -53,7 +54,7 @@ An example header and row:
 
 ## Seller SKUs and how rows resolve
 
-If you already have a seller-SKU mapping, a native row can use `sellerSku` (or the header `Seller SKU`) with no `catalogItemId`. Seller SKUs are owned by Inventory and scoped to your account, so the same SKU text can safely map to different products for different sellers. Unknown or duplicate SKU mappings stay in import review rather than resolving to the wrong product.
+If you already have a seller-SKU mapping, a native row can use `sellerSku` (or the header `Seller SKU`) with no `catalogItemId`. Seller SKUs are owned by Inventory and scoped to your account, so the same SKU text can safely map to different products for different sellers. Unknown or duplicate SKU mappings stay in import review rather than resolving to the wrong product. If a row also has a barcode in a `GTIN`, `UPC`, or `EAN` column, Chase Sets tries the barcode before the SKU.
 
 A SKU-only row therefore looks like this:
 
@@ -66,8 +67,8 @@ Keep your SKU scheme stable if you plan to reprice or re-import by SKU later.
 
 At upload you choose how `totalQuantity` is read:
 
-- **Add stock** treats the number as a signed adjustment to existing stock.
-- **Replace stock** treats the number as the exact count to sync to.
+- **Add stock** treats the number as a signed adjustment to existing stock. It cannot be zero.
+- **Replace stock** treats the number as the exact count to sync to. Zero is allowed.
 
 Choose **Replace stock** when the file represents your exact current stock — for example when you re-upload an edited current-inventory export. Choose **Add stock** only when the rows are deliberate stock adjustments. You can export your current inventory from the same [Inventory imports](/account/inventory/imports) page; that export already uses native headers and exact counts, so it round-trips cleanly with **Replace stock**.
 
@@ -76,6 +77,8 @@ With **Replace stock**, give each item only one row per storage location. If two
 ## Import and review the result
 
 **Import ready rows** adds the rows that passed to your inventory. When a row includes a listing price, its currency and a quantity cap, the import can also create a **draft** listing next to the inventory item. Rows with problems stay on the review page so you can fix a catalog or option choice and import them after that; they are never imported silently.
+
+Finish an import within 24 hours of uploading the file. After that it expires, and you upload the file again.
 
 Publishing is always a separate step. Open [your listings](/account/listings) to inspect each draft before it goes live, and confirm it meets the [condition and photo standards](/help/selling/condition-and-photo-standards). Your locked sales fee is shown at that point; the live schedule is on [Marketplace sales and checkout fees](/sales-fees).
 
