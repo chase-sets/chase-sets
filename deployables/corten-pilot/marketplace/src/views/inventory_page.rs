@@ -469,7 +469,7 @@ fn SearchForm<'a>(p: Pilot, screen: &'a InventoryScreen) -> impl Render {
             <button class={outline()} type="submit">{p.inventory_search()}</button>
         </form>
         if let Some(search) = search.filter(|_| screen.items.total > 0) {
-            <div class={Row}>
+            <div class={Found}>
                 <p class={Muted}>
                     {p.inventory_search_matches(crate::text::pilot::InventorySearchMatches { count: screen.items.total, search })}
                 </p>

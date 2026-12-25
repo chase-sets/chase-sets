@@ -1388,6 +1388,12 @@ async function searchStock(width, theme, js) {
       `${state}: the first item is on the first screen at ${width}`,
     );
   };
+  // The page that arrives fades in, and half way there its colors are not the ones to judge.
+  const settled = async () => {
+    await page.waitForLoadState();
+    if (js) await page.evaluate(() => Promise.allSettled(document.getAnimations().map((fade) => fade.finished)));
+    await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+  };
   await visit(page, stock);
   await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
   await expect(rows).toHaveCount(5);
@@ -1406,8 +1412,7 @@ async function searchStock(width, theme, js) {
   await expect(rows).toHaveCount(2);
   await expect(main.getByText("2 items match “charizard”", { exact: true })).toBeVisible();
   await expect(box).toHaveValue("charizard");
-  await page.waitForLoadState();
-  await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+  await settled();
   await onFirstScreen("A search");
   if (js) await audit(page, main, theme);
   await capture(page, "inventory-search", theme, js);
@@ -1424,8 +1429,7 @@ async function searchStock(width, theme, js) {
   await expect(rows).toHaveCount(0);
   const clear = main.getByRole("link", { name: "Clear search", exact: true });
   await expect(clear).toHaveCount(1);
-  await page.waitForLoadState();
-  await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+  await settled();
   await expect(clear).toBeInViewport({ ratio: 1 });
   if (js) await audit(page, main, theme);
   await capture(page, "inventory-search-none", theme, js);

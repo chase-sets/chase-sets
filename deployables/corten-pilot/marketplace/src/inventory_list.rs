@@ -751,7 +751,7 @@ mod tests {
             offset: Some("50".into()),
             ..Place::default()
         };
-        assert_eq!(place.at(75).href(), "/account/inventory?search=base+%26+set&limit=25&offset=75");
+        assert_eq!(place.at(75).href(), "/account/inventory?search=base%20%26%20set&limit=25&offset=75");
         assert_eq!(place.selling("inv_1").place.search.as_deref(), Some("base & set"));
         assert_eq!(place.sale_to("inv_1").place.search.as_deref(), Some("base & set"));
         assert_eq!(place.everything().href(), "/account/inventory?limit=25");
