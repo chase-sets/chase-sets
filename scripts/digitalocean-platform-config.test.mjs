@@ -5610,13 +5610,27 @@ describe("DigitalOcean platform configuration", () => {
       "image: ghcr.io/chase-sets/ci-mirror-pgvector-18:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782",
     );
     expect(dbProfileJob).toContain("TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres");
-    expect(dbProfileJob).toContain("target_max_locks_per_transaction=512");
-    const relaxed = dbProfileJob.indexOf(
-      `for setting in "fsync = off" "full_page_writes = off" "max_wal_size = '4GB'"; do`,
+    // The database is created with these settings, and the job stops unless the server reports the same ones.
+    const settings = parse(platformPrWorkflow).jobs["db-tests"].services.postgres.env.POSTGRES_INITDB_ARGS;
+    expect(
+      settings
+        .split("-c ")
+        .slice(1)
+        .map((entry) => entry.trim())
+        .sort(),
+    ).toEqual([
+      "fsync=off",
+      "full_page_writes=off",
+      "max_connections=300",
+      "max_locks_per_transaction=512",
+      "max_wal_size=4GB",
+    ]);
+    expect(dbProfileJob).toContain(
+      'expected="fsync=off full_page_writes=off max_connections=300 max_locks_per_transaction=512 max_wal_size=4GB"',
     );
-    expect(relaxed).toBeGreaterThan(-1);
-    expect(relaxed).toBeLessThan(dbProfileJob.indexOf('docker restart "$POSTGRES_CONTAINER_ID"'));
-    expect(dbProfileJob).toContain('if [ "$effective" != "off,off,4GB" ]; then');
+    const settingsCheck = dbProfileJob.indexOf('if [ "$effective" != "$expected" ]; then');
+    expect(settingsCheck).toBeGreaterThan(-1);
+    expect(settingsCheck).toBeLessThan(dbProfileJob.indexOf("- name: Run DB-profile tests"));
     expect(dbProfileJob).toContain("id: platform-api-selected");
     const idIdx = dbProfileJob.indexOf("id: platform-api-selected");
     const runIdx = dbProfileJob.indexOf("- name: Run DB-profile tests");
