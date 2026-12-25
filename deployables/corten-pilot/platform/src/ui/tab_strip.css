@@ -1,0 +1,24 @@
+/* Listed after the kit's tabs.css: only how the tabs share the width. */
+.tab-strip {
+  display: contents;
+}
+.tab-strip [role="tablist"] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+}
+.tab-strip [role="tab"] {
+  height: auto;
+  min-height: var(--control-height-sm);
+  padding-inline: var(--space-2);
+  text-align: center;
+  white-space: normal;
+}
+@media (--wide) {
+  .tab-strip [role="tablist"] {
+    display: inline-flex;
+    flex-wrap: wrap;
+  }
+  .tab-strip [role="tab"] {
+    padding-inline: var(--control-padding);
+  }
+}

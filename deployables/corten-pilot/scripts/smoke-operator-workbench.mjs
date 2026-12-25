@@ -76,6 +76,44 @@ async function operator(width, theme, js) {
     const faint = await unreadableWhenHovered(page, page.locator(selector));
     assert.deepEqual(faint, [], `${surface} buttons read while a pointer is over them`);
   }
+  // The records an operator opens from a list: every tab in view, times to the minute, no empty
+  // column, and one heading font.
+  async function records() {
+    await visit("/access/accounts/acc_1?tab=audit", "access-admin");
+    const strip = page.getByRole("tablist");
+    const tabs = strip.getByRole("tab");
+    await expect(tabs).toHaveCount(4);
+    await expect(page.getByRole("tab", { name: "Audit" })).toHaveAttribute("aria-selected", "true");
+    const edges = await strip.boundingBox();
+    for (const tab of await tabs.all()) {
+      const name = (await tab.textContent()).trim();
+      const box = await tab.boundingBox();
+      assert.ok(box.x >= edges.x && box.x + box.width <= edges.x + edges.width + 1, `${name} is cut off at ${width}`);
+      assert.ok(box.x + box.width <= width && box.height >= 44, `${name} is out of reach at ${width}`);
+    }
+    await inspect("account", "main");
+    await visit("/commerce/terms", "terms-viewer");
+    await expect(page.getByRole("main")).toContainText("Effective Jan 1, 2099, 12:00 AM UTC");
+    await inspect("terms", "main");
+    await visit("/commerce/wallet-workbench/acc_1?accountName=Card%20Vault", "wallet-admin");
+    const main = await page.getByRole("main").boundingBox();
+    const room = await page.evaluate(() => document.documentElement.clientWidth);
+    assert.ok(Math.abs(main.x - (room - main.x - main.width)) <= 1, `an empty column beside the wallet at ${width}`);
+    await inspect("wallet", "main");
+    await visit("/catalog/integrations/health");
+    const stop = page.getByRole("alert").filter({ hasText: "Imports are stopped." });
+    await expect(stop).toContainText("stopped or limited until someone clears it");
+    const fonts = await page.locator("main :is(h1, h2, h3):visible").evaluateAll((headings) => {
+      const probe = document.body.appendChild(document.createElement("span"));
+      probe.style.fontFamily = "var(--font-display)";
+      const display = getComputedStyle(probe).fontFamily;
+      probe.remove();
+      return headings.filter((h) => getComputedStyle(h).fontFamily !== display).map((h) => h.textContent.trim());
+    });
+    assert.deepEqual(fonts, [], "headings outside the display font");
+    await stop.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await inspect("health", "main");
+  }
   // A page that could not be shown keeps the navigation, and offers another try only when one could help.
   async function failures() {
     const home = page.getByRole("main").getByRole("link", { name: "Go to admin home" });
@@ -117,6 +155,12 @@ async function operator(width, theme, js) {
   await expect(queue).not.toContainText("Nothing needs you");
   await visit(operations, "ops-empty");
   await expect(queue).toContainText("Nothing needs you");
+  // A reason the page has no words for stays readable, under words that say so.
+  await visit(operations, "ops-reasons");
+  await expect(queue).toContainText("Reload to try again");
+  await expect(queue.getByText("Reason from the API: relation reported_content does not exist")).toBeVisible();
+  await inspect("reasons", "main");
+  await records();
 
   await visit(scopes);
   const attention = page.locator("[data-attention-queue]");
@@ -372,7 +416,7 @@ async function review() {
     for (const theme of ["dark", "light"]) await operator(width, theme, true);
   }
   assert.deepEqual(errors, []);
-  assert.equal(audits.length, 36);
+  assert.equal(audits.length, 56);
   assert.deepEqual(
     audits.filter(({ surface }) => surface === "partial").map(({ width, theme }) => [width, theme]),
     [

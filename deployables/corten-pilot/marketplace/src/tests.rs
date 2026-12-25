@@ -22870,7 +22870,7 @@ fn payout_setup_api(session: &str, method: &Method, uri: &Uri) -> Option<Respons
     } else if restricted {
         json!({ "account_id": "acc_seller", "status": "restricted", "missing_requirements": ["external_account"],
                 "advisory_requirements": ["company.tax_id"], "disabled_reason": "requirements.past_due",
-                "requirements_deadline": "2026-11-05T00:00:00.000Z", "provider_reference": "acct_9",
+                "requirements_deadline": "2026-10-20T12:00:00.000Z", "provider_reference": "acct_9",
                 "onboarding_status": "pending", "transfer_capability_status": "inactive", "payout_capability_status": "inactive",
                 "payout_destination_status": "missing", "updated_at": "2026-10-28T12:00:00.000Z",
                 "next_step": "restricted_past_due", "support_recommended": true, "provider_setup_available": true,
@@ -22965,7 +22965,8 @@ async fn restricted_payout_setup_says_why_offers_support_and_manages_with_a_prov
     let shown = text(&html);
     assert!(shown.contains("Payouts are paused Some details Stripe asked for are overdue."), "past_due: {shown}");
     assert!(shown.contains("Contact support"), "{shown}");
-    assert!(shown.contains("What’s still needed Finish by Nov"), "{shown}");
+    assert!(shown.contains("What’s still needed This was due Oct 20, 2026"), "{shown}");
+    assert!(!shown.contains("Finish by"), "nothing overdue still has time: {shown}");
     assert!(shown.contains("Payout account Add or confirm where we send your money."), "{shown}");
     assert!(shown.contains("Needed later These don’t stop your payouts today. Identity and business details"), "{shown}");
     // The approval is Stripe's to give, so it is not the seller's to do.

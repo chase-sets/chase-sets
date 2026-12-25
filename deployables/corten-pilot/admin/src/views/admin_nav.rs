@@ -171,7 +171,9 @@ fn phone_bar<'a>(entries: &[&'a NavItem], current: Option<&str>) -> (Vec<&'a Nav
 /// navigation patches the element in place, so an open sheet or More list would stay in the top
 /// layer: the script closes each when one of its links is followed, as admin-web's drawer does,
 /// and Corten's link handling then navigates. Without it a link is a full load, which draws both
-/// closed. The home (`/`) is admin-web's root shell, with no section pages.
+/// closed. The home (`/`) is admin-web's root shell, with no section pages. A page whose section
+/// lists nothing the viewer may open (a wallet, for someone who only adjusts wallets) draws none of
+/// them, so `<main>` has the whole width.
 #[component(css = AdminNav, js)]
 pub fn SectionNav<'a>(p: Pilot, req: &'a Req, viewer: &'a Viewer) -> impl Render {
     let here = section_of(req.path());
@@ -210,7 +212,7 @@ pub fn SectionNav<'a>(p: Pilot, req: &'a Req, viewer: &'a Viewer) -> impl Render
     let label = p.shell_section_navigation(section_label(p, here)).to_string();
     html! {
         let side: HashMap<&str, NavLink<'_>> = side_marks.links().map(|(link, key)| (*key, link)).collect();
-        if !home {
+        if !items.is_empty() {
             <nav class={Side} aria-label={&label}>
                 <PageList req={req} here={here} items={&items} side={&side} />
             </nav>

@@ -19,6 +19,7 @@ use platform::{
     ui::{
         badge::BadgeTone,
         stack::{Gap, Stack as KitStack},
+        tab_strip::TabStrip,
         table::{CellLabel, Table as KitTable, TableLayout},
     },
 };
@@ -143,8 +144,10 @@ pub fn AccountPage<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScre
         if screen.catching_up {
             <p class={Note} role="status">{p.error_pending()}</p>
         }
-        <div class={Tabs}>
-            <TabGroup id={AccountHubId} label={name} tabs={&tabs} selected={selected} />
+        <div class={Panels}>
+            <TabStrip>
+                <TabGroup id={AccountHubId} label={name} tabs={&tabs} selected={selected} />
+            </TabStrip>
         </div>
     }
 }
