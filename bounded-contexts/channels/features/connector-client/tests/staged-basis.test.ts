@@ -220,6 +220,12 @@ async function fixture(rows = records, invalidTargets = false, create = createCo
     prepare,
     dispatchOnce,
     run: () => coordinator.coordinate(f.input),
+    /** One run, and what it said besides that Chase Sets answered. */
+    observed: async () => {
+      const events: string[] = [];
+      const result = await coordinator.coordinate({ ...f.input, observe: (event) => events.push(event) });
+      return { result, events: events.filter((event) => event !== "answered") };
+    },
   };
 }
 
@@ -344,6 +350,25 @@ describe("automatic Staged reservation preparation", () => {
     });
     for (const claims of Object.values(await observed(early.createConnectorOperationCoordinator)))
       expect(claims.some((value) => value?.startsWith("signed-in "))).toBe(true);
+  });
+  it("says the seller is signed in when a batch is held after the readback proved it, and only then", async () => {
+    const pending = await fixture(["101,Near Mint,seller-change,3,-2,1.15", "102,Near Mint,seller-change,1,2,1.00"]);
+    const held = await pending.observed();
+    expect(held.result.stagedHold?.heldListings).toBe(2);
+    expect(pending.dispatchOnce).not.toHaveBeenCalled();
+    expect(held.events).toEqual(["signed-in", "reported"]);
+    expect(identity.reads).toBe(1);
+    expect(calls).toEqual([basisCall]);
+
+    const signedOut = await fixture();
+    status = 401;
+    expect((await signedOut.observed()).events).not.toContain("signed-in");
+    const cut = await fixture();
+    body = [header.join(","), ...records].join("\r\n");
+    expect((await cut.observed()).events).not.toContain("signed-in");
+    const other = await fixture();
+    identity.sellerKey = "another-seller-key";
+    expect((await other.observed()).events).not.toContain("signed-in");
   });
   it.each(["", "signIn", "signIn:0", "signIn:01", "unknown:1", "signIn:1:extra", "signIn:2147483648", "signIn:1.5"])(
     "refuses malformed inventory status %j",

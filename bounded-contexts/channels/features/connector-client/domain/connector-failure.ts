@@ -25,12 +25,16 @@ export const connectorFailureKinds = [
 ] as const;
 export type ConnectorFailureKind = (typeof connectorFailureKinds)[number];
 
-/** What went right in a run, from the least to the most it proves. */
+/** What went right, from the least to the most it proves. */
 type ConnectorSuccess =
   /** Chase Sets accepted a request. */
   | "answered"
+  /** The seller opened their connection page from the extension, which is where an unconfirmed change is checked. */
+  | "page-opened"
   /** Chase Sets accepted a result that neither finished nor failed, such as work handed back. */
   | "reported"
+  /** TCGplayer answered as the right seller. The read or the work it was for may still fail. */
+  | "signed-in"
   /** TCGplayer answered a public read, which needs no sign-in, and Chase Sets took the answer. */
   | "read-public"
   /** TCGplayer answered a signed-in read and Chase Sets took the answer. */
@@ -44,7 +48,9 @@ export type ConnectorEvent = ConnectorSuccess | ConnectorFailureKind;
 /** The failures each success ends. An idle run proves only that Chase Sets answers, so it ends no TCGplayer failure. */
 const ends: Readonly<Record<ConnectorSuccess, readonly ConnectorFailureKind[]>> = {
   answered: ["chase-sets-unavailable", "stopped"],
+  "page-opened": ["change-not-confirmed"],
   reported: ["result-not-confirmed"],
+  "signed-in": ["sign-in", "wrong-seller"],
   "read-public": ["result-not-confirmed", "read-failed"],
   read: ["result-not-confirmed", "read-failed", "sign-in", "wrong-seller"],
   "finished-read": connectorFailureKinds.filter((kind) => kind !== "change-not-confirmed"),

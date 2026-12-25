@@ -881,10 +881,18 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
   async function actionClick() {
     const profile = await read();
     if (profile && pairingStates.includes(profile.state)) await pair();
-    else if (profile?.state !== "pairing-pending")
-      await ports.action.openPage(
-        `${origin.origin}/account/channels${profile?.connectionId ? `/${encodeURIComponent(profile.connectionId)}` : ""}`,
-      );
+    else if (profile?.state !== "pairing-pending") {
+      const opened = profile?.connectionId;
+      await ports.action.openPage(`${origin.origin}/account/channels${opened ? `/${encodeURIComponent(opened)}` : ""}`);
+      if (!opened) return;
+      // The message for an unconfirmed change asks for exactly this, so it has done its work.
+      await serial(async () => {
+        const shown = await status();
+        if (shown.connectionId !== opened || shown.lastFailure?.kind !== "change-not-confirmed") return;
+        await recordEvents(opened, ["page-opened"]);
+        await display();
+      });
+    }
   }
   ports.runtime.onInstalled(async (details) => {
     await boot(details.reason === "update" ? "update" : "boot");

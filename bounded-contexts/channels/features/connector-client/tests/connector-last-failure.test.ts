@@ -52,6 +52,47 @@ async function connector(access?: "granted") {
   };
 }
 
+/** Offers one order-history read on the next work claim, and answers TCGplayer's two reads as told. */
+function offerHistory({ f }: Awaited<ReturnType<typeof connector>>, session: () => Response, orders: () => Response) {
+  const platform = f.request.getMockImplementation()!;
+  const provider: string[] = [];
+  const answers: unknown[] = [];
+  let offered = false;
+  f.request.mockImplementation(async (request) => {
+    const { origin, pathname } = new URL(request.url);
+    if (origin !== f.ports.platformOrigin) {
+      const account = pathname.startsWith("/account/");
+      provider.push(account ? "session" : "orders");
+      return account ? session() : orders();
+    }
+    if (pathname.endsWith("/ingest")) {
+      answers.push((await request.json()).result.kind);
+      return new Response("{}");
+    }
+    const response = await platform(request);
+    if (!offered || !pathname.endsWith("/claim")) return response;
+    offered = false;
+    const work = {
+      scanId: "11111111-1111-4111-8111-111111111111",
+      lease: "22222222-2222-4222-8222-222222222222",
+      offset: 0,
+      seller: null,
+      orderNumber: null,
+      expiresAt: f.now() + 120_000,
+    };
+    const headers = new Headers(response.headers);
+    headers.set("X-Channel-History", JSON.stringify(work));
+    return new Response(response.body, { headers });
+  });
+  return {
+    provider,
+    answers,
+    offer: () => {
+      offered = true;
+    },
+  };
+}
+
 describe("connector-last-failure", () => {
   it.each([
     ["the browser is offline", async () => Promise.reject(new TypeError("Failed to fetch https://private.invalid"))],
@@ -283,53 +324,116 @@ describe("connector-last-failure", () => {
   });
 
   it("keeps a TCGplayer read that failed through idle runs until TCGplayer answers one", async () => {
-    const { f, at, wake, failure } = await connector("granted");
-    const answer = f.request.getMockImplementation()!;
-    let offered = true;
+    const c = await connector("granted");
+    const { f, at, wake, failure } = c;
     let signedIn = false;
-    const provider: string[] = [];
-    const answers: unknown[] = [];
-    f.request.mockImplementation(async (request) => {
-      const { origin, pathname } = new URL(request.url);
-      if (origin !== f.ports.platformOrigin) {
-        provider.push(pathname);
-        if (!signedIn) return new Response(null, { status: 401 });
-        return pathname.startsWith("/account/")
-          ? Response.json({ seller: { sellerKey: "synthetic-seller" } })
-          : Response.json({ orders: [], totalOrders: 0 });
-      }
-      if (pathname.endsWith("/ingest")) {
-        answers.push((await request.json()).result.kind);
-        return new Response("{}");
-      }
-      const response = await answer(request);
-      if (!offered || !pathname.endsWith("/claim")) return response;
-      offered = false;
-      const work = {
-        scanId: "11111111-1111-4111-8111-111111111111",
-        lease: "22222222-2222-4222-8222-222222222222",
-        offset: 0,
-        seller: null,
-        orderNumber: null,
-        expiresAt: f.now() + 120_000,
-      };
-      const headers = new Headers(response.headers);
-      headers.set("X-Channel-History", JSON.stringify(work));
-      return new Response(response.body, { headers });
-    });
+    const { provider, answers, offer } = offerHistory(
+      c,
+      () =>
+        signedIn ? Response.json({ seller: { sellerKey: "synthetic-seller" } }) : new Response(null, { status: 401 }),
+      () => Response.json({ orders: [], totalOrders: 0 }),
+    );
+    offer();
     await wake();
     expect(answers).toEqual(["sign-in"]);
     expect(await failure()).toEqual({ kind: "sign-in", at });
     // An idle run proves only that Chase Sets answers, and it reads nothing from TCGplayer to find out more.
     await wake();
     expect(await failure()).toEqual({ kind: "sign-in", at });
-    expect(provider).toEqual(["/account/auth-detail"]);
-    offered = true;
+    expect(provider).toEqual(["session"]);
+    offer();
     signedIn = true;
     f.setNow(f.now() + 15 * 60_000);
     await wake();
     expect(answers).toEqual(["sign-in", "page"]);
     expect(await failure()).toBeUndefined();
+  });
+
+  it.each([
+    ["sign-in", "read-failed"],
+    ["wrong-seller", "read-failed"],
+    // Signing in proves nothing about an earlier change.
+    ["change-not-confirmed", "change-not-confirmed"],
+  ] as const)("after %s, a read that proves the sign-in and then fails leaves %s", async (kind, left) => {
+    const c = await connector("granted");
+    const { b, at, wake, failure } = c;
+    const { provider, answers, offer } = offerHistory(
+      c,
+      () => Response.json({ seller: { sellerKey: "synthetic-seller" } }),
+      () => new Response(null, { status: 503 }),
+    );
+    vi.mocked(b.ports.transport.coordinate!).mockImplementationOnce(async (input) => {
+      input.observe?.(kind);
+      return { outcome: "unknown" };
+    });
+    await wake();
+    expect(await failure()).toEqual({ kind, at });
+    offer();
+    await wake();
+    expect(answers).toEqual(["unavailable"]);
+    expect(await failure()).toEqual({ kind: left, at });
+    // The proof comes from the read already being made; nothing more is asked of TCGplayer.
+    expect(provider).toEqual(["session", "orders"]);
+  });
+
+  /** A paired browser whose last run said `kind`. */
+  async function failed(kind: ConnectorFailureKind) {
+    const c = await connector();
+    vi.mocked(c.b.ports.transport.coordinate!).mockImplementationOnce(async (input) => {
+      input.observe?.(kind);
+      return { outcome: "unknown" };
+    });
+    await c.wake();
+    expect(await c.failure()).toEqual({ kind, at: c.at });
+    return c;
+  }
+
+  it("ends an unconfirmed change once the toolbar button opened the connection page to check it", async () => {
+    const { b, failure } = await failed("change-not-confirmed");
+    const { coordinate, request } = b.ports.transport;
+    const count = (call: unknown) => vi.mocked(call as typeof request).mock.calls.length;
+    const before = [coordinate, request, b.ports.alarms.create, b.ports.alarms.clear].map(count);
+    await b.click();
+    expect(vi.mocked(b.ports.action.openPage).mock.calls).toEqual([
+      [`${b.ports.transport.platformOrigin}/account/channels/connection_A`],
+    ]);
+    expect(await failure()).toBeUndefined();
+    expect(b.session.rows()).toEqual({});
+    expect(b.ports.action.setBadge).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ lastFailure: expect.anything() }),
+    );
+    expect(b.ports.action.setTitle).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ lastFailure: expect.anything() }),
+    );
+    // Opening the page asks neither TCGplayer nor Chase Sets for anything, and moves no alarm.
+    expect([coordinate, request, b.ports.alarms.create, b.ports.alarms.clear].map(count)).toEqual(before);
+    expect((await createConnectorBackground(b.ports).status()).lastFailure).toBeUndefined();
+  });
+
+  it("keeps an unconfirmed change when only its status is read, or its page did not open", async () => {
+    const { b, at, failure } = await failed("change-not-confirmed");
+    const kept = { kind: "change-not-confirmed", at };
+    // What the popup asks when it opens.
+    await b.command("status");
+    expect(await failure()).toEqual(kept);
+    vi.mocked(b.ports.action.openPage).mockRejectedValueOnce(new Error("no window"));
+    await expect(b.click()).rejects.toThrow("no window");
+    expect(await failure()).toEqual(kept);
+    // While paused it is not shown, so the page was not opened to check it.
+    await b.command("pause");
+    await b.click();
+    await b.command("resume");
+    expect(await failure()).toEqual(kept);
+  });
+
+  it("opening the connection page ends no other failure", async () => {
+    const { connectorFailureKinds } = await import("../domain/connector-failure");
+    for (const kind of connectorFailureKinds.filter((value) => value !== "change-not-confirmed")) {
+      const { b, at, failure } = await failed(kind);
+      await b.click();
+      expect(b.ports.action.openPage).toHaveBeenCalledTimes(1);
+      expect(await failure()).toEqual({ kind, at });
+    }
   });
 
   it("is hidden while paused, and gone once this browser is unpaired or paired again", async () => {
@@ -434,6 +538,8 @@ describe("connector-last-failure", () => {
     expect(left("read")).toEqual(["chase-sets-unavailable", "stopped", "work-not-started", "change-not-confirmed"]);
     expect(left("finished")).toEqual([]);
     expect(left("finished-read")).toEqual(["change-not-confirmed"]);
+    expect(left("signed-in")).toEqual(connectorFailureKinds.filter((kind) => !/^(sign-in|wrong-seller)$/.test(kind)));
+    expect(left("page-opened")).toEqual(connectorFailureKinds.filter((kind) => kind !== "change-not-confirmed"));
     // A failure of another connection is never carried over.
     expect(standingFailure({ connectionId: "connection_B", kind: "stopped", at }, [], "connection_A", at)).toBeNull();
   });

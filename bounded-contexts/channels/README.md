@@ -145,6 +145,13 @@ does the platform build's popup. The next success of that sort ends it: any
 accepted request ends "Chase Sets couldn't be reached", while a failed
 TCGplayer read stays until TCGplayer answers one, and an unconfirmed change
 until a later change finishes; a finished export or order pull does not end it.
+A read that proves the right seller is signed in ends the sign-in and wrong
+seller failures, even when that read or its work then fails. Opening the
+connection page with the toolbar button also ends an unconfirmed change, since
+that is where the seller checks it; looking at the title or a popup does not.
+The platform build's button opens its popup, which has no link to that page, so
+there an unconfirmed change stays until a later change finishes, another of the
+three below replaces it, the pairing ends or the browser closes.
 Only one failure is kept. An unconfirmed change, a TCGplayer sign-in and a wrong
 seller account need the seller, so only another of those three replaces one.
 Pausing hides it; pairing again and unpairing remove it. Recording one never

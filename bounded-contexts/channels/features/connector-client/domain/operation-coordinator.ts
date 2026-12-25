@@ -219,6 +219,11 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     if (!pass) signInPasses.set(input, (pass = signIn.begin(input.connectionId, input.pairing)));
     return pass;
   };
+  /** What a read proved about the sign-in. The right seller settles an earlier sign-in failure, whatever follows. */
+  const observeSignIn = (input: CoordinatorInput, signedIn: boolean, at: string) => {
+    sellerSignIn(input).observe(signedIn, at);
+    if (signedIn) input.observe?.("signed-in");
+  };
   const serverAuthority = createServerAuthorityFence({
     now: () => ports.clock.now(),
     ...(ports.clock.monotonic ? { monotonic: () => ports.clock.monotonic!() } : {}),
@@ -1246,7 +1251,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         ...stagedPorts,
         reader: executor.stagedBasis,
         // The readback runs under this reservation, so its server-issued time stamps the observation.
-        signedIn: (value) => sellerSignIn(input).observe(value, reservation.reservedAt),
+        signedIn: (value) => observeSignIn(input, value, reservation.reservedAt),
         remainingMs: () =>
           Date.parse(reservation.leaseExpiresAt) - ports.clock.now() - executor.dispatchDeadlineMs - 30_000,
         signal: AbortSignal.timeout(executor.dispatchDeadlineMs),
@@ -1856,7 +1861,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                     (await authority(input)) === "paired-idle" &&
                     (await ports.historyAccess?.()) === "granted",
                   // These reads run under this claim, so its server time stamps the observation.
-                  signedIn: (value) => sellerSignIn(input).observe(value, time),
+                  signedIn: (value) => observeSignIn(input, value, time),
                 },
                 historyCache,
               );
@@ -1979,7 +1984,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                   now: () => Date.parse(time) + since(claimStarted),
                   permitted: answerable,
                   // Like history: these reads run under this claim, so its server time stamps the observation.
-                  signedIn: (value) => sellerSignIn(input).observe(value, time),
+                  signedIn: (value) => observeSignIn(input, value, time),
                 },
               );
               // Access can be withdrawn while the last page is read: check again before answering.
