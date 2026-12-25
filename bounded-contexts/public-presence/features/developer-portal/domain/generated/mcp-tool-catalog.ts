@@ -4622,7 +4622,7 @@ export const mcpToolCatalog = [
       properties: {
         items: {
           type: "array",
-          description: "Seller Desk work ordered by the canonical attention policy.",
+          description: "Seller Desk work ordered by the canonical attention policy. At most the first 100 items.",
           items: {
             type: "object",
             description: "One account-owned item that needs seller attention.",
@@ -4688,7 +4688,7 @@ export const mcpToolCatalog = [
         },
         rollup: {
           type: "object",
-          description: "Counts derived from the returned items.",
+          description: "Counts of all the work, including items past the first 100.",
           additionalProperties: true,
           required: ["total", "bySeverity", "bySource"],
           properties: {
@@ -4728,7 +4728,11 @@ export const mcpToolCatalog = [
               },
               itemCount: {
                 type: "integer",
-                description: "Items contributed by the source.",
+                description: "Items the source has.",
+              },
+              reason: {
+                type: "string",
+                description: "Why the source is unavailable.",
               },
             },
           },

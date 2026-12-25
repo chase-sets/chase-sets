@@ -128,7 +128,9 @@ These sources feed the queue: fulfillment ship-by, TCGplayer and eBay orders, bl
 import resolution, offer responses, listing actions, and — gated on the support dispute domain chain — dispute
 responses. Each source is independently testable and independently degradable: one failing
 source degrades with a visible marker rather than blanking the queue (the aggregation slice
-owns that behavior).
+owns that behavior). The MCP tool never loads channel actions without
+`channels.view` or repricing work without `pricing.view`; it reports them as unavailable. It returns
+the first 100 items, and its counts cover all of them.
 
 ## Sequencing
 

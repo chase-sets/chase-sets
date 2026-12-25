@@ -1,5 +1,6 @@
 import { ensureMcpActorAccount, readMcpStringArgument, type McpToolHandler } from "@chase-sets/platform-runtime/mcp";
-import type { SellerAttentionQueuePort } from "../read-model/runtime";
+import type { SellerAttentionQueue } from "@chase-sets/seller-attention-queue";
+import type { SellerAttentionQueuePort, WithheldSellerAttentionSources } from "../read-model/runtime";
 
 const SELLER_ATTENTION_PERMISSIONS = [
   "inventory.view",
@@ -7,8 +8,19 @@ const SELLER_ATTENTION_PERMISSIONS = [
   "offers.view",
   "fulfillment.view",
   "payouts.view",
-  "channels.view",
 ] as const;
+
+// No connected-agent scope grants these permissions. The queue still answers without them, and says
+// which source it left out.
+const PERMISSIONED_SOURCES = [
+  { id: "channel-action", permission: "channels.view", reason: "No permission to view sales channels." },
+  { id: "pricing-repricing", permission: "pricing.view", reason: "No permission to view repricing." },
+] as const;
+
+const UNREADABLE_SOURCE_REASON = "This could not be read right now. Try again later.";
+
+/** The most items one call returns, most urgent first. The counts cover the rest. */
+const MAX_ATTENTION_ITEMS = 100;
 
 export type SellerDeskMcpHandlers = Readonly<{
   toolHandlers: Readonly<Record<string, McpToolHandler>>;
@@ -19,6 +31,28 @@ function requireSellerAttentionPermissions(actor: Readonly<{ permissions: readon
   if (missing.length > 0) {
     throw new Error(`Missing required permissions: ${missing.join(", ")}.`);
   }
+}
+
+function withheldSources(actor: Readonly<{ permissions: readonly string[] }>): WithheldSellerAttentionSources {
+  return new Map(
+    PERMISSIONED_SOURCES.filter(({ permission }) => !actor.permissions.includes(permission)).map(({ id, reason }) => [
+      id,
+      reason,
+    ]),
+  );
+}
+
+// A failed source carries its error text, which is for operators, so an agent gets a plain reason.
+function toAgentQueue(queue: SellerAttentionQueue, withheld: WithheldSellerAttentionSources): SellerAttentionQueue {
+  return {
+    ...queue,
+    items: queue.items.slice(0, MAX_ATTENTION_ITEMS),
+    sources: queue.sources.map((source) =>
+      source.status === "unavailable"
+        ? { ...source, reason: withheld.get(source.id) ?? UNREADABLE_SOURCE_REASON }
+        : source,
+    ),
+  };
 }
 
 export function createSellerDeskMcpHandlers(
@@ -33,7 +67,8 @@ export function createSellerDeskMcpHandlers(
 
     const scopedActor = ensureMcpActorAccount(actor, accountId);
     requireSellerAttentionPermissions(scopedActor);
-    return queue.loadQueue({ accountId: scopedActor.accountId, now: now() });
+    const withheld = withheldSources(scopedActor);
+    return toAgentQueue(await queue.loadQueue({ accountId: scopedActor.accountId, now: now() }, withheld), withheld);
   };
 
   return {

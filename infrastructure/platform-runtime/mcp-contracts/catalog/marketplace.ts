@@ -24,7 +24,7 @@ import {
 
 const sellerAttentionQueueOutputSchema = objectSchema(
   {
-    items: arrayProperty("Seller Desk work ordered by the canonical attention policy.", {
+    items: arrayProperty("Seller Desk work ordered by the canonical attention policy. At most the first 100 items.", {
       type: "object",
       description: "One account-owned item that needs seller attention.",
       additionalProperties: true,
@@ -63,7 +63,7 @@ const sellerAttentionQueueOutputSchema = objectSchema(
     }),
     rollup: {
       type: "object",
-      description: "Counts derived from the returned items.",
+      description: "Counts of all the work, including items past the first 100.",
       additionalProperties: true,
       required: ["total", "bySeverity", "bySource"],
       properties: {
@@ -80,7 +80,8 @@ const sellerAttentionQueueOutputSchema = objectSchema(
       properties: {
         id: stringProperty("Attention source identifier."),
         status: stringProperty("Source availability.", ["available", "unavailable"]),
-        itemCount: integerProperty("Items contributed by the source."),
+        itemCount: integerProperty("Items the source has."),
+        reason: stringProperty("Why the source is unavailable."),
       },
     }),
     degraded: booleanProperty("Whether any attention source was unavailable."),
