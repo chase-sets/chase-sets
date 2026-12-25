@@ -153,6 +153,7 @@
       "filterToEventTypes": true,
       "eventTypes": [
         "channels.order-fulfillment-observation.accepted",
+        "channels.order-fulfillment-observation.accepted-part",
         "channels.order-fulfillment-observation.status-changed"
       ],
       "order": 50,
