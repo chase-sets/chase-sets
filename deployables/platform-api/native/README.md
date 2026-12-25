@@ -9,7 +9,7 @@ image, chart or environment names it, and without `PLATFORM_API_NATIVE_CONTEXTS`
 In the TypeScript API, in order (`src/app.ts`, `buildPlatformApiApp`):
 
 1. The error handler around everything: a `*DomainError` is 400 `validation_failed`, a concurrency
-   conflict 409 `concurrency_conflict`, anything else 500 `internal_error`. The shape is
+   conflict 409 `conflict`, anything else 500 `internal_error`. The shape is
    `{"error":{"code","message"}}`.
 2. Request logging, metrics and the trace context.
 3. Routes with rules of their own: the receipt lookup actor on `/api/channels/staff/*`, the
