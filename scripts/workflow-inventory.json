@@ -17866,7 +17866,7 @@
           "if": null,
           "uses": null,
           "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 120,
+          "timeoutMinutes": 130,
           "environment": null,
           "permissions": {
             "actions": "write",

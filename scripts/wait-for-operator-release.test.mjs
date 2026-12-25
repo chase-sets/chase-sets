@@ -121,10 +121,25 @@ it("retries a failed lookup for five minutes, honouring Retry-After, before it g
   }
 });
 
-it("keeps waiting for a run it has seen when GitHub stops answering", async () => {
-  const world = simulate((clock) => (clock > 0 && clock < 20 * MINUTE ? failure() : waitingUntil(20 * MINUTE)(clock)));
+it("keeps waiting for a run it has seen through a short outage", async () => {
+  const world = simulate((clock) => (clock > 0 && clock < 8 * MINUTE ? failure() : waitingUntil(20 * MINUTE)(clock)));
   expect(await waitForOperatorRelease(world.options)).toEqual({ outcome: "clear" });
-  expect(world.elapsed()).toBe(20 * MINUTE);
+  expect(world.elapsed()).toBeGreaterThanOrEqual(20 * MINUTE);
+  expect(world.elapsed()).toBeLessThan(22 * MINUTE);
+});
+
+it("gives up ten minutes after GitHub stops answering about a run it has seen", async () => {
+  for (const error of [failure(), failure(3_600_000)]) {
+    const world = simulate((clock) => (clock > 0 ? error : waitingUntil(Infinity)(clock)));
+    expect(await waitForOperatorRelease(world.options)).toEqual({ outcome: "unknown" });
+    expect(world.elapsed()).toBe(10 * MINUTE);
+  }
+});
+
+it("looks again when the run it has seen can no longer be read", async () => {
+  const world = simulate((clock) => (clock === 0 ? waitingUntil(Infinity)(clock) : { run: failure() }));
+  expect(await waitForOperatorRelease(world.options)).toEqual({ outcome: "clear" });
+  expect(world.elapsed()).toBe(5 * MINUTE);
 });
 
 it("releases with a warning when a run has not started after 90 minutes", async () => {

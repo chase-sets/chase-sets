@@ -52,8 +52,9 @@ async function findWaitingOperatorRun(repository, read) {
 
 /**
  * Waits until no operator run is waiting to start. It never refuses a release: "unknown" means GitHub
- * did not answer for lookupLimitMs, "still-waiting" that a run had not started after limitMs. The shared
- * group allows one mutation at a time either way.
+ * did not answer a full lookup for lookupLimitMs, "still-waiting" that a run had not started after limitMs.
+ * A run that cannot be read for lookupLimitMs is looked up again from the start. The shared group allows
+ * one mutation at a time either way.
  */
 export async function waitForOperatorRelease({
   repository,
@@ -87,13 +88,15 @@ export async function waitForOperatorRelease({
     log(`Waiting for an operator run to start: ${run.html_url}`);
     let waiting = true;
     let pause = pollMs;
-    while (waiting) {
+    let answeredAt = now();
+    while (waiting && now() - answeredAt < lookupLimitMs) {
       if (now() >= deadline) return { outcome: "still-waiting", url: run.html_url };
-      await sleep(Math.min(pause, Math.max(deadline - now(), 0)));
+      await sleep(Math.min(pause, Math.max(deadline - now(), 0), answeredAt + lookupLimitMs - now()));
       try {
         // One request per poll: every workflow in the repository shares the hourly API limit.
         waiting = NOT_STARTED.includes((await read(`repos/${repository}/actions/runs/${run.id}`)).status);
         pause = pollMs;
+        answeredAt = now();
       } catch (error) {
         pause = Math.max(pollMs, error.retryAfterMs ?? 0);
       }

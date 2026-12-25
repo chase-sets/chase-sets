@@ -18,7 +18,7 @@ jobs:
       cancel-in-progress: false
     runs-on: ubuntu-latest
     # Long only while an operator run waits to start. Every other step keeps a short limit.
-    timeout-minutes: 120
+    timeout-minutes: 130
     permissions:
       actions: write
       contents: read
