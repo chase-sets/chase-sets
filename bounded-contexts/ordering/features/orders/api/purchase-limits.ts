@@ -185,6 +185,7 @@ export async function claimPlanPurchaseLimitUsage(
   buyerAccountId: string,
   plan: PurchaseLimitCheckoutPlan,
   governed = false,
+  lockSource?: (client: PgQueryable) => Promise<void>,
 ) {
   const quantities = new Map<string, number>();
   let sourceType: OrderSourceType | null = null;
@@ -203,6 +204,7 @@ export async function claimPlanPurchaseLimitUsage(
   }
 
   await withPgTransaction(db, async (client) => {
+    await lockSource?.(client);
     if (governed && !(await lockOpenEvidenceWindowSource(client, { sourceType, sourceReferenceId, buyerAccountId }))) {
       throw new OrderingDomainError("Evidence window source binding is missing.");
     }
