@@ -1,0 +1,15 @@
+{
+  "dir": "bounded-contexts/pricing/features/repricing-engine/read-model/round-inputs-native",
+  "holds": "The repricing round loader reads the listings, rules, market, Demand Curves, shipping baskets and Economics a page of rounds is planned from, and writes nothing.",
+  "manifest": "58208a976a0fbcbc332889ff0443258c2df9de97ec5480a41a4b388bb51d1775",
+  "consumers": {
+    "examples/pricing_repricing_round_inputs_parity.rs": "c24efaee4413025a9c19a7a6c82432f24f08aae23b79e9635c270c8c22c8267c",
+    "src/lib.rs": "8c827dbef13269485719ac232134ed32acd7e9d4e6d14d837b96bd9a4f50d3bf",
+    "src/postgres.rs": "927e8274e155774b374cd405e75f19950fb8c5616458e094a6b2b7d8b6b54d46",
+    "src/postgres/baskets.rs": "2c75e9d59499ba8aa377bdca3a81bd4840cea24da89f24e31b436c9c58eb5db3",
+    "src/postgres/market.rs": "f5541c3df120e2ea33de7953c19bfab3fd92f4b59da6d90faf0ab3713e6ad738",
+    "src/private_curve.rs": "d88f7f6f2890ae7897915bb2df61f55bbbf3780ded7a544c3dc94c816ee0ee94",
+    "src/shipping.rs": "c23d5f32ea579e87f799fdc192a106abad8f26c615caa0b960dfb7ebf955cfc3",
+    "src/tests.rs": "12ca2c454623990ee66e4c24418b85d283faa34fbac7361560210a4f1a33a169"
+  }
+}
