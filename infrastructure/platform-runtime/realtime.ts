@@ -826,18 +826,21 @@ export function createRealtimeRetentionSweeper(
     running = true;
     try {
       for (const store of options.stores) {
-        const deletedCount = await pruneExpiredRealtimePatches(store.db);
-        options.observer?.retentionPruned?.({
-          contextName: store.contextName,
-          deletedCount,
-        });
+        // One context's failure must not keep the others from being cleaned. The next sweep retries it.
+        try {
+          const deletedCount = await pruneExpiredRealtimePatches(store.db);
+          options.observer?.retentionPruned?.({
+            contextName: store.contextName,
+            deletedCount,
+          });
+        } catch (error) {
+          options.onError?.(error);
+          options.observer?.streamError?.({
+            connectionKey: `retention-sweeper:${store.contextName}`,
+            error,
+          });
+        }
       }
-    } catch (error) {
-      options.onError?.(error);
-      options.observer?.streamError?.({
-        connectionKey: "retention-sweeper",
-        error,
-      });
     } finally {
       running = false;
     }
