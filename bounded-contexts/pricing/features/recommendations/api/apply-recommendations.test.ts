@@ -209,13 +209,29 @@ function setup(prices: Record<string, string> = { lst_1: "20.00" }) {
   };
   const services = createPricingRecommendationRuntime({ eventStore, checkpointStore: {} as never, db });
   const unconfirmed: unknown[] = [];
-  const run = (requestId: string, recommendationIds: string[], firstRunAt?: string) =>
+  /** The prices a page loaded now shows for these recommendations. */
+  const shown = (...recommendationIds: string[]) =>
+    recommendationIds.map((recommendationId) => {
+      const { recommendedListAmount, marketCurrency } = state(recommendationId);
+      return {
+        recommendationId,
+        priceAmount: recommendedListAmount!.toFixed(2),
+        priceCurrencyCode: marketCurrency!,
+      };
+    });
+  const run = (
+    requestId: string,
+    recommendationIds: string[],
+    firstRunAt?: string,
+    approvedPrices = shown(...recommendationIds),
+  ) =>
     services.applyRecommendations(
       {
         accountId: "acc_1",
         requestId,
         firstRunAt,
         recommendationIds,
+        approvedPrices,
         marketplaceListings: marketplace.gateway,
         onUnconfirmed: (error) => unconfirmed.push(error),
       },
@@ -229,6 +245,13 @@ function setup(prices: Record<string, string> = { lst_1: "20.00" }) {
     state,
     suggest: (command: ProposeRecommendationCommand) =>
       services.commandHandler({ streamId: `pricing.recommendation-${command.recommendationId}`, command, context }),
+    dismiss: (recommendationId: string) =>
+      services.commandHandler({
+        streamId: `pricing.recommendation-${recommendationId}`,
+        command: { type: "DismissRecommendation", dismissedAt: "2026-12-03T00:00:00.000Z" },
+        context,
+      }),
+    shown,
     run,
     apply: (requestId: string, ...recommendationIds: string[]) => run(requestId, recommendationIds),
   };
@@ -490,6 +513,77 @@ describe("applying price recommendations", () => {
     expect(f.createCalls).toEqual([]);
   });
 
+  describe("with the price the seller approved", () => {
+    const refused = { appliedCount: 0, failedCount: 1 };
+    const suggestionChanged = "The suggested price has changed. Check it, then apply it again.";
+    const notShown = "Check the suggested price, then apply it again.";
+
+    it("does not send a price that was suggested after the page was loaded", async () => {
+      const f = setup();
+      await f.suggest(suggestion());
+      const approved = f.shown("rec_active");
+      await f.suggest(suggestion({ marketPriceAmount: 5, recommendedListAmount: 4.99 }));
+      await expect(f.run("job_1", ["rec_active"], undefined, approved)).resolves.toEqual(refused);
+      expect(f.priceCalls).toEqual([]);
+      expect(f.listings.get("lst_1")?.price).toBe("20.00");
+      expect(f.state("rec_active")).toMatchObject({ status: "failed", lastError: suggestionChanged });
+
+      await expect(f.apply("job_2", "rec_active")).resolves.toEqual({ appliedCount: 1, failedCount: 0 });
+      expect(f.listings.get("lst_1")?.price).toBe("4.99");
+    });
+
+    it("does not take the same amount in another currency as approved", async () => {
+      const f = setup();
+      await f.suggest(suggestion());
+      const approved = f.shown("rec_active").map((price) => ({ ...price, priceCurrencyCode: "CAD" }));
+      await expect(f.run("job_1", ["rec_active"], undefined, approved)).resolves.toEqual(refused);
+      expect(f.priceCalls).toEqual([]);
+      expect(f.state("rec_active").lastError).toBe(suggestionChanged);
+    });
+
+    it("does not create a draft at a price that was suggested after the page was loaded", async () => {
+      const f = setup();
+      await f.suggest(draftSuggestion());
+      const approved = f.shown("rec_create");
+      await f.suggest(draftSuggestion({ marketPriceAmount: 5, recommendedListAmount: 4.99 }));
+      await expect(f.run("job_1", ["rec_create"], undefined, approved)).resolves.toEqual(refused);
+      expect(f.createCalls).toEqual([]);
+      expect(f.state("rec_create").lastError).toBe(suggestionChanged);
+    });
+
+    it("does not send the next suggestion when the request runs again", async () => {
+      const f = setup();
+      await f.suggest(suggestion());
+      const approved = f.shown("rec_active");
+      f.appends.conflicts = 3;
+      await f.run("job_1", ["rec_active"], undefined, approved);
+      await f.suggest(suggestion({ marketPriceAmount: 5, currentPriceAmount: 17.99, recommendedListAmount: 4.99 }));
+      await expect(f.run("job_1", ["rec_active"], undefined, approved)).resolves.toEqual(refused);
+      expect(f.writes).toEqual(["lst_1 17.99 USD"]);
+    });
+
+    it("sends nothing for a request that does not say which price was shown", async () => {
+      const f = setup();
+      await f.suggest(suggestion());
+      await f.suggest(draftSuggestion());
+      await expect(f.run("job_1", ["rec_active", "rec_create"], undefined, [])).resolves.toEqual({
+        appliedCount: 0,
+        failedCount: 2,
+      });
+      expect(f.priceCalls).toEqual([]);
+      expect(f.createCalls).toEqual([]);
+      expect(f.state("rec_active")).toMatchObject({ status: "failed", lastError: notShown });
+      expect(f.state("rec_create")).toMatchObject({ status: "failed", lastError: notShown });
+    });
+
+    it("counts a price such a request already applied", async () => {
+      const f = setup({ lst_1: "17.99" });
+      await f.suggest(suggestion());
+      await expect(f.run("job_1", ["rec_active"], undefined, [])).resolves.toEqual({ appliedCount: 1, failedCount: 0 });
+      expect(f.priceCalls).toEqual([]);
+    });
+  });
+
   describe("with two suggestions for one listing", () => {
     const older = suggestion();
     const newer = suggestion({
@@ -498,7 +592,7 @@ describe("applying price recommendations", () => {
       recommendedListAmount: 14.99,
       observedAt: "2026-12-02T00:00:00.000Z",
     });
-    const notUsed = "Another recommendation for this listing is newer, so only that one was used.";
+    const notUsed = "Another recommendation for this listing is newer, so this one was not used.";
 
     it.each([
       ["older first", ["rec_active", "rec_newer"]],
@@ -517,13 +611,65 @@ describe("applying price recommendations", () => {
       expect(f.writes).toEqual(["lst_1 14.99 USD"]);
     });
 
-    it("applies both when they suggest the same price", async () => {
+    it("uses only the newer one when they suggest the same price", async () => {
       const f = setup();
       await f.suggest(older);
       await f.suggest({ ...newer, recommendedListAmount: 17.99 });
-      await expect(f.apply("job_1", "rec_active", "rec_newer")).resolves.toEqual({ appliedCount: 2, failedCount: 0 });
+      await expect(f.apply("job_1", "rec_active", "rec_newer")).resolves.toEqual({ appliedCount: 1, failedCount: 1 });
       expect(f.writes).toEqual(["lst_1 17.99 USD"]);
+      expect(f.state("rec_active")).toMatchObject({ status: "failed", lastError: notUsed });
     });
+
+    it("does not send the older one when the worker stopped after marking the newer one", async () => {
+      const f = setup();
+      await f.suggest(older);
+      await f.suggest(newer);
+      await f.run("job_1", ["rec_newer"]);
+      // Even at the price the older one was made against.
+      f.edit("lst_1", { price: "20.00" });
+      await f.apply("job_1", "rec_active", "rec_newer");
+      expect(f.listings.get("lst_1")?.price).toBe("20.00");
+      expect(f.state("rec_newer").status).toBe("applied");
+      expect(f.state("rec_active")).toMatchObject({ status: "failed", lastError: notUsed });
+    });
+
+    it("does not fall back to the older one when the newer one was dismissed since", async () => {
+      const f = setup();
+      await f.suggest(older);
+      await f.suggest(newer);
+      const approved = f.shown("rec_active", "rec_newer");
+      await f.dismiss("rec_newer");
+      await expect(f.run("job_1", ["rec_active", "rec_newer"], undefined, approved)).resolves.toEqual({
+        appliedCount: 0,
+        failedCount: 1,
+      });
+      expect(f.writes).toEqual([]);
+      expect(f.state("rec_active").lastError).toBe(notUsed);
+    });
+
+    it("does not fall back to the older one when the newer price is not the one approved", async () => {
+      const f = setup();
+      await f.suggest(older);
+      await f.suggest(newer);
+      const approved = f.shown("rec_active", "rec_newer");
+      await f.suggest({ ...newer, recommendedListAmount: 4.99, observedAt: "2026-12-03T00:00:00.000Z" });
+      await expect(f.run("job_1", ["rec_active", "rec_newer"], undefined, approved)).resolves.toEqual({
+        appliedCount: 0,
+        failedCount: 2,
+      });
+      expect(f.writes).toEqual([]);
+    });
+
+    it.each([[["rec_active", "rec_newer"]], [["rec_newer", "rec_active"]]])(
+      "picks the same one on every run when both are from one moment, read as %j",
+      async (selection) => {
+        const f = setup();
+        await f.suggest(older);
+        await f.suggest({ ...newer, observedAt: older.observedAt });
+        await f.apply("job_1", ...selection);
+        expect(f.writes).toEqual(["lst_1 14.99 USD"]);
+      },
+    );
 
     it("keeps the refusal of the newer one on that row", async () => {
       const f = setup();

@@ -8712,13 +8712,28 @@ impl RecommendationJob {
     }
 }
 
+/// The suggested price the page showed for a recommendation the seller applies.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovedPrice {
+    pub recommendation_id: String,
+    pub price_amount: String,
+    pub price_currency_code: String,
+}
+
 /// The recommendations' calls (Pricing's `recommendations` and `recommendation-jobs` routes).
 pub trait RecommendationCalls {
     /// The first 100, as marketplace's loader reads them.
     async fn recommendations(&self) -> Result<Recommendations, ApiError>;
     async fn recommendation_job(&self, id: &str) -> Result<RecommendationJob, ApiError>;
-    /// `refresh` (no ids), `apply` or `dismiss` the recommendations `ids`: the job that does it.
-    async fn recommendation_command(&self, command: &str, ids: &[String]) -> Result<RecommendationJob, ApiError>;
+    /// `refresh` (no ids), `apply` (at the prices in `approved`, and at no other) or `dismiss` the
+    /// recommendations `ids`: the job that does it.
+    async fn recommendation_command(
+        &self,
+        command: &str,
+        ids: &[String],
+        approved: &[ApprovedPrice],
+    ) -> Result<RecommendationJob, ApiError>;
 }
 
 impl RecommendationCalls for Caller<'_> {
@@ -8730,8 +8745,17 @@ impl RecommendationCalls for Caller<'_> {
         self.read(&format!("{RECOMMENDATION_JOBS}/{}", segment(id)), PRICING).await
     }
 
-    async fn recommendation_command(&self, command: &str, ids: &[String]) -> Result<RecommendationJob, ApiError> {
-        let body = if command == "refresh" { serde_json::json!({}) } else { serde_json::json!({ "recommendationIds": ids }) };
+    async fn recommendation_command(
+        &self,
+        command: &str,
+        ids: &[String],
+        approved: &[ApprovedPrice],
+    ) -> Result<RecommendationJob, ApiError> {
+        let body = match command {
+            "refresh" => serde_json::json!({}),
+            "apply" => serde_json::json!({ "recommendationIds": ids, "approvedPrices": approved }),
+            _ => serde_json::json!({ "recommendationIds": ids }),
+        };
         let req = self.request(Method::POST, &format!("{RECOMMENDATIONS}/{command}"), PRICING).json(&body);
         let (job, _) = pricing_answer(req).await.map_err(|refusal| refusal.error)?;
         serde_json::from_value(job).map_err(|error| ApiError::Status {

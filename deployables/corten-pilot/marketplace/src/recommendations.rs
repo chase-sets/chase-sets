@@ -23,8 +23,8 @@ use serde::Deserialize;
 
 use crate::{
     api::{
-        ApiError, BulkRepriceCalls as _, PRICING_CONTEXT, Recommendation, RecommendationCalls as _, RecommendationJob,
-        recommendation_job_events,
+        ApiError, ApprovedPrice, BulkRepriceCalls as _, PRICING_CONTEXT, Recommendation, RecommendationCalls as _,
+        RecommendationJob, recommendation_job_events,
     },
     app::{PRICING_MANAGE, Shared, read_failed, sign_in, url},
     auth::{PricingManager, Viewer},
@@ -57,6 +57,31 @@ pub struct RecommendationsForm {
     pub intent: String,
     #[serde(rename = "recommendationId")]
     pub recommendation_id: Vec<String>,
+    /// The suggested price of every recommendation on the page (`shown_price`).
+    #[serde(rename = "approvedPrice")]
+    pub approved_price: Vec<String>,
+}
+
+/// A recommendation's suggested price as the form carries it, `id|amount|currency`; none without a price.
+pub fn shown_price(row: &Recommendation) -> Option<String> {
+    let amount = row.recommended_list_amount?;
+    Some(format!("{}|{amount:.2}|{}", row.recommendation_id, row.market_currency.trim()))
+}
+
+/// The prices the page showed for the recommendations picked.
+fn approved(form: &RecommendationsForm, ids: &[String]) -> Vec<ApprovedPrice> {
+    form.approved_price
+        .iter()
+        .filter_map(|shown| {
+            let (rest, currency) = shown.trim().rsplit_once('|')?;
+            let (id, amount) = rest.rsplit_once('|')?;
+            ids.iter().any(|picked| picked == id).then(|| ApprovedPrice {
+                recommendation_id: id.to_owned(),
+                price_amount: amount.to_owned(),
+                price_currency_code: currency.to_owned(),
+            })
+        })
+        .collect()
 }
 
 /// What the page shows.
@@ -172,7 +197,7 @@ pub(crate) async fn write(
     };
     let ids: Vec<String> = form.recommendation_id.iter().map(|id| id.trim().to_owned()).filter(|id| !id.is_empty()).collect();
     let caller = config.platform.caller(&headers, config.proto, None);
-    match caller.recommendation_command(command, &ids).await {
+    match caller.recommendation_command(command, &ids, &approved(&form, &ids)).await {
         Ok(job) => req.redirect(&url::Recommendations { place: Place::following(&job.job_id) }),
         Err(error) => match error.status() {
             Some(StatusCode::UNAUTHORIZED) => sign_in(&req),

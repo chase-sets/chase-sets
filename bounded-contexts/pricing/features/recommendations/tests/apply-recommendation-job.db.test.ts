@@ -115,9 +115,17 @@ describeDb("a queued price recommendation request", () => {
         });
         await project();
       },
-      request: () =>
+      /** The seller's request from a page that shows `priceAmount`; null is a request that names no price. */
+      request: (priceAmount: string | null = "17.99") =>
         services.enqueueRecommendationJob(
-          { action: "apply", accountId: "acc_seller", recommendationIds: [recommendationId] },
+          {
+            action: "apply",
+            accountId: "acc_seller",
+            recommendationIds: [recommendationId],
+            ...(priceAmount === null
+              ? {}
+              : { approvedPrices: [{ recommendationId, priceAmount, priceCurrencyCode: "USD" }] }),
+          },
           context,
         ),
       run: () =>
@@ -142,7 +150,7 @@ describeDb("a queued price recommendation request", () => {
     });
 
     await f.suggest(14.99);
-    await f.request();
+    await f.request("14.99");
     await f.run();
     expect(f.calls.map(({ updates }) => updates[0]!.priceAmount)).toEqual(["17.99", "14.99"]);
     expect(new Set(f.calls.map(({ updates }) => updates[0]!.idempotencyKey)).size).toBe(2);
@@ -161,6 +169,28 @@ describeDb("a queued price recommendation request", () => {
     expect(f.calls).toHaveLength(1);
     await expect(f.services.getRecommendationJob(requests[1]!.jobId)).resolves.toMatchObject({
       result: { appliedCount: 0, failedCount: 1 },
+    });
+  });
+
+  it.each([
+    ["another price", "17.99", "The suggested price has changed. Check it, then apply it again."],
+    ["no price, as earlier releases queued it", null, "Check the suggested price, then apply it again."],
+  ])("sends nothing when the request names %s", async (_case, priceAmount, lastError) => {
+    const f = await setup();
+    await f.suggest(17.99);
+    const job = await f.request(priceAmount);
+    await f.suggest(4.99);
+    await f.run();
+    await f.project();
+    expect(f.calls).toEqual([]);
+    await expect(f.services.getRecommendationJob(job.jobId)).resolves.toMatchObject({
+      status: "completed",
+      result: { appliedCount: 0, failedCount: 1 },
+      progress: { message: "1 wasn't applied. The reason is next to it." },
+    });
+    await expect(f.services.getAccountRecommendation(recommendationId, "acc_seller")).resolves.toMatchObject({
+      status: "failed",
+      last_error: lastError,
     });
   });
 

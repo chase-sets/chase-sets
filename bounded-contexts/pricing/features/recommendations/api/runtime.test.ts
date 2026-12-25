@@ -137,6 +137,14 @@ const proposedRecommendation = {
   updated_at: "2026-05-09T00:00:00.000Z",
 } satisfies AccountRecommendationListItem;
 
+/** The suggested prices as the seller's page shows them. */
+const approved = (...rows: readonly AccountRecommendationListItem[]) =>
+  rows.map((row) => ({
+    recommendationId: row.recommendation_id,
+    priceAmount: Number(row.recommended_list_amount).toFixed(2),
+    priceCurrencyCode: row.market_currency,
+  }));
+
 async function seedRecommendation(
   services: ReturnType<typeof createPricingRecommendationRuntime>,
   row: AccountRecommendationListItem,
@@ -534,6 +542,7 @@ describe("pricing recommendation runtime", () => {
         accountId: "acc_1",
         requestId: "job_1",
         recommendationIds: ["rec_active"],
+        approvedPrices: approved(proposedRecommendation),
         marketplaceListings: gateway,
       },
       context,
@@ -590,6 +599,7 @@ describe("pricing recommendation runtime", () => {
         accountId: "acc_1",
         requestId: "job_1",
         recommendationIds: ["rec_active", "rec_active_2"],
+        approvedPrices: approved(proposedRecommendation, secondRecommendation),
         marketplaceListings: gateway,
       },
       context,
@@ -659,6 +669,7 @@ describe("pricing recommendation runtime", () => {
         accountId: "acc_1",
         requestId: "job_1",
         recommendationIds: ["rec_create"],
+        approvedPrices: [{ recommendationId: "rec_create", priceAmount: "5.00", priceCurrencyCode: "USD" }],
         marketplaceListings: gateway,
       },
       context,
@@ -702,6 +713,7 @@ describe("pricing recommendation runtime", () => {
         accountId: "acc_1",
         requestId: "job_1",
         recommendationIds: ["rec_active"],
+        approvedPrices: approved(proposedRecommendation),
         marketplaceListings: gateway,
       },
       context,
@@ -768,6 +780,7 @@ describe("pricing recommendation runtime", () => {
           accountId: "acc_1",
           requestId: "job_1",
           recommendationIds: recommendations.map((recommendation) => recommendation.recommendation_id),
+          approvedPrices: approved(...recommendations),
           marketplaceListings: gateway,
         },
         context,
@@ -810,6 +823,7 @@ describe("pricing recommendation runtime", () => {
         accountId: "acc_1",
         requestId: "job_1",
         recommendationIds: ["rec_active"],
+        approvedPrices: approved(incompleteRecommendation),
         marketplaceListings: gateway,
       },
       context,
@@ -853,6 +867,7 @@ describe("pricing recommendation runtime", () => {
           accountId: "acc_1",
           requestId: "job_1",
           recommendationIds: ["rec_active"],
+          approvedPrices: approved(proposedRecommendation),
           marketplaceListings: gateway,
         },
         context,

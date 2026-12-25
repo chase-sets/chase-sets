@@ -18740,7 +18740,7 @@ fn recommendations(stand: &Stand, session: &str, method: &Method, path: &str, bo
             }
             Json(json!({ "items": items, "total": items.len() })).into_response()
         }
-        ("POST", "/api/marketplace/account/recommendations/apply") if body.contains("[]") => {
+        ("POST", "/api/marketplace/account/recommendations/apply") if body.contains(r#""recommendationIds":[]"#) => {
             refusal(StatusCode::BAD_REQUEST, "validation_failed", "Select at least one recommendation.")
         }
         (
@@ -18811,6 +18811,8 @@ async fn recommendations_are_for_a_seller_with_pricing_view_and_their_actions_ne
     assert_eq!(stats, ["2", "4", "10", "2"], "{html}");
     assert!(html.contains(r#"value="refresh-recommendations""#) && html.contains(r#"value="apply-recommendations""#));
     assert!(html.contains(r#"name="recommendationId" value="rec_1""#), "a proposed one can be picked");
+    assert_eq!(html.matches(r#"name="approvedPrice""#).count(), 1, "{html}");
+    assert!(html.contains(r#"name="approvedPrice" value="rec_1|12.25|USD""#), "with the price it shows: {html}");
     assert!(
         html.contains(r#"value="rec_2" aria-label="Select recommendation for Pikachu" disabled"#),
         "an applied one cannot: {html}"
@@ -18842,8 +18844,10 @@ async fn an_empty_recommendations_list_uses_the_shared_empty_state_surface() {
 #[tokio::test]
 async fn a_recommendation_job_is_followed_live_and_the_list_is_read_again_once_it_finished() {
     let pilot = Pilot::new().await;
-    let (status, headers, _) =
-        pilot.send(post(RECS_SCREEN, "pricer", "intent=apply-recommendations&recommendationId=rec_1", false)).await;
+    // The form carries the price of every row it shows; only a picked one's goes to Pricing.
+    let form = "intent=apply-recommendations&recommendationId=rec_1&approvedPrice=rec_1%7C12.25%7CUSD\
+        &approvedPrice=rec_4%7C3.00%7CUSD&approvedPrice=rec_1";
+    let (status, headers, _) = pilot.send(post(RECS_SCREEN, "pricer", form, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(headers[header::LOCATION].to_str().unwrap(), "/account/repricing?jobId=rjob_1");
     let sent = pilot
@@ -18855,7 +18859,13 @@ async fn a_recommendation_job_is_followed_live_and_the_list_is_read_again_once_i
         .rev()
         .find(|c| c.path.ends_with("/recommendations/apply"))
         .map(|c| c.body.clone());
-    assert_eq!(serde_json::from_str::<Value>(&sent.unwrap()).unwrap(), json!({ "recommendationIds": ["rec_1"] }));
+    assert_eq!(
+        serde_json::from_str::<Value>(&sent.unwrap()).unwrap(),
+        json!({
+            "recommendationIds": ["rec_1"],
+            "approvedPrices": [{ "recommendationId": "rec_1", "priceAmount": "12.25", "priceCurrencyCode": "USD" }],
+        })
+    );
 
     let (_, _, html) = pilot.send(get("/account/repricing?jobId=rjob_1", Some("pricer"))).await;
     assert!(

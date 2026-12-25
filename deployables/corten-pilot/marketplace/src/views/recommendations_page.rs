@@ -20,7 +20,7 @@ use platform::{
 use crate::{
     api::{Recommendation, RecommendationJob},
     app::url,
-    recommendations::{RecommendationsForm, RecommendationsScreen},
+    recommendations::{RecommendationsForm, RecommendationsScreen, shown_price},
     text::{Pilot, RepricingMsg},
 };
 
@@ -242,7 +242,14 @@ fn Part<'a>(t: RepricingMsg, p: Pilot, screen: &'a RecommendationsScreen) -> imp
                             </thead>
                             <tbody>
                                 for row in items {
-                                    <Row t={t} row={row} manage={screen.manage} busy={busy} field={f.recommendation_id} />
+                                    <Row
+                                        t={t}
+                                        row={row}
+                                        manage={screen.manage}
+                                        busy={busy}
+                                        field={f.recommendation_id}
+                                        price={f.approved_price}
+                                    />
                                 }
                             </tbody>
                         </table>
@@ -255,7 +262,14 @@ fn Part<'a>(t: RepricingMsg, p: Pilot, screen: &'a RecommendationsScreen) -> imp
 
 /// A recommendation's row.
 #[component(css = RecommendationsPage)]
-fn Row<'a>(t: RepricingMsg, row: &'a Recommendation, manage: bool, busy: bool, field: FieldName<String>) -> impl Render {
+fn Row<'a>(
+    t: RepricingMsg,
+    row: &'a Recommendation,
+    manage: bool,
+    busy: bool,
+    field: FieldName<String>,
+    price: FieldName<String>,
+) -> impl Render {
     let title = row.catalog_item_title.as_deref().unwrap_or(&row.catalog_catalog_item_id);
     let cur = row.market_currency.as_str();
     let done = matches!(row.status.as_str(), "applied" | "dismissed");
@@ -271,6 +285,10 @@ fn Row<'a>(t: RepricingMsg, row: &'a Recommendation, manage: bool, busy: bool, f
                         aria-label={t.recs_select_recommendation(title).to_string()}
                         disabled={busy || done}
                     >
+                    // Pricing applies the price the seller saw here, and no later one.
+                    if let Some(shown) = shown_price(row).filter(|_| !done) {
+                        <input type="hidden" name={price} value={shown}>
+                    }
                 </td>
             }
             <th scope="row" data-label={t.recs_item()}>

@@ -89,6 +89,24 @@ function buildApp(services = createServices(), actor = pricingActor()) {
 }
 
 describe("pricing recommendation API routes", () => {
+  it("hands the prices the seller was shown to the apply request", async () => {
+    const services = createServices();
+    const price = { recommendationId: "rec_1", priceAmount: "17.99", priceCurrencyCode: "USD" };
+    const apply = (body: unknown) =>
+      buildApp(services).request("/account/recommendations/apply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const unreadable = [null, "rec_1", { recommendationId: "rec_1" }, { ...price, priceAmount: "" }];
+    expect((await apply({ recommendationIds: ["rec_1"], approvedPrices: [...unreadable, price] })).status).toBe(202);
+    expect((await apply({ recommendationIds: ["rec_1"] })).status).toBe(202);
+    expect(vi.mocked(services.enqueueRecommendationJob).mock.calls.map(([params]) => params)).toEqual([
+      { action: "apply", accountId: expect.any(String), recommendationIds: ["rec_1"], approvedPrices: [price] },
+      { action: "apply", accountId: expect.any(String), recommendationIds: ["rec_1"], approvedPrices: [] },
+    ]);
+  });
+
   it("denies every recommendation mutation for a resolved unverified owner without invoking its service", async () => {
     const actor = await resolvePricingActor("owner", false);
     const services = createServices();

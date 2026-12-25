@@ -127,10 +127,19 @@ export type RefreshCandidate = Readonly<{
 
 export type PricingRecommendationJobAction = "refresh" | "apply" | "dismiss";
 
+/** The suggested price the seller was shown when asking to apply a recommendation. */
+export type PricingRecommendationApprovedPrice = Readonly<{
+  recommendationId: string;
+  priceAmount: string;
+  priceCurrencyCode: string;
+}>;
+
 export type PricingRecommendationJobPayload = Readonly<{
   action: PricingRecommendationJobAction;
   accountId: string;
   recommendationIds: readonly string[];
+  /** For `apply`. Requests queued by earlier releases have none, and a recommendation without one is not sent. */
+  approvedPrices?: readonly PricingRecommendationApprovedPrice[];
 }>;
 
 export type PricingRecommendationJobProgress = Readonly<{
@@ -166,6 +175,9 @@ const RECORD_DECISION_ATTEMPTS = 3;
 /** How often a price is judged against its listing again after the listing changed while the price was sent. */
 const PRICE_UPDATE_ROUNDS = 3;
 const LISTING_PRICE_CHANGED = "The listing's price has changed since this was recommended.";
+const SUGGESTED_PRICE_CHANGED = "The suggested price has changed. Check it, then apply it again.";
+const SUGGESTED_PRICE_NOT_SHOWN = "Check the suggested price, then apply it again.";
+const NEWER_RECOMMENDATION = "Another recommendation for this listing is newer, so this one was not used.";
 
 type PricingRecommendationWorkUnitPayload = Readonly<{
   recommendationId: string;
@@ -567,6 +579,8 @@ export type PricingRecommendationServices = Readonly<{
       /** When the request first ran. Recommendations applied since then are counted, so a rerun reports them too. */
       firstRunAt?: string | null;
       recommendationIds: readonly string[];
+      /** Only a price given here is sent. */
+      approvedPrices: readonly PricingRecommendationApprovedPrice[];
       marketplaceListings: PricingMarketplaceListingGateway;
       /** Told the error behind an unconfirmed outcome, which the seller only sees counted. */
       onUnconfirmed?: (error: unknown) => void;
@@ -584,6 +598,7 @@ export type PricingRecommendationServices = Readonly<{
       action: PricingRecommendationJobAction;
       accountId: string;
       recommendationIds?: readonly string[];
+      approvedPrices?: readonly PricingRecommendationApprovedPrice[];
     }>,
     context: EventStoreContext,
   ) => Promise<PricingRecommendationJob>;
@@ -767,17 +782,38 @@ export function createPricingRecommendationRuntime(
       priceCurrencyCode: string;
       /** The listing's price, in the same currency, when this was recommended. */
       recommendedAgainstAmount: number | null;
-      observedAt: number;
     }>;
     // A listing keeps an earlier suggestion of the other kind after it is published or unpublished, so one request
-    // can hold two for it. Only the newest is sent. Rows this request already applied count too, so a rerun
-    // cannot send the older price after the newer one.
+    // can hold two for it. Only the newest is used, whatever became of it, so no run falls back to an older price.
+    const newestByListingId = new Map<string, AccountRecommendationListItem>();
+    for (const row of rows) {
+      if (row.action_type === "draft-listing-create" || !row.listing_id) {
+        continue;
+      }
+      const newest = newestByListingId.get(row.listing_id);
+      if (!newest || isNewerRecommendation(row, newest)) {
+        newestByListingId.set(row.listing_id, row);
+      }
+    }
+
+    const approvedPrices = new Map(params.approvedPrices.map((price) => [price.recommendationId, price] as const));
+    /** Why the recommendation's price cannot be sent as the one the seller approved, or null when it can. */
+    const approvalRefusal = (recommendationId: string, priceAmount: string, priceCurrencyCode: string) => {
+      const approved = approvedPrices.get(recommendationId);
+      if (!approved) {
+        return SUGGESTED_PRICE_NOT_SHOWN;
+      }
+      return moneyNumber(approved.priceAmount) === moneyNumber(priceAmount) &&
+        approved.priceCurrencyCode === priceCurrencyCode
+        ? null
+        : SUGGESTED_PRICE_CHANGED;
+    };
+
     const priceUpdates = new Map<string, PriceUpdate>();
-    const newestByListingId = new Map<string, PriceUpdate>();
     const refusedBeforeSending = new Map<string, string>();
 
-    for (const row of rows) {
-      if (row.status === "dismissed" || row.action_type === "draft-listing-create") {
+    for (const row of selectedRows) {
+      if (row.action_type === "draft-listing-create") {
         continue;
       }
       if (row.recommended_list_amount === null) {
@@ -788,6 +824,10 @@ export function createPricingRecommendationRuntime(
         refusedBeforeSending.set(row.recommendation_id, "Recommendation is missing a listing target.");
         continue;
       }
+      if (newestByListingId.get(row.listing_id) !== row) {
+        refusedBeforeSending.set(row.recommendation_id, NEWER_RECOMMENDATION);
+        continue;
+      }
       if (!row.current_price_currency_code) {
         refusedBeforeSending.set(
           row.recommendation_id,
@@ -795,31 +835,15 @@ export function createPricingRecommendationRuntime(
         );
         continue;
       }
-      const update: PriceUpdate = {
+      priceUpdates.set(row.recommendation_id, {
         recommendationId: row.recommendation_id,
         listingId: row.listing_id,
         priceAmount: moneyString(Number(row.recommended_list_amount)),
         priceCurrencyCode: row.market_currency,
         recommendedAgainstAmount: row.current_price_amount,
-        observedAt: new Date(row.market_observed_at).getTime(),
-      };
-      priceUpdates.set(update.recommendationId, update);
-      const newest = newestByListingId.get(update.listingId);
-      if (!newest || update.observedAt > newest.observedAt) {
-        newestByListingId.set(update.listingId, update);
-      }
-    }
-    for (const update of priceUpdates.values()) {
-      const newest = newestByListingId.get(update.listingId)!;
-      if (update.priceAmount !== newest.priceAmount || update.priceCurrencyCode !== newest.priceCurrencyCode) {
-        refusedBeforeSending.set(
-          update.recommendationId,
-          "Another recommendation for this listing is newer, so only that one was used.",
-        );
-      }
+      });
     }
 
-    const selectedIds = new Set(selectedRows.map((row) => row.recommendation_id));
     const priceDecisions = new Map<string, RecommendationDecision>();
     const unconfirmed = (error: unknown): RecommendationDecision => {
       if (isPricingRecommendationJobHandoff(error, jobContext)) {
@@ -840,9 +864,11 @@ export function createPricingRecommendationRuntime(
       if (listingHasPrice(listing, update.priceAmount, update.priceCurrencyCode)) {
         return { status: "applied", listingId: update.listingId };
       }
-      // A price this request already applied is not sent twice, whatever the seller set since.
-      return selectedIds.has(update.recommendationId) &&
-        listingHasPrice(listing, update.recommendedAgainstAmount, update.priceCurrencyCode)
+      const refusal = approvalRefusal(update.recommendationId, update.priceAmount, update.priceCurrencyCode);
+      if (refusal !== null) {
+        return { status: "refused", reason: refusal };
+      }
+      return listingHasPrice(listing, update.recommendedAgainstAmount, update.priceCurrencyCode)
         ? null
         : { status: "refused", reason: LISTING_PRICE_CHANGED };
     };
@@ -938,14 +964,7 @@ export function createPricingRecommendationRuntime(
         return conflicting;
       });
 
-    const pricedListingIds = new Set(
-      selectedRows
-        .filter((row) => !refusedBeforeSending.has(row.recommendation_id))
-        .map((row) => priceUpdates.get(row.recommendation_id)?.listingId),
-    );
-    let pendingUpdates: readonly PriceUpdate[] = [...newestByListingId.values()].filter((update) =>
-      pricedListingIds.has(update.listingId),
-    );
+    let pendingUpdates: readonly PriceUpdate[] = [...priceUpdates.values()];
     for (let round = 1; pendingUpdates.length > 0 && round <= PRICE_UPDATE_ROUNDS; round += 1) {
       jobContext?.throwIfCancelled();
       pendingUpdates = await sendPriceUpdates(pendingUpdates);
@@ -986,6 +1005,10 @@ export function createPricingRecommendationRuntime(
       let refusal: string | null = null;
       let listing = await marketplaceListings.readListing(listingId);
       if (!listing && !drafts.currentListingId) {
+        const notApproved = approvalRefusal(recommendationId, priceAmount, row.market_currency);
+        if (notApproved !== null) {
+          return { status: "refused", reason: notApproved };
+        }
         try {
           const created = await runPricingJobSideEffect(jobContext, (signal) =>
             marketplaceListings.createListing(
@@ -1177,6 +1200,13 @@ export function createPricingRecommendationRuntime(
           action: params.action,
           accountId: params.accountId,
           recommendationIds,
+          ...(params.action === "apply"
+            ? {
+                approvedPrices: (params.approvedPrices ?? []).filter(({ recommendationId }) =>
+                  recommendationIds.includes(recommendationId),
+                ),
+              }
+            : {}),
         },
         progress: pricingJobProgress("queued", 0, recommendationIds.length, "Recommendation job queued."),
         eventContext: context,
@@ -1268,6 +1298,7 @@ export function createPricingRecommendationRuntime(
                     requestId: claimed.jobId,
                     firstRunAt: claimed.startedAt,
                     recommendationIds: claimed.payload.recommendationIds,
+                    approvedPrices: claimed.payload.approvedPrices ?? [],
                     marketplaceListings: input.marketplaceListingGatewayForAccount(claimed.payload.accountId),
                     onUnconfirmed: input.onUnconfirmed,
                   },
@@ -1524,6 +1555,12 @@ function listingHasPrice(
     moneyNumber(listing.priceAmount) === moneyNumber(priceAmount) &&
     listing.priceCurrencyCode === priceCurrencyCode
   );
+}
+
+/** By when each was suggested. The id decides between equals, so every run of a request picks the same one. */
+function isNewerRecommendation(row: AccountRecommendationListItem, other: AccountRecommendationListItem): boolean {
+  const difference = new Date(row.market_observed_at).getTime() - new Date(other.market_observed_at).getTime();
+  return difference === 0 ? row.recommendation_id > other.recommendation_id : difference > 0;
 }
 
 /** One draft per applied suggestion: until one is recorded as applied, every request for it resumes the same draft. */

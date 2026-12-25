@@ -2,7 +2,11 @@ import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import { createDurableJobEventStream } from "@chase-sets/platform-runtime/durable-job-events";
 import type { PricingApiEnv } from "../../../api";
-import { toPricingRecommendationJobStatus, type PricingRecommendationServices } from "./runtime";
+import {
+  toPricingRecommendationJobStatus,
+  type PricingRecommendationApprovedPrice,
+  type PricingRecommendationServices,
+} from "./runtime";
 
 function requireRecommendationAccess(
   c: { get(key: "actor"): PricingApiEnv["Variables"]["actor"] },
@@ -58,6 +62,21 @@ function parseRecommendationIds(value: unknown) {
         .map(String)
         .map((item) => item.trim())
         .filter(Boolean)
+    : [];
+}
+
+/** Entries that do not name a price are left out, so their recommendations are not sent. */
+function parseApprovedPrices(value: unknown): PricingRecommendationApprovedPrice[] {
+  return Array.isArray(value)
+    ? value.flatMap((item: unknown) => {
+        const { recommendationId, priceAmount, priceCurrencyCode } = (item ?? {}) as Record<string, unknown>;
+        const price = {
+          recommendationId: String(recommendationId ?? "").trim(),
+          priceAmount: String(priceAmount ?? "").trim(),
+          priceCurrencyCode: String(priceCurrencyCode ?? "").trim(),
+        };
+        return Object.values(price).every(Boolean) ? [price] : [];
+      })
     : [];
 }
 
@@ -202,6 +221,7 @@ export function createAccountRecommendationRoutes(services: PricingRecommendatio
           action: "apply",
           accountId: access.actor.accountId,
           recommendationIds: parseRecommendationIds((body as { recommendationIds?: unknown }).recommendationIds),
+          approvedPrices: parseApprovedPrices((body as { approvedPrices?: unknown }).approvedPrices),
         },
         context,
       );
