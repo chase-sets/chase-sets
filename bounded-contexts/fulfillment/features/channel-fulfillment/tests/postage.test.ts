@@ -3865,6 +3865,136 @@ describe("label purchases no request of the seller's finished", () => {
     expect(provider.buys).toEqual(["shp_1"]);
     expect(provider.provider.retrieveUspsShipment).not.toHaveBeenCalled();
   });
+
+  /** How the seller packs when they review, and what they save before the pass comes. */
+  const packed: ChannelShippingPreferences = {
+    maxLetterCards: 20,
+    envelopeWeightOunces: 0.6,
+    parcelPackingWeightOunces: 3,
+    expeditedService: "GroundAdvantage",
+  };
+  const savedLater: ChannelShippingPreferences = {
+    maxLetterCards: 1,
+    envelopeWeightOunces: 2,
+    parcelPackingWeightOunces: 9,
+    expeditedService: "Priority",
+  };
+  /** What a package was reviewed as, and the label that must be recorded and charged for it. */
+  const reviewed = [
+    {
+      name: "a letter the seller weighed and sends Priority",
+      quantity: 2,
+      preferences: packed,
+      service: "Priority",
+      ounces: 5,
+      label: { service: "Priority", cents: 1045, ounces: 5, tracking: expect.stringMatching(/^9400/) },
+    },
+    {
+      name: "a parcel the seller sends as a letter",
+      quantity: 24,
+      preferences: packed,
+      service: "First",
+      label: { service: "First", cents: 73, ounces: 3.01, tracking: null },
+    },
+    {
+      name: "a letter only the seller's own card limit allows",
+      quantity: 20,
+      preferences: packed,
+      label: { service: "First", cents: 73, ounces: 2.6, tracking: null },
+    },
+    {
+      name: "a parcel confirmed before a seller could save or choose anything",
+      quantity: 9,
+      label: { service: "GroundAdvantage", cents: 499, ounces: 2.9, tracking: expect.stringMatching(/^9400/) },
+    },
+  ] as const;
+
+  describe.each(["was never charged", "lost its answer", "was answered late"] as const)(
+    "a purchase that %s",
+    (left) => {
+      it.each(reviewed)("is charged once as reviewed for $name", async (pkg) => {
+        const money = chargedWallet();
+        const test = setup({ funding: money.funding, combine: true });
+        const { accept, postage, provider, ledger, resolvers, prefer, moved, advance } = test;
+        const id = await accept("letter", { quantity: pkg.quantity });
+        prefer("preferences" in pkg ? pkg.preferences : undefined);
+        const services = "service" in pkg ? { [id]: pkg.service } : {};
+        const weights = "ounces" in pkg ? { [id]: pkg.ounces } : {};
+        const preview = (await postage.preview(
+          actor,
+          context,
+          [id],
+          [],
+          weights,
+          undefined,
+          services,
+        )) as PostagePreview;
+        const { service, cents, ounces, tracking } = pkg.label;
+        expect(preview.packages).toMatchObject([{ service, amountCents: cents, weightOunces: ounces }]);
+        const input = { recordIds: [id], attempt: preview.attempt, digest: preview.digest, services, weights };
+
+        // The seller's request stops, and they change how they pack and where they ship from.
+        let sell!: (outcome: "buy") => void;
+        if (left === "was never charged") money.failWhen(() => true);
+        else if (left === "lost its answer") provider.setBehavior(() => "lost");
+        else provider.setBehavior(() => new Promise<"buy">((resolve) => (sell = resolve)));
+        const request = Promise.resolve(postage.buy(actor, context, input)).catch(() => {});
+        if (left === "was answered late") await vi.waitFor(() => expect(provider.buys).toEqual(["shp_1"]));
+        else await request;
+        money.failWhen(() => false);
+        prefer(savedLater);
+        moved.add("loc_1");
+        for (const read of [
+          resolvers.postagePolicyResolver,
+          resolvers.productMeasureResolver,
+          resolvers.storageLocationShipFromResolver,
+        ])
+          read.mockClear().mockRejectedValue(new Error("down"));
+        if (left === "was answered late") {
+          advance(7 * minutes);
+          expect(await postage.settlePurchases()).toEqual({ ...nothing, checked: 1, waiting: 1 });
+          sell("buy");
+          await request;
+        }
+        expect(money.charges).toEqual([]);
+
+        advance(6 * minutes);
+        expect(await postage.settlePurchases()).toEqual({ ...nothing, checked: 1, finished: 1 });
+        advance(6 * minutes);
+        expect(await postage.settlePurchases()).toEqual(nothing);
+
+        // One shipment was made and bought, exactly as reviewed, and charged at its price.
+        expect(vi.mocked(provider.provider.createUspsShipment!).mock.calls).toMatchObject([
+          [{ serviceLevel: service, package: { weightOunces: ounces }, sender: { street1: "2 Test St" } }],
+        ]);
+        expect(provider.buys).toEqual(["shp_1"]);
+        expect(provider.charges).toEqual([id]);
+        expect(money.charges).toMatchObject([{ recordId: id, amountCents: cents, currency: "USD", context }]);
+        expect([...money.settled.values()]).toEqual([cents]);
+        expect(ledger.at(id)).toMatchObject([
+          {
+            status: "effect-applied",
+            tracking_identifier: tracking,
+            request_json: { serviceLevel: service, amountCents: cents },
+            provider_result_json: { serviceLevel: service, postageAmountCents: cents },
+          },
+        ]);
+        // It needed none of what plans a package now, so nothing changed since could change it.
+        expect(resolvers.postagePolicyResolver).not.toHaveBeenCalled();
+        expect(resolvers.productMeasureResolver).not.toHaveBeenCalled();
+        expect(resolvers.storageLocationShipFromResolver).not.toHaveBeenCalled();
+
+        // The seller who comes back reads what they chose, and pays nothing more.
+        const batch = (await postage.buy(actor, context, input)) as PostageBatch;
+        expect(batch).toMatchObject({ boughtCount: 1, paidCents: cents, done: true });
+        expect(batch.packages).toMatchObject([{ service, amountCents: cents, weightOunces: ounces, state: "bought" }]);
+        expect(batch.packages[0]!.chosen).toBe("service" in pkg ? true : undefined);
+        expect(batch.preferences).toEqual("preferences" in pkg ? pkg.preferences : undefined);
+        expect(money.charges).toHaveLength(1);
+        expect(provider.buys).toEqual(["shp_1"]);
+      });
+    },
+  );
 });
 
 describe("a seller's own shipping preferences and services", () => {
