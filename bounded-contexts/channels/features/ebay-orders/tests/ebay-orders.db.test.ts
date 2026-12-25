@@ -13,6 +13,7 @@ import {
   listReadyChannelPickOrders,
   readReadyChannelPickSales,
 } from "../../order-fulfillment-observations/read-model/pick-sales";
+import { createSaleEarnings } from "../../sale-earnings/api/runtime";
 import { buildTrackingWriteBackProjectionHandlers } from "../../outbound-sync/read-model/tracking-writeback-projection";
 import { createEbayOrderRuntime } from "../api/runtime";
 import { ebayOrderSaleKey } from "../domain/orders";
@@ -26,15 +27,15 @@ type Order = ReturnType<typeof ebayOrder>;
 const sold = (orderId: string, minutes: number, changes: Parameters<typeof ebayOrder>[1] = {}) =>
   ebayOrder(orderId, { creationDate: minutesAgo(minutes).toISOString(), ...changes });
 
-/** eBay's order list, holding whatever `orders` holds when it is asked: by creation date, or all not shipped. */
+/** eBay's order list, holding whatever `orders` holds when it is asked: by either date, or all not shipped. */
 const ebay = (orders: Order[]) =>
   vi.fn(async (input: Parameters<typeof fetch>[0]) => {
     const filter = new URL(String(input)).searchParams.get("filter")!;
     const [, from, to] = /\[(.+?)\.\.(.+?)\]/u.exec(filter) ?? [];
+    const date = (order: Order) =>
+      String((filter.startsWith("lastmodifieddate") && order.lastModifiedDate) || order.creationDate);
     const found = orders.filter((order) =>
-      from && to
-        ? String(order.creationDate) >= from && String(order.creationDate) <= to
-        : order.orderFulfillmentStatus !== "FULFILLED",
+      from && to ? date(order) >= from && date(order) <= to : order.orderFulfillmentStatus !== "FULFILLED",
     );
     return Response.json({ total: found.length, orders: found });
   });
@@ -280,6 +281,81 @@ describe("eBay sales", () => {
     });
     const kept = await shop.db.query("SELECT to_jsonb(line)::text AS line FROM channels_ebay_order_lines line");
     expect(JSON.stringify(kept.rows)).not.toMatch(/buyer|Synthetic|Austin|y\.test/u);
+  });
+
+  it("keeps what each order came to, and shows what it earned until it is cancelled", async () => {
+    const usd = (value: string) => ({ value, currency: "USD" });
+    const priced = (orderId: string, minutes: number, changes: Parameters<typeof ebayOrder>[1] = {}) =>
+      sold(orderId, minutes, {
+        pricingSummary: { priceSubtotal: usd("15.00"), deliveryCost: usd("4.50"), total: usd("19.50") },
+        totalMarketplaceFee: usd("2.58"),
+        ...changes,
+      });
+    const orders = [
+      priced("whole", 20),
+      priced("mixed", 30),
+      priced("gone", 40),
+      priced("elsewhere", 30, { line: { legacyItemId: "999" } }),
+    ];
+    // A second line of this order sold stock that is not managed here.
+    const [line] = orders[1]!.lineItems as Record<string, unknown>[];
+    orders[1]!.lineItems = [line, { ...line, lineItemId: "other", legacyItemId: "999" }];
+    const shop = await seller(orders);
+    shop.recorder.mockImplementation(async (command) => ({
+      status: "committed",
+      sale: {
+        ...command,
+        appliedQuantity: command.requestedQuantity,
+        refusedQuantity: 0,
+        inventoryAdjustmentEventId: "evt-1",
+      } as never,
+    }));
+    const earnings = createSaleEarnings(shop.db, {
+      readSoldStockCosts: async () => new Map([["evt-1", { cents: "700", estimated: false }]]),
+      readOrderPostage: async ({ orders: asked }) => asked.map(() => 501),
+    });
+    const read = (accountId = owner) => earnings.read({ tenantId: context().tenantId, accountId, days: 30, offset: 0 });
+    await shop.service.readDueOrders();
+    const whole = { channel: "ebay", orderNumber: "whole", gross: "19.50", fees: "2.58", missing: [] };
+    const mixed = { channel: "ebay", orderNumber: "mixed", quantity: 2, cost: null, missing: ["cost"] };
+    expect(await read()).toMatchObject({
+      orderCount: 3,
+      completeCount: 2,
+      items: [{ ...whole, earned: "4.91", estimated: false }, mixed, { orderNumber: "gone" }],
+    });
+    expect(await read("acc_other")).toMatchObject({ orderCount: 0 });
+
+    // Each order is read again, and a refund or cancellation since then counts.
+    orders[0]!.paymentSummary = { refunds: [{ amount: usd("4.50"), refundStatus: "REFUNDED" }] };
+    orders[2]!.cancelStatus = { cancelState: "CANCELED" };
+    await shop.later();
+    await shop.service.readDueOrders();
+    expect((await read()).items).toMatchObject([{ ...whole, refund: "4.50", earned: "0.41", estimated: true }, mixed]);
+  });
+
+  it("finds a refund made long after the sale in the daily read", async () => {
+    const daysAgo = (days: number) => minutesAgo(days * 24 * 60);
+    const order = sold("late-refund", 45 * 24 * 60);
+    const shop = await seller([order]);
+    await shop.db.query("UPDATE channels_ebay_sale_links SET counted_from=$1,sales_from=$1", [daysAgo(50)]);
+    const refund = async () =>
+      (
+        await shop.db.query<{ refund: number }>(
+          "SELECT (order_totals->>'refund')::int AS refund FROM channels_ebay_order_lines WHERE order_id='late-refund'",
+        )
+      ).rows;
+    await shop.service.readDueOrders();
+    expect(await refund()).toEqual([{ refund: 0 }]);
+
+    const amount = { value: "4.50", currency: "USD" };
+    order.paymentSummary = { refunds: [{ refundId: "r-1", amount, refundStatus: "REFUNDED" }] };
+    order.lastModifiedDate = daysAgo(3).toISOString();
+    await shop.db.query(
+      "UPDATE channels_ebay_order_reads SET due_at=now(),read_through=now(),recheck_started_at=now()-interval '1 day'",
+    );
+    await shop.service.readDueOrders();
+    expect(await refund()).toEqual([{ refund: 450 }]);
+    expect(shop.recorder).toHaveBeenCalledOnce();
   });
 
   it("hands a paid order to shipping once, without the buyer's address, until eBay has it shipped", async () => {
