@@ -567,8 +567,10 @@ describe("managed Postgres Rust client recognition", () => {
     "src/postgres/handoffs.rs",
     "src/postgres/terminal_recovery.rs",
     "src/postgres/steps.rs",
+    "src/postgres/lane.rs",
     "src/postgres/group.rs",
     "src/postgres/group_recovery.rs",
+    "examples/durable_job_lane_runner_parity.rs",
   ];
   function writerFiles() {
     const files = nativeFiles();
@@ -603,6 +605,11 @@ describe("managed Postgres Rust client recognition", () => {
       "../../../../../../infrastructure/platform-runtime/native/src/worker_lease.rs",
       "../../../../../../infrastructure/platform-runtime/native/src/held_worker_lease.rs",
       "../../../../../../infrastructure/platform-runtime/native/src/worker_lease_session.rs",
+      "../../../../../../infrastructure/platform-runtime/native/src/durable_job_acquire.rs",
+      "../../../../../../infrastructure/platform-runtime/native/src/durable_job_lane.rs",
+      "../../../../../../infrastructure/platform-runtime/native/src/durable_job_postgres.rs",
+      "../../../../../../infrastructure/platform-runtime/native/src/durable_job_snapshot.rs",
+      "../../../../../../infrastructure/platform-runtime/native/src/durable_job_work_units.rs",
       "src/postgres.rs",
       ...runnerPaths.map((path) => posix.join(runnerRelative, path)),
       "examples/category_projection_runner_parity.rs",

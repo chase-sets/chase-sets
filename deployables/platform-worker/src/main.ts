@@ -176,12 +176,13 @@ import { workerContextRegistry } from "./context-registry";
 import { createGoogleShoppingMerchantClient } from "@chase-sets/google-merchant";
 import { createPlatformWorkerJobComposition } from "./worker-job-composition";
 import { collectDurableWorkflowStatuses } from "./scheduled-runners";
-import { nativeGoogleShopping, nativeVoyageAccount } from "./native-discovery-jobs";
+import { nativeGoogleMerchant, nativeGoogleShopping, nativeVoyageAccount } from "./native-discovery-jobs";
 import {
+  composedNativeJobs,
   nativeEmail,
-  nativeJobIncumbent,
   nativeJobRunsApart,
   nativeJobSchedules,
+  placeNativeJobs,
   type NativeJobName,
 } from "./native-jobs";
 
@@ -463,12 +464,52 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       ...(marketplaceLabelPostageActivation ? { marketplaceLabelPostageActivation } : {}),
     },
   });
+const notificationOutboxContextNames = collectNotificationOutboxContextNames(workerContextRegistry);
+// Every job this worker runs, each on its TypeScript runner.
+const composeJobs = (runtime: WorkerHostRuntime) =>
+  createPlatformWorkerJobComposition(
+    {
+      services: runtime.services,
+      runtime,
+      ports: {
+        googleShoppingMerchantClientForMode: (mode) =>
+          createGoogleShoppingMerchantClient(
+            config.googleMerchant,
+            mode,
+            logger,
+            (secretName) => process.env[secretName],
+          ),
+      },
+      config,
+      controlPlane,
+      logger,
+      notification: platformWorkerGroupsEnabled
+        ? {
+            emailAdapter: emailNotificationAdapter,
+            mobileMessageAdapters: () => createMobileMessageAdapters(config.mobileMessaging),
+            outboxContextNames: notificationOutboxContextNames,
+          }
+        : undefined,
+    },
+    {
+      workSignalCleanup: () => ({
+        workSignalStore,
+        intervalMs: config.workSignalCleanupIntervalMs,
+        observer: createProjectionWakeSchedulerLogObserver(),
+      }),
+      retentionSweep: () => ({
+        targets: collectRetentionSweepTargets(runtime, pools.control),
+        observer: createRetentionSweepLogObserver(logger),
+      }),
+    },
+  );
 
 // The listed jobs this worker schedules at all, checked before anything waits on the host.
-const nativeJobs = nativeJobSchedules(config.nativeJobs, config);
+const listedNativeJobs = nativeJobSchedules(config.nativeJobs, config);
 const nativeJobEmail = nativeEmail(config.notificationEmail, config.mobileMessaging);
 const nativeJobVoyage = nativeVoyageAccount(config.discoverySearchEmbeddings);
 const nativeJobGoogleShopping = nativeGoogleShopping(config);
+const nativeJobGoogleMerchant = nativeGoogleMerchant(config.googleMerchant, (secretName) => process.env[secretName]);
 
 // This worker's direct startup sessions (its Settlement bootstrap pool, then a
 // native category host's first verification) wait for the fleet-wide host
@@ -479,6 +520,7 @@ const discoveryCategoryStartup = await admitDiscoveryCategoryStartup({
   ownerId: config.workerId,
   logger,
 });
+let jobComposition: ReturnType<typeof createPlatformWorkerJobComposition>;
 try {
   if (config.runtimeProfile === "landing") {
     runtime = constructWorkerRuntime();
@@ -503,11 +545,19 @@ try {
     });
     runtime = constructWorkerRuntime(marketplaceLabelPostageActivation);
   }
+  jobComposition = composeJobs(runtime);
 } catch (error) {
   // A failed startup frees the admission now rather than at its expiry.
   await discoveryCategoryStartup.end();
   throw error;
 }
+// The host takes the place of a runner this worker composed and is told of no other job.
+const nativeJobs = composedNativeJobs(listedNativeJobs, jobComposition);
+for (const job of config.nativeJobs.filter((name) => !nativeJobs.some((native) => native.name === name)))
+  logger.warn("Native job not started; this worker does not run the job.", {
+    type: "native-job-host.not_composed",
+    job,
+  });
 
 const discoveryCategory = await startDiscoveryCategoryNative({
   // Native in every worker but a landing one, which runs no Discovery
@@ -571,6 +621,9 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // What this worker's Google Shopping schedules queue, only with a job that queues it.
   // While this worker schedules neither, no host does.
   ...(nativeJobGoogleShopping ? { googleShopping: nativeJobGoogleShopping } : {}),
+  // The merchant account this worker syncs with and how far it may go, only with a lane that
+  // asks Google. A dry run is given nothing to send with.
+  ...(nativeJobGoogleMerchant ? { googleMerchant: nativeJobGoogleMerchant } : {}),
   // How this worker sends email; the host is told only with a job that sends
   // notifications. Without it such a job stays here.
   ...(nativeJobEmail ? { email: nativeJobEmail } : {}),
@@ -624,62 +677,8 @@ const projectionOperationRunners = collectProjectionOperationRunners(runtime, {
   workSignalStore,
   observer: createWorkerObserver(logger, workerKind, undefined, recordProjectionStatus),
 });
-const notificationOutboxContextNames = collectNotificationOutboxContextNames(workerContextRegistry);
-const jobComposition = createPlatformWorkerJobComposition(
-  {
-    services: runtime.services,
-    runtime,
-    ports: {
-      googleShoppingMerchantClientForMode: (mode) =>
-        createGoogleShoppingMerchantClient(
-          config.googleMerchant,
-          mode,
-          logger,
-          (secretName) => process.env[secretName],
-        ),
-    },
-    config,
-    controlPlane,
-    logger,
-    notification: platformWorkerGroupsEnabled
-      ? {
-          emailAdapter: emailNotificationAdapter,
-          mobileMessageAdapters: () => createMobileMessageAdapters(config.mobileMessaging),
-          outboxContextNames: notificationOutboxContextNames,
-        }
-      : undefined,
-  },
-  {
-    workSignalCleanup: () => ({
-      workSignalStore,
-      intervalMs: config.workSignalCleanupIntervalMs,
-      observer: createProjectionWakeSchedulerLogObserver(),
-    }),
-    retentionSweep: () => ({
-      targets: collectRetentionSweepTargets(runtime, pools.control),
-      observer: createRetentionSweepLogObserver(logger),
-    }),
-  },
-);
-const bulkJobRunners = jobComposition.jobs;
 const hostedJobRunners = discoveryCategory.state === "native" ? Object.values(discoveryCategory.jobRunners) : [];
-// A notification dispatcher the host took over runs in its incumbent's place in the
-// dispatch lane: a pass can wait a minute on the mail provider, which must not hold
-// back the other native jobs.
-const dispatchRunners = jobComposition.dispatch.map(
-  (incumbent) => hostedJobRunners.find((native) => native.name === incumbent.name) ?? incumbent,
-);
-// Each other job the host took over leaves the scheduled lane or Inventory's. Its runner takes
-// the place of one this worker composed, never adds a job this worker would not run.
-const nativeJobRunners = hostedJobRunners.filter((runner) =>
-  [...jobComposition.scheduled, ...jobComposition["inventory-jobs"]].some(
-    (incumbent) => incumbent.name === nativeJobIncumbent(runner.name),
-  ),
-);
-const remainsInTypeScript = (runner: Readonly<{ name: string }>) =>
-  !nativeJobRunners.some((native) => nativeJobIncumbent(native.name) === runner.name);
-const scheduledJobRunners = jobComposition.scheduled.filter(remainsInTypeScript);
-const inventoryJobRunners = jobComposition["inventory-jobs"].filter(remainsInTypeScript);
+const { groups: jobRunners, native: nativeJobRunners } = placeNativeJobs(jobComposition, hostedJobRunners);
 // Projection-group-level wake kill switch (WORKER_WAKE_DISABLED_PROJECTIONS):
 // disabled `<target-context>:<projection-name>` keys are removed from the wake
 // scheduler's hosted groups and marked disabled in the relay interest index,
@@ -888,11 +887,11 @@ const sharedGroupPumps = sharedGroupDispatches.map(({ name, dispatch, host }) =>
 const runnerGroups = [
   createRunnerGroup("projections", projectionRunners, config.projectionMaxConcurrentRunners),
   createRunnerGroup("operations", projectionOperationRunners, config.projectionOperations.runnerCount),
-  createRunnerGroup("jobs", bulkJobRunners, config.jobMaxConcurrentRunners),
-  createRunnerGroup("inventory-jobs", inventoryJobRunners, config.inventoryImportBatchJobMaxConcurrentRunners),
-  createRunnerGroup("dispatch", dispatchRunners, config.dispatchMaxConcurrentRunners),
-  createRunnerGroup("scheduled", scheduledJobRunners, config.scheduledMaxConcurrentRunners),
-  // Apart from the scheduled lane: a native job can wait more than a minute for one of
+  createRunnerGroup("jobs", jobRunners.jobs, config.jobMaxConcurrentRunners),
+  createRunnerGroup("inventory-jobs", jobRunners["inventory-jobs"], config.inventoryImportBatchJobMaxConcurrentRunners),
+  createRunnerGroup("dispatch", jobRunners.dispatch, config.dispatchMaxConcurrentRunners),
+  createRunnerGroup("scheduled", jobRunners.scheduled, config.scheduledMaxConcurrentRunners),
+  // Apart from the TypeScript lanes: a native job can wait more than a minute for one of
   // the host's two admissions, which must not hold back the TypeScript jobs. Each
   // admission lets one pass in at a time, so one slot serves the jobs under it.
   createRunnerGroup(
@@ -929,8 +928,8 @@ const runnerLoops = runnerGroups.map((group) => ({
     leaseTtlMs: config.leaseTtlMs,
     leaseRenewIntervalMs: config.leaseRenewIntervalMs,
     pollIntervalMs: group.pollIntervalMs ?? config.pollIntervalMs,
-    // These lanes finish one unit of a long job per pass.
-    skipIdleWaitAfterWork: group.name === "jobs" || group.name === "inventory-jobs",
+    // These lanes finish one unit of a long job per pass, or one slice of it natively.
+    skipIdleWaitAfterWork: ["jobs", "inventory-jobs", APART_NATIVE_JOBS_RUNNER_GROUP].includes(group.name),
     observer: observeProjectionPasses(
       createWorkerObserver(logger, workerKind, group.name, recordProjectionStatus),
       recordProjectionPass,
@@ -1229,7 +1228,7 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
           : { mode: "off", fallback: true },
       ]),
     ),
-    // Each configured job: native, on TypeScript as a fallback when it refused, or off when it has no interval.
+    // Each configured job: native, on TypeScript as a fallback when it refused, or off when this worker does not run it.
     nativeJobs: Object.fromEntries(
       config.nativeJobs.map((name) => [
         name,

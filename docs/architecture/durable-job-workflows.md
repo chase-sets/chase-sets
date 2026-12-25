@@ -105,6 +105,17 @@ The native projection host can run the same job, off unless `WORKER_NATIVE_JOBS`
 
 Scheduled jobs can remain scheduled triggers, but a manual operator trigger should enqueue a durable job when it needs visible progress or provider durability.
 
+A lane can also run natively, on `postgres::lane` in `infrastructure/bounded-context-runtime/native-projection-runner`. Discovery's three Google Shopping lanes can, off unless `WORKER_NATIVE_JOBS` names them (see [Projection operations](../runbooks/projection-operations.md)). Such a lane takes the same lane lease and claims from the same tables, so the two workers take turns while both know the lane. A native lane works in passes of a few seconds instead of staying with a job until it ends:
+
+- Every transaction renews the claim before it writes, and saves how far the job has come together with what it did.
+- A job that outlasts a pass keeps its claim and its attempt for the next one. Its `claim_owner_id` then starts with `parked:`. The work must therefore resume from what it saved. On its last attempt the owner also ends in `~last` and `attempt_count` reads 9 until that pass, so that a lane that finds its claim run out claims the job instead of failing it.
+- A worker that is told to stop gives its claims back, and once its last passes have ended also what a pass had kept for the next one. A job claimed whole gets its attempt back with that. A unit does not, as in the TypeScript store. Without that (a host that failed, or ran out of its 5 seconds for it) such a claim goes on at the lane's next native pass, or is free to the TypeScript lane after 2 minutes, with one more attempt counted.
+- After a lost claim or a crash nothing more is written, and the attempt counts. After a lost lease only what a call outside the database did is still recorded.
+- An error that may pass puts the work back with the store's backoff. One that will not fails it in the lane's own words, never in the database's.
+- A job claimed whole has 10 attempts, errors that may pass included. A unit's store sets no limit, and while a unit waits so does the rest of its job, because units are worked in their order. So the native lane sets one: an error that may pass fails the unit on its 100th attempt, after about an hour and a half, and so does a claim that was lost ten times in a row. Only an open repricing request never fails it.
+- A write that an open repricing request has reserved rolls back, the reservation is settled and the write runs once more, on the same attempt.
+- A pass that finds nothing to claim ends the open jobs whose units have all ended, for the kinds its workflow names and with the outcome it gives (`Lane::reconcile`).
+
 ## Current Durable Job Surfaces
 
 The code source of truth is each owning context's `durableJobSchemaSql(...)` tables plus its `createDurableJobEventStream(...)` route. Keep this list current when a context adds a new durable job schema or SSE surface.

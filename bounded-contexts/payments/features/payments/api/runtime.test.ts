@@ -272,9 +272,7 @@ function createPaymentRuntime(
     ...deps.eventStore,
     readStreamInTransaction: (_client, input) => deps.eventStore.readStream(input),
     appendToStreamInTransaction: (_client, input) => deps.eventStore.appendToStream(input),
-    appendToStreamsInTransaction: async () => {
-      throw new Error("Synthetic payment runtime does not use transaction-local multi-stream appends.");
-    },
+    appendToStreamsInTransaction: (_client, inputs) => deps.eventStore.appendToStreams!(inputs),
   };
   return createRuntime({
     cardDeclineStore: { check: vi.fn(async () => null), record: vi.fn(async () => undefined) },
@@ -4243,10 +4241,18 @@ describe("payment runtime", () => {
       );
       const removals = db.query.mock.calls.filter(([sql]) => sql.includes("WITH removed AS"));
       expect(removals).toHaveLength(scenario === "foreign" ? 0 : rows.length);
-      expect(readAllEvents().map((event) => event.eventType)).toEqual([
-        "payments.checkout-affordances-published",
-        "payments.agent-grant-cleanup.completed",
-      ]);
+      // 501 methods do not fit in one event, so they are published in several, each method once.
+      const publications = readAllEvents().slice(0, -1);
+      expect(publications).toHaveLength(scenario === "501" ? 3 : 1);
+      expect(publications.every((event) => event.eventType === "payments.checkout-affordances-published")).toBe(true);
+      expect(
+        publications.flatMap((event) =>
+          (
+            event.payload as unknown as { savedCheckoutInstruments: { instrumentId: string }[] }
+          ).savedCheckoutInstruments.map((instrument) => instrument.instrumentId),
+        ),
+      ).toEqual(rows.map((row) => row.instrument_id));
+      expect(readAllEvents().at(-1)?.eventType).toBe("payments.agent-grant-cleanup.completed");
       if (scenario === "501") expect(db.query.mock.calls.filter(([sql]) => sql.includes("LIMIT 500"))).toHaveLength(2);
     },
   );
@@ -4342,6 +4348,184 @@ describe("payment runtime", () => {
         readiness: "removed",
       }),
     ]);
+  });
+
+  it.each([false, true])(
+    "orders a save and a revocation on one account, so a method saved for a revoked grant ends removed (owner=%s)",
+    async (owner) => {
+      const { eventStore } = createInMemoryEventStore();
+      const processorGateway = createProcessorGateway();
+      processorGateway.retrieveSetupSessionResult.mockResolvedValue({
+        processorName: "stripe",
+        processorSetupReference: "cs_setup",
+        processorStatus: "complete",
+        setupIntentReference: "seti_setup",
+        savedPaymentMethod: {
+          processorName: "stripe",
+          providerCustomerReference: "cus_buyer",
+          providerReference: "pm_concurrent_agent_card",
+          paymentMethodCategory: "card",
+          displayLabel: "Visa ending in 4242",
+          readiness: "ready",
+          allowRedisplay: "always",
+          removed: false,
+        },
+      } as never);
+      const db = createOrderInputDb();
+      const query = db.query as PgTransactionalPool["query"];
+      // The advisory lock excludes here as it does in PostgreSQL: one holder per key until its
+      // transaction ends.
+      const held = new Map<string, Promise<void>>();
+      const grantRead = createDeferred();
+      const lockWaited = createDeferred();
+      const saveMayContinue = createDeferred();
+      const services = createPaymentRuntime(
+        { eventStore, checkpointStore: createCheckpointStore(), db: db as never, processorGateway },
+        {
+          query,
+          async connect() {
+            const releases: Array<() => void> = [];
+            return {
+              async query<Row>(sql: string, values?: readonly unknown[]) {
+                if (sql.includes("pg_advisory_xact_lock")) {
+                  const key = String(values?.[0]);
+                  while (held.has(key)) {
+                    lockWaited.resolve();
+                    await held.get(key);
+                  }
+                  const release = createDeferred();
+                  held.set(key, release.promise);
+                  releases.push(() => {
+                    held.delete(key);
+                    release.resolve();
+                  });
+                }
+                if (sql === "COMMIT" || sql === "ROLLBACK") for (const release of releases.splice(0)) release();
+                const result = await query<Row>(sql, values);
+                if (sql.includes("FROM payments_revoked_agent_grants")) {
+                  grantRead.resolve();
+                  await saveMayContinue.promise;
+                }
+                return result;
+              },
+              release: () => undefined,
+            };
+          },
+        },
+      );
+      const setup = await services.createSavedCheckoutSetupSession(
+        {
+          accountId: "acc_buyer" as never,
+          attemptId: "9a1d3c6e-2b4f-4e8a-8c1d-0f2e3a4b5c65",
+          returnUrlBase: "https://app.test",
+          agentGrantId: "lpa_1",
+        },
+        context,
+      );
+
+      const saving = services.reconcileSavedCheckoutSetupSession(
+        { accountId: "acc_buyer" as never, setupReference: setup.setup_reference_id },
+        context,
+      );
+      // The save has read the grant as active and has not stored the method yet.
+      await grantRead.promise;
+      const revoking = services.revokeSavedCheckoutInstrumentsForAgentGrant(
+        {
+          accountId: "acc_buyer" as never,
+          agentGrantId: "lpa_1",
+          revokedAt: "2026-07-09T01:00:00.000Z",
+          ...(owner ? { operationId: "9dd29df4-7442-4f0b-9270-d3b1fd66ce33" } : {}),
+        },
+        context,
+      );
+      await Promise.race([revoking, lockWaited.promise]);
+      saveMayContinue.resolve();
+      await saving;
+      await revoking;
+
+      expect(db.readSavedCheckoutInstruments()).toEqual([
+        expect.objectContaining({
+          provider_reference: "pm_concurrent_agent_card",
+          agent_grant_id: "lpa_1",
+          readiness: "removed",
+          removed_at: "2026-07-09T01:00:00.000Z",
+        }),
+      ]);
+    },
+  );
+
+  it("refreshing saved methods keeps each method's agent grant and leaves one removed meanwhile as removed", async () => {
+    const { eventStore } = createInMemoryEventStore();
+    const processorGateway = createProcessorGateway();
+    const row = (id: string, agentGrantId: string) => ({
+      instrument_id: `sci_${id}`,
+      account_id: "acc_buyer",
+      agent_grant_id: agentGrantId,
+      payment_method_category: "card",
+      provider: "stripe",
+      provider_customer_reference: "cus_buyer",
+      provider_reference: `pm_${id}`,
+      provider_fingerprint: null,
+      display_label: "Saved card",
+      confirmation_experience: "off-session-token",
+      readiness: "ready",
+      allow_redisplay: "always",
+      consent_id: "consent_1",
+      consent_text: "Save this payment method",
+      is_default: false,
+      removed_at: null,
+      created_at: "2026-07-09T00:00:00.000Z",
+      updated_at: "2026-07-09T00:00:00.000Z",
+    });
+    const db = createOrderInputDb({ savedCheckoutInstrumentRows: [row("kept", "lpa_2"), row("revoked", "lpa_1")] });
+    const askedProcessor = createDeferred();
+    const processorAnswers = createDeferred();
+    processorGateway.retrieveSavedPaymentMethod.mockImplementation((async (providerReference: string) => {
+      askedProcessor.resolve();
+      await processorAnswers.promise;
+      return {
+        processorName: "stripe",
+        providerCustomerReference: "cus_buyer",
+        providerReference,
+        paymentMethodCategory: "card",
+        displayLabel: "Visa ending in 4242",
+        readiness: "ready",
+        allowRedisplay: "always",
+        removed: false,
+      };
+    }) as never);
+    const services = createPaymentRuntime({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: db as never,
+      processorGateway,
+    });
+
+    const refreshing = services.reconcileSavedCheckoutInstruments({ accountId: "acc_buyer" as never }, context);
+    await askedProcessor.promise;
+    await services.revokeSavedCheckoutInstrumentsForAgentGrant(
+      {
+        accountId: "acc_buyer" as never,
+        agentGrantId: "lpa_1",
+        revokedAt: "2026-07-09T01:00:00.000Z",
+        operationId: "9dd29df4-7442-4f0b-9270-d3b1fd66ce34",
+      },
+      context,
+    );
+    processorAnswers.resolve();
+
+    await expect(refreshing).resolves.toEqual({ checked: 2, updated: 1, removed: 0 });
+    const rows = new Map(db.readSavedCheckoutInstruments().map((entry) => [entry.instrument_id, entry]));
+    expect(rows.get("sci_revoked")).toMatchObject({
+      agent_grant_id: "lpa_1",
+      readiness: "removed",
+      removed_at: "2026-07-09T01:00:00.000Z",
+    });
+    expect(rows.get("sci_kept")).toMatchObject({
+      agent_grant_id: "lpa_2",
+      readiness: "ready",
+      display_label: "Visa ending in 4242",
+    });
   });
 
   it("publishes support-safe checkout affordance facts after saved instrument changes", async () => {

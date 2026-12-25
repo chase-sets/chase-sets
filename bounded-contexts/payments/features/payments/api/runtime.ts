@@ -26,6 +26,7 @@ import {
 import {
   paymentLockKey,
   withPaymentLock,
+  type PaymentTransaction,
   type PaymentTransactionRunner,
   type PaymentWebhookRunner,
   type PaymentWebhookResult,
@@ -46,6 +47,7 @@ import {
   subtractMoney,
   type RefundId,
 } from "../../../support/runtime-support/common";
+import { checkoutAffordancePayloads } from "./checkout-affordances";
 import { checkoutUnavailableReasonLabel } from "./reason-codes";
 import { cardAuthenticationPolicy, type CardAuthenticationPolicyValue } from "../domain/card-authentication-policy";
 import { isDeferredCheckoutPayment } from "../domain/deferred-checkout-payment";
@@ -1162,6 +1164,8 @@ async function ensureProviderCustomer(
   });
 }
 
+// Callers run this in a transaction that holds the account's lock, so the grant read and the stored
+// method are one unit against a revocation, which records the grant under the same lock.
 async function persistProcessorSavedPaymentMethod(
   deps: Pick<PaymentRuntimeDeps, "db">,
   params: Readonly<{
@@ -1621,27 +1625,44 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
     };
   }
 
+  /**
+   * Every change to an account's saved methods, and every publication of them, holds this lock from
+   * its reads to its commit. Never call the processor while holding it.
+   */
+  const withAccountLock = <T>(accountId: AccountId, work: (transaction: PaymentTransaction) => Promise<T>) =>
+    deps.runPaymentTransaction(async (transaction) => {
+      await transaction.lock(`account:${accountId}`);
+      return work(transaction);
+    });
+
+  /** The payloads that publish the account's saved methods, in order. The transaction holds the account's lock. */
+  const readCheckoutAffordancePayloads = async (
+    db: PaymentTransaction["db"],
+    accountId: AccountId,
+    publishedAt: string,
+  ) =>
+    checkoutAffordancePayloads(
+      accountId,
+      (await listSavedCheckoutInstruments(db, accountId)).map(mapCheckoutAffordanceInstrument),
+      publishedAt,
+    );
+
+  /** Publishes the account's saved methods. The transaction holds the account's lock. */
   async function publishCheckoutAffordances(
     accountId: AccountId,
     context: EventStoreContext,
-    store: Pick<PaymentRuntimeDeps, "db" | "eventStore"> = deps,
+    store: PaymentTransaction,
   ) {
-    const instruments = await listSavedCheckoutInstruments(store.db, accountId);
     const publishedAt = new Date().toISOString();
+    const payloads = await readCheckoutAffordancePayloads(store.db, accountId, publishedAt);
     await store.eventStore.appendToStream({
       streamId: `payments.checkout-affordances-${accountId}`,
       expectedVersion: "any",
-      events: [
-        {
-          eventType: "payments.checkout-affordances-published",
-          payload: {
-            accountId,
-            savedCheckoutInstruments: instruments.map(mapCheckoutAffordanceInstrument),
-            publishedAt,
-          } as never,
-          occurredAt: publishedAt as never,
-        },
-      ],
+      events: payloads.map((payload) => ({
+        eventType: "payments.checkout-affordances-published",
+        payload: payload as never,
+        occurredAt: publishedAt as never,
+      })),
       context,
     });
   }
@@ -2187,8 +2208,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         return null;
       }
       const result = await deps.processorGateway.retrieveSetupSessionResult(setupSession.processor_setup_reference);
-      const committed = await deps.runPaymentTransaction(async (transaction) => {
-        await transaction.lock(`account:${accountId}`);
+      const committed = await withAccountLock(accountId, async (transaction) => {
         await completeSavedCheckoutSetupSession(transaction.db, {
           processorSetupReference: setupSession.processor_setup_reference,
           processorStatus: result.processorStatus,
@@ -2219,6 +2239,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         // nothing, and an interruption commits no effect at all.
         return deps.runPaymentTransaction(async (transaction) => {
           await transaction.lock(attempt.streamId);
+          await transaction.lock(`account:${instrument.account_id}`);
           const current = await attempt.read(transaction.eventStore);
           const lookup = { accountId: instrument.account_id, instrumentId: instrument.instrument_id };
           const target = await getSavedCheckoutInstrument(transaction.db, lookup);
@@ -2262,15 +2283,17 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             throw processorAttemptFailure(error);
           }
         }
-        await markSavedCheckoutInstrumentRemoved(deps.db, { accountId, instrumentId: instrument.instrument_id });
-        await recordSavedCheckoutInstrumentAudit(deps.db, {
-          auditId: attempt.auditId,
-          instrumentId: instrument.instrument_id,
-          accountId,
-          action: "removed",
-          performedByAccountId: accountId,
+        await withAccountLock(accountId, async ({ db }) => {
+          await markSavedCheckoutInstrumentRemoved(db, { accountId, instrumentId: instrument.instrument_id });
+          await recordSavedCheckoutInstrumentAudit(db, {
+            auditId: attempt.auditId,
+            instrumentId: instrument.instrument_id,
+            accountId,
+            action: "removed",
+            performedByAccountId: accountId,
+          });
         });
-        await publishCheckoutAffordances(accountId, context);
+        await withAccountLock(accountId, (transaction) => publishCheckoutAffordances(accountId, context, transaction));
         await attempt.complete({ instrumentId: instrument.instrument_id, auditId: attempt.auditId });
         return getSavedCheckoutInstrument(deps.db, { accountId, instrumentId: instrument.instrument_id });
       }),
@@ -2313,45 +2336,87 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         if (!deps.eventStore.appendToStreams) throw new Error("agent_grant_cleanup_wiring_missing");
         if (await completed()) return { detached: 0, alreadyRemoved: 0, instrumentIds: [] };
       }
-      await recordRevokedAgentGrant(deps.db, { accountId, agentGrantId, revokedAt });
+      // Every save holds the account's lock from its grant read to its commit. Recording under the
+      // same lock orders the two: a save that committed first is swept below, and a save that starts
+      // afterwards reads the grant as revoked and stores the method as removed.
+      await withAccountLock(accountId, ({ db }) => recordRevokedAgentGrant(db, { accountId, agentGrantId, revokedAt }));
       const instrumentIds: string[] = [];
       let alreadyRemoved = 0;
       let detached = 0;
-      let afterInstrumentId = "";
-      for (;;) {
-        const instruments = await listSavedCheckoutInstrumentsForAgentGrant(deps.db, {
-          accountId,
-          agentGrantId,
-          ...(owner ? { revokedAt, afterInstrumentId } : {}),
-        });
-        if (owner && Buffer.byteLength(JSON.stringify(instruments), "utf8") > 1024 * 1024)
-          throw new Error("agent_grant_cleanup_page_over_limit");
-        for (const instrument of instruments) {
-          if (owner) {
-            const wasRemoved = instrument.readiness === "removed";
-            if (
-              await removeSavedCheckoutInstrumentForAgentGrant(deps.db, {
-                accountId,
-                agentGrantId,
-                instrumentId: instrument.instrument_id,
-                revokedAt,
-              })
-            ) {
-              instrumentIds.push(instrument.instrument_id);
-              if (wasRemoved) alreadyRemoved += 1;
+      if (owner) {
+        for (let afterInstrumentId = ""; ; ) {
+          // Each page is read and removed under the lock, so nothing can write a method back from an
+          // older read. A page that does not commit is read again by the next run.
+          const page = await withAccountLock(accountId, async ({ db }) => {
+            const instruments = await listSavedCheckoutInstrumentsForAgentGrant(db, {
+              accountId,
+              agentGrantId,
+              revokedAt,
+              afterInstrumentId,
+            });
+            if (Buffer.byteLength(JSON.stringify(instruments), "utf8") > 1024 * 1024)
+              throw new Error("agent_grant_cleanup_page_over_limit");
+            const removed: Readonly<{ instrumentId: string; wasRemoved: boolean }>[] = [];
+            for (const instrument of instruments) {
+              const wasRemoved = instrument.readiness === "removed";
+              if (
+                await removeSavedCheckoutInstrumentForAgentGrant(db, {
+                  accountId,
+                  agentGrantId,
+                  instrumentId: instrument.instrument_id,
+                  revokedAt,
+                })
+              )
+                removed.push({ instrumentId: instrument.instrument_id, wasRemoved });
             }
-            continue;
-          }
-          if (instrument.provider_reference) {
-            await deps.processorGateway.detachSavedPaymentMethod(instrument.provider_reference);
-            detached += 1;
-          }
-          await markSavedCheckoutInstrumentRemoved(deps.db, {
+            return { instruments, removed };
+          });
+          instrumentIds.push(...page.removed.map((method) => method.instrumentId));
+          alreadyRemoved += page.removed.filter((method) => method.wasRemoved).length;
+          if (page.instruments.length < 500) break;
+          const next = page.instruments.at(-1)!.instrument_id;
+          if (next <= afterInstrumentId) throw new Error("agent_grant_cleanup_cursor_invalid");
+          afterInstrumentId = next;
+        }
+        try {
+          await withAccountLock(accountId, async ({ db, eventStore }) => {
+            const payloads = await readCheckoutAffordancePayloads(db, accountId, revokedAt);
+            await eventStore.appendToStreams!([
+              {
+                streamId: `payments.checkout-affordances-${accountId}`,
+                expectedVersion: "any",
+                context,
+                events: payloads.map((payload) => ({
+                  eventType: "payments.checkout-affordances-published",
+                  payload,
+                })),
+              },
+              {
+                streamId,
+                expectedVersion: 0,
+                context,
+                events: [{ eventType: "payments.agent-grant-cleanup.completed", payload: completionPayload }],
+              },
+            ]);
+          });
+        } catch (error) {
+          if (!(await completed())) throw error;
+        }
+        return { detached, alreadyRemoved, instrumentIds };
+      }
+
+      for (const instrument of await listSavedCheckoutInstrumentsForAgentGrant(deps.db, { accountId, agentGrantId })) {
+        if (instrument.provider_reference) {
+          await deps.processorGateway.detachSavedPaymentMethod(instrument.provider_reference);
+          detached += 1;
+        }
+        await withAccountLock(accountId, async ({ db }) => {
+          await markSavedCheckoutInstrumentRemoved(db, {
             accountId,
             instrumentId: instrument.instrument_id,
             timestamp: revokedAt,
           });
-          await recordSavedCheckoutInstrumentAudit(deps.db, {
+          await recordSavedCheckoutInstrumentAudit(db, {
             auditId: `audit_agent_grant_revoked_${agentGrantId}_${instrument.instrument_id}`,
             instrumentId: instrument.instrument_id,
             accountId,
@@ -2360,46 +2425,11 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             performedByAccountId: accountId,
             createdAt: revokedAt,
           });
-          instrumentIds.push(instrument.instrument_id);
-        }
-        if (!owner || instruments.length < 500) break;
-        const next = instruments.at(-1)!.instrument_id;
-        if (next <= afterInstrumentId) throw new Error("agent_grant_cleanup_cursor_invalid");
-        afterInstrumentId = next;
+        });
+        instrumentIds.push(instrument.instrument_id);
       }
-
-      if (owner) {
-        const allInstruments = await listSavedCheckoutInstruments(deps.db, accountId);
-        try {
-          await deps.eventStore.appendToStreams!([
-            {
-              streamId: `payments.checkout-affordances-${accountId}`,
-              expectedVersion: "any",
-              context,
-              events: [
-                {
-                  eventType: "payments.checkout-affordances-published",
-                  payload: {
-                    accountId,
-                    savedCheckoutInstruments: allInstruments.map(mapCheckoutAffordanceInstrument),
-                    publishedAt: revokedAt,
-                  },
-                },
-              ],
-            },
-            {
-              streamId,
-              expectedVersion: 0,
-              context,
-              events: [{ eventType: "payments.agent-grant-cleanup.completed", payload: completionPayload }],
-            },
-          ]);
-        } catch (error) {
-          if (!(await completed())) throw error;
-        }
-      } else if (instrumentIds.length > 0) {
-        await publishCheckoutAffordances(accountId, context);
-      }
+      if (instrumentIds.length > 0)
+        await withAccountLock(accountId, (transaction) => publishCheckoutAffordances(accountId, context, transaction));
 
       return {
         detached,
@@ -2414,33 +2444,43 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       let updated = 0;
       let removed = 0;
       for (const { instrument, providerMethod } of answered) {
-        if (!providerMethod || providerMethod.removed) {
-          await markSavedCheckoutInstrumentRemoved(deps.db, { accountId, instrumentId: instrument.instrument_id });
-          removed += 1;
-          updated += 1;
-          continue;
-        }
-        await upsertSavedCheckoutInstrument(deps.db, {
-          instrumentId: instrument.instrument_id,
-          accountId,
-          paymentMethodCategory: providerMethod.paymentMethodCategory,
-          provider: providerMethod.processorName,
-          providerCustomerReference: providerMethod.providerCustomerReference ?? instrument.provider_customer_reference,
-          providerReference: providerMethod.providerReference,
-          providerFingerprint: providerMethod.paymentMethodFingerprint ?? instrument.provider_fingerprint ?? null,
-          displayLabel: providerMethod.displayLabel,
-          confirmationExperience: instrument.confirmation_experience,
-          readiness: providerMethod.readiness,
-          allowRedisplay: providerMethod.allowRedisplay,
-          consentId: instrument.consent_id,
-          consentText: instrument.consent_text,
-          isDefault: instrument.is_default,
+        // The processor was asked without the account's lock. Read the method again under it, so
+        // one that was removed meanwhile stays removed and the row keeps its agent grant.
+        const change = await withAccountLock(accountId, async ({ db }) => {
+          const current = await getSavedCheckoutInstrument(db, {
+            accountId,
+            instrumentId: instrument.instrument_id,
+          });
+          if (!current || current.readiness === "removed") return null;
+          if (!providerMethod || providerMethod.removed) {
+            await markSavedCheckoutInstrumentRemoved(db, { accountId, instrumentId: instrument.instrument_id });
+            return "removed";
+          }
+          await upsertSavedCheckoutInstrument(db, {
+            instrumentId: current.instrument_id,
+            accountId,
+            agentGrantId: current.agent_grant_id,
+            paymentMethodCategory: providerMethod.paymentMethodCategory,
+            provider: providerMethod.processorName,
+            providerCustomerReference: providerMethod.providerCustomerReference ?? current.provider_customer_reference,
+            providerReference: providerMethod.providerReference,
+            providerFingerprint: providerMethod.paymentMethodFingerprint ?? current.provider_fingerprint ?? null,
+            displayLabel: providerMethod.displayLabel,
+            confirmationExperience: current.confirmation_experience,
+            readiness: providerMethod.readiness,
+            allowRedisplay: providerMethod.allowRedisplay,
+            consentId: current.consent_id,
+            consentText: current.consent_text,
+            isDefault: current.is_default,
+          });
+          return "refreshed";
         });
-        updated += 1;
+        if (change) updated += 1;
+        if (change === "removed") removed += 1;
       }
 
       if (updated > 0) {
-        await publishCheckoutAffordances(accountId, context);
+        await withAccountLock(accountId, (transaction) => publishCheckoutAffordances(accountId, context, transaction));
       }
       // The methods that were answered are saved; the caller still learns the refresh was incomplete.
       if (failure) throw failure.reason;
