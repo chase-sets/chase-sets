@@ -739,6 +739,43 @@ describe("payout readiness runtime", () => {
     expect(JSON.stringify(operationEvents)).not.toContain("tax id");
   });
 
+  it.each([
+    [new ProviderAdapterError("configuration", "No such account: 'acct_existing'", 404), "provider:configuration:404"],
+    [new Error("duplicate key value violates unique constraint"), "internal"],
+  ])("names a setup failure the provider categories do not cover: %s", async (failure, safeCategory) => {
+    const operationEvents: Record<string, unknown>[] = [];
+    const services = createPayoutReadinessRuntime({
+      eventStore: createEventStore() as never,
+      checkpointStore: {
+        loadCheckpoint: vi.fn(async () => ZERO_GLOBAL_POSITION),
+        saveCheckpoint: vi.fn(async () => {}),
+      },
+      db: {
+        query: vi.fn(async () => ({
+          rows: [{ account_id: "acc_seller", status: "pending", provider_reference: "acct_existing" }],
+        })),
+      } as never,
+      moneyMovementGateway: {
+        providerName: "stripe",
+        createPayoutNotificationBannerSession: vi.fn(async () => {
+          throw failure;
+        }),
+      } as never,
+      operationsRecorder: {
+        record: (event) => {
+          operationEvents.push(event);
+        },
+      },
+    });
+
+    await expect(services.createPayoutNotificationBannerSession({ accountId: "acc_seller" as never })).rejects.toThrow(
+      "Payout setup isn't available right now. Try again later, and contact support if it keeps happening.",
+    );
+    expect(operationEvents).toEqual([
+      expect.objectContaining({ kind: "payout-notification-banner-session-failed", safeCategory }),
+    ]);
+  });
+
   it("records the same provider-neutral readiness shape from manual refresh and webhooks", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-06-01T17:00:00.000Z"));

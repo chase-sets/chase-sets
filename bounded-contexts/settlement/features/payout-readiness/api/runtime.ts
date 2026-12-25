@@ -43,6 +43,7 @@ import {
   type SettlementPayoutReadinessRow,
 } from "../read-model/queries";
 import { buildPayoutSetupProgress, type PayoutSetupProgress } from "../domain/setup-progress";
+import { payoutReconciliationErrorCode } from "../../payouts/api/payout-primitives";
 import type { PayoutDestinationFrictionPolicy } from "../../payouts/api/runtime";
 
 type PayoutReadinessRuntimeDeps = Readonly<{
@@ -630,7 +631,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
           kind: "payout-setup-session-failed",
           accountId: params.accountId,
           setupSurface: "embedded-payout-setup",
-          safeCategory: classifySettlementProviderError(error),
+          safeCategory: setupFailureCategory(error),
         });
         throw sellerSetupError(error);
       }
@@ -738,7 +739,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
           kind: "payout-setup-session-failed",
           accountId: params.accountId,
           setupSurface: "hosted-onboarding",
-          safeCategory: classifySettlementProviderError(error),
+          safeCategory: setupFailureCategory(error),
         });
         throw sellerSetupError(error);
       }
@@ -803,7 +804,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
             kind: "payout-account-management-session-failed",
             accountId: params.accountId,
             setupSurface: "embedded-account-management",
-            safeCategory: classifySettlementProviderError(error),
+            safeCategory: setupFailureCategory(error),
           });
         }
         throw sellerSetupError(error);
@@ -833,7 +834,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
         await recordOperation({
           kind: "payout-notification-banner-session-failed",
           accountId: params.accountId,
-          safeCategory: classifySettlementProviderError(error),
+          safeCategory: setupFailureCategory(error),
         });
         throw sellerSetupError(error);
       }
@@ -912,7 +913,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
           kind: "payout-readiness-refresh-failed",
           accountId: params.accountId,
           providerReference: expectedProviderReference,
-          safeCategory: classifySettlementProviderError(error),
+          safeCategory: setupFailureCategory(error),
         });
         throw sellerSetupError(error);
       }
@@ -993,6 +994,12 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
       }),
     ],
   };
+}
+
+/** Why setup failed, for the log and the count. The seller's sentence does not say, so this must always name it. */
+function setupFailureCategory(error: unknown) {
+  const category = classifySettlementProviderError(error);
+  return category === "unknown" ? payoutReconciliationErrorCode(error) : category;
 }
 
 /** What a seller reads when setup fails: our own refusals as they are, and never the provider's words. */
