@@ -10,7 +10,7 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as platformOperationsModule } from "../../../index";
-import { listSupportOperationsQueue } from "./queries";
+import { getAccountSupportRequest, getSupportOperationsRequest, listSupportOperationsQueue } from "./queries";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) {
@@ -54,6 +54,9 @@ describeDb("support operations queue real-schema filtering", () => {
       contested?: boolean;
       flowType?: string;
       buyer?: string;
+      orderId?: string;
+      openedAt?: string;
+      openedByRole?: string;
     }> = {},
   ) {
     const id = createId("sup");
@@ -65,17 +68,17 @@ describeDb("support operations queue real-schema filtering", () => {
         flow_type, status, priority, opened_by_account_id, opened_by_role, opened_at, updated_at,
         seller_response_due_at, support_review_due_at, seller_condition_attestation_due_at,
         return_refund_gate_status, case_presentation, responses, resolution
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $4, 'buyer', $9, $9, $10, $11, $12, $13, $14, $15, $16)`,
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $4, $17, $9, $9, $10, $11, $12, $13, $14, $15, $16)`,
       [
         id,
         reference,
-        createId("ord"),
+        options.orderId ?? createId("ord"),
         buyer,
         createId("acc"),
         options.flowType ?? "return-request",
         status,
         options.priority ?? "normal",
-        now,
+        options.openedAt ?? now,
         options.deadline === undefined ? future : options.deadline,
         options.reviewDeadline ?? future,
         options.conditionDeadline ?? null,
@@ -83,6 +86,7 @@ describeDb("support operations queue real-schema filtering", () => {
         options.presentation ?? "decision-pending",
         JSON.stringify(options.contested ? [{ responseType: "challenge-with-evidence" }] : []),
         options.gate ? JSON.stringify({ resolutionType: "return-for-refund" }) : null,
+        options.openedByRole ?? "buyer",
       ],
     );
     return { id, reference };
@@ -197,5 +201,53 @@ describeDb("support operations queue real-schema filtering", () => {
     };
     expect(ids(await listSupportOperationsQueue(pool, params))).toEqual([target.id]);
     expect(ids(await listSupportOperationsQueue(pool, { ...params, search: target.reference }))).toEqual([target.id]);
+  });
+
+  it("reads the buyer's next step after an ended return from the delivery and the order's later requests", async () => {
+    const buyer = createId("acc");
+    const orderId = createId("ord");
+    const target = await insertCase("closed", {
+      buyer,
+      orderId,
+      flowType: "product-damaged",
+      gate: "awaiting-return-delivery",
+    });
+    await pool.query(
+      `INSERT INTO support_return_label_sources (
+        support_request_id, return_shipment_id, status, label_status, cost_payer,
+        ship_by_deadline_at, return_by_deadline_at, updated_at
+      ) VALUES ($1, $2, 'expired', 'failed', 'seller', '2026-06-15T00:00:00Z', '2026-07-01T00:00:00Z', $3)`,
+      [target.id, createId("rsh"), now],
+    );
+    for (const deliveredAt of ["2026-05-20T00:00:00Z", "2026-05-25T00:00:00Z", null]) {
+      await pool.query(
+        `INSERT INTO support_shipment_sources (
+          shipment_id, order_id, buyer_account_id, seller_account_id, status, created_at, updated_at, delivered_at
+        ) VALUES ($1, $2, $3, $4, 'delivered', $5, $5, $6)`,
+        [createId("shp"), orderId, buyer, createId("acc"), past, deliveredAt],
+      );
+    }
+    const nextStep = async (at: string) =>
+      (await getAccountSupportRequest(pool, target.id, buyer, at))?.returnEnding?.nextStep;
+    const inTime = "2026-06-20T00:00:00.000Z";
+    const reportAgain = { kind: "report-again", flowType: "product-damaged", reportBy: "2026-06-24T00:00:00.000Z" };
+    expect(await nextStep(inTime)).toEqual(reportAgain);
+    expect(await nextStep("2026-06-24T00:00:00.001Z")).toEqual({ kind: "ask-support", flowType: "refund-status" });
+
+    // None of these took over: earlier, cancelled, another order's, or the seller's own and over.
+    await insertCase("closed", { buyer, orderId, openedAt: past });
+    await insertCase("cancelled", { buyer, orderId, openedAt: future });
+    await insertCase("open", { buyer, openedAt: future });
+    await insertCase("closed", { buyer, orderId, openedAt: future, openedByRole: "seller" });
+    expect(await nextStep(inTime)).toEqual(reportAgain);
+
+    const newer = await insertCase("resolved", { buyer, orderId, openedAt: future, flowType: "refund-status" });
+    const newerRequest = { kind: "newer-request", supportRequestId: newer.id, displayReference: newer.reference };
+    expect(await nextStep(inTime)).toEqual(newerRequest);
+    expect((await getSupportOperationsRequest(pool, target.id, inTime))?.returnEnding).toMatchObject({
+      reason: "no-label",
+      nextStep: newerRequest,
+      supportAction: "see-newer-request",
+    });
   });
 });

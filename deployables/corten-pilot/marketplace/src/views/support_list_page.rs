@@ -27,7 +27,7 @@ use platform::{
 
 use super::{on_marketplace, order_page::display_reference, product_options::options_text, support_page};
 use crate::{
-    api::{CustomerRemedyStatus, RemedyState, ReturnShipping, SupportCaseRow, SupportFlowSummary},
+    api::{CustomerRemedyStatus, RemedyState, ReturnEnding, ReturnNextStep, ReturnShipping, SupportCaseRow, SupportFlowSummary},
     app::url,
     support::{Role, terminal},
     support_list::{Intake, OpenInput, PICTURES, Step, SupportListScreen, checklist},
@@ -294,7 +294,9 @@ fn CaseRow<'a>(t: SupportMsg, row: &'a SupportCaseRow, flows: &'a [SupportFlowSu
                         if let Some(status) = &row.customer_remedy_status {
                             <RemedyStatus t={t} status={status} role={role} />
                         }
-                        if let Some(shipping) = &row.return_shipping {
+                        if let Some(ending) = &row.return_ending {
+                            <EndedReturn t={t} ending={ending} order={&row.order_id} role={role} />
+                        } else if let Some(shipping) = &row.return_shipping {
                             <ReturnShippingStatus t={t} shipping={shipping} role={role} />
                         }
                     </div>
@@ -320,6 +322,7 @@ fn remedy_title(t: SupportMsg, state: RemedyState) -> (&'static str, BadgeTone) 
         RemedyState::CarrierException => (t.remedy_state_carrier_exception(), BadgeTone::Destructive),
         RemedyState::RefundFailure => (t.remedy_state_refund_failure(), BadgeTone::Destructive),
         RemedyState::ManualReview => (t.remedy_state_manual_review(), BadgeTone::Warning),
+        RemedyState::ReturnEnded => (t.remedy_state_return_ended(), BadgeTone::Warning),
         RemedyState::InProgress => (t.remedy_state_in_progress(), BadgeTone::Neutral),
     }
 }
@@ -417,8 +420,11 @@ fn RemedyStatus<'a>(t: SupportMsg, status: &'a CustomerRemedyStatus, role: Role)
                     if status.no_fault_finding {
                         <p class={(Small, Muted)}>{t.remedy_coverage_no_fault_finding()}</p>
                     }
-                    <p class={(Small, Muted)}>{return_copy(t, status, role)}</p>
-                    <p class={(Small, Muted)}>{refund_timing(t, status)}</p>
+                    // Neither the item nor the refund moves any more once the return ended.
+                    if status.state != RemedyState::ReturnEnded {
+                        <p class={(Small, Muted)}>{return_copy(t, status, role)}</p>
+                        <p class={(Small, Muted)}>{refund_timing(t, status)}</p>
+                    }
                     <a class={(Link, Small)} href={&on_marketplace("/help/buying/order-protection#platform-covered-resolutions")}>
                         {t.remedy_policy_link()}
                     </a>
@@ -428,13 +434,82 @@ fn RemedyStatus<'a>(t: SupportMsg, status: &'a CustomerRemedyStatus, role: Role)
     }
 }
 
+/// What an ended return is called.
+pub(super) fn ending_title(t: SupportMsg, ending: &ReturnEnding) -> &'static str {
+    if ending.reason == "label-failed" { t.ending_title_label_failed() } else { t.ending_title() }
+}
+
+/// Why it ended, in the role's words.
+pub(super) fn ending_reason(t: SupportMsg, ending: &ReturnEnding, role: Role) -> String {
+    let by = || when(t, Some(&ending.ship_by_deadline_at));
+    match (ending.reason.as_str(), role) {
+        ("label-failed", Role::Buyer) => t.ending_buyer_label_failed().to_owned(),
+        ("label-failed", _) => t.ending_seller_label_failed().to_owned(),
+        ("no-label", Role::Buyer) => t.ending_buyer_no_label().to_owned(),
+        ("no-label", _) => t.ending_seller_no_label().to_owned(),
+        ("not-shipped", Role::Buyer) => t.ending_buyer_not_shipped(&by()).to_string(),
+        ("not-shipped", _) => t.ending_seller_not_shipped(&by()).to_string(),
+        (_, Role::Buyer) => t.ending_buyer_cancelled().to_owned(),
+        _ => t.ending_seller_cancelled().to_owned(),
+    }
+}
+
+/// What its reader does next, and the link that does it (its address and words).
+pub(super) fn ending_next(t: SupportMsg, ending: &ReturnEnding, order: &str) -> (String, Option<(String, String)>) {
+    let report = |flow: &str| {
+        let ask = crate::support_list::Ask {
+            order_id: Some(order.to_owned()),
+            flow: Some(flow.to_owned()),
+            ..Default::default()
+        };
+        url::SupportList { ask }.href().to_string()
+    };
+    match &ending.next_step {
+        None => (t.remedy_next_action_none().to_owned(), None),
+        Some(ReturnNextStep::WaitForSupport) => (t.ending_next_wait().to_owned(), None),
+        Some(ReturnNextStep::NewerRequest { support_request_id, display_reference }) => {
+            let href = url::SupportCase { id: support_request_id, place: Default::default() }.href().to_string();
+            (t.ending_next_newer().to_owned(), Some((href, t.ending_next_newer_link(display_reference).to_string())))
+        }
+        Some(ReturnNextStep::ReportAgain { flow_type, report_by }) => {
+            let words = match report_by {
+                Some(by) => t.ending_next_report_until(&when(t, Some(by))).to_string(),
+                None => t.ending_next_report().to_owned(),
+            };
+            (words, Some((report(flow_type), t.ending_next_report_link().to_owned())))
+        }
+        Some(ReturnNextStep::AskSupport { flow_type }) => {
+            (t.ending_next_ask_support().to_owned(), Some((report(flow_type), t.ending_next_ask_support_link().to_owned())))
+        }
+    }
+}
+
+/// A return that ended without the item (`ReturnEndingStatus`), in place of its label and postage.
+#[component(css = SupportListPage)]
+fn EndedReturn<'a>(t: SupportMsg, ending: &'a ReturnEnding, order: &'a str, role: Role) -> impl Render {
+    let (next, link) = ending_next(t, ending, order);
+    html! {
+        <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
+            <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>{ending_title(t, ending)}</span>
+            <p class={Small}>{ending_reason(t, ending, role)}</p>
+            if role == Role::Buyer {
+                <p class={Small}>{t.ending_buyer_refund_not_sent()}</p>
+            }
+            <p class={(Small, Strong)}>{next}</p>
+            if let Some((href, words)) = &link {
+                <a class={(Link, Small)} href={href}>{words}</a>
+            }
+        </div>
+    }
+}
+
 /// A case's return shipment (`ReturnShippingStatus`).
 #[component(css = SupportListPage)]
 fn ReturnShippingStatus<'a>(t: SupportMsg, shipping: &'a ReturnShipping, role: Role) -> impl Render {
-    // It ended before it had a label, so none is on its way and nobody pays for one.
-    let closed = shipping.label_status == "pending" && matches!(shipping.status.as_str(), "cancelled" | "expired");
+    // No label is on its way, so nobody pays for one: it failed, or the return ended before it had one.
+    let closed = shipping.label_status == "failed"
+        || shipping.label_status == "pending" && matches!(shipping.status.as_str(), "cancelled" | "expired");
     let (tone, label) = match shipping.label_status.as_str() {
-        "failed" => (BadgeTone::Destructive, t.shipping_failed()),
         "voided" => (BadgeTone::Neutral, t.shipping_voided()),
         "ready" if shipping.status == "delivered" => (BadgeTone::Success, t.shipping_delivered()),
         "ready" => (BadgeTone::Info, t.shipping_ready()),
@@ -456,9 +531,6 @@ fn ReturnShippingStatus<'a>(t: SupportMsg, shipping: &'a ReturnShipping, role: R
         <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
             <p class={(Small, Strong)}>{t.shipping_title()}</p>
             <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{label}</span>
-            if shipping.label_status == "failed" {
-                <p class={(Small, Danger)}>{t.shipping_fallback()}</p>
-            }
             if let Some(href) = label_url {
                 <a class={(Link, Small)} href={&on_marketplace(href)}>{t.shipping_open_label()}</a>
             }

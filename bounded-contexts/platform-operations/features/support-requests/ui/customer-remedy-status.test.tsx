@@ -13,7 +13,12 @@ import { projectCustomerRemedyStatus as deriveCustomerRemedyStatus, type Custome
 
 function customerRequest(overrides: Parameters<typeof request>[0] = {}, role: CustomerRemedyRole = "buyer") {
   const row = request(overrides);
-  return { ...row, customerRemedyStatus: deriveCustomerRemedyStatus(row, role), nextDeadline: null };
+  return {
+    ...row,
+    returnEnding: null,
+    customerRemedyStatus: deriveCustomerRemedyStatus(row, role),
+    nextDeadline: null,
+  };
 }
 
 const authorizedTerms = {
@@ -225,6 +230,15 @@ describe("CustomerRemedyStatus", () => {
 
     expect(screen.getByText("Seller charge: $0.00. Chase Sets covered $125.00.")).toBeTruthy();
     expect(screen.queryByText("Next action")).toBeNull();
+  });
+
+  it.each(["buyer", "seller"] as const)("stops describing the return to the %s once it ended", (role) => {
+    const row = request();
+    const customerRemedyStatus = deriveCustomerRemedyStatus(row, role, true);
+    render(<CustomerRemedyStatus request={{ ...row, returnEnding: null, customerRemedyStatus, nextDeadline: null }} />);
+
+    expect(screen.getByText("Refund not sent")).toBeTruthy();
+    expect(screen.queryByText(/item to Chase Sets|being returned|can be submitted|Next action/)).toBeNull();
   });
 
   it("formats split allocations in the remedy currency", () => {

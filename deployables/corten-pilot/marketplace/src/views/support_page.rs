@@ -18,7 +18,7 @@ use platform::ui::badge::{Badge, BadgeEmphasis};
 
 use super::{
     order_page::display_reference,
-    support_list_page::{case_status, resolution as outcome},
+    support_list_page::{case_status, ending_next, ending_reason, ending_title, resolution as outcome},
 };
 use crate::{
     api::{SupportChecklistItem, SupportOffer, SupportRequest},
@@ -183,6 +183,22 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
             }
             <p>{&request.flow.automation_summary}</p>
         </section>
+        if let Some(ending) = &request.return_ending {
+            <section class={(Banner, Next)} data-tone="warning" aria-labelledby="support-return-title">
+                <h2 id="support-return-title" class={PartTitle}>{ending_title(t, ending)}</h2>
+                <p>{ending_reason(t, ending, screen.viewer_role)}</p>
+                if screen.viewer_role == Role::Buyer {
+                    <p>{t.ending_buyer_refund_not_sent()}</p>
+                }
+                match ending_next(t, ending, &request.order_id) {
+                    (next, Some((href, words))) => {
+                        <p class={Strong}>{next}</p>
+                        <p><a class={(Button, Secondary)} href={&href}>{words}</a></p>
+                    }
+                    (next, None) => { <p class={Strong}>{next}</p> }
+                }
+            </section>
+        }
         <section class={Section} aria-labelledby="support-overview-title">
             <h2 id="support-overview-title" class={PartTitle}>{t.page_overview_title()}</h2>
             <dl class={Facts}>
@@ -295,7 +311,9 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
 
 /// A refund's progress (`ResolutionSummary`): the remedy's case presentation while one runs.
 fn refund_progress(t: SupportMsg, request: &SupportRequest) -> String {
-    if request.remedy.as_ref().is_some_and(|r| !r.is_null()) {
+    if request.return_ending.is_some() {
+        t.ending_refund_progress().to_owned()
+    } else if request.remedy.as_ref().is_some_and(|r| !r.is_null()) {
         coded(t, "resolution.progress", &request.case_presentation)
     } else {
         t.page_resolution_refund_pending().to_owned()

@@ -85,6 +85,8 @@ Support is the source of the factual responsibility recorded when a request reso
 
 A case's buyer and seller read a view of it made for them (`features/support-requests/read-model/party-request.ts`), in the marketplace API and over MCP. The remedy reaches them as `customerRemedyStatus`, projected for their side. Support notes, remedy approval and recovery, closure checks and operator accounts are for operators, who read the whole case. A new column stays with operators until that file names it.
 
+When a return the refund waits for ends without the item (its label failed, it expired, or it was cancelled), the case reads carry `returnEnding` (`features/support-requests/domain/return-ending.ts`): why it ended and the buyer's one next step. That is to wait for a refund support is reviewing, follow a newer request for the order, report the problem again while its flow still allows it, or ask support about the refund. Operators also read what support can do. API, MCP and pages use this one answer. Nothing notifies the buyer or support when a return ends.
+
 Support does not assign rating weights, review eligibility, or public reputation labels. Marketplace owns those consequences and decides which privacy-safe interpretation, if any, may be shown to customers. Evidence contents and internal notes remain Support-private; the published resolution fact carries only stable codes and audit references needed by authorized consumers.
 
 Cross-context outcomes stay with the context that owns the consequence:
