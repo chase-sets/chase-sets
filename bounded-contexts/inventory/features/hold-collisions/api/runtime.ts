@@ -456,8 +456,7 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
               claimGeneration,
             });
           } catch {
-            // A failed statement aborts the caller's transaction, which then discards the claim itself.
-            // The release error must not replace the error that caused it.
+            // The seller needs the error that stopped the sale, not the failure to release its claim.
           }
         }
         throw error;

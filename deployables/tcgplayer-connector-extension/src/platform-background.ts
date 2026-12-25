@@ -8,6 +8,7 @@ import { composeConnectorBackground } from "./compose";
 import { connectorExecutors } from "./executors";
 import { chromeStorage } from "./adapters/chrome-storage";
 import { connectorHostRegistry } from "./host-registry";
+import { lastFailureText } from "./last-failure";
 const operatorExtensionId = "ghemdloifdkoadnapmigabiekchlholm";
 
 const observationAlarm = "catalog-observation-poll";
@@ -111,7 +112,10 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, respond) => {
     sender.tab
   )
     return false;
-  void background.status().then((status) => respond({ ok: true, status }));
+  // The words are chosen here: the popup's page cannot share a module with this worker, which must stay one file.
+  void background.status().then((status) => {
+    respond({ ok: true, status, lastFailure: lastFailureText(status.lastFailure) });
+  });
   return true;
 });
 

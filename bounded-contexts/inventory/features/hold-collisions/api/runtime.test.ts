@@ -323,7 +323,7 @@ describe("inventory hold collision runtime", () => {
     const query = harness.db.query.getMockImplementation()!;
     harness.db.query.mockImplementation(async (sql, values) => {
       if (sql.includes("DELETE FROM inventory_item_adjustment_idempotency")) {
-        throw new Error("current transaction is aborted");
+        throw new Error("claim release failed");
       }
       return query(sql, values);
     });
