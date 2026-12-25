@@ -2422,6 +2422,21 @@ describe("Platform Deploy staging recovery", () => {
     expect(calls.includes(`inspect ${third}`)).toBe(fetchStatus === 0 && !present);
   });
 
+  it("ends the image builds without installing the workspace or removing the builder", () => {
+    for (const id of ["build-image", "build-corten-pilot-images"]) {
+      const steps = jobs[id].steps;
+      // The boot smoke starts the image, and the registry and incident scripts need only Node.
+      expect(
+        steps.some((step) => step.uses === "./.github/actions/setup-pnpm-workspace"),
+        id,
+      ).toBe(false);
+      const builders = steps.filter((step) => step.uses?.startsWith("docker/setup-buildx-action@"));
+      expect(builders, id).toHaveLength(2);
+      for (const builder of builders) expect(builder.with.cleanup, id).toBe(false);
+      expect(jobs[id]["runs-on"], id).toBe("ubuntu-latest");
+    }
+  });
+
   it("lets a release take the native host and the Corten apps from an earlier image", () => {
     // Without --link, a copy's cache key includes every source layer below it, so nothing is reused.
     const copies = ["Dockerfile", "Dockerfile.corten-app"].flatMap((file) =>

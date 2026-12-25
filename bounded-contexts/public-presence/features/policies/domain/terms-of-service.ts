@@ -102,7 +102,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         productTruthRefs: [
           "bounded-contexts/settlement/GLOSSARY.md:9-11",
           "infrastructure/stripe-payments/index.ts:1980-2000",
-          "infrastructure/stripe-connect/index.ts:1100-1160",
+          "infrastructure/stripe-connect/index.ts:1100-1156",
         ],
         openQuestions: [
           "Regulatory classification (money transmission, stored value, prepaid access) requires qualified counsel review per #5004/#4995 before publication; ADR 0020 is ratified product truth, not a counsel opinion.",
@@ -346,7 +346,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         decisionRefs: [],
         productTruthRefs: [
           "infrastructure/stripe-payments/index.ts:1980-2000",
-          "infrastructure/stripe-connect/index.ts:1100-1160",
+          "infrastructure/stripe-connect/index.ts:1100-1156",
           "bounded-contexts/payments/GLOSSARY.md:111-113",
           "bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts:154",
         ],
@@ -358,7 +358,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
             assertion:
               "Buyer payment requests use the Chase Sets platform Stripe account (platform-held); seller proceeds move only later via a separate platform-to-connected-account transfer and on-demand payout, not a Stripe Connect destination charge.",
             evidenceRef:
-              "infrastructure/stripe-payments/index.ts:1980-2000; infrastructure/stripe-connect/index.ts:1100-1160",
+              "infrastructure/stripe-payments/index.ts:1980-2000; infrastructure/stripe-connect/index.ts:1100-1156",
           },
         ],
       },

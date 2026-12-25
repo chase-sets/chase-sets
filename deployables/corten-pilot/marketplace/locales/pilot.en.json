@@ -2170,6 +2170,7 @@
     "request": {
       "title": "Request a payout",
       "unavailable": "You can’t request a payout right now",
+      "paused_until": "You can request one again after {time}.",
       "amount": "Payout amount",
       "amount_hint": "Up to {amount}.",
       "minimum": "Minimum, {amount}",
