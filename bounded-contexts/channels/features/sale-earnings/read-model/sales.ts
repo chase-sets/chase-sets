@@ -1,10 +1,101 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { HistoricalOrder } from "../../tcgplayer-orders/domain/history";
 import { ambiguousLineIndexes, tcgplayerOrderLineIdentity } from "../../tcgplayer-orders/domain/contracts";
-import type { SoldLine } from "../domain/earnings";
+import type { EbayOrderTotals } from "../../ebay-orders/domain/totals";
+import type { ChannelSale, SaleChannel, SoldLine } from "../domain/earnings";
 
-/** The seller's TCGplayer orders sold in the last `days` days and not cancelled, newest first. */
+/** A sale, and the stock each of its lines took: null for a line whose sale was not recorded here. */
+export type SoldOrder = Readonly<{ sale: ChannelSale; lines: readonly (SoldLine | null)[] }>;
+type Connections = Readonly<Record<SaleChannel, readonly string[]>>;
+
+/** Every connection the account ever had: an old one still holds the sales it recorded. */
+export async function readSaleConnections(db: PgQueryable, accountId: string): Promise<Connections> {
+  const { rows } = await db.query<{ connection_id: string; provider_key: SaleChannel }>(
+    `SELECT connection_id,provider_key FROM channel_connections
+      WHERE account_id=$1 AND provider_key IN ('tcgplayer','ebay') ORDER BY connection_id`,
+    [accountId],
+  );
+  const of = (channel: SaleChannel) =>
+    rows.filter((row) => row.provider_key === channel).map((row) => row.connection_id);
+  return { tcgplayer: of("tcgplayer"), ebay: of("ebay") };
+}
+
+/** The seller's orders sold in the last `days` days and not cancelled, newest first. */
 export async function readSoldOrders(
+  db: PgQueryable,
+  accountId: string,
+  connections: Connections,
+  days: number,
+  limit: number,
+): Promise<readonly SoldOrder[]> {
+  const orders = await readTcgplayerOrders(db, accountId, days, limit);
+  const lines = await readSoldLines(db, connections.tcgplayer, orders);
+  const tcgplayer = orders.map(
+    (order, index): SoldOrder => ({
+      sale: {
+        channel: "tcgplayer",
+        orderNumber: order.orderNumber,
+        soldAt: order.soldAt,
+        quantity: order.lines.reduce((count, line) => count + line.quantity, 0),
+        gross: order.gross,
+        fees: order.fees,
+        refund: order.refund ?? 0,
+      },
+      lines: lines[index]!,
+    }),
+  );
+  return [...tcgplayer, ...(await readEbayOrders(db, accountId, connections.ebay, days, limit))]
+    .sort((left, right) => Date.parse(right.sale.soldAt) - Date.parse(left.sale.soldAt))
+    .slice(0, limit);
+}
+
+type EbayRow = {
+  order_id: string;
+  sold_at: Date;
+  quantity: number;
+  totals: EbayOrderTotals | null;
+  lines: readonly (SoldLine | null)[];
+};
+
+/** eBay orders that sold stock managed here. A line eBay changed since took another count than the order says. */
+async function readEbayOrders(
+  db: PgQueryable,
+  accountId: string,
+  connections: readonly string[],
+  days: number,
+  limit: number,
+): Promise<readonly SoldOrder[]> {
+  if (!connections.length) return [];
+  const { rows } = await db.query<EbayRow>(
+    `SELECT order_id,min(sold_at) AS sold_at,coalesce(sum(quantity),0)::int AS quantity,
+            (array_agg(order_totals) FILTER (WHERE order_totals IS NOT NULL))[1] AS totals,
+            jsonb_agg(CASE WHEN committed_sale->>'inventoryAdjustmentEventId' IS NOT NULL THEN jsonb_build_object(
+              'itemId',committed_sale->>'inventoryItemId',
+              'eventId',committed_sale->>'inventoryAdjustmentEventId',
+              'complete',committed_sale->'appliedQuantity' = committed_sale->'requestedQuantity'
+                AND detail IS DISTINCT FROM 'quantity-changed') END ORDER BY line_item_id) AS lines
+       FROM channels_ebay_order_lines
+      WHERE connection_id=ANY($4::text[]) AND account_id=$1 AND sold_at >= now() - make_interval(days => $2)
+      GROUP BY connection_id,order_id HAVING NOT bool_or(cancelled)
+      ORDER BY min(sold_at) DESC,order_id LIMIT $3`,
+    [accountId, days, limit, connections],
+  );
+  return rows.map(({ order_id, sold_at, quantity, totals, lines }) => ({
+    sale: {
+      channel: "ebay",
+      orderNumber: order_id,
+      soldAt: sold_at.toISOString(),
+      quantity: totals?.quantity ?? quantity,
+      gross: totals?.gross ?? null,
+      fees: totals?.fees ?? null,
+      refund: totals?.refund ?? null,
+    },
+    // The order sold units these lines do not hold, from stock kept elsewhere, so its whole cost is not known.
+    lines: totals?.quantity === quantity ? lines : [...lines, null],
+  }));
+}
+
+async function readTcgplayerOrders(
   db: PgQueryable,
   accountId: string,
   days: number,
@@ -19,19 +110,9 @@ export async function readSoldOrders(
   return rows.map((row) => row.facts);
 }
 
-/** Every TCGplayer connection the account ever had: an old one still holds the sales it recorded. */
-export async function readTcgplayerConnections(db: PgQueryable, accountId: string): Promise<readonly string[]> {
-  const { rows } = await db.query<{ connection_id: string }>(
-    "SELECT connection_id FROM channel_connections WHERE account_id=$1 AND provider_key='tcgplayer' ORDER BY connection_id",
-    [accountId],
-  );
-  return rows.map((row) => row.connection_id);
-}
-
 type LineRow = { identity: string; item_id: string; event_id: string; complete: boolean };
 
-/** The stock each order's lines took, or null for a line whose sale was not recorded here. */
-export async function readSoldLines(
+async function readSoldLines(
   db: PgQueryable,
   connections: readonly string[],
   orders: readonly HistoricalOrder[],
