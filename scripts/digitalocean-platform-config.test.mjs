@@ -577,6 +577,7 @@ async function executeAdvisoryPostWindow({
   shortNonfinalPage = false,
   completedOverlap = false,
   mutator = false,
+  shortJobReads = 0,
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), "advisory-post-window-"));
   const script = join(root, "advisory-post-window.mjs");
@@ -630,6 +631,7 @@ async function executeAdvisoryPostWindow({
     };
   });
   let deployCensusRequests = 0;
+  let jobReads = 0;
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const route = `${url.pathname}${url.search}`.replace("/repos/synthetic/chase-sets/", "");
@@ -806,7 +808,8 @@ async function executeAdvisoryPostWindow({
       if (skippedOverlapFixture && jobs[1] === "49050475652") {
         return send(skippedOverlapJobsFixture);
       }
-      if (caJob) return send({ total_count: 1, jobs: [caJob] });
+      jobReads += 1;
+      if (caJob) return send({ total_count: 1, jobs: jobReads > shortJobReads ? [caJob] : [] });
       if (attemptJobs) {
         const attemptJobList = attemptJobs[Number(jobs[2]) - 1] ?? [];
         return send({ total_count: attemptJobList.length, jobs: attemptJobList });
@@ -896,6 +899,7 @@ async function executeAdvisoryPostWindow({
       GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
       GITHUB_OUTPUT: output,
       HELM_STUB: helm,
+      ADVISORY_JOB_REREAD_MS: "1",
     };
     const result = await new Promise((resolveChild, rejectChild) => {
       const child = spawn(process.execPath, [script, "post-window"], { cwd: resolve("."), env });
@@ -917,7 +921,7 @@ async function executeAdvisoryPostWindow({
           return [line.slice(0, separator), line.slice(separator + 1)];
         }),
     );
-    return { ...result, evidence, outputs, deployCensusRequests };
+    return { ...result, evidence, outputs, deployCensusRequests, jobReads };
   } finally {
     server.close();
     rmSync(root, { recursive: true, force: true });
@@ -1115,6 +1119,8 @@ async function executeAdvisoryWait({
   helmHook = false,
   identityMismatch = false,
   oversizedCensus = false,
+  shortJobReads = 0,
+  uncountableJobs = false,
   source = null,
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), "advisory-wait-"));
@@ -1194,6 +1200,9 @@ async function executeAdvisoryWait({
       if (jobs[1] === "1001") {
         jobReads += 1;
         const done = jobReads > dispatcherDoneAfter;
+        if (uncountableJobs) return send({ total_count: 101, jobs: [] });
+        // The listing GitHub gave while a running deploy was adding its next job: a job counted but not listed.
+        if (jobReads <= shortJobReads) return send({ total_count: 2, jobs: [] });
         return send({
           total_count: 2,
           jobs: [
@@ -1294,6 +1303,7 @@ async function executeAdvisoryWait({
     ...declared,
     GITHUB_API_URL: apiUrl,
     ADVISORY_WAIT_POLL_MS: "1",
+    ADVISORY_JOB_REREAD_MS: "1",
     HELM_STUB_JSON: image,
     KUBECTL_STUB: kubectl,
     ...(identityMismatch ? { PLATFORM_IMAGE_DIGEST: "sha256:" + "c".repeat(64) } : {}),
@@ -2947,10 +2957,6 @@ const doksFoundationLocals = readFileSync(resolve("infrastructure/digitalocean/d
 const doksFoundationVariables = readFileSync(resolve("infrastructure/digitalocean/doks/variables.tf"), "utf8");
 const doksFoundationReadme = readFileSync(resolve("infrastructure/digitalocean/doks/README.md"), "utf8");
 const doksFoundationAuthority = readFileSync(resolve(".github/authority/platform-doks-foundation/apply.json"), "utf8");
-const platformObservabilityStateMigrationWorkflow = readFileSync(
-  resolve(".github/workflows/platform-observability-state-migration.yml"),
-  "utf8",
-);
 const platformKubernetesDeploymentScript = readFileSync(resolve("scripts/platform-kubernetes-deployment.mjs"), "utf8");
 const renderPlatformHelmValuesScript = readFileSync(resolve("scripts/render-platform-helm-values.mjs"), "utf8");
 const platformRuntimeValues = readFileSync(resolve("infrastructure/helm/platform/runtime-values.json"), "utf8");
@@ -4441,6 +4447,9 @@ describe("DigitalOcean platform configuration", () => {
     expect(decommissionJob).toContain("terraform_data.production_serving_dns_ttl_preparation[0]");
     expect(decommissionJob).toContain("sha256:6eefaf301867bc08a35bbca0e5b9a68874eaabd2c0970239f2b30e15212cdf29");
     expect(decommissionJob).not.toMatch(/terraform\s+apply/);
+    expect(decommissionJob.match(/show -json .*> "\$plan_json"/g)).toHaveLength(2);
+    expect(decommissionJob.match(/plan_json="\$\{RUNNER_TEMP\}\//g)).toHaveLength(2);
+    expect(decommissionJob).toContain("path: artifacts/decommission-live-plans/*.txt");
     expect(existsSync(resolve(".github/deployment/production-destructive-change-approved.md"))).toBe(true);
   });
 
@@ -5207,7 +5216,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(platformProductionWorkflow).toContain('--registry="$registry_name"');
   });
 
-  it("captures sensitive Terraform errored state artifacts when platform apply fails", () => {
+  it("stores Terraform errored state privately when platform apply fails", () => {
     const stagingJob = workflowJob(platformProductionWorkflow, "deploy-staging");
     const productionJob = workflowJob(platformProductionWorkflow, "deploy-production");
     const stagingDnsApplyStep = workflowStep(stagingJob, "Terraform apply staging environment DNS");
@@ -5218,41 +5227,6 @@ describe("DigitalOcean platform configuration", () => {
     const stagingClassificationStep = workflowStep(stagingJob, "Classify staging deployment failure");
     const stagingWritabilityStep = workflowStep(stagingJob, "Reconcile staging KEDA managed Postgres CA");
     const productionClassificationStep = workflowStep(productionJob, "Classify production deployment failure");
-    const stagingCaptureStep = workflowStep(platformProductionWorkflow, "Capture staging Terraform errored state");
-    const stagingUploadStep = workflowStep(platformProductionWorkflow, "Upload staging Terraform errored state");
-    const productionCaptureStep = workflowStep(
-      platformProductionWorkflow,
-      "Capture production Terraform errored state",
-    );
-    const productionUploadStep = workflowStep(platformProductionWorkflow, "Upload production Terraform errored state");
-
-    const stagingCaptureIndex = platformProductionWorkflow.indexOf("- name: Capture staging Terraform errored state");
-    const stagingUploadIndex = platformProductionWorkflow.indexOf("- name: Upload staging Terraform errored state");
-    const stagingApplyIndex = platformProductionWorkflow.lastIndexOf("- name: Terraform apply", stagingCaptureIndex);
-
-    const productionCaptureIndex = platformProductionWorkflow.indexOf(
-      "- name: Capture production Terraform errored state",
-    );
-    const productionUploadIndex = platformProductionWorkflow.indexOf(
-      "- name: Upload production Terraform errored state",
-    );
-    const productionApplyIndex = platformProductionWorkflow.lastIndexOf(
-      "- name: Terraform apply",
-      productionCaptureIndex,
-    );
-    const productionDiagnosticsIndex = platformProductionWorkflow.indexOf(
-      "- name: Capture production Kubernetes deploy diagnostics",
-      productionUploadIndex,
-    );
-
-    expect(stagingApplyIndex).toBeGreaterThan(-1);
-    expect(stagingCaptureIndex).toBeGreaterThan(stagingApplyIndex);
-    expect(stagingUploadIndex).toBeGreaterThan(stagingCaptureIndex);
-    expect(productionApplyIndex).toBeGreaterThan(-1);
-    expect(productionCaptureIndex).toBeGreaterThan(productionApplyIndex);
-    expect(productionUploadIndex).toBeGreaterThan(productionCaptureIndex);
-    expect(productionDiagnosticsIndex).toBeGreaterThan(productionUploadIndex);
-
     expect(stagingDnsApplyStep).toContain(
       '2> >(tee "${GITHUB_WORKSPACE}/artifacts/release-health/staging-terraform-diagnostics.txt" >&2)',
     );
@@ -5288,35 +5262,29 @@ describe("DigitalOcean platform configuration", () => {
     );
     expect(productionClassificationStep).not.toContain("production-verification");
 
-    expect(stagingCaptureStep).toContain("if: failure() && env.SHOULD_DEPLOY != 'false'");
-    expect(stagingCaptureStep).toContain("id: capture_staging_terraform_errored_state");
-    expect(stagingCaptureStep).toContain('state_path="errored.tfstate"');
-    expect(stagingCaptureStep).toContain('artifact_path="artifacts/terraform-errored-state/staging-errored.tfstate"');
-    expect(stagingCaptureStep).toContain("Do not print or share its contents.");
-    expect(stagingUploadStep).toContain(
-      "if: failure() && env.SHOULD_DEPLOY != 'false' && steps.capture_staging_terraform_errored_state.outputs.captured == 'true'",
-    );
-    expect(stagingUploadStep).toContain("name: sensitive-staging-terraform-errored-state-recovery-only");
-    expect(stagingUploadStep).toContain(
-      "path: infrastructure/digitalocean/platform/artifacts/terraform-errored-state/staging-errored.tfstate",
-    );
-    expect(stagingUploadStep).toContain("retention-days: 1");
-
-    expect(productionCaptureStep).toContain("if: failure() && env.SHOULD_DEPLOY != 'false'");
-    expect(productionCaptureStep).toContain("id: capture_production_terraform_errored_state");
-    expect(productionCaptureStep).toContain('state_path="errored.tfstate"');
-    expect(productionCaptureStep).toContain(
-      'artifact_path="artifacts/terraform-errored-state/production-errored.tfstate"',
-    );
-    expect(productionCaptureStep).toContain("Do not print or share its contents.");
-    expect(productionUploadStep).toContain(
-      "if: failure() && env.SHOULD_DEPLOY != 'false' && steps.capture_production_terraform_errored_state.outputs.captured == 'true'",
-    );
-    expect(productionUploadStep).toContain("name: sensitive-production-terraform-errored-state-recovery-only");
-    expect(productionUploadStep).toContain(
-      "path: infrastructure/digitalocean/platform/artifacts/terraform-errored-state/production-errored.tfstate",
-    );
-    expect(productionUploadStep).toContain("retention-days: 1");
+    for (const [environment, job] of [
+      ["staging", stagingJob],
+      ["production", productionJob],
+    ]) {
+      const steps = parse(platformProductionWorkflow).jobs[`deploy-${environment}`].steps;
+      const names = steps.map((step) => step.name);
+      const storeIndex = names.indexOf(`Store ${environment} Terraform errored state`);
+      expect(names[storeIndex - 1]).toBe("Terraform apply");
+      expect(names[storeIndex + 1]).toBe(`Remove local ${environment} Terraform errored state`);
+      const [store, remove] = steps.slice(storeIndex, storeIndex + 2);
+      expect(store.if).toBe("(failure() || cancelled()) && env.SHOULD_DEPLOY != 'false'");
+      expect(store["continue-on-error"]).toBeUndefined();
+      expect(store.env).toEqual({
+        AWS_ACCESS_KEY_ID: "${{ secrets.SPACES_ACCESS_ID }}",
+        AWS_SECRET_ACCESS_KEY: "${{ secrets.SPACES_SECRET_KEY }}",
+      });
+      expect(store.run.replace(/\s*\\\n\s*/g, " ").trim()).toBe(
+        `node ./scripts/store-terraform-errored-state.mjs --environment=${environment} --state-path=infrastructure/digitalocean/platform/errored.tfstate`,
+      );
+      expect(remove.if).toBe("always()");
+      expect(remove.run).toBe("rm -f -- infrastructure/digitalocean/platform/errored.tfstate");
+      expect(workflowStep(job, "Terraform apply")).not.toContain("continue-on-error");
+    }
   });
 
   it("fails closed when Terraform state snapshot evidence artifact is missing", () => {
@@ -6911,20 +6879,6 @@ cat "$GITHUB_OUTPUT"`,
     expect(observabilityOutputs).not.toContain("canary_prometheus");
   });
 
-  it("reconfigures Terraform whenever the observability migration switches state keys", () => {
-    expect(occurrenceCount(platformObservabilityStateMigrationWorkflow, "-reconfigure")).toBe(2);
-    expect(platformObservabilityStateMigrationWorkflow).toContain('-state="$shared_work"');
-  });
-
-  it("preserves the live SSH posture during the observability state migration", () => {
-    expect(platformObservabilityStateMigrationWorkflow).toContain(
-      "TF_VAR_ssh_key_fingerprints: ${{ vars.OBSERVABILITY_SSH_KEY_FINGERPRINTS || '[]' }}",
-    );
-    expect(platformObservabilityStateMigrationWorkflow).toContain(
-      "TF_VAR_ssh_source_addresses: ${{ vars.OBSERVABILITY_SSH_SOURCE_ADDRESSES || '[]' }}",
-    );
-  });
-
   it("keeps every checked-in observability stack file deployed or explicitly excluded", () => {
     const stackFiles = listFilesRecursively(resolve("infrastructure/observability/stack"));
 
@@ -7958,6 +7912,24 @@ cat "$GITHUB_OUTPUT"`,
     expect(oversized.outputs.freshness_status).toBe("unknown");
     expect(oversized.outputs.admission_outcome).toBe("unknown");
 
+    const incompleteJobs =
+      "advisory preflight authority unknown: GitHub authority job census is incomplete for platform-production.yml run 1001";
+    const reread = await executeAdvisoryWait({ shortJobReads: 3 });
+    expect(reread.status, reread.stderr).toBe(0);
+    expect(reread.outputs.admission_outcome).toBe("admitted");
+    expect(reread.jobReads).toBe(4);
+
+    const short = await executeAdvisoryWait({ shortJobReads: Number.POSITIVE_INFINITY });
+    expect(short.status, short.stderr).not.toBe(0);
+    expect(short.outputs.admission_outcome).toBe("unknown");
+    expect(short.outputs.freshness_reason).toBe(incompleteJobs);
+    expect(short.jobReads).toBe(4);
+
+    const uncountable = await executeAdvisoryWait({ uncountableJobs: true });
+    expect(uncountable.status, uncountable.stderr).not.toBe(0);
+    expect(uncountable.outputs.freshness_reason).toBe(incompleteJobs);
+    expect(uncountable.jobReads).toBe(1);
+
     const timeout = await executeAdvisoryWait({ dispatcherDoneAfter: Number.POSITIVE_INFINITY, anchorMinutesAgo: 46 });
     expect(timeout.status, timeout.stderr).not.toBe(0);
     expect(timeout.evidence).toContain("freshness_status=stale");
@@ -8038,6 +8010,19 @@ cat "$GITHUB_OUTPUT"`,
       "advisory post-window authority unknown: GitHub authority census is incomplete for platform-production.yml",
     );
     expect(census.deployCensusRequests).toBe(80);
+  });
+
+  it("reads a post-window job listing again when GitHub lists fewer jobs than it counts", async () => {
+    const steady = await executeAdvisoryPostWindow({ caJob: caReconcileJob() });
+    const reread = await executeAdvisoryPostWindow({ caJob: caReconcileJob(), shortJobReads: 3 });
+    expect(reread.outputs.freshness_status, reread.stderr).toBe(steady.outputs.freshness_status);
+    expect(reread.outputs.freshness_reason).toBe(steady.outputs.freshness_reason);
+    expect(reread.jobReads).toBe(steady.jobReads + 3);
+
+    const short = await executeAdvisoryPostWindow({ caJob: caReconcileJob(), shortJobReads: Number.POSITIVE_INFINITY });
+    expect(short.status).not.toBe(0);
+    expect(short.outputs.freshness_status).toBe("unknown");
+    expect(short.outputs.freshness_reason).toContain("GitHub authority job census is incomplete");
   });
 
   it("executes each post-window guard against the declared YAML environment", async () => {

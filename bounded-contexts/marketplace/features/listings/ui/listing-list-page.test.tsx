@@ -16,7 +16,10 @@ import type {
 
 it("keeps the partial/retry result on design-system primitives and rejects a raw-element negative control", () => {
   const paths = ["features/listings/ui/listing-list-page.tsx", "features/listings/ui/listing-batch-recovery.tsx"];
-  const tracked = execFileSync("git", ["ls-files", "-z", "--", ...paths], { encoding: "utf8" })
+  const tracked = execFileSync("git", ["ls-files", "-z", "--", ...paths], {
+    encoding: "utf8",
+    maxBuffer: 8 * 1024 * 1024,
+  })
     .split("\0")
     .filter(Boolean);
   expect(new Set(tracked)).toEqual(new Set(paths));
