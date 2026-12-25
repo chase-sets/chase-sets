@@ -336,7 +336,7 @@ pub(crate) async fn act(
         return unavailable(t.postage_weight_invalid());
     };
     let Some(mut services) = services(&input) else {
-        return unavailable(t.postage_select());
+        return unavailable(t.postage_service_invalid());
     };
     if !input.split.is_empty() && !input.order.is_empty() {
         // Ship separately: review again with that package's orders each in a package of their own.

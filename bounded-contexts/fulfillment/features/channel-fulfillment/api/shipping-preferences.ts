@@ -8,6 +8,7 @@ import {
   samePreferences,
   shippingLimits,
   standardShippingPreferences,
+  storedShippingPreferences,
   type ChannelShippingLimits,
   type ChannelShippingPreferences,
 } from "../domain/shipping-preferences";
@@ -45,7 +46,7 @@ export function createChannelShippingPreferences({
   async function saved(accountId: string) {
     const last = (await readCompleteStream(store, { streamId: `${prefix}-${accountId}` })).at(-1);
     if (!last) return null;
-    const preferences = parseShippingPreferences((last.payload as { preferences?: unknown }).preferences);
+    const preferences = storedShippingPreferences((last.payload as { preferences?: unknown }).preferences);
     if (last.eventType !== setType || last.forAccountId !== accountId || !preferences)
       throw new Error("Channel shipping preferences cannot be read.");
     return { preferences, version: last.streamVersion };

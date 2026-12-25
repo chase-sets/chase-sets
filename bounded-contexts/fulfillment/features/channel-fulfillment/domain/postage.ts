@@ -4,7 +4,7 @@ import type {
   ChannelOrderFulfillmentAcceptedPayload,
 } from "@chase-sets/event-core/public-event-payloads";
 import type { PostageAddress, PostagePackage, QuoteUspsLabelRequest } from "@chase-sets/postage-labels";
-import { defaultPackagePlanPolicy, type PackagePlanPackage } from "@chase-sets/product-measures";
+import type { PackagePlanPackage } from "@chase-sets/product-measures";
 import type { PostageOperationAuthority } from "../../shipments/read-model/postage-operation-authority";
 import type { ChannelShippingPreferences } from "./shipping-preferences";
 
@@ -160,12 +160,12 @@ export function weighedOunces(value: unknown): number | null {
 
 /**
  * The label for a package that weighs what the seller's scale read. Only the weight changes, except
- * that a letter weighed over the letter limit ships as a tracked parcel. A weight never makes a
- * parcel a letter, and never drops a signature or insurance requirement.
+ * that a letter weighed over `letterOunces`, the letter limit, ships as a tracked parcel. A weight
+ * never makes a parcel a letter, and never drops a signature or insurance requirement.
  */
-export function weighedPlan(plan: ChannelLabelPlan, ounces: number): ChannelLabelPlan {
+export function weighedPlan(plan: ChannelLabelPlan, ounces: number, letterOunces: number): ChannelLabelPlan {
   const pkg = plan.request.package;
-  if (plan.mailpiece === "letter" && ounces > defaultPackagePlanPolicy.maxLetterWeightOunces)
+  if (plan.mailpiece === "letter" && ounces > letterOunces)
     return {
       ...plan,
       service: "GroundAdvantage",
@@ -209,18 +209,19 @@ export const letterCardsReason = "too-many-units-for-letter";
 /**
  * The services a seller can choose for one package, planned as `plan` and weighing `ounces` when
  * they weighed it. An order whose buyer paid for priority keeps its service. A letter is offered
- * only when nothing but the seller's own card limit rules it out.
+ * only when nothing but the seller's own card limit rules it out: `letterOunces` is the weight limit.
  */
 export function serviceChoices(
   plan: ChannelLabelPlan,
   shippingOption: ChannelFulfillmentRecordSnapshot["shippingOption"],
+  letterOunces: number,
   ounces?: number,
 ): readonly ChannelPostageService[] {
   if (shippingOption === "priority") return [plan.service];
   const letter =
     !plan.signature &&
     !plan.request.insuranceAmount &&
-    (ounces ?? 0) <= defaultPackagePlanPolicy.maxLetterWeightOunces &&
+    (ounces ?? 0) <= letterOunces &&
     (plan.mailpiece === "letter" ||
       (plan.parcelReasons.length > 0 && plan.parcelReasons.every((reason) => reason === letterCardsReason)));
   return letter ? channelPostageServices : ["GroundAdvantage", "Priority"];
@@ -313,6 +314,25 @@ export function shipmentInputs(request: QuoteUspsLabelRequest) {
         request.labelSize ?? null,
       ]),
     )
+    .digest("hex");
+}
+
+/** One value for the sender a package's label was bought with, as its slip prints it: no phone. */
+export function senderKey(
+  recordId: string,
+  sender: Readonly<{
+    name: string;
+    line1: string;
+    line2?: string | null;
+    city: string;
+    state: string;
+    postalCode: string;
+    country: string;
+  }>,
+) {
+  const { name, line1, line2, city, state, postalCode, country } = sender;
+  return createHash("sha256")
+    .update(JSON.stringify([recordId, name, line1, line2 || null, city, state, postalCode, country]))
     .digest("hex");
 }
 

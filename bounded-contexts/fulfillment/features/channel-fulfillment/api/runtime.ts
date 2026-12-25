@@ -35,7 +35,7 @@ import {
 } from "../../shipments/read-model/postage-operation-authority";
 import { PackageShippingError } from "../domain/package-shipping";
 import { createChannelPackages } from "./packages";
-import { planWithRules } from "./package-rules";
+import { packageSources } from "./package-rules";
 import { createChannelPostage, type PostageOperations } from "./postage";
 import { createTestModeLabelFunding, type ChannelAddressPort, type ChannelLabelFunding } from "./postage-contract";
 import { buildChannelPackageProjectionHandlers, readChannelPackageStates } from "../read-model/package-projection";
@@ -86,7 +86,7 @@ export function createChannelFulfillmentRuntime(
     unfinishedBatches: (input) => unfinishedPostageBatches(pool, input),
     queue: (access, cursor, exclude) => readyQueue(pool, ports ?? {}, access, cursor, exclude),
     unshipped: (accountId) => countUnshippedChannelPackages(pool, accountId),
-    plan: (order, rules) => planWithRules(order, ports ?? {}, rules),
+    sources: () => packageSources(ports ?? {}),
     preferences: async (accountId) => (await shippingPreferences.saved(accountId))?.preferences,
     entries: (access, recordIds, includeDispatched) =>
       readChannelRecords(pool, store, access, recordIds, includeDispatched),
@@ -94,7 +94,6 @@ export function createChannelFulfillmentRuntime(
     operations: postgresPostageOperations(pool),
     provider,
     shipTo: ports?.channelShipToResolver,
-    shipFrom: ports?.storageLocationShipFromResolver,
     funding:
       (provider?.providerMode === "production" ? ports?.channelLabelFunding : undefined) ??
       createTestModeLabelFunding(provider),

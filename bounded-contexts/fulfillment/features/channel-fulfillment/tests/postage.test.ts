@@ -18,6 +18,7 @@ import {
   type PostageProviderMode,
   type UspsShipmentRefund,
 } from "@chase-sets/postage-labels";
+import { defaultPostagePolicy } from "@chase-sets/product-measures";
 import type { FulfillmentApiEnv } from "../../../api";
 import {
   channelLabelVoidDigest,
@@ -37,7 +38,7 @@ import {
   type PostageDocuments,
   type PostagePreview,
 } from "../api/postage-contract";
-import { planWithRules, type PackageRules } from "../api/package-rules";
+import { packageSources } from "../api/package-rules";
 import { createChannelPostageRoutes } from "../api/postage-route";
 import { labelSheet } from "../api/label-sheets";
 import { channelLabelPlan, combineKey, postageBatchId } from "../domain/postage";
@@ -737,18 +738,18 @@ function setup(
     funding: options.funding ?? createTestModeLabelFunding(provider.provider),
     entries,
     shipTo: options.shipTo,
-    shipFrom: async (id, account) => {
-      const location = await resolvers.storageLocationShipFromResolver(id, account);
-      return location && moved.has(id)
-        ? { ...location, ship_from_address: { ...location.ship_from_address, line1: "5 New St" } }
-        : location;
+    sources: () => {
+      const { plan, ...reads } = packageSources({
+        ...resolvers,
+        storageLocationShipFromResolver: async (id, account) => {
+          const location = await resolvers.storageLocationShipFromResolver(id, account);
+          return location && moved.has(id)
+            ? { ...location, ship_from_address: { ...location.ship_from_address, line1: "5 New St" } }
+            : location;
+        },
+      });
+      return options.combine ? { ...reads, plan } : reads;
     },
-    ...(options.combine
-      ? {
-          plan: (order: ChannelOrderFulfillmentAcceptedPayload, rules: PackageRules) =>
-            planWithRules(order, resolvers, rules),
-        }
-      : {}),
     preferences: async () => preferences,
     now: clock,
     budgetMs: options.budgetMs,
@@ -919,7 +920,7 @@ describe("seller batch postage", () => {
       ["parcel", "GroundAdvantage", 499],
     ]);
     expect(preview.totalCents).toBe(572);
-    expect(preview.packages[1]!.notes).toContain("Order order-2 is $50.00 or more, so it ships tracked.");
+    expect(preview.packages[1]!.notes).toContain("Order order-2 is worth too much for a letter, so it ships tracked.");
     const { batch } = await buyAll([letter, parcel]);
     expect(batch).toMatchObject({ boughtCount: 2, paidCents: 572, done: true });
     expect(batch.packages[1]!.trackingIdentifier).toMatch(/^9400/);
@@ -927,7 +928,12 @@ describe("seller batch postage", () => {
 
   it.each([
     ["USD 49.99", { productAmount: "49.99", currencyCode: "USD" }, "letter", null],
-    ["USD 50.00", { productAmount: "50.00", currencyCode: "USD" }, "parcel", "is $50.00 or more, so it ships tracked."],
+    [
+      "USD 50.00",
+      { productAmount: "50.00", currencyCode: "USD" },
+      "parcel",
+      "is worth too much for a letter, so it ships tracked.",
+    ],
     ["CAD 3.00", { productAmount: "3.00", currencyCode: "CAD" }, "parcel", "its value could not be verified."],
     ["USD 3.005", { productAmount: "3.005", currencyCode: "USD" }, "parcel", "its value could not be verified."],
     ["USD 3", { productAmount: "3", currencyCode: "USD" }, "letter", null],
@@ -1934,7 +1940,7 @@ describe("combined packages and batch documents", () => {
     expect(preview.packages[0]).toMatchObject({
       combined: true,
       mailpiece: "parcel",
-      notes: ["Order order-1 (with order-2) is $50.00 or more, so it ships tracked."],
+      notes: ["Order order-1 (with order-2) is worth too much for a letter, so it ships tracked."],
     });
   });
 
@@ -3101,7 +3107,7 @@ describe("weighed packages and label sheets", () => {
     expect(shippedWeights(provider).sort()).toEqual([contents, 20].sort());
   });
 
-  it("ships a letter weighed over 3.5 oz as a tracked parcel and says why", async () => {
+  it("ships a letter weighed over the letter limit as a tracked parcel and says why", async () => {
     const { accept, postage } = setup();
     const id = await accept("letter");
     const letter = (await postage.preview(actor, context, [id])) as PostagePreview;
@@ -3111,9 +3117,48 @@ describe("weighed packages and label sheets", () => {
     const heavy = (await postage.preview(actor, context, [id], [], { [id]: 3.6 })) as PostagePreview;
     expect(heavy.packages[0]).toMatchObject({ mailpiece: "parcel", service: "GroundAdvantage", labelSize: "4x6" });
     expect(heavy.packages[0]!.notes).toEqual([
-      `Order ${heavy.packages[0]!.externalOrderReference} weighs more than 3.5 oz, so it ships as a parcel.`,
+      `Order ${heavy.packages[0]!.externalOrderReference} weighs too much for a letter, so it ships as a parcel.`,
     ]);
     expect(heavy.totalCents).toBe(499);
+  });
+
+  it("holds a weighed letter to the postage policy's own limit when it is lower", async () => {
+    const { accept, postage, provider, records, resolvers } = setup({ combine: true });
+    const allow = (maxLetterWeightOunces: number) =>
+      resolvers.postagePolicyResolver.mockImplementation(async () => ({
+        ...defaultPostagePolicy,
+        maxLetterWeightOunces,
+      }));
+    const id = await accept();
+    const weigh = async (ounces: number) =>
+      (await postage.preview(actor, context, [id], [], { [id]: ounces })) as PostagePreview;
+    const reviewed = await weigh(3.2);
+    expect(reviewed.packages[0]).toMatchObject({ mailpiece: "letter", weightOunces: 3.2 });
+    const { attempt, digest } = reviewed;
+    const input = { recordIds: [id], attempt, digest, weights: { [id]: 3.2 } };
+    // The limit is never guessed while the policy cannot be read.
+    resolvers.postagePolicyResolver.mockRejectedValueOnce(new Error("down"));
+    expect(await weigh(3.2)).toEqual({ error: "sources_unavailable" });
+    // A policy that allows more never lifts the carrier's own limit.
+    allow(5);
+    expect((await weigh(3.6)).packages[0]).toMatchObject({ mailpiece: "parcel" });
+    allow(3);
+    expect((await weigh(3)).packages[0]).toMatchObject({ mailpiece: "letter", weightOunces: 3 });
+    expect((await weigh(3.2)).packages[0]).toMatchObject({
+      mailpiece: "parcel",
+      service: "GroundAdvantage",
+      serviceChoices: ["GroundAdvantage", "Priority"],
+    });
+    expect(await postage.buy(actor, context, input)).toMatchObject({ error: "rates_changed" });
+    // Lowered after the confirmation is recorded and before anything is bought.
+    allow(3.5);
+    const ready = records.getMockImplementation()!;
+    records.mockImplementationOnce(ready).mockImplementationOnce(async () => null);
+    expect(await postage.buy(actor, context, input)).toMatchObject({ waitingCount: 1 });
+    allow(3);
+    const batch = (await postage.buy(actor, context, input)) as PostageBatch;
+    expect(batch.packages).toMatchObject([{ state: "not-bought", reason: "changed" }]);
+    expect(provider.charges).toHaveLength(0);
   });
 
   it("uses a weight only for the package its order leads", async () => {
@@ -3350,7 +3395,7 @@ describe("a seller's own shipping preferences and services", () => {
       [],
       ["Order order-2 ships as a parcel because it has more cards than your letter limit."],
       ["Order order-3 ships as a parcel because it is too thick for a letter."],
-      ["Order order-4 is $50.00 or more, so it ships tracked."],
+      ["Order order-4 is worth too much for a letter, so it ships tracked."],
       ["Order order-5 ships as a parcel because the buyer chose faster shipping."],
       [
         "Order order-6 ships as a parcel because the buyer chose faster shipping.",
@@ -3478,6 +3523,11 @@ describe("a seller's own shipping preferences and services", () => {
       parcels,
     ]);
     expect(preview.packages.every((pkg) => pkg.mailpiece === "parcel" && !pkg.chosen)).toBe(true);
+    const unused = (order: string) =>
+      `We couldn't use the service you chose for order ${order}. It ships with the one shown here.`;
+    expect(preview.packages.map(({ notes }) => notes[0])).toEqual(
+      preview.packages.map(({ externalOrderReference }) => unused(externalOrderReference)),
+    );
     const ground = await review(
       flow,
       [priority, expedited, heavy],
@@ -3494,6 +3544,93 @@ describe("a seller's own shipping preferences and services", () => {
       ["Priority", true],
     ]);
     expect(ground.packages[2]).toMatchObject({ weightOunces: 4, plannedService: "GroundAdvantage" });
+    expect(ground.packages.map(({ notes }) => notes.some((note) => note.includes("couldn't use")))).toEqual([
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  it("says so when an order that shares another's package had a service of its own", async () => {
+    const flow = setup({ combine: true });
+    const [a, b] = [await flow.accept(), await flow.accept()];
+    const notes = async (services: Record<string, "First" | "Priority">) =>
+      (await review(flow, [a, b], services)).packages.map((pkg) => pkg.notes);
+    expect(await notes({ [b]: "Priority" })).toEqual([
+      ["We couldn't use the service you chose for order order-2. It ships with the one shown here."],
+    ]);
+    // Its choice is what the package ships with anyway, so there is nothing to say.
+    expect(await notes({ [b]: "First" })).toEqual([[]]);
+  });
+
+  it.each([
+    ["a package with the seller's own packing", "prefer", 1],
+    ["a package sent with a chosen service", "choose", 1],
+    ["a package the seller weighed", "weigh", 1],
+    ["a package that combines orders", "combine", 2],
+  ] as const)("still names the sender of %s after its measures and policy change", async (_name, how, orders) => {
+    const flow = setup({ combine: true });
+    const ids: string[] = [];
+    for (let index = 0; index < orders; index++) ids.push(await flow.accept());
+    if (how === "prefer") flow.prefer(preferred);
+    // Weighed over the limit of the day, so its label is a parcel's whatever the limit is later.
+    if (how === "weigh")
+      flow.resolvers.postagePolicyResolver.mockImplementation(async () => ({
+        ...defaultPostagePolicy,
+        maxLetterWeightOunces: 3,
+      }));
+    const services = how === "choose" ? { [ids[0]!]: "Priority" as const } : {};
+    const weights = how === "weigh" ? { [ids[0]!]: 3.2 } : {};
+    const { attempt, digest } = await review(flow, ids, services, weights);
+    const input = { recordIds: ids, attempt, digest, services, weights };
+    expect(await flow.postage.buy(actor, context, input)).toMatchObject({ packageCount: 1, boughtCount: 1 });
+    flow.resolvers.postagePolicyResolver.mockImplementation(async () => ({
+      ...defaultPostagePolicy,
+      maxLetterWeightOunces: 1,
+      letterEnvelopeWeightOunces: 0.9,
+      parcelPackagingWeightOunces: 7,
+    }));
+    flow.resolvers.productMeasureResolver.mockRejectedValue(new Error("down"));
+    const sender = async () =>
+      ((await flow.postage.documents(actor, context, attempt)) as PostageDocuments).packages[0]!.shipFrom;
+    expect(await sender()).toMatchObject({ name: "Synthetic Seller", line1: "2 Test St" });
+    // The label was bought from the address its orders arrived with; a later one is never named.
+    flow.moved.add("loc_1");
+    expect(await sender()).toMatchObject({ line1: "2 Test St" });
+  });
+
+  it("names no sender when neither the current nor the recorded address is the label's", async () => {
+    const flow = setup({ combine: true });
+    const id = await flow.accept();
+    flow.prefer(preferred);
+    flow.moved.add("loc_1");
+    const { preview } = await flow.buyAll([id]);
+    const sender = async () =>
+      ((await flow.postage.documents(actor, context, preview.attempt)) as PostageDocuments).packages[0]!.shipFrom;
+    expect(await sender()).toMatchObject({ line1: "5 New St" });
+    flow.moved.clear();
+    expect(await sender()).toBeNull();
+  });
+
+  it("reads the policy and each stock location once per review, however many orders it holds", async () => {
+    const flow = setup({ combine: true });
+    const ids: string[] = [];
+    for (let index = 0; index < 12; index++)
+      ids.push(
+        await flow.accept("letter", {
+          storageLocationId: index % 2 ? "loc_2" : "loc_1",
+          shipTo: { ...fixture.shipTo, line1: `${index} Main St` },
+        }),
+      );
+    flow.prefer(preferred);
+    const { postagePolicyResolver: policy, storageLocationShipFromResolver: location } = flow.resolvers;
+    policy.mockClear();
+    location.mockClear();
+    const { input } = await flow.confirm(ids);
+    expect([policy.mock.calls.length, location.mock.calls.length]).toEqual([1, 2]);
+    // Buying reviews once more, then plans all its purchases with one read of each.
+    expect(await flow.postage.buy(actor, context, input)).toMatchObject({ boughtCount: 12 });
+    expect([policy.mock.calls.length, location.mock.calls.length]).toEqual([3, 6]);
   });
 
   it("takes services through the routes, and only ones it sells", async () => {

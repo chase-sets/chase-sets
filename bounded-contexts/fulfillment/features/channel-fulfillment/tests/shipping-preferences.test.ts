@@ -6,7 +6,13 @@ import type { FulfillmentApiEnv } from "../../../api";
 import { createChannelShippingPreferencesMcpHandlers } from "../api/mcp";
 import { createChannelShippingPreferences, type ChannelShippingPreferencesView } from "../api/shipping-preferences";
 import { createChannelShippingPreferencesRoutes } from "../api/shipping-preferences-route";
-import { parseShippingPreferences, preferredPolicy, shippingLimits } from "../domain/shipping-preferences";
+import {
+  overLimit,
+  parseShippingPreferences,
+  preferredPolicy,
+  shippingLimits,
+  standardShippingPreferences,
+} from "../domain/shipping-preferences";
 
 const mine = {
   maxLetterCards: 15,
@@ -191,5 +197,60 @@ describe("channel shipping preferences", () => {
     // Limits follow the active policy, and its own standard is always allowed.
     expect(shippingLimits({ ...defaultPostagePolicy, maxLetterThicknessInches: 0.1 }).maxLetterCards).toBe(8);
     expect(shippingLimits({ ...defaultPostagePolicy, maxLetterUnits: 30 }).maxLetterCards).toBe(30);
+  });
+
+  it("never lets a policy raise the carrier's letter weight, and follows it when it is lower", () => {
+    const weight = (maxLetterWeightOunces: number) => {
+      const policy = { ...defaultPostagePolicy, maxLetterWeightOunces };
+      return [shippingLimits(policy).letterWeightOunces, preferredPolicy(policy, mine).maxLetterWeightOunces];
+    };
+    expect(weight(3)).toEqual([3, 3]);
+    expect(weight(5)).toEqual([3.5, 3.5]);
+  });
+
+  it.each([
+    [50, 50],
+    [500, 50],
+    [40, 40.01],
+    [19.99, 20],
+  ])("names the first value that ships tracked when the policy lets letters hold %d dollars", (allowed, first) => {
+    const policy = { ...defaultPostagePolicy, maxLetterDeclaredValueAmount: allowed };
+    expect(shippingLimits(policy).trackedFromAmount).toBe(first);
+  });
+
+  it("offers standard settings a seller can save, whatever the policy's own weights are", async () => {
+    const policy = {
+      ...defaultPostagePolicy,
+      maxLetterUnits: 8.5,
+      letterEnvelopeWeightOunces: 0.45,
+      parcelPackagingWeightOunces: 32.01,
+    };
+    const standard = standardShippingPreferences(policy);
+    expect(standard).toEqual({
+      maxLetterCards: 8,
+      envelopeWeightOunces: 0.5,
+      parcelPackingWeightOunces: 32.1,
+      expeditedService: "Priority",
+    });
+    expect(overLimit(standard, shippingLimits(policy))).toBeNull();
+    const { as } = setup(async () => policy);
+    expect((await as().put({ version: 0, preferences: standard })).status).toBe(200);
+  });
+
+  it("still reads what a later version saved with a field this one does not know", async () => {
+    const { store, services, as } = setup();
+    const append = (preferences: object) =>
+      store.appendToStream({
+        streamId: "fulfillment.channel-shipping-preferences-acc_seller",
+        expectedVersion: "any",
+        context: { tenantId: "tnt_1", audit: { performedByUserId: "usr_1", forAccountId: "acc_seller" } } as never,
+        events: [{ eventType: "fulfillment.channel-shipping-preferences.set", payload: { preferences } }],
+      });
+    await append({ ...mine, mailFlats: true });
+    expect((await services.saved("acc_seller"))?.preferences).toEqual(mine);
+    expect(await (await as().get()).json()).toMatchObject({ saved: true, preferences: mine });
+    // A field it does know is still checked: a value it cannot use is never guessed.
+    await append({ ...mine, maxLetterCards: "many" });
+    await expect(services.saved("acc_seller")).rejects.toThrow("cannot be read");
   });
 });

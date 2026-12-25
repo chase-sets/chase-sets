@@ -1,4 +1,4 @@
-import type { PostagePolicy } from "@chase-sets/product-measures";
+import { defaultPackagePlanPolicy, type PostagePolicy } from "@chase-sets/product-measures";
 import type { ChannelPostageService } from "./postage";
 
 /** The USPS services a seller can send expedited orders with. */
@@ -28,7 +28,7 @@ export type ChannelShippingLimits = Readonly<{
   parcelPackingWeightOunces: WeightRange;
   letterWeightOunces: number;
   letterThicknessInches: number;
-  /** An order of this product value or more, in US dollars, always ships tracked. */
+  /** The lowest product value, in US dollars, that always ships tracked. */
   trackedFromAmount: number;
   signatureFromAmount: number | null;
   insuranceFromAmount: number | null;
@@ -44,35 +44,47 @@ const minPackingOunces = 0.1;
 const maxParcelPackingOunces = 32;
 
 const tenths = (value: number) => Math.round(value * 10) / 10;
+/** A policy's weight as a scale reads it, rounded up so a package is never said to weigh less. */
+const packingWeight = (value: number) => Math.max(minPackingOunces, Math.ceil(value * 10 - 1e-6) / 10);
 
+/** The most a letter may weigh, in ounces: the carrier's limit, or the active policy's when lower. */
+export function letterWeightLimit(policy?: Pick<PostagePolicy, "maxLetterWeightOunces">) {
+  const carrier = defaultPackagePlanPolicy.maxLetterWeightOunces;
+  return policy ? Math.min(carrier, policy.maxLetterWeightOunces) : carrier;
+}
+
+/** The active policy's own packing, as a set a seller could save: whole cards, tenths of an ounce. */
 export function standardShippingPreferences(policy: PostagePolicy): ChannelShippingPreferences {
   return {
-    maxLetterCards: policy.maxLetterUnits,
-    envelopeWeightOunces: policy.letterEnvelopeWeightOunces,
-    parcelPackingWeightOunces: policy.parcelPackagingWeightOunces,
+    maxLetterCards: Math.max(1, Math.floor(policy.maxLetterUnits)),
+    envelopeWeightOunces: packingWeight(policy.letterEnvelopeWeightOunces),
+    parcelPackingWeightOunces: packingWeight(policy.parcelPackagingWeightOunces),
     expeditedService: "Priority",
   };
 }
 
 export function shippingLimits(policy: PostagePolicy): ChannelShippingLimits {
+  const standard = standardShippingPreferences(policy);
+  const letterWeightOunces = letterWeightLimit(policy);
+  // The policy ships tracked only above its own limit, so the first such value is a cent more.
+  const overPolicyLimit = (Math.floor(policy.maxLetterDeclaredValueAmount * 100 + 1e-6) + 1) / 100;
   return {
     // More cards than fit the thickness limit never ship as a letter, so none can be asked for.
     maxLetterCards: Math.max(
-      1,
-      policy.maxLetterUnits,
+      standard.maxLetterCards,
       Math.floor(policy.maxLetterThicknessInches / cardThicknessInches),
     ),
     envelopeWeightOunces: {
       min: minPackingOunces,
-      max: Math.max(policy.letterEnvelopeWeightOunces, tenths(policy.maxLetterWeightOunces - envelopeRoomOunces)),
+      max: Math.max(standard.envelopeWeightOunces, tenths(letterWeightOunces - envelopeRoomOunces)),
     },
     parcelPackingWeightOunces: {
       min: minPackingOunces,
-      max: Math.max(policy.parcelPackagingWeightOunces, maxParcelPackingOunces),
+      max: Math.max(standard.parcelPackingWeightOunces, maxParcelPackingOunces),
     },
-    letterWeightOunces: policy.maxLetterWeightOunces,
+    letterWeightOunces,
     letterThicknessInches: policy.maxLetterThicknessInches,
-    trackedFromAmount: Math.min(policy.maxLetterDeclaredValueAmount, letterValueLimit),
+    trackedFromAmount: Math.min(overPolicyLimit, letterValueLimit),
     signatureFromAmount: policy.signatureRequiredDeclaredValueAmount,
     insuranceFromAmount: policy.insuranceRequiredDeclaredValueAmount,
   };
@@ -109,6 +121,18 @@ export function parseShippingPreferences(input: unknown): ChannelShippingPrefere
   };
 }
 
+/**
+ * The preferences a saved event holds, or null when they cannot be read. A field this version does
+ * not know, saved by a later one, is left out, so rolling back never stops a seller's postage.
+ */
+export function storedShippingPreferences(input: unknown): ChannelShippingPreferences | null {
+  if (!input || typeof input !== "object") return null;
+  const value = input as Record<string, unknown>;
+  return parseShippingPreferences(
+    Object.fromEntries(fields.filter((field) => field in value).map((field) => [field, value[field]])),
+  );
+}
+
 /** The first preference the limits do not allow, or null when every one is allowed. */
 export function overLimit(
   preferences: ChannelShippingPreferences,
@@ -126,8 +150,8 @@ export function samePreferences(left: ChannelShippingPreferences, right: Channel
 
 /**
  * The postage policy a package is planned with: the seller's packing replaces the policy's own, and
- * every carrier and value rule stays the policy's. `letterCards` stands in for the seller's limit
- * when they chose one package's service themselves.
+ * every carrier and value rule stays the policy's, with no letter over the carrier's own weight limit.
+ * `letterCards` stands in for the seller's limit when they chose one package's service themselves.
  */
 export function preferredPolicy(
   policy: PostagePolicy,
@@ -136,6 +160,7 @@ export function preferredPolicy(
 ): PostagePolicy {
   return {
     ...policy,
+    maxLetterWeightOunces: letterWeightLimit(policy),
     ...(preferences
       ? {
           maxLetterUnits: preferences.maxLetterCards,

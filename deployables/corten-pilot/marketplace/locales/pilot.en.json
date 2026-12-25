@@ -1572,6 +1572,7 @@
     "weight_contents": "Blank uses {weight} oz, what its contents weigh.",
     "weigh_update": "Update total",
     "weight_invalid": "Enter each weight in ounces, like 3.4, up to 1120. Leave a weight blank to use what its contents weigh.",
+    "service_invalid": "We couldn't read one of the services you chose. Choose your orders and review the labels again.",
     "service_line": "{service}: {count} for {total}",
     "first": "First-Class letter",
     "ground": "Ground Advantage parcel",

@@ -32586,7 +32586,9 @@ async fn buying_labels_lets_a_seller_choose_one_packages_service_and_see_its_pri
     for wrong in [format!("{b}:Express"), "first:Priority".to_owned(), b.clone()] {
         let before = pilot.stand.calls.lock().unwrap().iter().filter(|call| call.path.ends_with("/preview")).count();
         let (_, _, bad) = pilot.send(post(uri, "shipper", &format!("{selected}&service={wrong}"), false)).await;
-        assert!(text(&bad).contains("Select at least one ready order."), "{wrong}: {bad}");
+        let shown = text(&bad);
+        assert!(shown.contains("We couldn't read one of the services you chose."), "{wrong}: {shown}");
+        assert!(!shown.contains("Select at least one ready order."), "{wrong}: {shown}");
         let after = pilot.stand.calls.lock().unwrap().iter().filter(|call| call.path.ends_with("/preview")).count();
         assert_eq!(before, after, "{wrong} is never sent");
     }
