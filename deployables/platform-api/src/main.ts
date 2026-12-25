@@ -123,8 +123,8 @@ if (pendingRegistrationLockRefusal) {
     reason: pendingRegistrationLockRefusal,
   });
 }
-// Every step before listening runs inside this boundary: a failure ends the pools before it propagates.
-await runPlatformApiStartup(runtimePools, async () => {
+// Every step until the server listens runs inside this boundary: a failure ends the pools before it propagates.
+await runPlatformApiStartup(runtimePools, logger, async () => {
   await bootstrapPlatformControlPlane(pools.control);
   const runtimeLifecycle = createRuntimeLifecycleRegistry();
   const controlPlane = createPostgresPlatformControlPlane(pools.control, {
@@ -853,7 +853,7 @@ await runPlatformApiStartup(runtimePools, async () => {
     void maintainer.maintain();
   }
 
-  startGracefulHttpServer({
+  const server = startGracefulHttpServer({
     name: "platform-api",
     port: config.port,
     serve,
@@ -890,6 +890,7 @@ await runPlatformApiStartup(runtimePools, async () => {
       async () => observability.shutdown(),
     ],
   });
+  await server.listening;
 });
 
 async function createPlatformRealtimeStreamLimiter(): Promise<

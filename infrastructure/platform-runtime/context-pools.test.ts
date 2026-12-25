@@ -263,7 +263,51 @@ describe("context pools", () => {
       }),
     ).toThrow("Missing database URL for context 'catalog'. Set DATABASE_URL_CATALOG or DATABASE_URL.");
   });
+
+  it("waits for every pool to close before it reports the one that failed", async () => {
+    const failure = new Error("synthetic close failure");
+    let settleSlow!: () => void;
+    const auth = fakePool(async () => {
+      throw failure;
+    });
+    const catalog = fakePool(() => new Promise<void>((resolve) => (settleSlow = resolve)));
+    const settled = vi.fn();
+    const closing = closeContextPools({ auth, identity: auth, catalog, contextWaiters: { auth, catalog } });
+    closing.catch(settled);
+
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(catalog.end).toHaveBeenCalledTimes(1);
+    expect(settled).not.toHaveBeenCalled();
+    settleSlow();
+
+    await expect(closing).rejects.toBe(failure);
+    expect(auth.end).toHaveBeenCalledTimes(1);
+    expect(catalog.end).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes the other pools when one throws, and reports every failure", async () => {
+    const thrown = new Error("synthetic throw");
+    const rejected = new Error("synthetic rejection");
+    const auth = fakePool(() => {
+      throw thrown;
+    });
+    const catalog = fakePool(async () => {
+      throw rejected;
+    });
+    const payments = fakePool(async () => undefined);
+
+    // The log keeps an error's message only, so the message names each failure.
+    await expect(closeContextPools({ auth, catalog, payments })).rejects.toMatchObject({
+      errors: [thrown, rejected],
+      message: "2 database pools failed to close: synthetic throw; synthetic rejection",
+    });
+    expect(payments.end).toHaveBeenCalledTimes(1);
+  });
 });
+
+function fakePool(end: () => Promise<void>) {
+  return { query: vi.fn(), connect: vi.fn(), end: vi.fn(end) };
+}
 
 function createFakeClient(): EventEmitter & { query: ReturnType<typeof vi.fn> } {
   const client = new EventEmitter() as EventEmitter & { query: ReturnType<typeof vi.fn> };
