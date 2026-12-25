@@ -2110,10 +2110,11 @@ export const mcpToolCatalog = [
         },
         providerEvents: {
           type: "array",
-          description: "Provider tracking events.",
+          description: "Carrier scans for a purchase, or postage provider events for a sale.",
           items: {
             type: "object",
-            description: "Postage provider event.",
+            description:
+              "For a purchase, only status, status_detail (the carrier's status text) and occurred_at. A sale also has the provider's details.",
             additionalProperties: true,
             properties: {},
           },
