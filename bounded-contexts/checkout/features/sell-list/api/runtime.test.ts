@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { buildTransportEvent, createInMemoryEventStore } from "@chase-sets/event-core/test-support";
-import type { EventStore } from "@chase-sets/event-core/event-store";
+import { createEventStoreError, type EventStore } from "@chase-sets/event-core/event-store";
 import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import type {
@@ -20,6 +20,7 @@ import type { SellListSellerConfirmationEvidence } from "../domain/domain";
 import { listSellListReadinessLines, type CheckoutSellListLineRow } from "../read-model/queries";
 import { createCheckoutSellListRuntime } from "./runtime";
 import { SellListPreparationRefusedError } from "./handoff-contracts";
+import { CheckoutDomainError } from "../../../support/runtime-support/common";
 import { buildCheckoutMarketplaceSellerOptionsProjectionHandlers } from "../../cart/integrations/marketplace/marketplace-projection";
 import * as checkoutRequest from "../../../support/request-support/api-client";
 import * as marketplaceRequest from "@chase-sets/marketplace/server";
@@ -2256,6 +2257,25 @@ describe("durable API-owned review plans", () => {
     expect(
       f.memory.allEvents.filter((event) => event.eventType === "checkout.sell-list.handoff-prepared"),
     ).toHaveLength(1);
+  });
+  it("says a Sell List is too long when its preparation does not fit in one event", async () => {
+    const f = checkoutOwnerRuntimeFixture();
+    await seedSellListAggregate(f.services, [fixtureLine], f.memory.allEvents);
+    const services = createCheckoutSellListRuntime({
+      ...f.deps,
+      eventStore: {
+        ...f.deps.eventStore,
+        appendToStreams: async () => {
+          throw createEventStoreError("payload_too_large", "Event payload is 70000 bytes.");
+        },
+      },
+    });
+    const refusal = await prepareSellerConfirmation(services, "slc_too_long", context).catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(CheckoutDomainError);
+    expect(refusal).toMatchObject({
+      code: "validation_failed",
+      message: "This Sell List is too long to check out at once. Remove some lines and try again.",
+    });
   });
   it("prepares, confirms and retries a line stored with 7 units of an Offer for 3", async () => {
     const f = checkoutOwnerRuntimeFixture();
