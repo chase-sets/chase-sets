@@ -15249,6 +15249,15 @@
               "artifact": null
             },
             {
+              "id": null,
+              "name": "Configure production marker recovery context",
+              "uses": "./.github/actions/production-marker-recovery-context",
+              "run": false,
+              "if": "env.SHOULD_DEPLOY != 'false'",
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
               "id": "production_restore_point",
               "name": "Create production database restore point",
               "uses": null,
@@ -15266,15 +15275,6 @@
             },
             {
               "id": null,
-              "name": "Configure production marker recovery context",
-              "uses": "./.github/actions/production-marker-recovery-context",
-              "run": false,
-              "if": "env.SHOULD_DEPLOY != 'false'",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
               "name": "Install Argo Rollouts kubectl plugin for production",
               "uses": null,
               "run": true,
@@ -15288,6 +15288,15 @@
               "uses": null,
               "run": true,
               "if": "env.SHOULD_DEPLOY != 'false'",
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Renew registry login for retry marker reconcile",
+              "uses": null,
+              "run": true,
+              "if": "env.SHOULD_DEPLOY != 'false' && env.PRODUCTION_MARKER_RETRY_ATTEMPT == 'true'",
               "outputReferences": [],
               "artifact": null
             },
