@@ -409,6 +409,16 @@ async function seller(width, theme, js, forcedColors = "none") {
   await visit(page, imports + "/imb_held");
   await expect(page.locator('form[action$="/commit"]')).toHaveCount(0);
   await expect(page.getByText(/ready to import\./)).toHaveCount(0);
+  // A matched item's name, printing and options, and the seller's own text, fit the row and the drawer.
+  await visit(page, imports + "/imb_names");
+  const named = page.locator("tbody tr").first();
+  await expect(named).toContainText("In your import: Charizard 4/102");
+  await named.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  if (js) await capture(page, "import-names", theme);
+  await visit(page, imports + "/imb_names?resolveRowId=row_6");
+  await expect(drawer).toContainText("Base Set");
+  assert.ok(await drawer.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "named row overflow");
+  if (js) await capture(page, "import-names-fix", theme);
   await visit(page, imports + "/imb_done");
   await expect(page.getByRole("link", { name: "See draft listings" })).toHaveAttribute(
     "href",

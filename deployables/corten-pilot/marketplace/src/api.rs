@@ -9994,6 +9994,16 @@ pub struct ImportRow {
     pub product_id: Option<String>,
     /// The options the row named, as the API takes them.
     pub selected_options: Vec<Selected>,
+    /// The matched item's name. None until the row is matched and Inventory has the item.
+    pub item_title: Option<String>,
+    /// Its language: an English and a Japanese printing can share a title.
+    pub item_language_code: Option<String>,
+    pub item_subtitle: Option<String>,
+    /// Its printing, such as Reverse Foil: two printings of a card share a title.
+    pub card_variant: Option<String>,
+    /// The chosen options in words, such as a condition or a grade.
+    pub product_summary: Option<String>,
+    pub seller_sku: Option<String>,
     pub storage_location_id: Option<String>,
     pub listing_price_amount: Option<String>,
     pub listing_price_currency_code: Option<String>,
