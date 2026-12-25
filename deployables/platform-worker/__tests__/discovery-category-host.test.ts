@@ -4037,12 +4037,13 @@ describe("platform-worker category host wiring", () => {
     expect(source.match(/\.pass_unconfirmed["`],\.\.\.failure,?\}\)/gu)).toHaveLength(4);
   });
 
-  it("counts the passes of TypeScript and native groups for the stalled-projection alert", () => {
+  it("publishes the passes and blocked streams of TypeScript and native groups for their alerts", () => {
     const source = mainSource.replace(/\s+/gu, "");
     expect(source).toContain("recordProjectionPass=trackProjectionPasses(runtime.projectionGroups);");
     expect(source).toContain("observer:observeProjectionPasses(createWorkerObserver(");
     expect(source).toContain('onPass:(step:"completed"|"failed")=>recordProjectionPass(runnerName,step)');
-    // Each of the four pumps takes onPass from here.
+    expect(source).toContain("onStatus:recordProjectionStatus,");
+    // Each of the four pumps takes onPass and onStatus from here.
     expect(source.match(/\.\.\.dispatchRecovery\(/gu)).toHaveLength(4);
   });
 

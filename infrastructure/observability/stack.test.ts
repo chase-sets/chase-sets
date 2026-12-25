@@ -11,6 +11,11 @@ import {
   MeterProvider,
   PeriodicExportingMetricReader,
 } from "@opentelemetry/sdk-metrics";
+import {
+  ProjectionDispatchRecoveryRequiredError,
+  ProjectionRebuildBlockedError,
+  startProjectionDispatchPump,
+} from "../platform-runtime/worker";
 import { recordProjectionStatus, trackProjectionPasses } from "./index";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
@@ -220,6 +225,7 @@ describe("durable projection stream alert proof", () => {
     const callers = readRepoFile("deployables/platform-worker/src/main.ts");
     expect(callers).toContain("createWorkerObserver(logger, workerKind, undefined, recordProjectionStatus)");
     expect(callers).toContain("createWorkerObserver(logger, workerKind, group.name, recordProjectionStatus)");
+    expect(callers).toContain("onStatus: recordProjectionStatus");
   });
 
   it("evaluates real published samples with Prometheus against the checked-in expression and window", async () => {
@@ -299,6 +305,100 @@ describe("durable projection stream alert proof", () => {
               : [],
         })),
       ),
+    });
+    expect(output).toContain("SUCCESS");
+  });
+
+  it("fires for a natively hosted group with a blocked stream, through the real pump", async () => {
+    const { rule, interval, expression } = durableAlertWiring(ruleSource(), contactSource());
+    type Pump = Parameters<typeof startProjectionDispatchPump>[0];
+    type Status = ConstructorParameters<typeof ProjectionRebuildBlockedError>[0];
+    const minute = () => Date.now() / 60_000;
+    const untilRetried = () => (minute() < 5.5 ? 1 : 0);
+    // The blocked streams each read finds, how long a pass takes, and the minutes in which the alert must fire.
+    const cases: Record<
+      string,
+      Readonly<{ fires?: readonly [number, number]; blocked: () => number; passMs?: () => number; held?: boolean }>
+    > = {
+      healthy: { blocked: () => 0 },
+      "blocked-and-idle": { fires: [2, 12], blocked: () => 1 },
+      "blocked-with-long-passes": { fires: [5, 12], blocked: () => 1, passMs: () => 150_000 },
+      "retried-by-an-operator": { fires: [2, 5], blocked: untilRetried },
+      "rebuild-held-open": { fires: [2, 12], blocked: () => 1, held: true },
+      "rebuild-held-open-then-retried": { fires: [2, 5], blocked: untilRetried, held: true },
+      // Counts nobody has read again for five minutes are not repeated.
+      "no-longer-read": { fires: [2, 6], blocked: () => 1, passMs: () => (minute() === 0 ? 0 : 3_600_000) },
+    };
+    vi.useFakeTimers({ now: 0 });
+    vi.stubEnv("DEPLOYMENT_ENVIRONMENT", "production");
+    const exporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
+    const provider = new MeterProvider({
+      readers: [new PeriodicExportingMetricReader({ exporter, exportIntervalMillis: 3_600_000 })],
+    });
+    metrics.disable();
+    metrics.setGlobalMeterProvider(provider);
+    const series = new Map<string, (number | string)[]>();
+    const pumps = Object.entries(cases).map(([projectionName, control]) => {
+      const status = () =>
+        ({
+          targetContextName: "native",
+          projectionName,
+          blockedStreamCount: control.blocked(),
+          poisonEventCount: 0,
+          subscriptions: [],
+        }) as unknown as Status;
+      const dispatch = {
+        group: { subscriptionRunners: [] },
+        pass: async ({ signal }: { signal: AbortSignal }) => {
+          const ms = control.passMs?.() ?? 0;
+          if (ms > 0)
+            await new Promise<void>((resolve) => {
+              setTimeout(resolve, ms);
+              signal.addEventListener("abort", () => resolve());
+            });
+          if (control.held && control.blocked() > 0) throw new ProjectionDispatchRecoveryRequiredError();
+          const read = { snapshot: status() };
+          return { kind: "satisfied", before: read, after: read, processed: 0 };
+        },
+        stop: async () => true,
+      } as unknown as Pump["dispatch"];
+      return startProjectionDispatchPump({
+        dispatch,
+        workSignalStore: {} as Pump["workSignalStore"],
+        pollIntervalMs: 1_000,
+        onFailure: () => {},
+        recover: async () => {
+          throw new ProjectionRebuildBlockedError(status());
+        },
+        onStatus: recordProjectionStatus,
+        now: () => Date.now(),
+      });
+    });
+    try {
+      for (let at = 0; at <= 12; at += 1) {
+        await vi.advanceTimersByTimeAsync(at === 0 ? 0 : 60_000);
+        // The exporter answers from a timer.
+        await Promise.all([provider.forceFlush(), vi.advanceTimersByTimeAsync(1)]);
+        addExportedSamples(series, exporter, at);
+      }
+    } finally {
+      for (const pump of pumps) await pump.stop();
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+      await provider.shutdown();
+      metrics.disable();
+    }
+    const output = testRuleWithPrometheus({ rule, interval, expression }, series, {
+      alert_rule_test: Array.from({ length: 13 }, (_, at) => ({
+        eval_time: `${at}m`,
+        alertname: rule.uid,
+        exp_alerts: Object.entries(cases)
+          .filter(([, { fires }]) => fires && at >= fires[0] && at <= fires[1])
+          .map(([projection]) => ({
+            exp_labels: { ...rule.labels, environment: "production", target_context: "native", projection },
+            exp_annotations: {},
+          })),
+      })),
     });
     expect(output).toContain("SUCCESS");
   });

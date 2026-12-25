@@ -578,6 +578,8 @@ export class ProjectionRebuildBlockedError extends Error {
   }
 }
 
+const RECOVERY_READ_LIMIT_MS = 30_000;
+
 /**
  * Recovers a natively hosted group on its host: repeats leased reset-and-replay
  * steps until the host reports the group current or its rebuild completed, and
@@ -619,6 +621,24 @@ export function createNativeProjectionDispatchRecovery(
     request: RecoveryRequest = "recover",
     progress: RecoveryProgress = { started: false },
   ): Promise<boolean> => dispatch.exclusive(() => recover(signal, request, progress));
+  // The steps have their own time limit; a status read around them that hangs fails the recovery.
+  async function readInTime<T>(signal: AbortSignal, read: () => Promise<T>): Promise<T> {
+    const limit = deadlineSignal(RECOVERY_READ_LIMIT_MS);
+    try {
+      return await raceAbort(
+        dispatch.track(read),
+        AbortSignal.any([signal, limit.signal]),
+        () =>
+          new Error(
+            signal.aborted
+              ? "Native projection group recovery stopped."
+              : "Native projection group recovery could not read the group's status in time.",
+          ),
+      );
+    } finally {
+      limit.clear();
+    }
+  }
   async function clearReadiness() {
     try {
       await store?.clearCheckpointReadiness({
@@ -631,8 +651,7 @@ export function createNativeProjectionDispatchRecovery(
   async function recover(signal: AbortSignal, request: RecoveryRequest, progress: RecoveryProgress) {
     // The source heads before the first step, which a finished replay has reached. Read here
     // because an operator's rebuild can be this worker's first read of the group.
-    for (const runner of group.subscriptionRunners)
-      await raceAbort(runner.refreshStatus(), signal, () => new Error("Native projection group recovery stopped."));
+    for (const runner of group.subscriptionRunners) await readInTime(signal, () => runner.refreshStatus());
     const heads = group.getStatus().subscriptions.map((status) => BigInt(status.sourceHeadGlobalPosition));
     let resets = 0;
     let cleared = false;
@@ -664,9 +683,9 @@ export function createNativeProjectionDispatchRecovery(
   // while completing the rebuild, it could not have completed; a fault that stops new facts
   // from applying leaves the group behind its heads, so the next call fails.
   async function throwIfBlocked(signal: AbortSignal, heads: readonly bigint[], cleared: boolean): Promise<void> {
-    const revision = await group.refreshStatus({ captureRevisionSyncToken: true });
+    const revision = await readInTime(signal, () => group.refreshStatus({ captureRevisionSyncToken: true }));
     // After the revision, so that a reset in between shows as positions behind the heads.
-    for (const runner of group.subscriptionRunners) await runner.refreshStatus();
+    for (const runner of group.subscriptionRunners) await readInTime(signal, () => runner.refreshStatus());
     if (signal.aborted) throw new Error("Native projection group recovery stopped.");
     const token = revision.revisionSyncToken;
     const status = group.getStatus();
@@ -696,8 +715,8 @@ export function createNativeProjectionDispatchRecovery(
   // The dispatcher's own health read, still inside exclusive(): a group the host
   // reports recovered must no longer need recovery before passes resume.
   async function settled(signal: AbortSignal): Promise<true> {
-    const revision = await group.refreshStatus({ captureRevisionSyncToken: true });
-    for (const runner of group.subscriptionRunners) await runner.refreshStatus();
+    const revision = await readInTime(signal, () => group.refreshStatus({ captureRevisionSyncToken: true }));
+    for (const runner of group.subscriptionRunners) await readInTime(signal, () => runner.refreshStatus());
     if (signal.aborted) throw new Error("Native projection group recovery stopped.");
     const token = revision.revisionSyncToken;
     const status = group.getStatus();
@@ -760,6 +779,11 @@ export function createNativeProjectionDispatchRetry(
 const IDLE_PASS_INTERVAL_MS = 5_000;
 // A head read that takes longer leaves the poll to a pass, which has its own time limit.
 const IDLE_HEAD_READ_LIMIT_MS = 5_000;
+// The blocked-stream alert ignores counts observed over 120 s ago, but a pass can wait 75 s
+// for the host and then run for 75 s, behind another one. So the last counts read are
+// repeated meanwhile, though not by a pump that has read none for this long.
+const STATUS_REPEAT_INTERVAL_MS = 30_000;
+const STATUS_REPEAT_LIMIT_MS = 300_000;
 
 // This pump owns no lease: the socket host acquires and releases the group. A
 // group that needs recovery is handed to `recover`, which the worker wires to the
@@ -779,6 +803,8 @@ export function startProjectionDispatchPump(
     onRecovery?: (outcome: NativeRecoveryOutcome, error?: unknown) => void;
     /** A pass or recovery completed or failed, for the stalled-projection alert; contention is neither. */
     onPass?: (step: "completed" | "failed") => void;
+    /** The group's status as last read here, for the blocked-stream alert; repeated while a pass takes long. */
+    onStatus?: (status: ContextProjectionGroupStatus) => void;
     /** Spreads the idle passes of groups that went quiet together; defaults to Math.random. */
     random?: () => number;
     /** Monotonic milliseconds; defaults to performance.now(). */
@@ -826,6 +852,21 @@ export function startProjectionDispatchPump(
       // Telemetry must not stop the pump.
     }
   }
+  let observed: Readonly<{ status: ContextProjectionGroupStatus; until: number }> | undefined;
+  function repeatStatus() {
+    if (!observed || clock() >= observed.until) return;
+    try {
+      options.onStatus?.(observed.status);
+    } catch {
+      // Telemetry must not stop the pump.
+    }
+  }
+  function observe(status: ContextProjectionGroupStatus) {
+    observed = { status, until: clock() + STATUS_REPEAT_LIMIT_MS };
+    repeatStatus();
+  }
+  const repeating = setInterval(repeatStatus, STATUS_REPEAT_INTERVAL_MS);
+  repeating.unref?.();
   function schedule(delay: number) {
     timer = setTimeout(() => {
       current = tick();
@@ -845,6 +886,8 @@ export function startProjectionDispatchPump(
       const result = await options.dispatch.pass({ signal: controller.signal });
       passed = true;
       if (controller.signal.aborted) return;
+      // Even a satisfied or contended pass read the group's status.
+      observe(result.after.snapshot);
       if (result.kind !== "contended") report("completed");
       if (blocked && result.kind !== "contended") {
         // The rebuild completed on another worker, so no recovery here reported it.
@@ -896,7 +939,10 @@ export function startProjectionDispatchPump(
         if (!still) options.onRecovery?.(outcome, cause);
         if (blocked) {
           failures = 0;
-          if (cause instanceof ProjectionRebuildBlockedError) restAt(cause.status);
+          if (cause instanceof ProjectionRebuildBlockedError) {
+            observe(cause.status);
+            restAt(cause.status);
+          }
         } else if (outcome === "recovered") {
           failures = 0;
           delay = 1;
@@ -920,6 +966,7 @@ export function startProjectionDispatchPump(
     stop: async () => {
       controller.abort();
       clearTimeout(timer);
+      clearInterval(repeating);
       const drained = await options.dispatch.stop();
       await current;
       return drained;

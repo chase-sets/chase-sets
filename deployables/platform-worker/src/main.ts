@@ -786,6 +786,7 @@ const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch
   const runnerName = createProjectionGroupRunnerName(dispatch.group);
   return {
     onPass: (step: "completed" | "failed") => recordProjectionPass(runnerName, step),
+    onStatus: recordProjectionStatus,
     recover: nativeDispatchRecovery(dispatch),
     onRecovery: (outcome: NativeRecoveryOutcome, cause?: unknown) => {
       nativeRecoveryHealth.recordRecovery(host, outcome);
