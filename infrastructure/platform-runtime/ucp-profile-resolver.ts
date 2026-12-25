@@ -1,46 +1,17 @@
-import { lookup as lookupDns } from "node:dns/promises";
 import type { LookupAddress } from "node:dns";
 import { request as httpsRequest } from "node:https";
-import { BlockList, isIP } from "node:net";
 import { Readable } from "node:stream";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import {
+  acceptsOutboundUrl,
+  pinnedRequestOptions,
+  resolveOutboundDestination,
+  type OutboundDestinationLookup,
+} from "./outbound-destination";
 
 const TIMEOUT_MS = 5000;
 const BODY_LIMIT = 128 * 1024;
 const TTL_MS = 300_000;
-const specialUse = new BlockList();
-for (const [address, prefix] of [
-  ["0.0.0.0", 8],
-  ["10.0.0.0", 8],
-  ["100.64.0.0", 10],
-  ["127.0.0.0", 8],
-  ["169.254.0.0", 16],
-  ["172.16.0.0", 12],
-  ["192.0.0.0", 24],
-  ["192.0.2.0", 24],
-  ["192.31.196.0", 24],
-  ["192.52.193.0", 24],
-  ["192.88.99.0", 24],
-  ["192.168.0.0", 16],
-  ["192.175.48.0", 24],
-  ["198.18.0.0", 15],
-  ["198.51.100.0", 24],
-  ["203.0.113.0", 24],
-  ["224.0.0.0", 4],
-  ["240.0.0.0", 4],
-] as const)
-  specialUse.addSubnet(address, prefix, "ipv4");
-for (const [address, prefix] of [
-  ["2001::", 23],
-  ["2001:db8::", 32],
-  ["2002::", 16],
-  ["2620:4f:8000::", 48],
-  ["3fff::", 20],
-] as const) {
-  specialUse.addSubnet(address, prefix, "ipv6");
-}
-const globalV6 = new BlockList();
-globalV6.addSubnet("2000::", 3, "ipv6");
 
 export type UcpPlatformProfile = Readonly<Record<string, unknown>> &
   Readonly<{
@@ -60,7 +31,7 @@ type UcpProfileRequest = (...args: Parameters<typeof httpsRequest>) => ReturnTyp
 export type UcpProfileResolverOptions = Readonly<{
   db: PgQueryable;
   now?: () => Date;
-  lookup?: (hostname: string) => Promise<readonly LookupAddress[]>;
+  lookup?: OutboundDestinationLookup;
   // Only injected test transports can avoid a real, pinned HTTPS connection.
   fetch?: typeof globalThis.fetch;
   request?: UcpProfileRequest;
@@ -201,26 +172,14 @@ function validProfile(value: unknown): value is UcpPlatformProfile {
     (value.keys === undefined || (Array.isArray(value.keys) && value.keys.every(publicKey)))
   );
 }
-function publicAddress(address: string) {
-  const family = isIP(address);
-  if (family === 4) return !specialUse.check(address, "ipv4");
-  return family === 6 && globalV6.check(address, "ipv6") && !specialUse.check(address, "ipv6");
-}
-
 function fetchPinnedProfile(url: URL, address: LookupAddress, signal: AbortSignal, request: UcpProfileRequest) {
   return new Promise<Response>((resolve, reject) => {
     const client = request(
       url,
       {
         signal,
-        agent: false,
-        family: address.family,
-        servername: isIP(url.hostname.replace(/^\[|\]$/g, "")) ? undefined : url.hostname,
+        ...pinnedRequestOptions(url, address),
         headers: { Accept: "application/json" },
-        lookup: (_hostname, options, callback) => {
-          if (options.all) callback(null, [address]);
-          else callback(null, address.address, address.family);
-        },
       },
       (response) => {
         const status = response.statusCode ?? 500;
@@ -318,27 +277,17 @@ export function createUcpProfileResolver(options: UcpProfileResolverOptions): Uc
           const instant = now().getTime();
           while (starts.length && starts[0] <= instant - 60_000) starts.shift();
           if (starts.length >= 60) return failure("profile_unreachable", url.hostname);
-          const hostname = url.hostname.replace(/^\[|\]$/g, "");
-          const family = isIP(hostname);
-          let addresses: readonly LookupAddress[];
+          let address: LookupAddress | null;
           try {
-            addresses = family
-              ? [{ address: hostname, family }]
-              : await (options.lookup ?? ((host) => lookupDns(host, { all: true })))(hostname);
+            address = await resolveOutboundDestination(url, {
+              lookup: options.lookup,
+              allowLoopback: testLoopback(url),
+            });
           } catch {
             return failure(controller.signal.aborted ? "profile_unreachable" : "invalid_profile_url", url.hostname);
           }
           controller.signal.throwIfAborted();
-          if (
-            !addresses.length ||
-            addresses.some(
-              (address) =>
-                !publicAddress(address.address) &&
-                !(testLoopback(url) && ["127.0.0.1", "::1"].includes(address.address)),
-            )
-          ) {
-            return failure("invalid_profile_url", url.hostname);
-          }
+          if (!address) return failure("invalid_profile_url", url.hostname);
           // Recheck after DNS: parallel resolutions may have started in the meantime.
           while (starts.length && starts[0] <= now().getTime() - 60_000) starts.shift();
           if (starts.length >= 60) return failure("profile_unreachable", url.hostname);
@@ -349,7 +298,7 @@ export function createUcpProfileResolver(options: UcpProfileResolverOptions): Uc
                 redirect: "manual",
                 signal: controller.signal,
               })
-            : await fetchPinnedProfile(url, addresses[0], controller.signal, options.request ?? httpsRequest);
+            : await fetchPinnedProfile(url, address, controller.signal, options.request ?? httpsRequest);
           const result = await readProfile(response, controller.signal);
           if (!result.ok) return failure(result.code, url.hostname);
           controller.signal.throwIfAborted();
@@ -390,15 +339,7 @@ export function createUcpProfileResolver(options: UcpProfileResolverOptions): Uc
     } catch {
       return Promise.resolve(failure("invalid_profile_url", ""));
     }
-    if (
-      url.protocol !== "https:" ||
-      url.username ||
-      url.password ||
-      url.hash ||
-      (isIP(url.hostname.replace(/^\[|\]$/g, "")) &&
-        !publicAddress(url.hostname.replace(/^\[|\]$/g, "")) &&
-        !testLoopback(url))
-    ) {
+    if (!acceptsOutboundUrl(url, { allowLoopback: testLoopback(url) })) {
       return Promise.resolve(failure("invalid_profile_url", url.hostname));
     }
     const existing = inFlight.get(url.href);
