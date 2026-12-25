@@ -4,9 +4,11 @@
   "manifest": "abda9c7b56f18d2d48fbea6c7dc8eb646787de20fa4aed87eb1905364a31e170",
   "consumers": {
     "examples/settlement_fulfillment_source_runner_parity.rs": "2c999e2c2305b65bdaeb7932961da8b3a52b439c5c6523e3dc73328df462a832",
-    "src/lib.rs": "2cf43f046870dc0b3743813522e2a1d82b54681028d6a1c64d991ee63a44f408",
+    "src/lib.rs": "0dcfb0a20b5775de2aa51ee6ee8faff7cbd6c028eab833e90c80acdc5296337c",
     "src/postgres.rs": "2a0bebd47cd1692dafb76d1162d8dbe3e2c5dc1bb55717861defe2d6f947c117",
-    "src/tests.rs": "f874c79d6abe27c1fef03be4685274fd17eaeb170f603d87a049b1f25056bad4",
-    "src/wallet.rs": "adb882d091135fbd449a7d01912d445cdda1adb209c79c5259acef7a8f425318"
+    "src/tests.rs": "d4e7b4a551ba2e5f7a736469900f174557e6459a09a273053e1e9ff04eb8e83f",
+    "src/wallet.rs": "f6995eebed2695d02b43e1b465e44ab69ad64531f97ffc1b15759b82839150f1",
+    "src/wallet/prepaid.rs": "8f45107f36877e259947af9e3a9ed2a62e34bb52e5a87e984b88d7a860a8f82b",
+    "src/wallet/prepaid/tests.rs": "22fe289a886ddbd2bd4138b150502d726ae9f7d148004e350474ee34f78a1cbd"
   }
 }
