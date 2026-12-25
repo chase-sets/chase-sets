@@ -370,6 +370,8 @@ function fakeProvider(mode: PostageProviderMode = "test") {
   let documentsDown = false;
   const documentReads: string[] = [];
   let refund: Refund = "refunded";
+  /** How the carrier says a bought label's refund stands when the shipment is read; none by default. */
+  let standing: UspsShipmentRefund["status"] | undefined;
   const refundAsks: string[] = [];
   const charge = (shipment: FakeShipment, tracking = true) => {
     charges.push(shipment.subjectId);
@@ -453,7 +455,7 @@ function fakeProvider(mode: PostageProviderMode = "test") {
     retrieveUspsShipment: vi.fn(async ({ providerShipmentId }) => {
       const shipment = shipments.get(providerShipmentId);
       if (retrieveDown || !shipment) throw new PostageLabelProviderError({ kind: "provider", message: "Unavailable" });
-      return shipment.label;
+      return shipment.label && standing ? { ...shipment.label, refund: standing } : shipment.label;
     }),
     readLabelDocument: vi.fn(async ({ providerShipmentId, labelDocumentUrl, maxBytes }) => {
       documentReads.push(providerShipmentId);
@@ -488,6 +490,7 @@ function fakeProvider(mode: PostageProviderMode = "test") {
     shipmentsFor: (subjectId: string) => [...shipments.values()].filter((s) => s.subjectId === subjectId).length,
     setBehavior: (next: (subjectId: string) => Outcome) => void (behavior = next),
     setRetrieveDown: (down: boolean) => void (retrieveDown = down),
+    setStandingRefund: (next: UspsShipmentRefund["status"] | undefined) => void (standing = next),
     setDocumentsDown: (down: boolean) => void (documentsDown = down),
     documentReads,
     setShipmentMode: (next: PostageProviderMode) => void (shipmentMode = next),
@@ -3361,7 +3364,10 @@ describe("label purchases no request of the seller's finished", () => {
   const hours = 60 * minutes;
   const nothing = { checked: 0, finished: 0, waiting: 0, failed: 0, problems: [] };
 
-  /** A wallet that records each charge it makes, and can fail, answer slowly or say no hold was left. */
+  /**
+   * A wallet that records each charge it makes, and can fail, answer slowly, lose its answer after
+   * charging, or say no hold was left.
+   */
   function chargedWallet() {
     const money = wallet(100_000);
     const charges: LabelFundingHold[] = [];
@@ -3369,15 +3375,22 @@ describe("label purchases no request of the seller's finished", () => {
     let fails = (_hold: LabelFundingHold) => false;
     let gate: Promise<void> | undefined;
     let unheld = false;
+    let lost = 0;
     const funding: ChannelLabelFunding = {
       ...money.funding,
       async settle(hold, label) {
         asks += 1;
         if (fails(hold)) throw new Error("wallet unavailable");
         await gate;
-        if (money.settled.has(hold.operationId)) return;
-        charges.push(hold);
-        await money.funding.settle(hold, label);
+        if (!money.settled.has(hold.operationId)) {
+          charges.push(hold);
+          await money.funding.settle(hold, label);
+          if (lost > 0) {
+            lost -= 1;
+            throw new Error("wallet answer lost");
+          }
+        }
+        // As the wallet answers: to the request that charged, and to any that asks again.
         if (unheld) return "unheld";
       },
     };
@@ -3388,6 +3401,8 @@ describe("label purchases no request of the seller's finished", () => {
       asks: () => asks,
       failWhen: (next: (hold: LabelFundingHold) => boolean) => void (fails = next),
       endHolds: () => void (unheld = true),
+      /** The next charge is made, and its answer never arrives. */
+      loseAnswer: () => void (lost += 1),
       /** Makes the wallet wait before it answers, until the returned function is called. */
       wait() {
         let open!: () => void;
@@ -3499,6 +3514,113 @@ describe("label purchases no request of the seller's finished", () => {
     });
     expect(money.charges).toHaveLength(1);
     expect(test.ledger.at(id)).toMatchObject([{ status: "effect-applied" }]);
+  });
+
+  it("names a label charged after its hold ended on the pass that closes it, when the charging pass stopped", async () => {
+    const money = chargedWallet();
+    const test = setup({ funding: money.funding });
+    const { id } = await boughtUncharged(test, money);
+    test.advance(25 * hours);
+    money.endHolds();
+    // The charge is made, and the pass stops before it hears so or closes the purchase.
+    money.loseAnswer();
+    expect(await test.postage.settlePurchases()).toMatchObject({
+      checked: 1,
+      finished: 0,
+      failed: 1,
+      problems: [{ recordId: id, problem: "error" }],
+    });
+    expect(money.charges).toHaveLength(1);
+    expect(test.ledger.at(id)).toMatchObject([{ status: "provider-succeeded", claim_token: null }]);
+
+    test.advance(7 * hours);
+    expect(await test.postage.settlePurchases()).toMatchObject({
+      checked: 1,
+      finished: 1,
+      failed: 0,
+      problems: [{ recordId: id, problem: "charged-after-hold-ended" }],
+    });
+    expect(money.charges).toHaveLength(1);
+    expect(test.ledger.at(id)).toMatchObject([{ status: "effect-applied" }]);
+  });
+
+  it("does not charge a label the carrier refunded, and closes its purchase as not bought", async () => {
+    const money = chargedWallet();
+    const { accept, postage, provider, ledger, buyAll, advance } = setup({ funding: money.funding });
+    const id = await accept("parcel");
+    provider.setBehavior(() => "lost");
+    await buyAll([id]);
+    expect(ledger.at(id)).toMatchObject([{ status: "ambiguous" }]);
+    provider.setStandingRefund("refunded");
+    advance(6 * minutes);
+
+    expect(await postage.settlePurchases()).toEqual({
+      ...nothing,
+      checked: 1,
+      finished: 1,
+      problems: [expect.objectContaining({ recordId: id, status: "ambiguous", problem: "label-refunded" })],
+    });
+    expect(ledger.at(id)).toMatchObject([{ status: "failed-safe", closed_reason: "label-refunded-at-provider" }]);
+    expect(money.charges).toEqual([]);
+    expect(money.released.size).toBe(1);
+    expect(provider.buys).toEqual(["shp_1"]);
+    advance(10 * minutes);
+    expect(await postage.settlePurchases()).toEqual(nothing);
+  });
+
+  it("charges nothing while the carrier decides a refund, and charges once when it refuses", async () => {
+    const money = chargedWallet();
+    const { accept, postage, provider, ledger, buyAll, check, advance } = setup({ funding: money.funding });
+    const id = await accept("parcel");
+    provider.setBehavior(() => "lost");
+    const { preview } = await buyAll([id]);
+    provider.setStandingRefund("submitted");
+    advance(6 * minutes);
+
+    expect(await postage.settlePurchases()).toEqual({ ...nothing, checked: 1, waiting: 1 });
+    expect(ledger.at(id)).toMatchObject([{ status: "ambiguous", claim_token: null }]);
+    // The seller's own Check waits as well: it neither charges nor buys the shipment again.
+    expect((await check(preview.attempt, id)).packages[0]!.state).toBe("checking");
+    expect(money.charges).toEqual([]);
+    expect(money.released.size).toBe(0);
+    expect(provider.buys).toEqual(["shp_1"]);
+
+    // After a day it is named each time it is asked about.
+    advance(24 * hours);
+    expect(await postage.settlePurchases()).toEqual({
+      ...nothing,
+      checked: 1,
+      waiting: 1,
+      problems: [expect.objectContaining({ recordId: id, status: "ambiguous", problem: "refund-undecided" })],
+    });
+    expect(money.charges).toEqual([]);
+
+    // The carrier will not take the label back, so it stands and is paid for.
+    provider.setStandingRefund("rejected");
+    advance(7 * hours);
+    expect(await postage.settlePurchases()).toEqual({ ...nothing, checked: 1, finished: 1 });
+    expect(ledger.at(id)).toMatchObject([{ status: "effect-applied" }]);
+    expect(ledger.at(id)[0]!.provider_result_json).not.toHaveProperty("refund");
+    expect(money.charges).toMatchObject([{ recordId: id, amountCents: 499 }]);
+    expect(provider.buys).toEqual(["shp_1"]);
+  });
+
+  it("closes a refunded label as not bought on the seller's own Check, without charging or buying", async () => {
+    const money = chargedWallet();
+    const { accept, provider, ledger, buyAll, check } = setup({ funding: money.funding });
+    const id = await accept("parcel");
+    provider.setBehavior(() => "lost");
+    const { preview } = await buyAll([id]);
+    provider.setStandingRefund("refunded");
+
+    expect((await check(preview.attempt, id)).packages[0]).toMatchObject({
+      state: "not-bought",
+      reason: "not-purchased",
+    });
+    expect(ledger.at(id)).toMatchObject([{ status: "failed-safe", closed_reason: "label-refunded-at-provider" }]);
+    expect(money.charges).toEqual([]);
+    expect(money.released.size).toBe(1);
+    expect(provider.buys).toEqual(["shp_1"]);
   });
 
   it("records and charges a label the carrier sold when its answer was lost, without buying", async () => {

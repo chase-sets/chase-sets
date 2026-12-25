@@ -701,7 +701,9 @@ export function createEasyPostPostageLabelProvider(
         `/shipments/${encodeURIComponent(request.providerShipmentId)}`,
         { method: "GET", signal: recoveryTimeout() },
       );
-      return shipment.postage_label ? mapBoughtShipment(shipment, providerMode) : null;
+      if (!shipment.postage_label) return null;
+      const refund = shipmentRefund(shipment)?.status;
+      return { ...mapBoughtShipment(shipment, providerMode), ...(refund ? { refund } : {}) };
     },
     async refundUspsShipment(request) {
       const path = `/shipments/${encodeURIComponent(request.providerShipmentId)}`;
