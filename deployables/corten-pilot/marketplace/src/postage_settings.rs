@@ -331,10 +331,22 @@ pub fn PostageSettingsPage<'a>(
                 </form>
             } else {
                 <dl class={Facts}>
-                    <div><dt>{t.postage_settings_cards()}</dt><dd>{&values.cards}</dd></div>
-                    <div><dt>{t.postage_settings_envelope()}</dt><dd>{&values.envelope}" "{t.postage_ounces()}</dd></div>
-                    <div><dt>{t.postage_settings_packing()}</dt><dd>{&values.packing}" "{t.postage_ounces()}</dd></div>
-                    <div><dt>{t.postage_settings_expedited()}</dt><dd>{service(t, &values.expedited)}</dd></div>
+                    <div>
+                        <dt>{t.postage_settings_cards()}</dt>
+                        <dd>{&values.cards}</dd>
+                    </div>
+                    <div>
+                        <dt>{t.postage_settings_envelope()}</dt>
+                        <dd>{&values.envelope}" "{t.postage_ounces()}</dd>
+                    </div>
+                    <div>
+                        <dt>{t.postage_settings_packing()}</dt>
+                        <dd>{&values.packing}" "{t.postage_ounces()}</dd>
+                    </div>
+                    <div>
+                        <dt>{t.postage_settings_expedited()}</dt>
+                        <dd>{service(t, &values.expedited)}</dd>
+                    </div>
                 </dl>
                 <p>{t.postage_settings_ask_owner()}</p>
             }
