@@ -186,6 +186,14 @@ the unguarded allocator against retained guarded writes is not a safe rollback.
 
 ## Candidate Application Checkpoints
 
+The operator who started a scope promotion or deferral job can cancel it while
+it is queued or running. The candidate in progress finishes, no later one
+starts, and nothing already done is undone. The job reads `cancelled` with the
+number of candidates done and left, and never resumes; a new job for the scope
+does the rest and skips applied candidates. The durable row is stored as
+`failed` with a fixed operator-cancel message, so cancelled jobs are listed with
+the failed ones.
+
 Single-candidate promote stays approval-only. Scope promotion jobs
 (`merge-candidate-promote`, `promotionApplicationVersion: 1`) apply approved
 candidates through two candidate-owned checkpoints around the existing candidate

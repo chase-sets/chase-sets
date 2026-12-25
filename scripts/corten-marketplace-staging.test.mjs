@@ -301,7 +301,10 @@ describe("Corten marketplace staging, first slice", () => {
     expect(platformSmoke).toContain('readBooleanEnv("SMOKE_REQUIRE_MARKETPLACE_SIGNED_IN", false)');
     expect(platformSmoke).toContain("`${marketplaceOrigin}/account`");
     const runbook = read("docs/runbooks/staging-marketplace-app.md");
-    expect(runbook).toContain("Rollback is reverting to an earlier release");
+    expect(runbook).toContain("To roll back, revert the change on `main` and let the revert release.");
+    expect(runbook).toContain("staging-only recovery (`staging_recovery_only=true`");
+    // An earlier release_ref deploys nothing unforced and is refused when forced.
+    expect(runbook).not.toContain("deploy an earlier `release_ref` through Platform Deploy");
     expect(runbook).not.toContain("gh variable");
   });
 });

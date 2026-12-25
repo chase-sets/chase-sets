@@ -8290,6 +8290,7 @@ async function waitForPromoteJob(
       runtime,
     );
     if (job.jobId !== jobId) throw new WholeGameRehearsalRefusal("promote-job-mismatch");
+    if (job.status === "cancelled") throw new WholeGameRehearsalRefusal("scope-promotion-cancelled");
     if (job.status === "completed" || job.status === "failed") return job;
     await page.waitForTimeout(Math.min(runtime.pollMs, wholeGameRemainingMs(runtime)));
   }

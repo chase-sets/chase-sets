@@ -365,9 +365,12 @@ pub struct ReviewJob {
     pub job_id: String,
     /// `merge-candidate-promote` or `merge-candidate-defer`.
     pub kind: String,
-    /// `queued`, `running`, `completed` or `failed`.
+    /// `queued`, `running`, `completed`, `failed` or `cancelled`.
     pub status: String,
     pub progress: ReviewProgress,
+    /// What a cancelled job did and what it left.
+    #[serde(default)]
+    pub cancellation: Option<ReviewCancellation>,
     #[serde(default)]
     pub result: Option<ReviewResult>,
     #[serde(default)]
@@ -379,6 +382,13 @@ pub struct ReviewJob {
 pub struct ReviewProgress {
     pub completed: u64,
     pub total: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewCancellation {
+    pub done: u64,
+    pub left: u64,
 }
 
 /// `CatalogMergeCandidateBulkJobResult`: the terminal counts, and each candidate's outcome.

@@ -79,6 +79,15 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      # Scheduled first attempts only: a manual run can use another ref, and a re-run can finish after a newer failure.
+      - name: Close the recovered alert
+        if: ${{ github.event_name == 'schedule' && github.run_attempt == 1 }}
+        uses: ./.github/actions/report-scheduled-workflow-alert
+        with:
+          github-token: ${{ github.token }}
+          workflow-name: Platform Delivery Failure Signatures
+          alert-status: success
+
   reporter:
     name: Report Delivery Failure Signatures Failure
     needs: evaluate

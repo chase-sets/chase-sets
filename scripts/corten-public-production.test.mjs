@@ -272,11 +272,14 @@ describe("Deploy Production wiring for the Corten public app", () => {
     expect(smoke.env).not.toHaveProperty("SMOKE_REQUIRE_LANDING");
   });
 
-  it("writes the refusals, their recoveries and rollback by earlier release into the runbook", () => {
+  it("writes the refusals, their recoveries and rollback by revert into the runbook", () => {
     const runbook = read("docs/runbooks/production-public-app.md");
+    // An earlier release_ref deploys nothing unforced and is refused when forced.
+    expect(runbook).not.toContain("deploy an earlier release_ref");
     for (const line of [
       "public-corten serves chasesets.com and www.chasesets.com on every production deploy.",
-      "To roll back, deploy an earlier release_ref.",
+      "To roll back, revert the change on `main` and let the revert release.",
+      "(./doks-platform-operations.md#4-doks-emergency-helm-rollback)",
       '"corten-public-image is required on production"',
       '"PROXIES is required on production"',
       "robots.txt",

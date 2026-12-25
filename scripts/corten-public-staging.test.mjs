@@ -327,7 +327,10 @@ describe("Corten public staging, first slice", () => {
     );
     const runbook = read("docs/runbooks/staging-public-app.md");
     expect(runbook).toContain("public-corten serves www.staging on every staging deploy.");
-    expect(runbook).toContain("To roll back, deploy an earlier release_ref.");
+    expect(runbook).toContain("To roll back, revert the change on `main` and let the revert release.");
+    expect(runbook).toContain("staging-only recovery (`staging_recovery_only=true`");
+    // An earlier release_ref deploys nothing unforced and is refused when forced.
+    expect(runbook).not.toContain("deploy an earlier release_ref");
     expect(runbook).not.toContain("gh variable set STAGING_PUBLIC_APP");
   });
 });

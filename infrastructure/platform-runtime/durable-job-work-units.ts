@@ -383,7 +383,9 @@ export function createPostgresDurableJobWorkUnitStore<
                AND coalesce(active_job.active_claims, 0) < $5
              ORDER BY coalesce(active_job.active_claims, 0) ASC, job.created_at ASC, unit.created_at ASC, unit.unit_id ASC
              LIMIT 1
+             -- Locking the job rechecks its status, so a claim never revives a job cancelled at the same moment.
              FOR UPDATE OF unit SKIP LOCKED
+             FOR NO KEY UPDATE OF job
            ),
            claimed_unit AS (
              UPDATE ${workUnitsTable} AS unit

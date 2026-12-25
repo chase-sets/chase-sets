@@ -472,6 +472,7 @@ jobs:
             --event-name "${{ github.event_name }}" \
             --release-commit "${{ steps.release.outputs.release_commit }}" \
             --force-deploy "${{ github.event_name == 'workflow_dispatch' && inputs.force_deploy == true && 'true' || 'false' }}" \
+            --production-bound "${{ inputs.staging_recovery_only == true && 'false' || 'true' }}" \
             --changed-files-out "${RUNNER_TEMP}/release-changed-files.json" \
             --github-output "$GITHUB_OUTPUT"
 
@@ -3635,8 +3636,9 @@ jobs:
       needs.deploy-staging.outputs.corten_public_image != ''
     environment: production
     outputs:
-      rollback_result: ${{ steps.production_rollback.outputs.result || 'not-attempted' }}
-      rollback_target_commit: ${{ steps.production_rollback.outputs.rollback_target_commit || '' }}
+      # A rollback step that stops before it writes a result (its revocation check exits first) is still a failed rollback.
+      rollback_result: ${{ steps.production_rollback.outputs.result || ((steps.production_rollback.outcome == 'failure' || steps.production_rollback.outcome == 'cancelled') && 'failure' || 'not-attempted') }}
+      rollback_target_commit: ${{ steps.production_rollback.outputs.rollback_target_commit || ((steps.production_rollback.outcome == 'failure' || steps.production_rollback.outcome == 'cancelled') && steps.rollback_target.outputs.last_known_good_commit || '') }}
       rollback_reference: ${{ steps.production_rollback.outputs.rollback_reference || '' }}
       rollback_source_revision: ${{ steps.production_rollback.outputs.rollback_source_revision || '' }}
       rollback_resulting_revision: ${{ steps.production_rollback.outputs.rollback_resulting_revision || '' }}

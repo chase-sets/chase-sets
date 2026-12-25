@@ -16,6 +16,8 @@ export const catalogSourceObservationsApiDetailMappingEnglishTranslations = {
   "catalog.features.sourceObservations.api.route.bulk.job.invalid.cursor": "The completed-job page cursor is invalid.",
   "catalog.features.sourceObservations.api.route.merge.candidate.bulk.job.invalid":
     "Submit a JSON object with a supported candidate job kind and a scope record ID.",
+  "catalog.features.sourceObservations.api.route.merge.candidate.bulk.job.already.ended":
+    "This job already ended, so there was nothing to cancel.",
   "catalog.features.sourceObservations.api.route.merge.candidate.bulk.job.failed.scope.required":
     "A scope record ID is required to list failed candidate jobs.",
   "catalog.features.sourceObservations.api.route.catalog.sync.run.not.found": "Catalog sync run was not found.",

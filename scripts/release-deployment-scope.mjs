@@ -13,6 +13,7 @@ const nonDeployingReleasePaths = new Set([
   "deployables/platform-api/scripts/check-bootstrap-db-enrollment.mjs", // Runs in test and DB evidence tooling.
 ]);
 
+// Written only when no release diff can be read: a staging-only recovery, or a push with no base commit.
 const forceDeployOutput = {
   deploy: "true",
   exposure_posture_changed: "false",
@@ -25,7 +26,15 @@ export function parseReleaseDeploymentScopeArgs(argv, env = process.env) {
   return {
     eventName: readOption(argv, "--event-name") ?? readEnv("GITHUB_EVENT_NAME", env),
     releaseCommit: readOption(argv, "--release-commit") ?? readEnv("RELEASE_COMMIT", env),
-    forceDeploy: parseBoolean(readOption(argv, "--force-deploy") ?? readEnv("FORCE_DEPLOY", env) ?? "false"),
+    forceDeploy: parseBoolean(
+      readOption(argv, "--force-deploy") ?? readEnv("FORCE_DEPLOY", env) ?? "false",
+      "FORCE_DEPLOY",
+    ),
+    // False only for a staging-only recovery, which never reaches production or its marker.
+    productionBound: parseBoolean(
+      readOption(argv, "--production-bound") ?? readEnv("PRODUCTION_BOUND", env) ?? "true",
+      "PRODUCTION_BOUND",
+    ),
     githubOutputPath: readOption(argv, "--github-output") ?? readEnv("GITHUB_OUTPUT", env),
     changedFilesOutPath: readOption(argv, "--changed-files-out") ?? readEnv("CHANGED_FILES_OUT", env),
     gitPath: readOption(argv, "--git") ?? readEnv("GIT_PATH", env) ?? "git",
@@ -42,16 +51,19 @@ export function resolveReleaseDeploymentScope(options, dependencies = {}) {
   const eventName = requireNonEmpty(options.eventName, "event name is required.");
   const releaseCommit = requireNonEmpty(options.releaseCommit, "release commit is required.");
 
+  const forced = eventName === "workflow_dispatch" && options.forceDeploy === true;
+  // A forced release that can reach production is scoped from the marker like any other dispatch.
+  const productionBound = options.productionBound !== false;
   // Every ordinary Platform Deploy is a dispatch, including automatic promotion.
   // A cached ref or the candidate's parent can hide earlier, coalesced changes.
-  const requireMarker = eventName === "workflow_dispatch" && !options.forceDeploy;
+  const requireMarker = eventName === "workflow_dispatch" && (!options.forceDeploy || productionBound);
   const ref = requireMarker ? "refs/heads/production" : "production";
   git(exec, gitPath, ["fetch", "origin", ref], { cwd, ignoreFailure: !requireMarker });
 
-  if (eventName === "workflow_dispatch" && options.forceDeploy === true) {
+  if (forced && !productionBound) {
     writeOutputs(append, options.githubOutputPath, forceDeployOutput);
     writeChangedFilesFile(writeFile, options.changedFilesOutPath, forceDeployOutput.changed_files_json);
-    log(`Manual force deployment requested for ${releaseCommit}.`);
+    log(`Staging-only force deployment requested for ${releaseCommit}.`);
     return { deploy: true, reason: "manual-force", baseCommit: null, latestMain: null, output: forceDeployOutput };
   }
 
@@ -60,6 +72,21 @@ export function resolveReleaseDeploymentScope(options, dependencies = {}) {
     : resolveReleaseDiffBase({ exec, gitPath, cwd, releaseCommit });
   if (requireMarker && !/^[a-f0-9]{40}$/.test(baseCommit)) {
     throw new Error("Cannot verify the production marker for release scope.");
+  }
+  if (forced) {
+    // The marker only moves forward. Forcing a commit it does not contain would upgrade production and then be
+    // refused at publication, leaving Helm on a release that no later run can capture.
+    try {
+      exec(gitPath, ["merge-base", "--is-ancestor", baseCommit, releaseCommit], { cwd, encoding: "utf8" });
+    } catch (error) {
+      // Exit 1 is git's answer "not an ancestor"; anything else decided nothing.
+      if (error?.status !== 1) {
+        throw new Error("Cannot verify that the forced release contains the production marker.");
+      }
+      throw new Error(
+        `Forced release ${releaseCommit} does not contain the production marker ${baseCommit}. Deploy a commit that descends from the marker (revert on main to go back), or restore an earlier release with the emergency Helm rollback.`,
+      );
+    }
   }
   if (!baseCommit) {
     writeOutputs(append, options.githubOutputPath, forceDeployOutput);
@@ -86,11 +113,20 @@ export function resolveReleaseDeploymentScope(options, dependencies = {}) {
       !corroborateChangedFiles(exec, cwd, baseCommit, releaseCommit, changedFiles) ||
       classify({ ...scopeInput, changedFiles: changedFiles.filter((file) => !nonDeployingReleasePaths.has(file)) })
         .deployRequired);
-  const output = { ...toOutputMap(scope), deploy: String(deploy) };
+  // Force overrides only the decision to deploy; the changed files still choose the recovery mode and posture.
+  const output = { ...toOutputMap(scope), deploy: String(forced || deploy) };
   writeOutputs(append, options.githubOutputPath, output);
   writeChangedFilesFile(writeFile, options.changedFilesOutPath, output.changed_files_json);
   log(JSON.stringify(output, null, 2));
-  return { deploy, reason: "scoped", baseCommit, latestMain: null, output, scope };
+  if (forced) log(`Manual force deployment requested for ${releaseCommit}.`);
+  return {
+    deploy: forced || deploy,
+    reason: forced ? "manual-force" : "scoped",
+    baseCommit,
+    latestMain: null,
+    output,
+    scope,
+  };
 }
 
 function corroborateChangedFiles(exec, cwd, baseCommit, releaseCommit, changedFiles) {
@@ -166,7 +202,7 @@ function requireNonEmpty(value, message) {
   return value.trim();
 }
 
-function parseBoolean(value) {
+function parseBoolean(value, name) {
   const normalized = String(value ?? "")
     .trim()
     .toLowerCase();
@@ -176,7 +212,7 @@ function parseBoolean(value) {
   if (normalized === "false") {
     return false;
   }
-  throw new Error("FORCE_DEPLOY must be true or false.");
+  throw new Error(`${name} must be true or false.`);
 }
 
 function main(argv) {

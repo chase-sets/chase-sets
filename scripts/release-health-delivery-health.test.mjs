@@ -3908,6 +3908,107 @@ describe("ephemeral verification release assurance", () => {
     expect(markdown.includes("Incomplete mutation-circuit evidence")).toBe(expected === "insufficient-data");
   });
 
+  it.each([
+    ["a staging failure no circuit recorded", {}, "insufficient-data", null],
+    ["the same failure once recorded", { circuit: "observed" }, "passing", 0],
+    ["a known hold beside an unrecorded failure", { circuit: "holding", circuitJob: 1 }, "breaching", 1],
+    ["a failure before any deploy stage", { job: "Build Release Image" }, "passing", 0],
+    ["a failed run without readable jobs", { noJobs: true }, "insufficient-data", null],
+    ["a cancelled run whose first attempt failed", { run: "cancelled", attempt: 3 }, "insufficient-data", null],
+    ["the same first attempt once recorded", { run: "cancelled", attempt: 3, circuit: "observed" }, "passing", 0],
+    ["a failed attempt that is being run again", { run: null, attempt: 2 }, "insufficient-data", null],
+    ["a failed attempt that a later one passed", { run: "success", attempt: 2, passed: true }, "passing", 0],
+    ["a stage that timed out", { stage: "timed_out" }, "insufficient-data", null],
+    [
+      "a stage stopped at its time limit",
+      { run: "cancelled", stage: "cancelled", ran: 180 },
+      "insufficient-data",
+      null,
+    ],
+    ["a stage stopped by a person", { run: "cancelled", stage: "cancelled", ran: 20 }, "passing", 0],
+    ["a run cancelled while it waited", { run: "cancelled", noJobs: true }, "passing", 0],
+    ["a cancelled run whose jobs cannot be read", { run: "cancelled", jobsRefused: true }, "insufficient-data", null],
+    ["three later deploys", { later: "success" }, "passing", 0],
+    ["three later runs that deployed nothing", { later: "skipped" }, "insufficient-data", null],
+    ["an unreadable deploy history", { refused: true }, "insufficient-data", null],
+  ])(
+    "counts no open mutation circuits only when recent deploy failures are recorded: %s",
+    async (_label, c, status, value) => {
+      const repository = "chase-sets/chase-sets";
+      const later = c.later
+        ? [0, 1, 2].map((index) => deployRun(701 + index, "success", { run_started_at: iso(40 - index) }))
+        : [];
+      const deploys = [
+        deployRun(700, c.run === undefined ? "failure" : c.run, {
+          run_started_at: iso(50),
+          run_attempt: c.attempt ?? 1,
+          status: c.run === null ? "in_progress" : "completed",
+        }),
+        ...later,
+      ];
+      const job = (runId, id, name, conclusion) => ({ id, name, conclusion, run_id: runId, run_attempt: 1, steps: [] });
+      const circuit = c.circuit && {
+        number: 9020,
+        title: "[Delivery circuit] staging: Deploy Staging / Apply [0123456789ab]",
+        state: "open",
+        updated_at: iso(30),
+        body: renderCircuitMarker({
+          schemaVersion: "delivery-failure-signature/v1",
+          lane: "staging",
+          state: c.circuit,
+          firstObservedAt: iso(40),
+          observations: [{ runId: 700, runAttempt: 1, jobId: c.circuitJob ?? 7001, observedAt: iso(40) }],
+        }),
+      };
+      const client = collectorClient({ archive: undefined, withArtifact: false });
+      const { paginate, jsonPage } = client;
+      client.jsonPage = async (path) => {
+        if (!String(path).includes("platform-production.yml")) return jsonPage.call(client, path);
+        if (c.refused) throw new Error("collection_incomplete");
+        return { payload: { total_count: deploys.length, workflow_runs: deploys }, headers: new Headers() };
+      };
+      client.paginate = async (path, select, paging) => {
+        if (String(path).includes("platform-production.yml")) return deploys;
+        if (circuit && ["delivery-failure-signatures", "open-delivery-circuit-titles"].includes(paging?.source))
+          return [circuit];
+        const runId = Number(String(path).match(/\/actions\/runs\/(7\d\d)\/jobs/)?.[1]);
+        if (runId === 700) {
+          if (c.jobsRefused) throw new Error("collection_incomplete");
+          if (c.noJobs) return [];
+          const failed = {
+            ...job(700, 7001, c.job ?? "Deploy Staging", c.stage ?? "failure"),
+            started_at: "2026-07-17T08:00:00.000Z",
+            completed_at: new Date(Date.parse("2026-07-17T08:00:00.000Z") + (c.ran ?? 5) * 60_000).toISOString(),
+          };
+          const passed = { ...job(700, 7002, "Deploy Staging", "success"), run_attempt: 2 };
+          return c.passed ? [failed, passed] : [failed];
+        }
+        if (runId)
+          return [
+            job(runId, runId * 10, "Deploy Staging", c.later),
+            job(runId, runId * 10 + 1, "Deploy Production", c.later),
+          ];
+        return paginate(path, select, paging);
+      };
+      const { record } = await collectDeliveryHealth(
+        {
+          repository,
+          checkedAt: "2026-07-18T12:00:00.000Z",
+          publicationMode: "hourly",
+          updateIssues: false,
+          fetchImpl: async () => new Response(),
+        },
+        { policy, client },
+      );
+      expect(record.slis.find(({ id }) => id === "open-mutation-circuit")).toMatchObject({ status, value });
+      expect(record.completeness.mutationCircuits.reasons).toEqual(
+        status !== "insufficient-data"
+          ? []
+          : [c.refused ? "deploy-history-incomplete" : "unrecorded-deploy-failure:700"],
+      );
+    },
+  );
+
   it("reads the canonical record without rejecting a large sibling payload", () => {
     const archive = buildZip([
       ["ephemeral-verification/ephemeral-verification.json", JSON.stringify(verificationRecord()), 8],

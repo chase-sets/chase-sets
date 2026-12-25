@@ -24,7 +24,7 @@ Catalog hashes selection, budgets, scope and mapping versions, profile/unit vers
 
 One durable batch unit represents one Catalog Scope Record. A leased worker turn claims no more than the configured bounded number of units and delegates each to the existing Scope Sync Run. The batch stores only the Scope Run id and support-safe outcome; provider jobs, profiles, payload outcomes, retry behavior, and settled-unit freshness remain authoritative in the existing per-scope workflow.
 
-Running units are reconciled from their Scope Sync Runs after restart. A failure marks only its scope unit failed. Cancel prevents new work and cancels active child imports when possible; resume requeues only cancelled work; per-unit retry requeues only the selected failed unit. Completed units are never reset by recovery commands.
+Running units are reconciled from their Scope Sync Runs after restart. A failure marks only its scope unit failed. Cancel prevents new work and cancels active child imports when possible; resume requeues only cancelled work; per-unit retry requeues only the selected failed unit. Completed units are never reset by recovery commands. Cancelling a batch does not stop a bulk promotion or deferral of merge candidates; that is a separate job with its own cancel (`POST /source-observations/merge-candidate-bulk-jobs/:jobId/cancel`, the `catalog.cancel-merge-candidate-bulk-job` tool, or Cancel job on the scope's page).
 
 Provider concurrency, provider request limits, and credited-provider request limits are configured independently. The worker admits a scope unit only when every provider involved has capacity. Repeated provider failures open the batch circuit at the configured threshold, leaving remaining queued work durable for operator recovery.
 
