@@ -186,7 +186,7 @@ export const reputationEnglishTranslations = {
     "I understand that leaving feedback only will not request a refund, return, replacement, or payment hold.",
   "reputation.features.reviews.ui.reviewSubmissionPage.resolution.secondary.action": "Continue with feedback only",
   "reputation.features.reviews.ui.reviewSubmissionPage.resolution.privacy.note":
-    "Your review text stays private and is not submitted as evidence for the support case.",
+    "Your review text is not submitted as evidence for the support case.",
   "reputation.features.reviews.ui.reviewSubmissionPage.resolution.dismiss": "Go back",
   "reputation.features.reviews.ui.reviewSubmissionPage.resolution.unavailable.title":
     "A problem can't be reported for this order",

@@ -166,6 +166,10 @@
   color: var(--color-primary);
   font-size: 1.25rem;
 }
+/* The kit's hover color outranks one class, so the search arrow says its own again. */
+.mast .submit:hover {
+  color: var(--color-primary);
+}
 .submit[aria-busy="true"] .submit-icon {
   display: none;
 }
@@ -790,6 +794,9 @@
   height: 82%;
   min-height: 0;
   object-fit: contain;
+}
+/* Only a picture stands off its tile. The outline for a missing one is a frame, not a print. */
+.card-media > img {
   filter: drop-shadow(0 0.375rem 0.45rem color-mix(in srgb, var(--color-spotlight-background) 70%, transparent));
 }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
@@ -925,6 +932,13 @@
 .shelf-head > a,
 .arrivals .intents > a {
   padding-inline: 0;
+}
+/* Forced colors draw their border, which would otherwise touch the words. */
+@media (forced-colors: active) {
+  .shelf-head > a,
+  .arrivals .intents > a {
+    padding-inline: var(--space-3);
+  }
 }
 .shelf-head .muted {
   display: none;
