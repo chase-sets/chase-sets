@@ -229,11 +229,20 @@ export function thresholdForObservations(observations, checkedAt) {
   return { crossed: false, reason: null, observedAt: null };
 }
 
-// Written once, by the pass that first sees the repeat, so Delivery Health can measure how late that was.
+// Written by the pass that first sees the repeat, so Delivery Health can measure how late that was.
 function thresholdCrossing(previous, previousObservations, threshold, checkedAt) {
-  if (previous) return previous;
+  const stored = previous.thresholdCrossing ?? null;
+  // The last measurement stands until the failure repeats again, even after a recovery.
+  if (!threshold.crossed) return stored;
+  const recoveredAt = previous.state === "recovered" ? previous.recoveredAt : previous.lastRecoveredAt;
+  if (stored && !(Date.parse(stored.observedAt) <= Date.parse(recoveredAt))) {
+    // An earlier failure can be recorded late. Never move forward: old observations are dropped from the marker.
+    return Date.parse(threshold.observedAt) < Date.parse(stored.observedAt)
+      ? { ...stored, observedAt: threshold.observedAt }
+      : stored;
+  }
   // A marker that crossed before this field existed cannot say when it was noticed.
-  if (!threshold.crossed || thresholdForObservations(previousObservations, checkedAt).crossed) return null;
+  if (thresholdForObservations(previousObservations, checkedAt).crossed) return stored;
   return { observedAt: threshold.observedAt, detectedAt: checkedAt };
 }
 
@@ -360,12 +369,7 @@ export function mergeCircuitRecord(existing, signature, observations, checkedAt)
     // A later pass can read failures from before the last recovery again. Keep them out of this window.
     ...(startsFreshWindow ? { lastRecoveredAt: previous.recoveredAt ?? null } : {}),
     recoveryReason: state === "recovered" ? previous.recoveryReason : null,
-    thresholdCrossing: thresholdCrossing(
-      startsFreshWindow ? null : previous.thresholdCrossing,
-      previousObservations,
-      threshold,
-      checkedAt,
-    ),
+    thresholdCrossing: thresholdCrossing(previous, previousObservations, threshold, checkedAt),
     observations: allObservations.slice(-100),
   };
 }

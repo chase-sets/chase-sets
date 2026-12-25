@@ -544,13 +544,31 @@ describe("delivery circuit state", () => {
     const { thresholdCrossing: _unknown, ...older } = crossed;
     expect(mergeCircuitRecord(older, signature(), [failure(3, 20)], at(21)).thresholdCrossing).toBeNull();
 
+    // One failure after a recovery is not a repeat yet, so the earlier measurement still stands.
     const recovered = { ...again, state: "recovered", recoveredAt: at(25) };
     const returned = mergeCircuitRecord(recovered, signature(), [failure(4, 30)], at(31));
-    expect(returned.thresholdCrossing).toBeNull();
+    expect(returned.thresholdCrossing).toEqual(crossed.thresholdCrossing);
     expect(mergeCircuitRecord(returned, signature(), [failure(5, 40)], at(42)).thresholdCrossing).toEqual({
       observedAt: at(40),
       detectedAt: at(42),
     });
+  });
+
+  it("counts a repeat from its real start when an earlier failure is recorded late", () => {
+    const at = (minutes) => `2026-07-17T12:${String(minutes).padStart(2, "0")}:00.000Z`;
+    const failure = (runId, minutes) =>
+      occurrence({ runId, candidateSha: String(runId).repeat(40), observedAt: at(minutes) });
+    const crossed = mergeCircuitRecord(null, signature(), [failure(1, 0), failure(3, 20)], at(21));
+    expect(crossed.thresholdCrossing).toEqual({ observedAt: at(20), detectedAt: at(21) });
+
+    const late = mergeCircuitRecord(crossed, signature(), [failure(2, 10)], at(26));
+    expect(late.thresholdCrossing).toEqual({ observedAt: at(10), detectedAt: at(21) });
+
+    // Only the last 100 failures are kept, so losing the oldest ones must not move the start forward.
+    const trimmed = { ...late, observations: [failure(3, 20)] };
+    expect(mergeCircuitRecord(trimmed, signature(), [failure(4, 30)], at(31)).thresholdCrossing).toEqual(
+      late.thresholdCrossing,
+    );
   });
 
   it("does not double count event delivery during reconciliation", () => {
