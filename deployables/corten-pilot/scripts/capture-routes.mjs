@@ -167,7 +167,7 @@ async function draw(route, how, cell) {
           const said = page.getByText(how.shows).filter({ visible: true }).first();
           await expect(said, `"${how.shows}"`).toBeVisible({ timeout: 1000 });
         }
-      }).toPass({ timeout: 10_000 });
+      }).toPass({ timeout: 30_000 });
       // A part Corten reads once the page is there (`ReadAgain::now`): the cart's costs, with its button.
       // The tag is the runtime's own. If a new Corten renames it, this wait passes without waiting.
       const awaited = page.locator("template[data-corten-read-now]");
