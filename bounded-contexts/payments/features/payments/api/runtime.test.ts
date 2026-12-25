@@ -4926,6 +4926,87 @@ describe("payment runtime", () => {
     },
   );
 
+  it("submits a reserved effect refund again unchanged and reports one that is parked for an operator", async () => {
+    const { eventStore } = createInMemoryEventStore();
+    const processorGateway = createProcessorGateway();
+    const paymentId = "pay_synthetic_refund";
+    const reservedAt = new Date().toISOString();
+    const operation = (refundId: string, createdAt: string) => ({
+      operation_key: `payments:refund:${refundId}`,
+      provider_name: "stripe",
+      operation_kind: "refund-effect",
+      account_id: "acc_buyer",
+      payment_id: paymentId,
+      idempotency_key: `payments:refund:${refundId}`,
+      provider_object_reference: "pi_synthetic_refund",
+      status: "pending",
+      created_at: createdAt,
+    });
+    const { db, failedProviderOperations, succeededProviderOperations } = createReconciliationDb({
+      providerOperationsNeedingReconciliation: () => [
+        operation("rfd_synthetic_waiting", reservedAt),
+        operation("rfd_synthetic_old", new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()),
+      ],
+    });
+    for (const [refundId, amount] of [
+      ["rfd_synthetic_waiting", "7.25"],
+      ["rfd_synthetic_old", "3.00"],
+    ] as const) {
+      await refundAggregate(eventStore).commandHandler({
+        streamId: `payments.refund-${refundId}`,
+        command: {
+          type: "RequestRefund",
+          refundId: refundId as never,
+          paymentId: paymentId as never,
+          orderIds: ["ord_1" as never],
+          amount,
+          currencyCode: "usd" as never,
+          reason: "Self-service purchase cancellation for order ord_1.",
+          processorName: "stripe",
+          requestedAt: reservedAt,
+        },
+        context,
+      });
+    }
+    processorGateway.createRefund.mockResolvedValue({
+      processorName: "stripe",
+      processorRefundReference: "re_synthetic_waiting",
+      processorStatus: "pending",
+    });
+    const services = createPaymentRuntime({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: db as never,
+      processorGateway,
+    });
+
+    const result = await services.scanPaymentsNeedingReconciliation({ claimOwnerId: "synthetic_worker" }, context);
+
+    expect(result).toMatchObject({ provider_operations_checked: 2, provider_operations_resolved: 2 });
+    expect(processorGateway.createRefund).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        refundId: "rfd_synthetic_waiting",
+        paymentId,
+        amount: "7.25",
+        idempotencyKey: "payments:refund:rfd_synthetic_waiting",
+      }),
+    );
+    expect(succeededProviderOperations.map((values) => values[0])).toEqual(["payments:refund:rfd_synthetic_waiting"]);
+    expect(failedProviderOperations.map((values) => values[0])).toEqual(["payments:refund:rfd_synthetic_old"]);
+    expect(result.attention_items).toEqual([
+      {
+        kind: "provider-operation",
+        operation_key: "payments:refund:rfd_synthetic_old",
+        reason: expect.stringContaining("needs manual review"),
+      },
+    ]);
+    const parked = db.query.mock.calls.filter(([sql]) => String(sql).includes("SET status = 'manual-review'"));
+    expect(parked.map(([, values]) => values?.slice(0, 2))).toEqual([
+      ["ord_1", "rfd_synthetic_old"],
+      ["ord_1", "rfd_synthetic_old"],
+    ]);
+  });
+
   it("marks an orphaned pending provider operation failed when support-safe provider lookup finds nothing", async () => {
     const processorGateway = createProcessorGateway();
     const { db, failedProviderOperations } = createReconciliationDb({

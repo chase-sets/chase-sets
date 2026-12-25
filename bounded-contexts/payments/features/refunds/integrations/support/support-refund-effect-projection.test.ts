@@ -783,6 +783,73 @@ describe("payments support refund effect projection", () => {
     expect(issueRefund).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["reserved", "processing"],
+    ["requested", "refund-requested"],
+  ] as const)("leaves a %s remedy refund %s with the amount that was reserved", async (outcome, status) => {
+    const issueRefund = vi.fn(async () => ({ outcome, refundId: "rfd_01ABC", version: 1, amount: "11.25" }));
+    const db = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes("SELECT order_id, payment_id, status")) {
+          return { rows: [{ order_id: "ord_1", payment_id: "pay_1", status: "awaiting-return" }] };
+        }
+        if (sql.includes("FROM payments_payment_pages")) {
+          return { rows: [{ payment_id: "pay_1", order_refund_caps: [], order_refunded_amounts: [] }] };
+        }
+        if (sql.includes("FROM payments_order_inputs")) {
+          return { rows: [{ order_id: "ord_1", total_amount: "12.00" }] };
+        }
+        if (sql.includes("status = 'processing',")) {
+          return { rowCount: 1, rows: [{ order_id: "ord_1", payment_id: "pay_1", refund_id: "rfd_01ABC" }] };
+        }
+        return { rows: [], rowCount: 0 };
+      }),
+    };
+    const handlers = buildPaymentsSupportRefundEffectHandlers(db as never, { issueRefund } as never);
+
+    await handlers["support.support-request.refund-released.v1"]?.(platformCoverageReleasedFact() as never);
+
+    const writes = db.query.mock.calls
+      .map((call) => call as unknown as [string, readonly unknown[]])
+      .filter(([sql]) => sql.includes("requested_amount = $4"));
+    expect(writes).toHaveLength(1);
+    const [sql, values] = writes[0]!;
+    expect(values.slice(0, 4)).toEqual(["sup_01ABC", "pay_1", "rfd_01ABC", "11.25"]);
+    expect(sql.includes("status = 'refund-requested'")).toBe(status === "refund-requested");
+    // A refund that is only reserved keeps its claim, so a redelivery cannot reserve it again.
+    expect(sql.includes("AND status = 'processing'")).toBe(status === "processing");
+  });
+
+  it("fails the whole event when a remedy refund cannot be reserved", async () => {
+    const issueRefund = vi.fn(async () => {
+      throw new Error("Refund amount cannot exceed the remaining refundable payment amount.");
+    });
+    const db = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes("SELECT order_id, payment_id, status")) {
+          return { rows: [{ order_id: "ord_1", payment_id: "pay_1", status: "awaiting-return" }] };
+        }
+        if (sql.includes("FROM payments_payment_pages")) {
+          return { rows: [{ payment_id: "pay_1", order_refund_caps: [], order_refunded_amounts: [] }] };
+        }
+        if (sql.includes("FROM payments_order_inputs")) {
+          return { rows: [{ order_id: "ord_1", total_amount: "12.00" }] };
+        }
+        if (sql.includes("status = 'processing',")) {
+          return { rowCount: 1, rows: [{ order_id: "ord_1", payment_id: "pay_1", refund_id: "rfd_01ABC" }] };
+        }
+        return { rows: [], rowCount: 0 };
+      }),
+    };
+    const handlers = buildPaymentsSupportRefundEffectHandlers(db as never, { issueRefund } as never);
+
+    await expect(
+      handlers["support.support-request.refund-released.v1"]?.(platformCoverageReleasedFact() as never),
+    ).rejects.toThrow("Refund amount cannot exceed the remaining refundable payment amount.");
+    expect(db.query.mock.calls.some(([sql]) => String(sql).includes("requested_amount = $4"))).toBe(false);
+    expect(db.query.mock.calls.some(([sql]) => String(sql).includes("attempts"))).toBe(false);
+  });
+
   it("no-ops a remedy release with no captured-payment-backed effect registered", async () => {
     const issueRefund = vi.fn(async () => ({
       outcome: "requested",

@@ -1386,7 +1386,11 @@ export async function recordPaymentProviderOperationPending(
   );
 }
 
-export const webhookProviderOperationKinds = ["early-fraud-refund", "revoked-grant-detach"] as const;
+/**
+ * Provider operations that are recorded in the transaction that decides them and submitted only
+ * after it commits. Reconciliation claims each one before it submits it again.
+ */
+export const webhookProviderOperationKinds = ["early-fraud-refund", "revoked-grant-detach", "refund-effect"] as const;
 
 export type PaymentCreationClaim = Readonly<{
   operation_key: string;
@@ -1521,6 +1525,17 @@ export async function enqueueWebhookProviderOperation(
     ],
   );
   return operation.key;
+}
+
+export async function getPaymentProviderOperationStatus(
+  db: PgQueryable,
+  operationKey: string,
+): Promise<PaymentProviderOperationRow["status"] | null> {
+  const result = await db.query<Pick<PaymentProviderOperationRow, "status">>(
+    `SELECT status FROM payments_provider_operations WHERE operation_key = $1`,
+    [operationKey],
+  );
+  return result.rows[0]?.status ?? null;
 }
 
 export async function recordPaymentProviderOperationSucceeded(

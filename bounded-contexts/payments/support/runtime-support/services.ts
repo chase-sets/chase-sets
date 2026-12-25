@@ -127,6 +127,7 @@ export function createPaymentsServices(
     processorGateway,
     notificationOutbox,
     runPaymentTransaction,
+    pool,
   });
   const payments = createPaymentRuntime({
     cardDeclineStore: createCardDeclineStore(pool),

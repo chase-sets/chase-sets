@@ -147,3 +147,35 @@ recovery or checkout incident triage using the support-safe checkout reference.
    - support notification evidence.
 5. Keep the support request open until Payments and Settlement evidence is
    attached or an approved deferral path is recorded.
+
+## Refund Waiting On The Payment Processor
+
+A refund from an order cancellation or a support resolution is recorded before
+the payment processor is asked for it. Its amount and processor idempotency key
+do not change afterwards. Payments keeps submitting that same request until the
+processor answers.
+
+1. Read the refund effect row for the order
+   (`payments_order_cancellation_refund_effects` or
+   `payments_support_refund_effects`):
+   - `processing` with `attempts` above zero means the processor has not
+     confirmed the refund yet. Payment reconciliation submits it again on its
+     next pass. Do not refund by hand.
+   - `refund-requested` means the processor has the refund.
+   - `manual-review` means Payments stopped submitting it and an operator must
+     finish it. `failure_message` says why and `attempts` says how often it was
+     submitted.
+2. A refund stops after 24 submissions without a confirmed outcome, or when its
+   request is too old to repeat safely. The Payment reconciliation run that
+   stops it reports the provider operation `payments:refund:<rfd_ id>` as an
+   attention item, and that operation row is `failed` with the same reason.
+3. For a `manual-review` refund, look the payment up at the processor and check
+   whether a refund carrying that `rfd_` refund id exists.
+   - If it exists, do not refund again. Record the processor reference in the
+     private evidence workspace.
+   - If it does not exist, the buyer has not been refunded. Escalate to the
+     Payments owner to refund the recorded amount, and record the outcome on
+     the support request.
+4. Payments keeps the recorded amount reserved on the payment while the refund
+   is unresolved, so later refunds for the same order cannot exceed what the
+   buyer paid.

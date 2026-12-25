@@ -147,7 +147,7 @@ import {
   type RecordPaymentCreationCommand,
   type SellerPayoutComponent,
 } from "../domain/domain";
-import { prepareRefund, refundAggregate } from "../../refunds/api/runtime";
+import { prepareRefund, refundAggregate, submitRefundEffectOperation } from "../../refunds/api/runtime";
 import {
   fraudRefundOperationKey,
   revokedGrantDetachOperationKey,
@@ -1766,10 +1766,17 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       attention: PaymentReconciliationAttentionItem | null;
     }>
   > {
-    if (operation.operation_kind === "early-fraud-refund" || operation.operation_kind === "revoked-grant-detach") {
+    if (
+      operation.operation_kind === "refund-effect" ||
+      operation.operation_kind === "early-fraud-refund" ||
+      operation.operation_kind === "revoked-grant-detach"
+    ) {
       let reason: string | null;
       try {
-        reason = await submitWebhookProviderOperation(deps, operation);
+        reason =
+          operation.operation_kind === "refund-effect"
+            ? await submitRefundEffectOperation(deps, operation, context)
+            : await submitWebhookProviderOperation(deps, operation);
       } catch {
         return {
           resolved: false,

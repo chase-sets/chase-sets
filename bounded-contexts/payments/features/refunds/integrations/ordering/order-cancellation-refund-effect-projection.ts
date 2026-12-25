@@ -1,6 +1,5 @@
 import type { ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { recordRefundEffectFailure } from "../refund-effect-retry";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { PaymentId } from "@chase-sets/primitives/typed-ids";
 import { moneyToCents, centsToMoneyAmount } from "@chase-sets/primitives/money";
@@ -194,33 +193,23 @@ async function issueCancellationRefund(
     return;
   }
 
-  let result: Awaited<ReturnType<RefundServices["issueRefund"]>>;
-  try {
-    result = await refunds.issueRefund(
-      {
-        refundId: claimed,
-        paymentId: params.payment.payment_id as PaymentId,
-        orderIds: [params.orderId],
-        amount: refundableAmount,
-        reason: `Self-service purchase cancellation for order ${params.orderId}.`,
-        capToRemainingRefundable: true,
-      },
-      {
-        tenantId: params.tenantId,
-        audit: params.audit,
-        trace: params.trace,
-      },
-    );
-  } catch (error) {
-    await recordRefundEffectFailure(db, {
-      table: "payments_order_cancellation_refund_effects",
-      keyColumn: "order_id",
-      keyValue: params.orderId,
-      failureMessage: error instanceof Error ? error.message : "Self-service cancellation refund failed.",
-      now: new Date().toISOString(),
-    });
-    return;
-  }
+  // A refund that cannot be reserved fails this event as a whole, so nothing half-recorded is
+  // left behind and the failure is retried or surfaced by the projection runner.
+  const result = await refunds.issueRefund(
+    {
+      refundId: claimed,
+      paymentId: params.payment.payment_id as PaymentId,
+      orderIds: [params.orderId],
+      amount: refundableAmount,
+      reason: `Self-service purchase cancellation for order ${params.orderId}.`,
+      capToRemainingRefundable: true,
+    },
+    {
+      tenantId: params.tenantId,
+      audit: params.audit,
+      trace: params.trace,
+    },
+  );
 
   if (result.outcome === "not-refundable") {
     await db.query(
@@ -235,14 +224,18 @@ async function issueCancellationRefund(
     return;
   }
 
-  if (result.outcome === "gateway-failed") {
-    await recordRefundEffectFailure(db, {
-      table: "payments_order_cancellation_refund_effects",
-      keyColumn: "order_id",
-      keyValue: params.orderId,
-      failureMessage: result.failureMessage,
-      now: new Date().toISOString(),
-    });
+  if (result.outcome === "reserved") {
+    // The refund is recorded with a fixed amount and is submitted after this event commits. The
+    // effect stays in progress until the processor has it, so a redelivery never reserves again.
+    await db.query(
+      `UPDATE payments_order_cancellation_refund_effects
+       SET refund_id = $2,
+           requested_amount = $3,
+           updated_at = $4
+       WHERE order_id = $1
+         AND status = 'processing'`,
+      [params.orderId, result.refundId, result.amount, new Date().toISOString()],
+    );
     return;
   }
 

@@ -8,7 +8,6 @@ import type { RefundServices } from "../../api/runtime";
 import type { RefundCausationInput } from "../../domain/causation";
 import { refundIdForRemedy, refundIdForSupportRequest } from "../../domain/causation";
 import { getCapturedPaymentByOrderId, getOrderPaymentInput } from "../../../payments/read-model/queries";
-import { recordRefundEffectFailure } from "../refund-effect-retry";
 import {
   moneyToCents,
   centsToMoneyAmount,
@@ -288,30 +287,20 @@ async function issueClaimedRefund(
     context: EventStoreContext;
   }>,
 ) {
-  let result: Awaited<ReturnType<RefundServices["issueRefund"]>>;
-  try {
-    result = await refunds.issueRefund(
-      {
-        refundId: params.refundId,
-        paymentId: params.paymentId as PaymentId,
-        orderIds: [params.orderId],
-        amount: params.amount,
-        reason: params.reason,
-        causation: params.causation ?? null,
-        capToRemainingRefundable: params.capToRemainingRefundable ?? false,
-      },
-      params.context,
-    );
-  } catch (error) {
-    await recordRefundEffectFailure(db, {
-      table: "payments_support_refund_effects",
-      keyColumn: "support_request_id",
-      keyValue: params.supportRequestId,
-      failureMessage: error instanceof Error ? error.message : "Support refund failed.",
-      now: new Date().toISOString(),
-    });
-    return;
-  }
+  // A refund that cannot be reserved fails this event as a whole, so nothing half-recorded is
+  // left behind and the failure is retried or surfaced by the projection runner.
+  const result = await refunds.issueRefund(
+    {
+      refundId: params.refundId,
+      paymentId: params.paymentId as PaymentId,
+      orderIds: [params.orderId],
+      amount: params.amount,
+      reason: params.reason,
+      causation: params.causation ?? null,
+      capToRemainingRefundable: params.capToRemainingRefundable ?? false,
+    },
+    params.context,
+  );
 
   if (result.outcome === "not-refundable") {
     await db.query(
@@ -326,14 +315,19 @@ async function issueClaimedRefund(
     return;
   }
 
-  if (result.outcome === "gateway-failed") {
-    await recordRefundEffectFailure(db, {
-      table: "payments_support_refund_effects",
-      keyColumn: "support_request_id",
-      keyValue: params.supportRequestId,
-      failureMessage: result.failureMessage,
-      now: new Date().toISOString(),
-    });
+  if (result.outcome === "reserved") {
+    // The refund is recorded with a fixed amount and is submitted after this event commits. The
+    // effect stays in progress until the processor has it, so a redelivery never reserves again.
+    await db.query(
+      `UPDATE payments_support_refund_effects
+       SET payment_id = $2,
+           refund_id = $3,
+           requested_amount = $4,
+           updated_at = $5
+       WHERE support_request_id = $1
+         AND status = 'processing'`,
+      [params.supportRequestId, params.paymentId, result.refundId, result.amount, new Date().toISOString()],
+    );
     return;
   }
 
