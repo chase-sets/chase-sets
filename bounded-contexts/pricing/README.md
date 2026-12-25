@@ -53,6 +53,13 @@ snapshot, then send only beyond-tolerance targets through Marketplace's existing
 path. The same evaluator powers dry-run preview; live execution adds daily-budget admission and publishes
 `RepricingPolicyEvaluated` facts.
 
+Before a round writes a price or pauses a listing, it reads that listing from Marketplace. While the listing's
+status, pause reason, price and currency are still what the round planned on, the command carries the listing's own
+version; Pricing's stored version lags behind changes it does not read, such as photos and accepted offers. Otherwise
+the command carries the version planned on, so Marketplace refuses it and the listing is recorded as
+`manual-edit-conflict`. The same version guards putting a listing back on sale, so a round never replaces or lifts a
+pause the seller made while it ran. One listing's conflict does not end the round for the others.
+
 Candidate Repricing Dry Runs use the same `planRepricingRound` as preview and live execution.
 The page loader captures listings, competing asks, estimates, and last sold in four set-based queries,
 then plans in memory. Each nonempty page has at most 500 Product keys and seven base statements: keyset,

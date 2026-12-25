@@ -66,6 +66,8 @@ const REPRICING_EVALUATION_JOB_KIND = "repricing-evaluation";
 const DAILY_SWEEP_NAME = "assigned-products";
 const DEFAULT_SWEEP_LIMIT = 500;
 const MAX_POSTGRES_INTEGER = 2_147_483_647;
+/** Marketplace refuses a longer repricing key (its `listing-attempt.ts`). */
+const MARKETPLACE_REPRICING_KEY_MAX_LENGTH = 512;
 
 const REPRICING_SYSTEM_CONTEXT: EventStoreContext = {
   tenantId: "tnt_identity" as never,
@@ -119,13 +121,25 @@ type RepricingPriceUpdate = ListingPriceBatch["updates"][number] &
     idempotencyKey: string;
   }>;
 
+/** What a round compares with the listing it planned on before it writes over that listing. */
+type CurrentListing = Readonly<{
+  version: number;
+  status: string;
+  pauseReason: string | null;
+  priceAmount: string | null;
+  priceCurrencyCode: string | null;
+}>;
+
 export type RepricingMarketplaceGateway = Readonly<{
+  /** The listing as Marketplace holds it now, or null when the account has no such listing. */
+  readListing: (listingId: string) => Promise<CurrentListing | null>;
   applyBulkListingPriceUpdates: (
     body: Omit<ListingPriceBatch, "accountId" | "updates"> & Readonly<{ updates: readonly RepricingPriceUpdate[] }>,
   ) => Promise<{
     items: readonly Readonly<{
       listingId: string;
       outcome: "applied" | "no_op" | "conflict" | "error" | "unknown";
+      version: number;
       message?: string;
     }>[];
   }>;
@@ -696,17 +710,29 @@ async function executeAdmittedProductRound(
           repauseCooldownListingIds.add(entry.listing.listingId);
           continue;
         }
+        const expectedVersion = await writableListingVersion(gateway, entry.listing);
         await input.confirmLease?.();
         input.markEffectPossible?.();
-        await gateway.pauseListing(entry.listing.listingId, {
-          reason: "policy-input-missing",
-          idempotencyKey: buildMarketplaceMutationIdempotencyKey(
-            job.payload.trigger.eventId,
-            job.payload.productId,
-            entry.listing.listingId,
-            "pause",
-          ),
-        });
+        try {
+          await gateway.pauseListing(entry.listing.listingId, {
+            reason: "policy-input-missing",
+            expectedVersion,
+            idempotencyKey: buildMarketplaceMutationIdempotencyKey(
+              job.payload.trigger.eventId,
+              job.payload.productId,
+              entry.listing.listingId,
+              "pause",
+            ),
+          });
+        } catch (error) {
+          if (!isConcurrencyConflict(error)) throw error;
+          outcomesByListingId.set(entry.listing.listingId, {
+            listingId: entry.listing.listingId,
+            outcome: "conflict",
+            message: error.message,
+          });
+          continue;
+        }
         await recordPolicyListingPaused(deps.db, entry.listing, nowIso);
       } else if (entry.listing.listingStatus === "paused" && entry.evaluation.targetPriceAmount !== null) {
         if (await isPolicyPauseResumeReady(deps.db, entry.listing, nowIso, policy.pauseResumeStableHours)) {
@@ -724,24 +750,23 @@ async function executeAdmittedProductRound(
         message: "Listing price is incomplete. A seller-authored currency is required.",
       });
     }
-    accountCommands.push(
-      ...plan.commandEntries
-        .filter((entry) => !resumeWaitingListingIds.has(entry.listing.listingId))
-        .filter((entry) => entry.listing.priceCurrencyCode !== null)
-        .map((entry) => ({
-          listingId: entry.listing.listingId,
-          priceAmount: entry.evaluation.targetPriceAmount!,
-          priceCurrencyCode: entry.listing.priceCurrencyCode!,
-          expectedVersion: entry.listing.listingVersion,
-          minimumChange: entry.evaluation.tolerance,
-          idempotencyKey: buildMarketplaceMutationIdempotencyKey(
-            job.payload.trigger.eventId,
-            job.payload.productId,
-            entry.listing.listingId,
-            "price",
-          ),
-        })),
-    );
+    for (const { listing, evaluation } of plan.commandEntries) {
+      if (resumeWaitingListingIds.has(listing.listingId) || listing.priceCurrencyCode === null) continue;
+      input.throwIfLeaseLost?.();
+      accountCommands.push({
+        listingId: listing.listingId,
+        priceAmount: evaluation.targetPriceAmount!,
+        priceCurrencyCode: listing.priceCurrencyCode,
+        expectedVersion: await writableListingVersion(gateway, listing),
+        minimumChange: evaluation.tolerance,
+        idempotencyKey: buildMarketplaceMutationIdempotencyKey(
+          job.payload.trigger.eventId,
+          job.payload.productId,
+          listing.listingId,
+          "price",
+        ),
+      });
+    }
     commandsByAccount.set(plan.first.listing.sellerAccountId, accountCommands);
   }
   // Exactly one command-path call per account in the simultaneous product
@@ -753,7 +778,7 @@ async function executeAdmittedProductRound(
     }
     await input.confirmLease?.();
     input.markEffectPossible?.();
-    let priced: readonly CommandOutcome[];
+    let priced: Awaited<ReturnType<RepricingMarketplaceGateway["applyBulkListingPriceUpdates"]>>["items"];
     try {
       priced = (await input.marketplaceGatewayForAccount(accountId).applyBulkListingPriceUpdates({ updates })).items;
     } catch (error) {
@@ -766,7 +791,8 @@ async function executeAdmittedProductRound(
       continue;
     }
     priced.forEach((outcome) => outcomesByListingId.set(outcome.listingId, outcome));
-    for (const { listingId, outcome } of priced) {
+    const sentVersions = new Map(updates.map((update) => [update.listingId, update.expectedVersion]));
+    for (const { listingId, outcome, version } of priced) {
       if (!resumeEligibleListingIds.has(listingId) || (outcome !== "applied" && outcome !== "no_op")) {
         continue;
       }
@@ -774,6 +800,8 @@ async function executeAdmittedProductRound(
       await input.confirmLease?.();
       try {
         await input.marketplaceGatewayForAccount(accountId).publishListing(listingId, {
+          // A price that changed nothing was not checked against the version it was sent with, so the publish is.
+          expectedVersion: outcome === "applied" ? version : sentVersions.get(listingId),
           idempotencyKey: buildMarketplaceMutationIdempotencyKey(
             job.payload.trigger.eventId,
             job.payload.productId,
@@ -788,7 +816,11 @@ async function executeAdmittedProductRound(
         // the next round tries again.
         if (outcome === "no_op") {
           const message = error instanceof Error ? error.message : String(error);
-          outcomesByListingId.set(listingId, { listingId, outcome: "error", message });
+          outcomesByListingId.set(listingId, {
+            listingId,
+            outcome: isConcurrencyConflict(error) ? "conflict" : "error",
+            message,
+          });
         }
         continue;
       }
@@ -835,17 +867,20 @@ async function executeAdmittedProductRound(
       if (frozenUntil) {
         return { ...trace(evaluation, "skipped", "spiral-breaker-frozen"), frozenUntil };
       }
+      if (preconditionFailedPolicyIds.has(plan.policyId)) {
+        return trace(evaluation, "skipped", "policy-precondition-failed");
+      }
       if (evaluation.action === "pause") {
         if (repauseCooldownListingIds.has(listing.listingId)) {
           return trace(evaluation, "skipped", "repause-cooldown");
+        }
+        if (outcomesByListingId.get(listing.listingId)?.outcome === "conflict") {
+          return trace(evaluation, "skipped", "manual-edit-conflict");
         }
         return trace(evaluation, "pause-requested", "terminal-pause");
       }
       if (evaluation.action === "notify-only") {
         return trace(evaluation, "notify-only", "terminal-notify-only");
-      }
-      if (preconditionFailedPolicyIds.has(plan.policyId)) {
-        return trace(evaluation, "skipped", "policy-precondition-failed");
       }
       if (evaluation.targetPriceAmount === null) {
         return trace(
@@ -1044,9 +1079,34 @@ function buildMarketplaceMutationIdempotencyKey(
     return createHash("sha256")
       .update(JSON.stringify(["repricing", triggerEventId, productId, listingId, action]))
       .digest("hex");
-  return `repricing:${encodeURIComponent(triggerEventId)}:${encodeURIComponent(productId)}:${encodeURIComponent(
+  const key = `repricing:${encodeURIComponent(triggerEventId)}:${encodeURIComponent(productId)}:${encodeURIComponent(
     listingId,
   )}:${action}`;
+  // A daily sweep's trigger names the product too, so a product with several options (a graded card) runs past the limit.
+  return key.length <= MARKETPLACE_REPRICING_KEY_MAX_LENGTH
+    ? key
+    : `repricing:sha256:${createHash("sha256").update(key).digest("hex")}`;
+}
+
+/**
+ * The version a command may write over: the listing's own while it is still what the round planned on. Pricing records a
+ * listing's version only for the changes it reads, so photos, accepted offers and other changes leave it behind.
+ * Otherwise the version planned on, which the listing has moved past: Marketplace then refuses the command, or answers
+ * with the write an earlier run of this round already made.
+ */
+async function writableListingVersion(
+  gateway: Pick<RepricingMarketplaceGateway, "readListing">,
+  listing: RepricingRoundListing,
+): Promise<number> {
+  // A failed read is not the listing's answer; the command that follows gives one.
+  const current = await gateway.readListing(listing.listingId).catch(() => null);
+  return current?.status === listing.listingStatus &&
+    current.pauseReason === listing.pauseReason &&
+    current.priceAmount !== null &&
+    moneyToCents(current.priceAmount) === moneyToCents(listing.priceAmount) &&
+    current.priceCurrencyCode === listing.priceCurrencyCode
+    ? current.version
+    : listing.listingVersion;
 }
 
 async function recordPolicyListingPaused(
