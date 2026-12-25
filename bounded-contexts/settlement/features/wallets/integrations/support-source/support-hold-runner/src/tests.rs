@@ -52,6 +52,22 @@ fn hold(
     }
 }
 
+/// The release of an order's fraud warnings that follows each of its warnings and wins.
+fn warnings(order: &str, at: &str) -> Statement {
+    Statement {
+        sql: RELEASE_WARNINGS_SQL,
+        values: vec![s(order), s(at)],
+    }
+}
+
+/// The release that follows each fact of a request's or an order's refund.
+fn refunded_holds(request: Option<&str>, order: Option<&str>) -> Statement {
+    Statement {
+        sql: RELEASE_REFUNDED_SQL,
+        values: vec![request.map(str::to_owned), order.map(str::to_owned)],
+    }
+}
+
 fn runner<'a>(contract: &'a Value, replay: &Replay) -> &'a Value {
     let found: Vec<&Value> = contract["runners"]
         .as_array()
@@ -123,8 +139,8 @@ fn replays_all_three_incumbent_subscriptions_in_manifest_order() {
     const { assert!(PAYMENTS_ORDER < SETTLEMENT_ORDER && SETTLEMENT_ORDER < SUPPORT_ORDER) };
 }
 
-/// Settlement declares a replay-only group over the one table, not required
-/// during bootstrap and with no revision of its own, and registers each
+/// Settlement declares a replay-only group over the two tables, not required
+/// during bootstrap and at the replays' revision, and registers each
 /// subscription's own handlers.
 #[test]
 fn the_context_declares_the_group_reset_and_table() {
@@ -143,7 +159,7 @@ fn the_context_declares_the_group_reset_and_table() {
         json!([SUPPORT.source, PAYMENTS.source, SETTLEMENT.source])
     );
     assert!(group.get("optionalSourceContextNames").is_none());
-    assert!(group.get("projectionRevision").is_none());
+    assert_eq!(group["projectionRevision"], json!(PAYMENTS.revision));
     assert_eq!(group["resetStrategy"], json!("replay-only"));
     assert_eq!(group["requiredDuringBootstrap"], json!(false));
     assert_eq!(group["ownedTables"], json!(OWNED_TABLES));
@@ -180,7 +196,8 @@ fn the_handlers_are_the_incumbent_text() {
     assert_eq!(
         source.trim_end_matches('\n'),
         format!(
-            r#"import type {{ ProjectorHandlerMap }} from "@chase-sets/event-core/projector";
+            r#"import {{ defineProjectorHandlers, type ProjectorHandlerMap }} from "@chase-sets/event-core/projector";
+import type {{ ChaseSetsEventPayloads }} from "@chase-sets/event-core/public-event-payloads";
 import type {{ PgQueryable }} from "@chase-sets/event-core-postgres";
 
 const refundResolutionTypes = new Set(["full-refund", "partial-refund", "return-for-refund", "cancel-order"]);
@@ -244,14 +261,61 @@ async function releaseFraudReviewHolds(
   );
 }}
 
+/** Replaying the closing fact restates its row, so a win recorded before wins had their own reason gets it. */
 async function releaseChargebackHolds(
   db: PgQueryable,
-  params: Readonly<{{ providerDisputeId: string; releasedAt: string; streamVersion: number }}>,
+  params: Readonly<{{ providerDisputeId: string; releasedAt: string; streamVersion: number; releaseReason: string }}>,
 ) {{
   const sourcePrefix = fraudHoldSourceId({{ sourceId: params.providerDisputeId, orderId: "", sellerAccountId: "" }});
   await db.query(
     `{RELEASE_CHARGEBACK_SQL}`,
-    [`${{sourcePrefix}}%`, params.releasedAt, params.streamVersion],
+    [`${{sourcePrefix}}%`, params.releasedAt, params.streamVersion, params.releaseReason],
+  );
+}}
+
+/**
+ * A won dispute settles what an early fraud warning on the same sale feared, so
+ * the two never hold it together, whichever arrives first. An order has one paid
+ * payment, so its order and seller name the sale. Another dispute, or the same
+ * one reopened, holds the sale by its own row.
+ */
+async function releaseWarningsOfWonDisputes(
+  db: PgQueryable,
+  params: Readonly<{{ orderIds: readonly string[]; releasedAt: string }}>,
+) {{
+  for (const orderId of params.orderIds) {{
+    await db.query(
+      `{RELEASE_WARNINGS_SQL}`,
+      [orderId, params.releasedAt],
+    );
+  }}
+}}
+
+/** A refund's cost is in the wallet: as the seller's own debit, or as the coverage settled for a support request. */
+async function recordRefundPosting(
+  db: PgQueryable,
+  params: Readonly<{{ postingId: string; supportRequestId: string | null; postedAt: string }}>,
+) {{
+  await db.query(
+    `{REFUND_POSTED_SQL}`,
+    [params.postingId, params.supportRequestId, params.postedAt],
+  );
+}}
+
+/**
+ * Releases the support holds of a request or an order whose refund is in the wallet,
+ * with whatever part of the sale was not refunded. Runs after each fact that can
+ * complete the pair, so their order does not matter. The refund ids are the ones
+ * Payments derives (`refundIdForSupportRequest`, `refundIdForCancelledOrder`), and a
+ * refund of the order made for any other reason releases nothing.
+ */
+async function releaseRefundedSupportHolds(
+  db: PgQueryable,
+  params: Readonly<{{ supportRequestId: string | null; orderId: string | null }}>,
+) {{
+  await db.query(
+    `{RELEASE_REFUNDED_SQL}`,
+    [params.supportRequestId, params.orderId],
   );
 }}
 
@@ -314,6 +378,7 @@ export function buildSettlementSupportHoldProjectionHandlers(db: PgQueryable): P
           event.streamVersion,
         ],
       );
+      if (keepHold) await releaseRefundedSupportHolds(db, {{ supportRequestId: data.supportRequestId, orderId: null }});
     }},
     "support.support-request.closed": async (event) => {{
       const data = event.data as {{
@@ -337,21 +402,22 @@ export function buildSettlementSupportHoldProjectionHandlers(db: PgQueryable): P
         [data.supportRequestId, data.cancelledAt, event.streamVersion],
       );
     }},
-    "settlement.protection-coverage.settled.v1": async (event) => {{
-      // The correlated support hold releases only after Settlement's own allocation
-      // reconciliation is durable: the ProtectionCoverage aggregate emits this fact
-      // after the seller and platform postings are committed (ADR 0022), never
-      // merely because Payments reported a refund. Keyed by supportRequestId, released
-      // exactly once.
+    "settlement.wallet.ledger-entry-posted": async (event) => {{
       const data = event.data as {{
-        supportRequestId: string;
-        occurredAt: string;
+        ledgerEntryId: string;
+        kind: string;
+        direction: string;
+        orderId?: string | null;
+        postedAt: string;
       }};
+      if (data.kind !== "refund" || data.direction !== "debit") return;
 
-      await db.query(
-        `{COVERAGE_SQL}`,
-        [data.supportRequestId, data.occurredAt, event.streamVersion],
-      );
+      await recordRefundPosting(db, {{
+        postingId: data.ledgerEntryId,
+        supportRequestId: null,
+        postedAt: data.postedAt,
+      }});
+      await releaseRefundedSupportHolds(db, {{ supportRequestId: null, orderId: data.orderId ?? null }});
     }},
     "payments.payment-fraud-warning-received": async (event) => {{
       const data = event.data as {{
@@ -371,6 +437,7 @@ export function buildSettlementSupportHoldProjectionHandlers(db: PgQueryable): P
         openedAt: data.receivedAt,
         streamVersion: event.streamVersion,
       }});
+      await releaseWarningsOfWonDisputes(db, {{ orderIds: data.orderIds, releasedAt: data.receivedAt }});
     }},
     "payments.payment-fraud-review-opened": async (event) => {{
       const data = event.data as {{
@@ -413,17 +480,10 @@ export function buildSettlementSupportHoldProjectionHandlers(db: PgQueryable): P
         paymentId?: string | null;
         providerDisputeId?: string | null;
         disputeLifecycleState: string;
+        disputeMessage?: string | null;
         disputedAt: string;
       }};
       const providerDisputeId = data.providerDisputeId ?? data.paymentId ?? event.id;
-      if (data.disputeLifecycleState === "won") {{
-        await releaseChargebackHolds(db, {{
-          providerDisputeId,
-          releasedAt: data.disputedAt,
-          streamVersion: event.streamVersion,
-        }});
-        return;
-      }}
       await insertFraudHolds(db, {{
         sourceId: providerDisputeId,
         orderIds: data.orderIds,
@@ -434,7 +494,68 @@ export function buildSettlementSupportHoldProjectionHandlers(db: PgQueryable): P
         openedAt: data.disputedAt,
         streamVersion: event.streamVersion,
       }});
+      if (data.disputeLifecycleState !== "won") return;
+
+      // An inquiry that closed without a chargeback reads as won too, but nothing was
+      // decided in the seller's favor, so a fraud warning keeps its own hold.
+      await releaseChargebackHolds(db, {{
+        providerDisputeId,
+        releasedAt: data.disputedAt,
+        streamVersion: event.streamVersion,
+        releaseReason: data.disputeMessage === "won" ? "stripe-dispute-won" : "stripe-inquiry-closed",
+      }});
+      await releaseWarningsOfWonDisputes(db, {{ orderIds: data.orderIds, releasedAt: data.disputedAt }});
     }},
+    ...defineProjectorHandlers<
+      Pick<
+        ChaseSetsEventPayloads,
+        | "support.support-request.refund-released.v1"
+        | "settlement.protection-coverage.settled.v1"
+        | "payments.payment-refunded"
+      >
+    >({{
+      "support.support-request.refund-released.v1": async (event) => {{
+        // A remedy the seller pays for alone settles no coverage, so its hold waits for
+        // the refund Payments derives from the remedy (`refundIdForRemedy`).
+        const {{ data }} = event;
+        if (data.coverageId) return;
+
+        await db.query(
+          `{REMEDY_REFUND_SQL}`,
+          [data.supportRequestId, `rfd_${{data.remedyId.replace(/^rmd_/, "")}}`],
+        );
+        await releaseRefundedSupportHolds(db, {{ supportRequestId: data.supportRequestId, orderId: null }});
+      }},
+      "settlement.protection-coverage.settled.v1": async (event) => {{
+        // The correlated support hold releases only after Settlement's own allocation
+        // reconciliation is durable: the ProtectionCoverage aggregate emits this fact
+        // after the seller and platform postings are committed (ADR 0022), never
+        // merely because Payments reported a refund.
+        const {{ data }} = event;
+
+        await recordRefundPosting(db, {{
+          postingId: data.coverageId,
+          supportRequestId: data.supportRequestId,
+          postedAt: data.occurredAt,
+        }});
+        await releaseRefundedSupportHolds(db, {{ supportRequestId: data.supportRequestId, orderId: null }});
+      }},
+      "payments.payment-refunded": async (event) => {{
+        // The wallet's refund debit does not name its refund, so keep which refund each
+        // of its possible debits belongs to. A refund made outside the platform has no
+        // id and so releases nothing.
+        const {{ data }} = event;
+        if (!data.refundId) return;
+
+        for (const orderId of data.orderIds) {{
+          await db.query(
+            `{REFUND_NAMED_SQL}`,
+            [`led_refund_${{data.paymentId}}_${{orderId}}_${{event.streamVersion}}`, orderId, data.refundId],
+          );
+          await releaseRefundedSupportHolds(db, {{ supportRequestId: null, orderId }});
+        }}
+      }},
+    }}),
   }};
 }}"#
         )
@@ -471,7 +592,6 @@ fn support_requests_open_and_move_their_hold() {
         (ESCALATED, ESCALATED_SQL, "escalatedAt"),
         (CLOSED, CLOSED_SQL, "closedAt"),
         (CANCELLED, CANCELLED_SQL, "cancelledAt"),
-        (COVERAGE_SETTLED, COVERAGE_SQL, "occurredAt"),
     ] {
         assert_eq!(
             steps(kind, json!({ "supportRequestId": 7, at: AT })),
@@ -520,12 +640,16 @@ fn a_resolution_keeps_the_hold_only_for_refunds() {
         ("replacement", "false"),
         ("Full-refund", "false"),
     ] {
+        let mut expected = vec![Statement {
+            sql: RESOLVED_SQL,
+            values: vec![s("sup_1"), s(kind), s(keep), s(AT), s("3")],
+        }];
+        if keep == "true" {
+            expected.push(refunded_holds(Some("sup_1"), None));
+        }
         assert_eq!(
             resolved(json!({ "resolutionType": kind, "resolvedAt": AT })),
-            Ok(vec![Statement {
-                sql: RESOLVED_SQL,
-                values: vec![s("sup_1"), s(kind), s(keep), s(AT), s("3")],
-            }])
+            Ok(expected)
         );
     }
     assert_eq!(
@@ -544,6 +668,112 @@ fn a_resolution_keeps_the_hold_only_for_refunds() {
         resolved(json!({ "resolutionType": ["full-refund"] })),
         Err(Stop::Stall("resolutionType"))
     );
+}
+
+#[test]
+fn a_refund_is_named_posted_and_then_ends_its_hold() {
+    let posted = |id: &str, request: Option<&str>, at: Option<&str>| Statement {
+        sql: REFUND_POSTED_SQL,
+        values: vec![s(id), request.map(str::to_owned), at.map(str::to_owned)],
+    };
+    let named = |id: &str, order: &str| Statement {
+        sql: REFUND_NAMED_SQL,
+        values: vec![s(id), s(order), s("rfd_1")],
+    };
+    let refund = |refund: Value, orders: Value| {
+        steps(
+            REFUNDED,
+            json!({ "paymentId": "pay_1", "refundId": refund, "orderIds": orders }),
+        )
+    };
+    assert_eq!(
+        refund(json!("rfd_1"), json!(["ord_1", 2])),
+        Ok(vec![
+            named("led_refund_pay_1_ord_1_3", "ord_1"),
+            refunded_holds(None, Some("ord_1")),
+            named("led_refund_pay_1_2_3", "2"),
+            refunded_holds(None, Some("2")),
+        ])
+    );
+    // A refund made outside the platform has no id, and is not read further.
+    for id in [json!(null), json!(""), json!(0), json!(false)] {
+        assert_eq!(refund(id, json!(null)), Ok(vec![]));
+    }
+    assert_eq!(steps(REFUNDED, json!({})), Ok(vec![]));
+    assert_eq!(
+        refund(json!("rfd_1"), json!(null)),
+        Err(Stop::Throw("orderIds"))
+    );
+    assert_eq!(
+        refund(json!("rfd_1"), json!("ab")),
+        Err(Stop::Stall("orderIds"))
+    );
+    assert_eq!(
+        refund(json!("rfd_1"), json!([["ord_1"]])),
+        Err(Stop::Stall("orderId"))
+    );
+
+    let entry = |kind: &str, direction: &str, order: Value| {
+        steps(
+            LEDGER_ENTRY_POSTED,
+            json!({ "ledgerEntryId": "led_1", "kind": kind, "direction": direction, "orderId": order, "postedAt": AT }),
+        )
+    };
+    assert_eq!(
+        entry("refund", "debit", json!("ord_1")),
+        Ok(vec![
+            posted("led_1", None, Some(AT)),
+            refunded_holds(None, Some("ord_1"))
+        ])
+    );
+    assert_eq!(
+        entry("refund", "debit", json!(null)),
+        Ok(vec![
+            posted("led_1", None, Some(AT)),
+            refunded_holds(None, None)
+        ])
+    );
+    assert_eq!(entry("refund", "credit", json!("ord_1")), Ok(vec![]));
+    assert_eq!(entry("adjustment", "debit", json!("ord_1")), Ok(vec![]));
+
+    assert_eq!(
+        steps(
+            COVERAGE_SETTLED,
+            json!({ "coverageId": "cov_1", "supportRequestId": "sup_1", "occurredAt": AT })
+        ),
+        Ok(vec![
+            posted("cov_1", Some("sup_1"), Some(AT)),
+            refunded_holds(Some("sup_1"), None)
+        ])
+    );
+}
+
+#[test]
+fn a_remedy_the_seller_pays_for_names_its_refund() {
+    let released = |remedy: Value, coverage: Value| {
+        steps(
+            REMEDY_RELEASED,
+            json!({ "supportRequestId": "sup_1", "remedyId": remedy, "coverageId": coverage }),
+        )
+    };
+    for (remedy, refund) in [("rmd_rmd_1", "rfd_rmd_1"), ("x_1", "rfd_x_1")] {
+        assert_eq!(
+            released(json!(remedy), json!(null)),
+            Ok(vec![
+                Statement {
+                    sql: REMEDY_REFUND_SQL,
+                    values: vec![s("sup_1"), s(refund)],
+                },
+                refunded_holds(Some("sup_1"), None),
+            ])
+        );
+    }
+    assert_eq!(released(json!(null), json!("cov_1")), Ok(vec![]));
+    assert_eq!(
+        released(json!(null), json!(null)),
+        Err(Stop::Throw("remedyId"))
+    );
+    assert_eq!(released(json!(1), json!("")), Err(Stop::Throw("remedyId")));
 }
 
 #[test]
@@ -594,6 +824,9 @@ fn fraud_facts_hold_each_matching_payout_in_order() {
                 "opened",
                 AT
             ),
+            warnings("ord 1", AT),
+            warnings("2", AT),
+            warnings("ord_3", AT),
         ])
     );
     assert_eq!(
@@ -651,7 +884,7 @@ fn fraud_reads_throw_or_stall_as_the_incumbent_reads_them() {
             FRAUD_WARNING,
             base(json!(["o"]), json!([{ "orderId": "x" }]))
         ),
-        Ok(vec![])
+        Ok(vec![warnings("o", AT)])
     );
     assert_eq!(
         steps(
@@ -660,6 +893,7 @@ fn fraud_reads_throw_or_stall_as_the_incumbent_reads_them() {
         )
         .unwrap()
         .into_iter()
+        .filter(|h| h.sql == FRAUD_INSERT_SQL)
         .map(|h| (
             h.values[0].clone(),
             h.values[2].clone(),
@@ -673,7 +907,7 @@ fn fraud_reads_throw_or_stall_as_the_incumbent_reads_them() {
             FRAUD_WARNING,
             base(json!([[1]]), json!([{ "orderId": [1] }]))
         ),
-        Ok(vec![])
+        Err(Stop::Stall("orderId"))
     );
     let mut nested = base(
         json!(["o"]),
@@ -718,7 +952,11 @@ fn approvals_and_won_disputes_release_by_source_prefix() {
             Ok(vec![])
         );
     }
-    let won = |data: Value| steps(DISPUTED, data).unwrap()[0].values[0].clone();
+    let won = |mut data: Value| {
+        data["orderIds"] = json!([]);
+        data["sellerPayouts"] = json!([]);
+        steps(DISPUTED, data).unwrap()[0].values[0].clone()
+    };
     assert_eq!(
         won(
             json!({ "providerDisputeId": "dp_1", "paymentId": "pay_1", "disputeLifecycleState": "won" })
@@ -743,6 +981,37 @@ fn approvals_and_won_disputes_release_by_source_prefix() {
         won(json!({ "providerDisputeId": 12, "disputeLifecycleState": "won", "disputedAt": AT })),
         s("fraud_12%")
     );
+    for (message, reason) in [
+        (json!("won"), "stripe-dispute-won"),
+        (json!("warning_closed"), "stripe-inquiry-closed"),
+        (json!(null), "stripe-inquiry-closed"),
+    ] {
+        assert_eq!(
+            steps(
+                DISPUTED,
+                json!({
+                    "providerDisputeId": "dp_1", "disputeLifecycleState": "won", "disputeMessage": message, "disputedAt": AT,
+                    "orderIds": ["o"], "buyerAccountId": "b", "sellerPayouts": [{ "orderId": "o", "sellerAccountId": "s" }],
+                })
+            ),
+            Ok(vec![
+                hold(
+                    "fraud_dp_1_o_s",
+                    "o",
+                    "b",
+                    "s",
+                    "stripe-chargeback",
+                    "won",
+                    AT
+                ),
+                Statement {
+                    sql: RELEASE_CHARGEBACK_SQL,
+                    values: vec![s("fraud_dp_1%"), s(AT), s("3"), s(reason)],
+                },
+                warnings("o", AT),
+            ])
+        );
+    }
     assert_eq!(
         steps(
             DISPUTED,

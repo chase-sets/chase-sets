@@ -45,7 +45,7 @@ A **Protection Coverage** is the Settlement-owned reservation of the platform-fu
 Notes:
 
 - A coverage belongs to exactly one remedy and one currency pool; its `coverageId` is present iff the platform-funded portion is positive.
-- Settling a coverage emits `settlement.protection-coverage.settled.v1` only after the seller and platform postings are durable, which is the single reconciliation point that releases the correlated support hold.
+- Settling a coverage emits `settlement.protection-coverage.settled.v1` only after the seller and platform postings are durable, which is the single reconciliation point that releases the correlated support hold. A refund the seller pays alone settles no coverage; its hold releases once that refund's own debit is posted.
 - Reserve, settle, release, and expire are exactly-once by `coverageId`, so duplicate or replayed facts never double-consume the reserve.
 
 ## Refund Liability Allocation
@@ -140,7 +140,7 @@ Notes:
 
 - Chargeback Clawbacks are posted through Wallet commands and may create a negative available balance when released funds have already left the seller wallet.
 - Active chargeback holds keep pending sale proceeds and shipping allowances from becoming available while the processor dispute remains open or lost.
-- A won chargeback releases the active hold with a matching Wallet credit; payout-reversal mechanics remain owned by Payout.
+- A won chargeback releases the active hold with a matching Wallet credit, and any early fraud warning hold on the same sale; payout-reversal mechanics remain owned by Payout.
 
 ## Staging Proof Credit
 

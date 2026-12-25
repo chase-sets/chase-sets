@@ -45,6 +45,15 @@ Operator response:
 - If evidence is unavailable, inspect Fulfillment for missing label purchase, missing tracking identifier, untracked letter mail, or projection lag before escalating.
 - If the processor dispute is won, confirm Settlement posted the matching dispute release. If it is open or lost, confirm pending holds or clawbacks remain in place.
 
+### When Settlement Releases a Hold
+
+`settlement_support_holds` has one row per reason, and an order's funds wait while any of its rows is active. Releasing one row never releases another. A released sale still waits for its delivery and clearance window.
+
+- An early fraud warning is released (`stripe-dispute-won`) when a dispute on the same sale is decided for the seller, whichever arrived first. An inquiry that closes without a chargeback (`stripe-inquiry-closed`) decides nothing, so the warning stays.
+- A dispute that is reopened, and any second dispute, holds the sale by its own row. The processor's first `created` fact arriving after the win looks the same as a reopened dispute, and holds the sale too.
+- A support hold is released when its own refund is in the wallet: `support-refund-posted` for a refund the seller paid, `coverage-reconciled` for a remedy the platform shared or paid. After a partial refund the rest of the sale is released with it. Another refund of the same order releases nothing.
+- These holds stay until someone acts, and there is no operator release for a single order yet: a warning with no dispute, a warning whose inquiry only closed, a lost dispute, a refund made outside the platform or without a refund id, and a refund that posted no debit to the wallet. Do not edit the table to release one. Escalate it to Settlement with the order and the hold's `support_request_id`.
+
 ## Shipping and Return Evidence
 
 Fulfillment owns shipment truth used by Payments and Settlement.

@@ -60,7 +60,7 @@ const schemas = [
 ] as const;
 // The CA file the managed-PostgreSQL client reads under RUNNER_TEMP in CI mode.
 const fixtureCaPath = (directory: string) => join(directory, "digitalocean-managed-postgres-ca.pem");
-const owned = ["settlement_support_holds"] as const;
+const owned = ["settlement_support_holds", "settlement_support_hold_refunds"] as const;
 
 function configuration() {
   const url = process.env.SETTLEMENT_SUPPORT_HOLD_RUNNER_URL,
@@ -162,7 +162,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
     [supportSource, "support_hold_support_reader"],
   ] as const)
     await events.query("GRANT SELECT ON event_store_events, event_store_events_global_position_seq TO " + reader);
-  // The writer owns only the group's table and the subscription runtime.
+  // The writer owns only the group's tables and the subscription runtime.
   await native.query(`GRANT SELECT,INSERT,UPDATE ON ${owned.join(",")} TO support_hold_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_poison_events,event_projection_blocked_streams,event_projection_cascade_progress TO support_hold_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO support_hold_target_writer`);
@@ -202,7 +202,7 @@ function incumbent(target: PgTransactionalPool, sources: Sources) {
   );
   const group = resolved.find((g) => g.projectionName === projection);
   expect(group?.subscriptionRunners.map((r) => r.checkpointKey)).toEqual(keys);
-  expect(group).toMatchObject({ resetStrategy: "replay-only", projectionRevision: 1 });
+  expect(group).toMatchObject({ resetStrategy: "replay-only", projectionRevision: 2 });
   return group!;
 }
 
@@ -229,8 +229,15 @@ async function rows(db: PgQueryable) {
   return (
     await db.query(
       `SELECT support_request_id,hold_id,order_id,buyer_account_id,seller_account_id,flow_type,status,resolution_type,active,
-        opened_at::text AS opened_at,updated_at::text AS updated_at,released_at::text AS released_at,release_reason,last_stream_version
+        opened_at::text AS opened_at,updated_at::text AS updated_at,released_at::text AS released_at,release_reason,refund_id,last_stream_version
         FROM settlement_support_holds ORDER BY support_request_id`,
+    )
+  ).rows;
+}
+async function refunds(db: PgQueryable) {
+  return (
+    await db.query(
+      "SELECT posting_id,order_id,refund_id,support_request_id,posted_at::text AS posted_at FROM settlement_support_hold_refunds ORDER BY posting_id",
     )
   ).rows;
 }
@@ -385,7 +392,17 @@ it.skipIf(!config)(
       const coverage = (stream: string, request: unknown, hour: number) =>
         append("settlement", "settlement.protection-coverage-" + stream, "settlement.protection-coverage.settled.v1", {
           supportRequestId: request as string,
+          coverageId: "cov_" + stream,
           occurredAt: at(hour),
+        });
+      const debit = (entry: string, order: string, hour: number, payload: JsonObject = {}) =>
+        append("settlement", "settlement.wallet-acc_seller", "settlement.wallet.ledger-entry-posted", {
+          ledgerEntryId: entry,
+          kind: "refund",
+          direction: "debit",
+          orderId: order,
+          postedAt: at(hour),
+          ...payload,
         });
       const fraud = (orderIds: unknown, payouts: unknown) => ({
         orderIds: orderIds as string[],
@@ -404,6 +421,7 @@ it.skipIf(!config)(
 
       async function parity() {
         expect(await rows(native)).toEqual(await rows(inc));
+        expect(await refunds(native)).toEqual(await refunds(inc));
         expect((await checkpoints(native)).map((c) => [c.checkpoint_key, c.pos])).toEqual(
           (await checkpoints(inc)).map((c) => [c.checkpoint_key, c.pos]),
         );
@@ -562,9 +580,86 @@ it.skipIf(!config)(
         await parity();
         console.info("b: handback to the incumbent and back on one fenced target");
 
+        // A won dispute releases the warning on its sale in either order, and a
+        // refund in the wallet releases the support hold that asked for it: the
+        // request's own refund, a remedy's, a cancelled order's and one settled
+        // as coverage. Another refund of the order, and one without an id, do not.
+        const sale = (order: string) => fraud([order], [{ orderId: order, sellerAccountId: "acc_s1" }]);
+        const warned = (stream: string, order: string, hour: number) =>
+          payment(stream, "fraud-warning-received", {
+            ...sale(order),
+            earlyFraudWarningId: "issfr_" + stream,
+            receivedAt: at(hour),
+          });
+        const disputed = (stream: string, order: string, state: string, hour: number) =>
+          payment(stream, "disputed", {
+            ...sale(order),
+            providerDisputeId: "dp_" + stream,
+            disputeLifecycleState: state,
+            disputeMessage: state,
+            disputedAt: at(hour),
+          });
+        const refunded = (request: string, refundId: string | null) =>
+          payment(request, "refunded", { paymentId: "pay_" + request, refundId, orderIds: ["ord_" + request] });
+        const posted = (request: string, hour: number, payload: JsonObject = {}) =>
+          debit(`led_refund_pay_${request}_ord_${request}_1`, "ord_" + request, hour, payload);
+        const refundable = async (request: string, resolutionType: string) => {
+          await open(request, 9);
+          await support(request, "resolved", {
+            supportRequestId: request,
+            resolution: { resolutionType, resolvedAt: at(10) },
+          });
+        };
+        const remedy = (request: string, coverageId: string | null) =>
+          support(request, "refund-released.v1", { supportRequestId: request, remedyId: "rmd_" + request, coverageId });
+        await warned("i1", "ord_i1", 9);
+        await disputed("i1", "ord_i1", "needs_response", 10);
+        await disputed("i1", "ord_i1", "won", 11);
+        await disputed("i2", "ord_i2", "won", 9);
+        await warned("i2", "ord_i2", 10);
+        await refundable("sup_i3", "partial-refund");
+        await refunded("sup_i3", "rfd_support_i3");
+        await posted("sup_i3", 11);
+        await refundable("sup_i4", "return-for-refund");
+        await remedy("sup_i4", null);
+        await refunded("sup_i4", "rfd_sup_i4");
+        await posted("sup_i4", 11);
+        await refundable("sup_i5", "cancel-order");
+        await refunded("sup_i5", "rfd_cancelled_sup_i5");
+        await posted("sup_i5", 11);
+        await refundable("sup_i6", "full-refund");
+        await refunded("sup_i6", "rfd_other");
+        await posted("sup_i6", 11);
+        await posted("sup_i6", 11, { ledgerEntryId: "led_i6", kind: "sale", direction: "credit" });
+        await refundable("sup_i7", "full-refund");
+        await remedy("sup_i7", "cov_i7");
+        await refunded("sup_i7", null);
+        await coverage("i7", "sup_i7", 11);
+        await refundable("sup_i8", "partial-refund");
+        note("i", await probe());
+        await ts();
+        await parity();
+        await refunded("sup_i8", "rfd_support_i8");
+        await posted("sup_i8", 12);
+        note("i-later", await probe());
+        await ts();
+        await parity();
+        const i = Object.fromEntries((await rows(native)).map((r) => [r.support_request_id, r]));
+        for (const id of ["i1", "i2"]) {
+          const won = { status: "won", active: false, release_reason: "stripe-dispute-won" };
+          expect(i[`fraud_issfr_${id}_ord_${id}_acc_s1`]).toMatchObject(won);
+          expect(i[`fraud_dp_${id}_ord_${id}_acc_s1`]).toMatchObject(won);
+        }
+        for (const id of ["sup_i3", "sup_i4", "sup_i5", "sup_i8"])
+          expect(i[id]).toMatchObject({ active: false, release_reason: "support-refund-posted" });
+        expect(i.sup_i4).toMatchObject({ refund_id: "rfd_sup_i4" });
+        expect(i.sup_i6).toMatchObject({ status: "resolved", active: true });
+        expect(i.sup_i7).toMatchObject({ active: false, release_reason: "coverage-reconciled", refund_id: null });
+        console.info("i: won disputes and posted refunds release their holds");
+
         // A lost recovery marker on one member makes the native step reset the
         // whole group and replay all three subscriptions to the incumbent's
-        // rows, then settle revision 1, as the incumbent's own sync does.
+        // rows, then settle revision 2, as the incumbent's own sync does.
         for (const db of [native, inc])
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [keys[2]]);
         note("f-steps", await recoverUntilSettled(probe));
@@ -676,7 +771,7 @@ it.skipIf(!config)(
           await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [keys[0]]);
         note("h-steps", await recoverUntilSettled(probe));
         note("h-incumbent", await incumbentSync());
-        const stalledGeneration = { state: "rebuilding", rebuilding: true, projection_revision: 1 };
+        const stalledGeneration = { state: "rebuilding", rebuilding: true, projection_revision: 2 };
         expect(await generation(native)).toEqual(stalledGeneration);
         expect(await generation(inc)).toEqual(stalledGeneration);
         console.info("h: a reset with blocked streams leaves both rebuilds unfinished");
@@ -688,24 +783,26 @@ it.skipIf(!config)(
         "a=applied 8:8:0 1001:1:0 2011:11:0",
         "b-incumbent=3",
         "b-native=applied 10:1:0 1003:1:0 2013:1:0",
+        "i=applied 20:10:0 1009:6:0 2027:14:0",
+        "i-later=applied 21:1:0 1010:1:0 2027:0:0",
         // A lost marker resets and replays all three members in one step and settles,
         // as the incumbent's sync does; an operator rebuild does the same.
-        "f-steps=reset,completed 10:10:0 1003:3:0 2013:13:0",
+        "f-steps=reset,completed 21:21:0 1010:10:0 2027:27:0",
         "f-incumbent=completed",
-        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":2}',
         "f-current=current",
-        "f-after=applied 10:0:0 1003:0:0 2013:0:0",
-        "g-steps=reset,completed 10:10:0 1003:3:0 2013:13:0",
-        "g-after=applied 10:0:0 1003:0:0 2013:0:0",
+        "f-after=applied 21:0:0 1010:0:0 2027:0:0",
+        "g-steps=reset,completed 21:21:0 1010:10:0 2027:27:0",
+        "g-after=applied 21:0:0 1010:0:0 2027:0:0",
         // The Platform Operations member refuses its page on the array orderId.
         "d-stall=page refused",
         "d-incumbent=1",
-        "d-resume=applied 11:0:0 1004:0:0 2015:1:0",
-        "c-support=applied 11:0:0 1004:0:0 2020:5:4",
+        "d-resume=applied 22:0:0 1011:0:0 2029:1:0",
+        "c-support=applied 22:0:0 1011:0:0 2034:5:4",
         // A member with blocked streams halts the members after it: Settlement's
         // halts Platform Operations, then Payments' halts both.
-        "c-settlement=applied 11:0:0 1006:2:1",
-        "c-payments=applied 14:3:2",
+        "c-settlement=applied 22:0:0 1013:2:1",
+        "c-payments=applied 25:3:2",
         'c-blocked=[["payments.payment-d3",0],["payments.payment-w4",1],["support.support-request-sup_1",0],["support.support-request-sup_6",1],["support.support-request-sup_7",0],["support.support-request-sup_8",0],["settlement.protection-coverage-c3",0]]',
         // Retrying a blocked stream on each member re-applies its fact, which still fails.
         "e-retry=still blocked",

@@ -120,9 +120,10 @@ always a stale or missing projection, never a place to re-derive the fact.
    orders with `responsibility = 'seller'` in the window and compare.
 4. **Settlement holds.** Seller proceeds held for an open case appear in
    `settlement_support_holds` with `active = true`. A refund resolution keeps the hold
-   until it is consumed; a non-refund resolution releases it. If a seller reports held
-   funds after resolution, confirm the resolution type and the coverage-reconciled
-   release reason.
+   until that refund is in the wallet; a non-refund resolution releases it. If a seller
+   reports held funds after resolution, confirm the resolution type and the release
+   reason: `support-refund-posted` for a refund the seller paid, `coverage-reconciled`
+   for a remedy the platform shared or paid.
 5. **Notifications.** Scheduled reminders fire only while a case is waiting on a
    party; a hold does not fire an extra nudge. Notifications are at-most-once per
    intent, so a duplicate is a retry, not a second event.
