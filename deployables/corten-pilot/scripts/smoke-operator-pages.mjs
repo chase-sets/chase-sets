@@ -181,9 +181,9 @@ function measure({ phone, scope }) {
   for (const el of [...entries, ...whole]) {
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
-      for (const word of walker.currentNode.data.matchAll(/\S+/g)) {
-        // An email address or an id has to break somewhere.
-        if (word[0].length > 20) continue;
+      // An email address or an id has to break somewhere, and a hyphen is a place to.
+      for (const word of walker.currentNode.data.matchAll(/(?<!\S)[^\s@]{1,20}(?!\S)/g)) {
+        if (word[0].includes("-")) continue;
         const range = document.createRange();
         range.setStart(walker.currentNode, word.index);
         range.setEnd(walker.currentNode, word.index + word[0].length);

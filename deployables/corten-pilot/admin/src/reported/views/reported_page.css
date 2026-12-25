@@ -212,7 +212,7 @@
 /* Stacked, a row's link is a full target's height: its label stands level with its words. */
 @media not (--wide) {
   .table tbody td {
-    grid-template-columns: minmax(8.5rem, 2fr) minmax(0, 3fr);
+    grid-template-columns: minmax(6.5rem, 2fr) minmax(0, 3fr);
     padding-inline: var(--space-4);
   }
   .table td:has(> .open) {
