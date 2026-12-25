@@ -395,86 +395,215 @@ describe("production database restore point", () => {
     ]);
   });
 
-  it("extracts the fork id from doctl timeout output and records safe status", async () => {
-    const liveForkId = "7ac42cb3-2815-4203-bed0-09ae7a1732df";
-    const timeoutStateKey = "production-marker:c051382bc4e02e8981b540fb97f8e9738c58dba2";
-    const timeoutRestorePointName = `cs-prod-rp-${buildPreMigrateStateFingerprint(timeoutStateKey)}-28617834359-1`;
-    const calls = [];
-    const failure = new Error("Command failed: doctl databases fork");
-    failure.code = 1;
-    failure.stdout = `database couldn't enter the online state: timeout waiting for database (${liveForkId}) to enter online state\n`;
+  describe("after a failed create", () => {
+    const retryName = `${baseRestorePointName}-r2`;
+    const requestId = "47064155-1ada-4e8d-a6b7-966435a12b40";
+    const nameRefusal = `Error: Unprocessable Entity\ncluster name is not available\nstatus 422\nrequest ${requestId}\n→ run doctl databases fork --help\n`;
 
-    const result = await createProductionDbRestorePoint(
-      {
-        ...baseOptions,
-        releaseCommit: "c051382bc4e02e8981b540fb97f8e9738c58dba2",
-        preMigrateStateKey: timeoutStateKey,
-        workflowRunId: "28617834359",
-        workflowRunAttempt: "1",
-        forkTimeoutMs: 20 * 60 * 1000,
-        forkPollIntervalMs: 30 * 1000,
-      },
-      {
-        execFile: async (command, args) => {
-          calls.push({ command, args });
-          if (args[1] === "list") {
+    function doctlError(stderr, fields = {}) {
+      return Object.assign(new Error(`Command failed: doctl databases fork\n${stderr}`), {
+        code: 1,
+        stderr,
+        ...fields,
+      });
+    }
+
+    // `creates` holds one entry per fork request: the error to throw, and when a fork of that name becomes listed.
+    async function runWithFakeDoctl(creates, { listing = (rows) => rows, status = "online" } = {}) {
+      let nowMs = 0;
+      const calls = [];
+      const forks = [];
+      const result = await createProductionDbRestorePoint(baseOptions, {
+        now: () => nowMs,
+        sleep: async (ms) => {
+          nowMs += ms;
+        },
+        log: () => {},
+        execFile: async (_command, args) => {
+          calls.push(args);
+          const [, verb, target] = args;
+          if (verb === "fork") {
+            const { error, listedAfterMs } = creates.shift();
+            if (listedAfterMs !== undefined) {
+              forks.push({ id: `db-${target}`, name: target, listedAtMs: nowMs + listedAfterMs });
+            }
+            if (error) {
+              throw error;
+            }
+            return { stdout: "" };
+          }
+          if (verb === "list" && args.includes("--output")) {
             return { stdout: noRestorePointForks };
           }
-          if (args[1] === "fork") {
-            throw failure;
+          if (verb === "list") {
+            const rows = [
+              "db-prod-1\tchase-sets-production-postgres\tonline\t2026-01-01T00:00:00Z",
+              ...forks
+                .filter((fork) => fork.listedAtMs <= nowMs)
+                .map((fork) => `${fork.id}\t${fork.name}\tcreating\t2026-06-28T09:30:01Z`),
+            ];
+            return { stdout: listing(rows).join("\n") };
           }
-          if (args[1] === "get") {
-            return {
-              stdout: `${liveForkId}\t${timeoutRestorePointName}\tforking\t2026-07-02 20:08:49 +0000 UTC\n`,
-            };
+          if (verb === "get") {
+            nowMs += 60_000;
+            const fork = forks.find(({ id }) => id === target);
+            return { stdout: `${fork.id}\t${fork.name}\t${status}\t2026-06-28T09:31:00Z\n` };
           }
-          if (args[1] === "delete") {
+          if (verb === "delete") {
             return { stdout: "" };
           }
           throw new Error(`Unexpected doctl call: ${args.join(" ")}`);
         },
-      },
-    );
+      });
+      return {
+        result,
+        record: result.record,
+        requested: calls.filter(([, verb]) => verb === "fork").map((args) => args[2]),
+        deleted: calls.filter(([, verb]) => verb === "delete").map((args) => args[2]),
+        calls,
+        elapsedMs: nowMs,
+      };
+    }
 
-    expect(result.passesRestorePointGate).toBe(false);
-    expect(calls.map((call) => call.args)).toEqual([
-      ["databases", "list", "--output", "json"],
-      ["databases", "list", "--output", "json"],
-      ["databases", "fork", timeoutRestorePointName, "--restore-from-cluster-id", "db-prod-1"],
-      ["databases", "get", liveForkId, "--format", "ID,Name,Status,Created", "--no-header"],
-      ["databases", "delete", liveForkId, "--force"],
-    ]);
-    expect(result.record).toMatchObject({
-      result: "failure",
-      restorePoint: {
-        clusterId: liveForkId,
-        name: timeoutRestorePointName,
-        status: "forking",
-        createdAt: "2026-07-02 20:08:49 +0000 UTC",
-      },
-      failure: {
-        type: "restore-point-fork-timeout",
-        restorePointName: timeoutRestorePointName,
-        clusterId: liveForkId,
-        status: "forking",
-        timeoutMs: 20 * 60 * 1000,
-        pollIntervalMs: 30 * 1000,
-        elapsedMs: null,
-      },
-      restorePointCleanup: {
-        attempted: true,
-        clusterId: liveForkId,
-        name: timeoutRestorePointName,
-        status: "deleted",
-      },
+    it.each([
+      ["the name is refused", doctlError(nameRefusal)],
+      ["the API answers 5xx", doctlError("Error: Bad Gateway\nstatus 502\n")],
+      ["the answer is lost", doctlError('Error: Post "https://api.digitalocean.com/v2/databases": EOF\n')],
+      ["doctl is killed", doctlError("", { code: null, signal: "SIGTERM" })],
+    ])("adopts the fork that exists under the exact name when %s", async (_case, error) => {
+      const run = await runWithFakeDoctl([{ error, listedAfterMs: 45_000 }]);
+
+      expect(run.result.passesRestorePointGate).toBe(true);
+      expect(run.requested).toEqual([baseRestorePointName]);
+      expect(run.deleted).toEqual([]);
+      expect(run.record).toMatchObject({
+        result: "success",
+        restorePoint: { clusterId: `db-${baseRestorePointName}`, name: baseRestorePointName, status: "online" },
+        restorePointCreate: {
+          attempts: [{ name: baseRestorePointName, outcome: "unknown", lookup: "found" }],
+          unusedForks: [],
+        },
+      });
     });
-    expect(result.record.errors).toEqual([
-      "doctl database fork failed before a restore-point cluster id was returned.",
-      "exit code: 1",
-      `stdout: database couldn't enter the online state: timeout waiting for database (${liveForkId}) to enter online state`,
-      `last observed cluster id: ${liveForkId}`,
-      "last observed status: forking",
-    ]);
+
+    it("requests one more fork under a distinct name when the first is absent", async () => {
+      const run = await runWithFakeDoctl([{ error: doctlError(nameRefusal) }, { listedAfterMs: 0 }]);
+
+      expect(run.result.passesRestorePointGate).toBe(true);
+      expect(run.requested).toEqual([baseRestorePointName, retryName]);
+      expect(retryName.startsWith(`cs-prod-rp-${basePreMigrateStateFingerprint}-`)).toBe(true);
+      expect(run.record.restorePoint).toMatchObject({
+        clusterId: `db-${retryName}`,
+        name: retryName,
+        status: "online",
+      });
+      expect(run.record.restorePointCreate).toMatchObject({
+        attempts: [
+          { name: baseRestorePointName, outcome: "unknown", lookup: "absent" },
+          { name: retryName, outcome: "accepted", lookup: "found" },
+        ],
+        unusedForks: [],
+      });
+    });
+
+    it("records a first fork that appears after the second was requested, without deleting it", async () => {
+      const run = await runWithFakeDoctl([
+        { error: doctlError(nameRefusal), listedAfterMs: 150_000 },
+        { listedAfterMs: 0 },
+      ]);
+
+      expect(run.record.restorePoint.name).toBe(retryName);
+      expect(run.deleted).toEqual([]);
+      expect(run.record.restorePointCreate.unusedForks).toMatchObject([
+        { clusterId: `db-${baseRestorePointName}`, name: baseRestorePointName },
+      ]);
+    });
+
+    it("uses the first fork when it appears while the second request is refused", async () => {
+      const run = await runWithFakeDoctl([
+        { error: doctlError(nameRefusal), listedAfterMs: 120_001 },
+        { error: doctlError(nameRefusal) },
+      ]);
+
+      expect(run.result.passesRestorePointGate).toBe(true);
+      expect(run.record.restorePoint).toMatchObject({
+        clusterId: `db-${baseRestorePointName}`,
+        name: baseRestorePointName,
+      });
+    });
+
+    it("stops after the second name and never reports the request id as a cluster id", async () => {
+      const run = await runWithFakeDoctl([{ error: doctlError(nameRefusal) }, { error: doctlError(nameRefusal) }]);
+
+      expect(run.result.passesRestorePointGate).toBe(false);
+      expect(run.requested).toEqual([baseRestorePointName, retryName]);
+      expect(run.elapsedMs).toBe(4 * 60 * 1000);
+      expect(run.deleted).toEqual([]);
+      expect(run.record.restorePoint).toMatchObject({ clusterId: null, name: retryName, status: "create-failed" });
+      expect(run.calls.flat()).not.toContain(requestId);
+    });
+
+    it.each([
+      ["is empty", () => []],
+      ["omits the source cluster", (rows) => rows.slice(1)],
+      [
+        "cannot be read",
+        () => {
+          throw new Error("list failed");
+        },
+      ],
+    ])("does not request a second fork when the listing %s", async (_case, listing) => {
+      const run = await runWithFakeDoctl([{ error: doctlError(nameRefusal) }], { listing });
+
+      expect(run.result.passesRestorePointGate).toBe(false);
+      expect(run.requested).toEqual([baseRestorePointName]);
+      expect(run.deleted).toEqual([]);
+      expect(run.record.restorePointCreate.attempts).toMatchObject([{ lookup: "unknown" }]);
+      expect(run.record.errors.at(-1)).toContain("Could not prove whether");
+    });
+
+    it.each([
+      ["authentication", "Error: Unauthorized\nUnable to authenticate you\nstatus 401\n"],
+      ["quota", "Error: Precondition Failed\nreached their limit\nstatus 412\n"],
+      ["validation", `Error: Unprocessable Entity\ninvalid size\nstatus 422\nrequest ${requestId}\n`],
+      ["rate limit", "Error: Too Many Requests\nstatus 429\n"],
+      ["a local doctl error", "Error: unknown flag: --restore-from-cluster-id\n"],
+    ])("fails at once on a refusal: %s", async (_case, stderr) => {
+      const run = await runWithFakeDoctl([{ error: doctlError(stderr) }]);
+
+      expect(run.result.passesRestorePointGate).toBe(false);
+      expect(run.requested).toEqual([baseRestorePointName]);
+      expect(run.elapsedMs).toBe(0);
+      expect(run.deleted).toEqual([]);
+      expect(run.record.restorePoint).toMatchObject({ clusterId: null, status: "create-failed" });
+      expect(run.calls.flat()).not.toContain(requestId);
+    });
+
+    it("keeps the gate closed and deletes only the adopted fork when it fails", async () => {
+      const run = await runWithFakeDoctl([{ error: doctlError(nameRefusal), listedAfterMs: 0 }], { status: "failed" });
+
+      expect(run.result.passesRestorePointGate).toBe(false);
+      expect(run.deleted).toEqual([`db-${baseRestorePointName}`]);
+    });
+
+    it("waits for an accepted fork that is not listed yet", async () => {
+      const run = await runWithFakeDoctl([{ listedAfterMs: 30_000 }]);
+
+      expect(run.result.passesRestorePointGate).toBe(true);
+      expect(run.requested).toEqual([baseRestorePointName]);
+    });
+
+    it("does not delete a cluster by an id quoted in doctl output", async () => {
+      const quotedId = "7ac42cb3-2815-4203-bed0-09ae7a1732df";
+      const run = await runWithFakeDoctl([
+        { error: doctlError(`Error: timeout waiting for database (${quotedId}) to enter online state\n`) },
+      ]);
+
+      expect(run.result.passesRestorePointGate).toBe(false);
+      expect(run.deleted).toEqual([]);
+      expect(run.record.restorePoint.clusterId).toBeNull();
+      expect(run.calls.flat()).not.toContain(quotedId);
+    });
   });
 
   it("records cleanup failure diagnostics when a failed restore-point fork cannot be deleted", async () => {

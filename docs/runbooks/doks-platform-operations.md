@@ -284,6 +284,8 @@ Use exactly one source:
 1. **Retained pre-migrate restore point.** Download `production-release-health` from the affected Platform Deploy and inspect `production-db-restore-point.json`. Use its `restorePoint.clusterId` only when `type` is `digitalocean-database-fork`, `status` is `online`, and `preMigrateState.key` identifies the last known-good production marker. The fork name begins `cs-prod-rp-`. Add that exact name to the production Environment variable `PRODUCTION_DB_RESTORE_POINT_CLEANUP_HOLD_NAMES` before its six-hour cleanup window; preserve any existing comma-separated holds.
 2. **Managed-Postgres PITR.** Use this when there is no matching online restore-point fork or when the required recovery time predates it. DigitalOcean supports a point-in-time fork within its managed restoration window. Choose the last known-good UTC timestamp before the corrupting write or migration, not the incident-detection time.
 
+When DigitalOcean's answer to the fork request is lost, the release looks for a cluster with the exact requested name for up to two minutes. It uses that cluster, or requests one more fork whose name ends in `-r2` if none exists. `restorePointCreate` in the artifact lists both requests. `unusedForks` lists a fork that turned up but was not used, and is `null` when the last listing could not be read. An unused fork is billed until the restore-point cleanup deletes it, which can happen once it is six hours old. An id after `request` in an error is a request id, never a cluster id.
+
 Inventory both the Terraform-owned source and any retained restore points without printing connection URIs:
 
 ```bash
