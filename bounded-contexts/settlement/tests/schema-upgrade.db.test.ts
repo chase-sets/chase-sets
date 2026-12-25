@@ -488,6 +488,26 @@ ALTER TABLE settlement_account_risk_sources
     expect(indexes.rows.map((row) => row.indexname)).toContain("settlement_support_holds_hold_id_idx");
   });
 
+  it("adds the refund a support hold waits for to a retained database", async () => {
+    const pool = pools.settlement;
+    await bootstrapContextDatabase(settlementModule, pool);
+    await pool.query("ALTER TABLE settlement_support_holds DROP COLUMN refund_id");
+    await pool.query("DROP TABLE settlement_support_hold_refunds");
+
+    await bootstrapContextDatabase(settlementModule, pool);
+
+    const added = await pool.query<{ table_name: string }>(`SELECT table_name
+      FROM information_schema.columns
+      WHERE table_schema = current_schema()
+        AND table_name IN ('settlement_support_holds', 'settlement_support_hold_refunds')
+        AND column_name = 'refund_id'
+      ORDER BY table_name`);
+    expect(added.rows.map((row) => row.table_name)).toEqual([
+      "settlement_support_hold_refunds",
+      "settlement_support_holds",
+    ]);
+  });
+
   it("backfills historical payout requested, fee, and net amounts", async () => {
     const pool = pools.settlement;
     await bootstrapContextDatabase(settlementModule, pool);

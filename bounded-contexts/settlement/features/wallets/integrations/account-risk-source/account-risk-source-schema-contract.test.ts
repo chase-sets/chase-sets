@@ -78,7 +78,7 @@ const composedSources = {
   "bounded-contexts/settlement/features/wallets/integrations/payment-source/payment-source-schema.ts":
     "98c6672ec7b1a1449b4941a65a8005e3af207b265049d8b79f74ae763a4bd9ad",
   "bounded-contexts/settlement/features/wallets/integrations/support-source/support-source-schema.ts":
-    "2e54a561adc41131e449c6197fdf52bbccd00f77a16415659adffb52fa9e3d5f",
+    "4f9a77793b310102ab9bb3cff8b499c56bc857702b56e99e396588699511e20f",
   "bounded-contexts/settlement/features/wallets/integrations/fulfillment-source/fulfillment-source-schema.ts":
     "15f6b3b7c3aff46a42bb4459d1d2ae73f9d5a36152ba525d529253f260542c16",
   "bounded-contexts/settlement/features/payouts/read-model/schema.ts":
