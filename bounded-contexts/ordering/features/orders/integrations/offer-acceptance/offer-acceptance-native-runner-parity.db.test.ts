@@ -1370,7 +1370,7 @@ it.skipIf(!config)(
         const sources = async () => (await ordered()).map(([source, , lines]) => [source, lines]);
         // The native pass fails after it wrote its orders, before its fact is
         // recorded as applied: nothing it wrote stays.
-        const refused = async (label: string) => {
+        const failsCompletion = async (label: string) => {
           const before = await outcome(native, started);
           await native.query(`CREATE FUNCTION refuse_completion() RETURNS trigger LANGUAGE plpgsql AS
           $$ BEGIN RAISE EXCEPTION 'refused' USING ERRCODE='40001'; END $$;
@@ -1396,7 +1396,7 @@ it.skipIf(!config)(
         expect(await sources()).toEqual([["bat_l1", 2]]);
         expect(await counted("bat_l1")).toEqual([2]);
         await accepted(offer("l3", l1));
-        await refused("l-late-refused");
+        await failsCompletion("l-late-refused");
         await drained("l-late");
         expect(await sources()).toEqual([["off_l3", 1]]);
         await sale("bat_l1", ["l1", "l2"]);
@@ -1451,7 +1451,7 @@ it.skipIf(!config)(
         await endBoth("l-half-ended");
         expect(await created()).toEqual([]);
         await accepted(offer("l10", l4));
-        await refused("l-completes-refused");
+        await failsCompletion("l-completes-refused");
         await drained("l-completes");
         expect(await sources()).toEqual([["bat_l4", 2]]);
 
