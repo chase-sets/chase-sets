@@ -8776,12 +8776,13 @@ cat "$GITHUB_OUTPUT"`,
     expect(routeMatrixGateStep).toContain(
       '--convergence-projection-names "${PROJECTION_CONVERGENCE_PROJECTION_NAMES}"',
     );
-    const truthfulConvergenceSummary =
-      'if .gate.converged == null then "unknown" else (.gate.converged | tostring) end';
-    expect(deployGateStep).toContain(truthfulConvergenceSummary);
-    expect(routeMatrixGateStep).toContain(truthfulConvergenceSummary);
-    expect(deployGateStep).not.toContain('.gate.converged // "unknown"');
-    expect(routeMatrixGateStep).not.toContain('.gate.converged // "unknown"');
+    // guest-buy-now-freshness-probe.test.mjs covers the summary the gate writes.
+    expect(deployGateStep).toContain('--summary-title "Staging projection convergence gate"');
+    expect(routeMatrixGateStep).toContain('--summary-title "Route-matrix projection convergence gate"');
+    for (const step of [deployGateStep, routeMatrixGateStep]) {
+      expect(step).toContain("set -euo pipefail");
+      expect(step).not.toMatch(/set \+e|\|\| true|continue-on-error/);
+    }
     expect(deployGateStep).not.toContain(
       "PROJECTION_CONVERGENCE_PROJECTION_NAMES: ${{ vars.STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES || 'all' }}",
     );
