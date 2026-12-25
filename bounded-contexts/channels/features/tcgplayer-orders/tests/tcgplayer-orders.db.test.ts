@@ -11,11 +11,7 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, withPgTransaction, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as inventoryModule } from "@chase-sets/inventory";
-import {
-  createInventoryExternalChannelSaleRecorderForPool,
-  readSoldStockCosts,
-  type RecordExternalChannelSale,
-} from "@chase-sets/inventory/server";
+import { readSoldStockCosts, type RecordExternalChannelSale } from "@chase-sets/inventory/server";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { module as channelsModule } from "../../../index";
 import { Hono } from "hono";
@@ -41,6 +37,7 @@ import { createTcgplayerScheduler } from "../../connector-client/domain/tcgplaye
 import { resolveTcgplayerOrderSaleTarget } from "../../reconciliation/read-model/sale-target";
 import { readConnectionAttention } from "../../connection-attention/read-model/query";
 import { createChannelProviderRegistry } from "../../publication-port/api/registry";
+import { createChannelsWorkerExternalChannelSaleRecorder } from "../../../support/runtime-support/worker-jobs";
 import { createChannelReconciliationRuntime } from "../../reconciliation/api/runtime";
 import { CHANNEL_RECONCILIATION_POLICY_FALLBACK } from "../../reconciliation/domain/policy";
 import { channelHealthPolicy } from "../../connection-health/domain/policy";
@@ -73,7 +70,7 @@ if (!baseUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is required f
 const describeDb = baseUrl ? describe : describe.skip;
 let pools: Readonly<Record<"channels" | "inventory" | "auth", PgTransactionalPool>>;
 const context: EventStoreContext = {
-  tenantId: "tnt_orders_test" as never,
+  tenantId: "tnt_identity" as never,
   audit: { performedByUserId: "usr_orders_test" as never, forAccountId: "account-1" as never },
 };
 const order: TcgplayerOrderObservation = {
@@ -2870,8 +2867,9 @@ async function seedLiveSnapshot(generation: number, capturedAt: Date, source: "c
   );
 }
 
+/** The deployed worker's recorder, over an item its seller added. */
 function recorder() {
-  return createInventoryExternalChannelSaleRecorderForPool(pools.inventory, context);
+  return createChannelsWorkerExternalChannelSaleRecorder(pools.inventory);
 }
 async function seedScheduledConnection(connectionId: string, providerKey = "tcgplayer") {
   await pools.channels.query(

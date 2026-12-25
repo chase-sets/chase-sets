@@ -21,12 +21,13 @@ and quarantine. Each Saved List fact becomes the statements of the incumbent
   and keeps the lines.
 - `details-changed`, `archived`, `visibility-changed` and `cover-changed`
   update the summary's columns.
-- `line-added` inserts the line after the list's last position, or updates a
-  known line in place; `line-changed` updates its quantity, notes and tags;
-  `line-removed` deletes it and closes its gap; `line-reordered` renumbers
-  the list with the line after `afterLineId`, or first when that is null or
-  missing. Each then runs `refreshMembership`, which recounts the list's
-  lines and units and clears the cover when it names the removed line.
+- `line-added` inserts the line after the list's last position, or updates in
+  place a line the list already holds; `line-changed` updates its quantity,
+  notes and tags; `line-removed` deletes it and closes its gap;
+  `line-reordered` renumbers the list with the line after `afterLineId`, or
+  first when that is null or missing. Each then runs `refreshMembership`,
+  which recounts the list's lines and units and clears the cover when it names
+  the removed line.
 
 Every summary write is guarded by the fact's stream version and records its
 global position; every line write but the reorder and the gap shift is
@@ -39,8 +40,14 @@ write, so a null or missing product throws and quarantines the stream; any
 other product that is not an object binds its members as NULL. PostgreSQL's
 rejections quarantine the stream the same way (a missing title, time,
 visibility, product or option list, a quantity that is zero, fractional or
-text, a product the list already holds, a time PostgreSQL cannot parse). The
-plan is `plan` in `src/lib.rs`; the writes run in `src/postgres.rs`.
+text, a product the list already holds, a line id another list holds, a time
+PostgreSQL cannot parse). The plan is `plan` in `src/lib.rs`; the writes run
+in `src/postgres.rs`.
+
+A line is known by its list and its line id. The table's primary key is still
+the line id alone, until a later migration, so for now a line id is in one
+list only: a list that adds a line id another list holds has its stream
+quarantined, and the other list's line stays as it is.
 
 The group's reset truncates both owned tables, as `context.json` declares,
 and a foreign key from outside the group refuses it without touching the rows
@@ -77,7 +84,8 @@ number title and line id, a text quantity, a recreation after lines, lines
 and covers on a missing list, a creation on another context's stream, the
 type filter, handback in both directions, truncate and replay, operator
 rebuild, a foreign-key refusal, throws and rejections with their retries,
-array and object binds that stall the native side and apply on handback, and
-a replay that stops on blocked streams. The group is not required during
-bootstrap; its cutover still needs the runbook's readiness fingerprint and
-handback rehearsal like any other group.
+among them a line id another list holds, array and object binds that stall
+the native side and apply on handback, and a replay that stops on blocked
+streams. The group is not required during bootstrap; its cutover still needs
+the runbook's readiness fingerprint and handback rehearsal like any other
+group.
