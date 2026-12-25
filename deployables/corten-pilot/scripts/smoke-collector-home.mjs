@@ -244,6 +244,11 @@ async function checkOtherPages(width) {
           (table) => table.parentElement.scrollWidth - table.parentElement.clientWidth,
         );
         assert.equal(hidden, 0, "the comparison scrolls sideways at " + width);
+        // The calculator keeps all three marketplaces in view too.
+        const sums = page.locator('[data-public-presence-section="fee_calculator"] table');
+        const cut = await sums.evaluate((table) => table.parentElement.scrollWidth - table.parentElement.clientWidth);
+        assert.equal(cut, 0, "the calculator scrolls sideways at " + width);
+        await expect(sums.getByRole("row", { name: /^You keep before shipping/ })).toContainText("$108.30");
         await expect(comparison.getByText("Pokémon (English and Japanese)", { exact: false })).toBeVisible();
         if (width < 640) {
           const labels = await comparison.locator("tbody td").evaluateAll((cells) => [
