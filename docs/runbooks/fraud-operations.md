@@ -79,6 +79,7 @@ Sale-credit recovery:
 
 - New sale proceeds and shipping allowances first offset the negative available balance.
 - Only sale-credit amounts remaining after the offset stay pending for normal delivery, support, and risk release.
+- When an order is refunded in full at the seller's cost, the seller funds release job clears that order's own pending proceeds on its next run, whatever its delivery, clearance window or holds. The refund debit and the proceeds then cancel out. Before that, the wallet shows both, so do not post a Wallet Adjustment for the difference. If an earlier adjustment already made up for it, review that adjustment, because the job does not take it into account.
 - Recovery to zero or positive returns the wallet to `in-good-standing` and clears the collections state.
 
 Manual repayment:

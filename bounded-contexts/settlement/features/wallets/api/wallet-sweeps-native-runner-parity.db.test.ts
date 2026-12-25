@@ -765,7 +765,15 @@ it.skipIf(!config)(
         await seller("acc_t2");
         const unsent = { status: "dispatched", delivered: null, signal: null } as const;
         const refund = (account: string, id: string, of: string, amount: string) =>
-          entry(account, id, { ...unsent, of, amount, kind: "refund", direction: "debit", funds: "available", posted: 0 });
+          entry(account, id, {
+            ...unsent,
+            of,
+            amount,
+            kind: "refund",
+            direction: "debit",
+            funds: "available",
+            posted: 0,
+          });
         await entry("acc_t1", "t_funds", { ...unsent, kind: "adjustment", amount: "500.00", funds: "available" });
         await entry("acc_t2", "t_other_funds", { ...unsent, kind: "adjustment", amount: "500.00", funds: "available" });
         await entry("acc_t1", "t_full", { ...unsent, amount: "47.00", posted: 0.5 });
