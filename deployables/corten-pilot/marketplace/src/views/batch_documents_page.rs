@@ -21,7 +21,7 @@
 //! or `@page batch-documents-page-thermal`).
 use corten::prelude::*;
 use corten_ui::PrintButton;
-use platform::ui::button::{Button, ButtonSize, ButtonVariant};
+use platform::buttons::{outline, primary};
 
 use super::{Fold, channels_page::provider_word};
 use crate::{
@@ -155,7 +155,7 @@ pub fn BatchDocumentsPage<'a>(
                             for link in &sheets {
                                 if let Some(mode) = link.mode {
                                     <a
-                                        class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
+                                        class={primary()}
                                         href={url::PostageLabels{batch:Some(&documents.attempt),size:Some(&link.sheet.size),mode:Some(mode),part:link.part.as_deref()}}
                                         target="_blank"
                                         rel="noopener"
@@ -204,7 +204,7 @@ pub fn BatchDocumentsPage<'a>(
                                             <form method="post" action={&here}>
                                                 <input type="hidden" name={ShipInput::FIELDS.package} value={package_id}>
                                                 <button
-                                                    class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                                                    class={outline()}
                                                     type="submit"
                                                 >
                                                     {t.postage_mark_shipped()}
@@ -228,7 +228,7 @@ pub fn BatchDocumentsPage<'a>(
                                                         >
                                                             <input type="hidden" name="batch" value={&documents.attempt}>
                                                             <button
-                                                                class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                                                                class={outline()}
                                                                 type="submit"
                                                             >
                                                                 {t.postage_docs_void_confirm()}
@@ -260,11 +260,11 @@ pub fn BatchDocumentsPage<'a>(
                                     </option>
                                 </select>
                             </label>
-                            <button class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}} type="submit">
+                            <button class={outline()} type="submit">
                                 {t.postage_docs_change_format()}
                             </button>
                         </form>
-                        <PrintButton label={t.postage_docs_print()} class={Print} />
+                        <PrintButton label={t.postage_docs_print()} class={outline()} />
                     </div>
                 </section>
                 if !to_ship.is_empty() {
@@ -289,7 +289,7 @@ pub fn BatchDocumentsPage<'a>(
                                     </div>
                                 </Fold>
                             </div>
-                            <button class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}} type="submit">
+                            <button class={primary()} type="submit">
                                 {t.postage_mark_shipped()}
                             </button>
                         </form>
@@ -377,7 +377,7 @@ fn ShippedPackage<'a>(
                                     <input type="hidden" name="record" value={&channel.record_id}>
                                     <input type="hidden" name="expectedVersion" value={slip.package_version}>
                                     <input type="hidden" name="idempotencyKey" value={uuid::Uuid::new_v4().to_string()}>
-                                    <button class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}} type="submit">
+                                    <button class={outline()} type="submit">
                                         {t.postage_channel_retry()}
                                     </button>
                                 </form>

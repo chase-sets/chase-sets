@@ -99,6 +99,26 @@
   gap: var(--space-2);
   grid-template-columns: repeat(2, minmax(5rem, 6rem));
 }
+/* A list in progress is one line: its orders, then Resume. The full list of orders folds below. */
+.saved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+.saved + .saved {
+  padding-block-start: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+.saved > strong {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+.every {
+  flex-basis: 100%;
+  min-width: 0;
+}
 .references {
   margin: 0;
   padding-inline-start: var(--space-5);

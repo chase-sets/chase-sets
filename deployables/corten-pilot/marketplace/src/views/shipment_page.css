@@ -115,7 +115,7 @@
 }
 /* What a package holds: how many first, in its own column, so the counts line up down the list. */
 .packed > li {
-  grid-template-columns: minmax(2.75rem, auto) minmax(0, 1fr);
+  grid-template-columns: minmax(3.25rem, auto) minmax(0, 1fr);
   gap: var(--space-3);
   align-items: start;
 }

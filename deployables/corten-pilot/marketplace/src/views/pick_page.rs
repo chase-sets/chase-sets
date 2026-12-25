@@ -1,12 +1,14 @@
 //! The same form carries counts through searches, view changes and package disclosure.
 use corten::prelude::*;
 use corten_ui::PrintButton;
-use platform::ui::{
-    button::{Button, ButtonSize, ButtonVariant},
-    input::Input,
-    missing_picture::MissingPicture,
-    progress::{Progress, ProgressSize, ProgressTone},
-    table::{CellLabel, Table, TableLayout},
+use platform::{
+    buttons::{outline, primary},
+    ui::{
+        input::Input,
+        missing_picture::MissingPicture,
+        progress::{Progress, ProgressSize, ProgressTone},
+        table::{CellLabel, Table, TableLayout},
+    },
 };
 
 use super::{Fold, product_picture};
@@ -43,7 +45,7 @@ pub fn PickPage<'a>(t: Pilot, input: &'a PickInput, screen: &'a Screen) -> impl 
                         for id in &input.order { <input type="hidden" name={PickInput::FIELDS.order} value={id}> }
                         if let Some(cursor) = &input.more { <input type="hidden" name={PickInput::FIELDS.more} value={cursor}> }
                         <input type="hidden" name={PickInput::FIELDS.retry} value={attempt.to_string()}>
-                        <button class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}} type="submit">
+                        <button class={outline()} type="submit">
                             {t.picks_retry()}
                         </button>
                     </form>
@@ -122,7 +124,7 @@ fn Draft<'a>(t: Pilot, input: &'a PickInput) -> impl Render {
                         </label>
                     </div>
                 }
-                <button type="submit" class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}>
+                <button type="submit" class={primary()}>
                     {t.picks_retry()}
                 </button>
             </form>
@@ -158,21 +160,21 @@ fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput, can_support: bool
             <section class={Panel}>
                 <h2>{t.picks_saved()}</h2>
                 for saved in &page.resume {
-                    <form method="post" action={url::PickList} data-patch class={Tools}>
+                    <form method="post" action={url::PickList} data-patch class={Saved}>
                         for id in &saved.record_ids { <input type="hidden" name={f.order} value={id}> }
-                        <div class={Field}>
-                            <strong>{orders_named(t, &saved.references)}</strong>
-                            if saved.references.len() > 2 {
+                        <strong>{orders_named(t, &saved.references)}</strong>
+                        <button type="submit" class={outline()}>
+                            {t.picks_resume()}
+                        </button>
+                        if saved.references.len() > 2 {
+                            <div class={Every}>
                                 <Fold title={t.picks_saved_all()} note={None} open={false}>
                                     <ul class={References}>
                                         for reference in &saved.references { <li>{t.picks_order(reference)}</li> }
                                     </ul>
                                 </Fold>
-                            }
-                        </div>
-                        <button type="submit" class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}>
-                            {t.picks_resume()}
-                        </button>
+                            </div>
+                        }
                     </form>
                 }
             </section>
@@ -197,14 +199,14 @@ fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput, can_support: bool
             }
             <div class={Tools}>
                 if !page.items.is_empty() || !input.order.is_empty() {
-                    <button class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}} type="submit">
+                    <button class={primary()} type="submit">
                         {t.picks_start()}
                     </button>
                 }
                 if let Some(next) = &page.next_cursor {
                     <button
                         type="submit"
-                        class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                        class={outline()}
                         name={f.more}
                         value={next}
                     >
@@ -344,7 +346,7 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                     </select>
                 </label>
                 <button
-                    class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
+                    class={primary()}
                     type="submit"
                     name={f.apply}
                     value="1"
@@ -355,7 +357,7 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                     <PrintButton class={Print} label={t.picks_print()} />
                 } else {
                     <button
-                        class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                        class={outline()}
                         type="submit"
                         name={f.detail}
                         value="all"
@@ -419,7 +421,7 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                     </span>
                     if start > 0 {
                         <button
-                            class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                            class={outline()}
                             type="submit"
                             name={f.turn}
                             value={(start - PAGE).to_string()}
@@ -429,7 +431,7 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                     }
                     if end < total {
                         <button
-                            class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                            class={outline()}
                             type="submit"
                             name={f.turn}
                             value={end.to_string()}
@@ -442,7 +444,7 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
             <div class={Tools}>
                 if list.can_update {
                     <button
-                        class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
+                        class={primary()}
                         type="submit"
                         name={f.apply}
                         value="1"
@@ -452,7 +454,7 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                     </button>
                 } else {
                     <button
-                        class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
+                        class={primary()}
                         type="submit"
                         name={f.apply}
                         value="1"
@@ -614,7 +616,7 @@ fn Counts<'a>(t: Pilot, row: &'a Row, can_update: bool) -> impl Render {
                 <button
                     type="button"
                     hidden
-                    class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                    class={outline()}
                     on:connect={js::reveal(target)}
                     on:click={js::complete(picked,missing,warning)}
                 >
