@@ -1184,15 +1184,19 @@ describe("required-CI image guard", () => {
     expect(stages.get("exported").body).toMatch(
       /pnpm run deps:install[\s\S]+node --import tsx deployables\/corten-pilot\/scripts\/export\.mjs/,
     );
+    // The export runs beside the toolchain and the dependency fetch, so neither may wait for it.
+    expect(stages.get("exported").base).toBe(pinned.node);
     expect(stages.get("workspace").base).toBe("toolchain");
-    expect(stages.get("workspace").body).toContain("--from=exported");
-    expect(stages.get("workspace").body).toContain("/deployables/corten-pilot/Cargo.lock");
+    expect(stages.get("workspace").body).not.toContain("--from=");
+    expect(stages.get("workspace").body).toContain("cargo fetch --locked");
     // Cargo resolves Discovery's path crates even when building a different workspace member.
     const external = (inputs) => inputs.filter((input) => !input.startsWith("deployables/corten-pilot/")).sort();
     const discovery = readRepoFile("Dockerfile.corten-discovery-api").split("WORKDIR /app/deployables/corten-pilot")[0];
     const dependencies = external(Array.from(discovery.matchAll(/^COPY (\S+) /gm), (match) => match[1]));
     expect(dependencies).toContain("bounded-contexts/discovery/features/search/domain/query-vocabulary-default.json");
-    const workspaceInputs = Array.from(stages.get("workspace").body.matchAll(/\/app\/\.\/(\S+)/g), (match) => match[1]);
+    const copy = /^COPY --parents \\\n([\s\S]+?) \\\n {4}\/app\/$/m.exec(stages.get("workspace").body)[1];
+    const workspaceInputs = copy.split("\n").map((line) => line.replace(/ \\$/, "").trim());
+    expect(workspaceInputs).toContain("deployables/corten-pilot/Cargo.lock");
     expect(external(workspaceInputs)).toEqual(dependencies);
     // --no-deps needs no registry cache, but reports only workspace members.
     // Follow path edges explicitly so the two recipes cannot omit the same crate.
@@ -1210,7 +1214,8 @@ describe("required-CI image guard", () => {
       }
     }
     readManifest("deployables/corten-pilot/Cargo.toml");
-    const copied = workspaceInputs.filter((input) => input.endsWith("/"));
+    // Every app build takes the exported platform crate; see the per-app check below.
+    const copied = [...workspaceInputs.filter((input) => input.endsWith("/")), "deployables/corten-pilot/platform/"];
     // A Map iterator also visits newly discovered manifests, once per path.
     for (const member of packages.values()) {
       for (const target of member.targets) {
@@ -1249,7 +1254,9 @@ describe("required-CI image guard", () => {
       const binary = `corten-pilot-${app}`;
       const build = stages.get(`build-${app}`);
       expect(build.base).toBe("workspace");
-      expect(build.body).toContain(`COPY --from=exported /app/deployables/corten-pilot/${app}/ ${app}/`);
+      for (const crate of ["platform", app]) {
+        expect(build.body).toContain(`COPY --from=exported /app/deployables/corten-pilot/${crate}/ ${crate}/`);
+      }
       expect(build.body).toContain(`cargo build --release --locked -p ${binary}`);
       expect(stages.get(app)).toEqual({
         base: "runtime",

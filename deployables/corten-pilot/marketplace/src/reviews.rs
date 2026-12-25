@@ -177,7 +177,7 @@ fn render(req: &Req, viewer: &Viewer, screen: &ReviewsScreen, status: StatusCode
         Which::Received => t.route_received_received_reviews_marketplace(),
         Which::Written => t.route_written_written_reviews_marketplace(),
     };
-    let view = html! { <views::ReviewsPage t={t} p={req.t()} screen={screen} /> };
+    let view = html! { <views::ReviewsPage t={t} p={req.t()} viewer={viewer} screen={screen} /> };
     let page = html! { <Layout req={req} viewer={Some(viewer)} title={title} head={()}>{view}</Layout> };
     if status == StatusCode::OK { req.screen(screen, page) } else { req.page_with_status(status, page) }
 }
@@ -233,7 +233,7 @@ async fn report(
     let caller = config.platform.caller(headers, config.proto, None);
     let role = role(which, &place);
     let review = input.review_id.trim().to_owned();
-    match send_report(req.t(), req.t(), &caller, &review, &input, which.path()).await {
+    match send_report(req.t(), &caller, &review, &input, which.path()).await {
         Reported::Sent => {
             let place = Place { role: role.map(|r| r.as_str().to_owned()), reported: Some(review.clone()) };
             let anchor = ReviewAnchorId(&review);
@@ -268,14 +268,7 @@ pub(crate) enum Reported {
 /// form's, the explanation at most 1,000 characters (as the form's `maxLength` counts them), and the
 /// API decides the rest. A refusal keeps what was sent. The report is its form's attempt, sent once
 /// more when the answer was lost (`marketplace_attempt::report`).
-pub(crate) async fn send_report(
-    p: Pilot,
-    t: ReviewsMsg,
-    caller: &ApiCaller<'_>,
-    review: &str,
-    input: &ReportInput,
-    from: &str,
-) -> Reported {
+pub(crate) async fn send_report(p: Pilot, caller: &ApiCaller<'_>, review: &str, input: &ReportInput, from: &str) -> Reported {
     let (reason, details) = (input.reason.trim(), input.details.trim());
     let refused = |message: &str| ReviewNotice::Refused {
         message: message.to_owned(),
@@ -289,7 +282,7 @@ pub(crate) async fn send_report(
         return Reported::Again(refused(p.account_report_details_too_long()), StatusCode::UNPROCESSABLE_ENTITY);
     }
     let Some(attempt) = marketplace_attempt::presented(attempt_text(&input.attempt)) else {
-        return Reported::Again(refused(t.attempt_report_not_sent()), StatusCode::UNPROCESSABLE_ENTITY);
+        return Reported::Again(refused(p.reviews_report_not_sent()), StatusCode::UNPROCESSABLE_ENTITY);
     };
     let body =
         ListingReport { attempt_id: attempt, reason, details: (!details.is_empty()).then_some(details), source_route_path: from };
