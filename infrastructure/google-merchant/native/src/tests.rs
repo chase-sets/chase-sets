@@ -460,6 +460,7 @@ async fn a_dry_run_and_a_sync_that_is_off_send_nothing() {
     ];
     let (live, sent) = stand_in(&[ok(json!({}))]).await;
     let dry = Merchant::dry_run(SETTINGS).unwrap();
+    assert_eq!((live.mode(), dry.mode()), (Mode::Live, Mode::DryRun));
     for merchant in [&live, &dry] {
         let client = merchant.client(Mode::DryRun).unwrap();
         for ask in asks {
@@ -474,6 +475,7 @@ async fn a_dry_run_and_a_sync_that_is_off_send_nothing() {
     assert!(dry.client(Mode::Live).is_none());
 
     let off = Merchant::off();
+    assert_eq!(off.mode(), Mode::DryRun);
     for mode in [Mode::DryRun, Mode::Live] {
         let client = off.client(mode).unwrap();
         for (ask, method) in asks.into_iter().zip(["POST", "PATCH", "DELETE", "GET"]) {
@@ -542,6 +544,12 @@ fn a_product_has_only_what_its_payload_says() {
             json!({ "country": "US", "price": null }),
             "shipping",
             json!([{ "country": "US" }]),
+        ),
+        (
+            "shipping",
+            json!({ "country": "US", "price": { "amount": "0" } }),
+            "shipping",
+            json!([{ "country": "US", "price": { "amountMicros": "0" } }]),
         ),
     ] {
         assert_eq!(

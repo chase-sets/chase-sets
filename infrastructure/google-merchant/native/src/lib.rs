@@ -204,6 +204,14 @@ impl Merchant {
         })
     }
 
+    /// The mode of the jobs a lane queues for itself: live only when it may send.
+    pub fn mode(&self) -> Mode {
+        match self.google {
+            Some(_) => Mode::Live,
+            None => Mode::DryRun,
+        }
+    }
+
     /// What a job of this mode asks through (`createGoogleShoppingMerchantClient`). None
     /// for a live job where only dry runs are allowed: it fails with `DRY_RUN_ONLY`.
     pub fn client(&self, mode: Mode) -> Option<Client<'_>> {
@@ -328,7 +336,9 @@ fn price(of: &Value, amount: &str) -> Result<Value, String> {
     let amount = of.get(amount).and_then(Value::as_str).unwrap_or_default();
     let micros =
         micros(amount).ok_or_else(|| format!("Invalid Google Merchant money amount: {amount}"))?;
-    Ok(json!({ "amountMicros": micros, "currencyCode": of.get("currencyCode") }))
+    let mut price = copy(of, &["currencyCode"]);
+    price.insert("amountMicros".to_owned(), micros.into());
+    Ok(price.into())
 }
 
 /// `moneyAmountToMicros`: a decimal amount of any size, in millionths.
