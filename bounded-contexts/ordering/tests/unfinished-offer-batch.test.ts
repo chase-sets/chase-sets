@@ -192,6 +192,18 @@ describe("ordering an Offer batch whose sale ended early", () => {
     expect(ordering.orders).toEqual([{ source: batchId, offerIds: ["off_a", "off_b"] }]);
   });
 
+  it("waits when the sale is recorded before any of its Offers arrive, then orders them together", async () => {
+    const ordering = createOrdering();
+    const early = await outcome(ordering.finishSale(unfinished("off_a", "off_b")));
+    expect(isTransientProjectionError(early)).toBe(true);
+
+    await ordering.accept("off_a");
+    await ordering.accept("off_b");
+    expect(ordering.orders).toEqual([]);
+    await ordering.finishSale(unfinished("off_a", "off_b"));
+    expect(ordering.orders).toEqual([{ source: batchId, offerIds: ["off_a", "off_b"] }]);
+  });
+
   it("orders what it has when an Offer is still missing after 15 minutes, and that Offer on its own later", async () => {
     const ordering = createOrdering();
     await ordering.accept("off_a");
