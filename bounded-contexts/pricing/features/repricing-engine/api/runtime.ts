@@ -12,7 +12,7 @@ import { demandCurvePolicy } from "../../market-estimates/domain/demand-curve-po
 import { marketEstimatePolicy } from "../../market-estimates/domain/estimate-policy";
 import { marketStatHygienePolicy } from "../../market-trades/domain/stat-hygiene-policy";
 import { providerObservationPolicy } from "../../price-signals/domain/provider-observation-policy";
-import { moneyToCents } from "@chase-sets/primitives/money";
+import { moneyToCents, tryMoneyToCents } from "@chase-sets/primitives/money";
 import type { EconomicsServices } from "../../economics/api/services";
 import {
   forecastKindDefinitions,
@@ -710,7 +710,7 @@ async function executeAdmittedProductRound(
           repauseCooldownListingIds.add(entry.listing.listingId);
           continue;
         }
-        const expectedVersion = await writableListingVersion(gateway, entry.listing);
+        const expectedVersion = await writableListingVersion(gateway, entry.listing, "pause");
         await input.confirmLease?.();
         input.markEffectPossible?.();
         try {
@@ -757,7 +757,7 @@ async function executeAdmittedProductRound(
         listingId: listing.listingId,
         priceAmount: evaluation.targetPriceAmount!,
         priceCurrencyCode: listing.priceCurrencyCode,
-        expectedVersion: await writableListingVersion(gateway, listing),
+        expectedVersion: await writableListingVersion(gateway, listing, "price"),
         minimumChange: evaluation.tolerance,
         idempotencyKey: buildMarketplaceMutationIdempotencyKey(
           job.payload.trigger.eventId,
@@ -1089,24 +1089,27 @@ function buildMarketplaceMutationIdempotencyKey(
 }
 
 /**
- * The version a command may write over: the listing's own while it is still what the round planned on. Pricing records a
- * listing's version only for the changes it reads, so photos, accepted offers and other changes leave it behind.
- * Otherwise the version planned on, which the listing has moved past: Marketplace then refuses the command, or answers
- * with the write an earlier run of this round already made.
+ * The version a command may write over: the listing's own while what the command depends on is still what the round
+ * planned on. Pricing records a listing's version only for the changes it reads, so photos, accepted offers and other
+ * changes leave it behind. When the listing did change, a version it has moved past: Marketplace then refuses the
+ * command, or answers with the write an earlier run of this round already made.
  */
 async function writableListingVersion(
   gateway: Pick<RepricingMarketplaceGateway, "readListing">,
   listing: RepricingRoundListing,
+  command: "price" | "pause",
 ): Promise<number> {
   // A failed read is not the listing's answer; the command that follows gives one.
   const current = await gateway.readListing(listing.listingId).catch(() => null);
-  return current?.status === listing.listingStatus &&
+  if (current === null) return listing.listingVersion;
+  const unchanged =
+    current.status === listing.listingStatus &&
     current.pauseReason === listing.pauseReason &&
-    current.priceAmount !== null &&
-    moneyToCents(current.priceAmount) === moneyToCents(listing.priceAmount) &&
-    current.priceCurrencyCode === listing.priceCurrencyCode
-    ? current.version
-    : listing.listingVersion;
+    (command === "pause" ||
+      (current.priceCurrencyCode === listing.priceCurrencyCode &&
+        current.priceAmount !== null &&
+        tryMoneyToCents(current.priceAmount) === moneyToCents(listing.priceAmount)));
+  return unchanged ? current.version : Math.min(listing.listingVersion, current.version - 1);
 }
 
 async function recordPolicyListingPaused(

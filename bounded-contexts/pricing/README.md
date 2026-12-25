@@ -54,10 +54,11 @@ path. The same evaluator powers dry-run preview; live execution adds daily-budge
 `RepricingPolicyEvaluated` facts.
 
 Before a round writes a price or pauses a listing, it reads that listing from Marketplace. While the listing's
-status, pause reason, price and currency are still what the round planned on, the command carries the listing's own
-version; Pricing's stored version lags behind changes it does not read, such as photos and accepted offers. Otherwise
-the command carries the version planned on, so Marketplace refuses it and the listing is recorded as
-`manual-edit-conflict`. The same version guards putting a listing back on sale, so a round never replaces or lifts a
+status and pause reason, and for a price also its price and currency, are still what the round planned on, the command
+carries the listing's own version; Pricing's stored version lags behind changes it does not read, such as photos and
+accepted offers. A listing that did change gets a version it has moved past, so Marketplace refuses the command and the
+listing is recorded as `manual-edit-conflict`, unless an earlier run of the same round already made the write. A
+listing that cannot be read gets Pricing's stored version. The same version guards putting a listing back on sale, so a round never replaces or lifts a
 pause the seller made while it ran. One listing's conflict does not end the round for the others.
 
 Candidate Repricing Dry Runs use the same `planRepricingRound` as preview and live execution.

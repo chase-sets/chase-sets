@@ -419,6 +419,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
 
     it.each<readonly [string, Partial<CurrentListing> | null]>([
       ["its price changed", { priceAmount: "9.00" }],
+      ["its price cannot be read", { priceAmount: "unknown" }],
       ["its currency changed", { priceCurrencyCode: "CAD" }],
       ["it was taken off sale", { status: "paused", pauseReason: "seller" }],
       ["it cannot be found", null],
@@ -441,6 +442,18 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
       };
       await runSignalRound(pool, "evt_listing_unreadable", marketplace);
       expect(marketplace.expectedVersions).toEqual([["price", listingIds[0], 2]]);
+    });
+
+    it.each<readonly [string, Partial<CurrentListing>, number]>([
+      ["over its own version when only its price changed", { priceAmount: "9.00" }, 7],
+      ["with a version it has moved past when it is already paused", { version: 2, status: "paused" }, 1],
+    ])("pauses a listing %s", async (_case, listing, expectedVersion) => {
+      const pool = pools.pricing;
+      const { listingIds } = await seedRound(pool, { listingPrices: ["8.00"], rule: pausingRule });
+      await pool.query("DELETE FROM pricing_market_price_estimates");
+      const marketplace = reading(listing);
+      await runSignalRound(pool, "evt_listing_changed_before_pause", marketplace);
+      expect(marketplace.expectedVersions).toEqual([["pause", listingIds[0], expectedVersion]]);
     });
 
     it("pauses only the listing it planned on, and finishes the round when another change got there first", async () => {
