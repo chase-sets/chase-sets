@@ -916,6 +916,23 @@ export async function recordSettlementProviderOperationSucceeded(
   );
 }
 
+/** Opens a finished operation again, so it is listed as open work once more. */
+export async function reopenSettlementProviderOperation(
+  db: PgQueryable,
+  operation: Readonly<{ operationKey: string; reopenedAt?: string }>,
+) {
+  await db.query(
+    `UPDATE settlement_provider_operations
+     SET status = 'pending',
+         provider_object_reference = NULL,
+         completed_at = NULL,
+         updated_at = $2
+     WHERE operation_key = $1
+       AND status = 'succeeded'`,
+    [operation.operationKey, operation.reopenedAt ?? new Date().toISOString()],
+  );
+}
+
 export async function recordSettlementProviderOperationFailed(
   db: PgQueryable,
   operation: Readonly<{

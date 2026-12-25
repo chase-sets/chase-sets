@@ -41,6 +41,7 @@ import {
   FAILED_PAYOUT_TRANSFER_COULD_NOT_BE_ASKED_ABOUT,
   isPayoutReconciliationJobHandoff,
   isTerminalProviderFailure,
+  PAID_FOR_A_LOCALLY_FAILED_PAYOUT,
   PAYOUT_HAS_NO_ACCOUNT_TO_BE_CHECKED_ON,
   PAYOUT_HAS_NO_ACCOUNT_TO_BE_SENT_TO,
   PAYOUT_NOT_SENT_AFTER_REPEATED_ATTEMPTS,
@@ -247,7 +248,7 @@ export function createPayoutReconciliation(
           accountId: payout.account_id,
           payoutId: payout.payout_id,
           providerPayoutReference: params.providerPayoutReference,
-          reason: "Provider reports paid for a locally failed payout; operator review is required.",
+          reason: PAID_FOR_A_LOCALLY_FAILED_PAYOUT,
         });
         return { received: true, ignored: true };
       }

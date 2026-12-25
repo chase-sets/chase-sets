@@ -12,10 +12,13 @@ import {
   claimPayoutProviderAttempt,
   isPayoutProviderAttemptHeldByAnother,
   listSettlementProviderOperationsForPayout,
+  recordSettlementProviderOperationFailed,
   recordSettlementProviderOperationPending,
+  recordSettlementProviderOperationSucceeded,
   releasePayoutProviderAttempt,
   renewPayoutProviderAttempt,
   renewPayoutReconciliationWorkClaim,
+  reopenSettlementProviderOperation,
 } from "./queries";
 
 // phantom-SQL rule: exercised against a real Postgres sandbox
@@ -88,6 +91,40 @@ describeDb("settlement payout provider attempt (one holder at a time)", () => {
       // An operation that named no account takes the one it is recorded with.
       "payout:pyo_a:old-shape": { payoutId: "pyo_a", providerReference: "acct_second", amount: "12.21" },
     });
+  });
+
+  it("opens an operation again only when it succeeded, and keeps what it was recorded with", async () => {
+    const operationKeys = ["review:answered", "review:refused"];
+    for (const operationKey of operationKeys) {
+      await recordSettlementProviderOperationPending(pool, {
+        operationKey,
+        providerName: "stripe",
+        operationKind: "payout-review-required",
+        accountId: "acc_seller",
+        payoutId: "pyo_a",
+        idempotencyKey: operationKey,
+        request: { reason: "The provider could not be asked." },
+      });
+    }
+    await recordSettlementProviderOperationSucceeded(pool, {
+      operationKey: "review:answered",
+      providerObjectReference: "tr_a",
+    });
+    await recordSettlementProviderOperationFailed(pool, { operationKey: "review:refused", errorMessage: "Refused." });
+
+    for (const operationKey of operationKeys) {
+      await reopenSettlementProviderOperation(pool, { operationKey });
+    }
+
+    const [answered, refused] = await listSettlementProviderOperationsForPayout(pool, "pyo_a");
+    expect(answered).toMatchObject({
+      operation_key: "review:answered",
+      status: "pending",
+      provider_object_reference: null,
+      completed_at: null,
+      request_json: { reason: "The provider could not be asked." },
+    });
+    expect(refused).toMatchObject({ operation_key: "review:refused", status: "failed", error_message: "Refused." });
   });
 
   it("gives a payout to one caller until that caller releases it", async () => {

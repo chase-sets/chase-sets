@@ -33,6 +33,7 @@ import {
   recordSettlementProviderOperationFailed,
   recordSettlementProviderOperationPending,
   recordSettlementProviderOperationSucceeded,
+  reopenSettlementProviderOperation,
   releasePayoutProviderAttempt,
   renewPayoutProviderAttempt,
   type SettlementProviderOperationRow,
@@ -77,6 +78,8 @@ export type { PayoutFailureCause };
 /** The operation kind of a payout sent to review, both when it is reported and where its reason is kept. */
 const PAYOUT_REVIEW_OPERATION_KIND = "payout-review-required";
 
+export const PAID_FOR_A_LOCALLY_FAILED_PAYOUT =
+  "Provider reports paid for a locally failed payout; operator review is required.";
 export const PAYOUT_NOT_SENT_AFTER_REPEATED_ATTEMPTS = "A payout has not been sent after repeated attempts.";
 const PAYOUT_REFUSED_AFTER_IT_WAS_SENT =
   "The provider refused a payout that was already sent or has a provider payout on record.";
@@ -308,7 +311,8 @@ export function createPayoutPrimitives(
 
   /**
    * Reports an operation. A payout is sent to review once for each distinct reason: the reason is kept with the
-   * payout's provider operations, so a later pass, another process or a restart does not report it again.
+   * payout's provider operations, so a later pass, another process or a restart does not report it again while the
+   * review is open. A reason that comes back after its review was answered opens that review again.
    */
   async function recordOperation(
     event: Omit<Parameters<SettlementOperationsRecorder["record"]>[0], "occurredAt"> &
@@ -323,18 +327,22 @@ export function createPayoutPrimitives(
             operationKey: payoutReviewOperationKey(String(event.payoutId), event.reason),
           }
         : null;
-    if (review) {
-      const operations = await listSettlementProviderOperationsForPayout(deps.db, review.payoutId);
-      if (operations.some((operation) => operation.operation_key === review.operationKey)) {
-        return;
-      }
+    const known = review
+      ? (await listSettlementProviderOperationsForPayout(deps.db, review.payoutId)).find(
+          (operation) => operation.operation_key === review.operationKey,
+        )
+      : undefined;
+    if (known && known.status !== "succeeded") {
+      return;
     }
     await operationsRecorder.record({
       ...event,
       providerName,
       occurredAt: event.occurredAt ?? new Date().toISOString(),
     });
-    if (review) {
+    if (review && known) {
+      await reopenSettlementProviderOperation(deps.db, { operationKey: review.operationKey });
+    } else if (review) {
       await recordSettlementProviderOperationPending(deps.db, {
         operationKey: review.operationKey,
         providerName,
@@ -418,7 +426,8 @@ export function createPayoutPrimitives(
 
   /**
    * Completes a payout the provider reports paid, keeping the provider payout it was paid with. A report that names
-   * another provider payout than the one on record changes nothing and goes to review.
+   * another provider payout than the one on record, or a payout that has failed here, changes nothing and goes to
+   * review. The payout's own record decides that, because its page can still say the payout is on its way.
    */
   async function completePayoutFromProvider(
     params: Readonly<{
@@ -452,17 +461,18 @@ export function createPayoutPrimitives(
         context,
       });
     } catch (error) {
-      if (
-        !(error instanceof SettlementDomainError) ||
-        error.message !== PAYOUT_COMPLETION_NAMES_ANOTHER_PROVIDER_PAYOUT
-      ) {
+      if (!(error instanceof SettlementDomainError)) {
         throw error;
       }
-      await recordOperation({
-        ...operation,
-        kind: "payout-review-required",
-        reason: "Provider reports another payout paid for this payout; operator review is required.",
-      });
+      let reason = "Provider reports another payout paid for this payout; operator review is required.";
+      if (error.message !== PAYOUT_COMPLETION_NAMES_ANOTHER_PROVIDER_PAYOUT) {
+        const { state } = await repository.load(`settlement.payout-${params.payoutId}`);
+        if (state.status !== "failed") {
+          throw error;
+        }
+        reason = PAID_FOR_A_LOCALLY_FAILED_PAYOUT;
+      }
+      await recordOperation({ ...operation, kind: "payout-review-required", reason });
       return { changed: false, needsReview: true };
     }
     if (result.newEvents.some((event) => event.type === "settlement.payout.completed")) {
