@@ -1027,14 +1027,18 @@ describe("shared CI gate plan", () => {
     });
   });
 
-  it("runs the guard only for merge groups and admits scope only after the expected result", () => {
+  it("runs the guard only for merge groups, beside Change Scope, and requires it before a merge", () => {
     const { jobs } = parseYaml(headWorkflow);
     const guard = jobs["known-failure-guard"];
     const scope = jobs["change-scope"];
     const evaluate = guard.steps.find(({ run }) => run?.includes("--command guard"));
     expect(evaluate.run).toContain("--lane merge-group");
     expect(evaluate.if).toBeUndefined();
-    expect(scope.needs).toBe("known-failure-guard");
+    expect(scope.needs).toBeUndefined();
+    expect(scope.if).toBeUndefined();
+    // "enforces actual Required bash" proves that a failed, cancelled or skipped guard fails this job.
+    expect(jobs["pr-required"].if).toBe("always()");
+    expect(jobs["pr-required"].needs).toContain("known-failure-guard");
     const changed = classifyChanges({ changedFiles: ["README.md"] });
     for (const scenario of scenarios) {
       const merge = scenario.mode === "merge-group";
@@ -1042,19 +1046,54 @@ describe("shared CI gate plan", () => {
       const outputs = ciGatePlanOutputMap(createCiGatePlan({ ...scenario, scope: changed }));
       expect(outputs.known_failure_guard_required).toBe(String(merge));
       expect(runInNewContext(guard.if, { github })).toBe(merge);
-      for (const result of ["success", "skipped", "failure", "cancelled"]) {
-        const needs = { "known-failure-guard": { result } };
-        const expected = result === (merge ? "success" : "skipped");
-        expect(runInNewContext(scope.if, { github, needs, cancelled: () => false })).toBe(expected);
-        expect(runInNewContext(scope.if, { github, needs, cancelled: () => true })).toBe(false);
-      }
+    }
+  });
+
+  it("holds every job with a secret, a write permission or an environment behind the guard", () => {
+    const workflow = parseYaml(headWorkflow);
+    const canChangeSomething = ({ permissions, environment, ...job }) =>
+      environment !== undefined ||
+      /write/.test(JSON.stringify(permissions ?? workflow.permissions)) ||
+      /\$\{\{[^}]*\bsecrets\b/.test(JSON.stringify(job)) ||
+      job.secrets !== undefined;
+    // A called workflow has its own jobs, so read those too.
+    const called = ({ uses }) => {
+      if (!uses) return [];
+      const { permissions, jobs } = parseYaml(readFileSync(uses, "utf8"));
+      return Object.values(jobs).map((job) => ({ permissions, ...job }));
+    };
+    const held = Object.entries(workflow.jobs)
+      .filter(([id, job]) => id !== "known-failure-guard" && [job, ...called(job)].some(canChangeSomething))
+      .map(([id]) => id);
+    expect(held).toEqual(["docker-image", "preview-deploy-smoke"]);
+
+    const outputs = new Proxy({}, { get: () => "true" });
+    for (const id of held) {
+      const job = workflow.jobs[id];
+      expect(job.needs, id).toContain("known-failure-guard");
+      const admits = (event_name, result, cancelled = false) =>
+        runInNewContext(job.if, {
+          github: { event_name },
+          needs: {
+            ...Object.fromEntries(job.needs.map((need) => [need, { result: "success", outputs }])),
+            "known-failure-guard": { result },
+          },
+          always: () => true,
+          cancelled: () => cancelled,
+        });
+      expect(admits("pull_request", "skipped"), id).toBe(true);
+      expect(admits("merge_group", "success"), id).toBe(true);
+      for (const result of ["failure", "cancelled", "skipped"]) expect(admits("merge_group", result), id).toBe(false);
+      if (id === "docker-image") expect(admits("merge_group", "success", true)).toBe(false);
     }
   });
 
   it("does not inherit an implicit success check from the skipped PR guard", () => {
     const { jobs } = parseYaml(headWorkflow);
-    const consumers = Object.entries(jobs).filter(([, job]) => job.needs === "change-scope");
-    expect(consumers.map(([id]) => id)).toContain("typecheck");
+    const consumers = Object.entries(jobs).filter(
+      ([, job]) => [job.needs].flat().includes("change-scope") && !job.if.includes("always()"),
+    );
+    expect(consumers.map(([id]) => id)).toEqual(expect.arrayContaining(["typecheck", "docker-image"]));
     for (const [id, job] of consumers) {
       expect(job.if, id).toContain("!cancelled()");
       expect(job.if, id).toContain("needs['change-scope'].result == 'success'");
