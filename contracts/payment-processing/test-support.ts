@@ -202,6 +202,16 @@ export function createFakePaymentProcessorGateway(
     async retrievePaymentResultByPaymentId(paymentId) {
       return paymentResultsByPaymentId.get(paymentId) ?? null;
     },
+    async closePayment(processorPaymentReference) {
+      const existing = paymentResults.get(processorPaymentReference);
+      if (!existing) return null;
+      const result =
+        existing.outcome === "pending"
+          ? { ...existing, processorStatus: "canceled", outcome: "cancelled" as const }
+          : existing;
+      paymentResults.set(processorPaymentReference, result);
+      return { closed: result.outcome === "cancelled", result };
+    },
     async createRefund(input) {
       if (input.reason.trim().toLowerCase().includes("fail")) {
         throw new Error("Seeded refund failure.");
