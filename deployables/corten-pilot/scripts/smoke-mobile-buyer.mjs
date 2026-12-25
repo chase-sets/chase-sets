@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
+import { looseFolds } from "./closed-folds.mjs";
 import { fixturePicture } from "./fixture-pictures.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
@@ -619,9 +620,14 @@ async function listingEvidence(page, js, theme) {
   await page.keyboard.press("Enter");
   await expect(page.locator("#listing-buy-heading")).toBeFocused();
   await expect(page.locator("#listing-buy-heading")).toBeInViewport();
-  const heading = await page.locator("#listing-buy-heading").boundingBox();
-  const header = await page.locator('[data-shell-header-box="painted"]').boundingBox();
-  assert(heading && header && heading.y >= header.y + header.height, "Purchase heading obscured by the sticky header");
+  // With a script the header slides away once the page has moved, so both are read at the same moment.
+  const clear = () =>
+    page.evaluate(() => {
+      const heading = document.querySelector("#listing-buy-heading").getBoundingClientRect();
+      const header = document.querySelector('[data-shell-header-box="painted"]').getBoundingClientRect();
+      return Math.round(heading.top - header.bottom);
+    });
+  await expect.poll(clear, "Purchase heading obscured by the sticky header").toBeGreaterThanOrEqual(0);
   if (js) {
     await page.setViewportSize({ width: 390, height: 844 });
     await capture(page, "listing-options", theme);
@@ -1258,6 +1264,7 @@ async function signedInAppearance(js) {
 }
 
 async function auditPanel(page, panel, name, theme) {
+  assert.deepEqual(await looseFolds(panel), [], name + " keeps no gap under a closed fold");
   if (!(await page.evaluate(() => Boolean(window.axe)))) await page.evaluate(axe.source);
   const forced = await page.evaluate(() => matchMedia("(forced-colors: active)").matches);
   if (forced) assert.deepEqual(await paintedContrast(panel), [], name + " keeps text readable in forced colors");
@@ -1894,6 +1901,54 @@ async function accountPages(js, theme, forcedColors = "none") {
   await page.context().close();
 }
 
+/** From an accepted offer to its order and from the order to its payment, with the time left to pay. */
+async function offerToPayment(js, theme, forcedColors = "none") {
+  const page = await open(js, "reduce", theme, forcedColors);
+  await page.context().addCookies([{ name: "chase_sets_session", value: "offer_buyer", url: origin }]);
+  const main = page.locator("main");
+  const link = (name) => main.getByRole("link", { name, exact: true });
+  for (const [name, path, shown] of [
+    ["purchases", "/account/purchases", main.getByText(/^Pay by /)],
+    ["purchase-to-pay", "/account/purchases/ord_open", link("Pay now")],
+    ["purchase-confirming", "/account/purchases/ord_paying", link("Go to payment")],
+    ["purchase-paid", "/account/purchases/ord_paid", main.getByText("You paid", { exact: true })],
+    ["purchase-paid-together", "/account/purchases/ord_packed", main.getByText(/^You paid for 3 purchases together/)],
+    ["offers-ordered", "/account/offers/submitted", link("Open order for Mewtwo")],
+    ["offer-ordered", "/account/offers/submitted/off_taken", link("Open order")],
+  ]) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await visit(page, path);
+    await expect(shown).toHaveCount(1);
+    if (js) await auditPanel(page, main, name, theme);
+    for (const width of [320, 390, 768, 1280]) {
+      await page.setViewportSize({ width, height: width < 768 ? 844 : 900 });
+      assert(
+        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+        name + " fits at " + width,
+      );
+      if (name === "purchases") {
+        // A card without a deadline sits beside one with it, and its button must not grow to fill the row.
+        const heights = await main
+          .getByRole("article")
+          .getByRole("link")
+          .evaluateAll((links) => links.map((el) => Math.round(el.getBoundingClientRect().height)));
+        assert(heights.length > 1 && new Set(heights).size === 1, "card buttons at " + width + ": " + heights);
+      }
+      await shown.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      await expect(shown).toBeInViewport({ ratio: 1 });
+      await capture(page, name + "-" + width, theme, js);
+    }
+  }
+  // The links lead through: the offer, its order, and what a paid order was paid with.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await visit(page, "/account/offers/submitted");
+  await link("Open order for Mewtwo").tap();
+  await expect(page).toHaveURL(/\/account\/purchases\/ord_open$/);
+  await visit(page, "/account/purchases/ord_paid");
+  await expect(link("View payment")).toHaveAttribute("href", "/account/payments/pay_alone");
+  await page.context().close();
+}
+
 /** The buyer's offers and their automatic prices: choosing, withdrawing, setting a limit and checking before it is on. */
 async function buyerOffers(js, theme, forcedColors = "none") {
   const page = await open(js, "reduce", theme, forcedColors);
@@ -2189,6 +2244,9 @@ try {
   await reviewsAndSignIn(true, "light");
   await reviewsAndSignIn(false, "dark");
   await reviewsAndSignIn(true, "dark", "active");
+  await offerToPayment(true, "light");
+  await offerToPayment(false, "dark");
+  await offerToPayment(true, "dark", "active");
   await buyerOffers(true, "light");
   await buyerOffers(false, "dark");
   await buyerOffers(true, "dark", "active");

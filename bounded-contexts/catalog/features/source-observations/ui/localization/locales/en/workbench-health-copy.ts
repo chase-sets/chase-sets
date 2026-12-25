@@ -223,7 +223,7 @@ export const catalogSourceObservationsWorkbenchHealthCopyEnglishTranslations = {
     "Provider adapter is ready; continue with the scoped provider pull.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.providers.empty": "No provider adapters reported",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.providers.empty.detail":
-    "Provider readiness is unavailable for this context; the workbench fails closed when the read model is missing.",
+    "We can't tell which providers are ready right now. Reload this page before you start any provider work.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.readModel.audit.unavailable":
     "Audit lifecycle projection is unavailable for this context.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.readModel.jobs":
@@ -240,13 +240,16 @@ export const catalogSourceObservationsWorkbenchHealthCopyEnglishTranslations = {
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.rollout.clear.description":
     "No active kill switch or rollout stop applies to the selected provider and ingestion unit.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.rollout.clear.title": "Rollout controls are open",
-  "catalog.features.sourceObservations.ui.primaryWorkbench.health.rollout.description":
-    "{message} {ownerMetric} {nextAction}",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.health.rollout.limited.metric":
+    "This control isn't fully open, so the work it covers may be limited. Metric: {metric}.",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.health.rollout.next.limited":
+    "Check what this control limits before you start provider work.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.rollout.next.open":
     "No operator action is needed for this rollout control.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.rollout.next.owner":
     "Clear the rollout stop before restarting provider pulls.",
-  "catalog.features.sourceObservations.ui.primaryWorkbench.health.rollout.owner.metric": "{metric} is failing closed.",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.health.rollout.owner.metric":
+    "The work it covers is stopped or limited until someone clears it. Metric: {metric}.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.status.blocked": "Blocked",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.status.degraded": "Degraded",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.status.ready": "Ready",

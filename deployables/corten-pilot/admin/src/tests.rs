@@ -5299,10 +5299,27 @@ async fn a_queue_the_api_cannot_read_is_its_banner_and_the_list_still_shows() {
 // The Operations Attention queue.
 
 /// The queue as the API answers it: `ops-empty` has nothing, `ops-down` fails, any other a
-/// critical, a warning and an info item, with one source unavailable.
+/// critical, a warning and an info item, with one source unavailable (`ops-reasons`: every source
+/// unavailable, for each reason the API gives and one the page does not know).
 fn operations_attention(cookie: &str) -> Response {
     if cookie.contains("chase_sets_session=ops-down") {
         return refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal", "Failed.");
+    }
+    if cookie.contains("chase_sets_session=ops-reasons") {
+        let source = |id: &str, reason: &str| json!({ "id": id, "status": "unavailable", "reason": reason });
+        return Json(json!({
+            "items": [],
+            "rollup": { "total": 0, "bySeverity": { "critical": 0, "warning": 0, "info": 0 }, "bySource": {} },
+            "sources": [
+                source("projection-poison-event", "source unavailable"),
+                source("wake-stalled-job", "wake status unavailable"),
+                source("support-request-deadline", "source returned a non-conforming item"),
+                source("platform-feedback-unreviewed", "not-mounted"),
+                source("reported-content-response", "relation reported_content does not exist"),
+            ],
+            "degraded": true,
+        }))
+        .into_response();
     }
     let sources = |wake: Value| {
         json!([
@@ -5472,6 +5489,32 @@ async fn the_attention_queue_is_for_staff_who_may_see_projection_operations() {
         !pilot.calls.lock().unwrap().iter().any(|c| c.path == "/api/platform/operations-attention"),
         "refused before the read"
     );
+}
+
+#[tokio::test]
+async fn a_source_that_cannot_be_read_says_why_in_words_and_keeps_a_reason_it_does_not_know() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/platform/operations-attention", Some("ops-reasons"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    for words in [
+        "It could not be read. Reload to try again.",
+        "The API host did not return push-wake status.",
+        "The API refused what it sent, so none of its work is listed.",
+        "The API host isn't set up to read it",
+        "The API gave its own reason, below.",
+    ] {
+        assert!(html.replace("&#39;", "'").contains(words), "{words}: {html}");
+    }
+    for code in ["source unavailable", "non-conforming", "not-mounted", "wake status unavailable"] {
+        assert!(!html.contains(code), "{code}, which the page has words for: {html}");
+    }
+    assert!(
+        html.contains(
+            r#"<small class="attention-page__code">Reason from the API: relation reported_content does not exist</small>"#
+        ),
+        "an unknown reason keeps the API's text: {html}"
+    );
+    assert_eq!(html.matches("Reason from the API").count(), 1, "{html}");
 }
 
 #[tokio::test]
@@ -6690,6 +6733,10 @@ async fn an_accounts_workspace_draws_each_tab_from_one_read() {
     assert!(html.contains("Inventory sync") && html.contains(r#"value="rotate-api-key""#), "{html}");
     let (_, _, html) = pilot.send(get("/access/accounts/acc_1?tab=audit", Some("access-admin"))).await;
     assert!(html.contains("acc_1 · usr_1"), "{html}");
+    assert!(
+        html.contains(r#"<div class="tab-strip__tab-strip">"#),
+        "the shared strip keeps every tab in view on a phone: {html}"
+    );
 
     let (status, _, html) = pilot.send(get("/access/accounts/acc_1?tab=team", Some("accounts-only"))).await;
     assert_eq!(status, StatusCode::OK, "accounts.view reads the workspace: {html}");
@@ -8867,10 +8914,10 @@ async fn commercial_terms_lists_the_published_schedule_and_the_active_and_schedu
         "Standard seller terms",
         "5% + $0.00",
         "$25.00",
-        "2026-07-03",
-        "Effective 2099-01-01",
-        "Override expires 2099-06-01",
-        "Effective since 2026-01-01",
+        "Jul 3, 2026, 12:00 AM UTC",
+        "Effective Jan 1, 2099, 12:00 AM UTC",
+        "Override expires Jun 1, 2099, 12:00 AM UTC",
+        "Effective since Jan 1, 2026, 12:00 AM UTC",
         "Schedule for business accounts",
         "Card Vault (Vault)",
         "4.25% + $0.05",
@@ -9756,6 +9803,14 @@ fn workbench_surface(surface: &str, query: &str, cookie: &str) -> Response {
                 "rolloutControls": [
                     { "controlId": "import-kill-switch", "status": "blocked", "severity": "error", "metricKey": "catalog_import_kill_switch",
                         "message": "Imports are stopped.", "providerKeys": ["tcgplayer"], "unitKeys": [], "nextAction": "Clear the stop." },
+                    { "controlId": "one-piece-production-signoff-required", "status": "blocked", "severity": "error",
+                        "metricKey": "catalog.integration.rollout.one_piece_production_signoff_required",
+                        "message": "One Piece needs signoff.", "providerKeys": [], "unitKeys": [], "nextAction": "Record the signoff." },
+                    { "controlId": "worker-lane-limited", "status": "degraded", "severity": "warning",
+                        "metricKey": "catalog.integration.rollout.worker_lane_limited", "message": "Workers are lane-limited.",
+                        "providerKeys": [], "unitKeys": [], "nextAction": "Check the lanes." },
+                    { "controlId": "a-later-control", "status": "a-later-status", "severity": "warning", "metricKey": "later",
+                        "message": "A control this page does not know.", "providerKeys": [], "unitKeys": [], "nextAction": "Look into it." },
                     { "controlId": "promotion", "status": "open", "severity": "info", "metricKey": "m", "message": "Open.",
                         "providerKeys": [], "unitKeys": [], "nextAction": "None." }],
                 "recentJobs": [{ "jobId": "job_9", "providerKey": "tcgplayer", "unitKey": null, "operatorStatus": "Failed",
@@ -11140,6 +11195,24 @@ async fn integration_health_draws_the_apis_composed_surface_for_its_address() {
     assert!(html.contains(r#"href="/catalog/source-observations/obs_1""#), "the pilot's observation page: {html}");
     assert!(html.contains(r#"href="/catalog/providers/tcgplayer""#), "the pilot's provider page: {html}");
     assert!(html.contains(r#"aria-hidden="true">Ingestion unit</span>"#), "a stacked row names its cells: {html}");
+    let stop = "<strong>Imports are stopped.</strong><p class=\"integrations-page__words\">The work it covers is stopped or \
+                limited until someone clears it. Metric: catalog_import_kill_switch. Clear the stop.</p>";
+    assert!(html.contains(stop), "a stop says what it means and what to do, in words that wrap: {html}");
+    assert!(html.contains(">import-kill-switch</small>") && !html.contains("failing closed"), "its id is kept, small: {html}");
+    // Only a blocked control stops work: a degraded one, or a status this page does not know, warns.
+    let words = html.replace("&#39;", "'");
+    for (message, metric, next) in [
+        ("Workers are lane-limited.", "catalog.integration.rollout.worker_lane_limited", "Check the lanes."),
+        ("A control this page does not know.", "later", "Look into it."),
+    ] {
+        let warning =
+            format!("This control isn't fully open, so the work it covers may be limited. Metric: {metric}. {next}</p>");
+        let at = words.find(&format!("<strong>{message}</strong>")).unwrap_or_else(|| panic!("{message}: {words}"));
+        let after = &words[at..];
+        let end = after.find("</small>").expect("its id");
+        assert!(after[..end].contains(&warning) && !after[..end].contains("stopped"), "{message}: {}", &after[..end]);
+    }
+    assert_eq!(words.matches("stopped or limited until someone clears it").count(), 2, "the two blocked ones: {words}");
 }
 
 #[tokio::test]
@@ -13291,6 +13364,8 @@ async fn the_wallet_workbench_shows_the_balance_the_history_with_its_commands_an
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(&format!("{WALLET_PAGE}?accountName=Card%20Vault"), Some("wallet-admin"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
+    // Someone who only adjusts wallets has no section or other Commerce page to open: no empty rail or row.
+    assert!(!html.contains(r#"aria-label="Commerce pages""#) && !html.contains(r#"aria-label="Admin sections""#), "{html}");
     for text in [
         "<title>Wallet Workbench | Settlement Admin</title>",
         "Wallet for Card Vault",

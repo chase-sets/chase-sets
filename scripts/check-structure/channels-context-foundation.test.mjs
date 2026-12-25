@@ -278,6 +278,11 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
         purpose: "Use Auth's separate connection-bound connector grant mechanism without resolving agent authority.",
       },
       {
+        portName: "connectorPairingRevocation",
+        providedBy: "platform-worker",
+        purpose: "End a disconnected connection's connector grant in Auth. It cannot issue, read or resolve one.",
+      },
+      {
         portName: "marketplaceChannelInboundClamp",
         providedBy: "platform-api, platform-worker",
         purpose:
@@ -363,6 +368,7 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
       "manual-sync",
       "reconciliation",
       "sale-earnings",
+      "account-closure",
     ])
   ) {
     violations.push("slices");
@@ -374,7 +380,7 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
     violations.push("allowedSupportDirectories");
   }
   if (candidate.eventSubscriptions?.length !== 7) violations.push("eventSubscriptions");
-  if (candidate.eventReactions?.length !== 7) violations.push("eventReactions");
+  if (candidate.eventReactions?.length !== 8) violations.push("eventReactions");
   if (candidate.deployableContributions?.[0]?.routes?.length !== 8) violations.push("deployableContributions");
   if (candidate.shellContributions?.[0]?.requiredPermissions?.[0] !== "channels.view")
     violations.push("shellContributions");
@@ -514,6 +520,7 @@ describe("channels-context-foundation", () => {
         "manual-sync",
         "reconciliation",
         "sale-earnings",
+        "account-closure",
       ],
       allowedSupportDirectories: ["request-support", "runtime-support", "seed-support"],
       publicExports: [".", "./client", "./context", "./server", "./test-support", "./seed-support/*"],
@@ -553,6 +560,11 @@ describe("channels-context-foundation", () => {
           portName: "connectorOAuth",
           providedBy: "platform-api",
           purpose: "Use Auth's separate connection-bound connector grant mechanism without resolving agent authority.",
+        },
+        {
+          portName: "connectorPairingRevocation",
+          providedBy: "platform-worker",
+          purpose: "End a disconnected connection's connector grant in Auth. It cannot issue, read or resolve one.",
         },
         {
           portName: "marketplaceChannelInboundClamp",
@@ -625,7 +637,7 @@ describe("channels-context-foundation", () => {
       "channels",
       "fulfillment",
     ]);
-    expect(manifest.eventReactions.map((entry) => entry.order)).toEqual([64, 65, 60, 61, 62, 63, 66]);
+    expect(manifest.eventReactions.map((entry) => entry.order)).toEqual([64, 65, 60, 61, 62, 63, 66, 67]);
     expect(manifest.deployableContributions[0].routes.map((route) => route.authorization.requiredPermissions)).toEqual([
       ["channels.manage"],
       ["channels.manage"],

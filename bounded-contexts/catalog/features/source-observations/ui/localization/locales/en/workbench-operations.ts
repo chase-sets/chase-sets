@@ -156,7 +156,7 @@ export const catalogSourceObservationsWorkbenchOperationsEnglishTranslations = {
     "The section command did not pass validation. Review the section diagnostics and field values.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.command.feedback.section.title": "Profile section saved",
   "catalog.features.sourceObservations.ui.primaryWorkbench.command.feedback.unsupported":
-    "This command has no available backend path yet, so the workbench fails closed.",
+    "This command isn't available yet. Nothing was changed.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.command.execution.preview.fresh": "Preview freshness",
   "catalog.features.sourceObservations.ui.primaryWorkbench.command.execution.stale.guard": "Stale preview guard",
   "catalog.features.sourceObservations.ui.primaryWorkbench.command.execution.stale.value":

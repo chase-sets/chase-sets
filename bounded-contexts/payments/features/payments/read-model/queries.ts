@@ -634,6 +634,37 @@ export async function markPaymentCreationReservationInactive(
   );
 }
 
+/**
+ * A payment captured after it failed holds its orders again, so another payment for them finds it. Answers false,
+ * without a change, when another payment holds one of them. Record the capture only after true.
+ */
+export async function restorePaymentCreationReservation(
+  db: PgQueryable,
+  params: Readonly<{ paymentId: string; updatedAt: string }>,
+): Promise<boolean> {
+  const others = await db.query(
+    `SELECT other.payment_id
+     FROM payments_payment_creation_reservations AS reservation
+     JOIN payments_payment_creation_reservations AS other
+       ON (other.buyer_account_id = reservation.buyer_account_id
+           AND other.order_ids ?| ARRAY(SELECT jsonb_array_elements_text(reservation.order_ids)))
+       OR (other.source_context = reservation.source_context
+           AND other.source_reference_id = reservation.source_reference_id)
+     WHERE reservation.payment_id = $1 AND other.payment_id <> $1 AND other.status = 'active'
+     LIMIT 1`,
+    [params.paymentId],
+  );
+  if (others.rows.length > 0) return false;
+  await db.query(
+    `UPDATE payments_payment_creation_reservations
+     SET status = 'active',
+         updated_at = $2
+     WHERE payment_id = $1 AND status = 'failed'`,
+    [params.paymentId, params.updatedAt],
+  );
+  return true;
+}
+
 export async function listPaymentCreationReservationsForSweep(
   db: PgQueryable,
   params: Readonly<{ staleBefore: string; limit?: number }>,
@@ -1417,7 +1448,13 @@ export async function recordRequestPaymentCreationClaim(db: PgQueryable, operati
   );
 }
 
-export async function claimPaymentCreations(db: PgQueryable, ownerId: string, limit?: number, ttlMs = 120_000) {
+export async function claimPaymentCreations(
+  db: PgQueryable,
+  ownerId: string,
+  limit?: number,
+  ttlMs = 120_000,
+  excludedOperationKeys: readonly string[] = [],
+) {
   const result = await db.query<Pick<PaymentCreationClaim, "operation_key" | "payment_id">>(
     `WITH candidates AS (
        SELECT operation.operation_key
@@ -1426,6 +1463,7 @@ export async function claimPaymentCreations(db: PgQueryable, ownerId: string, li
          AND claim.work_kind = 'payment-creation'
        WHERE operation.creation_protocol = 'record-before-send' AND operation.status = 'pending'
          AND claim.claim_expires_at <= clock_timestamp()
+         AND operation.operation_key <> ALL($4::text[])
        ORDER BY claim.claim_expires_at, operation.operation_key
        LIMIT $2 FOR UPDATE OF claim SKIP LOCKED
      ), claimed AS (
@@ -1437,7 +1475,7 @@ export async function claimPaymentCreations(db: PgQueryable, ownerId: string, li
      )
      SELECT operation_key, payment_id FROM payments_provider_operations
      WHERE operation_key IN (SELECT entity_id FROM claimed)`,
-    [ownerId, Math.max(1, Math.min(limit ?? 100, 500)), ttlMs],
+    [ownerId, Math.max(1, Math.min(limit ?? 100, 500)), ttlMs, excludedOperationKeys],
   );
   return result.rows;
 }
@@ -1729,6 +1767,25 @@ export async function listPaymentProviderIdempotencyKeys(
   return result.rows;
 }
 
+// Pending and failed payments each wait in their own line, longest unchecked first. A pass takes three pending ones for
+// every failed one, and either line gets the room the other leaves.
+const paymentReconciliationCandidates = `candidates AS (
+  SELECT payment_id
+  FROM (
+    SELECT page.payment_id, page.status,
+           row_number() OVER (
+             PARTITION BY page.status ORDER BY claim.updated_at ASC NULLS FIRST, page.updated_at, page.payment_id
+           ) AS turn
+    FROM payments_payment_pages AS page
+    LEFT JOIN payments_work_claims AS claim
+      ON claim.work_kind = 'payment-reconciliation' AND claim.entity_id = page.payment_id
+    WHERE (page.status = 'pending-confirmation' AND page.updated_at < NOW() - INTERVAL '15 minutes')
+       OR (page.status = 'failed' AND page.processor_payment_kind <> 'balance-credit')
+  ) AS waiting
+  ORDER BY CASE status WHEN 'failed' THEN turn * 3 ELSE turn END, status DESC, payment_id
+  LIMIT $1
+)`;
+
 export async function listPaymentsNeedingReconciliation(
   db: PgQueryable,
   params: Readonly<{ limit?: number; claimOwnerId?: string; claimTtlMs?: number }> = {},
@@ -1736,20 +1793,7 @@ export async function listPaymentsNeedingReconciliation(
   const limit = Math.max(1, Math.min(params.limit ?? 100, 500));
   if (params.claimOwnerId) {
     const result = await db.query<PaymentPageRow>(
-      `WITH candidates AS (
-         SELECT payment_id
-         FROM payments_payment_pages
-         WHERE (
-           status = 'pending-confirmation'
-           AND updated_at < NOW() - INTERVAL '15 minutes'
-         )
-         OR (
-           status = 'failed'
-           AND processor_payment_kind <> 'balance-credit'
-         )
-         ORDER BY updated_at ASC, payment_id ASC
-         LIMIT $1
-       ),
+      `WITH ${paymentReconciliationCandidates},
        claimed AS (
          INSERT INTO payments_work_claims (
            work_kind,
@@ -1779,7 +1823,7 @@ export async function listPaymentsNeedingReconciliation(
        )
        ${paymentSelect}
        WHERE payment_id IN (SELECT entity_id FROM claimed)
-       ORDER BY updated_at ASC, payment_id ASC`,
+       ORDER BY status DESC, updated_at ASC, payment_id ASC`,
       [limit, params.claimOwnerId, params.claimTtlMs ?? 120_000],
     );
 
@@ -1787,17 +1831,10 @@ export async function listPaymentsNeedingReconciliation(
   }
 
   const result = await db.query<PaymentPageRow>(
-    `${paymentSelect}
-     WHERE (
-       status = 'pending-confirmation'
-       AND updated_at < NOW() - INTERVAL '15 minutes'
-     )
-     OR (
-       status = 'failed'
-       AND processor_payment_kind <> 'balance-credit'
-     )
-     ORDER BY updated_at ASC, payment_id ASC
-     LIMIT $1`,
+    `WITH ${paymentReconciliationCandidates}
+     ${paymentSelect}
+     WHERE payment_id IN (SELECT payment_id FROM candidates)
+     ORDER BY status DESC, updated_at ASC, payment_id ASC`,
     [limit],
   );
 

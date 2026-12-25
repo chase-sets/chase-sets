@@ -71,6 +71,7 @@ function normalizeHeader(value: string) {
     .replace(/[^a-z0-9]+/g, "");
 }
 
+/** The first matching column that holds a value: a file may carry an empty column beside the one it fills. */
 function valueByHeader(row: ImportCsvRow, candidates: readonly string[] | undefined, ebayDescriptor = false) {
   if (!candidates || candidates.length === 0) {
     return "";
@@ -78,7 +79,7 @@ function valueByHeader(row: ImportCsvRow, candidates: readonly string[] | undefi
 
   const normalizedCandidates = new Set(candidates.map(normalizeHeader));
   const entry = Object.entries(row.values).find(([header, value]) => {
-    if (ebayDescriptor && !value.trim()) return false;
+    if (!value.trim()) return false;
     const name =
       ebayDescriptor && /^CDA?:/iu.test(header)
         ? header.replace(/^CDA?:/iu, "").replace(/(?:-\s*)?\(ID:\s*\d+\)\s*$/iu, "")
@@ -89,12 +90,14 @@ function valueByHeader(row: ImportCsvRow, candidates: readonly string[] | undefi
   return clean(entry?.[1]);
 }
 
-function decimalText(value: string) {
-  return value.replace(/[$,]/g, "").trim();
+/** Takes commas out only where they separate thousands, so "10,50" is refused rather than read as 1050. */
+function integerText(value: string) {
+  const text = value.trim();
+  return /^-?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$/.test(text) ? text.replaceAll(",", "") : text;
 }
 
-function integerText(value: string) {
-  return value.replace(/[,]/g, "").trim();
+function decimalText(value: string) {
+  return integerText(value.replaceAll("$", ""));
 }
 
 function transformValue(value: string, transform: InventoryImportValueTransform | undefined): string {

@@ -4,6 +4,8 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { checkSectionPanel } from "./check-section-panel.mjs";
+import { looseFolds } from "./closed-folds.mjs";
+import { fixturePicture } from "./fixture-pictures.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
 import { unreadableWhenHovered } from "./hovered-buttons.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
@@ -78,6 +80,7 @@ async function recordLoadingEvidence(page, path) {
 }
 
 async function audit(page, region, theme) {
+  assert.deepEqual(await looseFolds(region), [], page.url() + " keeps no gap under a closed fold");
   if (!(await page.evaluate(() => Boolean(window.axe)))) await page.evaluate(axe.source);
   const forced = await page.evaluate(() => matchMedia("(forced-colors: active)").matches);
   if (forced) {
@@ -624,8 +627,7 @@ async function seller(width, theme, js, forcedColors = "none") {
         () => window.__hydratedAt && !document.querySelector("main")?.hasAttribute("aria-busy"),
       );
       await page.evaluate(() => navigation.transition?.finished);
-      // A Back before `load` can leave this page under the last one's address. That is the
-      // runtime's to fix; this step is about the dock.
+      // e2e/support/early-back.ts covers a Back before `load`; this step is about the dock.
       await page.waitForLoadState("load");
     }
     await page.goBack();
@@ -738,9 +740,12 @@ async function panels(width, theme) {
     colorScheme: theme,
     serviceWorkers: "block",
   });
-  await context.route("**/*", (route) =>
-    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
-  );
+  await context.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin === origin) return route.continue();
+    const picture = fixturePicture(url);
+    return picture ? route.fulfill(picture) : route.abort();
+  });
   const page = await context.newPage();
   for (const [name, session, path, heading] of [
     ["payment", "payer", "/account/payments/pay_1"],
@@ -810,6 +815,7 @@ async function panels(width, theme) {
     ["inventory", "seller", "/account/inventory"],
     ["inventory-item", "seller", item],
     ["sell-list", "trader", "/account/sell-list"],
+    ["shipping-queue", "shipper", sales, "Needs a label (2)"],
     ["shipments", "shipper", "/account/shipments"],
     ["shipment-bought", "shipper", "/account/shipments/shp_done"],
     ["shipment-pack", "shipper", sales + "/shp_wait"],
@@ -826,6 +832,12 @@ async function panels(width, theme) {
     ["listing", "lister", "/account/listings/lst_active"],
     ["listing-draft", "lister", "/account/listings/lst_draft"],
     ["listing-photos", "lister", "/account/listings/lst_draft", "Photos"],
+    [
+      "listing-no-photos",
+      "lister",
+      "/account/listings/lst_bare",
+      "This is the catalog's picture, not a photo of your item.",
+    ],
     ["listing-unpriced", "lister", "/account/listings/lst_unpriced"],
     ["listing-paused", "lister", "/account/listings/lst_paused"],
     ["listing-paused-stock", "lister", "/account/listings/lst_paused_stock"],
@@ -874,6 +886,7 @@ async function panels(width, theme) {
       await page.locator("summary").filter({ hasText: "Show each package" }).scrollIntoViewIfNeeded();
       await capture(page, "labels-packages", theme);
     }
+    if (name === "shipping-queue") await namedShipments(page);
     if (name === "labels-settings") {
       assert.ok((await unitBoxes(page).count()) > 0, "the settings' weights");
       const fills = await page.locator("main form").evaluate((form) => {
@@ -899,6 +912,7 @@ async function panels(width, theme) {
     assert.equal(spill, 0, `${name} fields stay inside the box they share with their unit at ${width}`);
     if (name === "shipment-ready") await foldedAction(page);
     if (name === "shipment-label") await foldedAddress(page);
+    if (name === "sync-download") await evenSteps(page, width);
     if (name === "listing") await foldedChange(page);
     if (name === "create") await stockChoices(page);
     if (name === "sell-list-photos") await openAround(page.locator('input[name="listingPhoto"]').first());
@@ -920,6 +934,22 @@ async function panels(width, theme) {
     }
   }
   await context.close();
+}
+
+// The manual sync's steps are one row, or one step a line: never two on one line and one on the next.
+async function evenSteps(page, width) {
+  const steps = await page
+    .getByRole("navigation", { name: "Manual sync steps" })
+    .getByRole("listitem")
+    .evaluateAll((items) =>
+      items.map((item) => item.getBoundingClientRect()).map(({ x, y }) => [Math.round(x), Math.round(y)]),
+    );
+  assert.equal(steps.length, 4, "the manual sync's steps");
+  const [across, down] = [0, 1].map((axis) => new Set(steps.map((at) => at[axis])).size);
+  assert.ok(
+    (across === 4 && down === 1) || (across === 1 && down === 4),
+    `the manual sync's steps wrap unevenly at ${width}: ${JSON.stringify(steps)}`,
+  );
 }
 
 // What a sale ended as, and the selling pages around it, on a phone and a desktop.
@@ -1146,7 +1176,9 @@ async function cancelOrder(width, theme, forcedColors) {
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("button", { name: action, exact: true })).toBeVisible();
     // The dialog fades in. Its text is judged once it has, not part way through.
-    await dialog.evaluate((box) => Promise.all(box.getAnimations({ subtree: true }).map((fade) => fade.finished)));
+    await dialog.evaluate((box) =>
+      Promise.allSettled(box.getAnimations({ subtree: true }).map((fade) => fade.finished)),
+    );
     await audit(page, dialog, theme);
     await capture(page, name + "-cancel", theme);
     await dialog.getByRole("button", { name: keep, exact: true }).click();
@@ -1155,6 +1187,26 @@ async function cancelOrder(width, theme, forcedColors) {
   }
   assert.deepEqual(writes, [], "asking to cancel sends nothing");
   await context.close();
+}
+
+// Each shipment is named by what is in it, all of a long name shows inside its card, and a group of
+// two or more starts with the one paid first.
+async function namedShipments(page) {
+  const group = page.getByRole("region", { name: "Needs a label (2)" });
+  await expect(group.getByText("Oldest first", { exact: true })).toBeVisible();
+  const names = group.getByRole("heading", { level: 3 });
+  await expect(names).toHaveText([/Promotional Card \+2 more$/, "Romance Dawn Booster Box"]);
+  await expect(group.getByText(/^Paid .+ · Shipment SHP-/)).toHaveCount(2);
+  const cut = await page.locator("main li h3").evaluateAll((all) =>
+    all
+      .filter((node) => {
+        const card = node.closest("li").getBoundingClientRect();
+        const box = node.getBoundingClientRect();
+        return node.scrollWidth > node.clientWidth + 1 || box.left < card.left || box.right > card.right;
+      })
+      .map((node) => node.textContent),
+  );
+  assert.deepEqual(cut, [], "a shipment's name fits its card");
 }
 
 // An action besides the next one is folded until it is wanted, and opening one folds the other.
@@ -1421,6 +1473,93 @@ async function saleEarnings(width, theme, js) {
   await context.close();
 }
 
+// Finding an item in stock by its name, recording a sale from there, and a search that finds nothing.
+async function searchStock(width, theme, js) {
+  const context = await browser.newContext({
+    baseURL: origin,
+    viewport: { width, height: width < 600 ? 844 : 920 },
+    hasTouch: width < 600,
+    isMobile: width < 600,
+    colorScheme: theme,
+    javaScriptEnabled: js,
+    serviceWorkers: "block",
+  });
+  await context.route("**/*", (route) =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+  );
+  await context.addCookies([
+    { name: "chase_sets_session", value: "stock_many", url: origin },
+    { name: "chase_sets_color_mode", value: theme, url: origin },
+  ]);
+  const page = await context.newPage();
+  page.on("pageerror", (err) => errors.push(err.message));
+  const stock = "/account/inventory";
+  const main = page.locator("main");
+  const box = main.getByRole("searchbox", { name: "Search by name, set, number or SKU", exact: true });
+  const search = main.getByRole("button", { name: "Search", exact: true });
+  const rows = main.locator("table tbody tr");
+  const first = rows.first().getByRole("link").first();
+  const onFirstScreen = async (state) => {
+    if (width >= 600) return;
+    const dock = await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox();
+    const item = await first.boundingBox();
+    assert.ok(
+      item.y >= 0 && item.y + item.height <= dock.y,
+      `${state}: the first item is on the first screen at ${width}`,
+    );
+  };
+  // The page that arrives fades in, and half way there its colors are not the ones to judge.
+  const settled = async () => {
+    await page.waitForLoadState();
+    if (js) await page.evaluate(() => Promise.allSettled(document.getAnimations().map((fade) => fade.finished)));
+    await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+  };
+  await visit(page, stock);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+  await expect(rows).toHaveCount(5);
+  await onFirstScreen("Everything in stock");
+  for (const control of [box, search]) {
+    const { height } = await control.boundingBox();
+    assert.ok(
+      Math.round(height) >= (control === search ? 44 : 40),
+      `The search is easy to press at ${width}: ${height}`,
+    );
+  }
+
+  await box.fill("charizard");
+  await box.press("Enter");
+  await expect(page).toHaveURL(stock + "?search=charizard");
+  await expect(rows).toHaveCount(2);
+  await expect(main.getByText("2 items match “charizard”", { exact: true })).toBeVisible();
+  await expect(box).toHaveValue("charizard");
+  await settled();
+  await onFirstScreen("A search");
+  if (js) await audit(page, main, theme);
+  await capture(page, "inventory-search", theme, js);
+
+  await main.getByRole("link", { name: "Record sale for Dark Charizard", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.getByRole("dialog").getByRole("link", { name: "Close", exact: true }).click();
+  await expect(page).toHaveURL(stock + "?search=charizard");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  await box.fill("mewtwo");
+  await search.click();
+  await expect(main.getByText("Nothing in your stock matches “mewtwo”", { exact: true })).toBeVisible();
+  await expect(rows).toHaveCount(0);
+  const clear = main.getByRole("link", { name: "Clear search", exact: true });
+  await expect(clear).toHaveCount(1);
+  await settled();
+  await expect(clear).toBeInViewport({ ratio: 1 });
+  if (js) await audit(page, main, theme);
+  await capture(page, "inventory-search-none", theme, js);
+  await clear.click();
+  await expect(page).toHaveURL(stock);
+  await expect(rows).toHaveCount(5);
+  await expect(box).toHaveValue("");
+  await context.close();
+}
+
 // Packing slips print on their own paper and nothing else: no page of another size, none left over.
 async function printedSlips() {
   const context = await browser.newContext({ baseURL: origin, serviceWorkers: "block" });
@@ -1449,6 +1588,10 @@ async function printedSlips() {
 }
 try {
   await printedSlips();
+  await searchStock(390, "light", false);
+  for (const width of [320, 390, 1280]) {
+    for (const theme of ["dark", "light"]) await searchStock(width, theme, true);
+  }
   await saleEarnings(390, "dark", false);
   for (const width of [320, 390, 768, 1280]) {
     for (const theme of ["dark", "light"]) await saleEarnings(width, theme, true);

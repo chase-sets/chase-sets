@@ -25,6 +25,13 @@ export function mount(main, signal) {
         !event.hashChange &&
         event.downloadRequest === null &&
         (event.navigationType === "traverse" || !event.destination.sameDocument);
+      // Until the pinned Corten fixes https://github.com/corten-run/corten/issues/3711: before `load`
+      // it leaves Back within this document undrawn, so the address would change under the old page.
+      if (visiting && event.destination.sameDocument && document.readyState !== "complete")
+        navigation.addEventListener("currententrychange", () => location.reload(), {
+          once: true,
+          signal: event.signal,
+        });
       const source = event.sourceElement;
       startsAtTop =
         visiting &&

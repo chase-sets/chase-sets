@@ -1,0 +1,137 @@
+import { randomBytes } from "node:crypto";
+import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
+import {
+  closeMultiContextTestPools,
+  createMultiContextTestPools,
+} from "@chase-sets/bounded-context-runtime/test-support";
+import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PlatformApiContextName } from "../../src/config";
+import { apiContextRegistry } from "../../src/context-registry";
+import { clusterName, type ParityConfig } from "./config";
+
+/** The TypeScript API alone, and the native host with a TypeScript API behind it. */
+export const sides = ["typescript", "native"] as const;
+export type Side = (typeof sides)[number];
+export type ContextUrls = Readonly<Record<PlatformApiContextName, string>>;
+
+const contextNames = apiContextRegistry.map(({ contextName }) => contextName);
+/** The native host's only login. It owns nothing. */
+const role = "platform_api_native";
+
+export type Databases = Readonly<{
+  /** The superuser's address of every context's database. One that is not part of the test does not exist. */
+  urls: Readonly<Record<Side, ContextUrls>>;
+  /** The native host's address of each of its side's databases, through the TLS port given. */
+  nativeUrls: (port: number, ca: string) => Readonly<Record<string, string>>;
+  /** SQL as the superuser, on one side's database of a context. */
+  on: (side: Side, context: PlatformApiContextName) => PgTransactionalPool;
+  close: () => Promise<void>;
+}>;
+
+/**
+ * Two copies of the same seeded databases, one for each side.
+ *
+ * `grants` names what the native host's login may do in each context it reads or writes; anything
+ * else it tried would fail the request.
+ */
+export async function createDatabases(
+  config: ParityConfig,
+  contexts: readonly PlatformApiContextName[],
+  grants: Readonly<Partial<Record<PlatformApiContextName, readonly string[]>>>,
+  seed: (urls: ContextUrls) => Promise<void>,
+): Promise<Databases> {
+  const name = (owner: string, context: string) => `${owner}_${context.replaceAll("-", "_")}`;
+  const urlsOf = (owner: string) =>
+    Object.fromEntries(
+      contextNames.map((context) => {
+        const url = new URL(config.url);
+        url.pathname = `/${contexts.includes(context) ? name(owner, context) : "not_part_of_this_test"}`;
+        return [context, url.href];
+      }),
+    ) as ContextUrls;
+  const admin = createMultiContextTestPools({ admin: config.url.href });
+  const password = randomBytes(32).toString("hex");
+  try {
+    const fresh = await admin.admin.query<{ fresh: boolean }>(
+      `SELECT current_database() = $1 AND current_user = $1 AND session_user = $1 AND r.rolsuper AND d.datdba = r.oid
+          AND shobj_description(d.oid, 'pg_database') = $2
+          AND current_setting('server_version_num')::int / 10000 = $3
+          AND NOT EXISTS (SELECT FROM pg_database WHERE datname NOT IN ($1, 'postgres', 'template0', 'template1'))
+          AND NOT EXISTS (SELECT FROM pg_roles WHERE rolname = $4) AS fresh
+        FROM pg_database d JOIN pg_roles r ON r.rolname = current_user WHERE d.datname = current_database()`,
+      [clusterName, `platform-api-native-parity:${config.marker}`, config.major, role],
+    );
+    if (fresh.rows[0]?.fresh !== true) throw new Error("the parity cluster is not the fresh, marked one it must be");
+
+    const templates = urlsOf("template");
+    for (const context of contexts) await admin.admin.query(`CREATE DATABASE ${name("template", context)}`);
+    const pools = createMultiContextTestPools(
+      Object.fromEntries(contexts.map((context) => [context, templates[context]])),
+    );
+    try {
+      for (const { contextName, module } of apiContextRegistry) {
+        const pool = pools[contextName];
+        if (pool) await bootstrapContextDatabase(module as Parameters<typeof bootstrapContextDatabase>[0], pool);
+      }
+    } finally {
+      await closeMultiContextTestPools(pools);
+    }
+    await seed(templates);
+
+    await admin.admin.query(`CREATE ROLE ${role} LOGIN PASSWORD '${password}'`);
+    for (const context of contexts) {
+      await admin.admin.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1", [
+        name("template", context),
+      ]);
+      for (const side of sides)
+        await admin.admin.query(`CREATE DATABASE ${name(side, context)} TEMPLATE ${name("template", context)}`);
+    }
+  } catch (error) {
+    await closeMultiContextTestPools(admin);
+    throw error;
+  }
+  await closeMultiContextTestPools(admin);
+
+  const urls = { typescript: urlsOf("typescript"), native: urlsOf("native") };
+  const poolsOf = (side: Side) =>
+    createMultiContextTestPools(Object.fromEntries(contexts.map((context) => [context, urls[side][context]])));
+  const pools = { typescript: poolsOf("typescript"), native: poolsOf("native") };
+  const on = (side: Side, context: PlatformApiContextName) => {
+    const pool = pools[side][context];
+    if (!pool) throw new Error(`${context} is not part of this test`);
+    return pool;
+  };
+  const close = async () => {
+    for (const side of sides) await closeMultiContextTestPools(pools[side]);
+  };
+  try {
+    for (const context of contexts) {
+      const allowed = grants[context] ?? [];
+      for (const grant of allowed) await on("native", context).query(`GRANT ${grant} TO ${role}`);
+    }
+  } catch (error) {
+    await close();
+    throw error;
+  }
+  return {
+    urls,
+    on,
+    close,
+    nativeUrls: (port, ca) =>
+      Object.fromEntries(
+        contexts
+          .filter((context) => grants[context])
+          .map((context) => {
+            const url = new URL(urls.native[context]);
+            url.username = role;
+            url.password = password;
+            url.hostname = "localhost";
+            url.port = String(port);
+            url.search = String(
+              new URLSearchParams({ sslmode: "verify-full", uselibpqcompat: "true", sslrootcert: ca }),
+            );
+            return [`DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`, url.href];
+          }),
+      ),
+  };
+}

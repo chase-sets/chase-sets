@@ -446,3 +446,45 @@ references owned by #9299/#9304. Never remove referenced root or seal keys. A
 missing key makes custody unavailable; it does not authorize overwriting a
 receipt or treating a retry as a different subject. Root metadata lives in the
 fingerprint, not an additional table column or keyring.
+
+### Closed Chase Sets accounts
+
+Closing a Chase Sets account ends its eBay and TCGplayer connections and removes
+their private data automatically. The Channels README, under "When a Chase Sets
+account closes", lists what is removed and what stays. A closed account cannot
+connect a channel again.
+
+Nothing is sent to eBay: the disconnect record says `unconfirmed` and tells the
+seller to remove access on eBay. Do not report it as a revocation or as an eBay
+account deletion.
+
+Nothing is sent to TCGplayer either. The extension loses its access and gets no more
+work. If it held a change at that moment, TCGplayer may or may not show it: do not
+report it as made or as refused unless its record says so. Queued changes that were
+never handed out are closed as not made.
+
+A blocked `channel-account-closure` stream means the data may still be there.
+Its error names the cause. `unavailable store` means this worker has no route to a
+store that must confirm the change. An older worker says so during a rollout: retry
+the stream through the normal blocked-stream procedure once every worker runs the
+new release. If it blocks again, or the error is `unknown or old consumer store
+incarnation`, that store was replaced. A retry cannot fix that, so ask engineering
+for a repair. Do not delete the rows by hand.
+
+A closure that waits for another change to the connection, or for a database that
+is down, is retried by itself and blocks no stream. If it keeps failing, its
+projection-group runner stays in the `error` state with the cause in `last_error`,
+in Projection Operations under runners and in the worker log as
+`worker.runner.failed`. Later account closures wait behind it. They also wait while
+a very large TCGplayer inventory is deleted in batches; `last_error` then says
+`Account closure has more TCGplayer data to delete.` and each delivery deletes more.
+
+Any eBay disconnect also forgets the seller's unfinished eBay orders. The log line
+`[channels] a disconnect forgets unfinished eBay orders` gives the connection ID,
+the number of open orders and the number of sales Inventory had not recorded. The
+seller finishes those orders on eBay and corrects stock here.
+
+Closure also deletes the buyer addresses of TCGplayer orders that were accepted here
+and not shipped. The seller finishes them on TCGplayer. The log line
+`[channels] an account closure forgets unread TCGplayer orders` gives the connection
+ID and the number of orders the extension sent that Chase Sets never read.

@@ -4,6 +4,7 @@ import {
   getInventoryItemSupply,
   getLockedFeeListingCohortSummary,
   getMarketSummaryForItem,
+  getSellerListing,
   listDueSellerAvailabilityRestores,
   listItemListings,
   listSellerInventoryItemSupply,
@@ -589,6 +590,31 @@ describe("marketplace listing read-model queries", () => {
     expect(calls[0]?.sql).not.toContain("status =");
     expect(calls[0]?.sql).not.toContain("ILIKE");
     expect(calls[1]?.params).toEqual(["acc_seller", 50, 0]);
+  });
+
+  it("joins the catalog pictures to one page of a seller's listings, and answers null for an item without one", async () => {
+    const picture = { url: "https://catalog.test/one.webp", srcset: null, width: 224, height: 314 };
+    const calls: string[] = [];
+    const db: PgQueryable = {
+      async query<Row = Record<string, unknown>>(sql: string) {
+        calls.push(sql);
+        const rows = sql.includes("COUNT(*)")
+          ? [{ count: "2" }]
+          : [{ ...listingPageRow, catalog_picture: picture }, listingPageRow];
+        return { rows: rows as Row[] };
+      },
+    };
+
+    const { items } = await listSellerListings(db, { accountId: "acc_seller" });
+
+    expect(items.map((item) => item.catalog_picture)).toEqual([picture, null]);
+    // One read for the page and one for its total. The page is cut before the join.
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).not.toContain("marketplace_catalog_item_pictures");
+    const [page, joined] = calls[1]!.split("LEFT JOIN marketplace_catalog_item_pictures");
+    expect(page).toContain("LIMIT $2 OFFSET $3");
+    expect(joined).toContain("ORDER BY listing.updated_at DESC, listing.listing_id DESC");
+    expect((await getSellerListing(db, "lst_1", "acc_seller"))?.catalog_picture).toEqual(picture);
   });
 
   it("filters seller listings by status and title search", async () => {

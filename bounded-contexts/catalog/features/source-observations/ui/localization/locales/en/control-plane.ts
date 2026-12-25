@@ -174,7 +174,7 @@ export const catalogSourceObservationsControlPlaneEnglishTranslations = {
   "catalog.features.sourceObservations.ui.governanceControls.observability.description":
     "Operational signals show option query latency, job failure rate, projection freshness, quarantine counts, conflict spikes, and alert/runbook links.",
   "catalog.features.sourceObservations.ui.governanceControls.observability.emptyDescription":
-    "Missing observability data fails closed as unavailable evidence.",
+    "No observability data came back, so nothing here shows the pipeline is healthy. Treat its state as unknown.",
   "catalog.features.sourceObservations.ui.governanceControls.observability.emptyTitle": "No observability signals",
   "catalog.features.sourceObservations.ui.governanceControls.observability.title": "Operational observability",
   "catalog.features.sourceObservations.ui.governanceControls.openEvidence": "Open evidence",
