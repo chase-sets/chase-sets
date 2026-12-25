@@ -392,7 +392,7 @@ describe("applying price recommendations", () => {
   it("refuses a listing that is gone", async () => {
     const f = setup();
     await f.suggest(suggestion());
-    f.gateway.readListing = async () => null;
+    Object.assign(f.gateway, { readListing: async () => null });
     await expect(f.apply("job_1", "rec_active")).resolves.toEqual({ appliedCount: 0, failedCount: 1 });
     expect(f.priceCalls).toEqual([]);
     expect(f.state("rec_active")).toMatchObject({ status: "failed", lastError: "Listing not found." });
