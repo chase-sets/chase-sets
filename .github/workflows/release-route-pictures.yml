@@ -37,7 +37,6 @@ jobs:
       actions: read
       contents: read
     outputs:
-      commit: ${{ steps.release.outputs.commit }}
       pictured: ${{ steps.release.outputs.pictured }}
     steps:
       # The deployed marker, not the deploy run's own commit, which can be a later main than it released. A
@@ -55,7 +54,6 @@ jobs:
               --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)] | length')"
             if [ "$kept" -gt 0 ]; then pictured=true; fi
           fi
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "pictured=$pictured" >> "$GITHUB_OUTPUT"
 
   pictures:
@@ -70,8 +68,14 @@ jobs:
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
-          ref: ${{ needs.released.outputs.commit }}
+          # By name, so this can only ever run what was released. The commit is read back below, because the
+          # marker may have moved since the first job looked.
+          ref: production
           persist-credentials: false
+
+      - name: Read the commit being pictured
+        id: source
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - uses: ./.github/actions/setup-pnpm-workspace
         with:
@@ -80,7 +84,7 @@ jobs:
       - name: Export the pilot's text, tokens and nav
         run: node --import tsx deployables/corten-pilot/scripts/export.mjs
 
-      # Restore only: the pilot check saves this key with the Corten CLI in it.
+      # Restore only, here and for the browser: the pilot's own checks save these keys.
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: |
@@ -96,8 +100,8 @@ jobs:
         id: browser-cache
         run: node scripts/playwright-chromium-install.mjs --cache-identity
 
-      - name: Cache Playwright Chromium
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      - name: Restore Playwright Chromium
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ${{ steps.browser-cache.outputs.path }}
           key: ${{ steps.browser-cache.outputs.key }}
@@ -131,7 +135,7 @@ jobs:
       - name: Check that every page and state was pictured
         id: complete
         env:
-          RELEASED: ${{ needs.released.outputs.commit }}
+          RELEASED: ${{ steps.source.outputs.commit }}
         run: |
           node deployables/corten-pilot/scripts/validate-route-evidence.mjs "$RELEASED" \
             artifacts/corten-pilot/routes/public/manifest.json \
@@ -142,7 +146,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           # The whole set has the commit's own name, which the first job looks for.
-          name: route-pictures-${{ needs.released.outputs.commit }}${{ steps.complete.outcome != 'success' && format('-incomplete-{0}', github.run_attempt) || '' }}
+          name: route-pictures-${{ steps.source.outputs.commit }}${{ steps.complete.outcome != 'success' && format('-incomplete-{0}', github.run_attempt) || '' }}
           overwrite: true
           path: artifacts/corten-pilot/routes
           if-no-files-found: warn

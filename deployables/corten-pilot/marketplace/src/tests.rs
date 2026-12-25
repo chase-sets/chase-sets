@@ -7322,7 +7322,7 @@ async fn a_guest_sees_what_an_offer_pays_and_saves_it_or_its_product_to_a_sell_l
     // 380.00 x 2: a 5% fee, the rest paid out, and 5% of the offer's value for shipping.
     assert!(page.contains("$760.00 offer"), "{page}");
     assert!(page.contains("Requested 2 requested"), "{page}");
-    assert!(page.contains("Seller payout $722.00 after $38.00 fee"), "{page}");
+    assert!(page.contains("You get $722.00 after the $38.00 sales fee, before shipping and order protection"), "{page}");
     assert!(page.contains("Shipping allowance $38.00 (5%)"), "{page}");
     let calls = sell_calls(&pilot);
     assert_eq!(calls.len(), 1, "the terms for the offer shown, once");
@@ -7350,7 +7350,7 @@ async fn a_guest_sees_what_an_offer_pays_and_saves_it_or_its_product_to_a_sell_l
         plain(&html).contains(r#"role="alert">Selected offer sell-list lines must reference an Offer and exact Listing.<"#),
         "{html}"
     );
-    assert!(text(&html).contains("$722.00 after $38.00 fee"), "the refusal keeps the payout: {html}");
+    assert!(text(&html).contains("$722.00 after the $38.00 sales fee"), "the refusal keeps the payout: {html}");
     let sent = sell_calls(&pilot).into_iter().find(|c| c.path == GUEST_SELL_LIST).expect("the guest's sell list");
     assert!(sent.headers["x-checkout-anonymous-sell-list-id"].to_str().unwrap().starts_with("anon_cmd_"));
     let line: Value = serde_json::from_str(&sent.body).unwrap();
@@ -10428,6 +10428,7 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
             _ if none => Vec::new(),
             "buyer" => vec![
                 order("ord_open", "pending-payment", Some("payment-pending")),
+                order("ord_paying", "pending-payment", Some("payment-unresolved")),
                 order("ord_packed", "cancelled", Some("already-cancelled")),
             ],
             _ if offset > 0 => Vec::new(),
@@ -10695,11 +10696,13 @@ async fn the_purchases_are_cards_with_their_counts_and_pages_as_links() {
         shown.contains("Twilight Masquerade Elite Trainer Box +1 more Purchase \u{b7} Oct 25, 2026 \u{b7} ORD-OPEN Payment due"),
         "{shown}"
     );
-    // The one that still needs paying leads with that; the other only opens.
+    // The one that still needs paying leads with that. One whose payment is being confirmed has
+    // nothing to pay, so it only opens, like the rest.
     assert!(shown.contains("Quantity 2 Total $57.32 View and pay"), "{shown}");
     assert!(!shown.contains("You get") && !shown.contains("Buyer’s total"), "a buyer sees no seller figure: {shown}");
     assert_eq!(hrefs(&html, "View and pay"), ["/account/purchases/ord_open"], "{html}");
-    assert_eq!(hrefs(&html, "Open order"), ["/account/purchases/ord_packed"], "{html}");
+    assert!(shown.contains("ORD-PAYING Confirming payment") && !shown.contains("ORD-PAYING Payment due"), "{shown}");
+    assert_eq!(hrefs(&html, "Open order"), ["/account/purchases/ord_paying", "/account/purchases/ord_packed"], "{html}");
     // Page 2 of 3, as links that work without a script.
     assert!(html.contains(r#"href="/account/purchases?limit=100&amp;offset=0">Previous page</a>"#), "{html}");
     assert!(html.contains(r#"href="/account/purchases?limit=100&amp;offset=100" aria-current="page""#), "{html}");
@@ -10966,7 +10969,7 @@ async fn a_sale_shows_the_sellers_money_holds_and_a_cancel_that_asks_first() {
     // the seller's to pay out after delivery and a waiting period, and a refund can still take it back.
     assert!(
         shown.contains(
-            "This went to your balance as pending when the buyer paid. It becomes available to pay out after tracking shows the order delivered and a waiting period has passed. A refund or payment dispute can still take money back, even after that."
+            "This went to your balance as pending when the buyer paid. It becomes available to pay out after the order is marked delivered and a waiting period has passed. A refund or payment dispute can still take money back, even after that."
         ),
         "{shown}"
     );
@@ -10988,7 +10991,7 @@ async fn a_sale_shows_the_sellers_money_holds_and_a_cancel_that_asks_first() {
     // The hold does not promise the money back: a case that ends in a refund pays the refund from it.
     assert!(
         shown.contains(
-            "Money from this sale is on hold $53.70 from this sale is on hold while a support case is open. If the case ends without a refund, the hold is released. If it ends in a refund, your part of the refund comes out of this money."
+            "Money from this sale is on hold $53.70 from this sale is on hold while a support case is open. If this money was already available, you can’t request a payout until the case ends. If the case ends without a refund, the hold is released. If it ends in a refund, your part of the refund comes out of this money."
         ),
         "{shown}"
     );

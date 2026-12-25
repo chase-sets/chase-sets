@@ -264,6 +264,10 @@ fn OrderCardView<'a>(t: OrdersMsg, p: Pilot, clock: Clock, side: Side, order: &'
         .collect::<Vec<_>>()
         .join(" \u{b7} ");
     let href = crate::orders::order_href(side, &order.order_id, None);
+    // A bank payment can take days to confirm, and until it does there is nothing more to pay.
+    let confirming =
+        order.status == "pending-payment" && order.cancellation_unavailable_reason.as_deref() == Some("payment-unresolved");
+    let status = if confirming { p.order_status_confirming().to_owned() } else { status_words(p, side, &order.status) };
     html! {
         <article class={Card}>
             <div class={CardHead}>
@@ -272,7 +276,7 @@ fn OrderCardView<'a>(t: OrdersMsg, p: Pilot, clock: Clock, side: Side, order: &'
                     <h3 class={Strong}>{&headline(t, &order.item_titles)}</h3>
                     <p class={Muted}>{&caption}</p>
                     <span class={Badge { tone: tone(&order.status), emphasis: BadgeEmphasis::Soft }}>
-                        {&status_words(p, side, &order.status)}
+                        {&status}
                     </span>
                 </div>
             </div>
@@ -294,7 +298,7 @@ fn OrderCardView<'a>(t: OrdersMsg, p: Pilot, clock: Clock, side: Side, order: &'
                 }
             </dl>
             // A purchase that still needs paying leads with that: its page has Pay now, or says why not.
-            if side == Side::Buyer && order.status == "pending-payment" {
+            if side == Side::Buyer && order.status == "pending-payment" && !confirming {
                 <a class={(primary(), Wide)} href={&href}>{p.order_list_pay()}</a>
             } else {
                 <a class={(outline(), Wide)} href={&href}>{t.list_open_order()}</a>

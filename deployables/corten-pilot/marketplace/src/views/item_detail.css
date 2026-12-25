@@ -133,13 +133,25 @@
     max-width: 19.25rem;
   }
 }
+/* A desktop has the room, and the column beside it is taller, so the picture can lead. */
+@media (min-width: 80rem) {
+  .detail {
+    grid-template-columns: 25rem minmax(0, 1fr);
+  }
+  .media img {
+    max-width: 25rem;
+  }
+  .media > img {
+    height: clamp(20rem, 60dvh, 34rem);
+  }
+}
 /* The gallery: the thumbnails in a column on the left, one row each, and the picture after the
    checked one beside them, across every row. The last row is 1fr, so the picture's height goes to
    it and the thumbnails' rows stay their own height (an item that spans a flexible row grows that
    row only). 31 rows of thumbnails, more than an item has pictures. */
 .gallery {
   display: grid;
-  grid-template-columns: 4rem minmax(0, 19.25rem);
+  grid-template-columns: 4rem minmax(0, 20.25rem);
   grid-template-rows: repeat(31, auto) 1fr;
   column-gap: var(--space-3);
   justify-content: center;
