@@ -3787,75 +3787,87 @@ describe("projection-group-recovery-marker Postgres", () => {
     expect(rows.rows).toEqual([{ item_id: "marker.rebuild" }]);
   });
 
-  describe.each(["absent", "zero"] as const)("stopped before the first checkpoint save (checkpoint=%s)", (checkpoint) => {
-    const streams = ["marker.a", "marker.b", "marker.c"];
-    const checkpoints = checkpoint === "zero" ? ["0"] : [];
-    const readItems = async () => {
-      const result = await pools.marker.query("SELECT item_id FROM worker_marker_items ORDER BY item_id");
-      return result.rows.map((row) => row.item_id);
-    };
-    const readCheckpoints = async () => {
-      const result = await pools.marker.query(
-        "SELECT last_global_position::text AS position FROM event_subscription_checkpoints",
-      );
-      return result.rows.map((row) => row.position);
-    };
-    // A database crash empties the unlogged tables and keeps the logged ones.
-    const crashDatabase = () => pools.marker.query("TRUNCATE worker_marker_items, event_projection_recovery_markers");
-    const applyWithoutCheckpoint = async () => {
-      await pools.marker.query(
-        "ALTER TABLE event_subscription_checkpoints ADD CONSTRAINT stop_before_checkpoint CHECK (last_global_position = 0)",
-      );
-      await expect(createProjectionGroupWorkerRunner(makeGroup()).runOnce()).rejects.toThrow("stop_before_checkpoint");
-      await pools.marker.query("ALTER TABLE event_subscription_checkpoints DROP CONSTRAINT stop_before_checkpoint");
-      const applied = await pools.marker.query("SELECT status FROM event_subscription_applications");
-      expect(applied.rows).toEqual(streams.map(() => ({ status: "applied" })));
-      expect(await readItems()).toEqual(streams);
-      expect(await readCheckpoints()).toEqual(checkpoints);
-    };
+  describe.each(["absent", "zero"] as const)(
+    "stopped before the first checkpoint save (checkpoint=%s)",
+    (checkpoint) => {
+      const streams = ["marker.a", "marker.b", "marker.c"];
+      const checkpoints = checkpoint === "zero" ? ["0"] : [];
+      const readItems = async () => {
+        const result = await pools.marker.query("SELECT item_id FROM worker_marker_items ORDER BY item_id");
+        return result.rows.map((row) => row.item_id);
+      };
+      const readCheckpoints = async () => {
+        const result = await pools.marker.query(
+          "SELECT last_global_position::text AS position FROM event_subscription_checkpoints",
+        );
+        return result.rows.map((row) => row.position);
+      };
+      // A database crash empties the unlogged tables and keeps the logged ones.
+      const crashDatabase = () => pools.marker.query("TRUNCATE worker_marker_items, event_projection_recovery_markers");
+      const applyWithoutCheckpoint = async () => {
+        await pools.marker.query(
+          "ALTER TABLE event_subscription_checkpoints ADD CONSTRAINT stop_before_checkpoint CHECK (last_global_position = 0)",
+        );
+        await expect(createProjectionGroupWorkerRunner(makeGroup()).runOnce()).rejects.toThrow(
+          "stop_before_checkpoint",
+        );
+        await pools.marker.query("ALTER TABLE event_subscription_checkpoints DROP CONSTRAINT stop_before_checkpoint");
+        const applied = await pools.marker.query("SELECT status FROM event_subscription_applications");
+        expect(applied.rows).toEqual(streams.map(() => ({ status: "applied" })));
+        expect(await readItems()).toEqual(streams);
+        expect(await readCheckpoints()).toEqual(checkpoints);
+      };
 
-    beforeEach(async () => {
-      if (checkpoint === "zero") await createProjectionGroupWorkerRunner(makeGroup()).runOnce();
-      expect(await readCheckpoints()).toEqual(checkpoints);
-      const store = createPostgresEventStore({ pool: pools.marker });
-      for (const streamId of streams)
-        await store.appendToStream({
-          streamId,
-          expectedVersion: "no_stream",
-          events: [{ eventType: "marker.recorded", payload: {} }],
-          context: {
-            tenantId: "tenant_test" as never,
-            audit: { performedByUserId: "user_test" as never, forAccountId: "account_test" as never },
-          },
-        });
-    });
+      beforeEach(async () => {
+        if (checkpoint === "zero") await createProjectionGroupWorkerRunner(makeGroup()).runOnce();
+        expect(await readCheckpoints()).toEqual(checkpoints);
+        const store = createPostgresEventStore({ pool: pools.marker });
+        for (const streamId of streams)
+          await store.appendToStream({
+            streamId,
+            expectedVersion: "no_stream",
+            events: [{ eventType: "marker.recorded", payload: {} }],
+            context: {
+              tenantId: "tenant_test" as never,
+              audit: { performedByUserId: "user_test" as never, forAccountId: "account_test" as never },
+            },
+          });
+      });
 
-    it("recovers every row a database crash emptied", async () => {
-      await applyWithoutCheckpoint();
-      await crashDatabase();
-      const worker = createProjectionGroupWorkerRunner(makeGroup());
-      await worker.runOnce();
-      expect(await readItems()).toEqual(streams);
-      await worker.runOnce();
-      expect(await readRebuild()).toMatchObject({ rebuilding_generation: null, state: "active" });
-    });
+      it("recovers every row a database crash emptied", async () => {
+        await applyWithoutCheckpoint();
+        await crashDatabase();
+        const group = makeGroup();
+        // Restoring the marker here would hide the loss.
+        await restoreZeroSubscriptionRecoveryMarker(pools.marker, group.subscriptionRunners[0].checkpointKey);
+        expect((await pools.marker.query("SELECT 1 FROM event_projection_recovery_markers")).rows).toEqual([]);
+        await group.subscriptionRunners[0].refreshStatus();
+        expect(group.getStatus().recoveryRequired).toBe(true);
+        const worker = createProjectionGroupWorkerRunner(group);
+        await worker.runOnce();
+        expect(await readItems()).toEqual(streams);
+        await worker.runOnce();
+        expect(await readItems()).toEqual(streams);
+        expect(await readRebuild()).toMatchObject({ rebuilding_generation: null, state: "active" });
+      });
 
-    it("keeps its rows without a reset when only the worker stopped", async () => {
-      await applyWithoutCheckpoint();
-      await createProjectionGroupWorkerRunner(makeGroup()).runOnce();
-      expect(await readItems()).toEqual(streams);
-      expect(await truncateCount()).toBe(0);
-    });
+      it("keeps its rows without a reset when only the worker stopped", async () => {
+        await applyWithoutCheckpoint();
+        await createProjectionGroupWorkerRunner(makeGroup()).runOnce();
+        expect(await readItems()).toEqual(streams);
+        expect(await truncateCount()).toBe(0);
+      });
 
-    it("needs no reset after a database crash when nothing was applied", async () => {
-      await crashDatabase();
-      const truncates = await truncateCount();
-      const worker = createProjectionGroupWorkerRunner(makeGroup());
-      await expect(worker.runOnce()).resolves.toMatchObject({ processed: streams.length });
-      expect(await readItems()).toEqual(streams);
-      expect(await truncateCount()).toBe(truncates);
-    });
-  });
+      it("needs no reset after a database crash when nothing was applied", async () => {
+        await crashDatabase();
+        const truncates = await truncateCount();
+        const worker = createProjectionGroupWorkerRunner(makeGroup());
+        await expect(worker.runOnce()).resolves.toMatchObject({ processed: streams.length });
+        expect(await readItems()).toEqual(streams);
+        expect(await truncateCount()).toBe(truncates);
+      });
+    },
+  );
 
   it("restores the zero recovery marker on an empty source without resetting the group", async () => {
     const group = makeGroup();

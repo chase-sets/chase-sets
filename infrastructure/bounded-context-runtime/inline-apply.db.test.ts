@@ -16,6 +16,7 @@ import {
 } from "@chase-sets/event-core-postgres";
 import { applyCommittedProjectionEventsInline } from "./inline-apply";
 import { ProjectionFreshnessTimeoutError, waitForProjectionFreshness } from "./api-mounts";
+import { syncProjectionGroup } from "./projection-groups";
 import { bootstrapContextDatabase } from "./schema";
 import { claimSubscriptionApplication, recordSubscriptionApplicationCompleted } from "./subscription-store";
 import {
@@ -134,6 +135,30 @@ describeDb("projection inline apply Postgres integration", () => {
     await runtime.subscriptionRunners[0]!.runOnce();
     expect(testState.handlerCalls).toBe(1);
     await expect(readItems(pool)).resolves.toEqual([{ item_id: "item-1", seen_count: 1 }]);
+  });
+
+  it("rebuilds rows a database crash emptied after inline applies and before the first checkpoint", async () => {
+    const runtime = createRuntime(pool);
+    const runner = runtime.subscriptionRunners[0]!;
+    const append = (itemId: string) => appendEvents(pool, `inline.${itemId}`, [{ itemId }]);
+    const applied = { applied: 1, deferred: 0, failed: 0 };
+    await expect(applyInline(runtime, await append("item-1"))).resolves.toEqual(applied);
+    await expect(applyInline(runtime, await append("item-2"))).resolves.toEqual(applied);
+    await expect(runner.refreshStatus()).resolves.toMatchObject({ recoveryRequired: false });
+
+    // A crash empties the unlogged tables and keeps the logged ledger.
+    await pool.query("TRUNCATE inline_items, event_projection_recovery_markers");
+    await expect(runner.refreshStatus()).resolves.toMatchObject({ recoveryRequired: true });
+    await expect(applyInline(runtime, await append("item-3"))).resolves.toEqual(applied);
+    await expect(runner.refreshStatus()).resolves.toMatchObject({ recoveryRequired: true });
+
+    await syncProjectionGroup(runtime.projectionGroups[0]!);
+    const items = await readItems(pool);
+    expect(items).toHaveLength(3);
+    expect(items).toEqual(
+      expect.arrayContaining(["item-1", "item-2", "item-3"].map((item_id) => ({ item_id, seen_count: 1 }))),
+    );
+    await expect(runner.refreshStatus()).resolves.toMatchObject({ recoveryRequired: false, initialized: true });
   });
 
   it("returns fresh from the applied ledger on the first check while the checkpoint remains behind", async () => {

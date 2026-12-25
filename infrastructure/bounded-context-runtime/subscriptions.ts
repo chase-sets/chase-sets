@@ -57,7 +57,7 @@ import {
   loadSubscriptionApplicationAgeMs,
   loadSubscriptionApplicationStatuses,
   loadSubscriptionCheckpoint,
-  loadSubscriptionCheckpointRecoveryState,
+  loadSubscriptionRecoveryState,
   markProjectionBlockedStreamBlocked,
   markProjectionBlockedStreamRetrying,
   readSharedSourceHeadGlobalPosition,
@@ -75,6 +75,7 @@ import {
   restoreZeroSubscriptionRecoveryMarker,
   saveSubscriptionCheckpoint,
   subscriptionCheckpointsRequireRecoverySql,
+  writeZeroSubscriptionRecoveryMarker,
 } from "./subscription-store";
 
 export { subscriptionCheckpointsRequireRecoverySql };
@@ -822,7 +823,7 @@ export function createSubscriptionRunner(
     getStatus: () => ({ ...status }),
     readSharedSourceHead: () => readSharedSourceHeadGlobalPosition(sourcePool),
     refreshStatus: async () => {
-      const recoveryState = await loadSubscriptionCheckpointRecoveryState(targetPool, checkpointKey);
+      const recoveryState = await loadSubscriptionRecoveryState(targetPool, checkpointKey);
       const storedCheckpoint = recoveryState.recoveryRequired ? null : recoveryState.checkpoint;
       const checkpoint = storedCheckpoint ?? ZERO_GLOBAL_POSITION;
       const errorSummary = await loadProjectionErrorSummary(targetPool, checkpointKey);
@@ -1067,7 +1068,7 @@ export function createSubscriptionRunner(
       };
 
       try {
-        const recoveryState = await loadSubscriptionCheckpointRecoveryState(targetPool, checkpointKey);
+        const recoveryState = await loadSubscriptionRecoveryState(targetPool, checkpointKey);
         status.recoveryRequired = recoveryState.recoveryRequired;
         hasPersistedCheckpoint = recoveryState.checkpoint !== null && !recoveryState.recoveryRequired;
         status.initialized = hasPersistedCheckpoint;
@@ -1076,7 +1077,7 @@ export function createSubscriptionRunner(
             `Subscription '${checkpointKey}' recovery requires a committed projection group reset before replay.`,
           );
         }
-        if (recoveryState.missingZeroMarker) {
+        if (recoveryState.checkpoint !== null && recoveryState.missingZeroMarker) {
           await restoreZeroSubscriptionRecoveryMarker(targetPool, checkpointKey, context);
         }
         const storedCheckpoint = recoveryState.checkpoint;
@@ -1128,6 +1129,11 @@ export function createSubscriptionRunner(
             blockedStreams: status.blockedStreamCount,
             poisonEvents: status.poisonEventCount,
           };
+        }
+
+        // The first checkpoint save writes the marker too, but these events commit before it.
+        if (storedCheckpoint === null && recoveryState.missingZeroMarker) {
+          await writeZeroSubscriptionRecoveryMarker(targetPool, checkpointKey);
         }
 
         const initialProgress = (): SubscriptionBatchProgress => ({

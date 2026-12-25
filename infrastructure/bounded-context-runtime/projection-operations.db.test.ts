@@ -1690,6 +1690,9 @@ describeDb("projection operations Postgres integration", () => {
         (sql) => sql.includes("FROM event_projection_blocked_streams") && sql.includes("stream_id = $2"),
       ),
     ).toHaveLength(0);
+    expect(targetQueries.filter((sql) => sql.startsWith("INSERT INTO event_projection_recovery_markers"))).toHaveLength(
+      1,
+    );
     expect(targetQueries.filter((sql) => sql === "BEGIN")).toHaveLength(2);
     expect(targetQueries.filter((sql) => sql === "COMMIT")).toHaveLength(2);
     expect(targetQueries.filter((sql) => sql.includes("event_subscription_checkpoints:'"))).toHaveLength(1);
