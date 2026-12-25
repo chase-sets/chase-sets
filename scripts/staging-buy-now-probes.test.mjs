@@ -145,6 +145,13 @@ describe("staging Buy Now probes", () => {
     expect(summary()).not.toContain("WARNING");
   });
 
+  it("does not count evidence left from an earlier run", () => {
+    writeFileSync(join(root, evidencePath("account")), passed);
+
+    expect(run({ account: [0, null] }).status).toBe(1);
+    expect(outputs()).toContain("promotion_decision=abort\n");
+  });
+
   it("reports a flow without evidence as unknown", () => {
     run({ guest: [2, null] });
 
@@ -160,13 +167,13 @@ describe("staging Buy Now probes", () => {
   });
 
   // An entry point that does nothing would exit 0 and let an unprobed release go on.
-  function runCommand({ workspace = [root], pnpm } = {}) {
+  function runCommand({ workspace = [root], pnpm, path = process.env.PATH } = {}) {
     const prober = join(root, "prober");
     mkdirSync(prober);
     if (pnpm) writeFileSync(join(prober, "pnpm"), `#!/bin/sh\n${pnpm}\n`, { mode: 0o755 });
     return spawnSync(process.execPath, [resolve("scripts/staging-buy-now-probes.mjs"), ...workspace], {
       cwd: prober,
-      env: { ...env, PATH: `${prober}:${process.env.PATH}` },
+      env: { ...env, GUEST_BUY_NOW_PROBE_ATTEMPTS: "3", PATH: `${prober}:${path}` },
       encoding: "utf8",
     });
   }
@@ -178,20 +185,31 @@ describe("staging Buy Now probes", () => {
     expect(result.stderr).toContain("the workspace of the deployed release");
   });
 
+  it("stops the release, with its outputs and summary, when no probe can start", () => {
+    const result = runCommand({ path: "" });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("guest exit ENOENT, account exit ENOENT");
+    expect(outputs()).toContain("result=failure\npromotion_decision=abort\n");
+    expect(summary()).toContain("| account | unknown | abort |");
+  });
+
   // The stand-in pnpm is a shell script, which Windows cannot start by that name.
   it.skipIf(process.platform === "win32").each([
     ["passes", "exit 0", 0],
     ["fails", "exit 1", 1],
   ])("runs the workspace's probe from another folder and %s with it", (_case, end, status) => {
     const result = runCommand({
-      pnpm: `echo "$1 $2 $3" >> calls
+      pnpm: `echo "$1 $2 $3 attempts=$GUEST_BUY_NOW_PROBE_ATTEMPTS" >> calls
 for out; do :; done
 echo '${status ? broken : passed}' > "$out"
 ${end}`,
     });
 
     expect(result.status).toBe(status);
-    expect(readFileSync(join(root, "calls"), "utf8")).toBe("run guest-buy-now:freshness-probe --\n".repeat(2));
+    expect(readFileSync(join(root, "calls"), "utf8")).toBe(
+      "run guest-buy-now:freshness-probe -- attempts=3\n".repeat(2),
+    );
     expect(outputs()).toContain(`result=${status ? "failure" : "success"}\n`);
   });
 });

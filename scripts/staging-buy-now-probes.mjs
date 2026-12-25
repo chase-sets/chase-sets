@@ -3,7 +3,7 @@
 // whether that release may go on. It imports only Node built-ins because Platform Deploy extracts this
 // one file from the workflow's commit; the probe itself comes from the release in the workspace.
 import { spawnSync } from "node:child_process";
-import { appendFileSync, readFileSync, realpathSync } from "node:fs";
+import { appendFileSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -11,8 +11,7 @@ const FLOWS = ["guest", "account"];
 
 function runProbe(args, { cwd }) {
   const result = spawnSync("pnpm", ["run", "guest-buy-now:freshness-probe", "--", ...args], { cwd, stdio: "inherit" });
-  if (result.error) throw result.error;
-  return result.status ?? result.signal;
+  return result.error?.code ?? result.status ?? result.signal;
 }
 
 // A probe that leaves no readable evidence has shown nothing, so its flow counts as a stop below.
@@ -48,6 +47,9 @@ export function runStagingBuyNowProbes(env, { root, probe = runProbe, now = () =
   const runs = FLOWS.map((flow) => {
     const correlationId = `github-${runKey}-${flow}`;
     const out = `artifacts/release-health/${flow}-buy-now-freshness-probe.json`;
+    const path = join(root, out);
+    // Only what this run writes may count as evidence.
+    rmSync(path, { force: true });
     const exit = probe(
       [
         ...["--environment", "staging", "--flow", flow],
@@ -57,7 +59,7 @@ export function runStagingBuyNowProbes(env, { root, probe = runProbe, now = () =
       ],
       { cwd: root },
     );
-    return { flow, correlationId, exit, path: join(root, out) };
+    return { flow, correlationId, exit, path };
   });
   const completedAt = timestamp(now);
 
