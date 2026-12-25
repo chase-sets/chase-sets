@@ -315,7 +315,8 @@ describeDb("inventory capacity recovery through stored events and projections", 
     await f.create(listingId, 1);
     const change = (quantityCap: number) =>
       listingTestCommand("listing.update-quantity", { accountId: "acc_seller", listingId, quantityCap });
-    const raise = change(3);
+    const quote = await f.listings.previewListingTerms({ accountId: "acc_seller", priceAmount: "10.00" });
+    const raise = { ...change(3), feeQuoteFingerprint: quote.fee_quote_fingerprint };
     const purchaseLimits = { maxUnitsPerOrder: null, maxUnitsPerDay: null, maxUnitsPerCustomerAccount: null };
     let raced = false;
     const racingStore: EventStore = {
